@@ -14,6 +14,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _unguarded_writes(monkeypatch):
+    """These tests fake the Redis client's own commands; the tombstone guard has its own tests (#23333)."""
+
+    def passthrough(redis, _session_id, queue):
+        queue(redis)
+        return True
+
+    monkeypatch.setattr("chat_history.session.run_unless_deleted_sync", passthrough)
+
+
 class _FakeSortedSet:
     """Minimal in-memory sorted set implementing the Redis subset we use."""
 

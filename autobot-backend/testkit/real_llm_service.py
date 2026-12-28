@@ -18,10 +18,11 @@ as checked when it was not.
 import importlib.util
 import itertools
 import sys
-from pathlib import Path
 from types import ModuleType
 
-_BACKEND = Path(__file__).resolve().parents[1]
+from autobot_shared.paths import project_root
+
+_BACKEND = project_root() / "autobot-backend"
 _COPIES = itertools.count(1)
 # Submodules llm_service imports that the conftest does not pre-load.
 _PRELOADED = ("llm_shared.rate_limit_backoff", "llm_shared.fallback_events")

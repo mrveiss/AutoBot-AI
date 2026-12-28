@@ -68,6 +68,19 @@ The variable name's suffix is lowercased and underscores are converted to hyphen
 AUTOBOT_FALLBACK_CHAIN_OPUS  →  primary key: "opus" (resolved to the pinned Opus ID)
 ```
 
+### Model names with a dot or a colon
+
+An environment variable name cannot contain `.` or `:`, so `AUTOBOT_FALLBACK_CHAIN_<MODEL>` cannot spell a model
+such as `mistral:7b-instruct` or `gpt-4.1`. Set `AUTOBOT_FALLBACK_CHAINS` instead: a JSON object whose keys are the
+primary model names written verbatim and whose values are the same `[provider:]model` lists:
+
+```bash
+AUTOBOT_FALLBACK_CHAINS='{"mistral:7b-instruct": "ollama:llama3.2:1b,openai:gpt-4.1", "gpt-4.1": "openai:gpt-4.1-mini"}'
+```
+
+Keys match case-insensitively. Both forms can be set together; a model named in both takes the
+`AUTOBOT_FALLBACK_CHAINS` value. Invalid JSON is logged as an error and ignored, so the per-model variables still apply.
+
 ### Examples
 
 **Same-provider chain (Anthropic):**

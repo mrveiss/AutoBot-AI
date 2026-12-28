@@ -14,28 +14,30 @@ parent-child relationships and path-based lookups.
 
 import asyncio
 import uuid
-from typing import TYPE_CHECKING, Any, Dict, List
+from typing import TYPE_CHECKING, Any, Callable, Dict, List
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 from knowledge.category_keys import FACTS_KEY, QUARANTINED_KEY
 from knowledge.category_quarantine import (
-    add_to_category,
+    assign_to_category,
     decrement_category_count,
     fact_category_id,
     remove_from_category,
     servable_fact_ids,
 )
+from knowledge.category_search import CategorySearchMixin
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.quarantine import drop_quarantined_hashes
 
 logger = get_logger(__name__)
 
 
-class CategoriesMixin:
+class CategoriesMixin(CategorySearchMixin):
     """
     Category management mixin for knowledge base (Issue #411).
 
@@ -56,7 +58,7 @@ class CategoriesMixin:
 
     # Type hints for attributes from base class
     redis_client: "redis.Redis"
-    _aioredis_client: "aioredis.Redis"
+    redis_ready: Callable[[], bool]
 
     # =========================================================================
     # CATEGORY CRUD OPERATIONS (Issue #411)
@@ -131,7 +133,7 @@ class CategoriesMixin:
         color: str | None = None,
     ) -> Dict[str, Any]:
         """Create a new category in the hierarchy (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -177,7 +179,7 @@ class CategoriesMixin:
         Returns:
             Dict with success status and category data
         """
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -206,7 +208,7 @@ class CategoriesMixin:
         Returns:
             Dict with success status and category data
         """
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -216,8 +218,7 @@ class CategoriesMixin:
             if not category_id:
                 return {"success": False, "message": f"Category path not found: {path}"}
 
-            if isinstance(category_id, bytes):
-                category_id = category_id.decode("utf-8")
+            category_id = decode_redis_value(category_id)
 
             return await self.get_category(category_id)
 
@@ -279,7 +280,7 @@ class CategoriesMixin:
         color: str | None = None,
     ) -> Dict[str, Any]:
         """Update category metadata (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -319,8 +320,7 @@ class CategoriesMixin:
         for cat_id in categories:
             cat_facts = await self.redis().smembers(FACTS_KEY.format(cat_id))
             for fact_id in cat_facts:
-                if isinstance(fact_id, bytes):
-                    fact_id = fact_id.decode("utf-8")
+                fact_id = decode_redis_value(fact_id)
                 if reassign_to:
                     await self._assign_fact_to_category(fact_id, reassign_to)
                 else:
@@ -378,7 +378,7 @@ class CategoriesMixin:
         reassign_to: str | None = None,
     ) -> Dict[str, Any]:
         """Delete a category (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -426,8 +426,7 @@ class CategoriesMixin:
         total = 0
 
         for rid in root_ids:
-            if isinstance(rid, bytes):
-                rid = rid.decode("utf-8")
+            rid = decode_redis_value(rid)
             node = await self._build_tree_node(rid, 0, max_depth, include_fact_counts)
             if node:
                 tree.append(node)
@@ -443,7 +442,7 @@ class CategoriesMixin:
         include_fact_counts: bool = True,
     ) -> Dict[str, Any]:
         """Get full category tree structure (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -473,7 +472,7 @@ class CategoriesMixin:
         Returns:
             Dict with list of child categories
         """
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -490,8 +489,7 @@ class CategoriesMixin:
             children = []
 
             for cid in child_ids:
-                if isinstance(cid, bytes):
-                    cid = cid.decode("utf-8")
+                cid = decode_redis_value(cid)
                 child_data = await self._get_category_data(cid)
                 if child_data:
                     children.append(child_data)
@@ -520,7 +518,7 @@ class CategoriesMixin:
         Returns:
             Dict with list of ancestors from root to parent
         """
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -560,7 +558,7 @@ class CategoriesMixin:
     async def _validate_fact_and_category(self, fact_id: str, category_id: str) -> tuple[Dict | None, str | None]:
         """Validate fact and category exist (Issue #398: extracted).
 
-        Returns: (category_data, error_message)
+        Returns: (category_data, error_message); a missing fact's message is exactly ``FACT_NOT_FOUND``.
         """
         category = await self._get_category_data(category_id)
         if not category:
@@ -568,7 +566,7 @@ class CategoriesMixin:
 
         fact_exists = await self.redis().exists(f"fact:{fact_id}")
         if not fact_exists:
-            return None, f"Fact not found: {fact_id}"
+            return None, FACT_NOT_FOUND
 
         return category, None
 
@@ -581,12 +579,14 @@ class CategoriesMixin:
 
     async def assign_fact_to_category(self, fact_id: str, category_id: str) -> Dict[str, Any]:
         """Assign a fact to a category (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
             category, error = await self._validate_fact_and_category(fact_id, category_id)
             if error:
+                if error == FACT_NOT_FOUND:
+                    return {"success": False, "message": error, "fact_id": fact_id}
                 return {"success": False, "message": error}
 
             await self._remove_from_old_category(fact_id, category_id)
@@ -616,12 +616,7 @@ class CategoriesMixin:
         for fid in fact_ids:
             fact_data = await self.redis().hgetall(f"fact:{fid}")
             if fact_data:
-                decoded = {
-                    (k.decode("utf-8") if isinstance(k, bytes) else k): (
-                        v.decode("utf-8") if isinstance(v, bytes) else v
-                    )
-                    for k, v in fact_data.items()
-                }
+                decoded = {(decode_redis_value(k)): (decode_redis_value(v)) for k, v in fact_data.items()}
                 decoded["id"] = fid
                 facts.append(decoded)
         return facts
@@ -634,7 +629,7 @@ class CategoriesMixin:
         offset: int = 0,
     ) -> Dict[str, Any]:
         """Get all facts in a category (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -669,101 +664,9 @@ class CategoriesMixin:
             logger.error("Failed to get facts for category '%s': %s", category_id, e)
             return {"success": False, "message": "Category operation failed"}
 
-    def _build_redis_path_pattern(self, path_pattern: str) -> str:
-        """Build Redis SCAN pattern from path pattern (Issue #398: extracted)."""
-        pattern = path_pattern.strip().lower()
-        if pattern.endswith("*"):
-            return f"category:path:{pattern}"
-        return f"category:path:{pattern}*"
-
-    async def _collect_matching_keys(self, redis_pattern: str, max_keys: int) -> List[str]:
-        """Collect Redis keys matching pattern. Issue #620.
-
-        Args:
-            redis_pattern: Redis key pattern to match
-            max_keys: Maximum number of keys to collect
-
-        Returns:
-            List of matching key strings
-        """
-        keys = []
-        async for key in self.redis().scan_iter(match=redis_pattern, count=100):
-            key = key.decode("utf-8") if isinstance(key, bytes) else key
-            keys.append(key)
-            if len(keys) >= max_keys:
-                break
-        return keys
-
-    async def _batch_fetch_category_data(self, category_ids: List[str], limit: int) -> List[Dict[str, Any]]:
-        """Batch fetch and decode category data. Issue #620.
-
-        Args:
-            category_ids: List of category IDs to fetch
-            limit: Maximum number of results
-
-        Returns:
-            List of decoded category data dicts
-        """
-        pipe = self.redis().pipeline()
-        for cat_id in category_ids:
-            pipe.hgetall(f"category:{cat_id}")
-        results = await pipe.execute()
-
-        matching = []
-        for result in results:
-            if result:
-                cat_data = self._decode_category_data(result)
-                if cat_data:
-                    matching.append(cat_data)
-            if len(matching) >= limit:
-                break
-        return matching
-
-    async def _scan_matching_categories(self, redis_pattern: str, limit: int) -> List[Dict[str, Any]]:
-        """Scan Redis for categories matching pattern (Issue #398: extracted)."""
-        keys = await self._collect_matching_keys(redis_pattern, limit * 2)
-        if not keys:
-            return []
-
-        pipe = self.redis().pipeline()
-        for key in keys:
-            pipe.get(key)
-        category_ids = await pipe.execute()
-
-        valid_ids = []
-        for cat_id in category_ids:
-            if cat_id:
-                cat_id = cat_id.decode("utf-8") if isinstance(cat_id, bytes) else cat_id
-                valid_ids.append(cat_id)
-            if len(valid_ids) >= limit:
-                break
-
-        if not valid_ids:
-            return []
-
-        matching = await self._batch_fetch_category_data(valid_ids, limit)
-        matching.sort(key=lambda x: x.get("path", ""))
-        return matching
-
-    def _decode_category_data(self, data: dict) -> Dict[str, Any] | None:
-        """Decode category data from Redis hash (helper for batched operations)."""
-        if not data:
-            return None
-        result = {}
-        for k, v in data.items():
-            key = k.decode("utf-8") if isinstance(k, bytes) else k
-            val = v.decode("utf-8") if isinstance(v, bytes) else v
-            if key in ("fact_count",):
-                try:
-                    val = int(val)
-                except ValueError:
-                    pass
-            result[key] = val
-        return result
-
     async def search_categories_by_path(self, path_pattern: str, limit: int = 50) -> Dict[str, Any]:
         """Search categories by path pattern (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -793,8 +696,8 @@ class CategoriesMixin:
         # Decode bytes
         result = {}
         for k, v in data.items():
-            key = k.decode("utf-8") if isinstance(k, bytes) else k
-            val = v.decode("utf-8") if isinstance(v, bytes) else v
+            key = decode_redis_value(k)
+            val = decode_redis_value(v)
             # Convert numeric strings
             if key in ("fact_count",):
                 try:
@@ -849,7 +752,7 @@ class CategoriesMixin:
         if not child_ids:
             return []
 
-        decoded_ids = [cid.decode("utf-8") if isinstance(cid, bytes) else cid for cid in child_ids]
+        decoded_ids = [decode_redis_value(cid) for cid in child_ids]
 
         child_tasks = [
             self._build_tree_node(cid, current_depth + 1, max_depth, include_fact_counts) for cid in decoded_ids
@@ -896,7 +799,7 @@ class CategoriesMixin:
             return []
 
         # Decode child IDs
-        decoded_ids = [cid.decode("utf-8") if isinstance(cid, bytes) else cid for cid in child_ids]
+        decoded_ids = [decode_redis_value(cid) for cid in child_ids]
 
         # Issue #614: Fix N+1 pattern - fetch all sub-descendants in parallel
         sub_tasks = [self._get_all_descendants(cid) for cid in decoded_ids]
@@ -922,8 +825,7 @@ class CategoriesMixin:
         child_ids = await self.redis().smembers(f"category:children:{category_id}")
 
         for cid in child_ids:
-            if isinstance(cid, bytes):
-                cid = cid.decode("utf-8")
+            cid = decode_redis_value(cid)
             child_data = await self._get_category_data(cid)
             if child_data:
                 child_old_path = child_data.get("path", "")
@@ -933,12 +835,9 @@ class CategoriesMixin:
 
     async def _assign_fact_to_category(self, fact_id: str, category_id: str) -> None:
         """Internal method to assign a fact to a category."""
-        # category_id first: add_to_category's race handling relies on this order (#21957)
-        await self.redis().hset(f"fact:{fact_id}", "category_id", category_id)
-
-        # Join the fact set, its quarantine index entry and the category's fact_count: one script, so the
-        # count moves only when the id actually enters the set (#21984)
-        await add_to_category(self.redis(), fact_id, category_id)
+        # category_id first, then the set/index/count join; skipped if the fact is gone (#21957, #21984, #22239)
+        if not await assign_to_category(self.redis(), fact_id, category_id):
+            logger.info("Fact %s no longer exists; not assigned to category %s", fact_id, category_id)
 
     async def _remove_fact_category(self, fact_id: str) -> None:
         """Remove category assignment from a fact."""

@@ -6,10 +6,14 @@ Post health check results to MVA-12 and file issues for anomalies
 """
 
 import logging
-import subprocess
+import sys
 from datetime import datetime
+from pathlib import Path
 
-from daily_health_check import HEALTH_REPORT_PATH
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+
+from daily_health_check import HEALTH_REPORT_PATH  # noqa: E402
+from gh_retry import run_gh  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -18,12 +22,9 @@ logger = logging.getLogger(__name__)
 def post_to_github(issue_number, comment_body):
     """Post comment to GitHub issue"""
     try:
-        result = subprocess.run(
-            ["gh", "issue", "comment", str(issue_number), "--body", comment_body],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        # attempts=1: a comment is not safe to repeat (a 502 can follow a post that landed), so it is not retried.
+        args = ["issue", "comment", str(issue_number), "--body", comment_body]
+        result = run_gh(args, timeout=30, check=False, attempts=1)
         if result.returncode == 0:
             logger.info(f"Posted comment to issue #{issue_number}")
             return True
@@ -38,8 +39,8 @@ def post_to_github(issue_number, comment_body):
 def file_issue(title, body):
     """File a new GitHub issue"""
     try:
-        cmd = ["gh", "issue", "create", "--title", title, "--body", body]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        # attempts=1: a create is not safe to repeat blind (see pipeline-scripts/audit_issue_lookup.create_issue_once).
+        result = run_gh(["issue", "create", "--title", title, "--body", body], timeout=30, check=False, attempts=1)
         if result.returncode == 0:
             logger.info(f"Filed issue: {title}")
             return True
@@ -71,7 +72,7 @@ def main():
 
     # Try to post to MVA-12 if it exists, otherwise to a discovery issue
     # First check if MVA-12 exists
-    check_mva12 = subprocess.run(["gh", "issue", "view", "12"], capture_output=True, text=True, timeout=10)
+    check_mva12 = run_gh(["issue", "view", "12"], timeout=10, check=False)
 
     if check_mva12.returncode == 0:
         # MVA-12 exists, post to it

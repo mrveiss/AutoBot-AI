@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
+from testkit.sqlite_file_db import file_db_url
 from user_management.models.person_link import PersonLink
 from user_management.services import person_copy_sync as sync
 
@@ -104,7 +105,7 @@ async def test_a_deleted_user_reaches_the_slm_as_inactive() -> None:
     with (
         patch("services.slm_client.get_slm_client", return_value=client),
         patch.object(sync, "assert_egress_policy", AsyncMock()),
-        patch("user_management.services.person_link_service.internal_api_key", return_value="k"),
+        patch("autobot_shared.node_proxy.internal_api_key", return_value="k"),
     ):
         await sync._post_copy(link.slm_user_id, user)
     assert http.post.call_args.kwargs["json"]["is_active"] is False
@@ -119,7 +120,7 @@ async def test_an_unset_internal_key_sends_nothing_and_is_recorded_as_a_failure(
         _no_lock(),
         patch("services.slm_client.get_slm_client", return_value=client),
         patch.object(sync, "assert_egress_policy", AsyncMock()),
-        patch("user_management.services.person_link_service.internal_api_key", return_value=""),
+        patch("autobot_shared.node_proxy.internal_api_key", return_value=""),
         caplog.at_level("ERROR"),
     ):
         await sync._push_person(_session_with([pair, pair]), _USER_ID)
@@ -179,7 +180,7 @@ async def test_a_refused_push_is_shown_on_the_link_and_stamps_the_attempt() -> N
 
 async def test_a_refused_link_is_skipped_inside_the_interval_and_retried_after_it(tmp_path) -> None:
     """The real due-query on a real table: only a refused link attempted within the interval is left out."""
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'links.db'}")  # canonical: ignore py-adhoc-db-engine
+    engine = create_async_engine(file_db_url(tmp_path, "links.db"))  # canonical: ignore py-adhoc-db-engine
     async with engine.begin() as conn:
         await conn.run_sync(lambda sync_conn: PersonLink.__table__.create(sync_conn))
     now = datetime.now(timezone.utc)

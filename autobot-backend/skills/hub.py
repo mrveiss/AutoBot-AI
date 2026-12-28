@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -190,7 +191,7 @@ class SkillHub:
         try:
             result = []
             async for key in redis.scan_iter(match=f"{REDIS_HUB_PREFIX}*"):
-                key_str = key.decode() if isinstance(key, bytes) else key
+                key_str = decode_redis_value(key)
                 raw = await redis.get(key_str)
                 if raw:
                     rec = json.loads(raw)

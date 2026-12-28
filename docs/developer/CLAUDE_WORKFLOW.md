@@ -225,7 +225,7 @@ issue or five, so the default unit of delivery is a *batch*, and a running suite
 a reason to stop working.
 
 - **Group before branching.** Same files/module/layer, same kind of change, same risk →
-  one worktree, one branch, one PR, one `Closes #N` line per issue in the body (`Closes #A, #B` links
+  one worktree, one branch, one PR, one `Refs #N` line per issue in the body (`Refs #A, #B` links
   only #A), one commit per issue.
 - **Every batched issue is fully delivered or dropped from the PR.** Partial delivery
   closes nothing; an unfinished issue leaves the batch, it does not leave the checklist.
@@ -243,7 +243,7 @@ attempted, and the base SHA), any decision taken under a `Decision` heading, and
 stopped in if the session dies. The issue is the only record that survives a lost worktree or
 a different machine.
 
-**`Closes #N` auto-closes the issue on merge** ([OWNER_RULES.md](OWNER_RULES.md) rule 10): write `Closes` only when every AC is delivered, otherwise `Refs`, and verify with `gh issue view`.
+**Link issues with `Refs #N`, never `Closes/Fixes/Resolves`** ([OWNER_RULES.md](OWNER_RULES.md) row 35): closing is a separate step after each AC is ticked with code evidence from origin/main; verify with `gh issue view`.
 
 **CI diagnosis** and **posting comments correctly**: see [`CLAUDE_REVIEW.md`](CLAUDE_REVIEW.md)
 — it owns both. In short: queued checks on the self-hosted runner are not failures, and a
@@ -251,13 +251,13 @@ comment body is literal markdown, never raw JSON or a file path.
 
 **GitHub CLI Workarounds:**
 
-- **`gh pr edit --body` silently fails** when the repo has classic Projects attached. The command exits non-zero and leaves the body unchanged. Error output:
+- **`gh pr edit --body` and `--body-file` silently fail** when the repo has classic Projects attached. The body stays unchanged, and the exit code can be 0 (#14493), so it proves nothing. The only sign is this output:
 
   ```text
   GraphQL: Projects (classic) is being deprecated in favor of the new Projects experience
   ```
 
-  Affected flags: `--body`, `--title`, `--assignee`, `--label`, `--milestone`, `--reviewer`.
+  Affected flags: `--body`, `--body-file`, `--base`, `--title`, `--assignee`, `--label`, `--milestone`, `--reviewer`.
   Use the REST API instead — it succeeds even with classic Projects attached:
 
   ```bash
@@ -281,11 +281,16 @@ comment body is literal markdown, never raw JSON or a file path.
   EOF
   )"
 
+  # Body from a file
+  gh api repos/mrveiss/AutoBot-AI/pulls/$PR_NUMBER -X PATCH -F body=@body.md
+
   # Update title
   gh api repos/mrveiss/AutoBot-AI/pulls/$PR_NUMBER -X PATCH -f title="new title"
   ```
 
-  A convenience wrapper is available at `scripts/gh-pr-update-body.sh`:
+  After writing, read the body back and look for a text you put in; do not trust the exit code.
+  A convenience wrapper is available at `scripts/gh-pr-update-body.sh`. It reads the body back itself and fails
+  when it is not the one that was sent:
 
   ```bash
   scripts/gh-pr-update-body.sh $PR_NUMBER "new body text"

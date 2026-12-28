@@ -22,14 +22,17 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
+  fillFromSettings,
   listSettings,
   getSetting,
   upsertSetting,
+  StaleSettingError,
   getTimeConfig,
   putTimeConfig,
   syncTimeToNodes,
   getWizardStatus,
   resetWizard,
+  type Setting,
 } from './slmSettingsApi'
 import { slmApiClient } from './ApiClient'
 
@@ -263,5 +266,109 @@ describe('slmSettingsApi', () => {
     expect(init.method).toBe('POST')
     expect(JSON.parse(init.body as string)).toEqual({ node_ids: null })
     expect(result.node_count).toBe(3)
+  })
+  // -------------------------------------------------------------------------
+  // #18493 — optimistic concurrency: the ETag read is the If-Match written
+  // -------------------------------------------------------------------------
+
+  it('upsertSetting() sends the ETag getSetting read as If-Match, then the one the write returned', async () => {
+    const withEtag = (etag: string) =>
+      new Response(JSON.stringify({ key: 'cc.key', value: 'v' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json', ETag: etag },
+      })
+    fetchMock
+      .mockResolvedValueOnce(withEtag('"v1"'))
+      .mockResolvedValueOnce(withEtag('"v2"'))
+      .mockResolvedValueOnce(withEtag('"v3"'))
+
+    await getSetting('cc.key')
+    await upsertSetting('cc.key', { value: 'a' })
+    await upsertSetting('cc.key', { value: 'b' })
+
+    expect(headerOf(fetchMock.mock.calls[1], 'If-Match')).toBe('"v1"')
+    expect(headerOf(fetchMock.mock.calls[2], 'If-Match')).toBe('"v2"')
+  })
+
+  it('upsertSetting() throws StaleSettingError on a 409 and never falls back to POST', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ key: 'cc.stale', value: 'v' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json', ETag: '"v1"' },
+        })
+      )
+      .mockResolvedValueOnce(jsonResponse({ detail: { code: 'settings_version_conflict' } }, 409))
+    await getSetting('cc.stale')
+
+    await expect(upsertSetting('cc.stale', { value: 'x' })).rejects.toBeInstanceOf(StaleSettingError)
+
+    expect(fetchMock.mock.calls.map((c) => (c[1] as RequestInit).method)).toEqual(['GET', 'PUT'])
+  })
+
+  it('upsertSetting() on a key it never read sends no If-Match', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ key: 'cc.unread', value: 'v' }))
+
+    await upsertSetting('cc.unread', { value: 'x' })
+
+    expect(headerOf(fetchMock.mock.calls[0], 'If-Match')).toBeUndefined()
+  })
+
+  // -------------------------------------------------------------------------
+  // #22424 — the list carries a version per key
+  // -------------------------------------------------------------------------
+
+  it('upsertSetting() sends the version listSettings read as If-Match', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse([{ key: 'cc.listed', value: 'v', version: 'abc' }]))
+      .mockResolvedValueOnce(jsonResponse({ key: 'cc.listed', value: 'x' }))
+
+    await listSettings()
+    await upsertSetting('cc.listed', { value: 'x' })
+
+    expect(headerOf(fetchMock.mock.calls[1], 'If-Match')).toBe('"abc"')
+  })
+
+  it('a setting that is gone from the list is written without If-Match, so a reload resolves the conflict', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse([{ key: 'cc.gone', value: 'v', version: 'abc' }]))
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ key: 'cc.gone', value: 'x' }))
+
+    await listSettings()
+    await listSettings()
+    await upsertSetting('cc.gone', { value: 'x' })
+
+    expect(headerOf(fetchMock.mock.calls[2], 'If-Match')).toBeUndefined()
+  })
+
+  it('a setting a read found missing is only created: when it exists by then, the write is refused', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ detail: 'missing' }, 404))
+      .mockResolvedValueOnce(jsonResponse({ detail: 'Setting already exists' }, 409))
+
+    await getSetting('cc.absent')
+
+    await expect(upsertSetting('cc.absent', { value: 'x' })).rejects.toBeInstanceOf(StaleSettingError)
+    expect(fetchMock.mock.calls.map((c) => (c[1] as RequestInit).method)).toEqual(['GET', 'POST'])
+  })
+
+  it('fillFromSettings() keeps the type each form field has and ignores keys the form lacks', () => {
+    const form = { on: true, port: 1, name: 'a', untouched: 'b' }
+    const row = (key: string, value: string | null) =>
+      ({ id: 1, key, value, value_type: 'string', updated_at: '' }) as Setting
+
+    fillFromSettings(form, [
+      row('on', 'false'),
+      row('port', '8001'),
+      row('name', 'z'),
+      row('untouched', null),
+      row('toString', 'x'),
+      row('constructor', 'x'),
+      row('__proto__', 'x'),
+    ])
+
+    expect(form).toEqual({ on: false, port: 8001, name: 'z', untouched: 'b' })
+    expect(Object.keys(form)).toEqual(['on', 'port', 'name', 'untouched'])
   })
 })

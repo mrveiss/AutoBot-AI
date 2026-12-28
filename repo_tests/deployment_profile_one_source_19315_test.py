@@ -63,12 +63,7 @@ PROFILE_CARRIERS: dict[str, tuple[str, ...]] = {
     "autobot-infrastructure/shared/config/deployment/distributed.yml": ("distributed",),
     "autobot-infrastructure/shared/config/deployment/kubernetes.yml": ("kubernetes",),
     "autobot-infrastructure/shared/config/deployment/local.yml": ("local",),
-    "autobot-infrastructure/shared/scripts/deployment/deploy_hybrid.sh": ("hybrid",),
     "autobot-infrastructure/shared/scripts/distributed/start-coordinator.sh": ("distributed",),
-    "autobot-slm-backend/ansible/deploy-autobot-native.sh": ("native",),
-    "autobot-slm-backend/ansible/deploy-hybrid.sh": ("hybrid",),
-    "autobot-slm-backend/ansible/deploy-native.sh": ("native",),
-    "autobot-slm-backend/ansible/inventory/group_vars/backend.yml": ("ansible-backend",),
     "autobot-slm-backend/ansible/roles/distributed_setup/tasks/config.yml": ("distributed",),
     "autobot-slm-backend/ansible/roles/distributed_setup/templates/distributed.env.j2": ("distributed",),
 }
@@ -204,6 +199,25 @@ def test_every_carried_profile_exists() -> None:
 # --- the home --------------------------------------------------------------------------------
 
 
+def invalid_modes(profiles: dict[str, dict[str, str]]) -> list[str]:
+    """``profile=value`` for every mode that is neither a ``DeploymentMode`` member nor empty (auto-detect)."""
+    from autobot_shared.service_registry_core import DeploymentMode
+
+    valid = {"", *(mode.value for mode in DeploymentMode)}
+    modes = {name: values.get(profile.DEPLOYMENT_MODE_VAR, "") for name, values in profiles.items()}
+    return sorted(f"{name}={mode}" for name, mode in modes.items() if mode not in valid)
+
+
+def test_every_profile_mode_is_one_the_resolver_accepts() -> None:
+    """An unknown mode is warned about and ignored, so a file carrying one selects nothing (#19316)."""
+    assert invalid_modes(profile.PROFILES) == []
+
+
+@pytest.mark.parametrize("mode", ["cloud", "hybrid", "native", "production", "standalone"])
+def test_a_mode_the_resolver_ignores_is_flagged(mode: str) -> None:
+    assert invalid_modes({"readded": {profile.DEPLOYMENT_MODE_VAR: mode}}) == [f"readded={mode}"]
+
+
 def test_a_missing_value_never_means_development_or_debug() -> None:
     assert profile.DEFAULT_PROFILE == "production"
     assert profile.ENVIRONMENT_DEFAULT == "production"
@@ -266,6 +280,32 @@ def test_registry_documents_the_home_defaults() -> None:
     for var in (profile.ENVIRONMENT_VAR, profile.ENVIRONMENT_ALIAS_VAR):
         assert REGISTRY[var].default == profile.ENVIRONMENT_DEFAULT
     assert REGISTRY[profile.DEPLOYMENT_MODE_VAR].default == profile.DEPLOYMENT_MODE_DEFAULT
+
+
+_MODE_DOCS = ("README.md", "docs/developer/SINGLE_HOST_DEPLOYMENT.md")
+
+
+def documented_modes(text: str) -> set[str]:
+    """The values the line that lists ``AUTOBOT_DEPLOYMENT_MODE``'s values names, before any ``;`` or next cell."""
+    listed = re.search(r"^[-|] `AUTOBOT_DEPLOYMENT_MODE`(?: —| \|)([^;|\n]*)", text, re.M)
+    return set(re.findall(r"`(\w+)`", listed.group(1))) if listed else set()
+
+
+def test_the_registry_the_enum_and_the_docs_name_the_same_modes() -> None:
+    """#19187: the registry had no values, the enum had one more than the README, and a guide had two others."""
+    from autobot_shared.env_registry import REGISTRY
+    from autobot_shared.service_registry_core import DeploymentMode
+
+    choices = REGISTRY[profile.DEPLOYMENT_MODE_VAR].choices
+    assert set(choices) == {mode.value for mode in DeploymentMode}
+    for path in _MODE_DOCS:
+        assert documented_modes((_ROOT / path).read_text(encoding="utf-8")) == set(choices), path
+
+
+def test_contrast_a_mode_only_a_document_names_is_seen() -> None:
+    assert documented_modes("- `AUTOBOT_DEPLOYMENT_MODE` — `local` or `hybrid`; unset means `x`") == {"local", "hybrid"}
+    assert documented_modes("| `AUTOBOT_DEPLOYMENT_MODE` | `local`, `cloud` | Topology (`Y`) |") == {"local", "cloud"}
+    assert documented_modes("no such line") == set()
 
 
 # --- contrast: a re-added copy is caught -------------------------------------------------------

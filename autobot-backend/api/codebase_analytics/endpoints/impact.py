@@ -31,7 +31,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import JSONResponse
 
-from api.source_scope import CROSS_SOURCE_OPENAPI
+from api.source_scope import SourceIdQuery
 from autobot_shared.code_graph.commit_freshness import COMMIT_PATTERN
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 
@@ -48,7 +48,7 @@ ExpectedCommitQuery = Annotated[
 ]
 
 
-@router.get("/impact", openapi_extra=CROSS_SOURCE_OPENAPI)
+@router.get("/impact")
 @bounded(60.0)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -56,6 +56,7 @@ ExpectedCommitQuery = Annotated[
     error_code_prefix="CODEBASE_ANALYTICS",
 )
 async def analyze_impact(
+    source_id: SourceIdQuery,
     node_id: Annotated[str | None, Query(min_length=1, description="Exact graph node id to walk back from")] = None,
     symbol: Annotated[
         str | None,
@@ -76,15 +77,12 @@ async def analyze_impact(
 ):
     """Return what transitively calls *node_id*.
 
-    CROSS-SOURCE (#20513): the code-graph collection is not tagged with a code
-    source. ``CodeIndexer`` writes ``source``/``source_path``/``node_name`` and, on
-    edges, a ``source_id`` that is the *caller node's* id, not a registry source;
-    ``POST /api/knowledge_base/index/code`` takes a directory, not a source. So
-    this walk cannot be filtered to one source, and node ids are path-based, so the
-    same id in two sources is one node here. Every response says so
-    (``source_scope``) instead of implying a scoped answer.
+    SCOPED (#21010): the walk reads ONE registered source. ``source_id`` is required and every graph read
+    is filtered by it; node ids are namespaced per source, so the same path in two sources is two nodes,
+    and legacy rows that carry no source are never returned. Authorisation of the source is the router's
+    ``require_source_access`` dependency, as for every other source-scoped route.
 
-    A 200 with ``indexed: false`` rather than a 404 when the graph is missing:
+    A 200 with ``indexed: false`` rather than a 404 when the source has no graph:
     "the code graph has not been built" is a different answer from "that node
     does not exist", and collapsing them would send an operator hunting for a
     typo in their node id.
@@ -97,4 +95,6 @@ async def analyze_impact(
     """
     if (node_id is None) == (symbol is None):
         raise HTTPException(status_code=422, detail="Give exactly one of node_id or symbol")
-    return JSONResponse(status_code=200, content=await query_affected(node_id, symbol, max_depth, expected_commit))
+    return JSONResponse(
+        status_code=200, content=await query_affected(source_id, node_id, symbol, max_depth, expected_commit)
+    )

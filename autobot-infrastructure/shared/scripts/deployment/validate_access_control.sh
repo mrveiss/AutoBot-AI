@@ -85,9 +85,9 @@ source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
     echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
     return 1 2>/dev/null || exit 1
 }
-REDIS_HOST="${AUTOBOT_REDIS_HOST:-localhost}"
+REDIS_HOST="${AUTOBOT_REDIS_HOST}"
 REDIS_PORT="${AUTOBOT_REDIS_PORT:-6379}"
-BACKEND_HOST="${AUTOBOT_BACKEND_HOST:-localhost}"
+BACKEND_HOST="${AUTOBOT_BACKEND_HOST}"
 BACKEND_PORT="${AUTOBOT_BACKEND_PORT:-8001}"
 
 # Options

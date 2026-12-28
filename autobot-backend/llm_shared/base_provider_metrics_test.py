@@ -122,9 +122,9 @@ def _isolated_observer_registry():
 
 async def _run_and_flush(coro):
     """Await *coro*, then wait for every asyncio task it spawned via
-    ``create_task`` — base_provider.py's notify_request/_response/_error calls
-    are deliberately fire-and-forget, so their side effects are not guaranteed
-    to have landed the instant ``coro`` returns."""
+    ``create_task``. base_provider.py's notify_* calls are awaited inline, so
+    this finds nothing today; it is kept so the test stays correct if an
+    observer ever spawns a task of its own."""
     before = set(asyncio.all_tasks())
     result = await coro
     spawned = set(asyncio.all_tasks()) - before - {asyncio.current_task()}

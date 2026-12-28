@@ -25,8 +25,12 @@ from autobot_shared.time_utils import utc_timestamp
 if TYPE_CHECKING:
     from services.ai_stack_client import AIStackError
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.secret_redaction import redact_text
 
 T = TypeVar("T")
+
+# The client sees this fixed text; the upstream message and details stay in the log (#22955).
+AI_STACK_ERROR_MESSAGE = "AI Stack request failed"
 
 logger = get_logger(__name__)
 
@@ -116,14 +120,7 @@ async def handle_ai_stack_error(error: "AIStackError", context: str):
     Raises:
         HTTPException with appropriate status code and details
     """
-    logger.error("%s failed: %s", context, error.message)
+    logger.error("%s failed: %s (details: %s)", context, error.message, redact_text(str(error.details)))
     status_code = 503 if error.status_code is None else (400 if error.status_code < 500 else 503)
 
-    raise HTTPException(
-        status_code=status_code,
-        detail={
-            "error": error.message,
-            "context": context,
-            "ai_stack_details": error.details,
-        },
-    )
+    raise HTTPException(status_code=status_code, detail={"error": AI_STACK_ERROR_MESSAGE, "context": context})

@@ -28,6 +28,7 @@ from autobot_shared.auth.jwt_core import JWTDecodeError
 from autobot_shared.auth.revocation_unavailable import revocation_unavailable_error
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -71,7 +72,7 @@ async def _owner_username(user_id: str) -> str:
     redis = await get_async_redis_client(database="main")
     key = _OWNER_PREFIX + str(owner_id)
     if redis is not None and (cached := await redis.get(key)) is not None:
-        return cached.decode() if isinstance(cached, (bytes, bytearray)) else str(cached)
+        return decode_redis_value(cached)
     username = await _read_owner_username(owner_id)
     if redis is not None:
         await redis.setex(key, _cache_ttl(), username)

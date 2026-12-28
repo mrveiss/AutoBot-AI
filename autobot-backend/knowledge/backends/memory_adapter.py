@@ -46,19 +46,22 @@ def _cosine_distance(a: Sequence[float], b: Sequence[float]) -> float:
 
 
 def _check_where(where: Where | None) -> None:
-    """Reject the ``$and``-with-siblings shape ChromaDB rejects, before any record is read.
+    """Reject any top-level ``where`` with more than one key, as ChromaDB does, before any record is read.
 
     ChromaDB's ``validate_where`` raises ``ValueError("Expected where to have exactly one operator,
-    got ...")`` for ``{"$and": [...], "category": "docs"}``. Matching it here instead of evaluating
-    ``$and`` alone keeps the fake from serving a query the real store refuses — even on an empty
-    collection, where no record would ever reach ``_match_where``.
+    got ...")`` for ``{"$and": [...], "category": "docs"}`` and equally for a plain
+    ``{"a": 1, "b": 2}``. Matching it here keeps the fake from serving a query the real store
+    refuses — even on an empty collection, where no record would ever reach ``_match_where``.
+    ``$and``/``$or`` members are validated the same way.
     """
-    if not where or "$and" not in where:
+    if not where:
         return
     if len(where) != 1:
         raise ValueError(f"Expected where to have exactly one operator, got {where}")
-    for clause in where["$and"]:
-        _check_where(clause)
+    for key, clauses in where.items():
+        if key in ("$and", "$or"):
+            for clause in clauses:
+                _check_where(clause)
 
 
 def _match_where(meta: Metadata | None, where: Where | None) -> bool:

@@ -18,12 +18,12 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.time_utils import parse_utc_iso
 from knowledge.search_filters import filter_for_user_id
 from knowledge.suggestion_text import build_snippet, kb_document_title
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
     from llama_index.vector_stores.chroma import ChromaVectorStore
 from autobot_shared.logging_manager import get_logger
@@ -53,7 +53,6 @@ class SuggestionsMixin:
 
     # Type hints for attributes from base class
     redis_client: "redis.Redis"
-    _aioredis_client: "aioredis.Redis"
     vector_store: "ChromaVectorStore"
     initialized: bool
 
@@ -250,7 +249,7 @@ class SuggestionsMixin:
         top_category = suggestions[0]
         if top_category["confidence"] >= min_confidence:
             assign_result = await self.assign_fact_to_category(fact_id, top_category["category_path"])
-            if assign_result.get("status") == "success":
+            if assign_result.get("success"):  # assign_fact_to_category returns {"success": ...}, not "status" (#23544)
                 result["applied_category"] = top_category["category_path"]
             else:
                 result["category_error"] = assign_result.get("message")
@@ -326,7 +325,6 @@ class SuggestionsMixin:
             List of similar documents with scores and metadata
         """
         try:
-            # Use existing search method with vector mode
             results = await self.search(
                 query=content,
                 top_k=limit,
@@ -334,10 +332,10 @@ class SuggestionsMixin:
             )
             results = await filter_for_user_id(results, self, user_id)  # #16665
 
-            # Filter to only include results with decent similarity
             min_similarity = 0.3
             return [r for r in results if r.get("score", 0) >= min_similarity]
-
+        except SearchFailedError:
+            raise  # #22373: the callers answer success=False, not an empty suggestion list
         except Exception as e:
             logger.error("Failed to find similar documents: %s", e)
             return []

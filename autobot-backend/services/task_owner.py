@@ -31,6 +31,7 @@ import logging
 
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.redis_client import get_async_redis_client, redis_delete, redis_set
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +67,7 @@ async def _owner_of(task_id: str):
     raw = await client.get(_key(task_id))
     if raw is None:
         return None
-    return raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+    return decode_redis_value(raw)
 
 
 async def register_task_owner(task_id: str, user_id: str) -> bool:

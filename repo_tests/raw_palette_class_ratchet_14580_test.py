@@ -28,6 +28,7 @@ from repo_tests._raw_palette_detect import (
     scan,
     scan_tree,
     scanned_files,
+    white_surfaces,
 )
 
 #: Printed with every failure, so a gate that says "forbidden" does not produce a workaround
@@ -131,6 +132,60 @@ class TestTheControlPlaneIsAtZero:
         assert not [
             k for k in RAW_PALETTE_CLASSES if k.startswith(SLM_KEY_PREFIX)
         ], "the control plane is at zero: an slm: entry here is an allowlist, which #17566 forbids"
+
+
+class TestTheControlPlaneHasNoWhiteSurface:
+    """#22340: white stays white in the dark theme, so a panel, a field or a switch thumb never names it."""
+
+    def _found(self, tmp_path: Path, name: str, body: str) -> list[str]:
+        path = tmp_path / "autobot-slm-frontend" / name
+        (tmp_path / "autobot-slm-frontend" / "src").mkdir(parents=True)
+        path.write_text(body, encoding="utf-8")
+        return white_surfaces(tmp_path)
+
+    @pytest.mark.parametrize(
+        "name,body",
+        [
+            ("src/A.vue", '<template><div class="bg-white rounded-lg p-6"/></template>'),
+            ("src/A.vue", '<template><div class="p-6 hover:bg-white/10"/></template>'),
+            ("src/A.vue", "<template><div :class=\"['p-6', on ? 'dark:bg-white/[0.08]' : '']\"/></template>"),
+            ("src/A.vue", '<template><i class="h-4 w-4 rounded-full bg-white"/></template>'),
+            ("src/A.vue", "<style>.x { @apply bg-white; }</style>"),
+            ("src/A.vue", "<style>.x { background: white; }</style>"),
+            ("src/A.vue", "<style>.x { background-color:white }</style>"),
+            ("src/A.vue", "<style>.x { background: var(--color-white); }</style>"),
+            ("src/A.vue", "<style>.x { background: #fff; }</style>"),
+            ("src/A.vue", "<style>.x { background-color: #FFFFFF; }</style>"),
+            ("src/A.vue", '<template><div class="bg-[white]"/></template>'),
+            ("src/A.vue", '<template><div class="hover:bg-(--color-white) p-6"/></template>'),
+            ("src/A.vue", '<template><div class="bg-[#fff]"/></template>'),
+            ("src/panel.ts", "export const c = 'bg-white p-6'"),
+            ("src/main.css", ":root[data-theme='dark'] .bg-white { color: red; }"),
+            ("index.html", '<body class="bg-white">'),
+        ],
+    )
+    def test_a_planted_white_surface_is_found(self, tmp_path, name, body):
+        assert self._found(tmp_path, name, body) == [f"autobot-slm-frontend/{name}:1"]
+
+    @pytest.mark.parametrize(
+        "name,body",
+        [
+            ("src/A.vue", '<template><i class="bg-autobot-bg-secondary text-white bg-white-ish"/></template>'),
+            ("src/A.vue", "<style>.x { color: white; background: var(--white-ish); }</style>"),
+            ("src/A.vue", "<style>.x { color: var(--color-white); background: #fff3cd; }</style>"),
+            ("src/a.test.ts", "expect(classes).not.toContain('bg-white')"),
+        ],
+    )
+    def test_white_text_a_longer_name_and_a_test_are_not(self, tmp_path, name, body):
+        assert self._found(tmp_path, name, body) == []
+
+    def test_no_slm_source_has_a_white_surface(self):
+        assert (repo_root() / "autobot-slm-frontend" / "src").is_dir(), "the control plane has moved"
+        found = white_surfaces(repo_root())
+        assert not found, (
+            f"white does not follow the theme: {found}. Use bg-autobot-bg-secondary for a panel or a switch "
+            "thumb, bg-autobot-bg-input for a field, bg-autobot-bg-elevated for a dropdown or popover (#22340)."
+        )
 
 
 class TestThePopulationOnlyShrinks:

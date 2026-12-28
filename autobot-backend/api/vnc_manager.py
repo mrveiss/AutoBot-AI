@@ -54,10 +54,12 @@ from api.schemas_system import (
 from api.vnc_blocking_probes import is_vnc_running, probe_connection_quality
 from api.vnc_host_actions import run_on_host
 from api.vnc_host_target import resolve_host_id
+from api.vnc_start_checks import VNC_SERVER_PROGRAM, WEBSOCKIFY_PROGRAM, vnc_start_refusal
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from autobot_shared.subprocess_reap import kill_and_reap
 from autobot_shared.temp_files import temporary_file_path
 from constants.network_constants import NetworkConstants
 from constants.threshold_constants import TimingConstants
@@ -82,7 +84,7 @@ def _launch_websockify() -> None:
     vnc_target = f"{NetworkConstants.LOCALHOST_NAME}:{config.port.vnc_server}"
     subprocess.Popen(  # nosec B603 B607  # fixed argv, no user input
         [
-            "/usr/bin/websockify",
+            WEBSOCKIFY_PROGRAM,
             "--web",
             config.path.novnc_path,
             f"--cert={config.tls.remote_cert_dir}/server-cert.pem",
@@ -103,27 +105,18 @@ def start_vnc_server() -> Dict[str, str]:
     server — gui_controller.GUIController attaches to it, never spawns its
     own.
     """
-    # Pre-check: VncAuth requires ~/.vnc/passwd to exist
-    vnc_passwd = Path.home() / ".vnc" / "passwd"
-    if not vnc_passwd.exists():
-        logger.error(
-            "VNC passwd file not found at %s; run vncpasswd before starting VNC server",
-            vnc_passwd,
-        )
-        return {
-            "status": "error",
-            "message": ("VNC passwd file not found. " "Run `vncpasswd` to create it before starting the VNC server."),
-        }
+    if refusal := vnc_start_refusal():
+        return refusal
 
     try:
         result = subprocess.run(  # nosec B603 B607  # fixed argv, no user input
             [
-                "/usr/bin/vncserver",
+                VNC_SERVER_PROGRAM,
                 NetworkConstants.DESKTOP_DISPLAY,
                 "-localhost",
                 "no",
                 "-SecurityTypes",
-                "VncAuth,TLSVnc",
+                config.misc.vnc_login_methods,
                 "-rfbport",
                 str(config.port.vnc_server),
                 "-geometry",
@@ -200,12 +193,14 @@ async def restart_vnc_server(
     Returns:
         {"status": "started|error", "message": "..."}
     """
+    if refusal := await asyncio.to_thread(vnc_start_refusal):  # before the kill: the running desktop stays
+        return refusal
     try:
         # Issue #379: Kill VNC server and websockify in parallel
         async def kill_vnc():
             """Kill VNC server with timeout handling."""
             proc = await asyncio.create_subprocess_exec(
-                "vncserver",
+                VNC_SERVER_PROGRAM,
                 "-kill",
                 NetworkConstants.DESKTOP_DISPLAY,
                 stdout=asyncio.subprocess.PIPE,
@@ -214,8 +209,7 @@ async def restart_vnc_server(
             try:
                 await asyncio.wait_for(proc.communicate(), timeout=5)
             except asyncio.TimeoutError:
-                proc.kill()
-                await proc.wait()
+                await kill_and_reap(proc, bounded=True)
 
         async def kill_websockify():
             """Kill websockify with timeout handling."""
@@ -229,8 +223,7 @@ async def restart_vnc_server(
             try:
                 await asyncio.wait_for(proc.communicate(), timeout=5)
             except asyncio.TimeoutError:
-                proc.kill()
-                await proc.wait()
+                await kill_and_reap(proc, bounded=True)
 
         # Run both kill operations in parallel
         await asyncio.gather(kill_vnc(), kill_websockify(), return_exceptions=True)
@@ -577,173 +570,28 @@ async def get_connection_quality_metrics(
 # Desktop Context Info (Issue #74 - Area 3)
 
 
-def _get_system_info() -> Dict[str, str]:
+async def _host_desktop_context(host_id: str) -> Dict[str, object]:
+    """Desktop context of the selected /secrets host, read over its own VNC endpoint (#22145).
+
+    Only the screen size is observable over VNC; the system and process
+    sections stay empty rather than describing AutoBot's own machine.
     """
-    Get system information for desktop context panel.
-
-    Helper for desktop context endpoint (Issue #74).
-    """
-    info = {}
-
-    # CPU usage
-    try:
-        with open("/proc/loadavg", "r", encoding="utf-8") as f:
-            load = f.read().split()
-            info["cpu_load_1min"] = load[0]
-            info["cpu_load_5min"] = load[1]
-            info["cpu_load_15min"] = load[2]
-    except Exception as e:
-        logger.warning("Failed to get CPU load: %s", e)
-
-    # Memory usage
-    try:
-        with open("/proc/meminfo", "r", encoding="utf-8") as f:
-            lines = f.readlines()
-            mem_info = {}
-            for line in lines[:3]:  # MemTotal, MemFree, MemAvailable
-                parts = line.split()
-                if len(parts) >= 2:
-                    mem_info[parts[0].rstrip(":")] = parts[1]
-
-            if "MemTotal" in mem_info and "MemAvailable" in mem_info:
-                total = int(mem_info["MemTotal"])
-                available = int(mem_info["MemAvailable"])
-                used = total - available
-                percent = (used / total) * 100
-                info["memory_used_mb"] = str(used // 1024)
-                info["memory_total_mb"] = str(total // 1024)
-                info["memory_percent"] = f"{percent:.1f}"
-    except Exception as e:
-        logger.warning("Failed to get memory info: %s", e)
-
-    # Uptime
-    try:
-        with open("/proc/uptime", "r", encoding="utf-8") as f:
-            uptime_seconds = float(f.read().split()[0])
-            hours = int(uptime_seconds // 3600)
-            minutes = int((uptime_seconds % 3600) // 60)
-            info["uptime"] = f"{hours}h {minutes}m"
-    except Exception as e:
-        logger.warning("Failed to get uptime: %s", e)
-
-    return info
-
-
-def _get_desktop_info() -> Dict[str, str]:
-    """
-    Get desktop environment information.
-
-    Helper for desktop context endpoint (Issue #74).
-    """
-    info = {}
-
-    # Screen resolution
-    try:
-        result = subprocess.run(  # nosec B603 B607  # fixed argv, no user input
-            ["xdpyinfo"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            env={"DISPLAY": NetworkConstants.DESKTOP_DISPLAY},
-        )
-        if result.returncode == 0:
-            for line in result.stdout.split("\n"):
-                if "dimensions:" in line:
-                    parts = line.split()
-                    if len(parts) >= 2:
-                        info["resolution"] = parts[1]
-                        break
-    except Exception as e:
-        logger.warning("Failed to get resolution: %s", e)
-
-    # Active window
-    try:
-        result = subprocess.run(  # nosec B603 B607  # fixed argv, no user input
-            ["xdotool", "getactivewindow", "getwindowname"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            env={"DISPLAY": NetworkConstants.DESKTOP_DISPLAY},
-        )
-        if result.returncode == 0:
-            info["active_window"] = result.stdout.strip()
-    except Exception as e:
-        logger.warning("Failed to get active window: %s", e)
-
-    # Window count
-    try:
-        result = subprocess.run(  # nosec B603 B607  # fixed argv, no user input
-            ["wmctrl", "-l"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            env={"DISPLAY": NetworkConstants.DESKTOP_DISPLAY},
-        )
-        if result.returncode == 0:
-            window_count = len([line for line in result.stdout.split("\n") if line.strip()])
-            info["window_count"] = str(window_count)
-    except Exception as e:
-        logger.debug("Failed to get window count (wmctrl may not be installed): %s", e)
-
-    return info
-
-
-def _get_process_list() -> List[Dict[str, str]]:
-    """
-    Get list of running GUI applications.
-
-    Helper for desktop context endpoint (Issue #74).
-    """
-    processes = []
-
-    try:
-        # Get process list with their display usage
-        result = subprocess.run(  # nosec B603 B607  # fixed argv, no user input
-            ["ps", "aux"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-
-        if result.returncode == 0:
-            lines = result.stdout.split("\n")[1:]  # Skip header
-            for line in lines:
-                parts = line.split(None, 10)
-                if len(parts) >= 11:
-                    # Filter for X11/GUI apps (rough heuristic)
-                    if any(
-                        x in parts[10].lower()
-                        for x in [
-                            "x11",
-                            "xorg",
-                            "firefox",
-                            "chrome",
-                            "xfce",
-                            "terminal",
-                        ]
-                    ):
-                        processes.append(
-                            {
-                                "pid": parts[1],
-                                "cpu": parts[2],
-                                "mem": parts[3],
-                                "command": parts[10][:50],  # Truncate long commands
-                            }
-                        )
-
-            # Limit to top 10 by CPU
-            processes.sort(key=lambda x: float(x.get("cpu", "0")), reverse=True)
-            processes = processes[:10]
-
-    except Exception as e:
-        logger.warning("Failed to get process list: %s", e)
-
-    return processes
+    resolve_host_id(host_id)
+    result = await run_on_host(host_id, "context")
+    if result.get("status") != "success":
+        raise HTTPException(status_code=502, detail=str(result.get("message", "")))
+    return {
+        "system": {},
+        "desktop": {"resolution": str(result["resolution"])},
+        "processes": [],
+        "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+    }
 
 
 @router.get("/desktop/context", response_model=VncDesktopContextResponse)
 @with_error_handling(error_code_prefix="VNC_CONTEXT")
 async def get_desktop_context(
+    host_id: str = Query(..., min_length=1, description="Selected /secrets infrastructure host id"),
     admin_check: bool = Depends(check_admin_permission),
 ) -> Dict[str, object]:
     """
@@ -758,12 +606,7 @@ async def get_desktop_context(
             "timestamp": "..."
         }
     """
-    return {
-        "system": _get_system_info(),
-        "desktop": _get_desktop_info(),
-        "processes": _get_process_list(),
-        "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-    }
+    return await _host_desktop_context(host_id)
 
 
 # Area 5: Automation Features - Macro Recording/Playback
@@ -1037,9 +880,9 @@ def _decode_images_for_matching(screen_b64: str, template_b64: str) -> tuple:
     screen_array = np.frombuffer(screen_data, dtype=np.uint8)
     template_array = np.frombuffer(template_data, dtype=np.uint8)
 
-    screen_img = cv2.imdecode(screen_array, cv2.IMREAD_COLOR)
-    template_img = cv2.imdecode(template_array, cv2.IMREAD_COLOR)
-    return screen_img, template_img
+    decoded = (cv2.imdecode(arr, cv2.IMREAD_COLOR) for arr in (screen_array, template_array))
+    # opencv 5.1 returns an empty array, not None, for a failed decode (#22721)
+    return tuple(None if img is None or img.size == 0 else img for img in decoded)
 
 
 def _build_match_result(max_val: float, max_loc: tuple, template_img, threshold: float) -> Dict[str, object]:
@@ -1235,6 +1078,7 @@ _session_lock = asyncio.Lock()
 @with_error_handling(error_code_prefix="VNC_SESSION_SAVE")
 async def save_session_desktop_state(
     session_id: str,
+    host_id: str = Query(..., min_length=1, description="Selected /secrets infrastructure host id"),
     admin_check: bool = Depends(check_admin_permission),
 ) -> Dict[str, str]:
     """
@@ -1247,15 +1091,12 @@ async def save_session_desktop_state(
     Returns:
         {"status": "success|error", "message": "..."}
     """
+    # Read the host first, outside the lock: a slow host must not block other sessions, and a failed
+    # read must not leave a session behind that restore would report as saved.
+    context = await _host_desktop_context(host_id)
+
     async with _session_lock:
-        # Get or create session state
-        if session_id not in _session_states:
-            _session_states[session_id] = DesktopSessionState(session_id=session_id)
-
-        state = _session_states[session_id]
-
-        # Capture current desktop context
-        context = await get_desktop_context()
+        state = _session_states.setdefault(session_id, DesktopSessionState(session_id=session_id))
 
         # Save window layout (from desktop info)
         if "desktop" in context:

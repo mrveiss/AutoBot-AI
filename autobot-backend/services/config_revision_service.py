@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, MatchPolicy, is_credential_entry
+from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, MatchPolicy, is_credential_entry, redact_nested
 from models.config_revision import ConfigRevision
 from services.config_rollback import rollback_locked
 
@@ -39,21 +39,50 @@ def _is_secret_key(key: str, value: Any) -> bool:
 
 
 def redact_secrets(config_dict: Dict[str, Any] | None) -> Dict[str, Any] | None:
-    """Return a copy of config_dict with secret values replaced (#1404).
+    """Return a copy of config_dict with secret values masked at every depth (#1404, #23909).
 
-    Only top-level keys are inspected. Nested structures are not
-    recursively redacted to keep the implementation focused.
+    A top-level key is judged as before, counts included (#17336); everything
+    below it goes to the canonical recursive redactor.
     """
     if config_dict is None:
         return None
-    return {k: (_REDACTED if _is_secret_key(k, v) else v) for k, v in config_dict.items()}
+    return {k: (_REDACTED if _is_secret_key(k, v) else redact_nested(v, name=str(k))) for k, v in config_dict.items()}
+
+
+def compute_flat_diff(before: Dict[str, Any], after: Dict[str, Any], prefix: str = "") -> Dict[str, Any]:
+    """Return a flat dict of keys whose values changed between *before* and *after*.
+
+    Only leaf values are compared; nested dicts are recursed into.
+    """
+    diff: Dict[str, Any] = {}
+    for key in set(before) | set(after):
+        full_key = f"{prefix}.{key}" if prefix else key
+        bval = before.get(key)
+        aval = after.get(key)
+        if isinstance(bval, dict) and isinstance(aval, dict):
+            diff.update(compute_flat_diff(bval, aval, prefix=full_key))
+        elif bval != aval:
+            diff[full_key] = {"before": bval, "after": aval}
+    return diff
+
+
+def compute_shown_diff(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
+    """:func:`compute_flat_diff` for a response: every changed key, its values masked as a read masks them.
+
+    A key whose two sides look the same once masked is a changed credential, so both sides are the mask (#23716).
+    """
+    shown = compute_flat_diff(redact_secrets(before) or {}, redact_secrets(after) or {})
+    return {key: shown.get(key, {"before": _REDACTED, "after": _REDACTED}) for key in compute_flat_diff(before, after)}
 
 
 def compute_diff(
     before: Dict[str, Any] | None,
     after: Dict[str, Any],
 ) -> List[str]:
-    """Return sorted list of top-level keys that differ between snapshots (#1404)."""
+    """Return sorted list of top-level keys that differ between snapshots (#1404).
+
+    Snapshots arrive masked, so a change to a credential alone lists no key.
+    """
     before = before or {}
     all_keys = set(before) | set(after)
     return sorted(k for k in all_keys if before.get(k) != after.get(k))

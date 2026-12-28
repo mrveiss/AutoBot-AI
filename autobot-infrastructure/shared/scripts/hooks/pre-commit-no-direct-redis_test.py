@@ -111,3 +111,11 @@ class TestFailsClosedOnGitFailure:
 
         result = _run_hook(repo)
         assert result.returncode != 0, "a git failure was indistinguishable from 'no violation'"
+
+
+def test_the_hook_proves_the_autobot_shared_import_before_running_the_matcher() -> None:
+    """#21163: the matcher imports autobot_shared; the resolver must require it so a failed import
+    refuses the commit with the resolver's message instead of a bare traceback."""
+    text = HOOK_PATH.read_text(encoding="utf-8")
+    assert "resolve_repo_python --root \"$TOOL_ROOT\" --require autobot_shared" in text
+    assert text.index("export PYTHONPATH=") < text.index("resolve_repo_python --root")

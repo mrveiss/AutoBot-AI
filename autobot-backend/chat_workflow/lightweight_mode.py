@@ -13,7 +13,7 @@ from autobot_shared.logging_manager import get_logger
 logger = get_logger(__name__)
 
 
-def decide_lightweight_mode(messages: list[dict]) -> bool:
+async def decide_lightweight_mode(messages: list[dict]) -> bool:
     """True when the complexity tier marks the turn (*messages*) trivial, or simple with no trivial tier.
 
     Trivial tier (GH#9050, score < trivial_threshold) is the primary signal; simple tier (score <
@@ -25,7 +25,7 @@ def decide_lightweight_mode(messages: list[dict]) -> bool:
         from llm_shared.tiered_routing.complexity_router import ComplexityRouter
         from llm_shared.tiered_routing.tier_config import TierConfig
 
-        tier_config = TierConfig.from_config()
+        tier_config = await TierConfig.afrom_config()  # #18998: no sync Redis GET on the loop
         if tier_config.enabled:
             router = ComplexityRouter(config=tier_config)
             _, complexity_result = router.route(messages)

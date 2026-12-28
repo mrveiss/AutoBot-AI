@@ -89,6 +89,7 @@ def _service(session) -> TeamService:
     service.get_team = AsyncMock(return_value=SimpleNamespace(name="T", org_id=ORG_1))
     service._get_membership = AsyncMock(return_value=SimpleNamespace(role="member"))
     service._validate_membership_request = AsyncMock()
+    service._require_person_of = AsyncMock()
     service._create_membership_instance = MagicMock(return_value=SimpleNamespace())
     service._audit_log = AsyncMock()
     return service
@@ -98,6 +99,7 @@ def _session(with_commit_scope: bool = True) -> MagicMock:
     session = MagicMock()
     session.info = {POST_COMMIT_CALLBACKS: []} if with_commit_scope else {}
     session.flush = AsyncMock()
+    session.refresh = AsyncMock()
     session.delete = AsyncMock()
     return session
 
@@ -254,6 +256,8 @@ async def test_an_unreadable_epoch_never_serves_an_entry_cached_under_a_readable
 
 @pytest.mark.asyncio
 async def test_the_team_lookup_is_scoped_to_the_active_organisation():
+    import user_management.models  # noqa: F401, PLC0415 -- registers User and Organization (#20443)
+
     session = MagicMock()
     result = MagicMock()
     result.scalars.return_value.all.return_value = []

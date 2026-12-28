@@ -20,7 +20,7 @@
           {{ t('llcBrowser.projects.count', { count: projects.length }) }}
         </span>
       </div>
-      <BaseButton variant="primary" :disabled="!programId" @click="openCreate">
+      <BaseButton v-if="loading || loadError || projects.length" variant="primary" :disabled="!programId" @click="openCreate">
         {{ t('llcBrowser.projects.create') }}
       </BaseButton>
     </header>
@@ -34,9 +34,7 @@
       </BaseButton>
     </template>
 
-    <div v-else-if="!projects.length" class="browser-state">
-      {{ t('llcBrowser.projects.empty') }}
-    </div>
+    <ListEmptyState v-else-if="!projects.length" icon="folder" :title="t('llcBrowser.projects.empty')" :action-label="t('llcBrowser.projects.create')" :action-disabled="!programId" data-testid="projects-empty" @action="openCreate" />
 
     <div v-else class="card-grid">
       <article v-for="p in projects" :key="p.id" class="entity-card">
@@ -321,10 +319,8 @@
           <label class="create-label" for="edit-project-status">
             {{ t('llcBrowser.projects.statusLabel') }}
           </label>
-          <!-- A select, not a text field: `ProjectUpdate.status` is an
-               unvalidated `str` on the API while the column is a DB enum, so a
-               free-text value is refused by Postgres rather than by a 422
-               (#17694). -->
+          <!-- A select, not a text field: the API accepts only the values of
+               `ProjectWorkStatus` and answers 422 to anything else (#17694). -->
           <select id="edit-project-status" v-model="editForm.status" class="create-textarea">
             <option v-for="value in PROJECT_STATUSES" :key="value" :value="value">
               {{ t(`llcBrowser.projects.status.${value}`) }}
@@ -437,6 +433,7 @@ import Icon from '@/components/ui/Icon.vue'
 import LlcBreadcrumb, { type BreadcrumbItem } from '@/components/llc/LlcBreadcrumb.vue'
 import Sparkline from '@/components/llc/Sparkline.vue'
 import { BaseAlert, BaseButton, BaseInput, BaseModal } from '@autobot/ui'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { secretsApiClient } from '@/utils/SecretsApiClient'
 
 // GH#11271: finding proposal returned from the API.
@@ -533,7 +530,7 @@ const saving = ref(false)
 const editError = ref('')
 const editTarget = ref<ProjectResponse | null>(null)
 
-/** The `projectstatus` DB enum (`llc/models/sprint.py:118-131`), in order. */
+/** `ProjectWorkStatus` (`llc/models/enums.py`), in order. */
 const PROJECT_STATUSES = ['backlog', 'planned', 'in_progress', 'completed', 'cancelled'] as const
 
 interface EditForm {
@@ -681,12 +678,11 @@ async function createProject(): Promise<void> {
   creating.value = true
   createError.value = ''
   try {
-    // ProjectCreate: company_id (required) + name + optional description; the
+    // ProjectCreate: name + optional description; the
     // server derives the true tenant from the parent program (#10261).
     const created = await api.post<ProjectResponse>(
       `/api/llc/programs/${programId.value}/projects`,
       {
-        company_id: companyId.value,
         name,
         description: form.value.description.trim() || undefined,
       },
@@ -719,11 +715,10 @@ function openEdit(project: ProjectResponse): void {
 /**
  * Only the fields the user actually changed (#17681).
  *
- * `update_project` applies `body.model_dump(exclude_none=True)`, so sending an
- * unchanged value is a no-op write and sending `null` does nothing at all --
- * a field cannot be cleared back to empty through this route, which is a
- * backend limitation filed as #17694 rather than worked around here. Sending a
- * real diff keeps this honest: the request says what the user changed.
+ * `update_project` writes every field the request holds, and `null` clears one
+ * (#17694). An emptied date is therefore sent as `null`: `''` is not a date and
+ * the API refuses it. Sending a real diff keeps this honest: the request says
+ * what the user changed.
  */
 function editedFields(project: ProjectResponse): Record<string, unknown> {
   const next = editForm.value
@@ -734,7 +729,7 @@ function editedFields(project: ProjectResponse): Record<string, unknown> {
   }
   if (next.status !== project.status) changed.status = next.status
   const currentDate = project.target_date ? project.target_date.slice(0, 10) : ''
-  if (next.target_date !== currentDate) changed.target_date = next.target_date
+  if (next.target_date !== currentDate) changed.target_date = next.target_date || null
   if (next.auto_rollover !== Boolean(project.auto_rollover)) {
     changed.auto_rollover = next.auto_rollover
   }

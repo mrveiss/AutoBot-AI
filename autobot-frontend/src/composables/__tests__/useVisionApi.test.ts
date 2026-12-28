@@ -76,4 +76,10 @@ describe('useVisionApi', () => {
     expect(call).toHaveBeenCalledWith('post', '/api/multimodal/process/text', { body: { text: 'hi', intent: 'analysis' } })
     expect(call).toHaveBeenCalledWith('post', '/api/multimodal/performance/batch-size', { query: { modality: 'image', batch_size: 8 } })
   })
+
+  it('lets a non-2xx error from the client reach the caller instead of resolving a failure body', async () => {
+    call.mockRejectedValue(new Error('HTTP 500'))
+    await expect(processImage(new File(['i'], 'a.png'))).rejects.toThrow('HTTP 500')
+    await expect(processText({ text: 'hi', intent: 'analysis' })).rejects.toThrow('HTTP 500')
+  })
 })

@@ -44,22 +44,23 @@ historical=""
 while IFS= read -r f; do
   [ "$f" = "./$SELF" ] && continue
   # Classify on whitespace-normalized content so wrapped phrases still match.
-  if tr '\n' ' ' < "$f" | grep -qE "$FORWARD"; then
+  if grep -qE "$FORWARD" <<<"$(tr '\n' ' ' < "$f")"; then
     if [ "$blocked" -eq 0 ]; then
       echo "❌ Forward-tracking references to #${N} — CLOSURE BLOCKED:"
       blocked=1
     fi
     echo "  $f"
-    grep -n "#${N}" "$f" | sed 's/^/    /' | head -5
+    # -m, not `| head`: under pipefail, head closing the pipe early kills this script with 141 and no verdict.
+    grep -n -m 5 "#${N}" "$f" | sed 's/^/    /'
   else
-    historical+=$(grep -Hn "#${N}" "$f" | head -3)$'\n'
+    historical+=$(grep -Hn -m 3 "#${N}" "$f")$'\n'
   fi
 done < <(grep -rIl "${EXCLUDES[@]}" "#${N}" . || true)
 
 if [ -n "${historical//[$'\n ']/}" ]; then
   echo ""
   echo "ℹ️  Historical mentions of #${N} (do not block closure):"
-  printf '%s' "$historical" | sed '/^$/d' | head -20
+  printf '%s' "$historical" | awk 'NF && ++shown <= 20'
 fi
 
 if [ "$blocked" -eq 1 ]; then

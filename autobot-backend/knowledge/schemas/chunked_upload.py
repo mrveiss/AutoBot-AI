@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_SIZE, whisper_size
 
 
 class UploadCreate(BaseModel):
@@ -18,6 +20,12 @@ class UploadCreate(BaseModel):
     title: str = Field(default="", max_length=500)
     category: str = Field(default="uploads", max_length=100)
     tags: list[Annotated[str, Field(max_length=50)]] = Field(default_factory=list, max_length=20)
-    whisper_model: str = Field(default="base", pattern=r"^[a-z0-9._-]{1,20}$")
+    whisper_model: str = SPEECH_TO_TEXT_SIZE  # bounded by the validator's allowlist, not by a length or pattern
     language: str | None = Field(default=None, pattern=r"^[a-z]{2,3}(-[A-Za-z]{2,4})?$")
     sha256: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
+
+    @field_validator("whisper_model", mode="before")
+    @classmethod
+    def _known_whisper_size(cls, value: object) -> str:
+        """Refused at create time, not at hand-off, where an unknown size would fail every retry (#18477)."""
+        return whisper_size(value)

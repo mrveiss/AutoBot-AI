@@ -28,6 +28,7 @@ from typing import Any, Dict
 from autobot_shared.ssot_config import config
 from llm_shared.types import ProviderType
 from services.provider_key_vault import resolve_provider_key
+from services.vault_bound_key import SCOPED_CREDENTIALS_KEY
 
 from .openai_compatible import OpenAICompatibleProvider
 
@@ -63,10 +64,13 @@ class CustomOpenAIProvider(OpenAICompatibleProvider):
         return url.rstrip("/")
 
     def _resolve_api_key(self) -> str:
-        """Resolve the API key (many local servers accept any non-empty string)."""
-        key = self._get_setting("api_key") or resolve_provider_key(
-            "CUSTOM_OPENAI_API_KEY", config.custom_openai_api_key
-        )
+        """Resolve the API key (many local servers accept any non-empty string).
+
+        A provider built from a run's own settings has only that run's key (#22652).
+        """
+        key = self._get_setting("api_key")
+        if not key and not self.settings.get(SCOPED_CREDENTIALS_KEY):
+            key = resolve_provider_key("CUSTOM_OPENAI_API_KEY", config.custom_openai_api_key)
         return key or "none"
 
 

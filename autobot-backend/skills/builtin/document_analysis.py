@@ -21,7 +21,8 @@ detection and page structure rather than reimplementing either.
 ``_resolve_path`` validates against ``PROJECT_ALLOWED_ROOTS`` **and** the
 configured data root (#15293). ``_emit_document_uploaded``
 (``api/files.py``) always fires this trigger with a path under
-``SANDBOXED_ROOT``, a subdirectory of ``config.path.data_path`` — never under
+``sandbox_root()``, a subdirectory of ``config.path.data_path`` (or of the
+redirected runtime-data root when one is set, as in a test run) — never under
 the code tree. In a checkout the two coincide (``AUTOBOT_DATA_DIR`` unset, so
 ``data_path`` resolves under ``project_root()``), which is why the mismatch
 was invisible in development. The ansible-deployed layout sets
@@ -138,6 +139,8 @@ class DocumentAnalysisSkill(BaseSkill):
             return None, {"success": False, "error": str(exc)}
 
         unreadable = self._unreadable_error(extracted)
+        if unreadable:
+            logger.warning("Nothing to read in %s: %s", path.name, unreadable["error"])
         return (None, unreadable) if unreadable else (extracted, None)
 
     def _resolve_path(self, raw_path: Any) -> Tuple[Path | None, Dict[str, Any] | None]:

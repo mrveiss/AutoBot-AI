@@ -10,6 +10,8 @@ package both can reach -- so a new family is added once.
 
 from typing import Any, List
 
+from autobot_shared.redis_utils import decode_redis_value
+
 FACT_COLLECTIONS_PREFIX = "fact:collections:"  # set of collection ids per fact
 FACT_ORIGIN_SESSION_PREFIX = "fact:origin:session:"  # string: the session that created a fact
 FACT_VERSIONS_PREFIX = "fact:versions:"  # list of version snapshots
@@ -45,7 +47,7 @@ def is_fact_key(key: Any) -> bool:
     costs no round trip and no production id starts with one of those four namespaced prefixes. A WRONGTYPE
     ``hgetall`` on a non-hash family would fail the whole pipelined batch.
     """
-    text = key.decode("utf-8") if isinstance(key, bytes) else key
+    text = decode_redis_value(key)
     return text.startswith("fact:") and not text.startswith(NON_HASH_FACT_PREFIXES)
 
 

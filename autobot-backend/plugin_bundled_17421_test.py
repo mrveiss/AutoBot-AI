@@ -14,13 +14,14 @@ import time
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
 
 import plugin_enable_gate as peg
 import plugin_enable_state as pes
 import plugin_previous_start as pps
 from autobot_shared import backend_start_marker as marker
 from autobot_shared.plugin_sdk import PluginLoader, PluginManifest
+from plugin_paths import CORE_MANIFEST_NAME
+from testkit.sqlite_file_db import file_db_url
 from user_management.models.base import Base
 from user_management.models.plugin_enable_state import PluginEnableState
 
@@ -35,8 +36,8 @@ class RecordingAudit:
 
 
 @pytest_asyncio.fixture
-async def store():
-    engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)  # canonical: ignore py-adhoc-db-engine
+async def store(tmp_path):
+    engine = create_async_engine(file_db_url(tmp_path))  # canonical: ignore py-adhoc-db-engine
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all, tables=[PluginEnableState.__table__])
     factory = async_sessionmaker(engine, expire_on_commit=False)  # canonical: ignore py-adhoc-db-engine
@@ -67,6 +68,11 @@ def _plugin(root, name):
     (root / name / "plugin.json").write_text(json.dumps(data), encoding="utf-8")
 
 
+def _ship(core, names):
+    """Write the shipped-core list beside *core*, as the plugins sync does (#21962)."""
+    (core.parent / CORE_MANIFEST_NAME).write_text(json.dumps(sorted(names)), encoding="utf-8")
+
+
 def _gate(store, core):
     return peg.DatabaseEnableGate(store, core_roots=[core])
 
@@ -82,6 +88,7 @@ async def test_a_fresh_install_enables_bundled_plugins_and_third_party_waits(sto
     core, third = tmp_path / "core-plugins", tmp_path / "community-plugins"
     _plugin(core, "bundled_a")
     _plugin(third, "third_b")
+    _ship(core, ["bundled_a"])
     assert await _admit(_gate(store, core), core, third) == ["bundled_a"]
     assert await store.enabled_names() == {"bundled_a"}
     bundled = [e for e in audit.entries if e["resource"] == "plugin:bundled_a"]
@@ -93,6 +100,7 @@ async def test_a_fresh_install_enables_bundled_plugins_and_third_party_waits(sto
 async def test_an_admin_disabled_bundled_plugin_stays_off_across_restarts(store, audit, tmp_path, fresh_install):
     core = tmp_path / "core-plugins"
     _plugin(core, "bundled_a")
+    _ship(core, ["bundled_a"])
     gate = _gate(store, core)
     assert await _admit(gate, core) == ["bundled_a"]
     await store.put([("bundled_a", False, pes.SOURCE_ADMIN, "root")])
@@ -108,6 +116,7 @@ async def test_a_plugin_symlinked_into_the_core_root_is_not_bundled(store, audit
     core.mkdir()
     _plugin(outside, "linked_c")
     (core / "linked_c").symlink_to(outside / "linked_c", target_is_directory=True)
+    _ship(core, ["linked_c"])  # shipped by name, so only the symlink can keep it out
     manifest = PluginManifest(
         name="linked_c", version="1.0.0", display_name="c", description="c", author="mrveiss", entry_point="linked_c"
     )

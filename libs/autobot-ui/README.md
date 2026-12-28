@@ -114,12 +114,30 @@ const { announce } = useAnnounce()
   (adapter: `--tooltip-*`, `--z-tooltip`). The kit holds no strings; pass `text` or the `content` slot.
 - `useAnnounce()` is the single screen-reader announcer (body-level `aria-live` region).
 
+## Choosing between options
+
+| The user | Use |
+|---|---|
+| picks one of 2 to 5 options that are all in view (a layout, a depth, a mode) | `BaseSegmented` |
+| switches between panels of content | `BaseTabs` |
+| turns one option on or off by itself | `BaseChip` |
+| applies a setting at once, on or off | `BaseSwitch` |
+| picks one of more options than fit in a row | `BaseSelectMenu` |
+
+`BaseSegmented` (#22021) was chosen over a documented group of pressed `BaseButton`s: it is made of native radio
+inputs, so exclusive choice, arrow keys and "2 of 3" come from the browser and no screen writes them again. The
+chosen segment looks as the mockups draw it (`.seg.on`): a surface fill, a border and heavier text. Always name the
+group, with `aria-label` or with `aria-labelledby` where its label is on screen.
+
 ## Density
 
-Density is a token scope, never a prop. Comfortable is the `:root` default; the app's
-`[data-layout-density="compact"|"spacious"]` attribute scopes
-(`autobot-frontend/src/assets/css/themes/preferences.css`) redefine only spacing and density
-tokens. Primitives consume them (`--aui-card-padding`, `--aui-table-row-h`,
+Density is a token scope, never a prop. `src/tokens/density.css` is the one home of the numbers;
+the adapter imports it, so both apps load the same file and neither restates a size. Comfortable is
+the `:root` default, and `[data-layout-density="compact"|"spacious"]` on `<html>` or on a region
+changes the spacing unit and the table metrics. Everything else (`--spacing-xs` to `--spacing-2xl`,
+page edges, card padding) is a multiple of the unit. An app sets only how many units it wants:
+`--card-padding-steps`, `--content-padding-x-steps`, `--content-padding-y-steps`.
+Primitives consume the result (`--aui-density-unit`, `--aui-card-padding`, `--aui-table-row-h`,
 `--aui-table-cell-py`, mapped in `src/tokens/adapter.css`) and never learn density exists.
 Do not add `.density-*` classes: that would define density twice.
 
@@ -138,9 +156,12 @@ attribute, and the primitive's stylesheet targets it (`[data-slot="card-body"] {
 | Primitive | Parts |
 |---|---|
 | `BaseCard` | `card`, `card-header`, `card-heading`, `card-title`, `card-subtitle`, `card-actions`, `card-body`, `card-footer` |
-| `BaseTable` | `table`, `table-controls`, `table-tools`, `table-sr`, `table-scroll`, `table-grid`, `table-caption`, `table-head-cell`, `table-check`, `table-checkbox`, `table-sort`, `table-arrow`, `table-row`, `table-cell`, `table-state`, `table-footer` |
+| `BaseTable` | `table`, `table-controls`, `table-tools`, `table-sr`, `table-scroll`, `table-grid`, `table-caption`, `table-head-cell`, `table-check`, `table-checkbox`, `table-sort`, `table-arrow`, `table-row`, `table-toggle`, `table-detail`, `table-cell`, `table-state`, `table-footer` |
 | `PageHeader` | `page-header`, `page-header-breadcrumb`, `page-header-row`, `page-header-start`, `page-header-text`, `page-header-eyebrow`, `page-header-title`, `page-header-title-text`, `page-header-subtitle`, `page-header-actions`, `page-header-toolbar` |
 | `BaseInput` | `input`, `input-label`, `input-asterisk`, `input-control`, `input-affix`, `input-field`, `input-clear`, `input-error`, `input-helper` |
+| `BaseTextarea` | `textarea` |
+| `BaseCheckbox` | `checkbox`, `checkbox-box`, `checkbox-input`, `checkbox-mark`, `checkbox-label` |
+| `BaseSegmented` | `segmented`, `segmented-item`, `segmented-input`, `segmented-label` |
 | `EmptyState` | `empty`, `empty-icon`, `empty-title`, `empty-description`, `empty-actions` |
 | `BaseButton` | `button`, `button-label`, `button-spinner` |
 | `BaseBadge` | `badge`, `badge-remove` |

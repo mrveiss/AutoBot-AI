@@ -36,6 +36,7 @@ from typing import Any, Callable, Iterator, Optional
 
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
+from utils.chromadb_seq_id import count_undecodable, register_decoder, select_expr
 
 logger = get_logger(__name__)
 
@@ -72,7 +73,7 @@ def _open_db(chroma_path: Path, autocommit: bool = False) -> Iterator[Optional[s
     if not db_file.exists():
         yield None
         return
-    conn = sqlite3.connect(str(db_file), isolation_level=None if autocommit else "")
+    conn = sqlite3.connect(str(db_file), isolation_level=None if autocommit else "")  # sqlite-defaults: ChromaDB's file
     try:
         yield conn
     finally:
@@ -189,6 +190,7 @@ _SCHEMA_OBJECTS_SQL = (
     "SELECT sql FROM sqlite_master WHERE tbl_name = 'embeddings' "
     "AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY type, name"
 )
+_BLOB_ROW_SQL = "SELECT 1 FROM embeddings WHERE typeof(seq_id) = 'blob' LIMIT 1"
 _LEFTOVER_UNACCOUNTED_SQL = (
     "SELECT COUNT(*) FROM embeddings_fix f WHERE NOT EXISTS ("
     "SELECT 1 FROM embeddings e WHERE e.id = f.id "
@@ -238,12 +240,25 @@ def _copy_rows(conn: sqlite3.Connection) -> bool:
     if extra:
         logger.error("embeddings has columns %s that the rebuilt table lacks; refusing to drop them", extra)
         return False
+    register_decoder(conn)
+    if bad := count_undecodable(conn):
+        logger.error("embeddings has %d row(s) whose seq_id cannot be decoded to an INTEGER; leaving them alone", bad)
+        return False
     names = ", ".join(f'"{c}"' for c in new_cols if c in old_cols)
+    values = ", ".join(select_expr(c) for c in new_cols if c in old_cols)
     # Identifiers, not values: column names read from the table's own schema, each double-quoted.
     insert_sql = f"INSERT INTO embeddings_fix ({names})"  # nosec B608  # nosemgrep: autobot-sql-string-format
-    copy_sql = f"{insert_sql} SELECT {names} FROM embeddings"  # nosec B608  # nosemgrep: autobot-sql-string-format
+    copy_sql = f"{insert_sql} SELECT {values} FROM embeddings"  # nosec B608  # nosemgrep: autobot-sql-string-format
     conn.execute(copy_sql)
     return True
+
+
+def _needs_seq_id_rebuild(conn: sqlite3.Connection) -> bool:
+    """True while seq_id is declared BLOB, or any row still stores a BLOB (an earlier copy kept them)."""
+    declared = _column_types(conn, "embeddings").get("seq_id")
+    if declared is None:
+        return False
+    return declared.upper() == "BLOB" or bool(conn.execute(_BLOB_ROW_SQL).fetchone())
 
 
 def _swap_tables(conn: sqlite3.Connection) -> None:
@@ -297,7 +312,7 @@ def _fix_seq_id_blob_type(chroma_path: Path) -> bool:
     with _open_db(chroma_path, autocommit=True) as conn:
         if conn is None:
             return True
-        if _column_types(conn, "embeddings").get("seq_id", "").upper() != "BLOB":
+        if not _needs_seq_id_rebuild(conn):
             return not (_table_exists(conn, "embeddings_fix") and not _table_exists(conn, "embeddings"))
         if not _rebuild_in_transaction(conn):
             return False
@@ -345,16 +360,22 @@ def _infer_hnsw_dimensionality(segment_dir: Path) -> int:
 # only its OWN read, performed solely to patch legacy metadata shapes before
 # ChromaDB's loader runs (#1390).
 #
-# Trust boundary: the file lives under the local ChromaDB persist directory,
-# which resolves under the SSOT/legacy data roots excluded from the filesystem
-# MCP bridge (api/filesystem_mcp.py _EXCLUDED_DIR_PATHS, #14081/#14124). The only
-# writers are ChromaDB's own segment code and this function, both running inside
-# the backend process -- there is no known external write path today. Because
+# Trust boundary: the default persist directory is the RELATIVE path
+# "data/chromadb", so where the file lies depends on the directory the backend is
+# started in. The filesystem MCP bridge excludes the data roots
+# (api/filesystem_mcp.py _EXCLUDED_DIR_PATHS, #14081/#14124); it covers this file
+# only while the start directory puts it under one of them (#14438, #18308). Do
+# not count on that exclusion. The only known writers are ChromaDB's own segment
+# code and this function, both running inside the backend process. Because
 # "no known path today" is not proof for tomorrow (#14124's own history), the
 # read here is restricted rather than trusted outright: find_class allows
 # exactly ChromaDB's PersistentData class and nothing else, so a file written
 # by anything other than ChromaDB's own persistence code fails closed instead
 # of executing arbitrary code during deserialization.
+#
+# Revisit (#14438): ChromaDB has a restricted unpickler of its own on its main
+# branch. Once the version in constraints/shared.txt contains it, decide whether
+# this class stays as a second layer.
 _ALLOWED_HNSW_PICKLE_CLASSES = frozenset(
     {
         ("chromadb.segment.impl.vector.local_persistent_hnsw", "PersistentData"),

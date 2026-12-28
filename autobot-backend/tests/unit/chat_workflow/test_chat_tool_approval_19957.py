@@ -77,10 +77,15 @@ async def _planned(graph, call):
 
 @pytest.mark.parametrize(
     ("raw", "expected"),
-    [(None, True), ("1", True), ("true", True), ("YES", True), ("0", False), ("false", False), ("", False)],
-)
-def test_the_approval_gate_is_on_unless_switched_off(raw, expected):
-    assert approval_gate_enabled(raw) is expected
+    [(None, True), ("", True), ("  ", True), ("1", True), ("true", True), ("YES", True), ("on", True),
+     ("ture", True), ("enabled", True), ("0", False), ("false", False), ("no", False), (" OFF ", False)],
+)  # fmt: skip
+def test_the_approval_gate_is_on_unless_switched_off(monkeypatch, raw, expected):
+    if raw is None:
+        monkeypatch.delenv("AUTOBOT_CHAT_APPROVAL_GATE", raising=False)
+    else:
+        monkeypatch.setenv("AUTOBOT_CHAT_APPROVAL_GATE", raw)
+    assert approval_gate_enabled() is expected
 
 
 @pytest.mark.asyncio
@@ -365,12 +370,14 @@ def test_a_refused_result_fails_the_plan_step():
 async def test_a_pass_where_every_call_was_refused_settles_the_plan_step():
     from unittest.mock import AsyncMock
 
+    from chat_workflow import graph_planner
+
     graph = _graph()
     settle = AsyncMock(return_value={"plan_progress": {"block": "", "step_id": None}})
     state = _state(
         [dict(CLICK, needs_approval=True)], approval_decision={"approved": False, "reason": "no", "bound": []}
     )
-    with patch.object(graph, "advance_after_tools", settle):
+    with patch.object(graph_planner, "advance_after_tools", settle):
         out = await graph.execute_tools(state, {"configurable": {"manager": object()}})
     (_manager_arg, _state_arg, entries), _ = settle.await_args
     assert [e["status"] for e in entries] == ["refused"]

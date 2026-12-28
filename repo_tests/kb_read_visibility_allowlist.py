@@ -114,12 +114,12 @@ _RESEARCH_QUARANTINE = (
 
 ALLOWLIST: dict[tuple[str, str], str] = {
     ("autobot-backend/advanced_rag_optimizer.py", "AdvancedRAGOptimizer._perform_semantic_search"): _RAG_LEG,
-    ("autobot-backend/advanced_rag_optimizer.py", "AdvancedRAGOptimizer._retrieve_hybrid_results"): _RAG_LEG,
+    ("autobot-backend/rag_optimizer_keyword_leg.py", "KeywordLegMixin._keyword_leg"): _RAG_LEG,
     ("autobot-backend/agents/kb_librarian/librarian.py", "KBLibrarian.get_tool_instructions"): _LIBRARIAN_UNCALLED,
     ("autobot-backend/agents/kb_librarian/librarian.py", "KBLibrarian.search_tool_knowledge"): _LIBRARIAN_UNCALLED,
     ("autobot-backend/agents/kb_librarian/stable_ids.py", "_adopt_duplicate"): _SYSTEM_IMPORT,
     ("autobot-backend/ai_hardware_accelerator.py", "AIHardwareAccelerator._gpu_semantic_search"): _T2,
-    ("autobot-backend/api/chat_knowledge.py", "_preserve_single_fact"): _PRESERVE,
+    ("autobot-backend/api/chat_knowledge_session_facts.py", "_preserve_single_fact"): _PRESERVE,
     (
         "autobot-backend/api/chat_sessions.py",
         "get_share_preview",
@@ -234,10 +234,21 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("autobot-backend/knowledge_sync_replacement.py", "_delete_one"): (
         "NOT_USER_FACING: the sync reads a fact it is replacing, to check it is untouched before deleting it"
     ),
+    ("autobot-backend/knowledge_sync_removal_proposals.py", "live_fact_ids"): (
+        "NOT_USER_FACING: the sync (a service user) checks which proposed fact ids still exist; "
+        "returns ids only, no content reaches a user or prompt (#20028)"
+    ),
+    ("autobot-backend/knowledge_sync_removal_proposals.py", "_remove_one"): (
+        "NOT_USER_FACING: the executor of a human-approved removal reads the fact to check protection "
+        "before deleting it; the content is never returned (#20028)"
+    ),
+    ("autobot-backend/knowledge_sync_removal_proposals.py", "_set_mark"): (
+        "NOT_USER_FACING: withholds or releases a fact of a removal proposal (#22384); the fact is read to check "
+        "its flag and protection, and its content is never returned"
+    ),
     ("autobot-backend/mcp_server/autobot_server.py", "AutoBotMCPServer._kb_get_document"): _MCP_NON_PRIVATE,
     ("autobot-backend/mcp_server/autobot_server.py", "AutoBotMCPServer._kb_search"): _MCP_NON_PRIVATE,
-    ("autobot-backend/npu_semantic_search.py", "NPUSemanticSearch._handle_search_error"): _T2,
-    ("autobot-backend/npu_semantic_search.py", "NPUSemanticSearch._perform_vector_search"): _T2,
+    ("autobot-backend/npu_cpu_fallback.py", "cpu_search"): _T2,
     (
         "autobot-backend/services/claim_classifier.py",
         "ClaimClassifier._search_knowledge_base",
@@ -287,7 +298,7 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("autobot-backend/memory/ownership_reassign.py", "_reassign_chroma_store"): _RAW_ADMIN_MEMORY,
     ("autobot-backend/services/semantic_query_cache.py", "SemanticQueryCache.lookup"): _RAG_CACHE,
     ("autobot-backend/services/semantic_query_cache.py", "SemanticQueryCache._maybe_evict"): _CACHE_EVICT,
-    ("autobot-backend/services/semantic_query_cache.py", "SemanticQueryCache.clear"): _RAW_ADMIN,
+    ("autobot-backend/services/semantic_query_cache.py", "SemanticQueryCache._collect_entries"): _RAW_ADMIN,
     ("autobot-backend/services/topic_retrieval_cache.py", "TopicRetrievalCache.lookup"): _RAG_CACHE,
     ("autobot-backend/services/topic_retrieval_cache.py", "TopicRetrievalCache._maybe_evict"): _CACHE_EVICT,
     ("autobot-backend/services/kb_watch_ingest.py", "remove_watched_file"): _WATCH_RECONCILE,

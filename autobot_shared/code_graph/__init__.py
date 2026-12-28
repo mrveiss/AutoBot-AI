@@ -11,8 +11,11 @@ name nodes the same way instead of maintaining incompatible schemes.
 
 from autobot_shared.code_graph.identity import (
     compute_node_id,
+    import_from_targets,
+    module_path_from_file,
     module_path_from_rel_path,
     project_relative_path,
+    resolve_import_from_module,
 )
 from autobot_shared.code_graph.resolver import (
     COMMON_THIRD_PARTY,
@@ -29,6 +32,9 @@ from autobot_shared.code_graph.resolver import (
 
 __all__ = [
     "compute_node_id",
+    "import_from_targets",
+    "module_path_from_file",
+    "resolve_import_from_module",
     "module_path_from_rel_path",
     "project_relative_path",
     "COMMON_THIRD_PARTY",

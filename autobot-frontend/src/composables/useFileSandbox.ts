@@ -9,6 +9,7 @@ import { createLogger } from '@/utils/debugUtils'
 import { extractApiErrorMessage } from '@/utils/errorExtract'
 import { getApiBase } from '@/config/ssot-config'
 import { useLoadingState } from '@/composables/useLoadingState'
+import i18n from '@/i18n'
 
 const logger = createLogger('useFileSandbox')
 
@@ -61,7 +62,7 @@ export function useFileSandbox() {
     try {
       return await api.get<SandboxFileInfo>(`${API}/view/${encodeURIComponent(path)}`)
     } catch (err: unknown) {
-      error.value = extractApiErrorMessage(err, 'Failed to view file')
+      error.value = extractApiErrorMessage(err, i18n.global.t('sandboxFileTree.errors.viewFile'))
       logger.error('View file error:', err)
       return null
     }
@@ -72,7 +73,7 @@ export function useFileSandbox() {
     try {
       return await api.get<SandboxPreview>(`${API}/preview?path=${encodeURIComponent(path)}`)
     } catch (err: unknown) {
-      error.value = extractApiErrorMessage(err, 'Failed to preview file')
+      error.value = extractApiErrorMessage(err, i18n.global.t('sandboxFileTree.errors.previewFile'))
       logger.error('Preview file error:', err)
       return null
     }
@@ -86,7 +87,7 @@ export function useFileSandbox() {
         const data = await api.get<SandboxTreeNode[]>(url)
         tree.value = data ?? []
       } catch (err: unknown) {
-        error.value = extractApiErrorMessage(err, 'Failed to load tree')
+        error.value = extractApiErrorMessage(err, i18n.global.t('sandboxFileTree.errors.loadTree'))
         logger.error('Get tree error:', err)
       }
     })
@@ -99,7 +100,7 @@ export function useFileSandbox() {
         const data = await api.get<SandboxStats>(`${API}/stats`)
         stats.value = data ?? null
       } catch (err: unknown) {
-        error.value = extractApiErrorMessage(err, 'Failed to load stats')
+        error.value = extractApiErrorMessage(err, i18n.global.t('sandboxFileTree.errors.loadStats'))
         logger.error('Get stats error:', err)
       }
     })
@@ -116,7 +117,7 @@ export function useFileSandbox() {
         await getTree()
         return true
       } catch (err: unknown) {
-        error.value = extractApiErrorMessage(err, 'Rename failed')
+        error.value = extractApiErrorMessage(err, i18n.global.t('sandboxFileTree.errors.rename'))
         logger.error('Rename error:', err)
         return false
       }
@@ -131,7 +132,7 @@ export function useFileSandbox() {
         await getTree()
         return true
       } catch (err: unknown) {
-        error.value = extractApiErrorMessage(err, 'Delete failed')
+        error.value = extractApiErrorMessage(err, i18n.global.t('sandboxFileTree.errors.delete'))
         logger.error('Delete error:', err)
         return false
       }
@@ -149,7 +150,7 @@ export function useFileSandbox() {
         await getTree()
         return true
       } catch (err: unknown) {
-        error.value = extractApiErrorMessage(err, 'Failed to create directory')
+        error.value = extractApiErrorMessage(err, i18n.global.t('sandboxFileTree.errors.createDirectory'))
         logger.error('Create directory error:', err)
         return false
       }

@@ -4,7 +4,8 @@
 # Author: mrveiss
 """torch / torchvision have ONE home: a coupled pair in ``constraints/shared.txt`` (#19330).
 
-Maintainer decision 2026-10-26: 2.14.1 / 0.29.1. The pair used to be pinned in seven places at
+Maintainer decision 2026-10-26: 2.14.1 / 0.29.2 (the 2.14 pair's patch release, #20690).
+The pair used to be pinned in seven places at
 three patch levels -- 2.12.1 in the backend image (#19072), 2.14.0 on GPU hosts, 2.14.1 elsewhere.
 
 Requirements files are guarded by ``scripts/check_constraint_drift.py`` (a constrained package
@@ -77,7 +78,7 @@ def pair() -> dict[str, tuple[int, int, int]]:
 
 
 def test_the_home_holds_the_decided_coupled_pair() -> None:
-    assert pair() == {"torch": (2, 14, 1), "torchvision": (0, 29, 1)}, "maintainer decision 2026-10-26 (#19330)"
+    assert pair() == {"torch": (2, 14, 1), "torchvision": (0, 29, 2)}, "maintainer decision 2026-10-26 (#19330)"
 
 
 def test_torchvision_is_built_for_the_pinned_torch() -> None:

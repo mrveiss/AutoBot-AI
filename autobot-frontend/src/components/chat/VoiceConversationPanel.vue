@@ -11,7 +11,7 @@
 <template>
   <aside
     ref="panelRef"
-    class="voice-panel adv w-70 min-w-70 max-w-70 h-full flex flex-col bg-autobot-bg-card border-s border-autobot-border"
+    class="voice-panel adv w-70 min-w-70 max-w-70 h-full flex flex-col bg-autobot-bg-elevated border-s border-autobot-border"
     tabindex="-1"
     :aria-label="$t('chat.voice.title')"
     @keydown.escape="close"
@@ -46,6 +46,8 @@
     <VoiceConversationNotices
       class="px-3 shrink-0"
       :error="voice.errorMessage.value"
+      :notices="voice.transcriptionNotices.value"
+      @dismiss-notice="voice.dismissNotice"
       :show-insecure-context="view.showInsecureContextWarning.value"
       :origin="origin"
     />

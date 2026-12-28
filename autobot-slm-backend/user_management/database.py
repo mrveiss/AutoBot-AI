@@ -12,133 +12,65 @@ Two SQLAlchemy async engines:
 Pool sizes are coordinated via SSOT config (#2860).
 """
 
+import asyncio
 import logging
-import threading
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import (
-    AsyncEngine,
-    AsyncSession,
-    async_sessionmaker,
-    create_async_engine,
-)
+from sqlalchemy import MetaData
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from autobot_shared.db_session import async_session_scope
-from autobot_shared.ssot_config import database_pool_settings
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.user_management.database import (
+    LazyEngine,
+    UsersDatabaseHealth,
+    create_pooled_engine,
+    users_database_health,
+    verify_engine,
+)
 from user_management.config import get_autobot_db_config, get_slm_db_config
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
-# Global engine instances
-_slm_engine: AsyncEngine | None = None
-_autobot_engine: AsyncEngine | None = None
-
-# Session makers
-_slm_session_maker: async_sessionmaker[AsyncSession] | None = None
-_autobot_session_maker: async_sessionmaker[AsyncSession] | None = None
-
-# Locks for thread-safe lazy initialization (#2854).
-# threading.Lock is required: these synchronous getters can be called from
-# thread-pool workers (e.g. startup hooks) as well as the main asyncio thread.
-_slm_engine_lock = threading.Lock()
-_autobot_engine_lock = threading.Lock()
-_slm_session_maker_lock = threading.Lock()
-_autobot_session_maker_lock = threading.Lock()
+# Engine + session maker per database, each behind its own lazy double-checked
+# holder (#2854, shared in #22559).
+_slm = LazyEngine()
+_autobot = LazyEngine()
 
 
-def _get_pool_config() -> dict:
-    """Database pool settings from SSOT config (#2860).
+def _build_slm_engine() -> AsyncEngine:
+    """Create the SLM (local) database engine."""
+    engine = create_pooled_engine(get_slm_db_config().url)
+    logger.info("Created SLM database engine")
+    return engine
 
-    Thin alias over the canonical ``autobot_shared.ssot_config`` helper: this
-    body was byte-identical here and in the sibling backend (#12645), so a
-    tuning change had to be made twice or it silently applied to one engine.
-    Kept as a named function because callers reference it.
-    """
-    return database_pool_settings()
+
+def _build_autobot_engine() -> AsyncEngine:
+    """Create the AutoBot (users) database engine."""
+    engine = create_pooled_engine(get_autobot_db_config().url)
+    logger.info("Created AutoBot database engine")
+    return engine
 
 
 def get_slm_engine() -> AsyncEngine:
-    """Get or create SLM database engine (local).
-
-    Thread-safe: uses _slm_engine_lock to prevent double-initialization (#2854).
-    """
-    global _slm_engine
-    if _slm_engine is None:
-        with _slm_engine_lock:
-            if _slm_engine is None:
-                config = get_slm_db_config()
-                pool = _get_pool_config()
-                _slm_engine = create_async_engine(
-                    config.url,
-                    echo=False,
-                    pool_size=pool["pool_size"],
-                    max_overflow=pool["max_overflow"],
-                    pool_recycle=pool["pool_recycle"],
-                    pool_timeout=pool["pool_timeout"],
-                    pool_pre_ping=True,
-                    # #10491: command_timeout bounds pre_ping so a WSL-dropped
-                    # idle connection fails fast instead of hanging ~30s.
-                    connect_args={"timeout": 10, "command_timeout": 10},
-                )
-                logger.info("Created SLM database engine")
-    return _slm_engine
+    """Get or create SLM database engine (local)."""
+    return _slm.engine(_build_slm_engine)
 
 
 def get_autobot_engine() -> AsyncEngine:
-    """Get or create AutoBot database engine (remote on Redis VM).
-
-    Thread-safe: uses _autobot_engine_lock to prevent double-initialization (#2854).
-    """
-    global _autobot_engine
-    if _autobot_engine is None:
-        with _autobot_engine_lock:
-            if _autobot_engine is None:
-                config = get_autobot_db_config()
-                pool = _get_pool_config()
-                _autobot_engine = create_async_engine(
-                    config.url,
-                    echo=False,
-                    pool_size=pool["pool_size"],
-                    max_overflow=pool["max_overflow"],
-                    pool_recycle=pool["pool_recycle"],
-                    pool_timeout=pool["pool_timeout"],
-                    pool_pre_ping=True,
-                    # #10491: command_timeout bounds pre_ping so a WSL-dropped
-                    # idle connection fails fast instead of hanging ~30s.
-                    connect_args={"timeout": 10, "command_timeout": 10},
-                )
-                logger.info("Created AutoBot database engine")
-    return _autobot_engine
+    """Get or create AutoBot database engine (remote on Redis VM)."""
+    return _autobot.engine(_build_autobot_engine)
 
 
 def get_slm_session_maker() -> async_sessionmaker[AsyncSession]:
-    """Get SLM session maker.
-
-    Thread-safe: uses _slm_session_maker_lock to prevent double-initialization (#2854).
-    """
-    global _slm_session_maker
-    if _slm_session_maker is None:
-        with _slm_session_maker_lock:
-            if _slm_session_maker is None:
-                engine = get_slm_engine()
-                _slm_session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-    return _slm_session_maker
+    """The SLM database's session factory, built on first use and shared by the process."""
+    return _slm.session_maker(_build_slm_engine)
 
 
 def get_autobot_session_maker() -> async_sessionmaker[AsyncSession]:
-    """Get AutoBot session maker.
-
-    Thread-safe: uses _autobot_session_maker_lock to prevent double-initialization (#2854).
-    """
-    global _autobot_session_maker
-    if _autobot_session_maker is None:
-        with _autobot_session_maker_lock:
-            if _autobot_session_maker is None:
-                engine = get_autobot_engine()
-                _autobot_session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-    return _autobot_session_maker
+    """The main AutoBot database's session factory, read by the SLM; built on first use."""
+    return _autobot.session_maker(_build_autobot_engine)
 
 
 @asynccontextmanager
@@ -174,38 +106,53 @@ async def get_autobot_db() -> AsyncGenerator[AsyncSession, None]:
         yield session
 
 
-async def health_check_slm() -> bool:
-    """Check SLM database connection health."""
-    try:
-        async with get_slm_session() as session:
-            await session.execute(text("SELECT 1"))
-        return True
-    except Exception as e:
-        logger.error("SLM database health check failed: %s", e)
-        return False
+async def prepare_slm_users_database(metadata: MetaData) -> None:
+    """Startup: wait until the SLM users database answers, then create its missing tables (#23429).
+
+    A database that is still coming up is retried; a refused password or a missing database raises at once.
+    """
+    engine = get_slm_engine()
+    await verify_engine(engine)
+    async with engine.begin() as conn:
+        await conn.run_sync(metadata.create_all)
 
 
-async def health_check_autobot() -> bool:
-    """Check AutoBot database connection health."""
+async def verify_autobot_users_database() -> None:
+    """Startup: the same check for AutoBot's users database, in the background and never fatal (#23429).
+
+    The SLM manages a fleet before AutoBot is installed, and while AutoBot is down, so it only reports the fault.
+    """
     try:
-        async with get_autobot_session() as session:
-            await session.execute(text("SELECT 1"))
-        return True
-    except Exception as e:
-        logger.error("AutoBot database health check failed: %s", e)
-        return False
+        await verify_engine(get_autobot_engine(), level=logging.WARNING)
+    except Exception as exc:
+        logger.warning(
+            "AutoBot's users database is not usable (%s): the SLM runs, but its pages for AutoBot users and teams "
+            "do not work until the database answers",
+            type(exc).__name__,
+        )
+
+
+async def health_check_slm() -> UsersDatabaseHealth:
+    """The SLM users database, which holds the SLM's own logins."""
+    return await users_database_health(get_slm_engine, "SLM users")
+
+
+async def health_check_autobot() -> UsersDatabaseHealth:
+    """AutoBot's users database, which the SLM's pages for AutoBot users and teams read."""
+    return await users_database_health(get_autobot_engine, "AutoBot users")
+
+
+async def users_databases_health() -> dict[str, UsersDatabaseHealth]:
+    """Both checks at once, keyed by database."""
+    slm, autobot = await asyncio.gather(health_check_slm(), health_check_autobot())
+    return {"slm_users": slm, "autobot_users": autobot}
 
 
 async def close_engines() -> None:
-    """Close all database engines (for graceful shutdown)."""
-    global _slm_engine, _autobot_engine
-    if _slm_engine is not None:
-        await _slm_engine.dispose()
-        _slm_engine = None
+    """Close all database engines and drop their session makers (for graceful shutdown)."""
+    if await _slm.dispose():
         logger.info("Closed SLM database engine")
-    if _autobot_engine is not None:
-        await _autobot_engine.dispose()
-        _autobot_engine = None
+    if await _autobot.dispose():
         logger.info("Closed AutoBot database engine")
 
 

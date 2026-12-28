@@ -70,10 +70,11 @@ vi.mock('@/composables/useLoadingState', () => ({
   }),
 }))
 
-vi.mock('@/utils/errorExtract', () => ({
-  extractApiErrorMessage: (err: unknown, fallback: string) =>
-    err instanceof Error ? err.message : fallback,
-}))
+// The #23023 contract: an HttpError shows its backend detail or the fallback, never its `HTTP <status>` log text.
+vi.mock('@/utils/errorExtract', async () => {
+  const { httpErrorText } = await import('@autobot/ui')
+  return { extractApiErrorMessage: (err: unknown, fallback: string) => httpErrorText(err, fallback) }
+})
 
 describe('useAutoResearch', () => {
   beforeEach(() => {

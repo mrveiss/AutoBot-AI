@@ -91,12 +91,13 @@ def _path_root(arg: ast.AST, tree: ast.Module, path: Path) -> Path | None:
     """The directory one ``sys.path.insert``/``append`` argument names, or None if not statically known."""
     is_str_call = isinstance(arg, ast.Call) and isinstance(arg.func, ast.Name) and arg.func.id == "str" and arg.args
     expr = arg.args[0] if is_str_call else arg
+    names = _assignments(tree)
     if isinstance(expr, ast.Name):
-        expr = _assignments(tree).get(expr.id)
+        expr = names.get(expr.id)
     if expr is None:
         return None
     try:
-        return _resolve_path_expr(expr, path)
+        return _resolve_path_expr(expr, path, names)
     except AssertionError:
         return None
 
@@ -223,7 +224,8 @@ def test_every_allowlist_entry_still_imports_the_backend_and_has_a_reason() -> N
 
 
 _IMPORT = textwrap.dedent("""
-    import importlib.util, sys
+    import importlib.util, os, sys
+    sys.path.insert(0, os.path.dirname(sys.argv[1]))  # the sibling `repo_root_bootstrap` (#22566)
     spec = importlib.util.spec_from_file_location("backend_tool_under_test", sys.argv[1])
     spec.loader.exec_module(importlib.util.module_from_spec(spec))
     print("IMPORTED")

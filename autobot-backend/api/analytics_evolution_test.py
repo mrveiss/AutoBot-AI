@@ -6,7 +6,7 @@
 Unit tests for analytics_evolution.py source_id scoping (Issue #3436)
 
 Tests the following functionality:
-- _decode_redis_value helper function
+- decode_redis_value, as used by the evolution endpoints (its one home)
 - _parse_date_range helper function
 - no_data_response shared helper (api.analytics_shared)
 - _calculate_metric_trend helper function
@@ -36,19 +36,19 @@ def _make_shared_mock(return_path=None):
 
 
 class TestDecodeRedisValue:
-    """Tests for _decode_redis_value utility function."""
+    """Tests for decode_redis_value, which analytics_evolution imports from its one home."""
 
     def test_decodes_bytes(self):
         """Bytes value should be decoded to string."""
-        from api.analytics_evolution import _decode_redis_value
+        from api.analytics_evolution import decode_redis_value
 
-        assert _decode_redis_value(b"hello") == "hello"
+        assert decode_redis_value(b"hello") == "hello"
 
     def test_passes_through_string(self):
         """String value should pass through unchanged."""
-        from api.analytics_evolution import _decode_redis_value
+        from api.analytics_evolution import decode_redis_value
 
-        assert _decode_redis_value("world") == "world"
+        assert decode_redis_value("world") == "world"
 
 
 class TestParseDateRange:

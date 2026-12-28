@@ -27,7 +27,9 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.worker_loop import run_in_worker_loop
 from llc.models.enums import ApprovalStatus
 from llc.models.sprint import LLCProject
-from llc.services.project_disposal import dispose
+from llc.services.approval import ApprovalService
+from llc.services.code_source_removal import drain_source_removals, propose_stuck
+from llc.services.project_disposal import commit_and_drain, dispose
 from models.approval import Approval
 from user_management.database import get_async_session_factory
 from utils.celery_reliability import (
@@ -63,6 +65,7 @@ async def _async_sweep() -> int:
     """Inner async body — select due pending_disposal projects and dispose them."""
     factory = get_async_session_factory()
     disposed = 0
+    removals: list = []
     async with factory() as session:
         # A NULL disposal_scheduled_at means "no retention window" (approval-only
         # path): treat it as immediately due. A bare ``<= now`` would exclude NULL
@@ -79,11 +82,22 @@ async def _async_sweep() -> int:
         for project in result.scalars().all():
             if not await _is_disposal_allowed(project, session):
                 continue
-            await dispose(project, session)
+            removals.append(await dispose(project, session))
             disposed += 1
-        await session.commit()
+        await commit_and_drain(session, removals)  # #20160: unlink only after the commit
+        await _retry_source_removals(session)
     logger.info("Disposal sweep disposed %d project(s)", disposed)
     return disposed
+
+
+async def _retry_source_removals(session: object) -> None:
+    """Retry owed code-source removals (#22642); entries stuck past the attempt limit are proposed to a person."""
+    counts = await drain_source_removals(session)
+    approvals = await propose_stuck(session)
+    await session.commit()
+    logger.info("#22642: code source removal sweep %s", counts)
+    for approval in approvals:
+        await ApprovalService().publish_requested(approval)
 
 
 async def _is_disposal_allowed(project: LLCProject, session: object) -> bool:

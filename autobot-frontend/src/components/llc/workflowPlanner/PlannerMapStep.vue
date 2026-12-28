@@ -113,7 +113,7 @@ function noteOf(e: Event): string | null {
         </BaseButton>
       </div>
       <ul class="flex flex-wrap gap-2">
-        <li v-for="s in stepsIn(lane.key)" :key="s.key" class="flex items-center gap-1 rounded-md bg-autobot-bg-card px-2 py-1 text-sm text-autobot-text-secondary">
+        <li v-for="s in stepsIn(lane.key)" :key="s.key" class="flex items-center gap-1 rounded-md bg-autobot-bg-elevated px-2 py-1 text-sm text-autobot-text-secondary">
           <BaseInput
             :model-value="s.label"
             size="sm"
@@ -144,7 +144,7 @@ function noteOf(e: Event): string | null {
           <span>{{ laneName(plan, h.from_lane) }} &rarr; {{ laneName(plan, h.to_lane) }}</span>
           <input
             :value="h.wait_note ?? ''"
-            class="min-w-48 flex-1 rounded-md border border-autobot-border bg-autobot-bg-card px-2 py-1 text-sm text-autobot-text-primary"
+            class="min-w-48 flex-1 rounded-md border border-autobot-border bg-autobot-bg-input px-2 py-1 text-sm text-autobot-text-primary"
             :aria-label="t('llc.workflowPlanner.map.waitNote')"
             :placeholder="t('llc.workflowPlanner.map.waitNote')"
             :disabled="busy"
@@ -166,7 +166,7 @@ function noteOf(e: Event): string | null {
       <BaseInput v-model="newStep" size="sm" :label="t('llc.workflowPlanner.map.stepLabel')" />
       <select
         v-model="stepLane"
-        class="rounded-md border border-autobot-border bg-autobot-bg-card px-2 py-1.5 text-sm text-autobot-text-primary"
+        class="rounded-md border border-autobot-border bg-autobot-bg-input px-2 py-1.5 text-sm text-autobot-text-primary"
         :aria-label="t('llc.workflowPlanner.map.stepLane')"
       >
         <option v-for="l in lanes" :key="l.key" :value="l.key">{{ l.name }}</option>

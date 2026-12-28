@@ -16,6 +16,8 @@ from autobot_shared.field_encryption import (
     encrypt_field,
     is_legacy_ciphertext,
     open_tagged,
+    reseal_field,
+    reseal_tagged,
     seal_tagged,
 )
 
@@ -102,3 +104,54 @@ def test_the_field_key_is_its_own_domain_not_a_vault_key():
     assert len(field_key) == 32
     blob = encrypt_field("s3cret", context="redis:k1")
     assert decrypt_field(blob, context="redis:k1") == "s3cret"
+
+
+def _rotate(monkeypatch) -> bytes:
+    """The root key values were just sealed under; the caller then installs a new one."""
+    return base64.urlsafe_b64decode(os.environ["AUTOBOT_SECRETS_ROOT_KEY"])
+
+
+class TestResealAfterRootKeyRotation:
+    """A value sealed under the previous root key is re-sealed under the current one (#20744)."""
+
+    def _seal_then_rotate(self, monkeypatch, context="redis:k"):
+        blob = encrypt_field("s3cret", context=context)
+        old = _rotate(monkeypatch)
+        monkeypatch.setenv("AUTOBOT_SECRETS_ROOT_KEY", base64.urlsafe_b64encode(os.urandom(32)).decode())
+        return blob, old
+
+    def test_a_rotated_value_is_unreadable_until_resealed_then_reads_back(self, monkeypatch):
+        blob, old = self._seal_then_rotate(monkeypatch)
+        with pytest.raises(FieldDecryptionError):
+            decrypt_field(blob, context="redis:k")
+        fresh = reseal_field(blob, context="redis:k", previous_root_key=old)
+        assert fresh is not None and fresh != blob
+        assert decrypt_field(fresh, context="redis:k") == "s3cret"
+
+    def test_resealing_twice_changes_nothing_the_second_time(self, monkeypatch):
+        blob, old = self._seal_then_rotate(monkeypatch)
+        fresh = reseal_field(blob, context="redis:k", previous_root_key=old)
+        assert reseal_field(fresh, context="redis:k", previous_root_key=old) is None
+
+    def test_a_value_under_neither_key_raises_and_names_only_the_context(self, monkeypatch):
+        blob, _old = self._seal_then_rotate(monkeypatch)
+        with pytest.raises(FieldDecryptionError, match="redis:k") as caught:
+            reseal_field(blob, context="redis:k", previous_root_key=os.urandom(32))
+        assert "s3cret" not in str(caught.value)
+
+    def test_a_pre_binding_value_is_left_for_the_product_to_reseal(self, monkeypatch):
+        assert reseal_field("bGVnYWN5LWJsb2I", context="redis:k", previous_root_key=os.urandom(32)) is None
+
+    def test_tagged_values_keep_their_tag_and_plaintext_is_skipped(self, monkeypatch):
+        stored = seal_tagged("tok", context="redis:k")
+        old = _rotate(monkeypatch)
+        monkeypatch.setenv("AUTOBOT_SECRETS_ROOT_KEY", base64.urlsafe_b64encode(os.urandom(32)).decode())
+        fresh = reseal_tagged(stored, context="redis:k", previous_root_key=old)
+        assert fresh.startswith("enc:fe1.") and open_tagged(fresh, context="redis:k") == "tok"
+        assert reseal_tagged("plain", context="redis:k", previous_root_key=old) is None
+
+    def test_a_malformed_sealed_blob_is_one_named_failure_not_an_escape(self, monkeypatch):
+        _blob, old = self._seal_then_rotate(monkeypatch)
+        for bad in ("fe1.!!!not-base64!!!", "fe1.", "fe1.AAAA"):
+            with pytest.raises(FieldDecryptionError, match="redis:k"):
+                reseal_field(bad, context="redis:k", previous_root_key=old)

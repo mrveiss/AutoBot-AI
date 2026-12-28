@@ -7,8 +7,7 @@
  * Fleet Store
  *
  * Pinia store for global fleet state management.
- * Provides comprehensive node management including CRUD operations,
- * enrollment, certificates, events, and updates.
+ * Node management: CRUD operations, enrollment, certificates, events and updates.
  */
 
 import { defineStore } from 'pinia'
@@ -463,8 +462,9 @@ export const useFleetStore = defineStore('fleet', () => {
     try {
       const result = await api.testConnection({
         ip_address: node.ip_address,
-        ssh_user: node.ssh_user || 'root',
-        ssh_port: node.ssh_port || 22,
+        // Left out when the node has none, so the backend's configured default applies (#23436).
+        ssh_user: node.ssh_user || undefined,
+        ssh_port: node.ssh_port || undefined,
         auth_method: node.auth_method || 'password',
       })
       return result

@@ -57,6 +57,7 @@ import routers.feedback as feedback_api
 import routers.model_management as model_management_api
 from autobot_shared.api_routing.router_routes import effective_routes
 from web_fetch import FetchResult
+from web_fetch.extractors import InspectedPage
 from web_fetch.site_mapper import SiteMapResult
 
 _ADMIN, _USER = "admin", "user"
@@ -129,19 +130,20 @@ _POLICY: Dict[Tuple[str, str], str] = {
     ("POST", "/api/validation-dashboard/judge_workflow_step"): _USER,
     ("POST", "/api/validation-dashboard/judge_agent_response"): _USER,
     ("GET", "/api/validation-dashboard/judge_status"): _USER,
-    ("POST", "/api/dev-speedup/analyze"): _USER,
-    ("GET", "/api/dev-speedup/analyze"): _USER,
-    ("GET", "/api/dev-speedup/duplicates"): _USER,
-    ("GET", "/api/dev-speedup/patterns"): _USER,
-    ("GET", "/api/dev-speedup/imports"): _USER,
-    ("GET", "/api/dev-speedup/dead-code"): _USER,
-    ("GET", "/api/dev-speedup/refactoring"): _USER,
-    ("GET", "/api/dev-speedup/quality"): _USER,
-    ("GET", "/api/dev-speedup/recommendations"): _USER,
-    ("GET", "/api/dev-speedup/status"): _USER,
-    ("GET", "/api/dev-speedup/examples"): _USER,
-    ("GET", "/api/dev-speedup/templates"): _USER,
-    ("GET", "/api/dev-speedup/history"): _USER,
+    # #22378: dev-speedup indexes and reads the platform's own source tree, an operator capability.
+    ("POST", "/api/dev-speedup/analyze"): _ADMIN,
+    ("GET", "/api/dev-speedup/analyze"): _ADMIN,
+    ("GET", "/api/dev-speedup/duplicates"): _ADMIN,
+    ("GET", "/api/dev-speedup/patterns"): _ADMIN,
+    ("GET", "/api/dev-speedup/imports"): _ADMIN,
+    ("GET", "/api/dev-speedup/dead-code"): _ADMIN,
+    ("GET", "/api/dev-speedup/refactoring"): _ADMIN,
+    ("GET", "/api/dev-speedup/quality"): _ADMIN,
+    ("GET", "/api/dev-speedup/recommendations"): _ADMIN,
+    ("GET", "/api/dev-speedup/status"): _ADMIN,
+    ("GET", "/api/dev-speedup/examples"): _ADMIN,
+    ("GET", "/api/dev-speedup/templates"): _ADMIN,
+    ("GET", "/api/dev-speedup/history"): _ADMIN,
     ("POST", "/api/system-validation/validate/comprehensive"): _USER,
     ("GET", "/api/system-validation/validate/quick"): _USER,
     ("GET", "/api/system-validation/validate/component/{component_name}"): _USER,
@@ -331,13 +333,14 @@ def _stub_research_io(monkeypatch):
     async def _fake_map_site(domain, **_kwargs):
         return SiteMapResult(domain=domain, source="sitemap", entries=[])
 
-    async def _fake_extract_url(url, schema, render):
-        return {"url": url, "data": {}, "schema_valid": True}
+    async def _fake_extract_with_page(url, schema, render):
+        page = InspectedPage(url=url, title="", markdown=None)
+        return {"url": url, "data": {}, "schema_valid": True}, page
 
     monkeypatch.setattr(crawl_api.WebCrawlerConnector, "crawl", _fake_crawl)
     monkeypatch.setattr(scrape_api.WebFetcher, "fetch", _fake_fetch)
     monkeypatch.setattr(site_map_api.SiteMapper, "map_site", _fake_map_site)
-    monkeypatch.setattr(extract_api, "extract_url", _fake_extract_url)
+    monkeypatch.setattr(extract_api, "extract_with_page", _fake_extract_with_page)
 
 
 @pytest.mark.parametrize(("method", "path"), _RESEARCH_ROUTES)
@@ -346,7 +349,11 @@ def test_a_non_admin_reaches_the_research_routes(client, _stub_research_io, meth
     test_client, identity = client
     identity.user = dict(_NON_ADMIN)
 
-    body = {"seeds": ["https://example.com"]} if path.endswith("/crawl") else {"url": "https://example.com"}
+    body = (
+        {"seeds": ["https://example.com"], "ingest": False}
+        if path.endswith("/crawl")
+        else {"url": "https://example.com"}
+    )
     if path.endswith("/site-map"):
         body = {"domain": "example.com"}
     elif path.endswith("/extract"):
@@ -357,13 +364,23 @@ def test_a_non_admin_reaches_the_research_routes(client, _stub_research_io, meth
     assert response.status_code == 200, response.text
 
 
+@pytest.mark.parametrize(("role", "status"), [("user", 403), ("editor", 200)])
+def test_storing_what_was_crawled_needs_the_write_permission(client, _stub_research_io, role: str, status: int) -> None:
+    """#18122: a crawl stores its pages unless told not to, and storing is a knowledge base write."""
+    test_client, identity = client
+    identity.user = {"username": "someone", "user_id": "someone-id", "role": role}
+
+    response = test_client.post("/api/knowledge/crawl", json={"seeds": ["https://example.com"]})
+
+    assert response.status_code == status, response.text
+
+
 #: Slice 1 contrast (#16375): one user-level route per router that takes a body.
 #: A list where the body model expects an object fails validation, which FastAPI
 #: checks only AFTER every dependency has passed -- so a 422 proves the gate let
 #: the caller through without running the handler and its side effects.
 _SLICE_1_USER_BODY_ROUTES = (
     "/api/validation-dashboard/judge_workflow_step",
-    "/api/dev-speedup/analyze",
     "/api/system-validation/validate/comprehensive",
     "/api/code-search/search",
     "/api/nl-search/search",
@@ -378,6 +395,7 @@ _SLICE_1_USER_BODY_ROUTES = (
 #: The same probe on every slice-1 admin route that takes a body, as an admin.
 _SLICE_1_ADMIN_BODY_ROUTES = (
     "/api/validation-dashboard/generate",
+    "/api/dev-speedup/analyze",
     "/api/code-search/index",
     "/api/npu-search/optimize",
     "/api/pattern-learning/patterns",

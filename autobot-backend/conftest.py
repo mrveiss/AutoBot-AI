@@ -11,7 +11,6 @@ Author: mrveiss
 """
 
 import asyncio
-import functools
 import os
 import sys
 import types
@@ -24,27 +23,29 @@ from autobot_shared.ssot_config import config
 from testkit.auth_middleware_stub import install_auth_middleware_stub
 from testkit.celery_stub import install_celery_stub
 
-# Ensure autobot-backend and autobot_shared are importable
+# Ensure autobot-backend and autobot_shared are importable. The repo root provides `autobot_shared`;
+# the directory itself never goes on the path, or each module in it gets a second bare name (#23161).
+# backend_root is inserted last so that it ends up at position 0 (highest priority).
 project_root = Path(__file__).parent.parent
 backend_root = Path(__file__).parent
-shared_root = project_root / "autobot_shared"
 sys.path.insert(0, str(project_root))
-# Insert shared_root before backend_root so that backend_root ends up at
-# position 0 (highest priority).  This ensures bare `models.*` imports in
-# autobot-backend code resolve to autobot-backend/models/, not the similarly-
-# named package in autobot_shared/.
-sys.path.insert(0, str(shared_root))
 sys.path.insert(0, str(backend_root))
+from testkit.audit_drain import pytest_runtest_call  # noqa: F401 -- hook: drain audit writes (#23031)
 
-
-# #16483: both moved to testkit/module_stubs.py — reusable, not conftest-specific
-# (78 call sites across this file alone); keeps this file under the file-size
-# ratchet without a raised ceiling every time a new module needs real-loading.
+# #16483: both moved to testkit/module_stubs.py — reusable, not conftest-specific (78 call sites across this
+# file alone); keeps this file under the file-size ratchet without a raised ceiling for every new real-loaded module.
+from testkit.data_tree_isolation import isolate_chat_data_paths  # noqa: F401 -- autouse
+from testkit.data_tree_isolation import register_data_tree_guard
 from testkit.llm_failover_modules import load_coordinator as _load_coordinator
 from testkit.module_stubs import make_pkg_stub as _make_pkg_stub
 from testkit.module_stubs import real_load_and_bind as _real_load_and_bind
 from testkit.provider_key_vault_state import empty_reachable_provider_key_vault  # noqa: F401 -- autouse
+from testkit.redis_management_stub import install_redis_management_stubs
+from testkit.redis_standin import ScopedRedisClient, import_real_redis_client
+from testkit.requirements_report import pytest_report_header  # noqa: F401 -- pytest hook
 from testkit.singleton_state import fake_session_lease, reset_feature_flags_singleton  # noqa: F401 -- autouse
+from testkit.torch_stub import configure_absent_torch_stub, install_absent_torch_stubs
+from testkit.workspace_registries import empty_workspace_registries  # noqa: F401 -- autouse (#23221)
 
 # Stub chromadb before it is imported. chromadb hangs at import time on
 # machines without a local Chroma server (it fires gRPC keep-alive probes via
@@ -81,13 +82,10 @@ if not isinstance(getattr(sys.modules["chromadb.errors"], "NotFoundError", None)
 
 # Stub optional heavy dependencies that may not be installed in the dev venv.
 # These are only needed at runtime on the target VM; tests use mocks.
-# Simple (leaf) modules that don't need submodule resolution:
+# Simple (leaf) modules that don't need submodule resolution. ``xxhash`` is not one of them: it is a hard
+# requirement, and a mock of it accepts what the real library refuses (#14731, #14741).
 _SIMPLE_STUBS = [
     "prometheus_client",
-    "xxhash",
-    "torch",
-    "torch.nn",
-    "torch.cuda",
     "asyncpg",
     "psycopg2",
     "alembic",
@@ -101,19 +99,11 @@ for _mod in _SIMPLE_STUBS:
         except ImportError:
             sys.modules[_mod] = MagicMock()
 
-# #13162: a machine without torch has no CUDA either, and the stub must say so.
-# A bare MagicMock returns a truthy MagicMock from ``torch.cuda.is_available()``,
-# which sends production code down the GPU branch — where it formats MagicMock
-# device properties ("unsupported format string passed to MagicMock.__format__")
-# and compares MagicMock device capability against an int. Attribute access on
-# the parent stub auto-creates its own ``cuda`` child, so the ``torch.cuda``
-# sys.modules entry must be that same object or the two disagree.
-_torch_stub = sys.modules.get("torch")
-if isinstance(_torch_stub, MagicMock):
-    _torch_stub.cuda.is_available.return_value = False
-    _torch_stub.cuda.device_count.return_value = 0
-    _torch_stub.cuda.get_device_capability.return_value = (0, 0)
-    sys.modules["torch.cuda"] = _torch_stub.cuda
+# #23021: torch is probed once, never imported when installed (testkit/torch_stub.py).
+install_absent_torch_stubs()
+
+# #13162, #23065: the absent-torch stub reports no CUDA and has a real Tensor class (testkit/torch_stub.py).
+configure_absent_torch_stub()
 
 # Celery stub — issue #4455; the shim lives in testkit/celery_stub.py (it grew past this
 # file's ceiling when `shared_task` and `Task` joined it, #19582).
@@ -194,156 +184,18 @@ for _svc_mod in [
 # put back, because autobot_shared/'s own tests exercise it for real in the same
 # CI invocation (#13084) and several of them install their own stub only ``if it
 # is not already there`` — leaving the key empty flips those on.
-_REDIS_CLIENT_KEY = "autobot_shared.redis_client"
+#
+# Not every import happens inside a window: given test FILES, pytest imports the
+# sub-directory conftests while parsing its arguments, so what they import copies
+# a genuine factory. The windows therefore also give the genuine module a
+# socket-free connection manager, which those copies look up on every call
+# (#22324). Both swaps live in testkit/redis_standin.py.
+_SCOPED_REDIS = ScopedRedisClient(import_real_redis_client())
 
-
-def _import_real_redis_client() -> types.ModuleType | None:
-    """Import the genuine module once, before the first window opens.
-
-    Importing it opens no socket — that only happens when something *calls*
-    ``get_redis_client()``, and every such call site this directory reaches runs
-    inside a window, where the stand-in answers None. Having it loaded gives the
-    stand-in something to delegate to, and gives each window the module the rest
-    of the session expects to find rather than an empty key.
-    """
-    import importlib as _rc_il
-
-    try:
-        return _rc_il.import_module(_REDIS_CLIENT_KEY)
-    except Exception:  # bare env without the redis package — stand-in only
-        return None
-
-
-def _make_redis_client_standin(real: types.ModuleType | None) -> types.ModuleType:
-    """Build the socket-free ``autobot_shared.redis_client`` stand-in.
-
-    Only the two connection factories are replaced. Everything else — the
-    ``RedisConnectionManager`` class, the enums, the statistics dataclasses —
-    delegates to *real*, because backend tests do use them: e.g.
-    monitoring/redis_prometheus_metrics_test.py drives the genuine
-    ``RedisConnectionManager`` with a mocked metrics manager, and a MagicMock in
-    its place turns every assertion into a tautology.
-
-    Built once and reused by every window so ``mock.patch`` targets keep their
-    identity across them (#13359).
-    """
-    mod = types.ModuleType(_REDIS_CLIENT_KEY)
-
-    async def _get_async_redis_client(*_a, **_k):
-        # A coroutine returning None, so callers take their documented "Redis
-        # unavailable" branch instead of awaiting a MagicMock (TypeError).
-        return None
-
-    def _get_redis_client(*_a, **_k):
-        # A real callable returning None, NOT a MagicMock:
-        # config.registry._fetch_from_redis() treats any truthy client as usable
-        # and would hand that MagicMock straight back as a config *value*.
-        return None
-
-    def _delegate(attr: str):
-        # Dunders are answered by the module object itself or not at all — a
-        # MagicMock __path__ would make the import system treat this as a
-        # package.
-        if not attr.startswith("__") and real is not None:
-            try:
-                return getattr(real, attr)
-            except AttributeError:
-                pass
-        if attr.startswith("__"):
-            raise AttributeError(attr)
-        return MagicMock()
-
-    # Carry the genuine signature and docstring across, so introspection keeps
-    # working: utils/redis_consolidation_test.py asserts get_redis_client's
-    # parameter defaults and the "CANONICAL" line in its docstring.
-    # ``update_wrapper`` also sets ``__wrapped__``, which is what makes
-    # ``inspect.signature`` report the real one.
-    for _name, _fn in (
-        ("get_async_redis_client", _get_async_redis_client),
-        ("get_redis_client", _get_redis_client),
-    ):
-        _genuine = getattr(real, _name, None) if real is not None else None
-        setattr(mod, _name, _fn if _genuine is None else functools.update_wrapper(_fn, _genuine))
-    mod.__getattr__ = _delegate  # type: ignore[attr-defined]
-    return mod
-
-
-class _ScopedRedisClient:
-    """Own ``sys.modules["autobot_shared.redis_client"]`` for this directory only.
-
-    Re-entrant: the snapshot is taken on the outermost enter and put back when
-    the last holder leaves, so a nested window (pytest_configure inside the
-    import window) cannot restore early. Every caller installs and removes from
-    the same ``try/finally``.
-    """
-
-    def __init__(self) -> None:
-        self._holders: set[str] = set()
-        self._snapshot: tuple | None = None
-
-    def enter(self, holder: str) -> None:
-        """Install the stand-in if *holder* is the first to ask for it."""
-        first = not self._holders
-        self._holders.add(holder)
-        if not first:
-            return
-        pkg = sys.modules.get("autobot_shared")
-        self._snapshot = (
-            _REDIS_CLIENT_KEY in sys.modules,
-            sys.modules.get(_REDIS_CLIENT_KEY),
-            pkg is not None and "redis_client" in pkg.__dict__,
-            getattr(pkg, "redis_client", None),
-        )
-        self._bind(_REDIS_CLIENT_STANDIN)
-
-    def exit(self, holder: str) -> None:
-        """Put the previous module back once the last holder is done."""
-        self._holders.discard(holder)
-        if not self._holders:
-            self._restore()
-
-    def restore_all(self) -> None:
-        """Unconditionally release the stand-in (session-teardown safety net)."""
-        self._holders.clear()
-        self._restore()
-
-    def _restore(self) -> None:
-        snapshot, self._snapshot = self._snapshot, None
-        if snapshot is None:
-            return
-        had_mod, prior_mod, had_attr, prior_attr = snapshot
-        if had_mod:
-            sys.modules[_REDIS_CLIENT_KEY] = prior_mod
-        else:
-            sys.modules.pop(_REDIS_CLIENT_KEY, None)
-        pkg = sys.modules.get("autobot_shared")
-        if pkg is None:
-            return
-        if had_attr:
-            pkg.redis_client = prior_attr  # type: ignore[attr-defined]
-        else:
-            pkg.__dict__.pop("redis_client", None)
-
-    @staticmethod
-    def _bind(mod: types.ModuleType) -> None:
-        """Install *mod* and bind it on the parent package.
-
-        The parent bind is load-bearing: ``patch("autobot_shared.redis_client.X")``
-        resolves through ``getattr(autobot_shared, "redis_client")`` (#11661),
-        which a bare ``sys.modules`` assignment never sets.
-        """
-        sys.modules[_REDIS_CLIENT_KEY] = mod
-        pkg = sys.modules.get("autobot_shared")
-        if pkg is not None:
-            pkg.redis_client = mod  # type: ignore[attr-defined]
-
-
-_REDIS_CLIENT_STANDIN = _make_redis_client_standin(_import_real_redis_client())
-_SCOPED_REDIS = _ScopedRedisClient()
-
-# Window 1 of 4 — every module-level real-load below binds whichever
+# Window 1 of 4 — every module-level real-load below copies whichever
 # ``get_async_redis_client`` it finds into its own globals and keeps it for the
-# rest of the session. Closed at the end of this file's module-level code.
+# rest of the session; in here that is the stand-in's. Closed at the end of this
+# file's module-level code.
 _SCOPED_REDIS.enter("conftest-import")
 
 # #11248: tool_output_filter is lightweight (stdlib + yaml + autobot_shared; Redis
@@ -480,22 +332,19 @@ if "llm_shared" not in sys.modules:
     # #11796: same for providers/ and optimization/ — submodules not stubbed
     # or real-loaded below stay importable from disk (and importlib.reload()
     # of a real-loaded provider can re-find its spec via the parent __path__).
-    sys.modules["llm_shared.providers"].__path__ = [  # type: ignore[attr-defined]
-        str(backend_root / "llm_shared" / "providers")
-    ]
-    sys.modules["llm_shared.optimization"].__path__ = [  # type: ignore[attr-defined]
-        str(backend_root / "llm_shared" / "optimization")
-    ]
+    # #22628: adapters/ too (openai_adapter etc. need only real-loaded models); its registry stays stubbed below.
+    for _llm_disk_sub in ("providers", "optimization", "adapters"):
+        sys.modules[f"llm_shared.{_llm_disk_sub}"].__path__ = [str(backend_root / "llm_shared" / _llm_disk_sub)]
 
     # GH#8998: Register real fallback_chain and model_fallback_coordinator modules
     # so tests inside llm_shared/ can import them without the full heavy __init__.py chain.
-    # Load in dependency order: types → models → optimization.rate_limiter → fallback_chain → coordinator.
-    # #11661: real-loads go through the canonical _real_load_and_bind helper so
-    # every loaded module is also bound on its parent package stub (patch()
-    # resolves via getattr(parent, child) — see the helper docstring).
+    # Order: types → admission (#21917: models imports AdmissionPriority) → models → optimization.rate_limiter →
+    # fallback_chain → coordinator. #11661: every real-load goes through _real_load_and_bind so it is also bound
+    # on its parent package stub (patch() resolves via getattr(parent, child) — see the helper docstring).
     _llm_root = backend_root / "llm_shared"
 
     _real_load_and_bind("llm_shared.types", _llm_root / "types.py")
+    _real_load_and_bind("llm_shared.admission", _llm_root / "admission.py")
     _real_load_and_bind("llm_shared.models", _llm_root / "models.py")
     # #17305: structured-output builders + the provider capability surface.
     # Imported at module level by base_provider and every payload builder, and
@@ -506,13 +355,13 @@ if "llm_shared" not in sys.modules:
     # multimodal_processor + vision/voice, incremental_trainer). No deps beyond
     # stdlib threading — safe to real-load unconditionally, early.
     _real_load_and_bind("llm_shared.torch_loader", _llm_root / "torch_loader.py")
-    # #11520: canonical JSON parser / schema extraction helper (lightweight; load real, not the stub).
-    _real_load_and_bind("llm_shared.json_utils", _llm_root / "json_utils.py")
-    # #17307/#17308: shared validated loop + decision seam, imported at module level by five call sites.
-    _real_load_and_bind("llm_shared.validated_llm", _llm_root / "validated_llm.py")
-    _real_load_and_bind("llm_shared.quality_judgment", _llm_root / "quality_judgment.py")  # #16133
-    _real_load_and_bind("llm_shared.decisions", _llm_root / "decisions.py")
-    _real_load_and_bind("llm_shared.structured_ops", _llm_root / "structured_ops.py")
+    # Lightweight llm_shared leaves imported at module level by many call sites, real-loaded in this order:
+    # json_utils (#11520, canonical JSON parser), response_failure (#22602, the one response_failed check),
+    # validated_llm + decisions + structured_ops (#17307/#17308, validated loop + decision seam),
+    # quality_judgment (#16133).
+    _llm_leaves = ("json_utils", "response_failure", "validated_llm", "quality_judgment", "decisions", "structured_ops")
+    for _llm_leaf in _llm_leaves:
+        _real_load_and_bind(f"llm_shared.{_llm_leaf}", _llm_root / f"{_llm_leaf}.py")
     _real_load_and_bind("llm_shared.optimization.rate_limiter", _llm_root / "optimization" / "rate_limiter.py")
     _real_load_and_bind("llm_shared.fallback_chain", _llm_root / "fallback_chain.py")
     # #10551/#15022/#19241: provider_auth (+ its split-out token helpers) before provider_degradation.
@@ -552,12 +401,11 @@ if "llm_shared" not in sys.modules:
     _real_load_and_bind("llm_shared.observability", _llm_root / "observability" / "__init__.py")
     # #15026: header -> headroom-window mapping, imported at module level by base_provider.
     _real_load_and_bind("llm_shared.rate_limit_headers", _llm_root / "rate_limit_headers.py")
-    # #11541: pre-request cumulative token budget gate — base_provider imports it
-    # at module level (`from .token_budget import get_token_budget_gate`); light
-    # dep (autobot_shared.env_utils/logging_manager/singleton_factory + .models),
-    # load real before base_provider so the gate isn't a MagicMock stub.
-    _real_load_and_bind("llm_shared.token_budget", _llm_root / "token_budget.py")
-    _real_load_and_bind("llm_shared.base_provider", _llm_root / "base_provider.py")
+    # #11541/#23031/#23834/#22652: base_provider, what it and the providers import at module level, and the
+    # map of run-built providers; the stub's empty __path__ cannot resolve them, and a miss fails a whole load.
+    _base_deps = ("token_budget", "notify_delivery", "answer_identity", "run_scoped_client")
+    for _base_dep in (*_base_deps, "base_provider", "ephemeral_providers"):
+        _real_load_and_bind(f"llm_shared.{_base_dep}", _llm_root / f"{_base_dep}.py")
     _real_load_and_bind("llm_shared.model_param_registry", _llm_root / "model_param_registry.py")
     _real_load_and_bind("llm_shared.provider_registry", _llm_root / "provider_registry.py")
     # #11796: concrete provider modules + profiler — their test modules
@@ -590,6 +438,7 @@ if "llm_shared" not in sys.modules:
     # streaming.py is light (stdlib + autobot_shared.logging_manager); load it
     # first, then the provider itself.
     _real_load_and_bind("llm_shared.streaming", _llm_root / "streaming.py")
+    _real_load_and_bind("llm_shared.usage", _llm_root / "usage.py")  # #22650: ollama imports ..usage; stub if absent
     _real_load_and_bind("llm_shared.providers.ollama", _llm_root / "providers" / "ollama.py")
     _real_load_and_bind("llm_shared.optimization.profiler", _llm_root / "optimization" / "profiler.py")
     # Re-export the real classes onto the top-level stub so
@@ -703,26 +552,8 @@ if "llm_shared" not in sys.modules:
 # module's docstring for the stub's contract and rationale.
 install_auth_middleware_stub()
 
-# autobot_shared.redis_management stubs — the real package tries to open
-# sockets at import time; tests must not do that.
-for _redis_sub in [
-    "autobot_shared.redis_management",
-    "autobot_shared.redis_management.types",
-    "autobot_shared.redis_management.connection_manager",
-    "autobot_shared.redis_management.cache_wrapper",
-    "autobot_shared.redis_management.config",
-    "autobot_shared.redis_management.statistics",
-]:
-    if _redis_sub not in sys.modules:
-        _redis_stub = types.ModuleType(_redis_sub)
-        _redis_stub.__path__ = []
-        _redis_stub.__package__ = _redis_sub.rpartition(".")[0]
-        _redis_stub.DATABASE_MAPPING = {  # type: ignore[attr-defined]
-            "celery_broker": 0,
-            "celery_results": 1,
-        }
-        _redis_stub.__getattr__ = lambda attr: MagicMock()  # type: ignore[attr-defined]
-        sys.modules[_redis_sub] = _redis_stub
+# autobot_shared.redis_management stubs -- moved to testkit/redis_management_stub.py (#23531).
+install_redis_management_stubs()
 
 # autobot_shared.logging_manager.get_logger stub — issue #7766.
 # get_logger() tries to open a log file which requires the config/Redis stack
@@ -1097,71 +928,8 @@ if "models" not in sys.modules:
     _real_load_and_bind("models.infrastructure", backend_root / "models" / "infrastructure.py")
 
 
-# -- Requirements.txt enforcement (Issue #5032 / #5044) --------------------
-# Tests that use optional parsers like bs4 declare `pytest.importorskip(...)`
-# so they skip gracefully. But a silent skip of ~10% of the suite looks like
-# a passing run to an inattentive reviewer. This session hook reads
-# requirements.txt and reports which declared deps are not installed, so the
-# developer sees a clear "run pip install -r requirements.txt" hint at the
-# top of every test run instead of silent skip messages buried further down.
-#
-# Uses importlib.metadata.distribution() to check installed-ness by dist name
-# (the exact name from requirements.txt) — no module-name translation needed,
-# and no __init__.py side-effects like find_spec() would cause.
-
-
 # End of window 1 (#13446) — nothing below this line runs at import time.
 _SCOPED_REDIS.exit("conftest-import")
-
-
-def _parse_requirements(path: Path) -> list[str]:
-    """Return package names declared in a requirements.txt file."""
-    names: list[str] = []
-    if not path.exists():
-        return names
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip().split("#", 1)[0].strip()
-        if not line or line.startswith("-"):  # skip comments, blanks, -r/-e flags
-            continue
-        # Strip version specifiers and extras
-        for sep in ("==", ">=", "<=", "~=", ">", "<", "!=", "["):
-            if sep in line:
-                line = line.split(sep, 1)[0].strip()
-        if line:
-            names.append(line)
-    return names
-
-
-def pytest_report_header(config) -> list[str]:
-    """Report missing requirements.txt deps in the pytest session header.
-
-    Does NOT fail the session — stubs in this conftest and `pytest.importorskip`
-    calls in test files still handle graceful degradation. Purpose is to
-    surface the root cause when tests silently skip due to missing deps.
-    """
-    from importlib import metadata as _im
-
-    req_file = backend_root / "requirements.txt"
-    declared = _parse_requirements(req_file)
-    if not declared:
-        return []
-
-    missing: list[str] = []
-    for dist in declared:
-        try:
-            _im.distribution(dist)
-        except _im.PackageNotFoundError:
-            missing.append(dist)
-
-    if not missing:
-        return [f"requirements.txt: all {len(declared)} deps installed"]
-
-    preview = ", ".join(missing[:8]) + ("..." if len(missing) > 8 else "")
-    return [
-        f"requirements.txt: {len(missing)}/{len(declared)} deps NOT installed ({preview})",
-        "    Run: pip install -r autobot-backend/requirements.txt",
-        "    Tests using these deps will skip; see importorskip messages below.",
-    ]
 
 
 @pytest.fixture(scope="session")
@@ -1307,8 +1075,9 @@ def pytest_configure(config):  # noqa: ANN001
     Real-loading here ensures ``sys.modules["services.llm_cost_tracker"]`` is the
     same object as ``_check_pricing_staleness.__globals__`` so patch() is effective.
     """
+    register_data_tree_guard(config)  # #22259: snapshot the repo data trees; the finish hook fails on a leak
     # Window 2 of 4 (#13446): these modules import autobot_shared.redis_client at
-    # module top — the paragraph above says so — and bind what they find there
+    # module top — the paragraph above says so — and keep what they find there
     # for the rest of the session.
     _SCOPED_REDIS.enter("configure")
     try:

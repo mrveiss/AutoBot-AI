@@ -52,6 +52,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 
+from tools.lint._comment_syntax import code_lines
 from tools.lint._scan_helpers import tracked_paths
 
 _REPO = repo_root()
@@ -101,7 +102,9 @@ class TsRequest:
 
 
 TS_SDK_REQUESTS: tuple[TsRequest, ...] = (
-    TsRequest("sessions.ts", "list", "GET", "/chat/sessions", query_params=frozenset({"scope", "team_id"})),
+    TsRequest(
+        "sessions.ts", "list", "GET", "/chat/sessions", query_params=frozenset({"scope", "team_id", "page", "per_page"})
+    ),
     TsRequest("sessions.ts", "get", "GET", "/chat/sessions/{session_id}", query_params=frozenset({"page", "per_page"})),
     TsRequest("sessions.ts", "create", "POST", "/chat/sessions", body_fields=frozenset({"title", "metadata"})),
     # `update`'s body is a caller-supplied free dict (`fields: Record<string, unknown>`) --
@@ -150,6 +153,9 @@ def _read(file: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
+_IDENT_RE = re.compile(r"^[A-Za-z_$][\w$]*$")
+
+
 def _method_body(source: str, method: str) -> str:
     """The source text of one class method, brace-counted from its signature
     to its matching close brace -- so a check below can only match a call
@@ -171,6 +177,14 @@ def _method_body(source: str, method: str) -> str:
     raise AssertionError(f"unbalanced braces scanning `{method}`'s body")  # pragma: no cover
 
 
+def _without_comments(source: str) -> str:
+    """*source* with every ``//`` and ``/* */`` comment removed, by the one shared comment scanner (#17941).
+
+    A quoted string keeps its text, even a ``//`` in it; lines that were only a comment drop out.
+    """
+    return "\n".join(line.text for line in code_lines(source, name="request_method.ts", strip_trailing=True))
+
+
 def _sent_names(body_text: str) -> frozenset[str]:
     """Every field name the method's body sends, gathered from wherever it
     builds the outbound object: an object literal passed inline to
@@ -178,7 +192,9 @@ def _sent_names(body_text: str) -> frozenset[str]:
     (`const body = { ... }`, then passed by name -- `setModel`'s shape), and
     any conditional `body["key"] = ...` append (`addText`'s shape). A bare
     identifier shorthand (`{ scope }`) and an explicit `key: value` pair are
-    both counted by the key name.
+    both counted by the key name -- only the key: in `team_id: teamId` the
+    value `teamId` is not a sent name (#23231), and a template literal's
+    `${sessionId}` interpolation is not an object literal at all.
 
     Deliberately whole-body rather than anchored to the call's own argument
     list: the two building styles above put the field names somewhere else
@@ -186,10 +202,80 @@ def _sent_names(body_text: str) -> frozenset[str]:
     guard, not an AST), so it looks at every leaf object literal and bracket
     assignment in the method rather than modelling control flow."""
     names: set[str] = set()
-    for literal in re.findall(r"\{([^{}]*)\}", body_text):
-        names.update(re.findall(r"([A-Za-z_$][\w$]*)\s*(?::|,|$)", literal))
+    body_text = _without_comments(body_text)  # a comment before a key is not part of the key (#23231)
+    masked = _mask_strings(body_text)  # braces inside a string (`console.debug("{offset}")`) delimit no literal
+    for found in re.finditer(r"(?<!\$)\{([^{}]*)\}", masked):
+        names.update(_literal_keys(body_text[found.start(1) : found.end(1)]))
     names.update(re.findall(r"\w+\[[\"']([\w$]+)[\"']\]\s*=(?!=)", body_text))
     return frozenset(names)
+
+
+def _mask_strings(text: str) -> str:
+    """*text* with the inside of every quoted string blanked (same length, quotes kept), so a delimiter search skips it."""
+    masked: list[str] = []
+    quote, chars = "", iter(text)
+    for char in chars:
+        if quote:
+            if char == "\\":
+                masked.append(" " + (" " if next(chars, "") else ""))  # an escaped character never closes the string
+            elif char == quote:
+                quote = ""
+                masked.append(char)
+            else:
+                masked.append(" ")
+        else:
+            quote = char if char in "\"'`" else ""
+            masked.append(char)
+    return "".join(masked)
+
+
+def _split_top_level(text: str) -> list[str]:
+    """*text* split on the commas outside quoted strings and outside ``()`` / ``[]`` / ``{}`` (a value's own stay)."""
+    parts: list[str] = []
+    current: list[str] = []
+    depth, quote, chars = 0, "", iter(text)
+    for char in chars:
+        if quote:
+            current.append(char)
+            if char == "\\":
+                current.append(next(chars, ""))  # an escaped character never closes the string
+            elif char == quote:
+                quote = ""
+        elif char == "," and depth == 0:
+            parts.append("".join(current))
+            current = []
+        else:
+            quote = char if char in "\"'`" else ""
+            depth += (char in "([{") - (char in ")]}")
+            current.append(char)
+    parts.append("".join(current))
+    return parts
+
+
+def _literal_keys(literal: str) -> set[str]:
+    """The keys of one leaf object literal's body: `key: value` gives `key`, a
+    shorthand `scope` gives `scope`, a quoted `"x-y": v` or constant computed `["x-y"]: v` gives `x-y` (never
+    dropped, so it cannot slip past the row); a `...spread` names no key.
+    Commas inside a value's call, array or quoted string (`key: fn(a, b)`, `q: "a, b"`) do not split it."""
+    keys: set[str] = set()
+    for entry in (part.strip() for part in _split_top_level(literal)):
+        if not entry or entry.startswith("..."):
+            continue
+        quoted = re.match(r"""^(?:(["'])(.+?)\1|\[\s*(["'])(.+?)\3\s*\])\s*:""", entry)
+        if quoted:
+            keys.add(quoted.group(2) or quoted.group(4))  # `"k": v` and the constant computed `["k"]: v`
+            continue
+        key = entry.split(":", 1)[0].strip() if ":" in entry else entry
+        if _IDENT_RE.match(key):
+            keys.add(key)
+    return keys
+
+
+def _unpinned_names(row: TsRequest, body_text: str) -> frozenset[str]:
+    """What the source sends that its row does not pin -- and so no route check covers (#23231, the #15528 class)."""
+    if row.body_fields is None:  # a caller-supplied free dict: there is no fixed set to hold it to
+        return frozenset()
+    return _sent_names(body_text) - (row.query_params or row.body_fields or frozenset())
 
 
 def _path_literal(body_text: str) -> str | None:
@@ -221,6 +307,11 @@ def test_ts_sdk_request_matches_its_own_source(row: TsRequest) -> None:
         sent = _sent_names(body)
         missing = expected - sent
         assert not missing, f"{row.file}::{row.method} table claims {missing} that its source never sends"
+    unpinned = _unpinned_names(row, body)
+    assert not unpinned, (
+        f"{row.file}::{row.method} sends {sorted(unpinned)} that its row does not pin, so no route check sees them "
+        "-- pin them (the route must then declare them) or stop sending them (#23231)"
+    )
 
 
 @pytest.mark.parametrize(
@@ -316,3 +407,81 @@ def test_a_mutation_the_source_check_should_catch_is_actually_caught() -> None:
     assert literal_path != _normalize_path(
         "/analytics/usage"
     ), "the mutation was supposed to name a path the method's source does not actually send, but it does"
+
+
+def test_a_sent_key_the_row_does_not_pin_is_caught() -> None:
+    """Positive control for #23231: a source that sends a key its row omits -- `limit`, which no session list
+    route declares (the #15528 defect itself) -- is flagged, so the reverse check is not vacuous."""
+    row = TsRequest("sessions.ts", "list", "GET", "/chat/sessions", query_params=frozenset({"scope"}))
+    planted = '{\n    return this.client.get("/chat/sessions", { scope, limit: pageSize });\n  }'
+    assert _unpinned_names(row, planted) == frozenset({"limit"})
+
+
+def test_a_sent_name_is_the_key_never_the_value_or_an_interpolation() -> None:
+    """``team_id: teamId`` sends ``team_id``, not ``teamId``; a path's ``${sessionId}`` is not a field (#23231)."""
+    body = "{\n    return this.client.get(`/chat/sessions/${sessionId}`, { scope, team_id: teamId, ...extra });\n  }"
+    assert _sent_names(body) == frozenset({"scope", "team_id"})
+
+
+def test_a_quoted_key_is_counted_and_a_call_value_adds_no_key() -> None:
+    """A quoted ``"x-trace"`` key is a sent name (dropping it would let it escape the row); ``fn(a, b)``'s comma is
+    inside the value, so ``b`` is not one (#23231)."""
+    body = '{\n    return this.client.post("/x", { "x-trace": id, when: stamp(a, b), ids: [c, d] });\n  }'
+    assert _sent_names(body) == frozenset({"x-trace", "when", "ids"})
+
+
+def test_a_comma_inside_a_quoted_string_value_does_not_split_the_entry() -> None:
+    """``query: "cats, offset, dogs"`` sends ``query`` and ``limit``; the words in the string are no keys (#23223)."""
+    body = '{\n    return this.client.get("/knowledge/search", { query: "cats, offset, dogs", limit });\n  }'
+    row = TsRequest("knowledge.ts", "search", "GET", "/knowledge/search", query_params=frozenset({"query", "limit"}))
+    escaped = "{\n    return this.client.get(\"/x\", { a: 'it\\'s, b', c });\n  }"
+
+    assert _sent_names(body) == frozenset({"query", "limit"})
+    assert _unpinned_names(row, body) == frozenset()
+    assert _sent_names(escaped) == frozenset({"a", "c"})
+    assert _literal_keys("opts: {a, b}, c") == {"opts", "c"}  # a nested ``{}`` value's commas stay in the value
+
+
+def test_a_comment_before_a_key_neither_hides_a_pinned_key_nor_a_sent_one() -> None:
+    """A ``//`` or ``/* */`` comment beside a key must not become part of it: the pinned ``scope`` stays counted,
+    and the commented ``limit`` the row does not pin is still flagged (#23231)."""
+    row = TsRequest("sessions.ts", "list", "GET", "/chat/sessions", query_params=frozenset({"scope"}))
+    commented = (
+        '{\n    return this.client.get("/chat/sessions", {\n'
+        "      // pinned: the visibility scope\n      scope,\n"
+        "      // Legacy result cap\n      limit: 50,\n      /* page */ offset: 0,\n    });\n  }"
+    )
+
+    assert _sent_names(commented) == frozenset({"scope", "limit", "offset"})
+    assert _unpinned_names(row, commented) == frozenset({"limit", "offset"})
+
+
+def test_a_double_slash_inside_a_quoted_string_is_not_a_comment() -> None:
+    body = '{\n    return this.client.get("/x", { url: "http://h/p", scope });\n  }'
+
+    assert _sent_names(body) == frozenset({"url", "scope"})
+
+
+def test_a_brace_inside_a_string_is_not_an_object_literal() -> None:
+    """``console.debug("{offset}")`` beside an unchanged request must not make ``offset`` a sent name (#23223)."""
+    row = TsRequest("sessions.ts", "list", "GET", "/chat/sessions", query_params=frozenset({"scope"}))
+    plain = '{\n    return this.client.get("/chat/sessions", { scope });\n  }'
+    logged = '{\n    console.debug("{offset}");\n    return this.client.get("/chat/sessions", { scope });\n  }'
+    escaped = '{\n    log("a\\"{b}", \'{c}\');\n    return this.client.get("/x", { scope, "x-y": 1 });\n  }'
+
+    assert _sent_names(logged) == _sent_names(plain) == frozenset({"scope"})
+    assert _unpinned_names(row, logged) == frozenset()
+    assert _sent_names(escaped) == frozenset({"scope", "x-y"})  # a quoted key is still found
+
+
+def test_a_constant_computed_key_is_the_same_name_as_a_plain_or_quoted_one() -> None:
+    """``limit: 50``, ``"limit": 50`` and ``["limit"]: 50`` all send ``limit``, so none escapes the row (#23223)."""
+    row = TsRequest("sessions.ts", "list", "GET", "/chat/sessions", query_params=frozenset({"scope"}))
+    forms = ("limit: 50", '"limit": 50', '["limit"]: 50', "['limit'] : 50")
+    results = {
+        _unpinned_names(row, '{\n    return this.client.get("/chat/sessions", { scope, %s });\n  }' % form)
+        for form in forms
+    }
+
+    assert results == {frozenset({"limit"})}
+    assert _literal_keys("[dynamic]: 1, [`t`]: 2") == set()  # a non-constant key names nothing the scan can pin

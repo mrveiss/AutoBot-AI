@@ -9,6 +9,7 @@ Issue #58 - Performance Benchmarking Suite
 Author: mrveiss
 """
 
+import inspect
 import json
 import logging
 import statistics
@@ -182,14 +183,12 @@ class BenchmarkRunner:
         metadata: Optional[Dict[str, Any]] = None,
     ) -> BenchmarkResult:
         """Run an async benchmark function"""
-        import asyncio
-
         if iterations is None:
             iterations = self.default_iterations
 
         # Setup
         if setup:
-            if asyncio.iscoroutinefunction(setup):
+            if inspect.iscoroutinefunction(setup):
                 await setup()
             else:
                 setup()
@@ -197,7 +196,7 @@ class BenchmarkRunner:
         # Warmup runs
         for _ in range(self.warmup_iterations):
             try:
-                if asyncio.iscoroutinefunction(func):
+                if inspect.iscoroutinefunction(func):
                     await func()
                 else:
                     func()
@@ -211,7 +210,7 @@ class BenchmarkRunner:
         for _ in range(iterations):
             start = time.perf_counter()
             try:
-                if asyncio.iscoroutinefunction(func):
+                if inspect.iscoroutinefunction(func):
                     await func()
                 else:
                     func()
@@ -223,7 +222,7 @@ class BenchmarkRunner:
 
         # Teardown
         if teardown:
-            if asyncio.iscoroutinefunction(teardown):
+            if inspect.iscoroutinefunction(teardown):
                 await teardown()
             else:
                 teardown()

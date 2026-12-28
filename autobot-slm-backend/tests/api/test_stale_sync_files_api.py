@@ -13,10 +13,12 @@ from __future__ import annotations
 import importlib.util
 import sys
 import types
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _service_stubs import stub_module
 
 pytest.importorskip("fastapi")
 
@@ -26,6 +28,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 _BACKEND = Path(__file__).resolve().parents[2]
 _KEY = "k" * 40  # pragma: allowlist secret
 _APPROVAL = "00000000-0000-4000-8000-000000000055"
+
+
+_module = partial(stub_module, package=False)  # these stubs are plain modules, never package parents
 
 
 class _Refused(Exception):
@@ -38,14 +43,6 @@ class _Unavailable(Exception):
     def __init__(self, status_code: int = 503, detail: str = "backend down"):
         super().__init__(detail)
         self.status_code, self.detail = status_code, detail
-
-
-def _module(monkeypatch, name: str, **attrs) -> types.ModuleType:
-    mod = types.ModuleType(name)
-    for key, value in attrs.items():
-        setattr(mod, key, value)
-    monkeypatch.setitem(sys.modules, name, mod)
-    return mod
 
 
 def _load(monkeypatch, name: str, relative: str) -> types.ModuleType:

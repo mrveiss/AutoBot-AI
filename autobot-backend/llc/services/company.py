@@ -26,6 +26,7 @@ from user_management.models.organization import Organization
 
 from .authz import NotAuthorisedError, may_attach_under, require_company_admin, require_company_admin_unless_platform
 from .base import LLCServiceBase
+from .company_audit import audit_company_created
 from .company_ceo import CompanyCEOService
 from .company_move_lock import CompanyCycleError, CompanyMoveLockMixin, deadlock_is_contention
 from .company_os.errors import CompanyOsError
@@ -83,8 +84,8 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
     # CRUD
     # ------------------------------------------------------------------
 
-    async def create(self, data: CompanyCreate) -> Organization:
-        """Create a new company (Organization with LLC fields)."""
+    async def create(self, data: CompanyCreate, *, actor_user_id: Optional[str] = None) -> Organization:
+        """Create a company (an Organization); writes ``company.created`` for ``actor_user_id`` (#20101)."""
         await self._assert_prefix_unique(data.issue_prefix)
 
         if data.parent_org_id is not None:
@@ -107,12 +108,13 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
         self.session.add(org)
         await self.session.flush()
 
-        await self._place_in_hierarchy(org)
+        await self._place_in_hierarchy(org, actor_user_id)
+        await audit_company_created(self.activity_log, self.session, org, actor_user_id)
 
         logger.info("LLC company created: %s (id=%s)", org.name, org.id)
         return org
 
-    async def _place_in_hierarchy(self, org: Organization) -> None:
+    async def _place_in_hierarchy(self, org: Organization, actor_user_id: Optional[str] = None) -> None:
         """Cycle-check a sub-organization; give a company -- and only a company -- its CEO.
 
         #15770: a company with no CEO is a disconnected forest, so it is provisioned
@@ -122,7 +124,7 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
         """
         if org.parent_org_id is not None:
             await self._assert_no_cycle(org.id, org.parent_org_id)
-        await CompanyCEOService().sync_with_parent(self.session, org.id, org.parent_org_id)
+        await CompanyCEOService().sync_with_parent(self.session, org.id, org.parent_org_id, actor_user_id=actor_user_id)
 
     async def get(self, company_id: uuid.UUID) -> Organization:
         """Return the company or raise CompanyNotFoundError."""
@@ -218,15 +220,21 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
             # ``populate_existing``, which replaces any pre-lock copy in the identity map.
             org = await self._get_or_404(company_id, for_update=True)
             await self._authorize_locked_move(org, parent_org_id, actor_user_id, platform_admin)
-            if parent_org_id is not None:
-                await self._get_or_404(parent_org_id)
-                await self._assert_no_cycle(company_id, parent_org_id)
-            was_company = org.parent_org_id is None
-            org.parent_org_id = parent_org_id
-            await self.session.flush()
-            if (parent_org_id is None) != was_company:
-                await CompanyCEOService().sync_with_parent(self.session, org.id, parent_org_id)
+            await self._reparent(org, parent_org_id, actor_user_id)
         return org
+
+    async def _reparent(
+        self, org: Organization, parent_org_id: Optional[uuid.UUID], actor: Optional[uuid.UUID]
+    ) -> None:
+        """Set the parent; the CEO follows a move between top level and sub-organization, naming the mover."""
+        if parent_org_id is not None:
+            await self._get_or_404(parent_org_id)
+            await self._assert_no_cycle(org.id, parent_org_id)
+        was_company = org.parent_org_id is None
+        org.parent_org_id = parent_org_id
+        await self.session.flush()
+        if (parent_org_id is None) != was_company:
+            await CompanyCEOService().sync_with_parent(self.session, org.id, parent_org_id, actor_user_id=actor)
 
     async def _authorize_move_target(
         self,

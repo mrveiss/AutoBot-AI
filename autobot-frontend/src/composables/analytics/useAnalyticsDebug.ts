@@ -17,7 +17,7 @@ import { type Ref } from 'vue'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
-import type { ToastType } from '@/composables/useToast'
+import type { ToastType } from '@autobot/ui'
 import { createDateFormatter } from '@/utils/formatHelpers'
 import { hasSourceIdInUrl } from '@/utils/sourceIdInUrl'
 

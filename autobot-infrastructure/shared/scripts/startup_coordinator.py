@@ -30,9 +30,7 @@ import psutil
 
 # Runs from any directory with no PYTHONPATH: put the repository root on the path for
 # `autobot_shared` (#18289).
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
 from autobot_shared.network_constants import NetworkConstants, ServiceURLs  # noqa: E402
 
@@ -320,7 +318,7 @@ class StartupCoordinator:
 
                 env, cwd = self._get_component_env_and_cwd(component)
 
-                process = subprocess.Popen(  # nosec B603 -- fixed argv from this module, no shell (#19496)
+                process = subprocess.Popen(  # nosec B603  # fixed argv from this module, no shell (#19496)
                     component.start_command,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,

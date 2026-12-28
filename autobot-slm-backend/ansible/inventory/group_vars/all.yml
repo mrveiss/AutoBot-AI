@@ -63,6 +63,17 @@ slm_client_max_body_size: 10m
 # ChromaDB (#19413).
 
 # ==========================================
+# REDIS PORT (#23838)
+# ==========================================
+# The ONE ansible statement of the Redis server's port: the server binds it, and every client, probe, backup and
+# firewall list reads it. AUTOBOT_REDIS_PORT in the environment that runs ansible changes it (the variable
+# ssot_config.port.redis and ssot-config.sh read), or -e redis_port=N. A single-host run without this file gets it
+# from services/ansible_extra_vars.port_vars. Do not set redis_port in an inventory: its `all: vars:` ranks below
+# this file, and a group or host value is ignored by the plays that load this file by vars_files (enroll-node.yml,
+# enroll-slm-agent.yml, enroll-local.yml) but not by the others, which would split the server from its clients. The port inside the Redis container is the image's, not this one.
+redis_port: "{{ lookup('env', 'AUTOBOT_REDIS_PORT') | default(6379, true) }}"
+
+# ==========================================
 # AUTOBOT APPLICATION CONFIGURATION
 # ==========================================
 
@@ -350,6 +361,8 @@ nodesource_base_url: "{{ lookup('env', 'AUTOBOT_NODESOURCE_BASE_URL') | default(
 # #19805: where a GPU host gets torch. The version pair stays in constraints/shared.txt; every build of
 # that pair must exist on this index. Override for a GPU or driver this CUDA does not suit.
 backend_torch_cuda_index_url: "{{ lookup('env', 'AUTOBOT_TORCH_CUDA_INDEX_URL') | default('https://download.pytorch.org/whl/cu130', true) }}"
+# The CPU-only builds of the same version, for the speech worker (#23921).
+tts_torch_cpu_index_url: "{{ lookup('env', 'AUTOBOT_TORCH_CPU_INDEX_URL') | default('https://download.pytorch.org/whl/cpu', true) }}"
 
 # Package repositories
 repositories:
@@ -401,8 +414,9 @@ _role_aliases:
 # load all.yml at all, which left autobot.base_dir undefined (#18514).
 # tools/lint/check_group_vars_no_shadow.py forbids the coexistence.
 # Consumers: every inventory with a group_vars/ directory beside it (dynamic
-# builders link one, #11781, #14286), and deploy.yml via `vars_files:` naming
-# this file, because its callers pass a bare `-i "<host>,"` string (#15348).
+# builders link one, #11781, #14286, and so do deploy.yml's callers, #15348, #24073), and
+# the enroll plays via `vars_files:` naming this file, because the enrollment
+# passes a bare `-i "<host>,"` string.
 # tools/lint/check_role_facts_single_source.py enforces the single definition.
 
 # ==========================================
@@ -519,6 +533,11 @@ chromadb_service_owner: "{{ 'redis' if (role_redis_active | default(false) | boo
 # NOVNC_PATH_DEFAULT (autobot_shared/ssot_role_mirrors.py) is pinned to it by test.
 novnc_path: /opt/novnc
 
+# #23827: the ONE home of the two VNC ports for the roles: distributed_setup, common, browser and vnc read them here.
+# novnc_port is AUTOBOT_VNC_PORT; vnc_rfb_base_port is AUTOBOT_VNC_BASE_PORT, and display N listens on it plus N.
+novnc_port: 6080
+vnc_rfb_base_port: 5900
+
 # #22146: the ONE home of the directory systemd loads admin-installed units from; the vnc role's
 # websockify unit is written here. Override per host/group to relocate it.
 systemd_unit_dir: /etc/systemd/system
@@ -620,6 +639,28 @@ slm_manager_node_id: >-
 # must be changed together.
 slm_frontend_release_keep: 3
 
+# #22819: seconds a publish of one frontend root waits for another publish of the same root before it
+# fails with `current` untouched. The shell and Python mirrors of the same publish read the same number
+# as SLM_FRONTEND_PUBLISH_LOCK_WAIT_SECONDS (default 900); like the release bound above, the halves
+# cannot share one source and must be changed together.
+slm_frontend_publish_lock_wait_seconds: 900
+
+# #22819: seconds the npm build of a staged publish may run before it is killed (process group). Plus the 30s
+# kill-after it must stay below slm_frontend_publish_lock_hold_seconds, or a build could outlive the lock that
+# excludes other publishes; build_publish_slm_frontend.yml asserts it before the lock is taken.
+slm_frontend_publish_build_timeout_seconds: 1800
+
+# #20505: seconds the detached lock holder keeps the per-root publish lock before it expires on its own, so a
+# killed play cannot hold it forever. Read with a `default(3600)` equal to this value in
+# roles/_shared/tasks/build_publish_slm_frontend.yml; keep the two together.
+slm_frontend_publish_lock_hold_seconds: 3600
+
+# #15648: where installed systemd units live. The legacy-dist removal in
+# roles/_shared/tasks/build_publish_slm_frontend.yml reads every *.service here, and
+# roles/slm_manager/tasks/service_units.yml installs slm-admin-ui.service into it, so both name the
+# ONE directory. Python and the shell publisher read it as SLM_SYSTEMD_UNIT_DIR (same default).
+slm_systemd_unit_dir: /etc/systemd/system
+
 # #19317/#19366: the node's flat TLS directory (server-cert.pem, server-key.pem,
 # ca-cert.pem). Python's home is DEFAULT_TLS_REMOTE_CERT_DIR in
 # autobot_shared/env_registry_tls.py; this is the ONE Ansible spelling of it.
@@ -629,6 +670,10 @@ slm_frontend_release_keep: 3
 # per file. repo_tests/tls_cert_dir_one_home_19317_test.py pins every fallback
 # to the Python home and fails on any bare literal outside them.
 autobot_tls_remote_cert_dir: "/etc/autobot/certs"
+
+# #23858: where the SLM manager keeps the fleet CA (ca-cert.pem, ca-key.pem) and a copy of the certificate
+# each node uses (nodes/). Files that read it fall back to the same value where group_vars are not loaded.
+autobot_fleet_ca_dir: "/etc/autobot/ca"
 
 # #19832: the reverse proxies whose X-Forwarded-For the SLM backend may trust (login rate limit,
 # api/login_rate_limit.py -> get_client_ip). SLM_TRUSTED_PROXIES REPLACES the backend's built-in

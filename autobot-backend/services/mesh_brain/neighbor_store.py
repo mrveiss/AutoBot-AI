@@ -6,6 +6,8 @@
 
 from typing import Protocol
 
+from autobot_shared.redis_utils import decode_redis_value
+
 Neighbor = tuple[str, float]
 
 
@@ -23,4 +25,4 @@ class NeighborStore(Protocol):
 
 def decode_neighbors(raw: list[tuple[bytes | str, float]]) -> list[Neighbor]:
     """Normalise Redis ``ZRANGEBYSCORE ... WITHSCORES`` rows to ``Neighbor`` tuples."""
-    return [(member.decode() if isinstance(member, bytes) else member, float(score)) for member, score in raw]
+    return [(decode_redis_value(member), float(score)) for member, score in raw]

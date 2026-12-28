@@ -12,7 +12,6 @@ and that the configuration system is working correctly.
 import logging
 import os
 import sys
-from pathlib import Path
 
 # Configure logging for validation script
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -24,11 +23,12 @@ _WS_PROTOCOLS = ("ws://", "wss://")
 
 # A backend tool (#18288, #18289): it puts the backend and the repository root (for `autobot_shared`)
 # on its own path, so it runs from any directory with no PYTHONPATH.
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
-    if str(_root) not in sys.path:
-        sys.path.insert(0, str(_root))
-project_root = Path(__file__).parent.parent  # shared/, where docker/compose lives
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
+
+repo_root_bootstrap.add_backend_to_path()
+from autobot_shared.paths import project_root  # noqa: E402
+
+_SHARED_DIR = project_root() / "autobot-infrastructure" / "shared"  # shared/, where docker/compose lives
 
 
 def test_default_configuration():
@@ -137,7 +137,7 @@ def test_docker_configuration():
         # Test that environment variables are properly substituted
         test_env = {"AUTOBOT_BACKEND_PORT": "8002", "AUTOBOT_REDIS_PORT": "6380"}
 
-        compose_file = project_root / "docker" / "compose" / "docker-compose.hybrid.yml"
+        compose_file = _SHARED_DIR / "docker" / "compose" / "docker-compose.hybrid.yml"
 
         if compose_file.exists():
             # Test docker-compose config command

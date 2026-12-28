@@ -127,13 +127,14 @@ scrape_configs:
 
 ### 4. Frontend Integration
 
-**Component**: `autobot-frontend/src/components/monitoring/GrafanaDashboard.vue`
+**Component**: `autobot-slm-frontend/src/components/monitoring/GrafanaDashboard.vue` (admin console)
 
 **Features**:
 - Embeds Grafana dashboards in iframes
 - Time range and refresh controls
 - Fullscreen mode
-- Dashboard type selection (13 types)
+- Every dashboard tagged `autobot`, as Grafana's own search lists them (`useGrafanaDashboards`)
+- Light or dark, following the console's theme
 
 **View Mode Toggle**: Components like `MultiMachineHealth.vue` support switching between custom Vue views and embedded Grafana dashboards.
 
@@ -338,39 +339,21 @@ sum(rate(autobot_redis_operations_total[5m]))
 
 ```vue
 <template>
-  <GrafanaDashboard
-    dashboard="llm-providers"
-    :height="600"
-    :show-controls="true"
-    theme="dark"
-    time-range="now-1h"
-    refresh="15s"
-  />
+  <GrafanaDashboard v-if="selected" :uid="selected.uid" :title="selected.title" />
 </template>
 
-<script setup>
+<script setup lang="ts">
+import { onMounted } from 'vue'
 import GrafanaDashboard from '@/components/monitoring/GrafanaDashboard.vue'
+import { useGrafanaDashboards } from '@/composables/useGrafanaDashboards'
+
+const { selected, load } = useGrafanaDashboards()
+onMounted(load)
 </script>
 ```
 
-### Available Dashboard Types
-
-```typescript
-type DashboardType =
-  | 'overview'
-  | 'system'
-  | 'workflow'
-  | 'errors'
-  | 'claude'
-  | 'github'
-  | 'performance'
-  | 'api-health'
-  | 'multi-machine'
-  | 'knowledge-base'
-  | 'llm-providers'
-  | 'redis'
-  | 'websocket'
-```
+The console keeps no list of its own: a new dashboard file with a `uid` and the `autobot` tag shows up by itself.
+Defaults are the `VITE_SLM_GRAFANA_*` build settings in `autobot-slm-frontend/src/constants/monitoring.ts`.
 
 ## Configuration Files
 
@@ -381,7 +364,7 @@ type DashboardType =
 | `config/prometheus/alerts/` | Alert rule files |
 | `config/grafana/provisioning/` | Grafana auto-provisioning |
 | `config/grafana/dashboards/` | Dashboard JSON definitions |
-| `config/alertmanager/alertmanager.yml` | AlertManager routing |
+| `autobot-slm-backend/ansible/roles/monitoring/templates/alertmanager.yml.j2` | AlertManager routing |
 
 ## Troubleshooting
 

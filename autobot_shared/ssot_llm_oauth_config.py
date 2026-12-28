@@ -22,8 +22,8 @@ from __future__ import annotations
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from autobot_shared.paths import project_root
 from autobot_shared.secret_redaction import RedactedReprMixin
+from autobot_shared.ssot_paths import ssot_env_file
 
 _HF = "https://huggingface.co/oauth"
 
@@ -37,7 +37,7 @@ class LlmOAuthConfig(RedactedReprMixin, BaseSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(project_root() / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         env_prefix="AUTOBOT_LLM_OAUTH_",
         extra="ignore",

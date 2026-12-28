@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Awaitable, Callable
@@ -19,6 +20,16 @@ from typing import Awaitable, Callable
 import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(_ROOT / "tests" / "api"))
+from _real_auth_import import load_real_auth  # noqa: E402
+from _real_orm_import import import_modules_with_real_orm  # noqa: E402
+
+# The suite's root conftest stubs ``models.schemas`` and sqlalchemy, and a stubbed ``ServiceActionRequest`` is not a
+# valid FastAPI response field. The real routers are imported once, against the real ORM, and held here;
+# ``sys.modules`` is put back afterwards, so no stub leaks either way (#23533).
+roles_mod, guard_mod, services_mod, mounts_mod = import_modules_with_real_orm(
+    ("api.roles", "api.service_action_guard", "api.services", "api.node_service_mounts")
+)
 _KEY = "k" * 32
 
 
@@ -137,3 +148,73 @@ def test_service_management_dependency_propagates_a_403_and_lets_the_key_through
     with pytest.raises(Exception) as exc:
         asyncio.run(gate("req", "wrong", "bearer"))
     assert exc.value.status_code == 403
+
+
+# --- #23533: the real routers, mounted as main.py mounts them ---------------------------------------------------
+
+
+def test_main_mounts_the_real_routers_through_the_one_helper_with_those_gates() -> None:
+    main = (_ROOT / "main.py").read_text(encoding="utf-8")
+    assert "mount_backend_read_routers(app, _SM, _SM_OR_AGENT)" in main
+    assert "_SM = [Depends(require_service_management)]" in main
+    assert "_SM_OR_AGENT = [Depends(require_service_management_or_internal)]" in main
+
+
+def _real_router_app(monkeypatch):
+    """The REAL services and roles routers, mounted by the helper ``main.py`` uses, with the real gates.
+
+    ``services.auth`` is stubbed in this suite, so each auth callable the routers bound at import is overridden
+    with its real counterpart; the mounts and the route-level dependencies are the production ones.
+    """
+    import secrets as _secrets
+
+    import fastapi
+
+    auth = load_real_auth(_secrets.token_hex(32))
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", _KEY)
+    app = fastapi.FastAPI()
+    for module in (roles_mod, guard_mod, services_mod):
+        for name in (
+            "get_current_user",
+            "get_current_user_or_registry_service",
+            "require_service_management",
+            "require_service_management_or_internal",
+        ):
+            if hasattr(module, name):
+                app.dependency_overrides[getattr(module, name)] = getattr(auth, name)
+
+    async def _empty_db():
+        from unittest.mock import AsyncMock, MagicMock
+
+        result = MagicMock()
+        result.scalar.return_value = 0
+        result.scalars.return_value.all.return_value = []
+        yield MagicMock(execute=AsyncMock(return_value=result))
+
+    app.dependency_overrides[services_mod.get_db] = _empty_db
+    app.dependency_overrides[roles_mod.get_db] = _empty_db
+    mounts_mod.mount_backend_read_routers(
+        app,
+        [fastapi.Depends(auth.require_service_management)],
+        [fastapi.Depends(auth.require_service_management_or_internal)],
+    )
+    return app
+
+
+def test_the_real_routers_admit_a_key_only_read_and_refuse_a_key_only_action(monkeypatch) -> None:
+    """#23533 on the real routers: a wrong mount here is the defect, and a stand-in route cannot show it."""
+    from unittest.mock import AsyncMock, patch
+
+    from fastapi.testclient import TestClient
+
+    client = TestClient(_real_router_app(monkeypatch), raise_server_exceptions=False)
+    key = {"X-Internal-API-Key": _KEY}
+    listing = AsyncMock(return_value=None)
+    with (
+        patch.object(services_mod, "_get_node_or_404", listing),
+        patch.object(roles_mod, "get_role_owners", AsyncMock(return_value={})),
+    ):
+        assert client.get("/api/nodes/n1/services", headers=key).status_code == 200
+        assert client.get("/api/roles/owners", headers=key).status_code == 200
+    for action in ("start", "stop", "restart"):
+        assert client.post(f"/api/nodes/n1/services/redis-stack-server/{action}", headers=key).status_code in (401, 403)

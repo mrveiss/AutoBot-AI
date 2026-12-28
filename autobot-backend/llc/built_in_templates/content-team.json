@@ -66,7 +66,7 @@
       "title": "Define Content Strategy",
       "description": "Establish brand voice, target personas, and content themes",
       "priority": "high",
-      "status": "todo"
+      "status": "ready"
     },
     {
       "title": "Build Content Pipeline",
@@ -87,21 +87,21 @@
       "description": "Document brand voice, tone, writing standards, and visual guidelines",
       "assignee_role": "strategist",
       "priority": "high",
-      "status": "todo"
+      "status": "ready"
     },
     {
       "title": "Develop content calendar",
       "description": "Plan publication schedule with topics, formats, and distribution channels",
       "assignee_role": "strategist",
       "priority": "high",
-      "status": "todo"
+      "status": "ready"
     },
     {
       "title": "Setup editorial workflow",
       "description": "Define process from draft to review to publication with quality gates",
       "assignee_role": "editor",
       "priority": "medium",
-      "status": "todo"
+      "status": "ready"
     }
   ],
   "kb_collections": [

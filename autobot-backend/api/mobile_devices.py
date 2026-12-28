@@ -34,6 +34,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
 from autobot_shared.redis_client import client_getdel, get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 from models.mobile_device import DevicePlatform, MobileDevice
 
@@ -204,7 +205,7 @@ async def pair_device(
             detail="Challenge token expired or invalid",
         )
 
-    user_id = raw.decode() if isinstance(raw, bytes) else raw
+    user_id = decode_redis_value(raw)
 
     device = MobileDevice(
         user_id=user_id,

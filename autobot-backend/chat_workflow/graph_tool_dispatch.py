@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Mapping, Tuple
 
 from autobot_shared.ai_lines import DECLARED_CATEGORIES_KEY, declared_categories_of
 from autobot_shared.logging_manager import get_logger
+from chat_workflow.typed_values import mask_typed
 
 logger = get_logger(__name__)
 
@@ -22,7 +23,7 @@ async def emit_tool_call_hook(session_id, tool_calls: List[Dict[str, Any]]) -> N
             await registry.call_hook(
                 Hook.ON_TOOL_CALL.value,
                 tool_name=call.get("name", ""),
-                args=call.get("params", {}),
+                args=mask_typed(call.get("name", ""), call.get("params", {})).params,  # #24000
                 session_id=session_id,
             )
     except Exception as _hook_exc:  # noqa: BLE001
@@ -76,6 +77,23 @@ def split_refused(tool_calls: List[Dict[str, Any]], decision: Dict[str, Any]) ->
         stamp_call_fingerprint([result], tool_call)
         results.append(result)
     return [tc for tc in tool_calls if not tc.get("needs_approval")], results
+
+
+async def nothing_approved(manager, state: Mapping[str, Any], refusals: list, messages: list, started: float) -> dict:
+    """``execute_tools`` when the person refused every call: the refusals are the results, and the turn goes on."""
+    from chat_workflow.cot_events import emit_step_complete
+    from chat_workflow.graph_planner import advance_after_tools
+
+    session_id = state.get("session_id")
+    emit_step_complete("execute_tools", started, output_summary="approval denied", session_id=session_id)
+    return {
+        "should_continue": True,
+        "execution_history": [*state.get("execution_history", []), *refusals],
+        "workflow_messages": messages,
+        "tool_calls": [],
+        "approval_decision": None,
+        **await advance_after_tools(manager, state, refusals),  # the refused step must not stay current
+    }
 
 
 async def dispatch_approved_calls(

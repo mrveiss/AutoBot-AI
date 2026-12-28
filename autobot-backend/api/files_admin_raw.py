@@ -7,7 +7,7 @@
 ``GET /files/read`` decodes the file as text with replacement characters, which corrupts
 binary files. This route serves the exact bytes. It lives beside ``api.files`` (whose
 size ceiling is frozen) and mounts under the same ``/files`` prefix; the allowed roots and
-path validation are ``api.files._validate_admin_path``, the same as ``/read``.
+path validation are ``api.files_admin_paths._validate_admin_path``, the same as ``/read``.
 """
 
 import asyncio
@@ -19,7 +19,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
-from api.files import _validate_admin_path
+from api.files_admin_paths import _validate_admin_path
 from auth_middleware import check_admin_permission
 from autobot_shared.env_registry import REGISTRY, env
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling

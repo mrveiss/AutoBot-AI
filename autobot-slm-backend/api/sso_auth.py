@@ -23,8 +23,11 @@ from api.sso_deps import get_audit_db
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.proxy_utils import get_client_ip
 from autobot_shared.rate_limiter import RateLimiter
+from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.security.redaction import safe_log_text
 from config import settings
 from models.schemas import TokenResponse
+from services import slm_vault
 from services.auth import ADMIN_ONLY_DETAIL, auth_service
 from services.sso_exchange_code import (
     ExchangeCodeUnavailableError,
@@ -162,7 +165,7 @@ async def _audit_sso_login(audit_db: AsyncSession, user, provider_id: str, ip_ad
         )
         await audit_db.commit()
     except Exception as audit_err:
-        logger.warning("SSO audit write failed: %s", audit_err)
+        logger.warning("SSO audit write failed: %s", describe_failure(audit_err))
 
 
 async def _redirect_with_session_code(user) -> RedirectResponse:
@@ -269,6 +272,8 @@ async def initiate_sso_login(
     except SSOServiceError as e:
         logger.error("Failed to initiate SSO login: %s", e)
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST) from e
+    except slm_vault.SlmVaultError as e:  # the provider's secret exists but the vault cannot open it
+        raise slm_vault.refusal_http(e) from e
 
 
 @router.get("/callback")
@@ -314,8 +319,9 @@ async def oauth_callback(
         await _audit_sso_login(audit_db, user, provider_id_str, client_ip)
 
         return await _redirect_with_session_code(user)
-    except (SSOAuthenticationError, SSOProviderNotFoundError) as e:
-        logger.error("OAuth callback failed: %s", e)
+    except (SSOAuthenticationError, SSOProviderNotFoundError, slm_vault.SlmVaultError) as e:
+        # a vault refusal (the provider's secret exists but cannot be opened) fails like any other login failure
+        logger.error("OAuth callback failed: %s", safe_log_text(e))
         try:
             await create_audit_log(
                 audit_db,
@@ -329,7 +335,7 @@ async def oauth_callback(
             )
             await audit_db.commit()
         except Exception as audit_err:
-            logger.warning("SSO audit write failed: %s", audit_err)
+            logger.warning("SSO audit write failed: %s", describe_failure(audit_err))
         return RedirectResponse(
             url=_spa_url("login", "error=sso_failed"),
             status_code=status.HTTP_302_FOUND,
@@ -396,10 +402,12 @@ async def ldap_login(
             )
             await audit_db.commit()
         except Exception as audit_err:
-            logger.warning("SSO audit write failed: %s", audit_err)
+            logger.warning("SSO audit write failed: %s", describe_failure(audit_err))
         raise fixed_refusal(status.HTTP_401_UNAUTHORIZED) from e
     except SSOProviderNotFoundError as e:
         raise fixed_refusal(status.HTTP_404_NOT_FOUND) from e
+    except slm_vault.SlmVaultError as e:  # the provider's secret exists but the vault cannot open it
+        raise slm_vault.refusal_http(e) from e
 
 
 @router.get("/saml/slo")
@@ -475,7 +483,7 @@ async def saml_slo_callback(
             # of evidence reads as evidence of absence during a review. Every
             # other audit-write handler in this file logs it, including the SLO
             # SUCCESS path directly below.
-            logger.warning("SAML SLO audit write failed: %s", audit_err)
+            logger.warning("SAML SLO audit write failed: %s", describe_failure(audit_err))
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="SAML SLO validation failed") from exc
 
     try:
@@ -490,7 +498,7 @@ async def saml_slo_callback(
         )
         await audit_db.commit()
     except Exception as audit_err:
-        logger.warning("SAML SLO audit write failed: %s", audit_err)
+        logger.warning("SAML SLO audit write failed: %s", describe_failure(audit_err))
 
     if redirect_url:
         return RedirectResponse(url=redirect_url, status_code=status.HTTP_302_FOUND)
@@ -531,7 +539,7 @@ async def saml_callback(
             )
             await audit_db.commit()
         except Exception as audit_err:
-            logger.warning("SSO audit write failed: %s", audit_err)
+            logger.warning("SSO audit write failed: %s", describe_failure(audit_err))
 
         return await _redirect_with_session_code(user)
     except SSOAuthenticationError as e:
@@ -548,7 +556,7 @@ async def saml_callback(
             )
             await audit_db.commit()
         except Exception as audit_err:
-            logger.warning("SSO audit write failed: %s", audit_err)
+            logger.warning("SSO audit write failed: %s", describe_failure(audit_err))
         return RedirectResponse(
             url=_spa_url("login", "error=sso_failed"),
             status_code=status.HTTP_302_FOUND,

@@ -49,7 +49,10 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         "root-relative `*.conf` sweep; the matching files live outside the python filter's trees",
     ),
     "*.json": (
-        {"repo_tests/i18n_untranslated_ratchet_test.py", "repo_tests/user_mode_values_19437_test.py"},
+        {
+            "repo_tests/i18n_untranslated_ratchet_test.py",
+            "repo_tests/user_mode_values_19437_test.py",
+        },
         "root-relative `*.json` sweep; the matching files live outside the python filter's trees",
     ),
     "*.md": (
@@ -120,25 +123,9 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         {"repo_tests/primary_fill_label_reads_text_on_primary_20425_test.py"},
         "root-relative `*.css` sweep; the matching files live outside the python filter's trees (#20425).",
     ),
-    "*.vue": (
-        {
-            "repo_tests/primary_fill_label_reads_text_on_primary_20425_test.py",
-            "repo_tests/_hardcoded_colour_detect.py",
-            "repo_tests/_hardcoded_ui_literal_detect.py",
-            "repo_tests/_raw_palette_detect.py",
-            "repo_tests/dead_icon_selector_ratchet_19491_test.py",
-            "repo_tests/icon_rule_sets_font_size_only_19875_test.py",
-            "repo_tests/slm_frontend_bare_ui_literals_test.py",
-            "repo_tests/raw_table_ratchet_17562_test.py",
-            "repo_tests/slm_frontend_calls_reach_served_routes_test.py",
-            "repo_tests/v_html_sanitiser_guard_19118_test.py",
-        },
-        "root-relative `*.vue` sweep; the matching files live outside the python filter's trees",
-    ),
     "*.yaml": (
         {
             "repo_tests/browser_port_single_home_19324_test.py",
-            "repo_tests/generate_service_keys_export_dir_16348_test.py",
             "repo_tests/git_merge_rejects_pull_only_flags_15938_test.py",
             "repo_tests/hook_suites_run_in_ci_test.py",
             "repo_tests/hooks_path_override_15961_test.py",
@@ -222,29 +209,8 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         "root-relative `*package-lock.json` sweep (#16131): a lockfile is what makes a workspace "
         "auditable, and they live outside the python filter's trees",
     ),
-    "*requirements*.txt": (
-        {
-            "repo_tests/declared_distributions_test.py",
-            "repo_tests/dependabot_requirements_coverage_test.py",
-            "repo_tests/landing_page_claims_19279_test.py",
-        },
-        "root-relative `*requirements*.txt` sweep; the matching files live outside the python filter's trees",
-    ),
-    ".github/actions/**": (
-        {"repo_tests/code_quality_guard_reach_test.py"},
-        "CI metadata tree; covering it runs twelve shards on almost every pull request (#15900)",
-    ),
-    ".github/actions/*/action.yml": (
-        {"repo_tests/python_version_declaration_drift_test.py"},
-        "CI metadata tree; covering it runs twelve shards on almost every pull request (#15900)",
-    ),
-    ".github/workflows/*.yaml": (
-        {
-            "repo_tests/python_version_declaration_drift_test.py",
-            "repo_tests/workflow_rc_capture_test.py",
-        },
-        "CI metadata tree; covering it runs twelve shards on almost every pull request (#15900)",
-    ),
+    # `*requirements*.txt` and `.github/actions/**` DRAINED (#23643), with the four `.github/` entries of the
+    # dedicated-workflow record below: python-paths.yml now covers every full-suite path of the stack run.
     # `autobot-frontend/src/*.{js,ts,vue}` and `autobot-frontend/src/i18n/locales/*.json`
     # DRAINED (#17885), the same way #17174 drained the SLM locales below: the
     # frontend file-size ratchet needs `autobot-frontend/src/**` in
@@ -263,11 +229,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         {"repo_tests/_compose_files.py"},
         "the one enumeration of every tracked compose file at any depth (#17500); the stacks under "
         "autobot-infrastructure/ are outside the python filter's trees",
-    ),
-    "docker/*.yml": (
-        {"repo_tests/_compose_files.py"},
-        "the one compose-file enumeration (#17500), shared by the ChromaDB bind (#15317) and "
-        "exposure/credentials guards; `docker/` is outside the python filter's trees",
     ),
     "libs/autobot-sdk-ts/src/resources/*.ts": (
         {"repo_tests/sdk_ts_request_contract_test.py"},
@@ -300,41 +261,5 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
         "the Liquid-tag guard runs on its own docs-gated job in seconds; covering `docs/**/*.md` "
         "in the python filter would instead spend the twelve-shard suite on every documentation "
         "edit, which is the trade this record exists to keep visible (owner decision, #17930)",
-    ),
-    # #21713: the promotion-base wiring guard reads every workflow; actionlint.yml already fires on
-    # that tree, so it runs the guard there instead of spending the suite on every workflow edit.
-    ".github/workflows/*.y*ml": (
-        {"repo_tests/release_promotion_base_wiring_21713_test.py", "repo_tests/test_pr_issue_validation_14241.py"},
-        ".github/workflows/actionlint.yml",
-        "the guard reads only workflow YAML and repo_tests imports; actionlint.yml fires on every "
-        "workflow change, and covering `.github/workflows/**` in the python filter would run the "
-        "twelve-shard suite on each one (#21713; #22195 adds the pipefail-grep guard over run blocks)",
-    ),
-    # #20825: the dispatch guards read every workflow and satellite filter through `_pr_dispatch`, which holds the
-    # only literal of each glob; actionlint.yml fires on both trees and runs the guards that read them.
-    ".github/workflows/*.yml": (
-        {
-            "repo_tests/_pr_dispatch.py",
-            "repo_tests/comment_line_number_citations_test.py",
-            "repo_tests/python_version_declaration_drift_test.py",
-            "repo_tests/workflow_rc_capture_test.py",
-        },
-        ".github/workflows/actionlint.yml",
-        "the dispatch-only guards and the three workflow-tree guards read only workflow YAML and repo files; "
-        "actionlint.yml fires on every workflow change, "
-        "and covering `.github/workflows/**` in the python filter would run the twelve-shard suite on each one "
-        "(#20825)",
-    ),
-    ".github/filters/*.yml": (
-        {"repo_tests/_pr_dispatch.py"},
-        ".github/workflows/actionlint.yml",
-        "the dispatch contract guard reads only the satellite filter files; actionlint.yml fires on them, "
-        "and covering `.github/filters/**` in the python filter would run the twelve-shard suite on each edit (#20825)",
-    ),
-    "scripts/*.sh": (
-        {"repo_tests/test_pr_issue_validation_14241.py"},
-        ".github/workflows/actionlint.yml",
-        "the guard reads only shell scripts and repo_tests imports; actionlint.yml is widened to "
-        "fire on scripts, rather than running the twelve-shard suite on each script edit (#22195)",
     ),
 }

@@ -31,8 +31,8 @@ import zipfile
 from pathlib import Path
 from typing import Any, Awaitable
 
+import chat_workflow.limits as limits
 from autobot_shared.logging_manager import get_logger
-from chat_workflow import limits
 
 logger = get_logger(__name__)
 

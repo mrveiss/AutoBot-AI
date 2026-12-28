@@ -14,6 +14,8 @@ neither: ``DocIndexerService`` indexes *files* off disk and has never had an
 """
 
 from autobot_shared.logging_manager import get_logger
+from knowledge.kb_ingest_result import stored_fact_ids
+from knowledge.write_scope import internal_write_scope
 from transcriber.util import format_timestamp as _fmt_ts
 
 logger = get_logger(__name__)
@@ -57,7 +59,10 @@ async def _store_documents(kb, documents: list[dict]) -> tuple[list[str], dict]:
     tally = {"indexed": 0, "duplicate": 0, "failed": 0}
 
     for document in documents:
-        result = await kb.add_document(content=document["content"], metadata=document["metadata"])
+        # System-internal: build_segment_documents sets source_type itself and stamps no owner; the caller's id
+        # travels only as pushed_by. A caller scope would drop source_type and stamp owner_id (#20183).
+        with internal_write_scope():
+            result = await kb.add_document(content=document["content"], metadata=document["metadata"])
         status = result.get("status")
 
         if status not in ("success", "duplicate"):
@@ -69,14 +74,12 @@ async def _store_documents(kb, documents: list[dict]) -> tuple[list[str], dict]:
         # A duplicate already exists in the Knowledge Base under the returned id and
         # still belongs in the collection: dropping it would mean a second push of
         # the same recording silently routed fewer segments than the first.
-        fact_id = result.get("fact_id")
-        if fact_id:
-            fact_ids.append(fact_id)
+        fact_ids.extend(stored_fact_ids(result))  # a long segment is stored as several facts
 
     return fact_ids, tally
 
 
-async def _route_to_collection(kb, collection_id: str, fact_ids: list[str]) -> dict:
+async def route_to_collection(kb, collection_id: str, fact_ids: list[str]) -> dict:
     """Join the stored facts to the requested collection.
 
     ``add_document`` takes no collection parameter, so the collection this push
@@ -128,7 +131,7 @@ async def push_to_kb(
     kb = await get_knowledge_base()
 
     fact_ids, tally = await _store_documents(kb, documents)
-    collection = await _route_to_collection(kb, collection_id, fact_ids)
+    collection = await route_to_collection(kb, collection_id, fact_ids)
 
     logger.info(
         "KB push: recording=%s collection=%s segments=%d indexed=%d duplicate=%d failed=%d "

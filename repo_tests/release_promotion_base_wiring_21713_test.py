@@ -32,7 +32,7 @@ from tools.lint._comment_syntax import code_text
 
 _REPO_TESTS = "repo_tests"
 # Root-relative, so the glob names the tree it reads (`.yml` and `.yaml`); actionlint.yml runs this guard
-# on every change to that tree, the record's dedicated-workflow route (#21713).
+# on every change to that tree for fast feedback (#21713), and the python suite covers it too since #23643.
 _WORKFLOW_FILES = ".github/workflows/*.y*ml"
 ACTION = "./.github/actions/release-promotion-base"
 BASE_MODULE = "_ratchet_base"

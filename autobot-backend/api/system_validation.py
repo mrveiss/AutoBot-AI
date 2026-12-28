@@ -31,7 +31,7 @@ logger = get_logger(__name__)
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
 
-register_singleton_probe("system_validation", get_system_validator)
+register_singleton_probe("system_validation", get_system_validator.peek)
 
 
 @router.post("/validate/comprehensive", response_model=SystemValidationResultModel)

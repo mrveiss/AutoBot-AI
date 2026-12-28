@@ -48,7 +48,7 @@ describe('withParams', () => {
 })
 
 describe('makeAxiosCompatClient — envelope + routing', () => {
-  beforeEach(() => mockRaw.mockReset())
+  beforeEach(() => { mockRaw.mockReset() })
 
   it('unwraps a 2xx JSON body into { data } and routes verb + endpoint + body', async () => {
     mockRaw.mockResolvedValue(makeResponse(200, { ok: true }))
@@ -104,6 +104,14 @@ describe('makeAxiosCompatClient — envelope + routing', () => {
     })
   })
 
+  it('passes a per-call post() and delete() timeout through too (#23971)', async () => {
+    mockRaw.mockResolvedValue(makeResponse(200, {}))
+    const client = makeAxiosCompatClient()
+    await client.post('/tls/credentials/a/renew', undefined, { timeout: 300_000 })
+    await client.delete('/nodes/n1', { timeout: 300_000 })
+    expect(mockRaw.mock.calls.map(([, opts]) => (opts as { timeout?: number }).timeout)).toEqual([300_000, 300_000])
+  })
+
   it('leaves the timeout undefined, so rawRequest applies its own default, when the call omits it', async () => {
     mockRaw.mockResolvedValue(makeResponse(200, {}))
     const client = makeAxiosCompatClient()
@@ -114,7 +122,7 @@ describe('makeAxiosCompatClient — envelope + routing', () => {
 })
 
 describe('makeAxiosCompatClient — textFallback for non-JSON 2xx', () => {
-  beforeEach(() => mockRaw.mockReset())
+  beforeEach(() => { mockRaw.mockReset() })
 
   it('with textFallback:true returns response.text() for a non-JSON 2xx (PEM download)', async () => {
     mockRaw.mockResolvedValue(makeResponse(200, '-----BEGIN CERT-----', 'application/x-pem-file'))

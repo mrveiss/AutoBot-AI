@@ -11,6 +11,7 @@
  * choosing the same file again resumes too.
  */
 import { computed, ref } from 'vue'
+import { httpErrorFrom } from '@autobot/ui'
 import apiClient from '@/utils/ApiClient'
 import { getApiBase } from '@/config/ssot-config'
 import { createLogger } from '@/utils/debugUtils'
@@ -33,7 +34,7 @@ interface UploadState {
   expired: boolean
   error: string
   chunk_bytes: number
-  result: { document_id?: string; word_count?: number }
+  result: { document_id?: string; word_count?: number; no_speech?: string }
 }
 
 export interface ChunkedUploadFields {
@@ -90,8 +91,7 @@ function remember(key: string, id: string | null): void {
 }
 
 async function refusalFrom(response: Response): Promise<UploadRefused> {
-  const body = await response.json().catch(() => ({}))
-  return new UploadRefused(body.detail?.code || 'upload.refused')
+  return new UploadRefused((await httpErrorFrom(response)).code || 'upload.refused')
 }
 
 async function sessionFor(file: File, fields: ChunkedUploadFields): Promise<UploadState> {

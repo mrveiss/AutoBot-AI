@@ -26,6 +26,9 @@ from typing import Any, Dict, List, Sequence
 
 from autobot_shared.embedding_model import active_embedding_model
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.partial_search import PartialSearch
+from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.text_tokens import word_token_list
 from knowledge.search_components.bm25 import bm25_score_terms
 
 from .core import ENTITY_TYPES as _ENTITY_TYPES  # noqa: F401 — re-exported via package
@@ -99,6 +102,7 @@ class EntitySearchResult:
     keyword_score: float
     matched_keywords: List[str]
     explanation: str
+    degraded: bool = False  # the query had no embedding (#22373)
 
 
 # ---------------------------------------------------------------------------
@@ -126,11 +130,6 @@ class HybridScorer:
     ) -> float:
         """
         Compute BM25 score for a document against a list of query terms.
-
-        Args:
-            query_terms:  Tokenized query words (lower-case).
-            document_terms: Tokenized document words (lower-case).
-            avg_doc_len:  Average document length for corpus normalisation.
 
         Returns:
             Non-negative BM25 score.
@@ -244,12 +243,15 @@ class MemoryGraphQueryProcessor:
 
         redis_query = self._build_redis_query(intent)
 
+        partial = PartialSearch()
         candidates, query_embedding = await asyncio.gather(
             self._redis_search(redis_query, limit * 5),
-            self._generate_embedding(intent.semantic_query or query),
+            partial.leg(self._generate_embedding(intent.semantic_query or query)),
         )
 
         results = self._score_and_rank(candidates, query_embedding, intent, limit)
+        for result in results:
+            result.degraded = partial.degraded
         logger.info("process_query returned %d results for query %r", len(results), query)
         return results
 
@@ -357,7 +359,7 @@ class MemoryGraphQueryProcessor:
             "your",
             "its",
         }
-        words = re.findall(r"[a-z0-9_]+", query.lower())
+        words = word_token_list(query, split_underscore=False)
         return [w for w in words if w not in _STOP and len(w) > 2]
 
     # ------------------------------------------------------------------
@@ -448,8 +450,7 @@ class MemoryGraphQueryProcessor:
         i = 1
         while i < len(raw):
             key = raw[i]
-            if isinstance(key, bytes):
-                key = key.decode("utf-8")
+            key = decode_redis_value(key)
             keys.append(key)
             i += 1
             if i < len(raw) and isinstance(raw[i], list):
@@ -461,8 +462,7 @@ class MemoryGraphQueryProcessor:
         keys: List[str] = []
         try:
             async for key in self._redis.scan_iter(match="memory:entity:*"):
-                if isinstance(key, bytes):
-                    key = key.decode("utf-8")
+                key = decode_redis_value(key)
                 keys.append(key)
                 if len(keys) >= limit:
                     break
@@ -543,17 +543,10 @@ class MemoryGraphQueryProcessor:
     def _entity_to_terms(entity: Dict[str, Any]) -> List[str]:
         """Tokenise an entity's searchable text fields into lower-case terms."""
         parts: List[str] = []
-        name = entity.get("name", "")
-        if name:
-            parts.extend(re.findall(r"[a-z0-9_]+", name.lower()))
-
-        entity_type = entity.get("type", "")
-        if entity_type:
-            parts.extend(re.findall(r"[a-z0-9_]+", entity_type.lower()))
-
-        for obs in entity.get("observations", []):
-            if obs:
-                parts.extend(re.findall(r"[a-z0-9_]+", obs.lower()))
+        texts = [entity.get("name", ""), entity.get("type", ""), *entity.get("observations", [])]
+        for text in texts:
+            if text:
+                parts.extend(word_token_list(text, split_underscore=False))
 
         return parts
 

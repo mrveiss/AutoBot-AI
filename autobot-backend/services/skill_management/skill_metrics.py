@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Set
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
 from autobot_shared.redis_scan import scan_keys
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import TTL_90_DAYS
 from autobot_shared.time_utils import now_utc
 
@@ -119,7 +120,7 @@ class SkillMetrics(AsyncRedisClientMixin):
         prefix = f"{REDIS_SKILL_METRICS_PREFIX}{skill_id}:"
         grouped: Dict[str, List[Any]] = {}
         for key in await scan_keys(redis, f"{prefix}*:error:*"):
-            key_str = key.decode() if isinstance(key, bytes) else key
+            key_str = decode_redis_value(key)
             day = key_str[len(prefix) :].split(":", 1)[0]
             if day in window:
                 grouped.setdefault(day, []).append(key)
@@ -166,7 +167,7 @@ class SkillMetrics(AsyncRedisClientMixin):
 
                 # Aggregate error patterns
                 for key in error_keys_by_day.get(date, []):
-                    key_str = key.decode() if isinstance(key, bytes) else key
+                    key_str = decode_redis_value(key)
                     error_type = key_str.split(":")[-1]
                     count = int(await redis.get(key) or 0)
                     error_patterns[error_type] = error_patterns.get(error_type, 0) + count
@@ -175,7 +176,7 @@ class SkillMetrics(AsyncRedisClientMixin):
                 durations_raw = await redis.lrange(f"{day_prefix}:durations", 0, -1)
                 for d in durations_raw:
                     try:
-                        duration_str = d.decode() if isinstance(d, bytes) else d
+                        duration_str = decode_redis_value(d)
                         all_durations.append(float(duration_str))
                     except (ValueError, AttributeError):
                         continue
@@ -299,9 +300,7 @@ class SkillMetrics(AsyncRedisClientMixin):
             # saw "no stale skills", never an error. Guarded the same way as
             # _iter_metric_keys and the duration parse above.
             return [
-                (key.decode() if isinstance(key, bytes) else key)
-                .replace(f"{REDIS_SKILL_HEALTH_PREFIX}", "")
-                .replace(":stale", "")
+                decode_redis_value(key).replace(f"{REDIS_SKILL_HEALTH_PREFIX}", "").replace(":stale", "")
                 for key in stale_keys
             ]
         except Exception as e:

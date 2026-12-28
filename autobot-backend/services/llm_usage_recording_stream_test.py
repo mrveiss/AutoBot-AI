@@ -25,7 +25,13 @@ import pytest
 
 from llm_shared.models import LLMRequest
 from services.llm_cost_tracker import LLMCostTracker
-from services.llm_usage_recording import ESTIMATED_TOKENS, STREAM_ABANDONED, recorded_stream, spend_attribution
+from services.llm_usage_recording import (
+    ESTIMATED_TOKENS,
+    MEASURED_TOKENS,
+    STREAM_ABANDONED,
+    recorded_stream,
+    spend_attribution,
+)
 from testkit.real_llm_service import load_real_llm_service
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -108,6 +114,55 @@ async def test_a_finished_stream_records_estimated_tokens_once_against_the_named
     assert kwargs["success"] is True
 
 
+class _ReportingProvider(_StreamingProvider):
+    """A provider that, like Ollama's, reports the final chunk's counts through ``request.usage_sink`` (#23416)."""
+
+    async def stream_completion(self, request: LLMRequest):
+        async for chunk in super().stream_completion(request):
+            yield chunk
+        request.usage_sink.update({"model": "fake-served", "prompt_tokens": 11, "completion_tokens": 5})
+
+
+@pytest.mark.asyncio
+async def test_a_provider_that_reports_no_model_gets_the_recorded_model_on_the_sink():
+    sink: dict = {}
+    request = LLMRequest(messages=[{"role": "user", "content": "hi"}], usage_sink=sink)
+
+    await _drain(recorded_stream(_StreamingProvider(), request))
+
+    assert sink["model"] == "fake-default"
+
+
+@pytest.mark.asyncio
+async def test_the_sink_is_cleared_on_entry_so_a_failed_attempt_leaves_nothing_stale():
+    sink: dict = {"model": "stale-model", "prompt_tokens": 99}
+    request = LLMRequest(messages=[{"role": "user", "content": "hi"}], model_name="next-model", usage_sink=sink)
+
+    await _drain(recorded_stream(_StreamingProvider(), request))
+
+    assert sink == {"model": "next-model"}
+
+
+@pytest.mark.asyncio
+async def test_a_stream_records_the_counts_the_provider_reported_not_an_estimate(tracker) -> None:
+    sink: dict = {}
+    request = LLMRequest(messages=[{"role": "user", "content": "count these words"}], usage_sink=sink)
+    await _drain(recorded_stream(_ReportingProvider(), request))
+
+    kwargs = _recorded(tracker)
+    assert (kwargs["input_tokens"], kwargs["output_tokens"]) == (11, 5)
+    assert kwargs["metadata"] == MEASURED_TOKENS
+
+
+@pytest.mark.asyncio
+async def test_a_sink_the_provider_left_empty_falls_back_to_the_estimate(tracker) -> None:
+    request = LLMRequest(messages=[{"role": "user", "content": "count these words"}], usage_sink={})
+    await _drain(recorded_stream(_StreamingProvider(), request))
+
+    kwargs = _recorded(tracker)
+    assert kwargs["metadata"] == ESTIMATED_TOKENS and kwargs["output_tokens"] > 0
+
+
 @pytest.mark.asyncio
 async def test_a_stream_failing_midway_records_the_spent_tokens_as_unsuccessful_and_reraises(tracker) -> None:
     provider = _StreamingProvider(chunks=("partial",), fail_after=RuntimeError("connection reset"))
@@ -172,7 +227,10 @@ async def test_transcript_analysis_records_against_the_caller_and_recording(trac
     from api.schemas_transcripts import AnalysisType, TranscriptAnalyzeRequest
 
     request = TranscriptAnalyzeRequest(analysis_type=AnalysisType.SUMMARIZE)
-    with patch.object(transcripts, "get_llm_service", return_value=service.svc):
+    with (
+        patch.object(transcripts, "get_llm_service", return_value=service.svc),
+        patch.object(transcripts, "chosen_llm_provider", return_value="fake"),
+    ):
         tokens = await _drain(transcripts._stream_analysis("A: hi", request, user_id="alice", recording_id=456))
 
     assert tokens == ["Hello ", "world"]
@@ -190,6 +248,7 @@ async def test_transcriber_ask_records_against_the_caller_and_recording(tracker,
     request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id="alice", is_admin=False)))
     with (
         patch.object(ai, "get_llm_service", return_value=service.svc),
+        patch.object(ai, "chosen_llm_provider", return_value="fake"),
         patch.object(ai, "build_segment_list", AsyncMock(return_value=[])),
     ):
         response = await ai.ai_ask(7, AiAskRequest(action="summarize"), request, db)

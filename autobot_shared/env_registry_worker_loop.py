@@ -9,7 +9,7 @@ side effect, ordering): see ``env_registry`` (#16415).
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -41,5 +41,18 @@ register_env_var(
         description="Seconds run_on_loop waits for a coroutine on the worker loop before cancelling it and raising.",
         component="celery",
         range=(0.1, 86400.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_ANALYTICS_DRAIN_TIMEOUT_SECONDS",
+        type=float,
+        default=15.0,
+        description=(
+            "Seconds an analytics task waits for its own fire-and-forget tasks to settle before cancelling them."
+        ),
+        component="celery",
+        range=(0.1, 600.0),
     )
 )

@@ -27,9 +27,10 @@ from autobot_shared.local_models import is_local_model
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import RedisDatabase
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_claude_models import CLAUDE_FABLE, CLAUDE_HAIKU, CLAUDE_OPUS, CLAUDE_SONNET, LEGACY_PRICE_ROWS
 from autobot_shared.status_enums import LLMProvider  # noqa: F401 (re-exported, #12661)
-from autobot_shared.time_utils import now_utc, utc_timestamp
+from autobot_shared.time_utils import event_time, now_utc, utc_timestamp
 from constants.model_constants import (
     DEEPSEEK_R1_API,
     DEEPSEEK_V3,
@@ -531,16 +532,8 @@ class LLMCostTracker(AsyncRedisClientMixin):
         error_message: str | None,
         metadata: Dict[str, Any] | None,
     ) -> LLMUsageRecord:
-        """Helper for track_usage. Ref: #1088."""
-        # GH#6480: check Redis-cached pricing before falling back to hardcoded table.
-        model_lower = model.lower()
-        redis_pricing = await self._redis_pricing_lookup(model_lower)
-        if redis_pricing is not None:
-            input_cost = (input_tokens / 1_000_000) * redis_pricing["input"]
-            output_cost = (output_tokens / 1_000_000) * redis_pricing["output"]
-            cost = round(input_cost + output_cost, 6)
-        else:
-            cost = self.calculate_cost(model, input_tokens, output_tokens)
+        """Helper for track_usage: price, store, count the hour, then evaluate. Ref: #1088."""
+        cost = await self._price(model, input_tokens, output_tokens)
         record = self._create_usage_record(
             provider,
             model,
@@ -557,11 +550,28 @@ class LLMCostTracker(AsyncRedisClientMixin):
             metadata,
         )
         # Issue #379: Parallelize independent tracking operations
-        await asyncio.gather(
-            self._store_usage_record(record),
-            self._check_budget_alerts(cost),
+        await asyncio.gather(self._store_usage_record(record), self._check_budget_alerts(cost))
+        await self._count_hour_then_evaluate(record)
+        logger.debug(
+            "Tracked LLM usage: %s/%s - %din/%dout = $%.6f", provider, model, input_tokens, output_tokens, cost
         )
-        # Budget policy evaluation — fire-and-forget background task (GH#6470)
+        return record
+
+    async def _price(self, model: str, input_tokens: int, output_tokens: int) -> float:
+        """Cost of a call: Redis-cached pricing (GH#6480) before the hardcoded table."""
+        pricing = await self._redis_pricing_lookup(model.lower())
+        if pricing is None:
+            return self.calculate_cost(model, input_tokens, output_tokens)
+        return round((input_tokens / 1_000_000) * pricing["input"] + (output_tokens / 1_000_000) * pricing["output"], 6)
+
+    async def _count_hour_then_evaluate(self, record: LLMUsageRecord) -> None:
+        """Write the hourly counters (#20586), then dispatch the policy evaluation (GH#6470) that reads them.
+
+        The one writer of hourly spend: every tracked call counts once, whoever called.
+        """
+        from services.chat_budget_gate import record_hourly_spend
+
+        await record_hourly_spend(record)
         if record.agent_id:
             try:
                 from services.budget_policy import trigger_budget_evaluation
@@ -569,15 +579,6 @@ class LLMCostTracker(AsyncRedisClientMixin):
                 trigger_budget_evaluation(agent_id=record.agent_id)
             except Exception:
                 pass  # never let policy evaluation block cost tracking
-        logger.debug(
-            "Tracked LLM usage: %s/%s - %din/%dout = $%.6f",
-            provider,
-            model,
-            input_tokens,
-            output_tokens,
-            cost,
-        )
-        return record
 
     async def track_usage(
         self,
@@ -631,7 +632,7 @@ class LLMCostTracker(AsyncRedisClientMixin):
             redis = await self.get_redis()
 
             # Prepare keys
-            today = now_utc().strftime("%Y-%m-%d")
+            today = event_time(record.timestamp, now_utc()).strftime("%Y-%m-%d")  # the event's day (#23086)
             daily_key = f"{self.DAILY_TOTALS_KEY}:{today}"
             model_key = f"{self.MODEL_TOTALS_KEY}:{record.model}"
 
@@ -750,7 +751,7 @@ class LLMCostTracker(AsyncRedisClientMixin):
             if not model_data:
                 continue
 
-            key_str = key if isinstance(key, str) else key.decode("utf-8")
+            key_str = decode_redis_value(key)
             model_name = key_str.split(":")[-1]
 
             model_costs[model_name] = {
@@ -937,7 +938,7 @@ class LLMCostTracker(AsyncRedisClientMixin):
             for key, data in zip(agent_keys, results):
                 if not data:
                     continue
-                key_str = key if isinstance(key, str) else key.decode("utf-8")
+                key_str = decode_redis_value(key)
                 agent_id = key_str.split(":")[-1]
                 agents.append(
                     {
@@ -987,8 +988,7 @@ class LLMCostTracker(AsyncRedisClientMixin):
             raw = await redis.hget(self.AGENT_BUDGET_KEY, agent_id)
             if not raw:
                 return None
-            raw_str = raw if isinstance(raw, str) else raw.decode("utf-8")
-            return json.loads(raw_str)
+            return json.loads(decode_redis_value(raw))
         except Exception as e:
             logger.error("Failed to get agent budget: %s", e)
             return None
@@ -1000,11 +1000,7 @@ class LLMCostTracker(AsyncRedisClientMixin):
         try:
             redis = await self.get_redis()
             raw_data = await redis.hgetall(self.AGENT_BUDGET_KEY)
-            budgets = {}
-            for k, v in raw_data.items():
-                k_str = k if isinstance(k, str) else k.decode("utf-8")
-                v_str = v if isinstance(v, str) else v.decode("utf-8")
-                budgets[k_str] = json.loads(v_str)
+            budgets = {decode_redis_value(k): json.loads(decode_redis_value(v)) for k, v in raw_data.items()}
             return budgets
         except Exception as e:
             logger.error("Failed to get agent budgets: %s", e)
@@ -1089,11 +1085,7 @@ class LLMCostTracker(AsyncRedisClientMixin):
                 logger.warning("Redis unavailable — returning empty budget alerts")
                 return {}
             raw = await redis.hgetall(self.BUDGET_ALERTS_KEY)
-            result = {}
-            for k, v in raw.items():
-                k_str = k if isinstance(k, str) else k.decode("utf-8")
-                v_str = v if isinstance(v, str) else v.decode("utf-8")
-                result[k_str] = json.loads(v_str)
+            result = {decode_redis_value(k): json.loads(decode_redis_value(v)) for k, v in raw.items()}
             return result
         except Exception as e:
             logger.error("Failed to retrieve budget alerts: %s", e)
@@ -1129,7 +1121,7 @@ class LLMCostTracker(AsyncRedisClientMixin):
             for key, data in zip(user_keys, results):
                 if not data:
                     continue
-                key_str = key if isinstance(key, str) else key.decode("utf-8")
+                key_str = decode_redis_value(key)
                 user_id = key_str.split(":")[-1]
                 users.append(
                     {

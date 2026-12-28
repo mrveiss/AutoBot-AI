@@ -9,6 +9,7 @@ Manages all async services with proper lifecycle and dependency resolution
 """
 
 import asyncio
+import inspect
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, AsyncGenerator, Callable, Dict, Type, TypeVar
@@ -137,7 +138,7 @@ class AsyncServiceContainer:
     async def _create_service_instance(self, descriptor: ServiceDescriptor) -> Any:
         """Create service instance from factory or direct instantiation. Issue #620."""
         if descriptor.factory:
-            if asyncio.iscoroutinefunction(descriptor.factory):
+            if inspect.iscoroutinefunction(descriptor.factory):
                 return await descriptor.factory()
             return descriptor.factory()
         if descriptor.instance:
@@ -156,7 +157,7 @@ class AsyncServiceContainer:
         """Run initialization lifecycle hook if defined. Issue #620."""
         if "on_init" in descriptor.lifecycle_hooks:
             hook = descriptor.lifecycle_hooks["on_init"]
-            if asyncio.iscoroutinefunction(hook):
+            if inspect.iscoroutinefunction(hook):
                 await hook(instance)
             else:
                 hook(instance)
@@ -200,7 +201,7 @@ class AsyncServiceContainer:
             # Run cleanup if service has close method
             if hasattr(instance, "close") and callable(instance.close):
                 try:
-                    if asyncio.iscoroutinefunction(instance.close):
+                    if inspect.iscoroutinefunction(instance.close):
                         await instance.close()
                     else:
                         instance.close()
@@ -265,7 +266,7 @@ class AsyncServiceContainer:
         # Run shutdown hooks first
         for hook in reversed(self._shutdown_hooks):
             try:
-                if asyncio.iscoroutinefunction(hook):
+                if inspect.iscoroutinefunction(hook):
                     await hook()
                 else:
                     hook()
@@ -284,14 +285,14 @@ class AsyncServiceContainer:
                 # Run shutdown hook if exists
                 if "on_shutdown" in descriptor.lifecycle_hooks:
                     hook = descriptor.lifecycle_hooks["on_shutdown"]
-                    if asyncio.iscoroutinefunction(hook):
+                    if inspect.iscoroutinefunction(hook):
                         await hook(instance)
                     else:
                         hook(instance)
 
                 # Call close method if exists
                 if hasattr(instance, "close") and callable(instance.close):
-                    if asyncio.iscoroutinefunction(instance.close):
+                    if inspect.iscoroutinefunction(instance.close):
                         await instance.close()
                     else:
                         instance.close()
@@ -320,7 +321,7 @@ class AsyncServiceContainer:
             try:
                 instance = self._instances.get(service_name)
                 if instance and hasattr(instance, "health_check"):
-                    if asyncio.iscoroutinefunction(instance.health_check):
+                    if inspect.iscoroutinefunction(instance.health_check):
                         health = await instance.health_check()
                     else:
                         health = instance.health_check()

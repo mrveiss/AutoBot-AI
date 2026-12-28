@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from .base import AbstractConnector  # noqa: F401  # forward-ref for string annotations
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.models import ConnectorConfig
 
@@ -46,6 +47,7 @@ logger = get_logger(__name__)
 # module with no connector dependency of its own -- because Python always
 # runs a package's __init__ before any of its submodules.
 _LAZY_MODULES: Dict[str, str] = {
+    "audio": "knowledge.connectors.audio_connector",  # registered only on import before (#22629)
     "database": "knowledge.connectors.database",
     "external_adapter": "knowledge.connectors.external_adapter",
     "file_server": "knowledge.connectors.file_server",
@@ -238,7 +240,7 @@ class ConnectorRegistry:
             raw = await redis.get(key)
             if raw is None:
                 return
-            data = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+            data = json.loads(decode_redis_value(raw))
             data["config"] = config.config
             await redis.set(key, json.dumps(data, ensure_ascii=False))
             logger.debug("Persisted migrated config for connector %s", config.connector_id)

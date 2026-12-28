@@ -220,3 +220,18 @@ async def test_research_returns_empty_findings_when_synthesis_fails():
     assert result["success"] is True
     assert result["sources_consulted"] == 0
     assert result["key_libraries"] == []
+
+
+@pytest.mark.asyncio
+async def test_research_skips_a_returned_error_response_instead_of_reading_its_content():
+    """A RETURNED failure (error set, content empty) is no source and no synthesis (#22602)."""
+
+    async def mock_chat(messages, llm_type="task"):
+        return MagicMock(content="", error="admission timeout")
+
+    with patch("skills.builtin.skill_researcher.get_llm_service") as mock_get_llm:
+        mock_get_llm.return_value.chat = mock_chat
+        result = await SkillResearcherSkill().execute("research_capability", {"capability": "voice transcription"})
+
+    assert result["success"] is True
+    assert result["sources_consulted"] == 0

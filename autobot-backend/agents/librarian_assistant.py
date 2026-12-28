@@ -17,10 +17,14 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List
 from urllib.parse import urlparse
 
+from agents.librarian_assistant_documents import build_document_content, build_document_metadata
+from autobot_shared.llm_response_failure import response_failed
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
+from autobot_shared.ssot_constants import AgentThresholds
 from autobot_shared.url_safety import host_matches
-from config import config
+from config import config_manager
+from knowledge.write_scope import internal_write_scope
 from knowledge_base import get_knowledge_base
 from services.llm_service import get_llm_service
 
@@ -49,7 +53,7 @@ class LibrarianAssistant:
 
     def __init__(self):
         """Initialize the Librarian Assistant Agent."""
-        self.config = config
+        self.config = config_manager
         self.knowledge_base = None  # #18122: canonical instance resolved lazily
         self.llm = get_llm_service()
 
@@ -57,7 +61,9 @@ class LibrarianAssistant:
         self.enabled = self.config.get_nested("librarian_assistant.enabled", True)
         self.max_search_results = self.config.get_nested("librarian_assistant.max_search_results", 5)
         self.max_content_length = self.config.get_nested("librarian_assistant.max_content_length", 2000)
-        self.quality_threshold = self.config.get_nested("librarian_assistant.quality_threshold", 0.7)
+        self.quality_threshold = self.config.get_nested(
+            "librarian_assistant.quality_threshold", AgentThresholds.QUALITY_THRESHOLD
+        )
         self.auto_store_quality = self.config.get_nested("librarian_assistant.auto_store_quality", True)
 
         # Trusted domains for content assessment
@@ -303,6 +309,8 @@ class LibrarianAssistant:
         try:
             prompt = self._build_assessment_prompt(content_data)
             llm_response = await self.llm.chat([{"role": "user", "content": prompt}])
+            if response_failed(llm_response, what="librarian content-quality assessment"):
+                return self._build_fallback_assessment(content_data, "Content quality assessment failed")
             return self._parse_assessment_response(llm_response.content, content_data)
         except Exception as e:
             logger.error("Error assessing content quality: %s", e)
@@ -319,29 +327,13 @@ class LibrarianAssistant:
             True if stored successfully
         """
         try:
-            document_content = (
-                f"Title: {content_data.get('title', 'Untitled')}\n"
-                f"Source: {content_data.get('url', 'Unknown')}\n"
-                f"Domain: {content_data.get('domain', 'Unknown')}\n"
-                f"Retrieved: {content_data.get('timestamp', 'Unknown')}\n\n"
-                f"{content_data.get('content', '')}"
-            )
-
-            metadata = {
-                "source": content_data.get("url", "web_research"),
-                "domain": content_data.get("domain", "unknown"),
-                "title": content_data.get("title", "Untitled"),
-                "quality_score": assessment.get("score", 0.0),
-                "recommendation": assessment.get("recommendation", "review"),
-                "key_topics": assessment.get("key_topics", []),
-                "is_trusted": content_data.get("is_trusted", False),
-                "stored_by": "librarian_assistant",
-                "timestamp": content_data.get("timestamp", datetime.now(tz=timezone.utc).isoformat()),
-            }
+            document_content = build_document_content(content_data)
+            metadata = build_document_metadata(content_data, assessment)
 
             kb = self.knowledge_base or await get_knowledge_base()
             # add_document reports failure as {"status": "error"|"partial"|"timeout"}, which is truthy
-            result = await kb.add_document(document_content, metadata)
+            with internal_write_scope():
+                result = await kb.add_document(document_content, metadata)
             if isinstance(result, dict) and result.get("status") == "success":
                 logger.info("Stored content from %s in knowledge base", content_data.get("domain"))
                 return True
@@ -588,6 +580,8 @@ class LibrarianAssistant:
             )
 
             llm_response = await self.llm.chat([{"role": "user", "content": prompt}])
+            if response_failed(llm_response, what="librarian research summary"):
+                return "Research completed but summary generation failed"
             return llm_response.content
 
         except Exception as e:

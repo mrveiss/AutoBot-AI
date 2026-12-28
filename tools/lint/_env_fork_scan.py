@@ -33,7 +33,7 @@ import logging
 import pkgutil
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from _scan_helpers import tracked_paths
 from check_getenv_ssot_drift import EXEMPT_MARKER, _is_getenv_call, _literal, values_disagree
@@ -56,12 +56,12 @@ SCAN_ROOTS = (
     "scripts",
 )
 
-#: Floor for the literal-fallback env reads the sweep collects (203 live; window [163, 203], growth=40, pin 186):
+#: Floor for the literal-fallback env reads the sweep collects (185 live; window [145, 185], growth=40, pin 168):
 #: the ONE floor, enforced by ``check_env_forks`` (the sweep's own entrypoint) and
 #: passed to the reach declaration in ``repo_tests/env_fork_guard_18094_test.py`` (whose ``verify_floor``
 #: proves it against the live population). A sweep that collected a handful has lost its roots and would
 #: report "none found" over nothing.
-FORK_READ_FLOOR = 186
+FORK_READ_FLOOR = 168
 
 #: Modules whose module-level literal constants are the SSOT a feature module must not restate.
 SSOT_CONSTANT_SOURCES = (
@@ -126,38 +126,35 @@ def registry_defaults() -> dict[str, Any]:
     return {name: spec.default for name, spec in REGISTRY.items()}
 
 
+def _simple_assignments(tree: ast.Module) -> Iterator[tuple[ast.expr, ast.expr, int]]:
+    """``(target, value, lineno)`` for each module-level single-target ``=`` or annotated assignment with a value."""
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            yield node.targets[0], node.value, node.lineno
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            yield node.target, node.value, node.lineno
+
+
 def module_constants(source: str) -> dict[str, tuple[Any, int]]:
     """UPPER_CASE module-level ``NAME = <literal>`` -> (value, lineno); empty on a syntax error."""
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return {}
-    out: dict[str, tuple[Any, int]] = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1:
-            target, value = node.targets[0], node.value
-        elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            target, value = node.target, node.value
-        else:
-            continue
-        if isinstance(target, ast.Name) and target.id.isupper() and isinstance(value, ast.Constant):
-            out[target.id] = (value.value, node.lineno)
-    return out
+    return {
+        target.id: (value.value, lineno)
+        for target, value, lineno in _simple_assignments(tree)
+        if isinstance(target, ast.Name) and target.id.isupper() and isinstance(value, ast.Constant)
+    }
 
 
 def _module_literals(tree: ast.Module) -> dict[str, Any]:
     """Every module-level ``NAME = <literal>`` (any case), for resolving a Name used as a default."""
-    out: dict[str, Any] = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1:
-            target, value = node.targets[0], node.value
-        elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            target, value = node.target, node.value
-        else:
-            continue
-        if isinstance(target, ast.Name) and isinstance(value, ast.Constant):
-            out[target.id] = value.value
-    return out
+    return {
+        target.id: value.value
+        for target, value, _ in _simple_assignments(tree)
+        if isinstance(target, ast.Name) and isinstance(value, ast.Constant)
+    }
 
 
 def _os_imports(tree: ast.Module) -> tuple[set[str], set[str]]:

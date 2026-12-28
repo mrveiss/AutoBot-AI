@@ -5,14 +5,15 @@
 """
 Core Router Loader
 
-This module handles loading of core API routers that are essential for
-basic AutoBot functionality. These routers should always be available
-and are imported at module level to fail fast if missing.
+Loads the core API routers, which basic AutoBot functionality needs. They are
+imported at module level, so that a missing one fails at once.
 """
 
+import api.config_layers_health  # noqa: F401 — registers KnownProbes.CONFIG_LAYERS (#18843)
 import api.embedding_model_health  # noqa: F401 — registers KnownProbes.EMBEDDING_MODEL (#18834)
 import api.pricing_health  # noqa: F401 — registers KnownProbes.PRICING probe (GH#6480)
 import api.secrets_store_health  # noqa: F401 — registers KnownProbes.SECRETS_STORE probe (#14126)
+import api.users_database_health  # noqa: F401 — registers KnownProbes.USERS_DATABASE (#23431)
 import api.verifier_model_health  # noqa: F401 — registers KnownProbes.VERIFIER_MODEL (#21844)
 import content_reach.health  # noqa: F401 — registers KnownProbes.CONTENT_REACH probe (#10932)
 
@@ -20,6 +21,7 @@ import content_reach.health  # noqa: F401 — registers KnownProbes.CONTENT_REAC
 from api.adapters import router as adapters_router  # Issue #1403
 from api.admin_cleanup_proposals import router as admin_cleanup_proposals_router  # #20567
 from api.admin_event_logs import router as admin_event_logs_router  # Issue #4461
+from api.admin_field_reseal import router as admin_field_reseal_router  # #20744
 from api.admin_kb_wipe import router as admin_kb_wipe_router  # #21048
 from api.admin_oauth_bundle_strip import router as admin_oauth_bundle_strip_router  # #13630
 from api.admin_org_tier_column import router as admin_org_tier_column_router  # #19997
@@ -65,6 +67,7 @@ from api.git_mcp import router as git_mcp_router
 from api.http_client_mcp import router as http_client_mcp_router
 from api.intelligent_agent import router as intelligent_agent_router
 from api.internal_slm_credential_proposals import router as internal_slm_credential_proposals_router  # #20046
+from api.internal_slm_legacy_email_approvals import router as internal_slm_legacy_email_approvals_router  # #18395
 from api.internal_slm_stale_file_proposals import router as internal_slm_stale_file_proposals_router  # #22033
 from api.jwks import auth_router as jwks_auth_router  # #10196
 from api.knowledge import router as knowledge_router
@@ -552,6 +555,12 @@ def _get_credential_admin_routers() -> list:
         (admin_org_tier_column_router, "", ["admin", "org-tier-column"], "admin_org_tier_column"),
         (internal_slm_credential_proposals_router, "", ["internal", "slm"], "internal_slm_credential_proposals"),
         (internal_slm_stale_file_proposals_router, "", ["internal", "slm"], "internal_slm_stale_file_proposals"),
+        (
+            internal_slm_legacy_email_approvals_router,
+            "",
+            ["internal", "slm"],
+            "internal_slm_legacy_email_approvals",
+        ),
         (admin_cleanup_proposals_router, "", ["admin", "cleanup-proposals"], "admin_cleanup_proposals"),
         (admin_secret_duplicates_router, "", ["admin", "secret-duplicates"], "admin_secret_duplicates"),  # #17850
         (
@@ -561,6 +570,7 @@ def _get_credential_admin_routers() -> list:
             "admin_ownerless_chat_sessions",
         ),
         (admin_kb_wipe_router, "", ["admin", "knowledge-wipe"], "admin_kb_wipe"),
+        (admin_field_reseal_router, "", ["admin", "field-seal"], "admin_field_reseal"),  # #20744
     ]
 
 

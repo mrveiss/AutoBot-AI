@@ -12,14 +12,7 @@ These examples can be copied and adapted for other components.
 """
 
 import asyncio
-import os
-import sys
 from typing import Any, Dict, List
-
-from autobot_shared.logging_manager import get_logger
-
-# Add project root to path for imports  # noqa: E402
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.error_boundaries import ErrorContext  # noqa: E402
@@ -30,6 +23,8 @@ from autobot_shared.error_boundaries import (
     with_async_error_boundary,
     with_error_boundary,
 )
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import RetryConfig
 from constants.threshold_constants import TimingConstants  # noqa: E402
 
 logger = get_logger(__name__)
@@ -54,7 +49,7 @@ def risky_calculation(a: int, b: int) -> float:
     component="async_service",
     function="fetch_data",
     recovery_strategy=RecoveryStrategy.FALLBACK,
-    max_retries=3,
+    max_retries=RetryConfig.DEFAULT_RETRIES,
 )
 async def fetch_external_data(url: str) -> Dict[str, Any]:
     """Example async function with error boundary"""

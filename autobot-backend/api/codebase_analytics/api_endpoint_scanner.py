@@ -197,9 +197,9 @@ class BackendEndpointScanner:
         cancel_token: threading.Event | None = None,
     ):
         # Issue #12404: Fall back to resolve_git_repo_root() (deployed-layout-aware,
-        # #10730) rather than get_project_root() (hardcoded parents[4], which
-        # resolves to /opt/autobot -- not the analyzable repo -- in the deployed
-        # standalone rsync layout).
+        # #10730) rather than get_project_root() (the install root via
+        # project_root(), #18101: /opt/autobot -- not the analyzable repo -- in
+        # the deployed standalone rsync layout).
         self.project_root = project_root or Path(resolve_git_repo_root())
         # Issue #12853: the backend is not always directly under the scan root.
         # This repo keeps it in autobot-backend/, so `project_root / "api"` found
@@ -964,9 +964,9 @@ class FrontendAPICallScanner:
         cancel_token: threading.Event | None = None,
     ):
         # Issue #12404: Fall back to resolve_git_repo_root() (deployed-layout-aware,
-        # #10730) rather than get_project_root() (hardcoded parents[4], which
-        # resolves to /opt/autobot -- not the analyzable repo -- in the deployed
-        # standalone rsync layout).
+        # #10730) rather than get_project_root() (the install root via
+        # project_root(), #18101: /opt/autobot -- not the analyzable repo -- in
+        # the deployed standalone rsync layout).
         self.project_root = project_root or Path(resolve_git_repo_root())
         self.frontend_path = self.project_root / "autobot-frontend" / "src"
         # #14256: see BackendEndpointScanner._cancel_token.
@@ -1396,9 +1396,9 @@ class APIEndpointChecker:
         cancel_token: threading.Event | None = None,
     ):
         # Issue #12404: Fall back to resolve_git_repo_root() (deployed-layout-aware,
-        # #10730) rather than get_project_root() (hardcoded parents[4], which
-        # resolves to /opt/autobot -- not the analyzable repo -- in the deployed
-        # standalone rsync layout).
+        # #10730) rather than get_project_root() (the install root via
+        # project_root(), #18101: /opt/autobot -- not the analyzable repo -- in
+        # the deployed standalone rsync layout).
         self.project_root = project_root or Path(resolve_git_repo_root())
         # #14256: run_full_analysis() dispatches straight to the analytics
         # executor with nothing checking whether the caller is still waiting --

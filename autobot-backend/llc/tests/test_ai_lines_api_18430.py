@@ -400,9 +400,8 @@ async def test_a_personal_self_approval_on_the_generic_route_passes_the_review_w
     assert resp.status_code == 200 and resp.json()["status"] == "approved"
     [row] = await _rows(factory, Approval)
     assert row.status == "approved" and row.company_id is None
-    assert [c.body for c in await _rows(factory, ApprovalComment)] == [
-        "AI line for 'write_file' is now autonomous (self-approved)."
-    ]
+    bodies = [c.body for c in await _rows(factory, ApprovalComment) if not c.body.startswith("Status ")]
+    assert bodies == ["AI line for 'write_file' is now autonomous (self-approved)."]
 
 
 @pytest.mark.asyncio

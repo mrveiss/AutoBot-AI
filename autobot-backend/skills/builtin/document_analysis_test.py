@@ -15,6 +15,7 @@ extractor" but the stricter one: **no handler reports success for work that did
 not happen.**
 """
 
+import asyncio
 import io
 
 import pytest
@@ -64,7 +65,7 @@ def skill():
 def _scope_allowed_roots_to_tmp_path(monkeypatch, tmp_path):
     """Fixtures below write real documents under ``tmp_path``, exercising the
     skill directly rather than through the real upload flow. That flow always
-    writes under ``SANDBOXED_ROOT`` (a subdirectory of ``config.path.data_path``,
+    writes under ``sandbox_root()`` (a subdirectory of ``config.path.data_path``,
     #15293) and ``_resolve_path`` also allows that data root alongside
     ``PROJECT_ALLOWED_ROOTS``. Scope both to ``tmp_path`` here instead of
     loosening either real default for the rest of this file's tests.
@@ -249,7 +250,7 @@ async def test_absolute_path_outside_allowed_roots_is_rejected(skill):
 @pytest.mark.asyncio
 async def test_unsupported_extension_is_rejected(skill, tmp_path):
     path = tmp_path / "binary.exe"
-    path.write_bytes(b"\x00\x01")
+    await asyncio.to_thread(path.write_bytes, b"\x00\x01")
     result = await skill.execute("extract_text", {"file_path": str(path)})
 
     assert result["success"] is False
@@ -259,7 +260,7 @@ async def test_unsupported_extension_is_rejected(skill, tmp_path):
 @pytest.mark.asyncio
 async def test_plain_text_documents_are_supported(skill, tmp_path):
     path = tmp_path / "notes.md"
-    path.write_text("# heading\n\nbody", encoding="utf-8")
+    await asyncio.to_thread(path.write_text, "# heading\n\nbody", encoding="utf-8")
     result = await skill.execute("extract_text", {"file_path": str(path)})
 
     assert result["success"] is True

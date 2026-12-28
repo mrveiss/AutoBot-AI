@@ -18,6 +18,7 @@ Features:
 
 import asyncio
 import concurrent.futures
+import inspect
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,12 +30,13 @@ from watchdog.observers import Observer
 from autobot_shared.async_compat import fire_and_forget_threadsafe
 from autobot_shared.kb_doc_set import in_doc_set
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 from autobot_shared.singleton_factory import lazy_singleton
 
 logger = get_logger(__name__)
 
 # Project paths
-PROJECT_ROOT = Path(__file__).parent.parent.parent
+PROJECT_ROOT = project_root()  # #18101: the canonical resolver, not a depth
 DOCS_DIR = PROJECT_ROOT / "docs"
 
 # Debounce settings
@@ -392,7 +394,7 @@ class DocumentationWatcherService:
 
         for callback in self._event_callbacks:
             try:
-                if asyncio.iscoroutinefunction(callback):
+                if inspect.iscoroutinefunction(callback):
                     await callback(event_data)
                 else:
                     callback(event_data)

@@ -19,11 +19,11 @@ Related Issues: #185 (Split), #209 (Knowledge split)
 """
 
 import asyncio
-from pathlib import Path as PathLib
+import socket
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 
-from auth_middleware import check_admin_permission
+from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import TimingConstants
@@ -39,7 +39,12 @@ from knowledge.schemas.population import (
     TaskStatusResponse,
 )
 from knowledge_factory import get_or_create_knowledge_base
-from services.man_page_ingestion import index_commands_in_batches
+from services.man_page_ingestion import (
+    changed_commands,
+    get_all_available_commands,
+    index_commands_in_batches,
+    key_section,
+)
 from utils.template_loader import knowledge_data_exists, load_knowledge_data
 
 logger = get_logger(__name__)
@@ -846,46 +851,29 @@ async def get_populate_status(task_id: str):
 
 
 @router.post("/index/code")
-async def index_code(request: dict = None):
-    """Index source files in *root_dir* via AST-based CodeIndexer (#4835).
+async def index_code(request: dict = None, current_user: dict = Depends(get_current_user)):
+    """Index a registered code source's files via AST-based CodeIndexer (#4835, #21010).
 
     #4835 closed once with this body complete and undecorated — no HTTP trigger,
     while the status route below reported on a job nothing could start.
 
-    Body (all optional):
-      ``root_dir`` — directory to scan (default: project root)
-      ``force``    — skip hash cache and re-index everything (default: false)
+    Body:
+      ``source_id`` — REQUIRED: the registered code source to index; its checkout is the directory
+                      scanned, and every node and edge is stamped with it (#21010).
+      ``force``     — skip hash cache and re-index everything (default: false)
+
+    A source indexed before #21010 has no scoped rows: re-running this for it writes them.
 
     Returns immediately with task_id. Use /index/code/status/{task_id} to poll (#4912).
     """
-    import uuid
-
-    from constants.path_constants import PATH
-    from services.knowledge.task_status_manager import TaskStatusManager
+    from api.knowledge_code_indexing import queue_code_index, resolve_code_index_request
 
     params = request or {}
-    root_dir = str(params.get("root_dir") or PATH.PROJECT_ROOT)
+    source_id, root_dir = await resolve_code_index_request(params.get("source_id"), current_user)
     force = bool(params.get("force", False))
+    task_id = await queue_code_index(source_id, root_dir, force, trigger="route")  # #4835: extracted (#5060)
 
-    # Issue #4894: Prevent directory traversal — root_dir must be within PROJECT_ROOT.
-    root_dir_path = PathLib(root_dir).resolve()
-    allowed_root = PathLib(PATH.PROJECT_ROOT).resolve()
-    if not root_dir_path.is_relative_to(allowed_root):
-        raise HTTPException(status_code=400, detail="root_dir must be within the project root")
-
-    task_id = str(uuid.uuid4())
-
-    await TaskStatusManager.create_task(
-        task_id=task_id,
-        message="Code indexing started",
-        total_items=0,
-    )
-
-    from api.knowledge_code_indexing import start_code_indexing  # #4835: extracted (#5060)
-
-    start_code_indexing(task_id, root_dir, force)
-
-    logger.info("Queued code indexing task: %s (root=%s force=%s)", task_id, root_dir, force)
+    logger.info("Queued code indexing task: %s (source=%s force=%s)", task_id, source_id, force)
 
     return {
         "status": "queued",
@@ -916,38 +904,6 @@ async def get_index_code_status(task_id: str):
 # =========================================================================
 
 
-async def _store_single_man_page(kb_to_use, man_page: dict) -> bool:
-    """Store a single man page in knowledge base (Issue #398: extracted)."""
-    content = man_page.get("content", "")
-    if not content:
-        return False
-
-    try:
-        result = await kb_to_use.store_fact(
-            content=content,
-            metadata=man_page.get("metadata", {}),
-        )
-        return result and result.get("status") == "success"
-    except Exception as e:
-        logger.error("Error storing man page %s: %s", man_page.get("command"), e)
-        return False
-
-
-async def _store_man_pages_batch(kb_to_use, man_pages: list) -> tuple[int, int]:
-    """Store batch of man pages, returns (added, failed) counts (Issue #398: extracted)."""
-    items_added = 0
-    items_failed = 0
-
-    for man_page in man_pages:
-        if await _store_single_man_page(kb_to_use, man_page):
-            items_added += 1
-        else:
-            items_failed += 1
-        await asyncio.sleep(TimingConstants.MICRO_DELAY)
-
-    return items_added, items_failed
-
-
 def _build_man_scan_result(items_added: int, items_failed: int, total: int, machine_id: str) -> dict:
     """Build result dict for man page scan (Issue #398: extracted)."""
     return {
@@ -961,63 +917,22 @@ def _build_man_scan_result(items_added: int, items_failed: int, total: int, mach
 
 
 async def _scan_and_store_man_pages(
-    kb_to_use,
-    machine_id: str,
-    limit: int | None,
-    sections: list[str] | None,
-    system_context: dict | None,
+    kb_to_use, limit: int | None, sections: list[str] | None, system_context: dict
 ) -> dict:
-    """
-    Background task to scan and store man pages (Issue #398: refactored).
-
-    Issue #423: Uses ManPageParser for structured content extraction.
-    """
-    from autobot_shared.redis_client import get_redis_client
-    from services.fast_document_scanner import FastDocumentScanner
-
+    """Index this host's man pages (all sections unless given) through the one ingestion path (#22272)."""
     try:
-        redis_client = get_redis_client(async_client=False, database="main")
-        scanner = FastDocumentScanner(redis_client)
-
-        logger.info("Scanning man pages (limit=%s, sections=%s)...", limit, sections)
-        # Issue #666: Wrap blocking scanner call in asyncio.to_thread to avoid event loop blocking
-        man_pages = await asyncio.to_thread(
-            scanner.get_all_man_pages_for_indexing,
-            limit=limit,
-            sections=sections,
-            system_context=system_context,
-        )
-
-        if not man_pages:
-            return {
-                "status": "success",
-                "message": "No man pages found to index",
-                "items_added": 0,
-                "items_failed": 0,
-            }
-
-        items_added, items_failed = await _store_man_pages_batch(kb_to_use, man_pages)
-        logger.info("Man page scan complete: %s added, %s failed", items_added, items_failed)
-        return _build_man_scan_result(items_added, items_failed, len(man_pages), machine_id)
-
+        listed = await get_all_available_commands(None)
+        # A requested "3" takes the 3pm pages too: they live in man3 and are recorded as section 3 (#22272).
+        commands = sorted(c for c in listed if not sections or c[1] in sections or key_section(c[1]) in sections)[
+            :limit
+        ]
+        if not commands:
+            return {"status": "success", "message": "No man pages found to index", "items_added": 0, "items_failed": 0}
+        outcome = await index_commands_in_batches(kb_to_use, commands, system_context)
+        return _build_man_scan_result(outcome.indexed, outcome.storage_failed, len(commands), socket.gethostname())
     except Exception as e:
         logger.error("Man page scan failed: %s", e)
-        return {
-            "status": "error",
-            "message": "Operation failed",
-            "items_added": 0,
-            "items_failed": 0,
-        }
-
-
-def _get_system_context_safe(machine_id: str) -> dict:
-    """Get system context for metadata, fallback to machine_id (Issue #398: extracted)."""
-    try:
-        from utils.system_context import get_system_context
-
-        return get_system_context()
-    except ImportError:
-        return {"machine_id": machine_id}
+        return {"status": "error", "message": "Operation failed", "items_added": 0, "items_failed": 0}
 
 
 def _parse_scan_request(request: dict | None) -> tuple[int | None, list | None, bool]:
@@ -1043,7 +958,7 @@ async def scan_man_pages(
     background_tasks: BackgroundTasks,
 ):
     """Scan and index system man pages (Issue #398: refactored)."""
-    import socket
+    from utils.system_context import get_system_context
 
     kb_to_use = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb_to_use is None:
@@ -1054,48 +969,24 @@ async def scan_man_pages(
         }
 
     limit, sections, run_background = _parse_scan_request(request)
-    machine_id = socket.gethostname()
-    system_context = _get_system_context_safe(machine_id)
+    system_context = get_system_context()
+    scan = _scan_and_store_man_pages(kb_to_use, limit, sections, system_context)
 
     if run_background:
         # Use asyncio.create_task() for async functions (BackgroundTasks is for sync only)
-        asyncio.create_task(
-            _scan_and_store_man_pages(
-                kb_to_use,
-                machine_id,
-                limit,
-                sections,
-                system_context,
-            )
-        )
+        asyncio.create_task(scan)
         return {
             "status": "success",
             "message": "Man page scan started in background",
             "background": True,
-            "machine_id": machine_id,
+            "machine_id": socket.gethostname(),
             "limit": limit,
             "sections": sections,
         }
 
-    result = await _scan_and_store_man_pages(kb_to_use, machine_id, limit, sections, system_context)
+    result = await scan
     result["background"] = False
     return result
-
-
-async def _store_parsed_man_pages(kb_to_use, parsed_content: list) -> int:
-    """Store parsed man pages in knowledge base (Issue #398: extracted)."""
-    items_added = 0
-    for parsed in parsed_content:
-        try:
-            result = await kb_to_use.store_fact(
-                content=parsed.get("content", ""),
-                metadata=parsed.get("metadata", {}),
-            )
-            if result and result.get("status") == "success":
-                items_added += 1
-        except Exception as e:
-            logger.error("Error storing parsed man page: %s", e)
-    return items_added
 
 
 @router.post("/scan_man_pages_changes", response_model=ScanManPagesChangesResponse)
@@ -1109,38 +1000,31 @@ async def scan_man_pages_changes(
     req: Request,
     background_tasks: BackgroundTasks,
 ):
-    """Scan for changed man pages only (Issue #398: refactored)."""
-    import socket
-
+    """Scan for changed man pages only (Issue #398: refactored); they are indexed by the one path (#22272)."""
     from autobot_shared.redis_client import get_redis_client
     from services.fast_document_scanner import FastDocumentScanner
+    from utils.system_context import get_system_context
 
     kb_to_use = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb_to_use is None:
         return {"status": "error", "message": "Knowledge base not initialized"}
 
     limit = request.get("limit") if request else None
-    machine_id = socket.gethostname()
-
-    redis_client = get_redis_client(async_client=False, database="main")
-    scanner = FastDocumentScanner(redis_client)
-    system_context = _get_system_context_safe(machine_id)
+    system_context = get_system_context()
+    machine_id = socket.gethostname()  # the scanner's state is kept under the hostname, as before (#22272)
+    scanner = FastDocumentScanner(get_redis_client(async_client=False, database="main"))
 
     # Issue #666: Wrap blocking scanner call in asyncio.to_thread to avoid event loop blocking
-    scan_result = await asyncio.to_thread(
-        scanner.scan_and_parse_changes,
-        machine_id=machine_id,
-        limit=limit,
-        system_context=system_context,
-    )
-
-    items_added = await _store_parsed_man_pages(kb_to_use, scan_result.get("parsed_content", []))
+    scan_result = await asyncio.to_thread(scanner.scan_for_changes, machine_id=machine_id, limit=limit)
+    commands = changed_commands(scan_result)
+    outcome = await index_commands_in_batches(kb_to_use, commands, system_context)
 
     return {
         "status": "success",
         "machine_id": machine_id,
         "scan_duration_seconds": scan_result.get("scan_duration_seconds", 0),
         "summary": scan_result.get("summary", {}),
-        "items_stored": items_added,
-        "parsed_count": scan_result.get("parsed_count", 0),
+        "items_stored": outcome.indexed,
+        "items_failed": outcome.storage_failed,
+        "parsed_count": len(commands),
     }

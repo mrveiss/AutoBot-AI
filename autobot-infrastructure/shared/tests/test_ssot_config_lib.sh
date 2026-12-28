@@ -518,7 +518,7 @@ fi
 # families -- not just confirm a hardcoded list matches itself.
 for _fam_var in AUTOBOT_SSH_KEY AUTOBOT_SSH_USER AUTOBOT_SLM_NODE_ID \
     AUTOBOT_VNC_WEB_HOST AUTOBOT_VNC_WEB_PORT AUTOBOT_VNC_SERVER_HOST AUTOBOT_VNC_SERVER_PORT; do
-    if echo "$_distinct_vars" | grep -qx "$_fam_var"; then
+    if grep -qx "$_fam_var" <<<"$_distinct_vars"; then
         echo "PASS: reach self-check's scan independently found $_fam_var"
         pass=$((pass + 1))
     else
@@ -526,6 +526,51 @@ for _fam_var in AUTOBOT_SSH_KEY AUTOBOT_SSH_USER AUTOBOT_SLM_NODE_ID \
         fail=$((fail + 1))
     fi
 done
+
+# --- #19316: an env file loaded after the library may leave a host blank, or set it -------
+_envdir="$(mktemp -d)"
+printf 'AUTOBOT_REDIS_HOST=\nAUTOBOT_FRONTEND_HOST=\nAUTOBOT_BACKEND_PORT=9999\n' > "$_envdir/base"
+printf 'AUTOBOT_FRONTEND_HOST=frontend.example\n' > "$_envdir/overlay"
+_loaded() {
+    env -i PATH="$PATH" HOME="$_envdir" "$@" bash -c "set -euo pipefail; source '$LIB'
+        ssot_load_env_files '$_envdir/base' '$_envdir/overlay'
+        echo \"\$AUTOBOT_REDIS_HOST \$AUTOBOT_FRONTEND_HOST \$AUTOBOT_BACKEND_PORT\""
+}
+check "19316: a blank host keeps the default, a set one wins" "$(_loaded PROJECT_ROOT="$_envdir")" \
+    "127.0.0.1 frontend.example 9999"
+check "19316: a blank host keeps the configured address" \
+    "$(_loaded PROJECT_ROOT="$_envdir" AUTOBOT_REDIS_HOST=redis.example)" "redis.example frontend.example 9999"
+rm -r "$_envdir"
+
+# --- #13148: a VNC server is never started with a login method that asks for no password ---
+_vnc_types() {
+    env -i PATH="$PATH" HOME="$HOME" "$@" bash -c "source '$LIB' && echo loaded && { ssot_vnc_security_types 2>/dev/null || echo refused; }" | tr '\n' ' '
+}
+check "13148: the default asks for a password" "$(_vnc_types)" "loaded VncAuth,TLSVnc "
+check "13148: only spaces mean the default" "$(_vnc_types AUTOBOT_VNC_SECURITY_TYPES="  ")" "loaded VncAuth,TLSVnc "
+check "13148: a list with X509Vnc is taken" "$(_vnc_types AUTOBOT_VNC_SECURITY_TYPES=" X509Vnc,VncAuth ")" "loaded X509Vnc,VncAuth "
+for _types in None VncAuth,None VncAuth,TLSNone VncAuth,x509none TLSVnc "VncAuth;id" "VncAuth," "VncAuth,,TLSVnc" $'VncAuth\n,None'; do
+    check "13148: '$_types' starts no server, and the library still loads" "$(_vnc_types AUTOBOT_VNC_SECURITY_TYPES="$_types")" "loaded refused "
+done
+
+# --- #19316: load_config.sh answers hosts and ports from this library, with or without yq ---
+_fakebin="$(mktemp -d)"
+printf '#!/bin/bash\necho ""\n' > "$_fakebin/yq"  # complete.yaml ships its hosts blank
+chmod +x "$_fakebin/yq"
+_endpoints() {
+    env -i PATH="$_fakebin:$PATH" HOME="$_fakebin" PROJECT_ROOT="$_fakebin" AUTOBOT_REDIS_HOST=redis.example \
+        AUTOBOT_AI_STACK_PORT=9999 AUTOBOT_BACKEND_PORT=7777 bash -c "set -euo pipefail
+        source '${REPO_ROOT}/autobot-infrastructure/shared/config/load_config.sh' 2>/dev/null
+        YQ_AVAILABLE=$1
+        for _key in hosts.redis hosts.ai_stack ports.ai_stack ports.websocket; do
+            printf '%s ' \"\$(get_config infrastructure.\$_key)\"
+        done"
+}
+for _yq in true false; do
+    check "19316: load_config.sh uses the configured hosts and ports (yq: $_yq)" "$(_endpoints "$_yq")" \
+        "redis.example 127.0.0.1 9999 7777 "
+done
+rm -r "$_fakebin"
 
 # --- #19232: Redis DB numbers come from redis-databases.yaml, overrides vetted like Python --
 _db() { env -i PATH="$PATH" "$@" bash -c "source '$LIB'; autobot_redis_db \"\$_DB_NAME\"" 2>&1; }

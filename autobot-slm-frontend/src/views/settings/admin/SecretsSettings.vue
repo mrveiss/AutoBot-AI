@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseAlert, BaseButton, createDateFormatter } from '@autobot/ui'
+import { BaseAlert, BaseButton, createDateFormatter, httpErrorText, isHttpError } from '@autobot/ui'
 /**
  * SecretsSettings - System Secrets Management (#1417)
  *
@@ -12,16 +12,19 @@ import { BaseAlert, BaseButton, createDateFormatter } from '@autobot/ui'
  * Values are stored encrypted at rest and never displayed.
  */
 
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import {
   useSecretsApi,
   type SecretResponse,
   type SecretCreate,
 } from '@/composables/useSecretsApi'
+import { isUnanswered } from '@/utils/requestFailure'
 
 const api = useSecretsApi()
 const { t } = useI18n()
+const route = useRoute()
 
 const loading = ref(false)
 const error = ref<string | null>(null)
@@ -33,6 +36,7 @@ const secretsLoaded = ref(false)
 // mapping, and the outcome of the last "Apply to services" run.
 const dependentRolesMapping = ref<Record<string, string[]>>({})
 const applyingKey = ref<string | null>(null)
+const deletingKey = ref<string | null>(null)
 const applyResult = ref<{ key: string; success: boolean; output: string } | null>(null)
 
 const showAddForm = ref(false)
@@ -78,7 +82,43 @@ const categories = [
   { value: 'system', label: t('settings.admin.secretsSettings.categorySystem') },
   { value: 'api_token', label: t('settings.admin.secretsSettings.categoryApiToken') },
   { value: 'service', label: t('settings.admin.secretsSettings.categoryService') },
+  { value: 'sso', label: t('settings.admin.secretsSettings.categorySso') },
+  { value: 'llm', label: t('settings.admin.secretsSettings.categoryLlm') },
 ]
+
+// #22661: the SSO and LLM provider forms write keys under these prefixes.
+const KEY_PREFIX_CATEGORIES: [string, string][] = [
+  ['sso:provider:', 'sso'],
+  ['llm:provider:', 'llm'],
+]
+
+function categoryOf(secret: { key: string; category: string }): string {
+  return KEY_PREFIX_CATEGORIES.find(([prefix]) => secret.key.startsWith(prefix))?.[1] ?? secret.category
+}
+
+// What the page says for each refusal code of the SLM secret routes (#23988, #21900): the server sends the code
+// with a fixed text and never a key or role name, so the sentence and the names come from here.
+const REFUSAL_TEXT: Record<string, string> = {
+  secret_exists: 'settings.admin.secretsSettings.refusedExists',  // pragma: allowlist secret
+  secret_set_in_configuration: 'settings.admin.secretsSettings.refusedSetInConfiguration',  // pragma: allowlist secret
+  secret_not_found: 'settings.admin.secretsSettings.refusedNotFound',  // pragma: allowlist secret
+  secret_not_applicable: 'settings.admin.secretsSettings.refusedNotApplicable',  // pragma: allowlist secret
+  no_node_uses_secret: 'settings.admin.secretsSettings.refusedNoNode',  // pragma: allowlist secret
+  secret_changed_meanwhile: 'settings.admin.secretsSettings.refusedChanged',  // pragma: allowlist secret
+}
+// After these, or without an answer, the list on the page may be out of date.
+const STALE_LIST_CODES = ['secret_exists', 'secret_not_found', 'secret_changed_meanwhile']
+
+/** Say why a request about *key* failed: the refusal's own sentence, else the server's text, else *fallback*.
+ *  Without an answer the page cannot know what happened, and says that. */
+async function showFailure(e: unknown, key: string, fallback: string): Promise<void> {
+  const code = isHttpError(e) ? e.code : null
+  if (isUnanswered(e) || (code && STALE_LIST_CODES.includes(code))) await fetchSecrets()
+  const roles = (dependentRolesMapping.value[key] ?? []).join(', ')
+  if (code && REFUSAL_TEXT[code]) error.value = t(REFUSAL_TEXT[code], { key, roles })
+  else if (isUnanswered(e)) error.value = t('settings.admin.secretsSettings.noAnswer', { key })
+  else error.value = httpErrorText(e, fallback)
+}
 
 async function fetchSecrets(): Promise<void> {
   loading.value = true
@@ -88,9 +128,8 @@ async function fetchSecrets(): Promise<void> {
     secretsLoaded.value = true
   } catch (e: unknown) {
     secretsLoaded.value = false
-    const err = e as { response?: { data?: { detail?: string } } }
-    error.value =
-      err.response?.data?.detail || t('settings.admin.secretsSettings.failedToLoadSecrets')
+    const fallback = t('settings.admin.secretsSettings.failedToLoadSecrets')
+    error.value = isUnanswered(e) ? fallback : httpErrorText(e, fallback)
   } finally {
     loading.value = false
   }
@@ -122,29 +161,26 @@ async function applyToServices(key: string): Promise<void> {
       setTimeout(() => { success.value = null }, 3000)
     }
   } catch (e: unknown) {
-    const err = e as { response?: { data?: { detail?: string } } }
-    error.value =
-      err.response?.data?.detail || t('settings.admin.secretsSettings.applyFailed')
+    await showFailure(e, key, t('settings.admin.secretsSettings.failedToApply'))
   } finally {
     applyingKey.value = null
   }
 }
 
 async function addSecret(): Promise<void> {
-  if (!newSecret.value.key || !newSecret.value.value) return
+  const { key, value } = newSecret.value // the form stays editable while the request runs
+  if (!key || !value) return
   saving.value = true
   error.value = null
   try {
     await api.createSecret(newSecret.value)
-    success.value = t('settings.admin.secretsSettings.secretCreated', { key: newSecret.value.key })
+    success.value = t('settings.admin.secretsSettings.secretCreated', { key })
     newSecret.value = { key: '', value: '', category: 'system', description: '' }
     showAddForm.value = false
     await fetchSecrets()
     setTimeout(() => { success.value = null }, 3000)
   } catch (e: unknown) {
-    const err = e as { response?: { data?: { detail?: string } } }
-    error.value =
-      err.response?.data?.detail || t('settings.admin.secretsSettings.failedToCreateSecret')
+    await showFailure(e, key, t('settings.admin.secretsSettings.failedToCreateSecret'))
   } finally {
     saving.value = false
   }
@@ -162,16 +198,15 @@ async function updateSecretValue(key: string): Promise<void> {
     await fetchSecrets()
     setTimeout(() => { success.value = null }, 3000)
   } catch (e: unknown) {
-    const err = e as { response?: { data?: { detail?: string } } }
-    error.value =
-      err.response?.data?.detail || t('settings.admin.secretsSettings.failedToUpdateSecret')
+    await showFailure(e, key, t('settings.admin.secretsSettings.failedToUpdateSecret'))
   } finally {
     saving.value = false
   }
 }
 
 async function removeSecret(key: string): Promise<void> {
-  if (!confirm(t('settings.admin.secretsSettings.confirmDeleteSecret', { key }))) return
+  if (deletingKey.value || !confirm(t('settings.admin.secretsSettings.confirmDeleteSecret', { key }))) return
+  deletingKey.value = key
   error.value = null
   try {
     await api.deleteSecret(key)
@@ -179,9 +214,9 @@ async function removeSecret(key: string): Promise<void> {
     await fetchSecrets()
     setTimeout(() => { success.value = null }, 3000)
   } catch (e: unknown) {
-    const err = e as { response?: { data?: { detail?: string } } }
-    error.value =
-      err.response?.data?.detail || t('settings.admin.secretsSettings.failedToDeleteSecret')
+    await showFailure(e, key, t('settings.admin.secretsSettings.failedToDeleteSecret'))
+  } finally {
+    deletingKey.value = null
   }
 }
 
@@ -201,10 +236,56 @@ function categoryLabel(value: string): string {
   return categories.find((c) => c.value === value)?.label || value
 }
 
+// #22630: other SLM pages link here with ?key=<name>. An existing key opens its
+// edit row; a missing one opens the add form with the name filled in.
+let handledKey: string | null = null // a requested key is acted on once, not again after every refresh
+
+function openRequestedKey(): void {
+  const requested = route.query.key
+  // The link was cleared: forget it, so the same ?key= arriving again reopens its row.
+  if (!requested) handledKey = null
+  if (typeof requested !== 'string' || !requested || requested === handledKey) return
+  // A request in flight settles the lookup: wait for it (the loading watcher re-runs this) instead of
+  // reporting an error for a list that has not been read yet.
+  if (loading.value) return
+  if (!secretsLoaded.value) {
+    // The completed lookup failed: keep its message visible rather than skip silently.
+    error.value = error.value || t('settings.admin.secretsSettings.failedToLoadSecrets')
+    return
+  }
+  handledKey = requested
+  if (secrets.value.some((s) => s.key === requested)) {
+    if (editingKey.value !== requested) startEdit(requested)
+    return
+  }
+  prefillNewSecret(requested)
+  showAddForm.value = true
+}
+
+// A draft belongs to one key: asking for a different key starts an empty one, so a value typed for key A
+// is never sent under key B.
+function prefillNewSecret(requested: string): void {
+  const draft = newSecret.value
+  newSecret.value =
+    draft.key === requested
+      ? { ...draft, category: categoryOf({ key: requested, category: draft.category }) }
+      : { key: requested, value: '', description: '', category: categoryOf({ key: requested, category: draft.category }) }
+}
+
 onMounted(() => {
-  fetchSecrets()
+  void fetchSecrets()
   fetchDependentRolesMapping()
 })
+
+// The requested ?key= is handled once the list has settled, and again when a later ?key= change
+// (same page, new link) arrives.
+watch(loading, (isLoading) => {
+  if (!isLoading) openRequestedKey()
+})
+watch(
+  () => route.query.key,
+  () => openRequestedKey()
+)
 </script>
 
 <template>
@@ -360,11 +441,13 @@ onMounted(() => {
                   class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium"
                   :class="{
                     'bg-autobot-illus-1-tint text-autobot-text-primary': secret.category === 'system',
-                    'bg-autobot-illus-2-tint text-autobot-text-primary': secret.category === 'api_token',
-                    'bg-autobot-illus-3-tint text-autobot-text-primary': secret.category === 'service',
+                    'bg-autobot-illus-2-tint text-autobot-text-primary':
+                      ['api_token', 'sso'].includes(categoryOf(secret)),
+                    'bg-autobot-illus-3-tint text-autobot-text-primary':
+                      ['service', 'llm'].includes(categoryOf(secret)),
                   }"
                 >
-                  {{ categoryLabel(secret.category) }}
+                  {{ categoryLabel(categoryOf(secret)) }}
                 </span>
               </td>
               <td class="px-6 py-4 text-sm text-autobot-text-tertiary">
@@ -415,7 +498,8 @@ onMounted(() => {
                     {{ $t('settings.admin.secretsSettings.update') }}
                   </button>
                   <button
-                    class="text-autobot-error hover:bg-autobot-pill-bad-bg hover:text-autobot-pill-bad-fg"
+                    class="text-autobot-error hover:bg-autobot-pill-bad-bg hover:text-autobot-pill-bad-fg disabled:opacity-50"
+                    :disabled="deletingKey !== null"
                     @click="removeSecret(secret.key)"
                   >
                     {{ $t('settings.admin.secretsSettings.delete') }}

@@ -32,7 +32,7 @@
     <div v-if="selectedSource" class="project-header-card">
       <div class="project-header-info">
         <div class="project-header-name">
-          <i :class="selectedSource.source_type === 'github' ? 'github' : 'folder'"></i>
+          <Icon :name="selectedSource.source_type === 'github' ? 'code-branch' : 'folder'" />
           {{ selectedSource.name }}
           <!-- GH#11129: LLC project label when this source is linked to a project -->
           <span v-if="selectedSourceProject" class="project-header-llc-label">
@@ -61,6 +61,7 @@
       :analyzing="analyzing"
       :analyzing-code-smells="analyzingCodeSmells"
       :progress-status="progressStatus"
+      :progress-state="progressState"
       :progress-percent="progressPercent"
       :current-job-id="currentJobId"
       :job-phases="jobPhases"
@@ -176,9 +177,9 @@
         @scan-file="handleFileScan"
       />
 
-      <!-- Impact Analysis (#13506): what transitively calls a node. Self-contained —
-           it owns its own query and fetch, so it takes no props from this view. -->
-      <CodebaseImpactPanel />
+      <!-- Impact Analysis (#13506): what transitively calls a node. It owns its own query and
+           fetch; the route requires the code source, so the view's scoper is passed (#21010). -->
+      <CodebaseImpactPanel :with-source-id="withSourceId" />
 
       <!-- Duplicate Code Analysis (#1469, #184) -->
       <DuplicatesSection
@@ -272,7 +273,6 @@
         :health-score="codeIntelHealthScore"
         :quality-score="codeIntelQualityScore"
         :suggestions="codeIntelSuggestions"
-        :analysis-history="codeIntelAnalysisHistory"
         @refresh-all="() => { loadSecurityScore(); loadPerformanceScore(); loadRedisHealth() }"
         @refresh-security="loadSecurityScore"
         @refresh-performance="loadPerformanceScore"
@@ -282,7 +282,6 @@
         @load-redis-optimizations="loadRedisOptimizations"
         @load-health-score="codeIntelGetHealthScore"
         @load-quality-score="() => codeIntelGetQualityScore()"
-        @load-analysis-history="codeIntelGetAnalysisHistory"
       />
 
             <!-- Issue #538: Environment Analysis Section (#1469: extracted to CodebaseEnvironmentPanel) -->
@@ -436,7 +435,7 @@ import { BaseButton } from '@autobot/ui'
  *   useCodebaseExport      - Report/section export (pre-existing)
  */
 import Icon from '@/components/ui/Icon.vue'
-import { ref, computed, onMounted, onUnmounted, type Ref } from 'vue'
+import { ref, onMounted, onUnmounted, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
@@ -449,6 +448,7 @@ import type { PatternAnalysisReport } from '@/composables/usePatternAnalysis'
 import { useIndexingJob } from '@/composables/analytics/useIndexingJob'
 import { useDashboardLoaders } from '@/composables/analytics/useDashboardLoaders'
 import { useSourceRegistry } from '@/composables/analytics/useSourceRegistry'
+import { useProjectRepoLabels } from '@/composables/analytics/useProjectRepoLabels'
 import { useAnalyticsDataFetchers } from '@/composables/analytics/useAnalyticsDataFetchers'
 import { openProjectPage } from '@/composables/analytics/openProjectPage'
 import { clearDuplicateResults } from '@/composables/analytics/duplicatePayload'
@@ -456,7 +456,6 @@ import { useCodeIntelAnalysis } from '@/composables/analytics/useCodeIntelAnalys
 import { useAnalyticsDebug } from '@/composables/analytics/useAnalyticsDebug'
 import { useProjectSubTabs } from '@/composables/analytics/useProjectSubTabs'
 import { createLogger } from '@/utils/debugUtils'
-import { useApiClient } from '@/plugins/api'
 // Issue #1133: Code Source Registry Components
 import CodebaseOverviewPanel from '@/components/analytics/CodebaseOverviewPanel.vue'
 import CodebaseDependenciesPanel from '@/components/analytics/CodebaseDependenciesPanel.vue'
@@ -483,29 +482,6 @@ import CodebaseOwnershipPanel from '@/components/analytics/panels/CodebaseOwners
 import CodebaseChartsSection from '@/components/analytics/panels/CodebaseChartsSection.vue'
 
 const logger = createLogger('CodebaseAnalytics')
-
-// GH#11129: map code_source_id → LLC project name for source labelling.
-const api = useApiClient()
-const codeSourceProjectMap = ref<Record<string, string>>({})
-
-async function loadProjectRepoMap(): Promise<void> {
-  try {
-    const items = await api.get<{ id: string; name: string; code_source_id: string | null }[]>(
-      '/api/llc/projects/with-repos',
-    )
-    const map: Record<string, string> = {}
-    for (const item of items) {
-      if (item.code_source_id) map[item.code_source_id] = item.name
-    }
-    codeSourceProjectMap.value = map
-  } catch (err) {
-    logger.warn('Failed to load project repo map', err)
-  }
-}
-
-const selectedSourceProject = computed(() =>
-  selectedSource.value ? (codeSourceProjectMap.value[selectedSource.value.id] ?? null) : null,
-)
 
 // i18n + routing
 const { t } = useI18n()
@@ -549,6 +525,7 @@ const {
   addToKnowledgeBase,
   STORAGE_KEY_PATH,
 } = useSourceRegistry({ t, showToast, notify })
+const { codeSourceProjectMap, selectedSourceProject, loadProjectRepoMap } = useProjectRepoLabels(selectedSource)
 
 const analyzing = ref(false)
 
@@ -584,7 +561,7 @@ const {
   importTreeLoading,
   importTreeError,
   progressPercent,
-  progressStatus,
+  progressStatus, progressState, reportStatus, reportScanRun,
   hasAnyResults,
   availableCategories,
   smellsForPanel, smellsExport, smellsStale, smellsError, smellsLoading, smellCategory, selectSmellCategory, loadSmellProblems, resetSmells,
@@ -627,11 +604,9 @@ const {
   codeIntelTotalFindings,
   codeIntelHealthScore,
   codeIntelQualityScore,
-  codeIntelAnalysisHistory,
   codeIntelSuggestions,
   codeIntelGetHealthScore,
   codeIntelGetQualityScore,
-  codeIntelGetAnalysisHistory,
   runCodeIntelligenceAnalysis,
   handleFileScan,
   codeHealthScore,
@@ -750,7 +725,7 @@ const {
   rootPath,
   analyzing,
   progressPercent,
-  progressStatus,
+  progressStatus, reportStatus,
   selectedSource,
   withSourceId,
   sourceKey: () => sourceIdParam.value,
@@ -814,7 +789,7 @@ const { exportReport, exportSection } = useCodebaseExport({
     'hardcodes': hardcodeAnalysis as Ref<unknown>,
   },
   exportingReport,
-  progressStatus,
+  progressStatus, reportStatus,
   withSourceId,
   notify,
   t,
@@ -903,9 +878,7 @@ const runFullAnalysis = async () => {
       run: () => runCrossLanguageAnalysis(),
     },
   ])
-  const succeeded = scanRunner.completedCount.value
-  const total = scanRunner.totalCount.value
-  progressStatus.value = t('analytics.codebase.status.analysisComplete', { succeeded, total })
+  reportScanRun(scanRunner)
   if (scanRunner.failedCount.value > 0) {
     const failedNames = scanRunner.results.value
       .filter(r => r.status === 'failed')
@@ -954,7 +927,7 @@ onUnmounted(() => {
 <style scoped>
 /* Issue #704: Uses CSS design tokens via getCssVar() helper */
 .codebase-analytics {
-  padding: var(--spacing-5);
+  padding: clamp(var(--spacing-3), 2.6vw, var(--spacing-5));
   background: var(--bg-primary);
   color: var(--text-primary);
   /* #10750 C2: fill scrolling parent; drop inner overflow to avoid double scroll */
@@ -998,7 +971,7 @@ onUnmounted(() => {
 
 .project-meta-item.status-ready { color: var(--color-success); }
 .project-meta-item.status-syncing { color: var(--color-warning); }
-.project-meta-item.status-error { color: var(--color-error); }
+.project-meta-item.status-error { color: var(--alert-text); }
 
 /* GH#11129: LLC project label displayed next to source name */
 .project-header-llc-label {

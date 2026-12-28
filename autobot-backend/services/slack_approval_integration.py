@@ -25,7 +25,8 @@ import json
 import time
 from typing import Any, Dict
 
-from autobot_shared.circuit_breaker import CircuitState
+from autobot_shared.circuit_breaker import CircuitBreaker, CircuitBreakerConfig, CircuitBreakerOpenError
+from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 
@@ -35,28 +36,48 @@ logger = get_logger(__name__)
 _APPROVAL_REDIS_DB = "main"
 _APPROVAL_THREAD_PREFIX = "approval_thread"
 _CHANNEL_MAPPING_PREFIX = "slack_channel_mapping"
-_APPROVAL_CIRCUIT_BREAKER_PREFIX = "approval_redis_circuit"
 _APPROVAL_TTL_SECONDS = 86400  # 24 hours
+_BREAKER_FAILURE_THRESHOLD = env_int("AUTOBOT_SLACK_APPROVAL_BREAKER_FAILURE_THRESHOLD", 3)
+_BREAKER_RECOVERY_TIMEOUT_S = env_float("AUTOBOT_SLACK_APPROVAL_BREAKER_RECOVERY_TIMEOUT_S", 60.0)
+
+
+def _new_breaker() -> CircuitBreaker:
+    """The thread store's breaker: decaying failure count, one probe success closes, no slow-call opening."""
+    return CircuitBreaker(
+        "slack_approval_redis",
+        CircuitBreakerConfig(
+            failure_threshold=_BREAKER_FAILURE_THRESHOLD,
+            recovery_timeout=_BREAKER_RECOVERY_TIMEOUT_S,
+            success_threshold=1,
+            timeout=None,
+            reset_on_success=False,
+            slow_call_threshold=float("inf"),
+        ),
+    )
 
 
 class SlackApprovalManager:
     """
     Manages Slack approval thread tracking with Redis backend and circuit breaker.
 
-    Wraps all Redis operations with try/except to gracefully degrade if Redis is
-    unavailable. Uses a circuit breaker pattern to avoid repeated failures.
+    Every Redis operation runs through the shared ``CircuitBreaker`` (#18554) and degrades
+    gracefully (None/False) when Redis is unavailable or the breaker is open.
     """
 
-    # Circuit breaker thresholds
-    _REDIS_BREAKER_FAILURE_THRESHOLD = 3  # Thread-store failures before opening its own breaker (#19730)
-    _RECOVERY_TIMEOUT = 60  # Seconds before attempting to recover
-    _HALF_OPEN_TIMEOUT = 30  # Seconds for half-open testing window
-
     def __init__(self) -> None:
-        """Initialize the Slack approval manager."""
-        self._circuit_state = CircuitState.CLOSED
-        self._failure_count = 0
-        self._last_failure_time = 0.0
+        """Initialize the Slack approval manager with its shared-breaker instance."""
+        self._breaker = _new_breaker()
+
+    async def _redis_call(self, operation: str, func, *args):
+        """Run ``func(client, *args)`` through the breaker; a missing client counts as a failure."""
+
+        async def _guarded():
+            client = await get_async_redis_client(database=_APPROVAL_REDIS_DB)
+            if client is None:
+                raise ConnectionError(f"Redis client is None ({operation})")
+            return await func(client, *args)
+
+        return await self._breaker.call_async(_guarded)
 
     async def store_approval_thread(
         self,
@@ -80,14 +101,6 @@ class SlackApprovalManager:
             Thread ID on success, None if Redis is unavailable or circuit is open.
             Logs warnings/errors but does not raise.
         """
-        if not self._should_attempt_redis_op():
-            logger.warning(
-                "Skipping Redis store_approval_thread (circuit=%s, failures=%d)",
-                self._circuit_state,
-                self._failure_count,
-            )
-            return None
-
         thread_id = f"{node_id}:{workflow_id}:{int(time.time())}"
         record: Dict[str, Any] = {
             "thread_id": thread_id,
@@ -99,33 +112,26 @@ class SlackApprovalManager:
             "context": approval_context or {},
         }
 
-        try:
-            client = await get_async_redis_client(database=_APPROVAL_REDIS_DB)
-            if client is None:
-                self._record_redis_failure("store_approval_thread", "Redis client is None")
-                return None
-
+        async def _store(client) -> None:
             key = f"{_APPROVAL_THREAD_PREFIX}:{thread_id}"
-            serialized = json.dumps(record)
-            await client.set(key, serialized, ex=_APPROVAL_TTL_SECONDS)
-            self._record_redis_success()
-            logger.info(
-                "Stored approval thread %s (node=%s, workflow=%s, channel=%s)",
-                thread_id,
-                node_id,
-                workflow_id,
-                channel_id,
-            )
-            return thread_id
-        except Exception as exc:
-            self._record_redis_failure("store_approval_thread", str(exc))
-            logger.error(
-                "Failed to store approval thread for node=%s workflow=%s: %s",
-                node_id,
-                workflow_id,
-                exc,
-            )
+            await client.set(key, json.dumps(record), ex=_APPROVAL_TTL_SECONDS)
+
+        try:
+            await self._redis_call("store_approval_thread", _store)
+        except CircuitBreakerOpenError:
+            self._log_skipped("store_approval_thread")
             return None
+        except Exception as exc:
+            logger.error("Failed to store approval thread for node=%s workflow=%s: %s", node_id, workflow_id, exc)
+            return None
+        logger.info(
+            "Stored approval thread %s (node=%s, workflow=%s, channel=%s)",
+            thread_id,
+            node_id,
+            workflow_id,
+            channel_id,
+        )
+        return thread_id
 
     async def load_approval_thread(self, thread_id: str) -> Dict[str, Any] | None:
         """
@@ -138,37 +144,27 @@ class SlackApprovalManager:
             Approval thread dict on success, None if not found or Redis unavailable.
             Logs warnings/errors but does not raise.
         """
-        if not self._should_attempt_redis_op():
-            logger.warning(
-                "Skipping Redis load_approval_thread (circuit=%s, failures=%d)",
-                self._circuit_state,
-                self._failure_count,
-            )
-            return None
+
+        async def _load(client) -> Dict[str, Any] | None:
+            raw = await client.get(f"{_APPROVAL_THREAD_PREFIX}:{thread_id}")
+            return None if raw is None else json.loads(raw)
 
         try:
-            client = await get_async_redis_client(database=_APPROVAL_REDIS_DB)
-            if client is None:
-                self._record_redis_failure("load_approval_thread", "Redis client is None")
-                return None
-
-            key = f"{_APPROVAL_THREAD_PREFIX}:{thread_id}"
-            raw = await client.get(key)
-            if raw is None:
-                logger.warning("Approval thread %s not found in Redis", thread_id)
-                return None
-
-            record = json.loads(raw)
-            self._record_redis_success()
-            logger.debug("Loaded approval thread %s", thread_id)
-            return record
+            record = await self._redis_call("load_approval_thread", _load)
+        except CircuitBreakerOpenError:
+            self._log_skipped("load_approval_thread")
+            return None
         except json.JSONDecodeError as exc:
             logger.error("Malformed JSON in approval thread %s: %s", thread_id, exc)
             return None
         except Exception as exc:
-            self._record_redis_failure("load_approval_thread", str(exc))
             logger.error("Failed to load approval thread %s: %s", thread_id, exc)
             return None
+        if record is None:
+            logger.warning("Approval thread %s not found in Redis", thread_id)
+            return None
+        logger.debug("Loaded approval thread %s", thread_id)
+        return record
 
     async def manage_channel_mapping(
         self,
@@ -193,124 +189,43 @@ class SlackApprovalManager:
             True if successful, False if Redis unavailable.
             Logs warnings/errors but does not raise.
         """
-        if not self._should_attempt_redis_op():
-            logger.warning(
-                "Skipping Redis manage_channel_mapping (circuit=%s, failures=%d)",
-                self._circuit_state,
-                self._failure_count,
-            )
+        if operation not in ("set", "get"):
+            logger.warning("Unknown manage_channel_mapping operation: %s", operation)
             return False
+        mapping_key = f"{_CHANNEL_MAPPING_PREFIX}:{workspace_id}:{workflow_name}"
+
+        async def _map(client) -> bool:
+            if operation == "set":
+                data = json.dumps({"channel_id": channel_id, "mapped_at": time.time()})
+                await client.set(mapping_key, data, ex=_APPROVAL_TTL_SECONDS)
+                return True
+            raw = await client.get(mapping_key)
+            if raw is None:
+                return False
+            json.loads(raw)
+            return True
 
         try:
-            client = await get_async_redis_client(database=_APPROVAL_REDIS_DB)
-            if client is None:
-                self._record_redis_failure("manage_channel_mapping", "Redis client is None")
-                return False
-
-            mapping_key = f"{_CHANNEL_MAPPING_PREFIX}:{workspace_id}:{workflow_name}"
-
-            if operation == "set":
-                mapping_data = json.dumps(
-                    {
-                        "channel_id": channel_id,
-                        "mapped_at": time.time(),
-                    }
-                )
-                await client.set(mapping_key, mapping_data, ex=_APPROVAL_TTL_SECONDS)
-                self._record_redis_success()
-                logger.info(
-                    "Set channel mapping for workflow %s in workspace %s -> %s",
-                    workflow_name,
-                    workspace_id,
-                    channel_id,
-                )
-                return True
-            elif operation == "get":
-                raw = await client.get(mapping_key)
-                if raw is None:
-                    logger.debug(
-                        "No channel mapping found for workflow %s in workspace %s",
-                        workflow_name,
-                        workspace_id,
-                    )
-                    return False
-                mapping_data = json.loads(raw)
-                self._record_redis_success()
-                logger.debug(
-                    "Retrieved channel mapping for workflow %s in workspace %s",
-                    workflow_name,
-                    workspace_id,
-                )
-                return True
-            else:
-                logger.warning("Unknown manage_channel_mapping operation: %s", operation)
-                return False
+            found = await self._redis_call("manage_channel_mapping", _map)
+        except CircuitBreakerOpenError:
+            self._log_skipped("manage_channel_mapping")
+            return False
         except json.JSONDecodeError as exc:
-            logger.error(
-                "Malformed JSON in channel mapping for %s:%s: %s",
-                workspace_id,
-                workflow_name,
-                exc,
-            )
+            logger.error("Malformed JSON in channel mapping for %s:%s: %s", workspace_id, workflow_name, exc)
             return False
         except Exception as exc:
-            self._record_redis_failure("manage_channel_mapping", str(exc))
-            logger.error(
-                "Failed to manage channel mapping for %s:%s: %s",
-                workspace_id,
-                workflow_name,
-                exc,
-            )
+            logger.error("Failed to manage channel mapping for %s:%s: %s", workspace_id, workflow_name, exc)
             return False
+        logger.debug(
+            "Channel mapping %s for workflow %s in workspace %s: %s", operation, workflow_name, workspace_id, found
+        )
+        return found
 
-    # -----------------------------------------------------------------------
-    # Circuit breaker implementation
-    # -----------------------------------------------------------------------
-
-    def _should_attempt_redis_op(self) -> bool:
-        """Check if a Redis operation should be attempted based on circuit state."""
-        now = time.time()
-
-        if self._circuit_state == CircuitState.CLOSED:
-            return True
-        elif self._circuit_state == CircuitState.OPEN:
-            # Try to recover after recovery timeout
-            if now - self._last_failure_time >= self._RECOVERY_TIMEOUT:
-                self._circuit_state = CircuitState.HALF_OPEN
-                self._failure_count = 0
-                logger.info("Circuit breaker entering HALF_OPEN state")
-                return True
-            return False
-        elif self._circuit_state == CircuitState.HALF_OPEN:
-            # In half-open: allow operation, will transition to CLOSED or OPEN
-            # Reset half-open timeout if too long has passed
-            if now - self._last_failure_time >= self._RECOVERY_TIMEOUT + (self._HALF_OPEN_TIMEOUT):
-                self._circuit_state = CircuitState.OPEN
-                logger.warning("Circuit breaker timeout — returning to OPEN state")
-                return False
-            return True
-        return False
-
-    def _record_redis_success(self) -> None:
-        """Record a successful Redis operation."""
-        if self._circuit_state == CircuitState.HALF_OPEN:
-            self._circuit_state = CircuitState.CLOSED
-            self._failure_count = 0
-            logger.info("Circuit breaker returning to CLOSED state")
-        elif self._circuit_state == CircuitState.CLOSED:
-            self._failure_count = max(0, self._failure_count - 1)
-
-    def _record_redis_failure(self, operation: str, error_msg: str) -> None:
-        """Record a failed Redis operation and update circuit state."""
-        self._failure_count += 1
-        self._last_failure_time = time.time()
-
-        if self._failure_count >= self._REDIS_BREAKER_FAILURE_THRESHOLD:
-            if self._circuit_state != CircuitState.OPEN:
-                self._circuit_state = CircuitState.OPEN
-                logger.warning(
-                    "Circuit breaker OPEN after %d failures (last: %s: %s)",
-                    self._failure_count,
-                    operation,
-                    error_msg,
-                )
+    def _log_skipped(self, operation: str) -> None:
+        """Log that a Redis operation was skipped because the breaker is open."""
+        logger.warning(
+            "Skipping Redis %s (circuit=%s, failures=%d)",
+            operation,
+            self._breaker.state,
+            self._breaker.failure_count,
+        )

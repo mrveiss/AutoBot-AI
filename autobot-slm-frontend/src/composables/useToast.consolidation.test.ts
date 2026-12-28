@@ -18,7 +18,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { defineComponent } from 'vue'
 import { mount } from '@vue/test-utils'
-import { useToast, MAX_TOASTS } from './useToast'
+import { useToast, MAX_TOASTS } from '@autobot/ui'
 
 function withSetup<T>(setup: () => T): T {
   let result!: T

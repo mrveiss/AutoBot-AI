@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -13,6 +14,7 @@ import pytest
 from autobot_shared.ai_lines import VERIFIED_USER_KEY
 from services.mcp_dispatch import MCPDispatcher
 from services.mcp_external_bridge import MCPExternalBridge, _ExternalToolEntry
+from tests.helpers._audit_double import AuditDouble, patch_audit_log, unwritable_attempt
 
 _TOOL = {"name": "search", "bridge": "external", "endpoint": "", "input_schema": {}}
 
@@ -50,6 +52,7 @@ async def _dispatch_external(user_id, arguments=None, session_id=None) -> AsyncM
         patch("services.mcp_external_bridge.get_mcp_external_bridge", return_value=_bridge()),
         patch("services.mcp_external_bridge._get_mcp_client_class", return_value=lambda uri, **_: _client()),
         patch("services.audit_logger.audit_log", audit),
+        patch_audit_log(audit),
         patch("chat_workflow.cot_events.emit_tool_call"),
         patch("chat_workflow.cot_events.emit_tool_result"),
     ):
@@ -161,29 +164,60 @@ async def test_resumer_without_a_user_drops_the_key_and_audits_system(scope):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", [{"return_value": False}, {"side_effect": RuntimeError("db down")}])
-async def test_a_failed_audit_write_means_the_tool_is_not_called(failure):
-    client = _client()
-    with (
-        patch("services.mcp_external_bridge._get_mcp_client_class", return_value=lambda uri, **_: client),
-        patch("services.mcp_external_bridge._audit_log", AsyncMock(**failure)),
-    ):
-        result = await _bridge().call_tool("search", {}, user_id="alice")
-    assert result.success is False
-    assert result.error == "audit trail unavailable; the tool was not called"
-    client.call_tool.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 async def test_a_working_audit_store_still_calls_the_tool_and_records_before_and_after():
     client = _client()
-    audit = AsyncMock(return_value=True)
+    audit = AuditDouble()
     with (
         patch("services.mcp_external_bridge._get_mcp_client_class", return_value=lambda uri, **_: client),
-        patch("services.mcp_external_bridge._audit_log", audit),
+        audit.patch(),
     ):
         result = await _bridge().call_tool("search", {"q": 1}, user_id="alice")
     assert result.success is True
     client.call_tool.assert_awaited_once_with("search", {"q": 1})
-    assert [c.kwargs["result"] for c in audit.await_args_list] == ["attempted", "success"]
-    assert all(c.kwargs["durable"] is True for c in audit.await_args_list)
+    assert audit.results == ["attempted", "success"]
+    assert audit.events[1].metadata["attempt_id"] == audit.events[0].id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("written", [unwritable_attempt, OSError("store down")], ids=["unwritable", "raising"])
+async def test_an_unwritable_attempt_refuses_the_call_and_the_external_server_is_never_reached(written):
+    """The attempt row comes first; with none committed the tool is not called and the caller is told so."""
+    client = _client()
+    audit = AuditDouble(written)
+    with (
+        patch("services.mcp_external_bridge._get_mcp_client_class", return_value=lambda uri, **_: client),
+        audit.patch(),
+    ):
+        result = await _bridge().call_tool("search", {}, role="user", user_id="alice")
+    assert result.success is False and "audit trail unavailable" in result.error
+    client.call_tool.assert_not_awaited()
+    assert audit.results == ["attempted"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_call_records_an_error_outcome_linked_to_its_attempt():
+    client = _client()
+    client.call_tool = AsyncMock(side_effect=ConnectionError("down"))
+    audit = AuditDouble()
+    with (
+        patch("services.mcp_external_bridge._get_mcp_client_class", return_value=lambda uri, **_: client),
+        audit.patch(),
+    ):
+        result = await _bridge().call_tool("search", {}, role="user", user_id="alice")
+    assert result.success is False
+    assert audit.results == ["attempted", "error"]
+    assert audit.events[1].metadata["attempt_id"] == audit.events[0].id
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_call_records_an_error_outcome_and_is_not_swallowed():
+    client = _client()
+    client.call_tool = AsyncMock(side_effect=asyncio.CancelledError())
+    audit = AuditDouble()
+    with (
+        patch("services.mcp_external_bridge._get_mcp_client_class", return_value=lambda uri, **_: client),
+        audit.patch(),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await _bridge().call_tool("search", {}, role="user", user_id="alice")
+    assert audit.results == ["attempted", "error"]

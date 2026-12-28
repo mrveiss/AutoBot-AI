@@ -10,7 +10,10 @@ import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
 const save = vi.hoisted(() => vi.fn())
 const toast = vi.hoisted(() => vi.fn())
-vi.mock('@/composables/useToast', () => ({ useToast: () => ({ showToast: toast }) }))
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
+  useToast: () => ({ showToast: toast }),
+}))
 vi.mock('@/composables/useAIDocument', () => ({ useAIDocument: () => ({ saveMessageAsDocument: save }) }))
 import ChatMessageRow from '../ChatMessageRow.vue'
 import type { ChatMessage } from '@/stores/useChatStore'
@@ -39,6 +42,16 @@ describe('ChatMessageRow', () => {
     const labels = (w: ReturnType<typeof render>) => w.findAll('.message-actions button').map((b) => b.attributes('aria-label'))
     expect(labels(render(msg({ sender: 'user' })))).toEqual(['Edit message', 'Copy message', 'Delete message'])
     expect(labels(render(msg()))).toEqual(['Copy message', 'Save as document', 'Delete message'])
+  })
+
+  it('shows a held-back notice as a system row with no reply actions (#17820)', () => {
+    for (const type of ['content_notice', 'attachment_notice']) {
+      const w = render(msg({ type, metadata: { model: 'some-model' } }))
+      expect(w.get('.message-wrapper').classes()).toContain('system-message')
+      expect(w.get('.message-wrapper').classes()).not.toContain('assistant-message')
+      expect(w.findAll('.message-actions button').map((b) => b.attributes('aria-label'))).toEqual(['Delete message'])
+      expect(w.find('.model-name').exists()).toBe(false)
+    }
   })
 
   it('emits the message for edit, copy and delete', async () => {

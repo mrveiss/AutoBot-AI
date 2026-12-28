@@ -124,6 +124,14 @@ async def test_the_callers_jwt_is_forwarded_and_the_internal_key_is_not(calls) -
 
 
 @pytest.mark.asyncio
+async def test_a_sub_request_carries_the_callers_active_company(calls) -> None:
+    headers = {"Authorization": "Bearer alice", "X-Organization-Id": "3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b"}
+    resp = await _load(calls, [_get("/api/chat/health")], headers)
+    body = resp.json()["results"][0]["body"]
+    assert body["headers"]["x-organization-id"] == headers["X-Organization-Id"]
+
+
+@pytest.mark.asyncio
 async def test_the_internal_key_alone_does_not_escalate_a_batch_to_admin(calls) -> None:
     resp = await _load(
         calls, [_get("/api/chats")], {"Authorization": "Bearer alice", "X-Internal-API-Key": INTERNAL_KEY}
@@ -226,5 +234,5 @@ def test_the_allow_list_is_get_paths_under_api_and_never_the_batch_endpoint() ->
     assert all(p.startswith("/api/") and not p.startswith("/api/batch-jobs") for p in bd.BATCHABLE_GET_PATHS)
 
 
-def test_only_credentials_are_forwardable() -> None:
-    assert set(bd.FORWARDED_HEADERS) == {"authorization", "cookie", "x-session-id"}
+def test_only_credentials_and_the_active_company_are_forwardable() -> None:
+    assert set(bd.FORWARDED_HEADERS) == {"authorization", "cookie", "x-session-id", "x-organization-id"}

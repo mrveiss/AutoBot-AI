@@ -25,10 +25,14 @@ _ORDER = [
     "stop_state_services",
     "stop_connector_and_skill_schedulers",
     "stop_vector_store_workers",
+    # After the vector flush, which a slow cleanup must not delay, and before stage 3 closes what the cleanups use.
+    "drain_source_delete_cleanups",
     "stop_documentation_watchers",
     "stop_doc_sync_queue_worker",
     "shutdown_slm_client",
     "stop_gateway",
+    # After the gateway (a producer of client-bound events) is stopped; each shutdown() drains queued events first.
+    "stop_event_client_senders",
     "drain_llc_monitors_and_mesh_scheduler",
     "stop_llc_services",
     "stop_periodic_schedulers",

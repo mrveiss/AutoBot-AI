@@ -99,7 +99,8 @@ describe('ConnectorConfigModal — GitLab / Gitea / Forgejo (#9011)', () => {
     const payload = createSpy.mock.calls[0][0]
     expect(payload.connector_type).toBe('gitlab')
     expect(payload.secret_id).toBeUndefined()
-    expect(payload.config.token).toBe('glpat-secrettoken')
+    expect(payload.config.key).toBe('glpat-secrettoken') // the auth schema's field; `token` was a 422 (#22629)
+    expect(payload.config.token).toBeUndefined()
     expect(payload.config.gitlab_url).toBe('https://gitlab.com')
     expect(payload.config.project_ids).toEqual(['42', 'group/proj'])
     expect(payload.config.sync_issues).toBe(true)
@@ -125,7 +126,39 @@ describe('ConnectorConfigModal — GitLab / Gitea / Forgejo (#9011)', () => {
     expect(payload.connector_type).toBe('gitea')
     expect(payload.secret_id).toBeUndefined()
     expect(payload.config.gitea_url).toBe('https://git.example.com')
-    expect(payload.config.token).toBe('gitea-token')
+    expect(payload.config.key).toBe('gitea-token')
+    expect(payload.config.token).toBeUndefined()
     expect(payload.config.repos).toEqual(['owner/repo'])
+  })
+
+  // #22629: a credential is never served back, so the edit form starts blank and a blank keeps the stored one.
+  it('edit form is not pre-filled with a credential and a blank keeps the stored one', async () => {
+    const wrapper = mount(ConnectorConfigModal, {
+      props: {
+        modelValue: false,
+        editConnector: {
+          connector_id: 'c1',
+          connector_type: 'gitlab',
+          name: 'GL',
+          config: { gitlab_url: 'https://gitlab.com', token: 'legacy-served-copy' },
+          enabled: true
+        } as never
+      },
+      global: {
+        mocks: { $t: (k: string) => k },
+        stubs: {
+          ConnectorOAuthButton: true,
+          BaseModal: { template: '<div><slot /><slot name="actions" /></div>' },
+          BaseButton: { template: '<button><slot /></button>' }
+        }
+      }
+    })
+    await wrapper.setProps({ modelValue: true }) // the form populates when the dialog opens
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { glToken: string; buildPayload: () => { config: Record<string, unknown> } }
+    expect(vm.glToken).toBe('')
+    const config = vm.buildPayload().config
+    expect('key' in config).toBe(false)
+    expect('token' in config).toBe(false)
   })
 })

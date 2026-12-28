@@ -24,7 +24,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from autobot_shared.field_encryption import open_tagged, seal_tagged, storage_context
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from integrations.base import IntegrationConfig
 from integrations.whatsapp_integration import WhatsAppIntegration
 
@@ -48,31 +49,26 @@ def _decode(key: str, raw: Any) -> Optional[str]:
     """Decode a Redis value; an ``enc:`` value is decrypted or raises ``FieldDecryptionError``."""
     if raw is None:
         return None
-    value = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+    value = decode_redis_value(raw)
     return open_tagged(value, context=_context(key))
 
 
 async def _set_encrypted(key: str, value: str) -> None:
     """Store an encrypted value in Redis under ``key``."""
-    redis = await get_redis_client()
-    if redis is None:
-        logger.error("Redis unavailable; cannot persist WhatsApp config key %s", key)
-        return
-    await redis.set(key, seal_tagged(value, context=_context(key)))
+    await _set_plain(key, seal_tagged(value, context=_context(key)))
 
 
 async def _set_plain(key: str, value: str) -> None:
-    """Store a non-secret value in Redis under ``key``."""
-    redis = await get_redis_client()
+    """Store a value in Redis under ``key``; raises when there is no Redis to hold it."""
+    redis = await get_async_redis_client()
     if redis is None:
-        logger.error("Redis unavailable; cannot persist WhatsApp config key %s", key)
-        return
+        raise RuntimeError(f"Redis unavailable; WhatsApp config key {key} was not saved")
     await redis.set(key, value)
 
 
 async def _get(key: str) -> Optional[str]:
     """Load and decode a value from Redis under ``key``."""
-    redis = await get_redis_client()
+    redis = await get_async_redis_client()
     if redis is None:
         return None
     return _decode(key, await redis.get(key))

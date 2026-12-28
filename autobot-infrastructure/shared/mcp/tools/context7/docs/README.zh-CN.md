@@ -46,7 +46,7 @@ Context7将最新的代码示例和文档直接获取到你的LLM上下文中。
 
 ### 要求
 
-- Node.js >= v18.0.0
+- Node.js >= v22.19.0
 - Cursor, Claude Code, VSCode, Windsurf 或其他MCP客户端
 - Context7 API密钥（可选，用于更高的请求速率限制）（通过在[context7.com/dashboard](https://context7.com/dashboard)创建账户获取）
 
@@ -570,7 +570,7 @@ command = "npx"
    <summary>点击查看 Dockerfile 内容</summary>
 
    ```Dockerfile
-   FROM node:18-alpine
+   FROM node:lts-alpine
 
    WORKDIR /app
 
@@ -620,7 +620,7 @@ command = "npx"
 <details>
 <summary><b>使用桌面扩展安装</b></summary>
 
-安装 dxt 文件夹下的 [context7.dxt](dxt/context7.dxt) 文件并将其添加到你的客户端。更多信息请查看[桌面扩展文档](https://github.com/anthropics/dxt#desktop-extensions-dxt)。
+先运行 `bun run pack-dxt` 构建软件包（参见[英文 README](../README.md)），然后安装它在 dxt 文件夹下生成的 `dxt/context7.dxt` 文件并将其添加到你的客户端。更多信息请查看[桌面扩展文档](https://github.com/anthropics/dxt#desktop-extensions-dxt)。
 
 </details>
 
@@ -1152,7 +1152,7 @@ npx -y @modelcontextprotocol/inspector npx @upstash/context7-mcp
 
 3. 尝试使用`deno`作为替代方案。
 
-4. 确保你使用的是Node v18或更高版本，以便使用`npx`时获得原生fetch支持。
+4. 确保你使用的是Node v22.19或更高版本，以便使用`npx`时获得原生fetch支持。
 
 </details>
 

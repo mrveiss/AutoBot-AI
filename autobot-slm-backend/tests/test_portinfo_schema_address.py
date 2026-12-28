@@ -19,6 +19,9 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
+
 _slm_root = Path(__file__).parent.parent
 if str(_slm_root) not in sys.path:
     sys.path.insert(0, str(_slm_root))
@@ -39,6 +42,7 @@ _orig_schemas = sys.modules.get("models.schemas")
 _load_real("models.database", "models/database.py")
 _schemas = _load_real("models.schemas", "models/schemas.py")
 PortInfo = _schemas.PortInfo
+SlmAdminUserCreate = _schemas.SlmAdminUserCreate
 if _orig_db is not None:
     sys.modules["models.database"] = _orig_db
 else:
@@ -62,3 +66,31 @@ class TestPortInfoSchemaAddress:
         # Mirrors ingest: dict from an agent heartbeat validated as PortInfo.
         payload = {"port": 5432, "process": "postgres", "pid": 9, "address": "127.0.0.1"}
         assert PortInfo(**payload).model_dump()["address"] == "127.0.0.1"
+
+
+class TestSlmAdminUserCreateUsername:
+    """The legacy POST /api/auth/users applies the shared username rule (#18715)."""
+
+    @staticmethod
+    def _make(username: str):
+        return SlmAdminUserCreate(username=username, password="longenough1")  # pragma: allowlist secret
+
+    @pytest.mark.parametrize("name", ["default", "Default", "DEFAULT"])
+    def test_reserved_name_is_refused(self, name):
+        with pytest.raises(ValidationError, match="reserved"):
+            self._make(name)
+
+    def test_mixed_case_is_normalised_to_lowercase(self):
+        assert self._make("Mixed").username == "mixed"
+
+    @pytest.mark.parametrize("name", ["bad name", "bad-name", "bad.name"])
+    def test_pattern_violation_is_refused(self, name):
+        with pytest.raises(ValidationError, match="letters, numbers, and underscores"):
+            self._make(name)
+
+    def test_length_bounds_still_apply(self):
+        with pytest.raises(ValidationError):
+            self._make("ab")
+
+    def test_valid_name_is_accepted_unchanged(self):
+        assert self._make("op_user1").username == "op_user1"

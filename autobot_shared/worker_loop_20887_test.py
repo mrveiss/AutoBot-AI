@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "autobot-backend"))
 
 @pytest.fixture
 def pooled_engine(tmp_path, monkeypatch):
-    """A pooled engine installed as the process-wide ``database._async_engine``."""
+    """A pooled engine installed as the process-wide engine held by ``database._holder``."""
     from user_management import database
 
     engine = create_async_engine(
@@ -45,8 +45,8 @@ def pooled_engine(tmp_path, monkeypatch):
         if record.info["loop"].is_closed():
             raise RuntimeError("Event loop is closed")
 
-    monkeypatch.setattr(database, "_async_engine", engine)
-    monkeypatch.setattr(database, "_async_session_factory", None)
+    monkeypatch.setattr(database._holder, "_engine", engine)
+    monkeypatch.setattr(database._holder, "_maker", None)
     yield engine
     worker_loop.stop_worker_loop()
 
@@ -140,10 +140,10 @@ def test_reset_after_fork_drops_engine_without_touching_connections(monkeypatch)
     class FakeEngine:
         sync_engine = FakeSync()
 
-    monkeypatch.setattr(database, "_async_engine", FakeEngine())
-    monkeypatch.setattr(database, "_async_session_factory", object())
+    monkeypatch.setattr(database._holder, "_engine", FakeEngine())
+    monkeypatch.setattr(database._holder, "_maker", object())
     database.reset_after_fork()
-    assert database._async_engine is None and database._async_session_factory is None
+    assert database._holder._engine is None and database._holder._maker is None
     assert FakeSync.calls == [False]
 
 
@@ -473,9 +473,54 @@ def test_disposer_swallowing_cancellation_cannot_overrun_the_budget(monkeypatch)
     async def run():
         loop = asyncio.get_running_loop()
         start = loop.time()
-        await worker_loop._dispose_shared_resources(0.6)
-        elapsed = loop.time() - start
-        release.set()  # let the abandoned tasks finish so asyncio.run can close
-        return elapsed
+        try:
+            await worker_loop._dispose_shared_resources(0.6)
+            return loop.time() - start
+        finally:
+            release.set()  # let the abandoned tasks finish so asyncio.run can close, pass or fail
 
-    assert asyncio.run(asyncio.wait_for(run(), 10)) < 1.0
+    # The coroutine releases in its own finally; this independent watchdog thread covers a
+    # run that never reaches it (wait_for cancelled, loop wedged), so asyncio.run can always close.
+    watchdog = threading.Timer(15, release.set)
+    watchdog.start()
+    try:
+        assert asyncio.run(asyncio.wait_for(run(), 10)) < 1.0
+    finally:
+        release.set()
+        watchdog.cancel()
+
+
+def test_abandoned_disposer_is_retained_until_it_finishes(monkeypatch):
+    release = threading.Event()
+    kept: list[bool] = []
+
+    async def stubborn():
+        while not release.is_set():
+            try:
+                await asyncio.sleep(0.02)
+            except asyncio.CancelledError:
+                continue
+
+    monkeypatch.setattr(worker_loop, "_ABANDONED_DISPOSERS", set())
+
+    async def run():
+        try:
+            await worker_loop._run_disposer("a", stubborn, 0.1)
+            kept.append(len(worker_loop._ABANDONED_DISPOSERS) == 1)
+            release.set()
+            for _ in range(100):
+                if not worker_loop._ABANDONED_DISPOSERS:
+                    break
+                await asyncio.sleep(0.02)
+            kept.append(not worker_loop._ABANDONED_DISPOSERS)
+        finally:
+            release.set()
+
+    watchdog = threading.Timer(15, release.set)
+    watchdog.start()
+    try:
+        asyncio.run(asyncio.wait_for(run(), 10))
+    finally:
+        release.set()
+        watchdog.cancel()
+    assert kept == [True, True]

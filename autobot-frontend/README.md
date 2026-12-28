@@ -34,9 +34,8 @@ npm run build
 ```bash
 # From autobot-frontend/
 npx vue-tsc --noEmit -p tsconfig.app.json
-# Expected: 248 errors (real type-debt, baseline tracked in
-# .github/workflows/frontend-typecheck-regression.yml; PRs may not
-# exceed this count — see #7227 for the cleanup plan).
+# Expected: 0 errors. The gate is the "Run type checking" step of
+# .github/workflows/_gate-frontend-test.yml, which fails on any error (#23520).
 ```
 
 > **Worktree gotcha (#7227):** when working in a fresh `git worktree

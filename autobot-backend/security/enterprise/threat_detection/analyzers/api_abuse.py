@@ -97,6 +97,7 @@ class APIAbuseAnalyzer(ThreatAnalyzer):
         recent = context.count_recent_actions(event.user_id, event.action, 1)
         if recent <= limit:
             return None
+        pause = self._agent_over_limit(event, context, limit)
         return ThreatEvent(
             event_id=event.generate_threat_id("agent_action_volume"),
             **event.get_threat_base_fields(),
@@ -104,8 +105,19 @@ class APIAbuseAnalyzer(ThreatAnalyzer):
             threat_level=ThreatLevel.HIGH,
             confidence_score=0.7,
             details={"abuse_patterns": ["agent_action_rate_exceeded"], "request_rate": recent, "rate_limit": limit},
-            mitigation_actions=["pause_agent", "alert_security_team"],
+            mitigation_actions=(["pause_agent"] if pause else []) + ["alert_security_team"],
         )
+
+    @staticmethod
+    def _agent_over_limit(event: SecurityEvent, context: AnalysisContext, limit: int) -> bool:
+        """Whether ``pause_agent`` applies (#21853): the volume is the user's, so an event naming an agent pauses it
+        only when that agent's OWN actions crossed the limit; an event naming none keeps the label, which then alerts
+        only (the handler refuses to pause on no attribution)."""
+        agent_id = event.details.get("agent_id")
+        if not agent_id:
+            return True
+        company_id = event.details.get("company_id")
+        return context.count_recent_actions(event.user_id, event.action, 1, agent_id, company_id) > limit
 
     async def analyze(self, event: SecurityEvent, context: AnalysisContext) -> ThreatEvent | None:
         """

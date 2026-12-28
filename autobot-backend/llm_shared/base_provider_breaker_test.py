@@ -18,7 +18,7 @@ from typing import AsyncIterator, List
 
 import pytest
 
-from circuit_breaker import get_circuit_breaker_manager
+from autobot_shared.circuit_breaker import get_circuit_breaker_manager
 from constants import CircuitBreakerDefaults
 
 from .base_provider import BaseProvider

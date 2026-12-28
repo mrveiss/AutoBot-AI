@@ -14,18 +14,18 @@ SSOT Migration (Issue #639):
 from typing import Any, Dict
 
 from autobot_shared import deployment_profile
-from autobot_shared.ollama_urls import ollama_api_url, ollama_base_url, ollama_generate_url
+from autobot_shared.log_dir import DEFAULT_LOG_LEVEL
+from autobot_shared.ollama_urls import ollama_api_url, ollama_generate_url
 from autobot_shared.ssot_config import config
-from autobot_shared.ssot_constants import PATH_OLLAMA_EMBEDDINGS
+from autobot_shared.ssot_constants import PATH_OLLAMA_EMBEDDINGS, RetryConfig
 from config.registry import ConfigRegistry
 
 
-def _get_backend_config(llm_host: str, llm_port: int, bind_host: str, backend_port: int) -> Dict[str, Any]:
+def _get_backend_config(llm_base_url: str, bind_host: str, backend_port: int) -> Dict[str, Any]:
     """Get backend LLM and server configuration.
 
     Args:
-        llm_host: LLM service host (provider-agnostic, defaults to Ollama endpoint)
-        llm_port: LLM service port
+        llm_base_url: LLM service base URL (provider-agnostic, defaults to the Ollama URL)
         bind_host: Server bind address
         backend_port: Backend API port
     """
@@ -33,15 +33,13 @@ def _get_backend_config(llm_host: str, llm_port: int, bind_host: str, backend_po
     from constants.model_constants import ModelConstants
 
     # Build provider-agnostic LLM config (default provider is Ollama)
-    llm_base_url = ollama_base_url(f"http://{llm_host}:{llm_port}")
-
     return {
         "llm": {
             "provider_type": "local",
             "local": {
-                "provider": "ollama",
+                "provider": ModelConstants.PROVIDER_OLLAMA,
                 "providers": {
-                    "ollama": {
+                    ModelConstants.PROVIDER_OLLAMA: {
                         "endpoint": ollama_generate_url(llm_base_url),
                         "host": llm_base_url,
                         "models": [],
@@ -50,9 +48,9 @@ def _get_backend_config(llm_host: str, llm_port: int, bind_host: str, backend_po
                 },
             },
             "embedding": {
-                "provider": "ollama",
+                "provider": ModelConstants.PROVIDER_OLLAMA,
                 "providers": {
-                    "ollama": {
+                    ModelConstants.PROVIDER_OLLAMA: {
                         "endpoint": ollama_api_url(llm_base_url, PATH_OLLAMA_EMBEDDINGS),
                         "host": llm_base_url,
                         "models": [],
@@ -66,7 +64,7 @@ def _get_backend_config(llm_host: str, llm_port: int, bind_host: str, backend_po
         "server_host": bind_host,
         "server_port": config.port.backend,
         "timeout": 60,
-        "max_retries": 3,
+        "max_retries": RetryConfig.DEFAULT_RETRIES,
         "streaming": False,
     }
 
@@ -152,7 +150,6 @@ def _get_multimodal_config() -> Dict[str, Any]:
 def _get_system_config() -> Dict[str, Any]:
     """Get system and desktop streaming configuration."""
     return {
-        "environment": {"DISPLAY": ":0", "USER": "unknown", "SHELL": "unknown"},
         "desktop_streaming": {
             "default_resolution": config.misc.desktop_resolution or "1024x768",
             "default_depth": int(config.misc.desktop_depth or "24"),
@@ -216,13 +213,16 @@ def _get_llm_optimization_config() -> Dict[str, Any]:
 
     Issue #620: Refactored to extract helper methods.
     """
+    # Lazy: ssot_value imports the logging manager, whose init loads this package
+    from autobot_shared.ssot_value import declared_default
+
     return {
         "optimization": {
             "prompt_compression": _get_prompt_compression_config(),
             "cache": {
                 "enabled": config.misc.cache_enabled if config.misc.cache_enabled is not None else True,
-                "l1_size": config.misc.cache_l1_size or 100,
-                "l2_ttl": config.misc.cache_l2_ttl or 300,
+                "l1_size": config.misc.cache_l1_size or declared_default("misc.cache_l1_size"),
+                "l2_ttl": config.misc.cache_l2_ttl or declared_default("misc.cache_l2_ttl"),
             },
             "cloud": _get_cloud_optimization_config(),
             "local": _get_local_optimization_config(),
@@ -249,8 +249,6 @@ def _get_simple_configs() -> Dict[str, Any]:
             "enable_sandboxing": True,
             "allowed_commands": [],
             "blocked_commands": ["rm -rf", "format", "delete"],
-            "secrets_key": None,
-            "audit_log_file": "data/audit.log",
         },
         "ui": {
             "theme": "light",
@@ -264,7 +262,7 @@ def _get_simple_configs() -> Dict[str, Any]:
             "message_retention_days": 30,
         },
         "logging": {
-            "log_level": "INFO",
+            "log_level": DEFAULT_LOG_LEVEL,
             "log_to_file": True,
             "log_file_path": "logs/autobot.log",
             # #15587: declared to match the live config.yaml so a factory
@@ -364,15 +362,13 @@ def get_default_config() -> Dict[str, Any]:
     """
     from constants.network_constants import NetworkConstants
 
-    llm_host = ConfigRegistry.get("vm.llm", NetworkConstants.AI_STACK_HOST)
-    llm_port = int(ConfigRegistry.get("port.llm", str(NetworkConstants.OLLAMA_PORT)))
     redis_host = ConfigRegistry.get("vm.redis", NetworkConstants.REDIS_VM_IP)
     redis_port = int(ConfigRegistry.get("port.redis", str(NetworkConstants.REDIS_PORT)))
     bind_host = NetworkConstants.BIND_ALL_INTERFACES
     backend_port = NetworkConstants.BACKEND_PORT
 
     config_dict = {
-        "backend": _get_backend_config(llm_host, llm_port, bind_host, backend_port),
+        "backend": _get_backend_config(config.ollama_url, bind_host, backend_port),
         "deployment": _get_deployment_config(redis_host, backend_port),
         "redis": _get_redis_config(redis_host, redis_port),
         "celery": _get_celery_config(),

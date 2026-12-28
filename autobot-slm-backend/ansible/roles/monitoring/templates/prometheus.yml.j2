@@ -102,15 +102,18 @@ scrape_configs:
 {% endif %}
 {% else %}
   # Distributed: uvicorn is loopback-only on a remote host, so the TLS front is
-  # the only reachable entry. Self-signed, hence insecure_skip_verify (#944).
+  # the only reachable entry. Its certificate is always verified, and the token
+  # goes out only where the CA to verify it against is known (#23858).
   - job_name: "autobot-backend"
     static_configs:
-      - targets: ["{{ backend_host | default(infrastructure.hosts.backend if infrastructure is defined else monitoring_local_host) }}:{{ backend_nginx_port }}"]
+      - targets: ["{{ monitoring_backend_host }}:{{ backend_nginx_port }}"]
     metrics_path: /api/metrics/prometheus
     scheme: https
+{% if _prometheus_backend_ca.stat.exists | default(false) %}
     tls_config:
-      insecure_skip_verify: true
-{% if _backend_scrape_token_present | default(false) | bool %}
+      ca_file: {{ prometheus_backend_ca_file }}
+{% endif %}
+{% if _backend_scrape_token_present | default(false) | bool and _prometheus_backend_ca.stat.exists | default(false) %}
     # #16375: the backend refuses a scrape without its scrape token.
     bearer_token_file: {{ prometheus_scrape_token_file }}
 {% endif %}

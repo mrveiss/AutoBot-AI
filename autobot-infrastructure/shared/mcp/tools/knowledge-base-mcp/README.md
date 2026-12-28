@@ -31,7 +31,7 @@ Add to your Claude configuration (`~/.claude.json` or project `.claude/settings.
       "args": ["-m", "autobot_knowledge_mcp.server"],
       "cwd": "mcp-tools/knowledge-base-mcp",
       "env": {
-        "AUTOBOT_BACKEND_HOST": "172.16.168.20",
+        "AUTOBOT_BACKEND_HOST": "<backend-host>",
         "AUTOBOT_BACKEND_PORT": "8001"
       }
     }
@@ -42,8 +42,8 @@ Add to your Claude configuration (`~/.claude.json` or project `.claude/settings.
 ### As Standalone Server
 
 ```bash
-# Set environment variables
-export AUTOBOT_BACKEND_HOST=172.16.168.20
+# Set environment variables; put your backend's address in place of the placeholder
+export AUTOBOT_BACKEND_HOST="<backend-host>"
 export AUTOBOT_BACKEND_PORT=8001
 
 # Run the server
@@ -57,8 +57,8 @@ For in-process access without network overhead (recommended for KB Librarian):
 ```python
 from autobot_knowledge_mcp.embedded import create_knowledge_client
 
-# Create client
-client = create_knowledge_client(knowledge_base=kb)
+# Create client; `user` is the verified principal writes are made for (without it, writes are refused)
+client = create_knowledge_client(knowledge_base=kb, user={"user_id": "u-1", "org_id": "o-1", "role": "user"})
 
 # Search
 results = await client.search("Redis configuration", top_k=5)
@@ -97,7 +97,7 @@ print(f"Documents: {stats.total_documents}")
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `AUTOBOT_BACKEND_HOST` | `172.16.168.20` | AutoBot backend API host |
+| `AUTOBOT_BACKEND_HOST` | `127.0.0.1` | AutoBot backend API host |
 | `AUTOBOT_BACKEND_PORT` | `8001` | AutoBot backend API port |
 | `AUTOBOT_KB_TIMEOUT` | `30` | Request timeout in seconds |
 

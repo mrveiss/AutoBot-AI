@@ -2,16 +2,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Duplicate secrets are resolved by verification, through a proposal (#17850, #17038). No database needed."""
+"""Duplicate secrets are resolved by verification, through a proposal (#17850, #17038). In-memory stores only."""
 
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.ext.compiler import compiles
 
 from autobot_shared.secrets_vault import VaultRef
-from models.approval import ApprovalType
+from models.approval import Approval, ApprovalComment, ApprovalType, TaskApprovalLink
 from models.secret import Secret
 from services import secret_duplicate_cleanup_action as action
 from services import secret_duplicate_proposals as proposals
@@ -25,6 +29,7 @@ from services.envelope_secrets_service import (
 )
 from services.secrets_maintenance import MaintenanceActor, MaintenanceAuditError
 from testkit.fake_async_session import FakeAsyncSession
+from tests.helpers._audit_double import AuditDouble, unwritable_attempt
 
 _V = dup.Verdict
 _VAULT = "system"
@@ -110,26 +115,36 @@ async def test_an_unreadable_copy_did_not_verify_and_its_value_is_not_logged(mon
     assert "sk-secret-value" not in caplog.text and _NAME not in caplog.text
 
 
+@compiles(JSONB, "sqlite")
+def _jsonb_as_json(element, compiler, **kw):
+    return "JSON"
+
+
+@pytest.fixture
+async def approvals_db():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")  # canonical: ignore py-adhoc-db-engine
+    async with engine.begin() as conn:
+        for model in (Approval, ApprovalComment, TaskApprovalLink):
+            await conn.run_sync(model.__table__.create)
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        yield session
+    await engine.dispose()
+
+
+async def _filed(db) -> list[Approval]:
+    return list((await db.execute(select(Approval))).scalars().all())
+
+
 @pytest.mark.asyncio
-async def test_a_proposal_is_filed_once_per_group(monkeypatch):
-    created = []
-
-    class _Gate:
-        def __init__(self, db):
-            pass
-
-        async def create_approval(self, **kw):
-            created.append(kw)
-            return MagicMock(id=uuid.uuid4())
-
-    monkeypatch.setattr(proposals, "ApprovalGateService", _Gate)
-    monkeypatch.setattr(proposals, "_already_proposed", AsyncMock(side_effect=[False, True]))
+async def test_a_proposal_is_filed_once_per_group(approvals_db):
     result = _result({_A: _V.NOT_VERIFIED, _B: _V.VERIFIED})
-    first = await proposals.propose_group(MagicMock(), result, "admin")
-    again = await proposals.propose_group(MagicMock(), result, "admin")
-    assert first.approval_id and again.skipped and len(created) == 1
-    assert created[0]["approval_type"] == ApprovalType.DESTRUCTIVE_ACTION.value
-    assert _NAME not in repr(created)
+    first = await proposals.propose_group(approvals_db, result, "admin")
+    again = await proposals.propose_group(approvals_db, result, "admin")
+
+    (row,) = await _filed(approvals_db)
+    assert first.approval_id == str(row.id) and again.skipped
+    assert row.approval_type == ApprovalType.DESTRUCTIVE_ACTION.value
+    assert _NAME not in repr((row.title, row.description, row.context))
 
 
 def _approval(**context):
@@ -195,11 +210,13 @@ async def test_only_the_named_removals_are_deleted(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_no_delete_runs_when_the_audit_entry_cannot_be_written(monkeypatch):
-    monkeypatch.setattr(action, "_audit", AsyncMock(return_value=False))
     guarded = AsyncMock()
     monkeypatch.setattr(action, "_guarded_remove", guarded)
-    assert "kept" in await action._remove_one(_approval(), AsyncMock(), _B, str(_A))
+    audit = AuditDouble(unwritable_attempt)
+    with audit.patch():
+        assert "kept" in await action._remove_one(_approval(), AsyncMock(), _B, _review())
     guarded.assert_not_called()
+    assert audit.results == ["attempted"]  # the attempt was tried; with no committed row nothing was deleted
 
 
 def _rows(*ids):
@@ -329,33 +346,33 @@ async def test_the_provider_key_lookup_judges_ambiguity_before_activity():
         await provider_key_vault._find_system_secret_id(session, _NAME)
 
 
-def _two_groups(monkeypatch, standing):
+def _three_groups(monkeypatch) -> list:
     groups = [dup.SecretDuplicateGroup(_VAULT, _NAME, (uuid.UUID(int=n), uuid.UUID(int=n + 10))) for n in (1, 2, 3)]
     monkeypatch.setattr(proposals, "find_duplicate_groups", AsyncMock(return_value=groups))
-    monkeypatch.setattr(proposals, "_already_proposed", AsyncMock(side_effect=standing))
     monkeypatch.setattr(
         proposals,
         "verify_group",
         AsyncMock(side_effect=lambda db, g, actor: _result({i: _V.NOT_VERIFIED for i in g.secret_ids})),
     )
-    gate = MagicMock(create_approval=AsyncMock(return_value=MagicMock(id=uuid.uuid4())))
-    monkeypatch.setattr(proposals, "ApprovalGateService", lambda db: gate)
-    return gate
+    return groups
 
 
 @pytest.mark.asyncio
-async def test_the_request_probes_at_most_the_cap_and_reports_the_rest(monkeypatch):
-    gate = _two_groups(monkeypatch, lambda *a: False)
-    batch = await proposals.propose_duplicate_resolutions(MagicMock(), "admin", _ACTOR, limit=2)
-    assert len(batch.results) == 2 and batch.remaining == 1 and gate.create_approval.await_count == 2
+async def test_the_request_probes_at_most_the_cap_and_reports_the_rest(approvals_db, monkeypatch):
+    _three_groups(monkeypatch)
+    batch = await proposals.propose_duplicate_resolutions(approvals_db, "admin", _ACTOR, limit=2)
+    assert len(batch.results) == 2 and batch.remaining == 1 and len(await _filed(approvals_db)) == 2
 
 
 @pytest.mark.asyncio
-async def test_groups_with_a_standing_proposal_do_not_use_the_cap(monkeypatch):
-    gate = _two_groups(monkeypatch, [True, True, False, False])
-    batch = await proposals.propose_duplicate_resolutions(MagicMock(), "admin", _ACTOR, limit=1)
+async def test_groups_with_a_standing_proposal_do_not_use_the_cap(approvals_db, monkeypatch):
+    for group in _three_groups(monkeypatch)[:2]:
+        await proposals.propose_group(approvals_db, _result({i: _V.NOT_VERIFIED for i in group.secret_ids}), "admin")
+
+    batch = await proposals.propose_duplicate_resolutions(approvals_db, "admin", _ACTOR, limit=1)
+
     assert batch.remaining == 0 and [r.skipped for r in batch.results] == [True, True, False]
-    assert gate.create_approval.await_count == 1
+    assert len(await _filed(approvals_db)) == 3
 
 
 @pytest.mark.asyncio
@@ -414,15 +431,14 @@ async def test_a_removal_is_refused_when_the_survivor_is_gone_or_rotated(found):
 
 @pytest.mark.asyncio
 async def test_a_refused_removal_refreshes_the_approval_and_still_audits_from_plain_values(monkeypatch):
-    audits = []
-    monkeypatch.setattr(
-        action, "_audit", AsyncMock(side_effect=lambda review, result, sid, **kw: audits.append(result) or True)
-    )
+    audit = AuditDouble()
     monkeypatch.setattr(action, "_guarded_remove", AsyncMock(side_effect=RuntimeError("409")))
     session, approval = AsyncMock(), _approval()
-    assert "kept" in await action._remove_one(approval, session, _B, _review())
+    with audit.patch():
+        assert "kept" in await action._remove_one(approval, session, _B, _review())
     session.refresh.assert_awaited_once_with(approval)
-    assert audits == ["attempted", "failed"]
+    assert audit.results == ["attempted", "failed"]
+    assert audit.events[1].metadata["attempt_id"] == audit.events[0].id
 
 
 def test_the_proposal_records_each_copys_version():

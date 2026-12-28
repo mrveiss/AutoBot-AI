@@ -9,7 +9,7 @@ api.terminal.create_terminal_session (the Tools Terminal REST endpoint) was
 the only writer of the shared, process-local ``session_manager.session_configs``
 dict updated by the original #14989 PR. The Chat Terminal path -- agent
 sessions created through POST /api/agent-terminal/sessions -- writes the same
-dict via SessionManager._register_pty_with_terminal_manager, and had no
+dict via register_pty_with_terminal_manager, and had no
 owner stamp at all, so the WebSocket ownership gate denied even the
 session's own creator. This drives that write path directly (not a helper
 in isolation reimplementing it) and asserts the shared dict entry it
@@ -19,7 +19,7 @@ produces.
 import fakeredis
 import pytest
 
-from services.agent_terminal.session_manager import SessionManager
+from services.agent_terminal.pty_registration import register_pty_with_terminal_manager
 from services.terminal_session_store import SessionConfigStore
 
 
@@ -43,10 +43,9 @@ class TestRegisterPtyWithTerminalManagerStampsOwner:
     def test_owner_is_stamped_into_shared_session_configs(self):
         from api.terminal import session_manager as terminal_session_manager
 
-        mgr = SessionManager()
         pty_session_id = "test-pty-owner-stamp"
         try:
-            mgr._register_pty_with_terminal_manager(pty_session_id, "conv-1", "alice")
+            register_pty_with_terminal_manager(pty_session_id, "conv-1", "alice")
             assert terminal_session_manager.session_configs[pty_session_id]["owner"] == "alice"
         finally:
             terminal_session_manager.session_configs.pop(pty_session_id, None)
@@ -61,10 +60,9 @@ class TestRegisterPtyWithTerminalManagerStampsOwner:
         """
         from api.terminal import session_manager as terminal_session_manager
 
-        mgr = SessionManager()
         pty_session_id = "test-pty-no-owner"
         try:
-            mgr._register_pty_with_terminal_manager(pty_session_id, "conv-1", None)
+            register_pty_with_terminal_manager(pty_session_id, "conv-1", None)
             config = terminal_session_manager.session_configs[pty_session_id]
             assert "owner" in config
             assert config["owner"] is None

@@ -5,20 +5,18 @@
 """
 Deepgram cloud ASR adapter (Issue #10147).
 
-Env var: DEEPGRAM_API_KEY
+Vault credential: DEEPGRAM_API_KEY
 API:     Deepgram Listen REST API with diarize=true
-Privacy: Audio is sent off-box — opt-in only (key must be set explicitly).
+Privacy: Audio is sent off-box, only while it is the chosen provider; a stored key is not a choice (#18233).
 """
 
 from typing import List, Optional
 
 from autobot_shared.logging_manager import get_logger
 from voice_processing.providers import ProviderFailed, TranscriptSegment, failures_as_provider_failed
-from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider
+from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider, service_address
 
 logger = get_logger(__name__)
-
-_DEEPGRAM_URL = "https://api.deepgram.com/v1/listen"
 
 
 class DeepgramProvider(CloudSpeechProvider):
@@ -28,25 +26,31 @@ class DeepgramProvider(CloudSpeechProvider):
 
     async def transcribe(self, audio_path: str, language: Optional[str] = None) -> List[TranscriptSegment]:
         """Transcribe audio via Deepgram Listen API."""
-        self._require_ready(audio_path)
+        key = await self._ready_key(audio_path)
         with failures_as_provider_failed(self.provider_name):
             with open(audio_path, "rb") as fh:
                 audio_bytes = fh.read()
-            return await self._call_api(audio_bytes, language)
+            return await self._call_api(audio_bytes, language, key)
 
-    async def _call_api(self, audio_bytes: bytes, language: Optional[str]) -> List[TranscriptSegment]:
+    async def _call_api(self, audio_bytes: bytes, language: Optional[str], key: str) -> List[TranscriptSegment]:
         """POST audio to Deepgram and parse the response."""
         params = {"diarize": "true", "punctuate": "true", "utterances": "false"}
         if language:
             params["language"] = language
         headers = {
-            "Authorization": self._auth_header(),
+            "Authorization": self._auth_header(key),
             "Content-Type": "audio/wav",
         }
         from autobot_shared.http_client import get_http_client
 
         async with get_http_client().tracked_request(
-            "POST", _DEEPGRAM_URL, params=params, headers=headers, data=audio_bytes, timeout=_DEFAULT_TIMEOUT
+            "POST",
+            service_address("AUTOBOT_DEEPGRAM_LISTEN_URL"),
+            params=params,
+            headers=headers,
+            data=audio_bytes,
+            timeout=_DEFAULT_TIMEOUT,
+            guard_egress=False,  # public addresses only: the key and the recording go there
         ) as resp:
             if resp.status != 200:
                 err = await resp.text()
@@ -70,6 +74,13 @@ class DeepgramProvider(CloudSpeechProvider):
                     confidence=float(w.get("confidence", 0.0)),
                     language=language,
                     speaker=speaker,
+                    words=[
+                        {
+                            "word": w.get("word", ""),
+                            "start": float(w.get("start", 0.0)),
+                            "end": float(w.get("end", 0.0)),
+                        }
+                    ],
                 )
             )
         return segments

@@ -37,6 +37,7 @@ from api.openai_compat import (
 )
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import config
 from llm_shared import get_provider_registry
 from llm_shared.model_fallback_coordinator import get_fallback_coordinator
 from llm_shared.models import LLMRequest
@@ -44,6 +45,7 @@ from llm_shared.run_credentials import get_llm_principal, llm_principal_scope_fo
 from services.chat_budget_gate import enforce_chat_budget
 from services.llm_api_key_service import LLMApiKeyRecord, get_llm_api_key_service
 from services.llm_cost_tracker import get_cost_tracker
+from services.llm_default_route import route_request
 from services.llm_usage_recording import (
     ESTIMATED_TOKENS,
     MEASURED_TOKENS,
@@ -141,8 +143,9 @@ def _build_llm_request(body: AnthropicRequest, resolved_model: str | None = None
     return LLMRequest(
         messages=messages,
         model_name=effective_model,
-        temperature=body.temperature if body.temperature is not None else 0.7,
+        temperature=body.temperature if body.temperature is not None else config.llm_temperature,
         max_tokens=body.max_tokens,
+        max_tokens_explicit="max_tokens" in body.model_fields_set,  # sent by the client, not the 1024 default (#23416)
         top_p=body.top_p if body.top_p is not None else 1.0,
         stop=body.stop_sequences,
         stream=body.stream,
@@ -336,8 +339,11 @@ async def _handle_messages(body: AnthropicRequest, api_key_record: LLMApiKeyReco
     else:
         resolved_model = body.model
 
-    registry = get_provider_registry()
     llm_request = _build_llm_request(body, resolved_model=resolved_model)
+    named = None if body.model == "autobot-default" or body.model in _AUTO_MODEL_NAMES else body.model
+    registry, failure = await route_request(get_provider_registry(), llm_request, named_model=named)  # #23730
+    if failure:
+        raise HTTPException(status_code=503, detail=failure)
 
     provider = await _select_provider_or_503(registry, llm_request)
 
@@ -345,8 +351,7 @@ async def _handle_messages(body: AnthropicRequest, api_key_record: LLMApiKeyReco
         raise ValueError(f"Provider {provider.provider_name!r} stream_completion must be an async generator function")
 
     message_id = _make_message_id()
-    if resolved_model is None:
-        resolved_model = provider.provider_name
+    resolved_model = llm_request.model_name or provider.provider_name
 
     if body.stream:
         prompt_text = (body.system or "") + "\n" + "\n".join(_extract_content_text(m.content) for m in body.messages)

@@ -209,7 +209,7 @@ async def test_blue_green_rejects_an_invalid_name_without_spawning(monkeypatch):
 
 def _orch(tmp_path):
     orch = service_orchestrator.ServiceOrchestrator.__new__(service_orchestrator.ServiceOrchestrator)
-    orch.ssh_key, orch.ssh_user = tmp_path / "id", "autobot"
+    orch.ssh_key = tmp_path / "id"
     orch._ssh_semaphore = asyncio.Semaphore(1)
     return orch
 

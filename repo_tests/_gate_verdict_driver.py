@@ -52,14 +52,15 @@ def cancel_decision_script() -> str:
     is never executed here. The marker is printed only if the block reached the cancel path.
     """
     steps = yaml.safe_load(CANCEL_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
-    head, found, _ = steps[0]["run"].partition(_FIRST_API_CALL)
+    (script,) = [s["run"] for s in steps if "run" in s]  # setup-gh (#22975) precedes the script
+    head, found, _ = script.partition(_FIRST_API_CALL)
     assert found, "the cancel action no longer has the API call this driver cuts before"
     return head + "echo DECISION=cancel\n"
 
 
 def run_cancel_decision(results: str) -> tuple[int, str]:
     """`(exit code, output)` of the cancel action's decision for a space-separated `results` list."""
-    env = {"PATH": "/usr/bin:/bin", "RESULTS": results, "WAIT_SECONDS": "0"}
+    env = {"PATH": "/usr/bin:/bin", "RESULTS": results, "WAIT_SECONDS": "0", "GITHUB_WORKSPACE": str(repo_root())}
     script = cancel_decision_script()
     proc = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
     return proc.returncode, proc.stdout + proc.stderr

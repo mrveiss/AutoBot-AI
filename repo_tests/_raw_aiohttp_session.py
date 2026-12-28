@@ -32,8 +32,10 @@ caller asks are kept apart on purpose:
 from __future__ import annotations
 
 import ast
-from pathlib import Path
-from typing import Iterable, NamedTuple
+import functools
+from typing import NamedTuple
+
+from repo_tests._egress_default import scan_sources
 
 from tools.lint import _parse_cache as parse_cache
 
@@ -115,25 +117,12 @@ def client_session_sites(source: str) -> tuple[Site, ...]:
     return tuple(sorted(sites))
 
 
-def scan_paths(root: Path, relative_paths: Iterable[str]) -> dict[str, tuple[Site, ...]]:
-    """Map each repo-relative path in *relative_paths* that has sites to them.
+def _mentions_client_session(text: str) -> bool:
+    """A pure speed gate on the symbol name, not a matcher: anything it skips cannot contain a call to something
+    spelled ClientSession."""
+    return "ClientSession" in text
 
-    Files that fail to parse are reported with an empty tuple under a key
-    suffixed ``" (UNPARSED)"`` so a parse failure can never be read as a clean
-    file by the caller's set comparison.
-    """
-    found: dict[str, tuple[Site, ...]] = {}
-    for rel in relative_paths:
-        text = (root / rel).read_text(encoding="utf-8", errors="replace")
-        if "ClientSession" not in text:
-            # A pure speed gate on the symbol name, not a matcher: anything it
-            # skips cannot contain a call to something spelled ClientSession.
-            continue
-        try:
-            sites = client_session_sites(text)
-        except SyntaxError:
-            found[f"{rel} (UNPARSED)"] = ()
-            continue
-        if sites:
-            found[rel] = sites
-    return found
+
+#: Map each repo-relative path in *relative_paths* that has sites to them. Files that fail to parse are reported
+#: with an empty tuple under a key suffixed ``" (UNPARSED)"`` so a parse failure can never be read as a clean file.
+scan_paths = functools.partial(scan_sources, may_match=_mentions_client_session, sites_of=client_session_sites)

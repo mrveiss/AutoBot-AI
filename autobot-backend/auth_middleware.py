@@ -22,17 +22,14 @@ from auth_service_opt_in import admit_opted_in_service, warn_if_key_without_sess
 from autobot_shared.auth.configured_users import failure_reason, verify_configured_user
 from autobot_shared.auth.interactive_principal import LOGIN_TOKEN_TYPE, is_login_token, is_purpose_bound
 from autobot_shared.auth.internal_api_key import verify_internal_api_key  # noqa: F401  (re-exported)
-from autobot_shared.auth.jwt_core import (
-    decode_jwt_multi,
-    encode_jwt,
-    hash_password,
-    verify_password,
-)
+from autobot_shared.auth.jwt_core import decode_jwt_multi, encode_jwt, hash_password, verify_password
 from autobot_shared.auth.permissions import ADMIN_ROLES, is_admin_role, role_value
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id  # noqa: F401  (re-exported, #13688)
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config as ssot_config
+from autobot_shared.ssot_value import declared_default
 from autobot_shared.time_utils import parse_utc_iso
 from autobot_shared.user_management.password_epoch import LOGIN_TOKEN_LIFETIME_SECONDS
 from autobot_shared.websocket_subprotocol import resolve_ws_token
@@ -108,20 +105,13 @@ class AuthenticationMiddleware:
         if secret and len(secret) >= 32:
             return secret
 
-        # 3. Generate and store a secure random secret
-        logger.warning("No secure JWT secret found. Generating secure random secret.")
-        secure_secret = secrets.token_urlsafe(64)  # 512-bit secret
-
-        # Store in configuration for consistency across restarts
-        try:
-            # Update the config in memory using the correct method
-            config.set_nested("security_config.jwt_secret", secure_secret)
-            logger.info("Generated and stored secure JWT secret")
-            return secure_secret
-        except Exception as e:
-            logger.error("Failed to store JWT secret in config: %s", e)
-            # Still return the secure secret even if we can't store it
-            return secure_secret
+        # 4. Generate one for this process only. Never a settings change: a later, unrelated save would
+        # write it to settings.json (#23725). The durable home is the secrets manager (#23699).
+        logger.warning(
+            "No usable JWT signing secret is configured: using a generated one that is not stored and is lost on "
+            "restart. Supply AUTOBOT_JWT_SECRET from the secrets manager."
+        )
+        return secrets.token_urlsafe(64)  # 512-bit secret
 
     @staticmethod
     def _jwt_key_file() -> Path:
@@ -170,7 +160,7 @@ class AuthenticationMiddleware:
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric import rsa
 
-        kid = ssot_config.misc.jwt_kid or "autobot-1"
+        kid = ssot_config.misc.jwt_kid or declared_default("misc.jwt_kid")
         key_file = self._jwt_key_file()
 
         def _derive_public(private_key) -> str:
@@ -184,11 +174,7 @@ class AuthenticationMiddleware:
             )
 
         def _load_pem(pem: str):
-            return serialization.load_pem_private_key(
-                pem.encode("utf-8"),
-                password=None,
-                backend=default_backend(),
-            )
+            return serialization.load_pem_private_key(pem.encode("utf-8"), password=None, backend=default_backend())
 
         # Tier 1: env var
         pem_private = ssot_config.misc.jwt_private_key
@@ -198,7 +184,7 @@ class AuthenticationMiddleware:
                 logger.info("RS256 private key loaded from AUTOBOT_JWT_PRIVATE_KEY")
                 return pem_private, _derive_public(private_key), kid
             except Exception as exc:
-                logger.error("Failed to load AUTOBOT_JWT_PRIVATE_KEY: %s — will auto-generate", exc)
+                logger.error("Failed to load AUTOBOT_JWT_PRIVATE_KEY: %s — will auto-generate", describe_failure(exc))
 
         # Tier 2: durable file (survives restart and code-sync deploys)
         #
@@ -214,7 +200,7 @@ class AuthenticationMiddleware:
                 logger.info("RS256 private key loaded from durable file %s", key_file)
                 return pem_private, _derive_public(private_key), kid
         except Exception as exc:
-            logger.warning("Durable RS256 key file %s is unusable: %s — regenerating", key_file, exc)
+            logger.warning("Durable RS256 key file %s is unusable: %s — regenerating", key_file, describe_failure(exc))
 
         # Tier 3: in-memory security config (previous process wrote it without persisting to file)
         stored_pem = self.security_config.get("jwt_private_key_pem", "")
@@ -226,7 +212,7 @@ class AuthenticationMiddleware:
                 logger.info("RS256 keypair migrated from security config to durable file")
                 return stored_pem, _derive_public(private_key), kid
             except Exception as exc:
-                logger.warning("Stored RS256 keypair in config is invalid: %s — regenerating", exc)
+                logger.warning("Stored RS256 keypair in config is invalid: %s — regenerating", describe_failure(exc))
 
         # Tier 4: auto-generate and persist to durable file
         logger.warning(
@@ -626,28 +612,6 @@ class AuthenticationMiddleware:
         user_data = {**session["user_data"], "auth_method": "session"}
         return with_session_issue_time(user_data, session)
 
-    def _extract_user_from_dev_header(self, request: Request) -> Dict | None:
-        """
-        Extract user from development mode X-User-Role header.
-
-        Only works when debug mode is enabled.
-        Issue #620.
-        """
-        dev_mode = config.get("development.debug", False)
-        if not dev_mode:
-            return None
-
-        user_role = (request.headers.get("X-User-Role") or "").strip().lower()  # canonical spelling (#18263)
-        if not user_role:
-            return None
-
-        return {
-            "username": f"dev_{user_role}",
-            "role": user_role,
-            "email": f"dev_{user_role}@{ssot_config.auth.domain}",
-            "auth_method": "development",
-        }
-
     async def _extract_user_from_run_jwt(self, request: Request) -> Dict | None:
         """Try to authenticate the request with a run-scoped JWT (SEC-2 #6473).
 
@@ -668,27 +632,18 @@ class AuthenticationMiddleware:
 
         token = auth_header.split(" ", 1)[1]
         try:
-            from services.run_jwt import validate_run_jwt
+            from services.run_jwt import run_jwt_principal, validate_run_jwt
 
             claims = await validate_run_jwt(token)
         except Exception:
             return None
 
-        run_id = str(claims.get("run_id", ""))
-        agent_id = str(claims.get("agent_id", ""))
-        return {
-            "username": f"run:{run_id}",
-            "role": "run_jwt",
-            "run_id": run_id,
-            "agent_id": agent_id,
-            "scope": list(claims.get("scope", [])),
-            "auth_method": "run_jwt",
-        }
+        return run_jwt_principal(claims)
 
     async def _extract_user_from_device_jwt(self, request: Request) -> Dict | None:
         """Try to authenticate the request with a device-scoped JWT (GH#9493).
 
-        Called as a fallback when user-JWT, session, dev-header, and run-JWT
+        Called as a fallback when user-JWT, session and run-JWT
         auth all fail. Validates the device JWT signature and checks that the
         device still exists in the database (revocation on unpair).
 
@@ -725,7 +680,7 @@ class AuthenticationMiddleware:
         """
         Extract and validate user from request using multiple authentication methods.
 
-        Priority: JWT token -> Session ID -> Development mode header.
+        Priority: JWT token -> Session ID. No header names a role (#23767).
         Issue #620, #960.
         """
         if not self.enable_auth:
@@ -737,10 +692,6 @@ class AuthenticationMiddleware:
             return user
 
         user = self._extract_user_from_session(request)
-        if user:
-            return user
-
-        user = self._extract_user_from_dev_header(request)
         if user:
             return user
 
@@ -862,7 +813,7 @@ get_auth_middleware = lazy_singleton(AuthenticationMiddleware)
 
 
 async def resolve_human_user(request: Request) -> Dict | None:
-    """The human a request's JWT / session / dev header names, or None; reads no internal key (#18688)."""
+    """The human a request's JWT or session names, or None; reads no internal key (#18688)."""
     return await resolve_human_user_via(get_auth_middleware(), request)
 
 
@@ -882,7 +833,7 @@ async def get_current_user(request: Request) -> Dict:
 
     middleware = get_auth_middleware()
 
-    user_data = await resolve_human_user(request)  # primary: user JWT / session / dev header
+    user_data = await resolve_human_user(request)  # primary: user JWT / session
     if user_data:
         return user_data
 
@@ -892,8 +843,9 @@ async def get_current_user(request: Request) -> Dict:
     # 403 so a scoped token cannot reach chat/knowledge/LLM write paths.
     run_user = await middleware._extract_user_from_run_jwt(request)
     if run_user:
-        _RUN_JWT_ALLOWED_PREFIXES = ("/api/runs/", "/api/mcp/")
-        if not any(request.url.path.startswith(p) for p in _RUN_JWT_ALLOWED_PREFIXES):
+        from services.run_jwt import run_jwt_path_allowed
+
+        if not run_jwt_path_allowed(run_user, request.url.path):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Run JWT not permitted on this endpoint",

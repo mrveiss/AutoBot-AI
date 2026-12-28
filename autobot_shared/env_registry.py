@@ -1,39 +1,74 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""Registry for AUTOBOT_* environment variables.
-
-Discovery and type-safe access; ``check_env_var_registry`` requires every var to be registered. New vars go in an
-``env_registry_<component>.py`` sibling imported below; this file is at its ceiling (#14236). Closes GH#7081."""
+"""AUTOBOT_* env registry (GH#7081): new vars go in an ``env_registry_<component>.py`` sibling imported above."""
 
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
 from typing import Any
 
-from autobot_shared import deployment_profile as _profile  # #19315: env/mode defaults live there
-
-
-@dataclass(frozen=True)
-class EnvVarSpec:
-    """Specification for a single AUTOBOT_* environment variable."""
-
-    name: str  # e.g. "AUTOBOT_REDIS_HOST"
-    type: type  # int, float, str, bool
-    default: Any  # default value when not set
-    description: str  # human-readable description
-    component: str  # "redis", "auth", "otel", etc.
-    range: tuple | None = None  # (min, max) for numeric vars
-    deprecated_since: str | None = None
-    replaces: list = field(default_factory=list)
-
-
-REGISTRY: dict[str, EnvVarSpec] = {}
-
-
-def register_env_var(spec: EnvVarSpec) -> None:
-    """Add a spec to the global registry."""
-    REGISTRY[spec.name] = spec
+from autobot_shared import env_registry_agent_runtime  # noqa: F401
+from autobot_shared import env_registry_ai_stack  # noqa: F401
+from autobot_shared import env_registry_backend  # noqa: F401
+from autobot_shared import env_registry_backend_services  # noqa: F401
+from autobot_shared import env_registry_events  # noqa: F401
+from autobot_shared import env_registry_host_binding  # noqa: F401
+from autobot_shared import env_registry_knowledge  # noqa: F401
+from autobot_shared import env_registry_llm_fallback  # noqa: F401
+from autobot_shared import (  # noqa: F401
+    env_registry_account_access,
+    env_registry_admin_files,
+    env_registry_agent_tools,
+    env_registry_ai,
+    env_registry_analytics,
+    env_registry_approvals,
+    env_registry_audit_chain,
+    env_registry_batch,
+    env_registry_chat_attachments,
+    env_registry_chat_history,
+    env_registry_chat_lease,
+    env_registry_code_execution,
+    env_registry_deployment,
+    env_registry_embedding,
+    env_registry_gateway,
+    env_registry_kb_graph,
+    env_registry_ledger,
+    env_registry_llc,
+    env_registry_llc_attachments,
+    env_registry_llc_outbox,
+    env_registry_logging,
+    env_registry_mcp_bridges,
+    env_registry_memory,
+    env_registry_mesh_reembed,
+    env_registry_npu,
+    env_registry_otel,
+    env_registry_postgres,
+    env_registry_pricing,
+    env_registry_rag,
+    env_registry_rate_limit,
+    env_registry_remediation,
+    env_registry_restart,
+    env_registry_rum,
+    env_registry_security,
+    env_registry_self_model,
+    env_registry_slm,
+    env_registry_slm_client,
+    env_registry_slm_code_sync,
+    env_registry_slm_health,
+    env_registry_slm_rollback,
+    env_registry_sqlite,
+    env_registry_task_workspace,
+    env_registry_terminal,
+    env_registry_testing,
+    env_registry_tls,
+    env_registry_transcriber,
+    env_registry_vnc,
+    env_registry_voice,
+    env_registry_work_claims,
+    env_registry_worker_loop,
+    env_registry_workspaces,
+)
+from autobot_shared.env_registry_core import REGISTRY, EnvVarSpec, register_env_var
 
 
 def env(name: str, default: Any = None) -> Any:
@@ -53,97 +88,6 @@ def env(name: str, default: Any = None) -> Any:
     return value if within_range(name, value, spec.range) else fallback
 
 
-# Per-component siblings split at the size ceiling (#14236, #18391); imported after REGISTRY exists, before any read.
-from autobot_shared import env_registry_agent_runtime  # noqa: E402,F401
-from autobot_shared import env_registry_ai_stack  # noqa: E402,F401
-from autobot_shared import env_registry_backend  # noqa: E402,F401
-from autobot_shared import env_registry_backend_services  # noqa: E402,F401
-from autobot_shared import env_registry_host_binding  # noqa: E402,F401
-from autobot_shared import env_registry_knowledge  # noqa: E402,F401
-from autobot_shared import (  # noqa: E402,F401
-    env_registry_admin_files,
-    env_registry_agent_tools,
-    env_registry_ai,
-    env_registry_analytics,
-    env_registry_approvals,
-    env_registry_audit_chain,
-    env_registry_batch,
-    env_registry_chat_attachments,
-    env_registry_chat_history,
-    env_registry_chat_lease,
-    env_registry_gateway,
-    env_registry_kb_graph,
-    env_registry_ledger,
-    env_registry_llc,
-    env_registry_logging,
-    env_registry_memory,
-    env_registry_mesh_reembed,
-    env_registry_npu,
-    env_registry_postgres,
-    env_registry_rag,
-    env_registry_rate_limit,
-    env_registry_security,
-    env_registry_self_model,
-    env_registry_slm,
-    env_registry_slm_client,
-    env_registry_slm_health,
-    env_registry_slm_rollback,
-    env_registry_terminal,
-    env_registry_testing,
-    env_registry_tls,
-    env_registry_transcriber,
-    env_registry_vnc,
-    env_registry_voice,
-    env_registry_worker_loop,
-)
-
-# --- events (#14817, #14818) -------------------------------------------------
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CHANNEL_SEQ_KEY_PREFIX",
-        type=str,
-        default="autobot:events:seq:",
-        description=("Redis key prefix for per-channel live-event sequence counters."),
-        component="events",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CHANNEL_STREAM_KEY_PREFIX",
-        type=str,
-        default="autobot:events:channel:",
-        description=("Redis key prefix for per-channel live-event replay streams."),
-        component="events",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CHANNEL_STREAM_MAX_ENTRIES",
-        type=int,
-        default=1000,
-        description=(
-            "Events retained per channel for reconnect replay. A client whose "
-            "last_event_id has fallen outside this window is told to resync "
-            "rather than handed a partial history."
-        ),
-        component="events",
-        range=(1, 1000000),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CHANNEL_STREAM_TTL_SECONDS",
-        type=int,
-        default=86400,
-        description=("Idle expiry for a per-channel replay stream, so session and chat channels do not accumulate."),
-        component="events",
-        range=(60, 2592000),
-    )
-)
-
 # --- backend: env_registry_backend.py (#22030: folded to make room for the slm_client import) --- chat ---
 register_env_var(
     EnvVarSpec(
@@ -156,7 +100,6 @@ register_env_var(
 )
 
 # --- ai ---------------------------------------------------------------------
-#
 # Kept here rather than moved to env_registry_ai.py (#14856): these three
 # carry hardcoded-value baseline entries keyed to this file's path in
 # pipeline-scripts/hardcoded_values_baseline.txt, and check_baseline_no_growth.sh
@@ -197,36 +140,6 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_DEPLOYMENT_MODE",
-        type=str,
-        default=_profile.DEPLOYMENT_MODE_DEFAULT,
-        description="Topology. Unset: auto-detect -- docker_local in a container, else local (#19316).",
-        component="system",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_ENV",
-        type=str,
-        default=_profile.ENVIRONMENT_DEFAULT,
-        description="Legacy spelling of AUTOBOT_ENVIRONMENT, read only when that is unset (#19315).",
-        component="system",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_ENVIRONMENT",
-        type=str,
-        default=_profile.ENVIRONMENT_DEFAULT,
-        description="Deployment environment (production/development/test); profiles in deployment_profile.py.",
-        component="system",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
         name="AUTOBOT_GIT_BRANCH",
         type=str,
         default="main",
@@ -260,17 +173,7 @@ register_env_var(
     )
 )
 
-# --- auth -------------------------------------------------------------------
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_INTERNAL_API_KEY",
-        type=str,
-        default="",
-        description="Shared secret used to authenticate internal service-to-service calls.",
-        component="auth",
-    )
-)
+# --- auth: env_registry_security.py ---
 
 # --- kb (knowledge base) ----------------------------------------------------
 
@@ -282,59 +185,6 @@ register_env_var(
         description="Timeout in seconds for knowledge-base HTTP requests.",
         component="kb",
         range=(1, 300),
-    )
-)
-
-# --- otel -------------------------------------------------------------------
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_OTEL_ENABLED",
-        type=bool,
-        default=False,
-        description="Enable OpenTelemetry tracing when truthy.",
-        component="otel",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_OTEL_ENDPOINT",
-        type=str,
-        default=None,
-        description="OTLP collector endpoint URL (e.g. http://otel-collector:4317).",
-        component="otel",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_OTEL_PROTOCOL",
-        type=str,
-        default="grpc",
-        description="OTLP export protocol: 'grpc' or 'http/protobuf'.",
-        component="otel",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_OTEL_SAMPLE_RATE",
-        type=float,
-        default=0.1,
-        description="Fraction of traces to sample (0.0–1.0).",
-        component="otel",
-        range=(0.0, 1.0),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_OTEL_SERVICE_VERSION",
-        type=str,
-        default="",
-        description="Service version tag attached to all OTel spans; unset omits `service.version` (#17821).",
-        component="otel",
     )
 )
 
@@ -437,8 +287,7 @@ register_env_var(
     )
 )
 
-# --- tls, network: env_registry_tls.py (#18765; one line to make room for the mesh sibling import) ---
-# --- voice / speech-to-text: env_registry_voice.py (#22280) ---
+# --- tls, network: env_registry_tls.py (#18765); voice / speech-to-text: env_registry_voice.py (#22280) ---
 
 # --- provider OAuth / device-code flow (#14223) ------------------------------
 
@@ -775,8 +624,8 @@ register_env_var(
         type=int,
         default=86400,
         description=(
-            "How long a remotely delivered approval stays correlatable with its reply. "
-            "After this the reply can no longer be tied to a request and resolves nothing."
+            "How long a remotely delivered approval stays correlatable with its reply, capped by "
+            "AUTOBOT_APPROVAL_POLL_MAX_WAIT_SECONDS; after that the reply resolves nothing."
         ),
         component="approvals",
     )
@@ -853,86 +702,6 @@ register_env_var(
             "long — what it waits for is a person, and expiring sooner discards the "
             "approval rather than the wait (#13478)."
         ),
-        component="execution",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CODEEXEC_APPROVAL_POLL_SECONDS",
-        type=int,
-        default=2,
-        description=("Seconds between polls while waiting for a code-execution approval decision."),
-        component="execution",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CODEEXEC_APPROVAL_WAIT_SECONDS",
-        type=int,
-        default=1800,
-        description=(
-            "Seconds a code-execution request waits for approval before expiring. Expiry is "
-            "a decision the caller can act on, not a side effect of how long a coroutine "
-            "lives (GH#11568)."
-        ),
-        component="execution",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CODEEXEC_AUTOAPPROVE_READONLY",
-        type=bool,
-        default=True,
-        description=(
-            "Auto-approve code-execution calls limited to the read-only tool set. The "
-            "eligible set is fixed in code, not configurable here (GH#11568, GH#11662)."
-        ),
-        component="execution",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CODEEXEC_ENABLED",
-        type=bool,
-        default=False,
-        description=("Master switch for the compose/code-execution tool. Ships off (GH#11568)."),
-        component="execution",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CODEEXEC_MAX_SCRIPT_RETRIES",
-        type=int,
-        default=1,
-        description=("How many times a failed generated script may be retried within one " "code-execution call."),
-        component="execution",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CODEEXEC_MAX_TOOL_CALLS",
-        type=int,
-        default=50,
-        description=(
-            "Ceiling on tool calls a single code-execution script may make, bounding a "
-            "runaway loop inside the sandbox."
-        ),
-        component="execution",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CODEEXEC_TIMEOUT_SECONDS",
-        type=int,
-        default=120,
-        description=("Seconds a compose-tool sandbox execution may run (GH#11568)."),
         component="execution",
     )
 )

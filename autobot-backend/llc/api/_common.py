@@ -284,8 +284,8 @@ async def assert_item_in_company(item_id: str, company_id: str) -> uuid.UUID:
     factory = get_async_session_factory()
     async with factory() as session:
         svc = get_work_item_service()
-        item = await svc.get(session, item_id)
-    if item is None or str(item.company_id) != str(company_id):
+        item = await svc.get(session, item_id, company_id=company_id)
+    if item is None:
         raise HTTPException(status_code=404, detail="Work item not found")
     return parsed
 
@@ -305,5 +305,5 @@ def write_refusal(exc: ValueError) -> HTTPException:
 
     Any other ``ValueError`` (e.g. an unknown approval category, GH#11206) stays 400.
     """
-    code = status.HTTP_422_UNPROCESSABLE_ENTITY if isinstance(exc, HierarchyViolation) else status.HTTP_400_BAD_REQUEST
+    code = status.HTTP_422_UNPROCESSABLE_CONTENT if isinstance(exc, HierarchyViolation) else status.HTTP_400_BAD_REQUEST
     return http_refusal(code, exc, scope="llc.write_refusal")

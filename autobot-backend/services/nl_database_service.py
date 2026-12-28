@@ -32,6 +32,7 @@ from autobot_shared.redis_client import RedisDatabase, get_redis_client
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
 from autobot_shared.time_utils import utc_timestamp
+from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
 
 logger = get_logger(__name__)
@@ -138,7 +139,7 @@ def _get_local_db_schema() -> str:
         return ""
 
     try:
-        with sqlite3.connect(_LOCAL_DB_PATH) as conn:
+        with sqlite3.connect(_LOCAL_DB_PATH) as conn:  # sqlite-defaults: schema read only, must not change the file
             cursor = conn.cursor()
             cursor.execute("SELECT sql FROM sqlite_master WHERE type='table' AND sql IS NOT NULL")
             tables = cursor.fetchall()
@@ -163,7 +164,7 @@ async def _run_sqlite_query(db_path: str, sql: str) -> List[Dict[str, Any]]:
     """
 
     def _run():
-        with sqlite3.connect(db_path) as conn:
+        with sqlite3.connect(db_path) as conn:  # sqlite-defaults: caller-supplied database
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute(sql)
@@ -513,9 +514,7 @@ class NLDatabaseService:
 
     async def _generate_sql_with_llm_prompt(self, prompt: str) -> str:
         """
-        Execute prompt against the LLM and extract SQL.
-
-        Helper for SQL generation methods (Issue #723).
+        Execute prompt against the LLM and extract SQL (Issue #723).
 
         Args:
             prompt: Formatted SQL generation prompt
@@ -528,10 +527,10 @@ class NLDatabaseService:
 
             if self._llm is None:
                 self._llm = get_llm_service()
-
             llm_response = await self._llm.chat([{"role": "user", "content": prompt}], llm_type=LLMType.TASK)
-            response = llm_response.content
-            return _extract_sql_from_response(response)
+            if response_failed(llm_response, what="SQL generation"):
+                return ""
+            return _extract_sql_from_response(llm_response.content)
         except Exception as exc:
             logger.error("LLM SQL generation failed: %s", exc)
             return ""

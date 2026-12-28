@@ -34,7 +34,7 @@ function mountDialog() {
   return mount(ShareSecretDialog, {
     props: { modelValue: true, secretId: 'sec-1', secretName: 'prod-db-password', secretType: 'password' }, // pragma: allowlist secret
     attachTo: document.body,
-    global: { plugins: [i18n] }
+    global: { plugins: [i18n], stubs: { Teleport: true } }
   })
 }
 

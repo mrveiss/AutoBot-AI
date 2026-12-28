@@ -21,3 +21,9 @@ repo_tests/symbol_fork_ratchet_17312_test.py
 repo_tests/frontend_api_contract_ratchet_test.py
 repo_tests/migration_gate_filter_covers_what_its_tests_import_test.py
 repo_tests/lint/canonical/rules/test_py_celery_private_event_loop.py
+# #22910: the ratchets that reddened a stack run for want of being in short-check (so on pre-flight too).
+repo_tests/python_file_size_ratchet_test.py
+repo_tests/shell_file_size_ratchet_test.py
+repo_tests/base_gated_size_ratchet_19673_test.py
+repo_tests/audit_action_vocabulary_18716_test.py
+repo_tests/env_aliases_are_registered_17419_test.py

@@ -8,6 +8,7 @@
  * Issue #896 - SLM Metrics Dashboard
  */
 
+import { FLEET_DEGRADED_PERCENT, FLEET_HEALTHY_PERCENT, usageLevel } from '@/constants/monitoring'
 import { computed } from 'vue'
 import type { FleetMetricsDetailed } from '@/composables/useFleetMetrics'
 import { createDateFormatter } from '@autobot/ui'
@@ -26,14 +27,15 @@ const healthPercentage = computed(() => {
 
 const healthColor = computed(() => {
   const pct = healthPercentage.value
-  if (pct >= 90) return 'text-autobot-pill-ok-fg'
-  if (pct >= 70) return 'text-autobot-pill-warn-fg'
+  if (pct >= FLEET_HEALTHY_PERCENT) return 'text-autobot-pill-ok-fg'
+  if (pct >= FLEET_DEGRADED_PERCENT) return 'text-autobot-pill-warn-fg'
   return 'text-autobot-alert-text'
 })
 
 function getMetricColor(value: number): string {
-  if (value >= 90) return 'text-autobot-alert-text'
-  if (value >= 70) return 'text-autobot-pill-warn-fg'
+  const level = usageLevel(value)
+  if (level === 'critical') return 'text-autobot-alert-text'
+  if (level === 'warn') return 'text-autobot-pill-warn-fg'
   return 'text-autobot-pill-ok-fg'
 }
 

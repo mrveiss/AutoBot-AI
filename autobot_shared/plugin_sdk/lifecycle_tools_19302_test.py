@@ -10,6 +10,7 @@ import textwrap
 import pytest
 
 from autobot_shared.plugin_sdk.base import PluginManifest, PluginRegistry
+from autobot_shared.plugin_sdk.lifecycle import RestartRequired
 from autobot_shared.plugin_sdk.loader import PluginLoader
 from autobot_shared.tool_sdk.registry import ToolNotFoundError, get_tool_registry
 
@@ -92,9 +93,10 @@ async def test_disabled_plugin_tool_cannot_be_called_and_returns_on_enable(loade
 
 
 @pytest.mark.asyncio
-async def test_reload_reregisters_tool_once(loaded):
+async def test_reload_requests_a_restart_and_leaves_the_tool_registered_once(loaded):
     loader, manifest, tool = loaded
     plugin = await loader.load_plugin(manifest)
     await plugin.enable()
-    assert await loader.reload_plugin(manifest.name)
+    with pytest.raises(RestartRequired):
+        await loader.reload_plugin(manifest.name)
     assert sum(1 for m in get_tool_registry().list_tools() if m.name == tool) == 1

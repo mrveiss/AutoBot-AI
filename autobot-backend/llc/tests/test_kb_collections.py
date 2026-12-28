@@ -76,6 +76,7 @@ class TestArchiveCollection:
         original = AsyncMock()
         original.get = AsyncMock(return_value=docs)
         archived = AsyncMock()
+        archived.get = AsyncMock(return_value={"ids": []})
 
         mock_chroma = AsyncMock()
         mock_chroma.get_collection = AsyncMock(return_value=original)
@@ -118,6 +119,7 @@ class TestMergeCollection:
         src = AsyncMock()
         src.get = AsyncMock(return_value=docs)
         dst = AsyncMock()
+        dst.get = AsyncMock(return_value={"ids": []})
 
         mock_chroma = AsyncMock()
         mock_chroma.get_collection = AsyncMock(return_value=src)

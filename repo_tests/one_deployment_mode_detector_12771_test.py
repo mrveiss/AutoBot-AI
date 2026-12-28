@@ -45,7 +45,7 @@ def _old_scripts(explicit, in_container):
 
 @pytest.mark.parametrize(
     "explicit,in_container,kubernetes,distributed",
-    itertools.product(_EXPLICIT, (False, True), (False, True), (False, True)),
+    tuple(itertools.product(_EXPLICIT, (False, True), (False, True), (False, True))),
 )
 def test_matches_old_backend_detector(explicit, in_container, kubernetes, distributed):
     got = detect_deployment_mode(explicit, in_container, kubernetes, distributed)
@@ -57,7 +57,7 @@ def test_matches_old_backend_detector(explicit, in_container, kubernetes, distri
     assert got == _old_backend(explicit, in_container, kubernetes, distributed)
 
 
-@pytest.mark.parametrize("explicit,in_container", itertools.product(_EXPLICIT, (False, True)))
+@pytest.mark.parametrize("explicit,in_container", tuple(itertools.product(_EXPLICIT, (False, True))))
 def test_matches_old_scripts_detector(explicit, in_container):
     got = detect_deployment_mode(explicit, in_container, kubernetes=False, distributed=False)
     assert got == _old_scripts(explicit, in_container)
@@ -69,7 +69,7 @@ def test_literal_expectations() -> None:
     assert detect_deployment_mode(None, True, True, True) is M.KUBERNETES
     assert detect_deployment_mode(None, True, False, True) is M.DISTRIBUTED
     assert detect_deployment_mode(None, True, False, False) is M.DOCKER_LOCAL
-    assert detect_deployment_mode(M.CLOUD, True, True, True) is M.CLOUD
+    assert detect_deployment_mode(M.LOCAL, True, True, True) is M.LOCAL
 
 
 #: The shared functions a thin ``_detect_deployment_mode`` may delegate to (#19372 added the resolver).

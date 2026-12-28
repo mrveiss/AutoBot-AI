@@ -38,11 +38,13 @@ rather than grepped.
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from repo_tests._paths import repo_root
 
+from autobot_shared.ast_own_scope import scope_nodes
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import tracked_paths
 
@@ -87,27 +89,6 @@ _SPAWN = frozenset(
 _PENDING: dict[str, str] = {}
 
 
-def _scope_nodes(scope: ast.AST):
-    """Nodes belonging to *scope*, not descending into a nested scope.
-
-    `ast.walk` from the module would collect a nested function's assignments as
-    though they bound names in the enclosing scope (CodeRabbit, #13916).
-    """
-    stack = list(getattr(scope, "body", []))
-    while stack:
-        node = stack.pop(0)
-        yield node
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            # Its BODY is a different scope, so it is not walked here. Its
-            # decorators and argument defaults ARE evaluated in this scope.
-            stack.extend(node.decorator_list)
-            stack.extend(getattr(getattr(node, "args", None), "defaults", []) or [])
-            continue
-        if isinstance(node, ast.Lambda):
-            continue
-        stack.extend(ast.iter_child_nodes(node))
-
-
 def _bare_interpreter_spawns(tree: ast.AST) -> list[int]:
     """Line numbers where a spawn call's argv[0] is the literal `python3`.
 
@@ -123,7 +104,7 @@ def _bare_interpreter_spawns(tree: ast.AST) -> list[int]:
     for scope in scopes:
         # name -> [(lineno, is_bare_python3), ...], in source order
         bindings: dict[str, list[tuple[int, bool]]] = {}
-        for node in _scope_nodes(scope):
+        for node in scope_nodes(scope):
             if not isinstance(node, ast.Assign):
                 continue
             bare, at = False, node.lineno
@@ -143,7 +124,7 @@ def _bare_interpreter_spawns(tree: ast.AST) -> list[int]:
             at, bare = prior[-1]
             return at if bare else None
 
-        for node in _scope_nodes(scope):
+        for node in scope_nodes(scope):
             if not isinstance(node, ast.Call):
                 continue
             func = node.func
@@ -188,8 +169,11 @@ def _production_modules() -> list[str]:
     return found
 
 
-def _parsed_production_modules() -> list[tuple[str, ast.AST]]:
+def _parsed_production_modules() -> Iterator[tuple[str, ast.AST]]:
     """Every production module, PARSED -- an unparseable one is a failure, not a skip.
+
+    A generator: the unparseable/reach assertions fire once the caller has
+    consumed every module, so a caller must iterate to the end.
 
     `len(discovered)` is a claim about the filesystem walk. The guard's reach is
     the number of files it actually parsed, and the two differ precisely when
@@ -197,21 +181,23 @@ def _parsed_production_modules() -> list[tuple[str, ast.AST]]:
     the guard while still counting toward the floor (CodeRabbit, #13916).
     """
     root = repo_root()
-    parsed: list[tuple[str, ast.AST]] = []
+    parsed = 0
     unreadable: list[str] = []
     for rel in _production_modules():
         try:
-            parsed.append((rel, parse_cache.parse((root / rel).read_text(encoding="utf-8"))))
+            tree = parse_cache.parse((root / rel).read_text(encoding="utf-8"))
         except (OSError, SyntaxError, UnicodeDecodeError) as exc:
             unreadable.append(f"{rel}: {type(exc).__name__}: {exc}")
+            continue
+        parsed += 1
+        yield rel, tree  # streamed, never held: a list of every tree was +936 MB (#23021)
 
     assert not unreadable, (
         f"{len(unreadable)} production module(s) could not be parsed, so this guard did not "
         "examine them:\n  " + "\n  ".join(unreadable) + "\n\nAn unreadable file is a "
         "violation, not a skip -- skipping it reports 'no bare spawn' about a file nobody read."
     )
-    assert len(parsed) > 500, f"only {len(parsed)} production modules PARSED -- the guard's reach collapsed"
-    return parsed
+    assert parsed > 500, f"only {parsed} production modules PARSED -- the guard's reach collapsed"
 
 
 def test_no_new_bare_python3_spawn() -> None:

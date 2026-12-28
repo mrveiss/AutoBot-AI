@@ -104,7 +104,7 @@ async def test_switch_provider_on_the_singleton_is_visible_to_chat(chat_module):
 
     assert result["success"] is True
     assert chat.get_llm_service() is singleton
-    assert chat.get_llm_service()._active_provider == "openai"
+    assert (await chat.get_llm_service().get_active_provider())["active_provider"] == "openai"
 
 
 @pytest.mark.asyncio
@@ -140,6 +140,8 @@ async def test_the_lifespan_entry_point_wires_it(chat_module, monkeypatch):
 
     monkeypatch.setattr(bw, "start_doc_sync_queue_worker", _noop)
     monkeypatch.setattr(bw, "start_vector_reconciler", _noop)
+    monkeypatch.setattr("initialization.code_graph_backfill.start_code_graph_backfill", lambda _app: None)
+    monkeypatch.setattr("initialization.ivfpq_warmup.start_ivfpq_build", lambda _app: None)  # #23426
     app = SimpleNamespace(state=SimpleNamespace())
 
     await bw.start_background_workers(app)
@@ -160,6 +162,8 @@ async def test_a_failing_llm_service_does_not_skip_the_other_workers(monkeypatch
     monkeypatch.setitem(sys.modules, "services.llm_service", SimpleNamespace(get_llm_service=_boom))
     monkeypatch.setattr(bw, "start_doc_sync_queue_worker", _record)
     monkeypatch.setattr(bw, "start_vector_reconciler", _record)
+    monkeypatch.setattr("initialization.code_graph_backfill.start_code_graph_backfill", lambda _app: None)
+    monkeypatch.setattr("initialization.ivfpq_warmup.start_ivfpq_build", lambda _app: None)  # #23426
     app = SimpleNamespace(state=SimpleNamespace())
 
     await bw.start_background_workers(app)

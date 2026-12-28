@@ -5,8 +5,10 @@ import { ROLE_PERMISSIONS } from '@/types/_generated/workflow'
 import type { Role } from '@/types/_generated/workflow'
 import { defineStore } from 'pinia'
 import { createLogger } from '@/utils/debugUtils'
+import { clearMediaTickets } from '@/utils/clearMediaTickets'
 import { getApiBase } from '@/config/ssot-config'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
+import { silenceLimit } from '@/utils/silenceLimit'
 import { isRealAuthToken } from '@/utils/authToken'
 import { isAdminRole } from '@/constants/roles'
 import type { EffectiveTheme } from '@/composables/useTheme'
@@ -122,10 +124,10 @@ export const useUserStore = defineStore('user', () => {
 
   const preferences = computed(() => currentUser.value?.preferences || defaultPreferences)
 
-  const isTokenExpired = computed(() => {
-    if (!authState.value.expiresAt) return false
-    return new Date() >= authState.value.expiresAt
-  })
+  /** Asked anew each time: a computed value would keep the answer it gave before the token ran out (#21941). */
+  function isTokenExpired(): boolean {
+    return !!authState.value.expiresAt && new Date() >= authState.value.expiresAt
+  }
 
   // Actions
   function login(user: UserProfile, tokens: { token: string; refreshToken?: string; expiresIn?: number }) {
@@ -145,6 +147,7 @@ export const useUserStore = defineStore('user', () => {
   }
 
   function logout() {
+    clearMediaTickets()
     currentUser.value = null
     authState.value = {
       isAuthenticated: false
@@ -314,21 +317,18 @@ export const useUserStore = defineStore('user', () => {
   // user profile. Auth is always enabled (#10713), so this only succeeds when a
   // valid JWT is already attached by fetchWithAuth; there is no auto-auth mode.
   async function checkAuthFromBackend(): Promise<boolean> {
+    const silence = silenceLimit(5000) // 5s timeout, for the headers and for a body that stalls (#23996)
     try {
       // Issue #916: Use relative URL — nginx at .21 proxies /api/* to backend
-      const controller = new AbortController()
-      const timeoutId = setTimeout(() => controller.abort(), 5000) // 5s timeout
-
       const response = await fetchWithAuth(`${getApiBase()}/auth/me`, {
-        signal: controller.signal,
+        signal: silence.signal,
         headers: {
           'Accept': 'application/json',
         },
       })
-      clearTimeout(timeoutId)
 
       if (response.ok) {
-        const data = await response.json()
+        const data = await silence.follow(response).json()
         if (data.authenticated) {
           // Restore the profile for the JWT-authenticated session.
           const user: UserProfile = {
@@ -361,6 +361,8 @@ export const useUserStore = defineStore('user', () => {
         logger.debug('Backend auth check failed:', error)
       }
       return false
+    } finally {
+      silence.stop()
     }
   }
 

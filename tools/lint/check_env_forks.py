@@ -17,9 +17,9 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-# Sibling-directory insert (#13842): resolves as a script and as an imported module alike.
+# Sibling-directory insert (#13842): resolves as a script and as an imported module alike. The repository
+# root for `autobot_shared` is put on the path by `_check_harness` (via `_scan_helpers`), not counted here (#18101).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from _check_harness import run_anchored  # noqa: E402
 from _env_fork_scan import FORK_READ_FLOOR, HOOK_ID, collect_env_forks, summary  # noqa: E402

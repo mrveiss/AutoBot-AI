@@ -289,13 +289,13 @@ async def transition_cell(
 
         if body.action not in _ACTION_TO_TARGET_STATE:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Invalid action '{body.action}'. Must be accept, edit, or discard.",
             )
 
         if body.action == "edit" and body.content is None:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="content is required when action=edit",
             )
 
@@ -358,7 +358,7 @@ async def export_canvas(
 
         if body.format not in _EXPORT_CONTENT_TYPES:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Invalid format '{body.format}'. Must be md, pdf, html, or json.",
             )
 

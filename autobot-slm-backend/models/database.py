@@ -27,9 +27,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase
 
+import blue_green_defaults  # noqa: E402 -- top-level, not under models/: same reason as status_enums (#23540)
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
+
 # Re-exported so ``models.database`` stays the historical import site for
 # these names -- 67 modules import them from here.
-#
 # Top-level module, NOT ``models.enums``: importing anything from the models
 # package runs models/__init__.py, which drags in user_management and thence
 # autobot_shared, and the migration gate loads THIS file by path with no
@@ -65,7 +67,7 @@ class Node(Base):
 
     # SSH connectivity
     ssh_user = Column(String(64), default="autobot")
-    ssh_port = Column(Integer, default=22)
+    ssh_port = Column(Integer, default=DEFAULT_SSH_PORT)
     auth_method = Column(String(20), default="key")
 
     # Health metrics
@@ -96,14 +98,12 @@ class Node(Base):
 
     @property
     def ansible_target(self) -> str:
-        """Best identifier for Ansible --limit targeting (#1814).
+        """The node's name in the setup wizard's own inventory (#1814), and nowhere else.
 
-        Falls back to node_id, not ip_address: the dynamic registry
-        inventory (services/inventory_builder.py, #10109) keys every host
-        by node_id and registers no IP alias, so `--limit <ip>` matches no
-        hosts and ansible aborts with "no hosts to target" (#11717). node_id
-        is guaranteed to resolve there; ansible_name still wins first for
-        nodes that carry a human-assigned static-inventory name.
+        Any other run uses the inventory made from the node registry (services/inventory_builder.py,
+        #10109), which lists nodes by ``node_id``: limit such a run to that. Most nodes have an
+        ``ansible_name``, from their host name, and it matches no host there (#23972); nor does the
+        IP address (#11717).
         """
         return self.ansible_name or self.node_id
 
@@ -385,7 +385,7 @@ class ComponentSyncJob(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     job_id = Column(String(64), unique=True, nullable=False, index=True)
     component = Column(String(64), nullable=False)
-    status = Column(String(20), default="pending")  # pending|running|completed|failed
+    status = Column(String(20), default="pending")  # pending|queued|running|completed|failed|blocked|not_confirmed
     success = Column(Boolean, nullable=True)
     deps_changed = Column(Boolean, default=False)
     message = Column(Text, nullable=True)
@@ -572,13 +572,13 @@ class BlueGreenDeployment(Base):
     # Deployment configuration
     deployment_type = Column(String(32), default="upgrade")  # upgrade, migration, failover
     health_check_url = Column(String(512), nullable=True)  # Optional health endpoint
-    health_check_interval = Column(Integer, default=10)  # Seconds between checks
-    health_check_timeout = Column(Integer, default=300)  # Max time for health verification
+    health_check_interval = Column(Integer, default=blue_green_defaults.DEFAULT_HEALTH_CHECK_INTERVAL)
+    health_check_timeout = Column(Integer, default=blue_green_defaults.DEFAULT_HEALTH_CHECK_TIMEOUT)
     auto_rollback = Column(Boolean, default=True)  # Rollback on health failure
 
     # Post-deployment health monitoring (Issue #726 Phase 3)
-    post_deploy_monitor_duration = Column(Integer, default=1800)  # 30 min monitoring after switch
-    health_failure_threshold = Column(Integer, default=3)  # Consecutive failures before rollback
+    post_deploy_monitor_duration = Column(Integer, default=blue_green_defaults.DEFAULT_POST_DEPLOY_MONITOR_DURATION)
+    health_failure_threshold = Column(Integer, default=blue_green_defaults.DEFAULT_HEALTH_FAILURE_THRESHOLD)
     health_failures = Column(Integer, default=0)  # Current consecutive failure count
     monitoring_started_at = Column(DateTime(timezone=True), nullable=True)  # When monitoring started
 
@@ -1052,12 +1052,7 @@ class TraceSpan(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     span_id = Column(String(64), unique=True, nullable=False)
-    trace_id = Column(
-        String(64),
-        ForeignKey("performance_traces.trace_id"),
-        nullable=False,
-        index=True,
-    )
+    trace_id = Column(String(64), ForeignKey("performance_traces.trace_id"), nullable=False, index=True)
     parent_span_id = Column(String(64), nullable=True)
     name = Column(String(255), nullable=False)
     service_name = Column(String(100), nullable=False)

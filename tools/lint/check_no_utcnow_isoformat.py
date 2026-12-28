@@ -44,8 +44,7 @@ from typing import List, Tuple
 # regardless of invocation mode (script / importlib from tests).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _check_harness import format_finding, run_anchored  # noqa: E402
-from _scan_helpers import PY_FLOOR, scan_python_files  # noqa: E402
+from _check_harness import run_hit_hook  # noqa: E402
 
 # Files allowed to contain banned patterns (very narrow allowlist)
 ALLOWLIST = {
@@ -229,33 +228,12 @@ def _prose_lines(text: str) -> set[int]:
 _HOOK = "no-utcnow-isoformat"
 
 
-def _display(path: Path, repo_root: Path) -> Path:
-    """*path* relative to the repo when it is inside it, else as given."""
-    try:
-        return path.resolve().relative_to(repo_root)
-    except ValueError:
-        return path
-
-
 def _summary(n: int) -> str:
     return f"\n[no-utcnow-isoformat] {n} banned pattern(s) found. See per-line fix suggestions above."
 
 
-def _collect(args: List[str], repo_root: Path) -> Tuple[int, List[str]]:
-    """``(files reached, finding lines)`` for *args* (empty = whole repo)."""
-    files, _ = scan_python_files(args, repo_root)
-    findings = [
-        f"[{_HOOK}] " + format_finding(_display(path, repo_root), line_no, f"{pattern_id} — {message}")
-        for path in files
-        for line_no, pattern_id, message in _scan(path, repo_root)
-    ]
-    return len(files), findings
-
-
 def main(argv: List[str]) -> int:
-    # Vacuity floor (#14896): full-repo mode only -- pre-commit legitimately
-    # hands this hook an argv with no Python in it. Exit 2 = the scan proved nothing.
-    return run_anchored(_HOOK, _collect, argv[1:], anchor=Path(__file__), floor=PY_FLOOR, summary=_summary)
+    return run_hit_hook(_HOOK, _scan, argv[1:], anchor=Path(__file__), summary=_summary)
 
 
 if __name__ == "__main__":

@@ -34,6 +34,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from constants.event_stream_constants import (
     CHANNEL_SEQ_KEY_PREFIX,
@@ -187,7 +188,7 @@ class ChannelEventStream:
         if raw is None:
             return None
         try:
-            return int(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+            return int(decode_redis_value(raw))
         except (TypeError, ValueError):
             # An unreadable marker means we cannot prove the window is whole.
             return 0
@@ -252,7 +253,7 @@ class ChannelEventStream:
             value = fields[name.encode()]
         else:
             return None
-        return value.decode("utf-8") if isinstance(value, bytes) else value
+        return decode_redis_value(value)
 
 
 get_channel_event_stream = lazy_singleton(ChannelEventStream)

@@ -10,6 +10,7 @@ Contains abstract base class and concrete recovery handler implementations.
 """
 
 import asyncio
+import inspect
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Dict
 
@@ -208,7 +209,7 @@ class GracefulDegradationHandler(ErrorRecoveryHandler):
         logger.warning("Graceful degradation for %s", degraded_key)
 
         # Call degraded function with original arguments
-        if asyncio.iscoroutinefunction(degraded_func):
+        if inspect.iscoroutinefunction(degraded_func):
             return await degraded_func(*context.args, **context.kwargs)
         else:
             return degraded_func(*context.args, **context.kwargs)

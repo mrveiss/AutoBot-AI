@@ -14,6 +14,7 @@ contract (the last exception propagates unchanged, no jitter) over the one imple
 from typing import Awaitable, Callable, Tuple, Type, TypeVar
 
 from autobot_shared.retry_mechanism import RetryExhaustedError, RetryMechanism, RetryPolicy, RetryStrategy
+from autobot_shared.ssot_constants import RetryConfig
 
 T = TypeVar("T")
 
@@ -23,7 +24,7 @@ _DEFAULT_RETRYABLE: Tuple[Type[Exception], ...] = (Exception,)
 async def retry_with_backoff(
     fn: Callable[[], Awaitable[T]],
     *,
-    max_retries: int = 3,
+    max_retries: int = RetryConfig.DEFAULT_RETRIES,
     base_delay_s: float = 1.0,
     max_delay_s: float = 60.0,
     retryable_exceptions: Tuple[Type[Exception], ...] = _DEFAULT_RETRYABLE,

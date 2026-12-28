@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 from api.source_scope import SourceIdQuery, require_source_id
 from autobot_shared.error_boundaries import ROUTE_DEADLINE_GRACE, ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 from autobot_shared.ssot_config import QUALITY_MODEL
 from autobot_shared.status_enums import Severity
 
@@ -233,8 +234,7 @@ def _get_environment_analyzer():
         # Issue #542: Add backend root so env_analyzer.py can import from utils
         # Issue #2655: Use autobot-backend/ (parents[3]) not repo root (parents[4])
         backend_root = str(Path(__file__).resolve().parents[3])
-        project_root = str(Path(__file__).resolve().parents[4])
-        for path_entry in (backend_root, project_root):
+        for path_entry in (backend_root, str(project_root())):
             if path_entry not in sys.path:
                 sys.path.insert(0, path_entry)
 

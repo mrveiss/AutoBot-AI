@@ -24,10 +24,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
+from autobot_shared.paths import project_root
 from autobot_shared.service_registry_core import shared_endpoint as _shared_endpoint
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_ssh import effective_ssh_user
+from autobot_shared.subprocess_reap import wait_or_kill
 from autobot_shared.time_utils import utc_timestamp
 from models.database import Node, Service, SystemdState
+from services.manifest_units import service_unit
 from services.orchestrator_ssh import report_ssh, spawn_ssh, ssh_base_cmd, systemctl_sudo_call, systemctl_user_cmd
 from services.service_upsert import upsert_service
 from services.ssh_utils import ssh_destination_args, ssh_options
@@ -96,7 +100,7 @@ _SERVICE_DEFINITIONS = {
         ),
         stop_command="pkill -f 'python.*backend/main.py'",
         health_check_type="https",  # Backend requires HTTPS on port 8443 (#915)
-        systemd_service="autobot-backend",  # #13915: was unnamed, so no query could find it
+        systemd_service=service_unit("backend"),  # #13915: was unnamed, so no query could find it
         requires_sudo=False,
         working_dir=f"{FLEET_INSTALL_ROOT}/autobot-backend",
         description="FastAPI backend API server",
@@ -109,7 +113,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="AUTOBOT_FRONTEND_TLS_PORT",  # nginx HTTPS; AUTOBOT_FRONTEND_PORT is Vite (#19326)
         default_host=os.environ.get("AUTOBOT_FRONTEND_HOST", ""),  # noqa: ssot-fallback
         **_shared_endpoint("frontend", tls=True),
-        systemd_service="nginx",  # Production uses nginx
+        systemd_service=service_unit("frontend"),  # Production uses nginx
         start_command=(
             f"cd {FLEET_INSTALL_ROOT}/autobot-slm-frontend && "
             f"nohup npm run dev -- --host 0.0.0.0 --port {config.port.frontend} > /tmp/vite.log 2>&1 &"
@@ -128,7 +132,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="AUTOBOT_REDIS_PORT",
         default_host=os.environ.get("AUTOBOT_REDIS_HOST", ""),  # noqa: ssot-fallback
         **_shared_endpoint("redis", health_path=False),
-        systemd_service="redis-stack-server",
+        systemd_service=service_unit("redis"),
         health_check_type="redis",
         requires_sudo=True,
         description="Redis Stack data layer",
@@ -141,7 +145,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="AUTOBOT_NPU_WORKER_PORT",
         default_host=os.environ.get("AUTOBOT_NPU_WORKER_HOST", ""),  # noqa: ssot-fallback
         **_shared_endpoint("npu-worker"),
-        systemd_service="autobot-npu-worker",
+        systemd_service=service_unit("npu-worker"),
         start_command=(
             f"cd {FLEET_INSTALL_ROOT}/autobot-npu-worker && "
             "nohup python -m npu_worker.service --host 0.0.0.0 --port 8081 > logs/npu-worker.log 2>&1 &"
@@ -161,7 +165,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="AUTOBOT_AI_STACK_PORT",
         default_host=os.environ.get("AUTOBOT_AI_STACK_HOST", ""),  # noqa: ssot-fallback
         **_shared_endpoint("ollama"),
-        systemd_service="ollama",
+        systemd_service=service_unit("autobot-llm-cpu"),
         start_command="ollama serve",
         stop_command="pkill -f 'ollama serve'",
         health_check_type="http",
@@ -194,7 +198,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="SLM_PORT",
         default_host="127.0.0.1",  # Self-check: uvicorn binds localhost-only
         default_port=8000,
-        systemd_service="autobot-slm-backend",
+        systemd_service=service_unit("slm-backend"),
         health_check_path="/api/health",
         health_check_type="http",
         requires_sudo=True,
@@ -208,7 +212,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="",
         default_host="",
         default_port=0,
-        systemd_service="autobot-agent",
+        systemd_service=service_unit("slm-agent"),
         health_check_type="ssh",
         requires_sudo=True,
         description="SLM node agent for heartbeats",
@@ -227,7 +231,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="",
         default_host="",
         default_port=0,  # A worker, not a listener — it has no port to probe.
-        systemd_service="autobot-celery",
+        systemd_service=service_unit("celery"),
         health_check_type="systemd",
         requires_sudo=True,
         description="Celery worker — imports the deployed backend tree",
@@ -242,7 +246,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="",
         default_host="",
         default_port=0,
-        systemd_service="autobot-celery-beat",
+        systemd_service=service_unit("scheduler"),
         health_check_type="systemd",
         requires_sudo=True,
         description="Celery beat scheduler — imports the deployed backend tree",
@@ -255,7 +259,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="AUTOBOT_CHROMADB_PORT",
         default_host=os.environ.get("AUTOBOT_CHROMADB_HOST", ""),  # noqa: ssot-fallback
         default_port=config.port.chromadb,  # #19321: the SSOT; ansible chromadb_port is pinned to it
-        systemd_service="autobot-chromadb",
+        systemd_service=service_unit("chromadb"),
         health_check_type="http",
         requires_sudo=True,
         # #4090: crash-looped 1681 times over ~4h45m with no alert, in part
@@ -269,7 +273,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="AUTOBOT_TTS_WORKER_PORT",  # repo_tests/tts_address_env_names_17782_test
         default_host=os.environ.get("AUTOBOT_TTS_WORKER_HOST", ""),  # noqa: ssot-fallback
         default_port=8083,  # roles/tts-worker/defaults/main.yml: tts_port
-        systemd_service="autobot-tts-worker",
+        systemd_service=service_unit("tts-worker"),
         health_check_type="http",
         requires_sudo=True,
         description="Text-to-speech worker",
@@ -281,7 +285,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="AUTOBOT_AI_STACK_PORT",
         default_host=os.environ.get("AUTOBOT_AI_STACK_HOST", ""),  # noqa: ssot-fallback
         **_shared_endpoint("ai-stack", health_path=False),
-        systemd_service="autobot-ai-stack",
+        systemd_service=service_unit("ai-stack"),
         health_check_type="http",
         requires_sudo=True,
         description="AI stack service (uvicorn)",
@@ -308,9 +312,9 @@ _SERVICE_DEFINITIONS = {
         systemd_service="autobot-frontend",
         health_check_type="http",
         requires_sudo=True,
-        # Distinct from the "frontend" entry above, which is the nginx-served
-        # production surface. This is the unit the frontend role ships.
-        description="Frontend dev server unit (autobot-frontend.service)",
+        # Distinct from the nginx-served "frontend" entry above. No role installs this unit's template
+        # (#12767, #23862), so a node has the unit only if an earlier TLS run left it behind.
+        description="Frontend dev server unit (autobot-frontend.service, not installed by any role)",
     ),
 }
 
@@ -328,24 +332,22 @@ class ServiceDefinitionRegistry:
 
     def _load_env(self) -> None:
         """Load environment variables from .env file."""
-        env_path = Path(__file__).parent.parent.parent / ".env"
+        env_path = project_root() / ".env"
         if env_path.exists():
             with open(env_path, encoding="utf-8") as f:
                 for line in f:
                     line = line.strip()
                     if line and not line.startswith("#") and "=" in line:
-                        key, value = line.split("=", 1)
-                        key = key.strip()
-                        value = value.strip().strip('"').strip("'")
+                        key, value = (part.strip() for part in line.split("=", 1))
+                        value = value.strip('"').strip("'")
                         if key not in os.environ:
                             os.environ[key] = value
 
     def _build_service_registry(self) -> Dict[str, ServiceDefinition]:
-        """Build the service registry with SSOT configuration.
+        """The services of _SERVICE_DEFINITIONS, minus any whose unit no manifest names ("", logged; #16025).
 
-        Service definitions are in _SERVICE_DEFINITIONS module constant (Issue #665).
-        """
-        return _SERVICE_DEFINITIONS.copy()
+        Kept, such a service would be started by its hand-run start command instead of its unit."""
+        return {name: d for name, d in _SERVICE_DEFINITIONS.items() if d.systemd_service != ""}
 
     def get_service(self, name: str) -> ServiceDefinition | None:
         """Get service definition by name."""
@@ -388,7 +390,6 @@ class ServiceOrchestrator:
     def __init__(self):
         self.registry = ServiceDefinitionRegistry()
         self.ssh_key = Path(config.path.ssh_key_path)  # canonical inter-node key (#12429)
-        self.ssh_user = "autobot"
         self._ssh_semaphore = asyncio.Semaphore(self._SSH_MAX_CONCURRENT)
 
     async def _resolve_target_node(
@@ -807,7 +808,7 @@ class ServiceOrchestrator:
         """Execute SSH subprocess (#788: split from _run_ssh_command)."""
         if requires_sudo:
             command = f"sudo -n {command}"
-        return await report_ssh(spawn_ssh([*ssh_base_cmd(self.ssh_user, self.ssh_key, host), command]))
+        return await report_ssh(spawn_ssh([*ssh_base_cmd(effective_ssh_user(), self.ssh_key, host), command]))
 
     async def _systemctl_action(
         self, host: str, service: str, action: str, requires_sudo: bool = True
@@ -816,7 +817,7 @@ class ServiceOrchestrator:
         if not requires_sudo:
             return await self._run_ssh_command(host, systemctl_user_cmd(action, service), requires_sudo=False)
         async with self._ssh_semaphore:
-            base = ssh_base_cmd(self.ssh_user, self.ssh_key, host)
+            base = ssh_base_cmd(effective_ssh_user(), self.ssh_key, host)
             return await report_ssh(systemctl_sudo_call(base, action, service))
 
     async def _check_service_health(
@@ -880,15 +881,13 @@ class ServiceOrchestrator:
             *ssh_options("StrictHostKeyChecking=accept-new", "ConnectTimeout=3", "BatchMode=yes"),
             "-i",
             str(self.ssh_key),
-            *ssh_destination_args(self.ssh_user, host),
+            *ssh_destination_args(effective_ssh_user(), host),
             "echo ok",
         ]
         process = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
+            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
         )
-        await asyncio.wait_for(process.wait(), timeout=5.0)
+        await wait_or_kill(process, timeout=5.0)
         return process.returncode == 0
 
     async def _check_port_open(self, host: str, port: int) -> bool:

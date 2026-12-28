@@ -23,6 +23,7 @@ from typing import Dict, List, Optional, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 from .complexity_scorer import TaskComplexityScorer
 from .tier_config import ComplexityResult, TierConfig, TierMetrics, disabled_route
@@ -146,7 +147,7 @@ class LatencyRouter:
                 # `b":" in m` against a str, raising TypeError before .decode() ran;
                 # the except below swallowed it and _p95_cache never populated, so
                 # routing silently used _DEFAULT_P95_MS forever (issue #13272).
-                decoded = [m.decode() if isinstance(m, bytes) else m for m in members]
+                decoded = [decode_redis_value(m) for m in members]
                 latencies = [float(m.split(":", 1)[1]) for m in decoded if ":" in m]
                 if latencies:
                     latencies.sort()

@@ -27,6 +27,7 @@ from api.schemas_knowledge import (
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.relations import KB_RELATION_TYPES
 from knowledge_factory import get_or_create_knowledge_base
 
@@ -49,6 +50,15 @@ router = APIRouter(
 # ============================================================================
 # API Endpoints
 # ============================================================================
+
+
+def _relation_result(result: dict, fallback: str) -> dict:
+    if result.get("success"):
+        return result
+    message = result.get("message", fallback)
+    if message == FACT_NOT_FOUND:
+        raise HTTPException(status_code=400, detail=result)
+    raise HTTPException(status_code=400, detail=message)
 
 
 @router.post("/create", response_model=KnowledgeRelationResultResponse)
@@ -83,13 +93,7 @@ async def create_fact_relation(req: Request, body: CreateRelationRequest):
         metadata=body.metadata,
     )
 
-    if not result.get("success"):
-        raise HTTPException(
-            status_code=400,
-            detail=result.get("message", "Failed to create relation"),
-        )
-
-    return result
+    return _relation_result(result, "Failed to create relation")
 
 
 @router.delete("/delete", response_model=KnowledgeRelationResultResponse)
@@ -194,13 +198,7 @@ async def traverse_relations(req: Request, body: TraverseRequest):
         include_fact_details=body.include_fact_details,
     )
 
-    if not result.get("success"):
-        raise HTTPException(
-            status_code=400,
-            detail=result.get("message", "Failed to traverse relations"),
-        )
-
-    return result
+    return _relation_result(result, "Failed to traverse relations")
 
 
 @router.post("/hybrid-search", response_model=KnowledgeRelationResultResponse)

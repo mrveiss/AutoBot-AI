@@ -23,20 +23,27 @@ _REQUEST = SimpleNamespace(chat_id="chat-15700", title=None, include_system_mess
 
 def _manager_raising(monkeypatch, exc: Exception) -> None:
     class _Manager:
+        async def create_or_update_context(self, *_args, **_kwargs):
+            return None
+
         async def compile_chat_to_knowledge(self, **_kwargs):
             raise exc
 
     async def _instance(_request):
         return _Manager()
 
+    async def _owner(*_args):
+        return "owner"
+
     monkeypatch.setattr(chat_knowledge, "get_chat_knowledge_manager_instance", _instance)
+    monkeypatch.setattr(chat_knowledge, "context_owner_id", _owner)
 
 
 async def test_a_refused_transcript_is_a_422_carrying_the_reason(monkeypatch) -> None:
     _manager_raising(monkeypatch, TranscriptRefused("remove that text and try again"))
 
     with pytest.raises(HTTPException) as raised:
-        await chat_knowledge.compile_chat_to_knowledge(_REQUEST, SimpleNamespace())
+        await chat_knowledge.compile_chat_to_knowledge(_REQUEST, SimpleNamespace(), {})
 
     assert (raised.value.status_code, raised.value.detail) == (422, "remove that text and try again")
 
@@ -46,7 +53,7 @@ async def test_any_other_failure_is_still_a_500(monkeypatch) -> None:
     _manager_raising(monkeypatch, RuntimeError("redis went away"))
 
     with pytest.raises(HTTPException) as raised:
-        await chat_knowledge.compile_chat_to_knowledge(_REQUEST, SimpleNamespace())
+        await chat_knowledge.compile_chat_to_knowledge(_REQUEST, SimpleNamespace(), {})
 
     assert (raised.value.status_code, raised.value.detail) == (500, "Internal server error")
 
@@ -56,6 +63,6 @@ async def test_a_failed_summarisation_is_the_same_opaque_500_the_old_path_gave(m
     _manager_raising(monkeypatch, SummarizationFailed("summarization call failed: timeout"))
 
     with pytest.raises(HTTPException) as raised:
-        await chat_knowledge.compile_chat_to_knowledge(_REQUEST, SimpleNamespace())
+        await chat_knowledge.compile_chat_to_knowledge(_REQUEST, SimpleNamespace(), {})
 
     assert (raised.value.status_code, raised.value.detail) == (500, "Internal server error")

@@ -31,7 +31,6 @@
     redis_host: >-
       {{ hostvars[groups['database'][0]]['ansible_host']
          | default('127.0.0.1') }}
-    redis_port: 6379
 
   tasks:
     - name: Determine this host service ID
@@ -96,7 +95,6 @@
     redis_host: >-
       {{ hostvars[groups['database'][0]]['ansible_host']
          | default('127.0.0.1') }}
-    redis_port: 6379
 
   tasks:
     - name: Display rotation information
@@ -247,7 +245,6 @@
     redis_host: >-
       {{ hostvars[groups['database'][0]]['ansible_host']
          | default('127.0.0.1') }}
-    redis_port: 6379
 
   tasks:
     - name: Determine this host service ID

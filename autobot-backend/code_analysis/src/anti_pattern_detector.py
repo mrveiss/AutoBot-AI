@@ -29,10 +29,18 @@ from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
 
 from autobot_shared.async_compat import run_or_schedule
+from autobot_shared.code_graph import import_from_targets, module_path_from_file
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.repo_path import to_repo_relative
 from autobot_shared.status_enums import Severity  # #7253: consolidated onto canonical (#6689)
+from code_analysis.src.anti_pattern_cache import (
+    ANTI_PATTERN_CACHE_KEY,
+    ANTI_PATTERN_CACHE_TTL,
+    ANTI_PATTERN_ROOT_REPORT_TTL,
+    latest_report_key,
+    root_report_key,
+)
 from utils.file_categorization import SKIP_DIRS
 
 # Anti-pattern severity → 0-100 integer score. Kept as a module-level helper
@@ -245,6 +253,9 @@ class AntiPatternType(Enum):
     # --- Architecture-level (Issue #6871, #6748) ---
     UNWIRED_TRACKER = "unwired_tracker"
     COMPOSABLE_OPPORTUNITY = "composable_opportunity"
+
+    # --- Import hygiene (#22946) ---
+    DOUBLE_LOAD = "double_load"
 
 
 @dataclass
@@ -468,8 +479,8 @@ class AntiPatternDetector:
         # instantiation now works in any context.
 
         # Cache keys
-        self.CACHE_KEY = "anti_pattern_analysis"
-        self.CACHE_TTL = 3600  # 1 hour
+        self.CACHE_KEY = ANTI_PATTERN_CACHE_KEY
+        self.CACHE_TTL = ANTI_PATTERN_CACHE_TTL
 
         # Analysis state
         self.modules: Dict[str, ModuleInfo] = {}
@@ -552,7 +563,7 @@ class AntiPatternDetector:
         report = self._generate_report(anti_patterns, analysis_time, runtime_risk)
 
         # Cache results
-        await self._cache_results(report)
+        await self._cache_results(report, root_path)
 
         logger.info(
             f"Anti-pattern analysis complete: {report.total_issues} issues found "
@@ -677,13 +688,13 @@ class AntiPatternDetector:
             tree = get_or_parse_ast(file_path, content)
             module_name = Path(file_path).stem
 
-            # Extract imports
-            imports = []
+            importer = module_path_from_file(file_path)
+            imports = []  # top-level names; relative imports resolved level-aware (#17583)
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
                     imports.extend(alias.name.split(".")[0] for alias in node.names)
-                elif isinstance(node, ast.ImportFrom) and node.module:
-                    imports.append(node.module.split(".")[0])
+                elif isinstance(node, ast.ImportFrom):
+                    imports.extend(t.split(".")[0] for t in import_from_targets(node, importer))
 
             # Extract classes
             classes = []
@@ -2307,17 +2318,30 @@ class AntiPatternDetector:
 
         return recommendations
 
-    async def _cache_results(self, report: AntiPatternReport) -> None:
-        """Cache analysis results in Redis"""
-        if self.redis_client:
-            try:
-                import json
+    async def _cache_results(self, report: AntiPatternReport, root_path: str | None = None) -> None:
+        """Cache the report as the latest scan and, when the root is known, as that root's latest (#22359).
 
-                key = f"{self.CACHE_KEY}:latest"
-                value = json.dumps(report.to_dict(), default=str)
-                await self.redis_client.setex(key, self.CACHE_TTL, value)
-            except Exception as e:
-                logger.warning(f"Failed to cache results: {e}")
+        Each key is written on its own: a failed latest-key write never skips the root report debt reads.
+        """
+        if not self.redis_client:
+            return
+        import json
+
+        try:
+            value = json.dumps(report.to_dict(), default=str)
+        except (TypeError, ValueError) as e:
+            logger.warning("Failed to serialise the anti-pattern report: %s", e)
+            return
+        await self._cache_one(latest_report_key(), self.CACHE_TTL, value)
+        if root_path is not None:
+            await self._cache_one(root_report_key(root_path), ANTI_PATTERN_ROOT_REPORT_TTL, value)
+
+    async def _cache_one(self, key: str, ttl: int, value: str) -> None:
+        """Write one report key; a failure is logged and leaves the other key's write unaffected (#22359)."""
+        try:
+            await self.redis_client.setex(key, ttl, value)
+        except Exception as e:
+            logger.warning("Failed to cache anti-pattern report %s: %s", key, e)
 
     async def get_cached_report(self) -> AntiPatternReport | None:
         """Retrieve cached analysis report"""
@@ -2325,7 +2349,7 @@ class AntiPatternDetector:
             try:
                 import json
 
-                key = f"{self.CACHE_KEY}:latest"
+                key = latest_report_key()
                 data = await self.redis_client.get(key)
                 if data:
                     return json.loads(data)

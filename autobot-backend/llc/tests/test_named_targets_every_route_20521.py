@@ -132,7 +132,7 @@ async def test_a_goal_owner_may_be_a_company_agent_by_slug_or_id() -> None:
 async def test_a_project_refuses_a_lead_outside_the_company_on_create_and_update(field) -> None:
     program = SimpleNamespace(company_id=_ORG)
     project = SimpleNamespace(company_id=_ORG)
-    create = sprints_api.ProjectCreate(company_id=_ORG, name="p", **{field: _FOREIGN})
+    create = sprints_api.ProjectCreate(name="p", **{field: _FOREIGN})
     update = sprints_api.ProjectUpdate(**{field: _FOREIGN})
     with _not_members():
         await _refused(

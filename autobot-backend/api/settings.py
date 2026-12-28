@@ -45,8 +45,12 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from celery_app import celery_app
+from config.config_masks import keep_live_secrets
+from config.settings_merge import leaf_paths
 from services import telemetry_settings
 from services.config_revision_service import ConfigRevisionService
+from services.config_revision_service import compute_flat_diff as _compute_flat_diff
+from services.config_revision_service import compute_shown_diff
 from services.config_service import ConfigService
 from tasks.system_tasks import (
     check_available_updates,
@@ -81,16 +85,13 @@ async def initialize_rbac_endpoint(
     request: RBACInitRequest,
     _: None = Depends(check_admin_permission),
 ):
-    """
-    Initialize RBAC system via Ansible playbook (Issue #687).
+    """Initialize RBAC via the ``setup-rbac.yml`` Ansible playbook (Issue #687); requires admin:access.
 
-    Triggers async Celery task to run setup-rbac.yml which creates:
-    - System permissions (23 permissions across 8 resources)
-    - System roles (admin, user, readonly, guest)
-    - Role-permission mappings
-    - Optional admin user
-
-    Requires admin:access permission.
+    The playbook (``autobot-slm-backend/ansible/playbooks/setup-rbac.yml``) runs on the SLM host against the SLM's
+    users database, in ``deploy-slm-manager.yml`` (tag ``rbac``). The Celery task queued here still raises
+    ``NotImplementedError`` pointing there (#729); it runs no playbook. The playbook creates the system
+    permissions (23 across 8 resources), system roles (admin, user, readonly, guest), role-permission mappings
+    and an optional admin user.
 
     Returns:
         task_id: Celery task ID for status polling
@@ -524,24 +525,6 @@ def _exceeds_depth(obj: Any, current_depth: int = 0) -> bool:
     return any(_exceeds_depth(v, current_depth + 1) for v in obj.values())
 
 
-def _compute_flat_diff(before: dict, after: dict, prefix: str = "") -> dict:
-    """Return a flat dict of keys whose values changed between *before* and *after*.
-
-    Only leaf values are compared; nested dicts are recursed into.
-    """
-    diff: dict = {}
-    all_keys = set(before) | set(after)
-    for key in all_keys:
-        full_key = f"{prefix}.{key}" if prefix else key
-        bval = before.get(key)
-        aval = after.get(key)
-        if isinstance(bval, dict) and isinstance(aval, dict):
-            diff.update(_compute_flat_diff(bval, aval, prefix=full_key))
-        elif bval != aval:
-            diff[full_key] = {"before": bval, "after": aval}
-    return diff
-
-
 async def _atomic_write_json(target: Path, data: dict) -> None:
     """Write *data* as JSON to *target* atomically via a temp-file rename.
 
@@ -590,10 +573,9 @@ async def sync_config(
     Requires operator/admin permission.  Returns a diff of what changed so the
     caller can display a confirmation to the user.
     """
-    import copy
-
     from config.loader import deep_merge
     from constants.path_constants import PATH
+    from services.config_merge import merge_sync_into_settings
 
     if not request.settings:
         return ConfigSyncResponse(status="skipped", changed={}, unchanged_keys=0)
@@ -628,15 +610,18 @@ async def sync_config(
         )
 
     before_config: dict = ConfigService.get_full_config()
-    merged_config = deep_merge(copy.deepcopy(before_config), request.settings)
+    # an echoed mask is not a change (#23716); matching it is work, so it is done off the event loop
+    merged_config = await asyncio.to_thread(
+        lambda: deep_merge(copy.deepcopy(before_config), keep_live_secrets(request.settings, before_config))
+    )
 
     settings_file = PATH.PROJECT_ROOT / "config" / "settings.json"
-    await _atomic_write_json(settings_file, merged_config)
+    await asyncio.to_thread(merge_sync_into_settings, settings_file, request.settings, ConfigService)  # raw file only
 
     # Invalidate the ConfigService cache so the next read picks up the new file.
     ConfigService.clear_cache()
 
-    changed = _compute_flat_diff(before_config, merged_config)
+    changed = compute_shown_diff(before_config, merged_config)  # masked, as every GET is (#23716)
     unchanged_keys = _count_unchanged_keys(request.settings, changed)
 
     # Audit trail (same pattern as existing save_settings endpoint).
@@ -702,7 +687,7 @@ async def update_hardware_priority(
     from config.loader import deep_merge
 
     merged_config = deep_merge(copy.deepcopy(before_config), patch)
-    ConfigService.save_full_config(merged_config)
+    ConfigService.save_full_config(patch, chosen=leaf_paths(patch))  # the patch alone (#23716)
     ConfigService.clear_cache()
 
     # Apply in-memory so the running process respects the new ordering
@@ -774,11 +759,11 @@ async def _persist_telemetry_patch(
     from config.loader import deep_merge
 
     before_config: dict = ConfigService.get_full_config()
-    # get_full_config() does not carry the telemetry section: without this a later patch (the prompt dismissal) would
-    # rewrite the file and drop an opt-out saved earlier.
+    # get_full_config() does not carry the telemetry section; the merged copy is for the audit revision only: the
+    # save gets the patch alone, so a cached view never overwrites another worker's change (#23716).
     before_config.setdefault("telemetry", telemetry_settings.persisted_telemetry())
     merged_config = deep_merge(copy.deepcopy(before_config), {"telemetry": fields})
-    ConfigService.save_full_config(merged_config)
+    ConfigService.save_full_config({"telemetry": fields}, chosen=leaf_paths({"telemetry": fields}))
     ConfigService.clear_cache()
 
     changed = _compute_flat_diff(before_config, merged_config)

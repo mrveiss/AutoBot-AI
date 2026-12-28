@@ -17,6 +17,7 @@ genuine, newly-fixed defect here.
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -144,7 +145,7 @@ HOOK_PATH = Path(__file__).resolve().parent / "pre-commit-no-print-console"
 # is SKIPPED on any PR that touches no python path, and reports `success` when it
 # does (#16087) -- the same bypass that let a fixture path become a real file on
 # `bf6ee5583`. Pinned to the measured number, not to the arithmetic.
-_KNOWN_REPO_VIOLATIONS = 144  # #20825: -82, formatting-only half of main-precommit-clean: 82 print() lines (77 in debug/debug_terminal_advanced.py, 5 in autobot-slm-frontend/scripts/extract-i18n.py) now carry the `# noqa: print` the scanner honours, derived from the diff (82 print lines removed, 82 re-added all with the marker); -28, main-precommit-clean reformat: 27 print() lines now carry the `# noqa: print` the scanner honours (scripts that are CLIs by design) and one multi-line print collapsed, count measured by CI on the PR guard lane; #21164: -7, the seven print() calls of pipeline-scripts/audit_unwired_trackers.py, count measured by CI on the PR's guard lane; train-94a (#20802): -20, measured on the merged tree; #19232: -1, measured on the merged tree; train-43: -3, measured on the merged tree; train-9c: -12, the tools/lint scripts #18470 moved onto the shared reporter (scanner unchanged); #17576: npu_pipeline/dispatcher.py's usage example no longer prints; #12771: web_fetch/fetcher.py's docstring example now logs instead
+_KNOWN_REPO_VIOLATIONS = 134  # #22340: -3, pipeline-scripts/check_i18n_plural_third_arg.py builds one report and prints it once, count measured by CI on the stack run; #19730: -1, coordination/shared_runtime_bag.py's docstring example logs instead of printing, count measured by CI on the stack run; #23785: -5, docs/examples/parallel_fleet_workflow.py logs instead of printing, derived from the diff (5 print() calls removed, none added); #17827: -1, web_fetch/site_mapper.py docstring example no longer prints, count measured by CI on the stack run; #20825: -82, formatting-only half of main-precommit-clean: 82 print() lines (77 in debug/debug_terminal_advanced.py, 5 in autobot-slm-frontend/scripts/extract-i18n.py) now carry the `# noqa: print` the scanner honours, derived from the diff (82 print lines removed, 82 re-added all with the marker); -28, main-precommit-clean reformat: 27 print() lines now carry the `# noqa: print` the scanner honours (scripts that are CLIs by design) and one multi-line print collapsed, count measured by CI on the PR guard lane; #21164: -7, the seven print() calls of pipeline-scripts/audit_unwired_trackers.py, count measured by CI on the PR's guard lane; train-94a (#20802): -20, measured on the merged tree; #19232: -1, measured on the merged tree; train-43: -3, measured on the merged tree; train-9c: -12, the tools/lint scripts #18470 moved onto the shared reporter (scanner unchanged); #17576: npu_pipeline/dispatcher.py's usage example no longer prints; #12771: web_fetch/fetcher.py's docstring example now logs instead
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
@@ -244,8 +245,9 @@ class TestScanCostAndRepoWideResult:
     So the cost claim is pinned structurally instead -- at the thing that made
     it slow -- and the result claim is pinned as a count over the real tree.
 
-    The repo-wide case takes ~100s and deliberately carries no pytest selection
-    marker. ``repo_tests/hook_suites_run_in_ci_test.py`` derives which CI
+    The repo-wide case took ~100s while bash read every line; one grep now picks
+    the files worth reading (464 of 13493 when measured). It deliberately carries
+    no pytest selection marker. ``repo_tests/hook_suites_run_in_ci_test.py`` derives which CI
     invocations must run the hook suites by splitting on each invocation's own
     ``-m`` expression, and marker-tests.yml selects a set of them; a hook test
     carrying any marker in that set makes a marker-only invocation select it,
@@ -253,6 +255,40 @@ class TestScanCostAndRepoWideResult:
     was added here -- and again when this note merely spelled the marker out,
     because the guard scans the file as text. Cost is paid in the normal shard.
     """
+
+    def test_a_batch_reports_the_real_calls_and_nothing_else(self, tmp_path: Path) -> None:
+        """The grep only picks files; the line scan still decides, and a missing file is skipped."""
+        repo = _init_repo(tmp_path)
+        (repo / "bad.py").write_text('x = 1\nprint("hi")\n', encoding="utf-8")
+        (repo / "mention.py").write_text('msg = "call print( ) if you must"\n', encoding="utf-8")
+        (repo / "clean.py").write_text("x = 1\n", encoding="utf-8")
+        (repo / "two words.py").write_text('print("hi")\n', encoding="utf-8")
+        (repo / "odd_byte.py").write_bytes(b'x = "\xff\x00"\nprint("hi")\n')
+        (repo / "bad.ts").write_text('console.log("hi")\n', encoding="utf-8")
+        files = ["bad.py", "mention.py", "clean.py", "two words.py", "odd_byte.py", "gone.py", "bad.ts", "gone.ts"]
+        result = subprocess.run(
+            ["bash", str(HOOK_PATH), *files], cwd=repo, capture_output=True, text=True, env=isolated_git_env()
+        )
+        assert result.returncode == 1, result.stdout + result.stderr
+        found = [
+            line.split("VIOLATION")[1].split(" ", 1)[1] for line in result.stdout.splitlines() if "VIOLATION" in line
+        ]
+        assert found == ["bad.py:2", "two words.py:1", "odd_byte.py:2", "bad.ts:1"], result.stdout
+
+    def test_a_file_the_pre_scan_cannot_read_stops_the_hook(self, tmp_path: Path) -> None:
+        """grep's 2 is "not read", never "no match": the hook must not end in a clean report."""
+        repo = _init_repo(tmp_path)
+        (repo / "ok.py").write_text("x = 1\n", encoding="utf-8")
+        real_grep = shutil.which("grep")
+        fake = tmp_path / "bin" / "grep"
+        fake.parent.mkdir()
+        fake.write_text(f'#!/bin/bash\n[ "$1" = "-laE" ] && exit 2\nexec {real_grep} "$@"\n', encoding="utf-8")
+        fake.chmod(0o755)
+        env = isolated_git_env()
+        env["PATH"] = f"{fake.parent}:{env['PATH']}"
+        result = subprocess.run(["bash", str(HOOK_PATH), "ok.py"], cwd=repo, capture_output=True, text=True, env=env)
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "No print()/console.* violations found" not in result.stdout
 
     def test_no_subprocess_runs_before_the_raw_line_shortcut(self) -> None:
         """The property that made the scan fast, stated so it cannot regress.

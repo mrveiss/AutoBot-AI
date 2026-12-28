@@ -1,37 +1,14 @@
 <template>
-  <div
-    v-if="showDialog"
-    class="host-selection-overlay"
-    @click.self="!isProcessing && handleCancel()"
+  <BaseModal
+    :model-value="showDialog"
+    :title="t('ui.hostSelection.title')"
+    size="sm"
+    :width="600"
+    :locked="isProcessing"
+    :close-label="t('ui.hostSelection.close')"
+    @close="handleCancel"
   >
-    <div
-      ref="dialogRef"
-      class="host-selection-dialog"
-      role="dialog"
-      aria-modal="true"
-      :aria-labelledby="dialogTitleId"
-      :aria-describedby="dialogDescId"
-      tabindex="-1"
-      @keydown="onFocusTrapKeydown"
-    >
-      <div class="dialog-header">
-        <div class="dialog-icon" aria-hidden="true">
-          <Icon name="server" size="md" />
-        </div>
-        <div class="dialog-title">
-          <h3 :id="dialogTitleId">{{ t('ui.hostSelection.title') }}</h3>
-          <p :id="dialogDescId" class="dialog-subtitle">{{ purpose || t('ui.hostSelection.defaultPurpose') }}</p>
-        </div>
-        <button
-          v-if="!isProcessing"
-          class="close-button"
-          type="button"
-          @click="handleCancel"
-          :aria-label="t('ui.hostSelection.close')"
-        >
-          <Icon name="times" size="sm" />
-        </button>
-      </div>
+    <template #subtitle>{{ purpose || t('ui.hostSelection.defaultPurpose') }}</template>
 
       <div class="dialog-body">
         <!-- Command Preview -->
@@ -100,7 +77,10 @@
                 </div>
                 <div class="host-details">
                   <span class="host-connection">
-                    <Icon name="user" size="xs" /> <router-link v-if="!host.username" to="/secrets" class="host-username-missing">{{ t('ui.hostSelection.usernameMissing') }}</router-link><template v-else>{{ host.username }}@{{ host.host }}:{{ host.ssh_port || 22 }}</template>
+                    <Icon name="user" size="xs" /> <router-link v-if="!host.username" to="/secrets"
+                      class="host-username-missing">{{
+                      t('ui.hostSelection.usernameMissing') }}</router-link><template v-else>{{
+                      host.username }}@{{ host.host }}:{{ host.ssh_port || DEFAULT_SSH_PORT }}</template>
                   </span>
                   <span v-if="host.capabilities?.includes('vnc')" class="host-capability">
                     <Icon name="desktop" size="xs" /> VNC
@@ -147,6 +127,7 @@
         </div>
       </div>
 
+    <template #actions>
       <div class="dialog-footer">
         <div class="button-group">
           <BaseButton variant="secondary"
@@ -174,12 +155,12 @@
           <span>{{ t('ui.hostSelection.securityNote') }}</span>
         </div>
       </div>
-    </div>
-  </div>
+    </template>
+  </BaseModal>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch, useId, toRef } from 'vue';
+import { ref, watch, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { secretsApiClient } from '@/utils/SecretsApiClient';
 import { getBackendUrl } from '@/config/ssot-config';
@@ -187,7 +168,9 @@ import { fetchWithAuth } from '@/utils/fetchWithAuth';
 import { createLogger } from '@/utils/debugUtils';
 import Icon, { type IconName } from '@/components/ui/Icon.vue';
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue';
-import { useFocusTrap, useFocusRestore, useInitialFocus, useBodyScrollLock, BaseButton } from '@autobot/ui';
+import {
+  BaseButton, BaseModal, DEFAULT_SSH_PORT,
+} from '@autobot/ui';
 
 const logger = createLogger('HostSelectionDialog');
 const { t } = useI18n();
@@ -269,16 +252,7 @@ let _sessionHostChoice: string | null = null;
 
 // Stable IDs for ARIA labeling (Vue 3.5+ useId)
 const _uid = useId();
-const dialogTitleId = `host-dialog-title-${_uid}`;
-const dialogDescId = `host-dialog-desc-${_uid}`;
 const hostListLabelId = `host-list-label-${_uid}`;
-
-// Focus management
-const dialogRef = ref<HTMLElement | null>(null);
-const { onKeydown: onFocusTrapKeydown } = useFocusTrap(dialogRef);
-useFocusRestore(toRef(props, 'show'));
-useBodyScrollLock(toRef(props, 'show'));
-const { focusFirst } = useInitialFocus(dialogRef);
 
 // State
 const showDialog = ref(false);
@@ -313,7 +287,7 @@ const loadHosts = async () => {
         id: s.id,
         name: s.name,
         host: s.metadata?.host || '',
-        ssh_port: s.metadata?.ssh_port || 22,
+        ssh_port: s.metadata?.ssh_port || DEFAULT_SSH_PORT,
         username: s.metadata?.username || '',
         auth_type: s.metadata?.auth_type || 'password',
         capabilities: s.metadata?.capabilities || [],
@@ -328,7 +302,7 @@ const loadHosts = async () => {
       id: h.id,
       name: h.name,
       host: h.host,
-      ssh_port: h.ssh_port || 22,
+      ssh_port: h.ssh_port || DEFAULT_SSH_PORT,
       username: h.username || '',
       auth_type: h.auth_type || 'password',
       capabilities: h.capabilities || [],
@@ -368,7 +342,6 @@ const loadHosts = async () => {
   }
 };
 
-// Select a host
 const selectHost = (host: InfrastructureHost) => {
   if (!isProcessing.value) {
     selectedHostId.value = host.id;
@@ -393,7 +366,6 @@ const getHostIcon = (host: InfrastructureHost): IconName => {
 
 // Open secrets manager to add new host
 const openSecretsManager = () => {
-  // Navigate to secrets page
   window.location.href = '/secrets';
 };
 
@@ -435,144 +407,25 @@ const handleConfirm = async () => {
   }
 };
 
-// Handle cancel
 const handleCancel = () => {
   emit('cancelled');
   closeDialog();
 };
 
-// Close dialog
 const closeDialog = () => {
   showDialog.value = false;
   emit('close');
 };
 
-// Handle escape key
-const handleEscape = (event: KeyboardEvent) => {
-  if (event.key === 'Escape' && showDialog.value && !isProcessing.value) {
-    handleCancel();
-  }
-};
-
-// Watchers — focus save/restore handled by useFocusRestore above,
-// initial focus by useInitialFocus.
-watch(() => props.show, async (newValue) => {
+// Watchers — focus save/restore, initial focus and Escape are handled by BaseModal.
+watch(() => props.show, (newValue) => {
   showDialog.value = newValue;
-  if (newValue) {
-    loadHosts();
-    await focusFirst();
-  }
+  if (newValue) loadHosts();
 }, { immediate: true });
-
-// Lifecycle
-onMounted(() => {
-  document.addEventListener('keydown', handleEscape);
-});
-
-onUnmounted(() => {
-  document.removeEventListener('keydown', handleEscape);
-});
 </script>
 
 <style scoped>
 /* Issue #704: Uses CSS design tokens */
-.host-selection-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: var(--bg-backdrop);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-maximum);
-  backdrop-filter: blur(4px);
-}
-
-.host-selection-dialog {
-  contain: layout style paint;
-  background: var(--bg-primary);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-2xl);
-  width: 90vw;
-  max-width: 600px;
-  max-height: 85vh;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  animation: slideIn var(--duration-300) var(--ease-out);
-}
-
-@keyframes slideIn {
-  from {
-    opacity: 0;
-    transform: translateY(-20px) scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-/* Header */
-.dialog-header {
-  background: var(--color-primary);
-  color: var(--text-on-primary);
-  padding: var(--spacing-5);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-4);
-}
-
-.dialog-icon {
-  font-size: var(--text-3xl);
-  opacity: 0.9;
-}
-
-.dialog-title {
-  flex: 1;
-}
-
-.dialog-title h3 {
-  margin: 0 0 var(--spacing-1) 0;
-  font-size: var(--text-lg);
-  font-weight: var(--font-weight-semibold);
-}
-
-.dialog-subtitle {
-  margin: var(--spacing-0);
-  font-size: var(--text-sm);
-  opacity: 0.9;
-}
-
-.close-button {
-  background: transparent;
-  border: none;
-  color: var(--text-on-primary);
-  font-size: var(--text-lg);
-  cursor: pointer;
-  padding: var(--spacing-2);
-  border-radius: var(--radius-sm);
-  opacity: 0.8;
-  transition: opacity var(--duration-150);
-}
-
-.close-button:hover {
-  opacity: 1;
-}
-
-.close-button:focus-visible {
-  outline: 2px solid var(--text-on-primary);
-  outline-offset: 2px;
-}
-
-/* Body */
-.dialog-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: var(--spacing-5);
-}
 
 /* Command Preview */
 .command-preview {
@@ -867,9 +720,7 @@ onUnmounted(() => {
 
 /* Footer */
 .dialog-footer {
-  background: var(--bg-secondary);
-  padding: var(--spacing-5);
-  border-top: 1px solid var(--border-default);
+  width: 100%;
 }
 
 .button-group {
@@ -893,20 +744,6 @@ onUnmounted(() => {
 
 /* Responsive */
 @media (max-width: 640px) {
-  .host-selection-dialog {
-  contain: layout style paint;
-    width: 95vw;
-    max-height: 90vh;
-  }
-
-  .dialog-header {
-    padding: var(--spacing-4);
-  }
-
-  .dialog-body {
-    padding: var(--spacing-4);
-  }
-
   .host-list {
     max-height: 250px;
   }

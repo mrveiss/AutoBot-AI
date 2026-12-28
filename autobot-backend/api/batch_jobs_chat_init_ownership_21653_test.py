@@ -175,10 +175,47 @@ def _calls(fn) -> set[str]:
     return {node.func.id for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
 
 
+def _reached(route) -> set[str]:
+    """Every name *route* calls, following calls into helpers of its own module (a route split to stay short)."""
+    names: set[str] = set()
+    visited: set[object] = set()
+    pending = [inspect.unwrap(route)]
+    while pending:
+        fn = pending.pop()
+        if fn in visited:
+            continue
+        visited.add(fn)
+        for name in _calls(fn):
+            names.add(name)
+            helper = fn.__globals__.get(name)
+            if inspect.isfunction(helper) and helper.__module__ == fn.__module__:
+                pending.append(inspect.unwrap(helper))
+    return names
+
+
 def test_every_list_route_shares_one_listing():
-    """One ownership mechanism: each chat-session list route calls the same helper."""
+    """One ownership mechanism: each chat-session list route reaches the same helper (#21653, #22100)."""
     for fn in (batch_jobs.get_chat_sessions, chat_sessions.list_sessions, chat.list_chats):
-        assert "list_user_sessions" in _calls(fn), fn.__name__
+        assert "list_user_sessions" in _reached(fn), fn.__name__
+
+
+def _second_hop(items):
+    return sorted(items)
+
+
+def _first_hop(items):
+    return _second_hop(items)
+
+
+def _route_that_never_lists(items):
+    return _first_hop(items)
+
+
+def test_the_listing_guard_follows_helpers_and_does_not_invent_a_listing():
+    """The walk reaches two helpers deep, and a route that never lists is not counted as sharing the listing."""
+    reached = _reached(_route_that_never_lists)
+    assert "sorted" in reached, "the walk did not follow the route's helpers"
+    assert "list_user_sessions" not in reached
 
 
 @pytest.mark.asyncio

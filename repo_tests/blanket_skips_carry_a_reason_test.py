@@ -37,7 +37,7 @@ REPO = repo_root()
 # Every blanket skip in base, with the issue that would lift it. THIS ONLY SHRINKS.
 # Never add an entry to make a new skip pass -- record the reason on the skip instead.
 KNOWN_BLANKET_SKIPS = {
-    "autobot-backend/api/api_endpoint_migrations_test.py": "15173",
+    "autobot-backend/api/api_endpoint_migrations_test.py": "22754",
 }
 
 _ISSUE = re.compile(r"#(\d{3,6})")

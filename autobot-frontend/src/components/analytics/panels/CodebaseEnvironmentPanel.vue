@@ -16,7 +16,7 @@
         class="refresh-btn"
         style="margin-left: 10px;"
       >
-        <i :class="loading ? 'fas fa-spinner fa-spin' : 'fas fa-sync-alt'"></i>
+        <Icon :name="loading ? 'spinner' : 'sync-alt'" :spin="loading" />
       </button>
       <div class="section-export-buttons" v-if="analysis">
         <button
@@ -37,30 +37,18 @@
     </h3>
 
     <!-- AI Filtering Toggle (#633) -->
-    <div
-      class="ai-filter-controls"
-      style="margin-bottom: var(--spacing-4); padding: 10px; background: rgba(0,0,0,0.2);
-             border-radius: 6px; display: flex; align-items: center; gap: var(--spacing-4); flex-wrap: wrap;"
-    >
-      <label
-        class="toggle-label"
-        style="display: flex; align-items: center; gap: 8px; cursor: pointer;"
-      >
+    <div class="ai-filter-controls">
+      <label class="toggle-label">
         <input
           type="checkbox"
           :checked="useAiFiltering"
           @change="emit('update:use-ai-filtering', ($event.target as HTMLInputElement).checked)"
-          style="width: 18px; height: 18px; cursor: pointer;"
         />
-        <span style="font-weight: 500;">
+        <span>
           <Icon name="robot" /> {{ $t('analytics.codebase.environment.useAiFiltering') }}
         </span>
       </label>
-      <span
-        v-if="useAiFiltering"
-        class="ai-filter-options"
-        style="display: flex; align-items: center; gap: 10px;"
-      >
+      <span v-if="useAiFiltering" class="ai-filter-options">
         <select
           :value="aiFilteringPriority"
           @change="emit('update:ai-filtering-priority', ($event.target as HTMLSelectElement).value)"
@@ -94,7 +82,6 @@
 
     <div
       v-else-if="analysis && analysis.total_hardcoded_values > 0"
-      class="section-content"
     >
       <div class="summary-cards">
         <div class="summary-card total">
@@ -283,13 +270,68 @@ function formatFactorName(factor: string): string {
 }
 </script>
 
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
+
 <style scoped>
+.ai-filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-4);
+  margin-bottom: var(--spacing-4);
+  padding: var(--spacing-2-5);
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-md);
+}
+
+.toggle-label,
+.ai-filter-options {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.toggle-label {
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.toggle-label input {
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+}
+
+.ai-filter-select {
+  padding: var(--spacing-1) var(--spacing-2);
+  background: var(--input-bg);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+
+.llm-result-badge {
+  padding: var(--spacing-0-5) var(--spacing-2);
+  background: var(--ok-bg);
+  border: var(--pill-b);
+  border-radius: var(--radius-default);
+  color: var(--ok-fg);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.ai-filter-model-hint {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
 .environment-analysis-section {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
   contain: layout style;}
 
 .environment-analysis-section h3 {
@@ -302,39 +344,7 @@ function formatFactorName(factor: string): string {
   font-weight: 600;
 }
 
-.environment-analysis-section h3 i {
-  color: var(--chart-green);
-}
-
-.environment-analysis-section .loading-state,
-.environment-analysis-section .error-state,
-.environment-analysis-section .success-state {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  padding: var(--spacing-4);
-  border-radius: var(--radius-lg);
-}
-
-.environment-analysis-section .loading-state {
-  background: rgba(59, 130, 246, 0.1);
-  border: 1px solid rgba(59, 130, 246, 0.3);
-  color: var(--color-info-light);
-}
-
-.environment-analysis-section .error-state {
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  color: var(--color-error-light);
-}
-
-.environment-analysis-section .success-state {
-  background: rgba(34, 197, 94, 0.1);
-  border: 1px solid rgba(34, 197, 94, 0.3);
-  color: var(--color-success-light);
-}
-
-.environment-analysis-section .success-state i {
+.environment-analysis-section h3 .icon {
   color: var(--chart-green);
 }
 
@@ -357,10 +367,10 @@ function formatFactorName(factor: string): string {
 
 .environment-analysis-section .category-badge {
   padding: var(--spacing-1) var(--spacing-2-5);
-  background: rgba(71, 85, 105, 0.4);
+  background: var(--idle-bg);
   border-radius: var(--radius-default);
   font-size: 0.85em;
-  color: var(--text-muted);
+  color: var(--idle-fg);
 }
 
 /* Recommendations List */
@@ -376,7 +386,7 @@ function formatFactorName(factor: string): string {
 
 .environment-analysis-section .recommendation-item {
   padding: var(--spacing-3-5);
-  background: rgba(17, 24, 39, 0.5);
+  background: var(--bg-secondary);
   border-radius: var(--radius-lg);
   margin-bottom: var(--spacing-2-5);
   border-left: 4px solid var(--text-tertiary);
@@ -402,8 +412,8 @@ function formatFactorName(factor: string): string {
 }
 
 .environment-analysis-section .env-var-name {
-  background: rgba(34, 197, 94, 0.2);
-  color: var(--color-success-light);
+  background: var(--ok-bg);
+  color: var(--ok-fg);
   padding: var(--spacing-0-5) var(--spacing-2);
   border-radius: var(--radius-default);
   font-size: 0.9em;
@@ -418,18 +428,18 @@ function formatFactorName(factor: string): string {
 }
 
 .environment-analysis-section .priority-badge.high {
-  background: rgba(239, 68, 68, 0.2);
-  color: var(--color-error-light);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
 }
 
 .environment-analysis-section .priority-badge.medium {
-  background: rgba(245, 158, 11, 0.2);
-  color: var(--color-warning-light);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
 .environment-analysis-section .priority-badge.low {
-  background: rgba(34, 197, 94, 0.2);
-  color: var(--color-success-light);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
 }
 
 .environment-analysis-section .rec-description {
@@ -444,7 +454,7 @@ function formatFactorName(factor: string): string {
 }
 
 .environment-analysis-section .rec-default code {
-  background: rgba(30, 41, 59, 0.8);
+  background: var(--bg-tertiary);
   padding: 1px 5px;
   border-radius: var(--radius-default);
 }
@@ -463,7 +473,7 @@ function formatFactorName(factor: string): string {
 /* Issue #631: Truncation warning style */
 .environment-analysis-section .hardcoded-item {
   padding: var(--spacing-3);
-  background: rgba(17, 24, 39, 0.5);
+  background: var(--bg-secondary);
   border-radius: var(--radius-md);
   margin-bottom: var(--spacing-2);
   border-left: 3px solid var(--text-tertiary);
@@ -486,7 +496,7 @@ function formatFactorName(factor: string): string {
 }
 
 .environment-analysis-section .file-path {
-  color: var(--color-info-light);
+  color: var(--info-fg);
   font-family: 'Monaco', 'Menlo', monospace;
   font-size: 0.85em;
 }
@@ -504,8 +514,8 @@ function formatFactorName(factor: string): string {
 }
 
 .environment-analysis-section .hv-value code {
-  background: rgba(245, 158, 11, 0.1);
-  color: var(--color-warning-light);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
   padding: var(--spacing-0-5) var(--spacing-1-5);
   border-radius: var(--radius-default);
   font-size: 0.85em;
@@ -522,17 +532,17 @@ function formatFactorName(factor: string): string {
   align-items: center;
   gap: var(--spacing-1-5);
   padding: var(--spacing-1-5) var(--spacing-2-5);
-  background: rgba(59, 130, 246, 0.1);
+  background: var(--bg-tertiary);
   border-radius: var(--radius-default);
   font-size: 0.85em;
 }
 
-.environment-analysis-section .hv-suggestion i {
-  color: var(--color-warning-light);
+.environment-analysis-section .hv-suggestion .icon {
+  color: var(--warn-fg);
 }
 
 .environment-analysis-section .hv-suggestion code {
-  color: var(--color-success-light);
+  color: var(--ok-fg);
   background: transparent;
 }
 

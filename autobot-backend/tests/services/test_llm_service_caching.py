@@ -50,6 +50,9 @@ class _FakeProvider:
         self.calls = 0
         self.last_request: LLMRequest | None = None
 
+    def answers_with(self, request: LLMRequest) -> tuple:
+        return (request.model_name or "fake-default", "")
+
     async def chat_completion(self, request: LLMRequest) -> LLMResponse:
         self.calls += 1
         self.last_request = request
@@ -85,11 +88,9 @@ class _FakeCache:
         self.gets = 0
         self.sets = 0
 
-    def generate_cache_key(
-        self, messages, model, temperature, top_k=40, top_p=0.9, max_tokens=None, structured_output=False
-    ) -> str:
+    def generate_cache_key(self, messages, model, temperature, **fields) -> str:
         last = messages[-1]["content"] if messages else ""
-        return f"{model}|{temperature}|{max_tokens}|{structured_output}|{last}"
+        return f"{model}|{temperature}|{sorted(fields.items())}|{last}"
 
     async def get(self, key):
         self.gets += 1

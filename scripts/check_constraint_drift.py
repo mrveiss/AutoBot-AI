@@ -37,16 +37,28 @@ inside ansible ``pip: name:`` lists and Dockerfile / shell ``pip install`` lines
 ``repo_tests/ansible_requirements_parity_test.py``'s job); and ``autobot_shared/pyproject.toml`` is
 additionally guarded by ``repo_tests/autobot_shared_restates_no_constrained_floor_20092_test.py``.
 
-Run from the repo root:  python3 scripts/check_constraint_drift.py
+Runs from any directory: the scan is anchored to the repo root (``autobot_shared.paths.project_root``), so the
+examined set never depends on the invoking CWD.
+
+Usage: python3 scripts/check_constraint_drift.py
 """
 
 import pathlib
 import re
 import sys
 
+# scripts/ is not a Python package; put the repository root on the path so the canonical root
+# resolver is importable when this runs as a bare script (same bootstrap as check_python_file_size.py).
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
+from autobot_shared.paths import project_root  # noqa: E402
+from tools.lint._scan_helpers import tracked_paths  # noqa: E402
+
+ROOT = project_root()
+# Repo-relative (it is printed in messages); every read goes through ROOT so the CWD never matters.
 CONSTRAINTS = pathlib.Path("constraints/shared.txt")
 # A requirement line carrying a version for some package: a specifier (also in the parenthesised form
 # ``pkg (>=1)``) or a direct URL (``pkg @ https://...``), which pins a build just as a specifier does.
@@ -57,15 +69,20 @@ _EXCLUDE_TOP = ("repo_tests",)
 # Packages declared in 2+ files that CANNOT share one pin yet. Each entry is a recorded conflict
 # between planes; an entry leaves when the conflict is resolved, and a stale one is an error.
 EXEMPT = {
-    "websockets": "backend caps <16 (langgraph-sdk needs <16); the SLM backend floors >=17.3 -- no single range",
     "huggingface-hub": "tts-worker needs >=2.2,<3; ai-stack and npu-worker cap <2.0 -- no single range",
     "transformers": "the Windows NPU worker is exact-pinned to the vetted release (#15298); others float",
     "tokenizers": "ai-stack and npu-worker cap <0.24, which implies huggingface-hub<2.0; tts-worker gets tokenizers "
     "transitively and needs hub>=2.2 -- a shared cap would bind it (same conflict as huggingface-hub)",
-    "pandas": "the backend and ai-stack manifests want >=3.1.0, but the CI llama-index-readers-file "
-    "(every release up to 0.7.0) declares pandas<3 -- a shared constraint is unsatisfiable in the CI install",
     "redis": "declared >=8.1 in six manifests but the backend has no spec and a transitive redisvl "
     "(via langgraph-checkpoint-redis) that requires redis<8.0 -- a shared >=8.1 would major-bump the backend",
+}
+# Constrained packages whose requirement files carry a direct URL on purpose: pip rejects a direct URL in a
+# ``-c`` constraints file, so the URL cannot live in constraints/shared.txt (which keeps the compatible range).
+# Only ``pkg @ git+https://...@<full 40-hex commit>`` is allowed (an immutable revision, never a branch or HEAD), and
+# every declaration of the package must carry the SAME url, so one file cannot move while the others keep the pin.
+# An entry leaves when its release ships, a stale one is an error.
+DIRECT_URL_PINS = {
+    "pillow": "upstream fix commit for CVE-2026-137940 until the 13.1.0 release (#23594)",
 }
 _EXCLUDE_DIRS = ("node_modules", ".worktrees", ".git", "__pycache__", "venv", ".venv", "site-packages")
 MANIFESTS = ("pyproject.toml", "setup.py")
@@ -84,7 +101,7 @@ def _norm(name: str) -> str:
 def constrained_packages() -> set[str]:
     """Package names that constraints/shared.txt pins a version for."""
     pkgs = set()
-    for line in CONSTRAINTS.read_text(encoding="utf-8").splitlines():
+    for line in (ROOT / CONSTRAINTS).read_text(encoding="utf-8").splitlines():
         line = line.split("#", 1)[0].strip()
         if not line or line.startswith("-"):
             continue
@@ -94,13 +111,22 @@ def constrained_packages() -> set[str]:
     return pkgs
 
 
+def _scan(pattern: str) -> list[pathlib.Path]:
+    """Repo-relative tracked paths matching *pattern* at any depth, from the git index (#17404).
+
+    Reads the index, not the filesystem, so a worktree nested inside the checkout is never entered (#15955);
+    ``tracked_paths`` anchors to ROOT (CWD-independent) and raises on a failed or empty enumeration.
+    """
+    return [pathlib.Path(p) for p in tracked_paths(ROOT, f":(glob)**/{pattern}")]
+
+
 def requirement_files() -> list[pathlib.Path]:
     files = []
     seen = set()
     # `requirements*.txt` anywhere, plus every *.txt inside a `requirements*` directory
     # (e.g. requirements-ci/ai-ml.txt, which is a requirements file not named requirements*).
     for pattern in ("requirements*.txt", "requirements*/*.txt"):
-        for p in pathlib.Path(".").rglob(pattern):
+        for p in _scan(pattern):
             if any(part in _EXCLUDE_DIRS for part in p.parts) or p.parts[0] in _EXCLUDE_TOP:
                 continue
             if p == CONSTRAINTS or p in seen:
@@ -114,7 +140,7 @@ def manifest_files() -> list[pathlib.Path]:
     """Every ``pyproject.toml`` / ``setup.py`` outside vendored and generated trees."""
     found = []
     for name in MANIFESTS:
-        found += [p for p in pathlib.Path(".").rglob(name) if not any(part in _EXCLUDE_DIRS for part in p.parts)]
+        found += [p for p in _scan(name) if not any(part in _EXCLUDE_DIRS for part in p.parts)]
     return sorted(found)
 
 
@@ -127,7 +153,7 @@ def manifest_violations(files: list[pathlib.Path], specs: dict[str, str]) -> lis
     """
     out = []
     for f in files:
-        for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+        for n, line in enumerate((ROOT / f).read_text(encoding="utf-8").splitlines(), 1):
             for m in _QUOTED_REQ.finditer(line):
                 pkg, spec = _norm(m.group(1)), m.group(2).strip()
                 floor = _FLOOR.search(spec)
@@ -140,7 +166,7 @@ def _declarations(files: list[pathlib.Path]) -> dict[str, list[tuple[pathlib.Pat
     """package -> [(file, line number, raw line, carries a version spec)]."""
     decls: dict[str, list[tuple[pathlib.Path, int, str, bool]]] = {}
     for f in files:
-        for n, raw in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+        for n, raw in enumerate((ROOT / f).read_text(encoding="utf-8").splitlines(), 1):
             line = raw.split("#", 1)[0].strip()
             if not line or line.startswith("-"):
                 continue
@@ -168,7 +194,7 @@ def unconstrained_bare_names(files: list[pathlib.Path], pinned: set[str]) -> lis
     """
     out = []
     for f in files:
-        text = f.read_text(encoding="utf-8")
+        text = (ROOT / f).read_text(encoding="utf-8")
         if _SHARED_INCLUDE.search(text):
             continue
         sites = _declarations([f])
@@ -189,11 +215,26 @@ def _satisfies(version: str, spec: str) -> bool:
 def constraint_specs() -> dict[str, str]:
     """Package -> its specifier text in constraints/shared.txt."""
     specs = {}
-    for line in CONSTRAINTS.read_text(encoding="utf-8").splitlines():
+    for line in (ROOT / CONSTRAINTS).read_text(encoding="utf-8").splitlines():
         m = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*((?:==|>=|<)[^#\s]*)", line.strip())
         if m:
             specs[_norm(m.group(1))] = m.group(2)
     return specs
+
+
+_DIRECT_URL = re.compile(r"^\s*[A-Za-z0-9][A-Za-z0-9._-]*\s*@\s*(git\+https://\S+@[0-9a-f]{40})\s*(?:#.*)?$")
+
+
+def _direct_url(raw: str) -> str | None:
+    """The url of a ``pkg @ git+https://...@<commit>`` requirement line (comment ignored), else None."""
+    m = _DIRECT_URL.match(raw)
+    return m.group(1) if m else None
+
+
+def _is_permitted_direct_url(pkg: str, raw: str, sites: list) -> bool:
+    """A pinned-commit direct url that every declaration of *pkg* repeats exactly."""
+    url = _direct_url(raw)
+    return pkg in DIRECT_URL_PINS and url is not None and {_direct_url(r) for _, _, r, _ in sites} == {url}
 
 
 def find_violations(decls, pinned: set[str]) -> list[str]:
@@ -202,33 +243,27 @@ def find_violations(decls, pinned: set[str]) -> list[str]:
     out: list[str] = []
     for pkg, sites in sorted(decls.items()):
         if pkg in pinned:
-            out += [f"{f}:{n}: '{raw}' re-pins a constrained package" for f, n, raw, spec in sites if spec]
+            out += [
+                f"{f}:{n}: '{raw}' re-pins a constrained package"
+                for f, n, raw, spec in sites
+                if spec and not _is_permitted_direct_url(pkg, raw, sites)
+            ]
         elif pkg not in EXEMPT and len({f for f, *_ in sites}) >= 2 and any(s for *_, s in sites):
             where = ", ".join(sorted({str(f) for f, *_ in sites}))
             out.append(
                 f"{pkg}: declared in {len({f for f, *_ in sites})} files ({where}) but absent from {CONSTRAINTS}"
             )
+    for pkg in sorted(DIRECT_URL_PINS):
+        if not any(_direct_url(raw) for _, _, raw, _ in decls.get(pkg, [])):
+            out.append(f"{pkg}: stale DIRECT_URL_PINS entry -- no direct URL left; remove it")
     for pkg in sorted(EXEMPT):
         if pkg in pinned or len({f for f, *_ in decls.get(pkg, [])}) < 2:
             out.append(f"{pkg}: stale EXEMPT entry -- it no longer needs the exemption; remove it")
     return out
 
 
-def main() -> int:
-    if not CONSTRAINTS.exists():
-        print(f"ERROR: {CONSTRAINTS} not found (run from repo root).", file=sys.stderr)
-        return 2
-
-    pinned = constrained_packages()
-    if not pinned:
-        print(f"ERROR: {CONSTRAINTS} pins no packages — nothing to guard.", file=sys.stderr)
-        return 2
-
-    specs = constraint_specs()
-    files = requirement_files()
-    violations = find_violations(_declarations(files), pinned)
-    violations += unconstrained_bare_names(files, pinned)
-    violations += manifest_violations(manifest_files(), specs)
+def _report(violations: list[str], files: list, pinned: set) -> int:
+    """Print the drift report (or the OK line) and return the exit code."""
     if violations:
         print("Constraint drift — these versions belong ONLY in constraints/shared.txt:\n", file=sys.stderr)
         for v in violations:
@@ -239,9 +274,38 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
-
-    print(f"OK: no constraint drift. {len(pinned)} packages guarded; {len(EXEMPT)} exempt.")
+    print(
+        f"OK: no constraint drift. {len(files)} requirements files examined; "
+        f"{len(pinned)} packages guarded; {len(EXEMPT)} exempt."
+    )
     return 0
+
+
+def _preflight() -> int:
+    """Return 2 when the constraints file or the requirements set is unusable, else 0."""
+    if not (ROOT / CONSTRAINTS).exists():
+        print(f"ERROR: {CONSTRAINTS} not found under the repo root.", file=sys.stderr)
+        return 2
+    if not constrained_packages():
+        print(f"ERROR: {CONSTRAINTS} pins no packages — nothing to guard.", file=sys.stderr)
+        return 2
+    if not requirement_files():
+        print("ERROR: no requirements files found under the repo root -- refusing to pass.", file=sys.stderr)
+        return 2
+    return 0
+
+
+def main() -> int:
+    code = _preflight()
+    if code:
+        return code
+    pinned = constrained_packages()
+    specs = constraint_specs()
+    files = requirement_files()
+    violations = find_violations(_declarations(files), pinned)
+    violations += unconstrained_bare_names(files, pinned)
+    violations += manifest_violations(manifest_files(), specs)
+    return _report(violations, files, pinned)
 
 
 if __name__ == "__main__":

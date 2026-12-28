@@ -13,6 +13,7 @@ Issue: #148 - Extract frontend analysis library (Phase 3 - 200 line reduction)
 
 import logging
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -231,11 +232,15 @@ class FrontendDebugger:
 
         result = AnalysisResult()
 
-        with sync_playwright() as p:
+        # Imported here: the module sits beside this file, which only a run of the scripts has on its path.
+        from browser_trust import browser_environment, deployment_ca
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, sync_playwright() as p:
             browser = p.chromium.launch(
                 headless=self.headless,
                 devtools=self.devtools,
                 args=self._get_browser_args(),
+                env=browser_environment(home, deployment_ca()),
             )
 
             context = browser.new_context(viewport={"width": self.viewport_width, "height": self.viewport_height})

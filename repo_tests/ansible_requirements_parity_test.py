@@ -15,7 +15,7 @@ The four ansible shapes, all of which really install:
 
   * an `ansible.builtin.pip` / `pip` task's `name:` (a string or a list);
   * `python_security_updates`, a `package: minimum_version` map that
-    `roles/dependency_patching` renders into a requirements file and pip-installs;
+    `roles/dependency_patching` renders into a requirements file (empty since #23870);
   * `packages.python` lists in `inventory/group_vars/*`;
   * `*_python_packages` list vars (`roles/slm_agent`).
 
@@ -132,7 +132,9 @@ _MIN_PIP_SITES = 15  # 17 carried at least one name: entry; 16 after #15684 (rol
 # dependency_patching's mirrored security map, roles/tts-worker's server dependencies) into
 # constraints/shared.txt, using this test's own `ansible_declarations()[0]`. A reduction, the
 # direction this shrink-guard must not mistake for a broken walk; the floor stays 2 under it.
-_MIN_ANSIBLE_DECLARATIONS = 69  # 107 before #15684, 85 after, 71 after #18060
+# 66: #23870 moved the last four floors of dependency_patching's map there as well (keras,
+# marshmallow, urllib3, werkzeug), 72 -> 68. The entries moved, no coverage was lost; again 2 under it.
+_MIN_ANSIBLE_DECLARATIONS = 66  # 107 before #15684, 85 after, 71 after #18060, 68 after #23870
 _MIN_REQUIREMENT_FILES = 30  # 34
 _MIN_REQUIREMENT_PACKAGES = 140  # 162
 # The resolver's own reach (#15629). `_MIN_DERIVED_BINDINGS` counts the venvs the

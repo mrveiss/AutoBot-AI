@@ -7,7 +7,7 @@
       'relative group rounded-md p-3 mb-2 transition-colors',
       isAgentCell
         ? 'border-l-2 bg-[var(--color-agent-draft-bg)] border-[var(--color-agent-draft-border)]'
-        : 'border border-border-default bg-bg-card',
+        : 'border border-autobot-border bg-autobot-bg-elevated',
     ]"
     @click="onCellClick"
     @keydown.alt.enter.prevent="isAgentCell && cell.streamState === 'complete' ? $emit('accept') : undefined"
@@ -44,7 +44,7 @@
     <div
       v-else-if="cell.contentType !== 'markdown'"
       data-testid="phase2-placeholder"
-      class="text-text-secondary text-sm italic py-4 text-center"
+      class="text-autobot-text-secondary text-sm italic py-4 text-center"
     >
       Rich render pending (Phase 2)
     </div>
@@ -60,9 +60,9 @@
       aria-busy="true"
       aria-label="Loading…"
     >
-      <div class="h-3 bg-bg-tertiary rounded w-3/4" />
-      <div class="h-3 bg-bg-tertiary rounded w-1/2" />
-      <div class="h-3 bg-bg-tertiary rounded w-5/6" />
+      <div class="h-3 bg-autobot-bg-tertiary rounded w-3/4" />
+      <div class="h-3 bg-autobot-bg-tertiary rounded w-1/2" />
+      <div class="h-3 bg-autobot-bg-tertiary rounded w-5/6" />
     </div>
 
     <!-- Partial stream: content + blinking cursor -->
@@ -74,7 +74,7 @@
         class="inline-block w-0.5 h-4 bg-current animate-[blink_1s_step-end_infinite] ml-0.5"
         aria-hidden="true"
       />
-      <p class="text-text-secondary text-xs mt-1" aria-live="polite">Writing…</p>
+      <p class="text-autobot-text-secondary text-xs mt-1" aria-live="polite">Writing…</p>
     </div>
 
     <!-- Error state content -->
@@ -95,7 +95,7 @@
       <button
         data-testid="btn-cancel-stream"
         aria-label="Cancel stream"
-        class="px-2 py-1 text-xs rounded border border-border-default hover:bg-bg-hover"
+        class="px-2 py-1 text-xs rounded border border-autobot-border hover:bg-autobot-bg-hover"
         @click.stop="$emit('cancel')"
       >
         Cancel
@@ -119,7 +119,7 @@
       <button
         data-testid="btn-edit"
         aria-label="Edit agent cell (Enter)"
-        class="px-2 py-1 text-xs rounded border border-border-default hover:bg-bg-hover"
+        class="px-2 py-1 text-xs rounded border border-autobot-border hover:bg-autobot-bg-hover"
         @click.stop="$emit('edit')"
       >
         ✎ Edit
@@ -127,7 +127,7 @@
       <button
         data-testid="btn-discard"
         aria-label="Discard agent cell (Esc)"
-        class="px-2 py-1 text-xs rounded border border-border-error text-error hover:bg-error-bg"
+        class="px-2 py-1 text-xs rounded border border-autobot-error text-autobot-error hover:bg-autobot-error-bg"
         @click.stop="$emit('discard')"
       >
         ✕ Discard
@@ -139,19 +139,19 @@
       <button
         data-testid="btn-keep-error"
         aria-label="Keep cell on error"
-        class="px-2 py-1 text-xs rounded border border-border-default hover:bg-bg-hover"
+        class="px-2 py-1 text-xs rounded border border-autobot-border hover:bg-autobot-bg-hover"
         @click.stop="$emit('keep')"
       >Keep</button>
       <button
         data-testid="btn-retry"
         aria-label="Retry stream"
-        class="px-2 py-1 text-xs rounded border border-border-default hover:bg-bg-hover"
+        class="px-2 py-1 text-xs rounded border border-autobot-border hover:bg-autobot-bg-hover"
         @click.stop="$emit('retry')"
       >Retry</button>
       <button
         data-testid="btn-discard-error"
         aria-label="Discard errored cell"
-        class="px-2 py-1 text-xs rounded border border-border-error text-error hover:bg-error-bg"
+        class="px-2 py-1 text-xs rounded border border-autobot-error text-autobot-error hover:bg-autobot-error-bg"
         @click.stop="$emit('discard')"
       >Discard</button>
     </div>

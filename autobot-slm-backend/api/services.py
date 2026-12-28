@@ -25,7 +25,7 @@ from api.orchestration import update_fleet_service_category
 from api.service_action_guard import FLEET_SERVICE_ACTION_ROUTE, NODE_SERVICE_ACTION_ROUTE, SERVICE_LOGS_ROUTE
 from api.service_ports import SERVICE_PORT_MAP
 from api.websocket import ws_manager
-from autobot_shared.ssot_config import config
+from autobot_shared.subprocess_reap import communicate_or_kill
 from models.database import Node, Service, ServiceConflict, SystemdState
 from models.fleet_schemas import FleetServiceActionResponse
 from models.schemas import (
@@ -40,7 +40,7 @@ from models.schemas import (
     ServiceResponse,
     ServiceScanResponse,
 )
-from services.auth import get_current_user
+from services.auth import get_current_user, get_current_user_or_registry_service
 from services.database import get_db
 from services.journal_fetch import JournalFetchTimeout, build_journal_command, fetch_service_journal
 from services.service_restart import (
@@ -51,10 +51,11 @@ from services.service_restart import (
     run_ansible_service_action,
 )
 from services.service_upsert import upsert_service
-from services.ssh_utils import ssh_destination_args, ssh_options
+from services.sync_restart import record_backend_start
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/nodes", tags=["services"])
+read_router = APIRouter(prefix="/nodes", tags=["services"])  # reads: see node_service_mounts
 
 
 async def _get_node_or_404(db: AsyncSession, node_id: str) -> Node:
@@ -78,33 +79,20 @@ async def _kill_orphan_on_port(node: Node, port: int) -> Tuple[bool, str]:
 
     Returns (killed_something, message).
     """
-    ssh_user = node.ssh_user or "autobot"
-    ssh_port = node.ssh_port or 22
-    ssh_key = config.path.ssh_key_path  # canonical inter-node key (#12429)
-
     # Command to find and kill process on port
     # Using fuser which is more reliable than lsof for this purpose
     kill_cmd = f"sudo -n fuser -k {port}/tcp 2>/dev/null || true"
 
-    ssh_cmd = [
-        "/usr/bin/ssh",
-        *ssh_options("StrictHostKeyChecking=accept-new", "ConnectTimeout=10", "BatchMode=yes"),
-        "-i",
-        ssh_key,
-        "-p",
-        str(ssh_port),
-        *ssh_destination_args(ssh_user, node.ip_address),
-        kill_cmd,
-    ]
-
     try:
         process = await asyncio.create_subprocess_exec(
-            *ssh_cmd,
+            *build_service_ssh_cmd(node, kill_cmd),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-
-        await asyncio.wait_for(process.communicate(), timeout=15.0)
+        await communicate_or_kill(process, timeout=15.0)
+        if process.returncode:  # the remote line always ends with 0, so this is ssh's own failure
+            logger.warning("Could not reach %s to free port %d: ssh exit %s", node.hostname, port, process.returncode)
+            return False, f"Could not kill orphan on port {port}"
         logger.info("Killed orphan processes on port %d on %s", port, node.hostname)
         return True, f"Killed orphan processes on port {port}"
 
@@ -202,17 +190,17 @@ async def _parse_ansible_service_facts(
     return discovered, created, updated
 
 
-@router.get("/{node_id}/services", response_model=ServiceListResponse)
+@read_router.get("/{node_id}/services", response_model=ServiceListResponse)
 async def list_node_services(
     node_id: str,
     db: Annotated[AsyncSession, Depends(get_db)],
-    _: Annotated[dict, Depends(get_current_user)],
+    _: Annotated[dict, Depends(get_current_user_or_registry_service)],
     status_filter: str | None = Query(None, alias="status"),
     search: str | None = Query(None),
     page: int = Query(1, ge=1),
     per_page: int = Query(50, ge=1, le=200),
 ) -> ServiceListResponse:
-    """List all services on a node."""
+    """List all services on a node (an admin session, or the backend's internal key: #23533)."""
     await _get_node_or_404(db, node_id)
 
     query = select(Service).where(Service.node_id == node_id)
@@ -225,7 +213,6 @@ async def list_node_services(
 
     query = query.order_by(Service.service_name)
 
-    # Count total
     count_query = select(func.count(Service.id)).where(Service.node_id == node_id)
     if status_filter:
         count_query = count_query.where(Service.status == status_filter)
@@ -235,7 +222,6 @@ async def list_node_services(
     count_result = await db.execute(count_query)
     total = count_result.scalar() or 0
 
-    # Paginate
     query = query.offset((page - 1) * per_page).limit(per_page)
     result = await db.execute(query)
     services = result.scalars().all()
@@ -264,10 +250,9 @@ async def scan_node_services(
         from services.playbook_executor import get_playbook_executor
 
         executor = get_playbook_executor()
-        ansible_target = node.ansible_target  # #1814
         result = await executor.execute_playbook(
             playbook_name="discover-services.yml",
-            limit=[ansible_target],
+            limit=[node_id],
         )
 
         if not result.get("success"):
@@ -277,7 +262,7 @@ async def scan_node_services(
 
         # Extract service facts from Ansible result
         # service_facts returns ansible_facts.services as a dict
-        services_data = result.get("facts", {}).get(ansible_target, {}).get("services", {})
+        services_data = result.get("facts", {}).get(node_id, {}).get("services", {})
 
         if not services_data:
             logger.warning("No service facts returned for %s", node.hostname)
@@ -546,18 +531,12 @@ async def restart_service(
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(get_current_user)],
 ) -> ServiceActionResponse:
-    """Restart a service on a node.
+    """Restart a service on a node; a service with a known port is stopped, its orphans killed, then started.
 
-    For services that bind to specific ports, this will:
-    1. Stop the service
-    2. Kill any orphaned processes on the port
-    3. Start the service
-
-    This ensures orphaned processes don't block the service from starting.
+    Restarting the user backend records its start time first, as the builtin updater does (#17421, #22946).
     """
     node = await _get_node_or_404(db, node_id)
-
-    # Check if service uses a known port - if so, do stop/kill/start
+    await record_backend_start([service_name])  # the new backend reads the old one's start time
     port = SERVICE_PORT_MAP.get(service_name)
     success, message = await _perform_port_aware_restart(node, service_name, port)
 

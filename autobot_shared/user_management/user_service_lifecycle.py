@@ -41,6 +41,7 @@ from autobot_shared.user_management.password_epoch import (
     DEACTIVATION_EPOCH_LEAD_SECONDS,
     PASSWORD_EPOCH_TTL_SECONDS,
     PasswordEpochMark,
+    PasswordEpochWriteError,
     get_password_epoch,
     set_password_epoch,
 )
@@ -76,9 +77,13 @@ class UserLifecycleMixin(UserServiceBase):
         return user
 
     def _check_current_password(self, user: UserCore, current_password: str | None, require_current: bool) -> None:
-        """Raise ``InvalidCredentialsError`` unless the current password verifies."""
-        if require_current and user.password_hash:
-            if not current_password or not self.verify_password(current_password, user.password_hash):
+        """Raise ``InvalidCredentialsError`` unless the current password verifies.
+
+        An account with no stored hash has nothing to verify against, so it is refused too (#23797).
+        """
+        if require_current:
+            stored = user.password_hash
+            if not stored or not current_password or not self.verify_password(current_password, stored):
                 raise InvalidCredentialsError("Current password is incorrect")
 
     async def change_password(
@@ -97,6 +102,8 @@ class UserLifecycleMixin(UserServiceBase):
         Raises:
             UserNotFoundError: the user does not exist.
             InvalidCredentialsError: the current password is wrong.
+            PasswordEpochWriteError: the old sessions could not be revoked; raised before the
+                caller's commit, so the transaction rolls back and the password stays (#23797).
         """
         user = await self._require_user(user_id)
         self._check_current_password(user, current_password, require_current)
@@ -112,6 +119,11 @@ class UserLifecycleMixin(UserServiceBase):
         """Revoke sessions opened with the old password; return the audit details."""
         invalidated_count = await self.invalidate_other_sessions(user_id, current_token)
         epoch = await set_password_epoch(username, in_redis=self.epoch_in_redis)
+        if epoch is None:  # never report a change that leaves the old sessions alive (#23797)
+            raise PasswordEpochWriteError(f"password not changed: no revocation recorded for subject={username}")
+        # And again once committed: a login that read the old hash before the commit can mint a later token (#23797).
+        # Lead 0: a lead would also void a sign-in with the new password made in the same second.
+        defer_until_commit(self.session, PasswordEpochMark(username, 0, self.epoch_in_redis), scope=True)
         return {
             "method": "user_initiated",
             "sessions_revoked_from": epoch,
@@ -164,6 +176,8 @@ class UserLifecycleMixin(UserServiceBase):
         user.is_active = active
         user.updated_at = now_utc()
         await self.session.flush()
+        # the team lookup hides an inactive user; so must every worker's cache (#20443)
+        await self._queue_membership_epoch_bumps(user)
         action = IdentityAuditAction.USER_ACTIVATED if active else IdentityAuditAction.USER_DEACTIVATED
         # Reactivation revokes nothing: the tokens from before stay void, the user signs in again (#20443).
         details = {} if active else {**handover, **self._revoke_tokens_after_commit(user.username)}
@@ -284,9 +298,10 @@ class UserLifecycleMixin(UserServiceBase):
     async def _queue_membership_epoch_bumps(self, user: UserCore) -> None:
         """Queue a post-commit membership-epoch bump for every organisation *user* holds a team in (#19670).
 
-        Called BEFORE a hard delete: the ``team_memberships`` rows cascade away with the user, so
-        the organisations are read while the rows still exist. The user's own organisation is
-        included because the cached memberships are keyed by it.
+        Called on hard delete, soft delete, deactivation and reactivation (#20443): ``get_user_teams`` hides an
+        inactive user, so every worker's cache of those teams must drop. On a hard delete it runs BEFORE the
+        ``team_memberships`` rows cascade away with the user, so the organisations are read while they exist.
+        The user's own organisation is included because the cached memberships are keyed by it.
         """
         rows = await self.session.execute(
             select(Team.org_id)
@@ -332,9 +347,9 @@ class UserLifecycleMixin(UserServiceBase):
         else:
             user.deleted_at = user.deleted_at or now_utc()
             user.is_active = False
+            await self._queue_membership_epoch_bumps(user)  # same set as a hard delete (#20443)
         await self.session.flush()
         details.update(self._revoke_tokens_after_commit(user.username))  # after the reassign and the delete
-
         await self._audit_log(IdentityAuditAction.USER_DELETED, AuditResourceType.USER, user_id, details)
         logger.info("Deleted user: %s (hard=%s, reassign_to=%s)", user_id, hard_delete, reassign_to)
         return True

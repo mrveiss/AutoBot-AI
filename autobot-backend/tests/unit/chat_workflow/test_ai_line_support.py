@@ -26,7 +26,8 @@ def ai_line_world(stored=None, slm_relaxed=None, store_unavailable=False):
     with (
         patch.object(ab, "fetch_slm_policy_json", AsyncMock(return_value=slm_relaxed)),
         patch("services.ai_line_enforcement._stored", _stored),
-        patch("services.ai_line_enforcement._file_hold", filed),
+        # Any approval row filed while the guard runs counts: it is the second value ``arun_guard`` returns.
+        patch("services.approval_gate_service.ApprovalGateService.create_approval", filed),
         patch("services.ai_line_enforcement.audit_log", AsyncMock(return_value=True)),
     ):
         yield filed
@@ -48,6 +49,13 @@ async def arun_guard(tool_call, ctx, results, verified_company=True, **world):
     with ai_line_world(**world) as filed:
         message = await enforce_ai_line(tool_call, ctx, results)
     return message, filed.await_count
+
+
+def hold_kind(message):
+    """``"held"`` (needs a person's yes), ``"refused"`` (no yes lifts it) or ``None`` (the call runs) (#23111)."""
+    if message is None:
+        return None
+    return "held" if message.metadata.get("needs_approval") is True else "refused"
 
 
 def run_guard(tool_call, ctx, results, **world):

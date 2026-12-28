@@ -10,10 +10,10 @@
  * for a fleet endpoint; only the client page path and query are configured here.
  */
 
-import { getEnvPositiveInt } from '@autobot/ui'
+import { getEnvPositiveInt, getEnvRootPath } from '@autobot/ui'
 
 /** Path of the noVNC client page on a websockify host. */
-export const VNC_CLIENT_PATH: string = import.meta.env.VITE_VNC_CLIENT_PATH || '/vnc.html'
+export const VNC_CLIENT_PATH: string = getEnvRootPath(import.meta.env, 'VITE_VNC_CLIENT_PATH', '/vnc.html')
 
 /** Query string that makes the embedded client connect and fit on load. */
 export const VNC_CLIENT_QUERY: string = import.meta.env.VITE_VNC_CLIENT_QUERY || 'autoconnect=true&resize=scale'

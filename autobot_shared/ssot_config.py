@@ -46,19 +46,23 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, ClassVar, Dict, FrozenSet, List
 
-from pydantic import AliasChoices, BeforeValidator, Field, field_validator
+from pydantic import AliasChoices, BeforeValidator, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from autobot_shared import deployment_profile as _profile  # #19315/#19316: environment/mode/debug home
 from autobot_shared import postgres_identity as _pg
 from autobot_shared.env_utils import env_int_clamped
-from autobot_shared.log_dir import LOGS_DIR_DEFAULT, resolve_logs_dir
+from autobot_shared.log_dir import DEFAULT_LOG_LEVEL, LOGS_DIR_DEFAULT, resolve_logs_dir
 from autobot_shared.paths import install_base_dir, project_root
 from autobot_shared.secret_redaction import RedactedReprMixin
 from autobot_shared.ssot_chat_graph_settings import ChatGraphSettings
-from autobot_shared.ssot_codebase_index import CodebaseIndexSettings
+from autobot_shared.ssot_checked_values import LowerCase, PositiveSecondsSettings
+from autobot_shared.ssot_claude_cli import ClaudeCliSettings
 from autobot_shared.ssot_company_os_flags import CompanyOsFeatureFlags
 from autobot_shared.ssot_llm_oauth_config import LlmOAuthConfig
+from autobot_shared.ssot_misc_settings import MiscSplitSettings
+from autobot_shared.ssot_ollama_host import OllamaAddressSettings, apply_ollama_address, without_blank_ollama_host
+from autobot_shared.ssot_paths import ssot_env_file
 from autobot_shared.ssot_reachable_host import HostOrDefault
 from autobot_shared.ssot_role_mirrors import (  # #19319: SSOT defaults an Ansible role mirrors
     NOVNC_PATH_DEFAULT,
@@ -70,23 +74,11 @@ from autobot_shared.ssot_role_mirrors import (  # #19319: SSOT defaults an Ansib
 )
 from autobot_shared.ssot_ssh import SSHIdentitySettings
 from autobot_shared.ssot_tls import TLSConfig, TLSMode
-from autobot_shared.ssot_tracing_settings import TracingSettings
+from autobot_shared.ssot_web_research import ThirdPartyReachSettings
 
 _Env = Annotated[str, BeforeValidator(_profile.env_field), Field(validation_alias=AliasChoices(*_profile.ENV_NAMES))]
-# Determine project root for .env file location.
-# The resolution itself lives in ``autobot_shared.paths`` (#13149) so that the
-# 50-odd standalone tooling scripts that also need the project root can ask for
-# it without importing this module, which builds every pydantic settings model.
-# Keeping one implementation is the point: the same defect was fixed in
-# isolation twice (#4945, #13092) and both times failed to propagate.
-PROJECT_ROOT = project_root()
-
-
-def default_audit_log_file() -> str:
-    """The ONE definition of the audit-log default (#14070): was ALSO spelled out
-    as ``security_layer._AUDIT_LOG_FILE_DEFAULT``, kept in step by an equality
-    test -- agreement today, not derivation. A function, so it stays lazy."""
-    return str(resolve_logs_dir() / "audit.log")  # #20894
+# A root-relative URL path: one leading slash however the env value is written (#22144).
+_RootPath = Annotated[str, BeforeValidator(lambda v: "/" + str(v).lstrip("/"))]
 
 
 # Default model constants - single source of truth for fallback values (#2553)
@@ -166,30 +158,31 @@ class VMConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
 
     # Issue #2953: Defaults changed to 127.0.0.1 for single-host installs.
-    # Distributed installs override these via AUTOBOT_*_HOST env vars in .env.
+    # Distributed installs override these via AUTOBOT_*_HOST env vars in .env; .env.base ships them blank (#23766).
     main: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_BACKEND_HOST")
     main_bind: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_BACKEND_BIND_HOST")  # listen address (#18810)
-    frontend: str = Field(default="127.0.0.1", alias="AUTOBOT_FRONTEND_HOST")
-    npu: str = Field(default="127.0.0.1", alias="AUTOBOT_NPU_WORKER_HOST")
-    redis: str = Field(default="127.0.0.1", alias="AUTOBOT_REDIS_HOST")
-    aistack: str = Field(default="127.0.0.1", alias="AUTOBOT_AI_STACK_HOST")
-    chromadb: str = Field(default="127.0.0.1", alias="AUTOBOT_CHROMADB_HOST")
-    browser: str = Field(default="127.0.0.1", alias="AUTOBOT_BROWSER_SERVICE_HOST")
+    frontend: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_FRONTEND_HOST")
+    npu: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_NPU_WORKER_HOST")
+    redis: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_REDIS_HOST")
+    aistack: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_AI_STACK_HOST")
+    chromadb: str = Field(default="127.0.0.1", alias="AUTOBOT_CHROMADB_HOST")  # blank = the local store
+    browser: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_BROWSER_SERVICE_HOST")
     tts: str = Field(default="127.0.0.1", alias="AUTOBOT_TTS_WORKER_HOST")
     slm: str = Field(default="127.0.0.1", alias="AUTOBOT_SLM_HOST")  # Issue #768, #2953
-    ollama: str = Field(default="127.0.0.1", alias="AUTOBOT_OLLAMA_HOST")
+    ollama: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_OLLAMA_HOST")
+    _blank_ollama_host = model_validator(mode="before")(without_blank_ollama_host)  # blank is unset (#18357)
 
 
 class PortConfig(RedactedSettings):
     """Service port configuration."""
 
-    model_config = SettingsConfigDict(env_file=str(PROJECT_ROOT / ".env"), env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
 
     backend: int = Field(default=8001, alias="AUTOBOT_BACKEND_PORT")
     frontend: int = Field(default=5173, alias="AUTOBOT_FRONTEND_PORT")  # Vite dev server only (#19326)
@@ -197,9 +190,9 @@ class PortConfig(RedactedSettings):
     redis: int = Field(default=6379, alias="AUTOBOT_REDIS_PORT")
     ollama: int = Field(default=11434, alias="AUTOBOT_OLLAMA_PORT")
     vnc: int = Field(default=6080, alias="AUTOBOT_VNC_PORT")
-    # Raw VNC protocol port (x11vnc), NOT the noVNC web port above (#14173):
-    # roles/vnc/defaults/main.yml computes 5900 + vnc_display (default 1 -> 5901),
-    # as does status-all-vms.sh. network-config.sh's old 5902 was the outlier.
+    vnc_client_path: _RootPath = Field(default="/vnc.html", alias="AUTOBOT_VNC_CLIENT_PATH")  # noVNC page (#22144)
+    # Raw VNC protocol port (x11vnc), NOT the noVNC web port above (#14173); network-config.sh's old 5902 was off:
+    # roles/vnc/defaults/main.yml computes 5900 + vnc_display (default 1 -> 5901), as does status-all-vms.sh.
     vnc_server: int = Field(default=5901, alias="AUTOBOT_VNC_SERVER_PORT")
     vnc_base: int = Field(default=5900, alias="AUTOBOT_VNC_BASE_PORT")  # RFB port 5900 + display (#22146)
     browser: int = Field(default=9001, alias="AUTOBOT_BROWSER_SERVICE_PORT")  # Issue #4052: 9001; 3000 is Grafana
@@ -348,7 +341,7 @@ class LLMConfig(RedactedSettings, ChatGraphSettings):
     llamaindex_llm_provider: str = Field(default="ollama", alias="AUTOBOT_LLAMAINDEX_LLM_PROVIDER")
     llamaindex_llm_endpoint: str = Field(default="http://127.0.0.1:11434", alias="AUTOBOT_LLAMAINDEX_LLM_ENDPOINT")
     llamaindex_llm_model: str = Field(default=DEFAULT_LLM_MODEL, alias="AUTOBOT_LLAMAINDEX_LLM_MODEL")
-    llamaindex_embedding_provider: str = Field(default="ollama", alias="AUTOBOT_LLAMAINDEX_EMBEDDING_PROVIDER")
+    llamaindex_embedding_provider: LowerCase = Field(default="ollama", alias="AUTOBOT_LLAMAINDEX_EMBEDDING_PROVIDER")
     llamaindex_embedding_endpoint: str = Field(
         default="http://127.0.0.1:11434", alias="AUTOBOT_LLAMAINDEX_EMBEDDING_ENDPOINT"
     )
@@ -549,17 +542,16 @@ class LLMConfig(RedactedSettings, ChatGraphSettings):
         return self.get_endpoint_for_provider(provider)
 
 
-class TimeoutConfig(RedactedSettings):
+class TimeoutConfig(RedactedSettings, PositiveSecondsSettings):
     """
     Timeout configuration — all values in seconds unless noted.
 
-    Fields are env-overridable via AUTOBOT_TIMEOUT_* variables.  The
-    existing AUTOBOT_API_TIMEOUT / AUTOBOT_LLM_TIMEOUT / … aliases are
-    preserved for backward compatibility.
+    Fields are env-overridable via AUTOBOT_TIMEOUT_* variables. The existing AUTOBOT_API_TIMEOUT /
+    AUTOBOT_LLM_TIMEOUT / … aliases are preserved for backward compatibility.
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -707,7 +699,7 @@ class RedisConfig(RedactedSettings):
     """Redis database configuration."""
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -749,7 +741,7 @@ class CacheCoordinatorConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -782,7 +774,7 @@ class CacheRedisConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -816,7 +808,7 @@ class CacheL1Config(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -876,7 +868,7 @@ class CacheL2Config(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -921,7 +913,7 @@ class CacheL2Config(RedactedSettings):
         alias="AUTOBOT_KB_DEDUP_THRESHOLD",
         description=(
             "Cosine similarity threshold for KB fact deduplication (0.5-1.0). "
-            "Facts whose nearest ChromaDB neighbour exceeds this score are skipped."
+            "Applies where a caller asks for it: a single fact whose nearest neighbour exceeds this score is skipped."
         ),
     )
 
@@ -946,7 +938,7 @@ class CacheConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -966,7 +958,7 @@ class AuthConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -1079,7 +1071,7 @@ class PermissionMode(str, Enum):
     - ACCEPT_EDITS: Auto-approve file edit operations for session
     - PLAN: Read-only mode - no modifications allowed
     - DONT_ASK: Auto-approve all commands (ADMIN ONLY - dangerous)
-    - BYPASS: Skip all security checks (ADMIN ONLY - very dangerous)
+    - BYPASS: Skip every question; deny rules still refuse (ADMIN ONLY)
     """
 
     DEFAULT = "default"
@@ -1111,7 +1103,7 @@ class PermissionConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -1150,9 +1142,9 @@ class PermissionConfig(RedactedSettings):
 
     # Permission rules file path (relative to project root)
     rules_file: str = Field(
-        default="config/permission_rules.yaml",
+        default="",
         alias="AUTOBOT_PERMISSION_RULES_FILE",
-        description="Path to permission rules YAML file",
+        description="Extra permission rules YAML file, added to the base ruleset",
     )
 
     # Admin-only modes - users without admin role cannot use these
@@ -1190,7 +1182,7 @@ class DatabasePoolConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -1225,7 +1217,7 @@ class DatabasePoolConfig(RedactedSettings):
     )
 
 
-class PathConfig(RedactedSettings, SSHIdentitySettings):
+class PathConfig(RedactedSettings, SSHIdentitySettings, ClaudeCliSettings):
     """File-system path configuration.
 
     Provides a single source of truth for well-known AutoBot directories so
@@ -1234,24 +1226,23 @@ class PathConfig(RedactedSettings, SSHIdentitySettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
 
     # Installation root — all derived paths use this as their base.
     #
-    # Default is lazily resolved via the canonical ``project_root()`` (#13149,
-    # #14050) rather than frozen at import time to a hardcoded literal: a real
-    # Ansible deployment always sets AUTOBOT_BASE_DIR explicitly (see
-    # ansible/roles/backend/templates/backend.env.j2), so this default only
-    # governs the *unset* case — a developer running from a checkout, who must
-    # resolve into the checkout rather than into the live install.
+    # Default is lazily resolved via the canonical ``project_root()`` (#13149, #14050) rather than frozen at import
+    # time to a hardcoded literal: a real Ansible deployment always sets AUTOBOT_BASE_DIR explicitly (see
+    # ansible/roles/backend/templates/backend.env.j2), so this default only governs the *unset* case — a developer
+    # running from a checkout, who must resolve into the checkout rather than into the live install.
     base_dir: str = Field(default_factory=lambda: str(install_base_dir()), alias="AUTOBOT_BASE_DIR")
 
     # Well-known sub-directories (relative to base_dir unless absolute); override via AUTOBOT_PLUGINS_DIR etc.
     plugins_dir: str = Field(default="plugins", alias="AUTOBOT_PLUGINS_DIR")
     data_dir: str = Field(default="data", alias="AUTOBOT_DATA_DIR")
+    workspaces_dir: str = Field(default="", alias="AUTOBOT_WORKSPACES_DIR")  # #23105: session workspaces root
     logs_dir: str = Field(default=LOGS_DIR_DEFAULT, alias="AUTOBOT_LOGS_DIR")  # #20894: unset -> resolver
     models_dir: str = Field(default="models", alias="AUTOBOT_MODELS_DIR")
     docs_dir: str = Field(default="docs", alias="AUTOBOT_DOCS_DIR")
@@ -1290,13 +1281,7 @@ class PathConfig(RedactedSettings, SSHIdentitySettings):
         validation_alias=AliasChoices("AUTOBOT_SSH_KEY_PATH", "SLM_SSH_KEY"),
     )
 
-    # Override for the `claude` CLI binary (LLC claude_code adapter, GH#12478); empty =
-    # PATH, then per-user install locations (set it when ~/.local/bin is off the service PATH).
-    claude_cli_path: str = Field(default="", alias="AUTOBOT_CLAUDE_CLI_PATH")
-    # Claude Code user-level config dir (agents/, skills/); empty = ~/.claude of the backend account.
-    claude_config_dir: str = Field(
-        default="", validation_alias=AliasChoices("AUTOBOT_CLAUDE_CONFIG_DIR", "CLAUDE_CONFIG_DIR")
-    )
+    system_config_dir: str = Field(default="/etc/autobot", alias="AUTOBOT_SYSTEM_CONFIG_DIR")  # secret env files
 
     def resolve(self, relative: str) -> Path:
         """Resolve a path relative to base_dir."""
@@ -1356,7 +1341,7 @@ class PathConfig(RedactedSettings, SSHIdentitySettings):
         return Path(self.management_ssh_key_path)
 
 
-class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
+class MiscConfig(RedactedSettings, MiscSplitSettings):
     """Miscellaneous/unmapped environment variables.
 
     This class collects all env vars not yet migrated to structured config sections.
@@ -1368,7 +1353,7 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     NON_CREDENTIAL_FIELDS: ClassVar[FrozenSet[str]] = frozenset({"speculation_num_tokens"})
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -1383,8 +1368,6 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     api_key: str = Field(default="", alias="API_KEY")
     # #11681: restore pre-#7437 default (1000) — 0 silently disabled the AST cache
     ast_cache_max_size: int = Field(default=1000, alias="AST_CACHE_MAX_SIZE")
-    # #14050 lazy, not a live-install literal frozen at import; #14070 via the module global.
-    audit_log_file: str = Field(default_factory=lambda: default_audit_log_file(), alias="AUTOBOT_AUDIT_LOG_FILE")
     # #11834: restore pre-#7437 autoresearch defaults — ""/0 defaults made
     # AutoResearchConfig() crash on int("")/float("") and silently zeroed
     # timeouts/thresholds (same class as #11681).
@@ -1445,10 +1428,7 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     chat_history_file: str = Field(default="", alias="AUTOBOT_CHAT_HISTORY_FILE")
     chat_recent_max_entries: str = Field(default="", alias="AUTOBOT_CHAT_RECENT_MAX_ENTRIES")
     chat_session_cache_ttl: str = Field(default="", alias="AUTOBOT_CHAT_SESSION_CACHE_TTL")
-    contradiction_surface_threshold: str = Field(
-        default="",
-        alias="AUTOBOT_CONTRADICTION_SURFACE_THRESHOLD",
-    )
+    contradiction_surface_threshold: str = Field(default="", alias="AUTOBOT_CONTRADICTION_SURFACE_THRESHOLD")
     # #13884: fraction of a paginated document's pages that must carry a text
     # layer before the extraction is treated as usable. Below it the document is
     # reported as having no usable text layer rather than as a successful
@@ -1458,10 +1438,7 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     # The ratio alone counts a page as readable when it carries a single
     # character, which a page-number stamp, Bates number, or filename footer
     # satisfies on every page of a scan. This floor catches that shape.
-    document_min_chars_per_page: str = Field(
-        default="",
-        alias="AUTOBOT_DOCUMENT_MIN_CHARS_PER_PAGE",
-    )
+    document_min_chars_per_page: str = Field(default="", alias="AUTOBOT_DOCUMENT_MIN_CHARS_PER_PAGE")
     # #13896: rasterization resolution for the OCR fallback. 150 DPI is the
     # usual cause of OCR failures that get blamed on the engine; 300 is the
     # scanning baseline tesseract's own documentation assumes.
@@ -1486,7 +1463,6 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     # documents for a guaranteed CPU ceiling.
     document_ocr_enabled: str = Field(default="", alias="AUTOBOT_DOCUMENT_OCR_ENABLED")
     chat_ssot_strict: str = Field(default="", alias="AUTOBOT_CHAT_SSOT_STRICT")
-    chat_timeout: int = Field(default=30, alias="AUTOBOT_CHAT_TIMEOUT")
     chromadb_auth_token: str = Field(
         default="",
         alias="AUTOBOT_CHROMADB_AUTH_TOKEN",
@@ -1608,7 +1584,6 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     llm_key_rotation_grace_secs: str = Field(default="", alias="AUTOBOT_LLM_KEY_ROTATION_GRACE_SECS")
     llm_key_rotation_interval_minutes: str = Field(default="", alias="AUTOBOT_LLM_KEY_ROTATION_INTERVAL_MINUTES")
     llm_models_yaml: str = Field(default="", alias="AUTOBOT_LLM_MODELS_YAML")
-    llm_temperature: str = Field(default="", alias="AUTOBOT_LLM_TEMPERATURE")
     log_backup_count: int = Field(default=5, alias="AUTOBOT_LOG_BACKUP_COUNT")
     log_max_bytes: int = Field(default=52428800, alias="AUTOBOT_LOG_MAX_BYTES")
     # #13263: deliberately NO default. The pre-#7437 value was "dev", but a
@@ -1639,11 +1614,11 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     voice_disabled_tools: str = Field(default="", alias="AUTOBOT_VOICE_DISABLED_TOOLS")
     voice_realtime_model: str = Field(default="gpt-realtime-2", alias="AUTOBOT_VOICE_REALTIME_MODEL")
     voice_realtime_provider: str = Field(
-        default="openai",
+        default="",
         alias="AUTOBOT_VOICE_REALTIME_PROVIDER",
         description=(
-            "Active realtime voice provider (#9025): openai | gemini | elevenlabs | ultravox. "
-            "Default openai keeps current behaviour; unconfigured/unknown selections fall back to openai."
+            "Realtime voice provider (#9025): openai | gemini | elevenlabs | ultravox. Unset means none: "
+            "audio goes only to a provider chosen here, with no default and no fallback (#17736)."
         ),
     )
     voice_realtime_max_seconds: int = Field(
@@ -1669,7 +1644,6 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     meta_agent_llm_model: str = Field(default="", alias="AUTOBOT_META_AGENT_LLM_MODEL")
     meta_agent_max_module_lines: int = Field(default=500, alias="AUTOBOT_META_AGENT_MAX_MODULE_LINES")
     meta_agent_test_timeout: int = Field(default=60, alias="AUTOBOT_META_AGENT_TEST_TIMEOUT")
-    ollama_url: str = Field(default="", alias="AUTOBOT_OLLAMA_URL")
     postgres_db: str = Field(default=_pg.USERS_DB_NAME, alias="AUTOBOT_POSTGRES_DB")  # #19320
     postgres_host: str = Field(default=_pg.USERS_DB_HOST, alias="AUTOBOT_POSTGRES_HOST")  # #19320
     postgres_password: str = Field(default="", alias="AUTOBOT_POSTGRES_PASSWORD")
@@ -1684,82 +1658,6 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     redis_memory_db: str = Field(default="", alias="AUTOBOT_REDIS_MEMORY_DB")
     redis_task_db: str = Field(default="", alias="AUTOBOT_REDIS_TASK_DB")
     redis_url: str = Field(default="", alias="AUTOBOT_REDIS_URL")
-    # #11834: restore pre-#7437 defaults — checkpoints were enabled by default
-    # ("true") with a 300s timeout; False/0 silently disabled HITL checkpoints.
-    research_checkpoints_enabled: bool = Field(default=True, alias="AUTOBOT_RESEARCH_CHECKPOINTS_ENABLED")
-    research_checkpoint_timeout: int = Field(default=300, alias="AUTOBOT_RESEARCH_CHECKPOINT_TIMEOUT")
-    # #12622: ResearchOrchestrator (/research) budget bounds — hard caps so a
-    # single request can never cascade into an unbounded fetch/LLM-call chain.
-    research_max_sources: int = Field(default=5, alias="AUTOBOT_RESEARCH_MAX_SOURCES")
-    research_max_content_chars: int = Field(default=8000, alias="AUTOBOT_RESEARCH_MAX_CONTENT_CHARS")
-    research_fetch_timeout_seconds: float = Field(default=15.0, alias="AUTOBOT_RESEARCH_FETCH_TIMEOUT_SECONDS")
-    # Quarantine collection name (design doc §5/§9): web-research facts land
-    # here, invisible to general chat/RAG, until Phase 1's promotion gate.
-    research_quarantine_collection: str = Field(default="research", alias="AUTOBOT_RESEARCH_QUARANTINE_COLLECTION")
-    # #12623: N-source corroboration + promotion gate. Every tunable number is
-    # a config field (never a literal in services/claim_verifier.py or
-    # services/research/orchestrator.py). K = minimum independent agreeing
-    # sources before a claim can ever be marked verified — single-source
-    # claims are never promoted regardless of confidence (design §9 Phase 1).
-    research_corroboration_min_sources: int = Field(default=2, alias="AUTOBOT_RESEARCH_CORROBORATION_MIN_SOURCES")
-    # Confidence assigned when exactly K independent sources agree.
-    research_corroboration_confidence_base: float = Field(
-        default=0.75, alias="AUTOBOT_RESEARCH_CORROBORATION_CONFIDENCE_BASE"
-    )
-    # Confidence increment per additional agreeing independent source beyond K.
-    research_corroboration_confidence_per_source: float = Field(
-        default=0.05, alias="AUTOBOT_RESEARCH_CORROBORATION_CONFIDENCE_PER_SOURCE"
-    )
-    # Hard cap so confidence never reaches false certainty (1.0).
-    research_corroboration_confidence_cap: float = Field(
-        default=0.95, alias="AUTOBOT_RESEARCH_CORROBORATION_CONFIDENCE_CAP"
-    )
-    # Minimum corroboration confidence required to promote a fact out of quarantine.
-    research_promotion_confidence_threshold: float = Field(
-        default=0.75, alias="AUTOBOT_RESEARCH_PROMOTION_CONFIDENCE_THRESHOLD"
-    )
-    # Collection metadata value written on promoted facts (must differ from
-    # ``research_quarantine_collection`` so the chat-RAG ``$ne`` filter admits it).
-    research_promoted_collection: str = Field(default="general", alias="AUTOBOT_RESEARCH_PROMOTED_COLLECTION")
-    # How many candidate corroborating facts to retrieve per material claim.
-    research_corroboration_search_top_k: int = Field(default=5, alias="AUTOBOT_RESEARCH_CORROBORATION_SEARCH_TOP_K")
-    # Timeout for the adversarial agreement-classification LLM call.
-    research_corroboration_classify_timeout_seconds: float = Field(
-        default=20.0, alias="AUTOBOT_RESEARCH_CORROBORATION_CLASSIFY_TIMEOUT_SECONDS"
-    )
-    # #12624: Planner loop (decompose / skip-known / prune / saturation stop).
-    # Every bound below is enforced by the loop's own control flow, not merely
-    # consulted (design: a mis-scored branch or a garbage LLM response must
-    # never cause unbounded iteration/spend).
-    # Hard round cap — the backstop that terminates the loop even if
-    # plateau detection never fires (e.g. every branch keeps scoring high).
-    research_planner_max_rounds: int = Field(default=5, alias="AUTOBOT_RESEARCH_PLANNER_MAX_ROUNDS")
-    # Branch-count limit: max sub-questions the LLM decomposition may return
-    # per round (also the fallback-safe truncation point for a garbage/over-long
-    # LLM response).
-    research_planner_max_subquestions_per_round: int = Field(
-        default=4, alias="AUTOBOT_RESEARCH_PLANNER_MAX_SUBQUESTIONS_PER_ROUND"
-    )
-    # Expected-value threshold below which a decomposed sub-question is pruned
-    # before spending a search on it (design §4.3).
-    research_planner_prune_threshold: float = Field(default=0.3, alias="AUTOBOT_RESEARCH_PLANNER_PRUNE_THRESHOLD")
-    # Skip-known confidence threshold: a sub-question is skipped only when an
-    # existing KB fact answers it at >= this confidence. Kept as its own
-    # tunable (distinct from the #12623 promotion threshold) because skipping
-    # is a correctness risk in the opposite direction from pruning — too low a
-    # value lets a wrong/stale fact suppress real re-investigation.
-    research_planner_skip_known_confidence_threshold: float = Field(
-        default=0.75, alias="AUTOBOT_RESEARCH_PLANNER_SKIP_KNOWN_CONFIDENCE_THRESHOLD"
-    )
-    # Saturation/plateau: consecutive no-new-fact rounds required to stop early.
-    research_planner_plateau_window: int = Field(default=2, alias="AUTOBOT_RESEARCH_PLANNER_PLATEAU_WINDOW")
-    # Total search/fetch budget for one /research run across ALL rounds — the
-    # hard ceiling that bounds real spend regardless of round/branch counts.
-    research_planner_max_total_sources: int = Field(default=15, alias="AUTOBOT_RESEARCH_PLANNER_MAX_TOTAL_SOURCES")
-    # Timeout for the decomposition LLM call.
-    research_planner_decompose_timeout_seconds: float = Field(
-        default=20.0, alias="AUTOBOT_RESEARCH_PLANNER_DECOMPOSE_TIMEOUT_SECONDS"
-    )
     routing_model: str = Field(default="", alias="AUTOBOT_ROUTING_MODEL")
     run_jwt: str = Field(default="", alias="AUTOBOT_RUN_JWT")
     schema_dir: str = Field(default="", alias="AUTOBOT_SCHEMA_DIR")
@@ -1803,16 +1701,6 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     novnc_bind_host: str = Field(default="127.0.0.1", alias="AUTOBOT_NOVNC_BIND_HOST")  # per-session websockify
     vosk_model_path: str = Field(default="", alias="AUTOBOT_VOSK_MODEL_PATH")
     weak_cache_size: int = Field(default=128, alias="AUTOBOT_WEAK_CACHE_SIZE")
-    web_fetch_cache_ttl: str = Field(default="", alias="AUTOBOT_WEB_FETCH_CACHE_TTL")
-    web_fetch_max_bytes: int = Field(default=0, alias="AUTOBOT_WEB_FETCH_MAX_BYTES")
-    # #13019: bounds redirect-hop count for the pinned-redirect SSRF fetch path
-    # shared by web_fetch/fetcher.py and media/link/pipeline.py.
-    web_fetch_max_redirects: int = Field(default=0, alias="AUTOBOT_WEB_FETCH_MAX_REDIRECTS")
-    # #13021: caps media/link/pipeline.py's BeautifulSoup fallback fetch body
-    # size (streamed/enforced during read, not post-hoc) — distinct from the
-    # generic web_fetch_max_bytes cap above since this pipeline's fallback is
-    # a smaller, dedicated 1 MB HTML-download bound.
-    link_pipeline_max_content_bytes: int = Field(default=1_000_000, alias="AUTOBOT_LINK_PIPELINE_MAX_CONTENT_BYTES")
     celery_broker_url: str = Field(default="", alias="CELERY_BROKER_URL")
     celery_result_backend: str = Field(default="", alias="CELERY_RESULT_BACKEND")
     ci: str = Field(default="", alias="CI")
@@ -1872,7 +1760,7 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     jenkins_url: str = Field(default="", alias="JENKINS_URL")
     keras_backend: str = Field(default="", alias="KERAS_BACKEND")
     layer_inference_model: str = Field(default="", alias="LAYER_INFERENCE_MODEL")
-    log_level: str = Field(default="INFO", alias="LOG_LEVEL")  # #13264 batch 3
+    log_level: str = Field(default=DEFAULT_LOG_LEVEL, alias="LOG_LEVEL")  # #13264 batch 3
     master_key: str = Field(default="", alias="MASTER_KEY")
     mcp_isolation_mode: str = Field(default="inprocess", alias="MCP_ISOLATION_MODE")
     mcp_registry_cache_enabled: bool = Field(default=True, alias="MCP_REGISTRY_CACHE_ENABLED")
@@ -1895,7 +1783,7 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     # Restoring the "1" default is #13263's call and is left to that issue.
     mcp_run_jwt_enforce: str = Field(default="", alias="MCP_RUN_JWT_ENFORCE")
     mcp_worker_cpu_seconds: int = Field(default=0, alias="MCP_WORKER_CPU_SECONDS")
-    mcp_worker_log_level: str = Field(default="INFO", alias="MCP_WORKER_LOG_LEVEL")
+    mcp_worker_log_level: str = Field(default=DEFAULT_LOG_LEVEL, alias="MCP_WORKER_LOG_LEVEL")
     mcp_worker_mem_mb: int = Field(default=0, alias="MCP_WORKER_MEM_MB")
     mcp_worker_nofile: str = Field(default="", alias="MCP_WORKER_NOFILE")
     mistral_api_base_url: str = Field(default="", alias="MISTRAL_API_BASE_URL")
@@ -1904,8 +1792,6 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     nous_api_base_url: str = Field(default="", alias="NOUS_API_BASE_URL")
     nous_api_key: str = Field(default="", alias="NOUS_API_KEY")
     nous_default_model: str = Field(default="", alias="NOUS_DEFAULT_MODEL")
-    ollama_host: str = Field(default="127.0.0.1", alias="OLLAMA_HOST")
-    ollama_url: str = Field(default="", alias="OLLAMA_URL")  # type: ignore[no-redef]  # GH#7105
     openai_api_base_url: str = Field(default="", alias="OPENAI_API_BASE_URL")
     openrouter_api_base_url: str = Field(default="", alias="OPENROUTER_API_BASE_URL")
     openrouter_api_key: str = Field(default="", alias="OPENROUTER_API_KEY")
@@ -1972,6 +1858,9 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     service_key_file: str = Field(default="", alias="SERVICE_KEY_FILE")
     shell: str = Field(default="", alias="SHELL")
     slack_approvals_channel: str = Field(default="", alias="SLACK_APPROVALS_CHANNEL")
+    # Comma-separated Slack user ids allowed to decide an agent-loop approval when the
+    # session has no Slack remote target (#23292). Empty admits nobody.
+    slack_approver_ids: str = Field(default="", alias="SLACK_APPROVER_IDS")
     slack_bot_token: str = Field(default="", alias="SLACK_BOT_TOKEN")
     discord_bot_token: str = Field(default="", alias="DISCORD_BOT_TOKEN")
     slack_notifications_channel: str = Field(default="", alias="SLACK_NOTIFICATIONS_CHANNEL")
@@ -2016,14 +1905,13 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     transformers_offline: bool = Field(default=False, alias="TRANSFORMERS_OFFLINE")
     travis: str = Field(default="", alias="TRAVIS")
     urlvoid_api_key: str = Field(default="", alias="URLVOID_API_KEY")
-    urlvoid_rate_limit: int = Field(default=0, alias="URLVOID_RATE_LIMIT")
+    urlvoid_rate_limit: int = Field(default=10, alias="URLVOID_RATE_LIMIT")
     user: str = Field(default="", alias="USER")
     username: str = Field(default="", alias="USERNAME")
     virustotal_api_key: str = Field(default="", alias="VIRUSTOTAL_API_KEY")
-    virustotal_rate_limit: int = Field(default=0, alias="VIRUSTOTAL_RATE_LIMIT")
+    virustotal_rate_limit: int = Field(default=4, alias="VIRUSTOTAL_RATE_LIMIT")
     vertex_ai_location: str = Field(default="us-central1", alias="VERTEX_AI_LOCATION")
     vertex_ai_project: str = Field(default="", alias="VERTEX_AI_PROJECT")
-    vertex_ai_service_account_json: str = Field(default="", alias="VERTEX_AI_SERVICE_ACCOUNT_JSON")
     vllm_dtype: str = Field(default="auto", alias="VLLM_DTYPE")
     vllm_gpu_memory_utilization: str = Field(default="0.9", alias="VLLM_GPU_MEMORY_UTILIZATION")
     vllm_host: str = Field(default="http://127.0.0.1:8000", alias="VLLM_HOST")
@@ -2032,11 +1920,11 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     vnc_resolution: str = Field(default="", alias="VNC_RESOLUTION")
 
 
-class FeatureConfig(RedactedSettings, CompanyOsFeatureFlags):
+class FeatureConfig(RedactedSettings, CompanyOsFeatureFlags, ThirdPartyReachSettings):
     """Feature flags configuration."""
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -2044,7 +1932,7 @@ class FeatureConfig(RedactedSettings, CompanyOsFeatureFlags):
     unified_config: bool = Field(default=True, alias="AUTOBOT_USE_UNIFIED_CONFIG")
     semantic_chunking: bool = Field(default=True, alias="AUTOBOT_SEMANTIC_CHUNKING")
     debug_mode: bool = Field(default=False, alias="AUTOBOT_DEBUG_MODE")
-    hot_reload: bool = Field(default=True, alias="AUTOBOT_HOT_RELOAD")
+    hot_reload: bool = Field(default=False, alias="AUTOBOT_HOT_RELOAD")
 
     # #13625: permit connector egress to RFC-1918/ULA addresses, for deployments
     # whose Confluence/GitLab/Nextcloud instance is genuinely self-hosted on a
@@ -2116,7 +2004,7 @@ class CostModelConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -2221,7 +2109,7 @@ class TelemetryConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -2260,7 +2148,7 @@ class AutoBotConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(  # type: ignore[typeddict-unknown-key]  # GH#7105: env_ignore valid pydantic-settings key, not yet in stubs  # noqa: E501
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
         # Issue #858: Ignore uvicorn's env vars to prevent conflicts
@@ -2271,6 +2159,7 @@ class AutoBotConfig(RedactedSettings):
     vm: VMConfig = Field(default_factory=VMConfig)
     port: PortConfig = Field(default_factory=PortConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
+    ollama_inputs: OllamaAddressSettings = Field(default_factory=OllamaAddressSettings)
     timeout: TimeoutConfig = Field(default_factory=TimeoutConfig)
     redis: RedisConfig = Field(default_factory=RedisConfig)
     cache: CacheConfig = Field(default_factory=CacheConfig)
@@ -2290,7 +2179,7 @@ class AutoBotConfig(RedactedSettings):
     deployment_mode: str = Field(default=_profile.DEPLOYMENT_MODE_DEFAULT, alias="AUTOBOT_DEPLOYMENT_MODE")
     environment: _Env = _profile.ENVIRONMENT_DEFAULT  # #19315: one normalisation, deployment_profile.env_field
     debug: bool = Field(default=_profile.DEBUG_DEFAULT, alias="AUTOBOT_DEBUG")
-    log_level: str = Field(default="INFO", alias="AUTOBOT_LOG_LEVEL")
+    log_level: str = Field(default=DEFAULT_LOG_LEVEL, alias="AUTOBOT_LOG_LEVEL")
     frontend_served_by: str = Field(default="", alias="AUTOBOT_FRONTEND_SERVED_BY")  # #19326: vite|nginx, no default
 
     # GH#8995: Data-hygiene TTL settings (retention OFF by default — 0 means disabled)
@@ -2389,6 +2278,12 @@ class AutoBotConfig(RedactedSettings):
         ),
     )
 
+    @model_validator(mode="after")
+    def _resolve_ollama_host(self) -> "AutoBotConfig":
+        """``llm.ollama_endpoint`` takes the URL to dial; ``vm.ollama`` and ``port.ollama`` the node (#18357)."""
+        apply_ollama_address(self)
+        return self
+
     # Issue #858: Handle PORT env var from uvicorn without breaking port config
     @field_validator("port", mode="before")
     @classmethod
@@ -2432,17 +2327,8 @@ class AutoBotConfig(RedactedSettings):
 
     @property
     def ollama_url(self) -> str:
-        """
-        Get the full Ollama API URL.
-
-        Uses llm.ollama_endpoint if configured, otherwise constructs from vm.ollama + port.ollama.
-        This allows flexibility: use the configured endpoint or build from host/port.
-        """
-        # If ollama_endpoint is set and not the default, use it directly
-        if self.llm.ollama_endpoint and self.llm.ollama_endpoint != "http://127.0.0.1:11434":
-            return self.llm.ollama_endpoint
-        # Otherwise construct from VM config (allows using different Ollama host)
-        return f"http://{self.vm.ollama}:{self.port.ollama}"
+        """The Ollama URL clients dial, resolved at load by ``ssot_ollama_host`` (#18357)."""
+        return self.llm.ollama_endpoint
 
     def get_ollama_url_for_model(self, model_name: str) -> str:
         """Get Ollama base URL routed by model name (#1070)."""
@@ -2512,12 +2398,12 @@ class AutoBotConfig(RedactedSettings):
     @property
     def vnc_url(self) -> str:
         """Get the VNC desktop URL."""
-        return f"http://{self.vm.main}:{self.port.vnc}/vnc.html"
+        return f"http://{self.vm.main}:{self.port.vnc}{self.port.vnc_client_path}"
 
     @property
     def browser_vnc_url(self) -> str:
         """Browser VM noVNC (browser-vnc-websockify); not ``vnc_url``, the backend desktop VNC (#18094)."""
-        return f"http://{self.vm.browser}:{self.port.vnc}/vnc.html"
+        return f"http://{self.vm.browser}:{self.port.vnc}{self.port.vnc_client_path}"
 
     @property
     def slm_url(self) -> str:
@@ -2722,12 +2608,6 @@ class AutoBotConfig(RedactedSettings):
     def llm_timeout(self) -> int:
         """Backward-compat: config.llm_timeout → config.timeout.llm."""
         return max(MIN_LLM_TIMEOUT_SECONDS, int(self.timeout.llm))
-
-    @property
-    def llm_temperature(self) -> float:
-        """Backward-compat: config.llm_temperature with float default 0.7."""
-        raw = self.misc.llm_temperature
-        return float(raw) if raw else 0.7
 
     def __getattr__(self, name: str):
         """Fall back to misc/sub-configs for unmapped top-level attribute access.
@@ -3126,7 +3006,6 @@ __all__ = [
     "get_ollama_url",
     "get_ollama_url_for_model",
     "get_default_llm_model",
-    "PROJECT_ROOT",
     # Agent-specific configuration (EXPLICIT - NO FALLBACKS)
     "AgentConfigurationError",
     "get_agent_llm_config_explicit",

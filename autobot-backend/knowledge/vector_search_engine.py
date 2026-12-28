@@ -9,7 +9,7 @@ Issue #3828: Consolidate 6 vector search implementations under one engine.
 
 Hardware dispatch priority (when hardware_backend="auto"):
   NPU  (config.feature.npu_enabled)
-  GPU  (FAISS_GPU_AVAILABLE via gpu_vector_search)
+  GPU  (faiss_gpu_available() via gpu_vector_search)
   CPU  (ChromaDB / basic KB fallback — always available)
 
 Canonical result type: VectorSearchResult dataclass (text, score, metadata, source).
@@ -25,9 +25,10 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List
 
-from autobot_shared.embedding_model import raise_if_embedding_refused
+from autobot_shared.embedding_model import SearchFailedError, raise_if_embedding_refused
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import QueryDefaults
 
 logger = get_logger(__name__)
 
@@ -70,11 +71,11 @@ def _check_faiss_flags() -> tuple[bool, bool]:
         try:
             from utils.gpu_vector_search import (  # noqa: PLC0415
                 FAISS_AVAILABLE,
-                FAISS_GPU_AVAILABLE,
+                faiss_gpu_available,
             )
 
             _FAISS_AVAILABLE = bool(FAISS_AVAILABLE)
-            _FAISS_GPU_AVAILABLE = bool(FAISS_GPU_AVAILABLE)
+            _FAISS_GPU_AVAILABLE = bool(faiss_gpu_available())
         except Exception:
             _FAISS_AVAILABLE = False
             _FAISS_GPU_AVAILABLE = False
@@ -268,7 +269,7 @@ class VectorSearchEngine:
     async def search(
         self,
         query: str,
-        top_k: int = 10,
+        top_k: int = QueryDefaults.DEFAULT_TOP_K,
         filters: Dict[str, Any] | None = None,
         hardware_backend: str = "auto",
         reranker: RerankerCallable | None = None,
@@ -305,7 +306,9 @@ class VectorSearchEngine:
                 results = await self._cpu.search(query=query, top_k=top_k, filters=filters)
             except Exception as cpu_exc:
                 logger.error("VectorSearchEngine: CPU fallback also failed: %s", cpu_exc)
-                return []
+                if isinstance(cpu_exc, SearchFailedError):
+                    raise
+                raise SearchFailedError("vector search failed on every backend") from cpu_exc
 
         if reranker is not None and results:
             try:

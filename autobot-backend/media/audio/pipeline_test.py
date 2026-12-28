@@ -10,12 +10,14 @@
 """Unit tests for the one pinned Whisper inference path."""
 
 import os
+import wave
 from unittest.mock import MagicMock, patch
 
 from media.audio.pipeline import (
     suffix_for_mime,
     transcribe_array,
     transcribe_bytes,
+    transcribe_path,
     whisper_device,
     whisper_device_kwargs,
 )
@@ -61,7 +63,27 @@ class TestTranscribeBytes:
         transcribe_bytes(pipe, b"b", language="lv")
         assert pipe.call_args.kwargs["generate_kwargs"] == {"language": "lv"}
         transcribe_bytes(pipe, b"b")
-        assert pipe.call_args.kwargs["generate_kwargs"] is None
+        assert pipe.call_args.kwargs["generate_kwargs"] == {}, "never None: the ASR pipeline updates a dict (#23518)"
+
+
+def _strict_pipe(inputs, *, return_timestamps, generate_kwargs):
+    """Stand-in that handles ``generate_kwargs`` as transformers' ASR pipeline does: ``dict.update`` (#23518)."""
+    forward_params: dict = {}
+    forward_params.update(generate_kwargs)  # raises TypeError on None, as the real pipeline did
+    return {"text": " ok ", "language": forward_params.get("language", "en")}
+
+
+class TestNoLanguageHintReachesThePipelineAsADict:
+    """#23518: with no hint (an upload routed to ``auto``) every Whisper call raised ``TypeError``."""
+
+    def test_bytes_without_a_hint(self):
+        assert transcribe_bytes(_strict_pipe, b"b", mime="audio/wav").text == "ok"
+
+    def test_bytes_with_a_hint_still_carry_it(self):
+        assert transcribe_bytes(_strict_pipe, b"b", mime="audio/wav", language="lv").language == "lv"
+
+    def test_array_without_generate_kwargs(self):
+        assert transcribe_array(_strict_pipe, [0.0, 0.1], 16000).text == "ok"
 
 
 class TestTranscribeArray:
@@ -83,11 +105,13 @@ class TestWhisperDevice:
     """AUTOBOT_WHISPER_DEVICE (#17778): cpu is byte-identical to the historical call."""
 
     def _torch(self, monkeypatch, cuda):
-        import sys
         import types
 
+        import media.audio.pipeline as module
+
         fake = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: cuda), float16="FP16")
-        monkeypatch.setitem(sys.modules, "torch", fake)
+        # torch is resolved through the shared loader, which caches process-wide: patch that seam (#22946).
+        monkeypatch.setattr(module, "lazy_torch", lambda *a, **k: fake)
 
     def test_default_is_auto_cuda_fp16_when_available(self, monkeypatch):
         monkeypatch.delenv("AUTOBOT_WHISPER_DEVICE", raising=False)
@@ -141,3 +165,100 @@ class TestWhisperDevice:
 
         monkeypatch.setattr(module, "_whisper_pipeline", MagicMock(device="cuda:0"))
         assert whisper_device() == "cuda:0"
+
+
+class TestWhisperLoadableAfterADependencyFailure:
+    """#22946: a transformers import that already failed makes Whisper unavailable, not merely failing."""
+
+    def _ready(self, monkeypatch):
+        import media.audio.pipeline as module
+
+        monkeypatch.setattr(module, "_TRANSFORMERS_AVAILABLE", True)
+        monkeypatch.setattr(module, "_whisper_pipeline", None)
+        monkeypatch.setattr(module, "_whisper_integrity_error", None)
+        monkeypatch.setattr(module, "_whisper_retry_at", 0.0)
+        monkeypatch.setattr("autobot_shared.pinned_model_registry.get_pinned_revision", lambda name: "REV")
+        return module
+
+    def test_a_recorded_transformers_failure_makes_it_not_loadable(self, monkeypatch):
+        module = self._ready(monkeypatch)
+        monkeypatch.setattr(
+            module, "recorded_failure", lambda name: ImportError("x") if name == "transformers" else None
+        )
+        assert module.whisper_loadable() is False
+        assert module.whisper_dependency_failed() is True
+
+    def test_without_a_recorded_failure_it_is_loadable(self, monkeypatch):
+        module = self._ready(monkeypatch)
+        monkeypatch.setattr(module, "recorded_failure", lambda name: None)
+        monkeypatch.setattr(module, "hf_pipeline", MagicMock(), raising=False)
+        assert module.whisper_loadable() is True
+
+    def test_a_loaded_pipeline_and_an_integrity_error_still_read_loadable(self, monkeypatch):
+        module = self._ready(monkeypatch)
+        monkeypatch.setattr(module, "recorded_failure", lambda name: ImportError("x"))
+        monkeypatch.setattr(module, "_whisper_pipeline", object())
+        assert module.whisper_loadable() is True
+        monkeypatch.setattr(module, "_whisper_pipeline", None)
+        monkeypatch.setattr(module, "_whisper_integrity_error", RuntimeError("tampered"))
+        assert module.whisper_loadable() is True
+
+    def test_a_real_lazy_attr_that_failed_marks_the_dependency_failed(self, monkeypatch):
+        from llm_shared.torch_loader import LazyAttr
+
+        module = self._ready(monkeypatch)
+        monkeypatch.setattr(module, "recorded_failure", lambda name: None)
+        proxy = LazyAttr("no_such_package_22946", "pipeline")
+        monkeypatch.setattr(module, "hf_pipeline", proxy, raising=False)
+        assert module.whisper_dependency_failed() is False
+        with __import__("pytest").raises(ImportError):
+            proxy._resolve()
+        assert isinstance(proxy.failure, Exception)
+        assert module.whisper_dependency_failed() is True
+        assert module.whisper_loadable() is False
+
+
+class TestWhisperProviderReportsADependencyFailureAsUnavailable:
+    def test_a_missing_pipe_after_a_dependency_failure_raises_provider_unavailable(self, monkeypatch):
+        import pytest
+
+        from voice_processing.providers import ProviderUnavailable
+        from voice_processing.providers import whisper_provider as wp
+
+        monkeypatch.setattr(wp, "get_whisper_pipeline", lambda: None)
+        monkeypatch.setattr(wp, "whisper_dependency_failed", lambda: True)
+        with pytest.raises(ProviderUnavailable):
+            wp.WhisperProvider()._transcribe_blocking("a.wav", "en")
+
+    def test_a_missing_pipe_without_one_stays_a_plain_whisper_error(self, monkeypatch):
+        import pytest
+
+        from voice_processing.providers import ProviderUnavailable
+        from voice_processing.providers import whisper_provider as wp
+
+        monkeypatch.setattr(wp, "get_whisper_pipeline", lambda: None)
+        monkeypatch.setattr(wp, "whisper_dependency_failed", lambda: False)
+        with pytest.raises(wp.WhisperUnavailableError) as raised:
+            wp.WhisperProvider()._transcribe_blocking("a.wav", "en")
+        assert not isinstance(raised.value, ProviderUnavailable)
+
+
+def test_a_wav_header_that_states_no_data_reaches_long_form(tmp_path):
+    """A cut-off or streamed WAV claims 0 bytes of audio: that is an unknown length, not a short one (#23779)."""
+    path = str(tmp_path / "streamed.wav")
+    with wave.open(path, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+    with open(path, "ab") as fh:
+        fh.write(b"\x00\x01" * 100)  # audio the header does not count
+    asked = []
+
+    def pipe(_inputs, *, return_timestamps, generate_kwargs):
+        asked.append(return_timestamps)
+        if not return_timestamps:
+            raise ValueError("long-form audio needs timestamps")
+        return {"text": "all of it"}
+
+    assert transcribe_path(pipe, path).text == "all of it"
+    assert asked == [False, True]

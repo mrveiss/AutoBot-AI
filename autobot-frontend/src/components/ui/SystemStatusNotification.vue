@@ -13,7 +13,7 @@
     >
       <div
         v-show="showNotification && notificationLevel === 'toast'"
-        class="fixed bottom-4 right-4 max-w-md w-full bg-autobot-bg-card shadow-lg rounded-lg pointer-events-auto ring-1 ring-black/5 overflow-hidden z-9999"
+        class="fixed bottom-4 right-4 max-w-md w-full bg-autobot-bg-elevated shadow-lg rounded-lg pointer-events-auto ring-1 ring-black/5 overflow-hidden z-9999"
       >
         <div class="p-4">
           <div class="flex items-start">
@@ -33,7 +33,7 @@
             <div class="ml-4 shrink-0 flex">
               <button
                 @click="dismissNotification"
-                class="bg-autobot-bg-card rounded-md inline-flex text-autobot-text-muted hover:text-autobot-text-secondary focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-autobot-primary"
+                class="bg-autobot-bg-elevated rounded-md inline-flex text-autobot-text-muted hover:text-autobot-text-secondary focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-autobot-primary"
                 :title="t('ui.systemStatus.dismissNotification')"
               >
                 <span class="sr-only">{{ t('ui.systemStatus.close') }}</span>
@@ -46,112 +46,74 @@
     </Transition>
 
     <!-- Critical Error Overlay (Only for Critical System Errors) -->
-    <Transition
-      enter-active-class="transition duration-300 ease-out"
-      enter-from-class="opacity-0"
-      enter-to-class="opacity-100"
-      leave-active-class="transition duration-200 ease-in"
-      leave-from-class="opacity-100"
-      leave-to-class="opacity-0"
+    <BaseModal
+      :model-value="showNotification && notificationLevel === 'overlay'"
+      :title="notificationData.title"
+      size="sm"
+      :close-label="t('ui.systemStatus.closeNotification')"
+      @update:model-value="dismissNotification"
     >
-      <div
-        v-show="showNotification && notificationLevel === 'overlay'"
-        class="fixed inset-0 z-9999 bg-black/25 backdrop-blur-xs flex items-center justify-center p-4"
-        @click.self="dismissNotification"
-      >
-        <div class="bg-autobot-bg-card rounded-lg shadow-xl max-w-md w-full mx-auto border border-autobot-border overflow-hidden">
-          <!-- Header -->
-          <div :class="[
-            'px-4 py-3 border-b border-autobot-border',
-            tone(notificationData.severity).header
-          ]">
-            <div class="flex items-center justify-between">
-              <div class="flex items-center">
-                <component
-                  :is="statusIcon"
-                  :class="[
-                    'h-6 w-6 mr-2',
-                    tone(notificationData.severity).text
-                  ]"
-                />
-                <h3 :class="[
-                  'text-lg font-semibold',
-                  tone(notificationData.severity).text
-                ]">
-                  {{ notificationData.title }}
-                </h3>
-              </div>
-              <button
-                @click="dismissNotification"
-                :class="[
-                  'text-autobot-text-muted hover:text-autobot-text-secondary transition-colors',
-                  tone(notificationData.severity).hover
-                ]"
-                :aria-label="t('ui.systemStatus.closeNotification')"
-                :title="t('ui.systemStatus.dismissNotification')"
-              >
-                <XMarkIcon class="w-5 h-5" />
-              </button>
+      <template #title>
+        <span class="flex items-center">
+          <component
+            :is="statusIcon"
+            :class="['h-6 w-6 mr-2', tone(notificationData.severity).text]"
+          />
+          <span :class="['text-lg font-semibold', tone(notificationData.severity).text]">
+            {{ notificationData.title }}
+          </span>
+        </span>
+      </template>
+      <p class="text-sm text-autobot-text-secondary mb-4">
+        {{ notificationData.message }}
+      </p>
+
+      <!-- Status Details -->
+      <div v-if="notificationData.statusDetails && notificationData.showDetails" class="space-y-3">
+        <div class="bg-autobot-bg-secondary rounded-lg p-3">
+          <h4 class="text-sm font-medium text-autobot-text-primary mb-2">
+            {{ t('ui.systemStatus.systemDetails') }}
+          </h4>
+          <dl class="space-y-1">
+            <div class="flex justify-between text-sm">
+              <dt class="text-autobot-text-secondary">{{ t('ui.systemStatus.status') }}</dt>
+              <dd :class="['font-medium', stateTone(notificationData.statusDetails.status)]">
+                {{ stateLabel(notificationData.statusDetails.status) }}
+              </dd>
             </div>
-          </div>
-
-          <!-- Content -->
-          <div class="p-4">
-            <p class="text-sm text-autobot-text-secondary mb-4">
-              {{ notificationData.message }}
-            </p>
-
-            <!-- Status Details -->
-            <div v-if="notificationData.statusDetails && notificationData.showDetails" class="space-y-3">
-              <div class="bg-autobot-bg-secondary rounded-lg p-3">
-                <h4 class="text-sm font-medium text-autobot-text-primary mb-2">
-                  {{ t('ui.systemStatus.systemDetails') }}
-                </h4>
-                <dl class="space-y-1">
-                  <div class="flex justify-between text-sm">
-                    <dt class="text-autobot-text-secondary">{{ t('ui.systemStatus.status') }}</dt>
-                    <dd :class="['font-medium', stateTone(notificationData.statusDetails.status)]">
-                      {{ stateLabel(notificationData.statusDetails.status) }}
-                    </dd>
-                  </div>
-                  <div class="flex justify-between text-sm">
-                    <dt class="text-autobot-text-secondary">{{ t('ui.systemStatus.lastCheck') }}</dt>
-                    <dd class="text-autobot-text-primary font-medium">
-                      {{ formatTimestamp(notificationData.statusDetails.lastCheck) }}
-                    </dd>
-                  </div>
-                  <div v-if="notificationData.statusDetails.consecutiveFailures" class="flex justify-between text-sm">
-                    <dt class="text-autobot-text-secondary">{{ t('ui.systemStatus.consecutiveFailures') }}</dt>
-                    <dd class="text-autobot-pill-bad-fg font-medium">
-                      {{ notificationData.statusDetails.consecutiveFailures }}
-                    </dd>
-                  </div>
-                  <div v-if="notificationData.statusDetails.error" class="mt-2">
-                    <dt class="text-sm text-autobot-text-secondary mb-1">{{ t('ui.systemStatus.errorDetails') }}</dt>
-                    <dd class="text-xs text-autobot-pill-bad-fg bg-autobot-pill-bad-bg p-2 rounded font-mono">
-                      {{ notificationData.statusDetails.error }}
-                    </dd>
-                  </div>
-                </dl>
-              </div>
+            <div class="flex justify-between text-sm">
+              <dt class="text-autobot-text-secondary">{{ t('ui.systemStatus.lastCheck') }}</dt>
+              <dd class="text-autobot-text-primary font-medium">
+                {{ formatTimestamp(notificationData.statusDetails.lastCheck) }}
+              </dd>
             </div>
-          </div>
-
-          <!-- Actions -->
-          <div class="px-4 py-3 bg-autobot-bg-secondary flex justify-end">
-            <button
-              @click="dismissNotification"
-              :class="[
-                'px-4 py-2 text-sm font-medium rounded-md transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2',
-                tone(notificationData.severity).button
-              ]"
-            >
-              {{ t('ui.systemStatus.dismiss') }}
-            </button>
-          </div>
+            <div v-if="notificationData.statusDetails.consecutiveFailures" class="flex justify-between text-sm">
+              <dt class="text-autobot-text-secondary">{{ t('ui.systemStatus.consecutiveFailures') }}</dt>
+              <dd class="text-autobot-error font-medium">
+                {{ notificationData.statusDetails.consecutiveFailures }}
+              </dd>
+            </div>
+            <div v-if="notificationData.statusDetails.error" class="mt-2">
+              <dt class="text-sm text-autobot-text-secondary mb-1">{{ t('ui.systemStatus.errorDetails') }}</dt>
+              <dd class="text-xs text-autobot-pill-bad-fg bg-autobot-pill-bad-bg p-2 rounded font-mono">
+                {{ notificationData.statusDetails.error }}
+              </dd>
+            </div>
+          </dl>
         </div>
-        </div>
-      </Transition>
+      </div>
+      <template #actions>
+        <button
+          @click="dismissNotification"
+          :class="[
+            'px-4 py-2 text-sm font-medium rounded-md transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2',
+            tone(notificationData.severity).button
+          ]"
+        >
+          {{ t('ui.systemStatus.dismiss') }}
+        </button>
+      </template>
+    </BaseModal>
     </Teleport>
   </div>
 </template>
@@ -159,6 +121,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { BaseModal } from '@autobot/ui'
 
 // Now using wrapper div to avoid fragment root issues
 
@@ -296,18 +259,20 @@ watch(() => notificationData.value.visible, (newValue) => {
 const STATE_TONE: Record<string, string> = {
   healthy: 'text-autobot-pill-ok-fg',
   degraded: 'text-autobot-pill-warn-fg',
-  critical: 'text-autobot-pill-bad-fg',
+  critical: 'text-autobot-error',
 }
-const stateTone = (state: string): string => STATE_TONE[state] ?? 'text-autobot-text-secondary'
+const knownState = (state: string): boolean => Object.hasOwn(STATE_TONE, state)
+const stateTone = (state: string): string => (knownState(state) ? STATE_TONE[state] : 'text-autobot-text-secondary')
 const stateLabel = (state: string): string =>
-  state in STATE_TONE || state === 'unknown' ? t(`ui.systemStatus.states.${state}`) : state
+  knownState(state) || state === 'unknown' ? t(`ui.systemStatus.states.${state}`) : state
 
 // Severity colours are the theme's status pill pairs (#16253): each text/background pair is
 // AA in every theme, which the plain state colours were not as text on a light card.
+// `text` stands on the plain card, where the bad pair's text would be white on white in two themes.
 // Spelled out in full: Tailwind generates only the class names it finds in source.
 const TONES = {
   error: {
-    text: 'text-autobot-pill-bad-fg',
+    text: 'text-autobot-error',
     header: 'bg-autobot-pill-bad-bg border-autobot-pill-bad-fg',
     hover: 'hover:text-autobot-pill-bad-fg',
     button: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg border border-autobot-pill-bad-fg hover:opacity-90 focus:ring-autobot-pill-bad-fg',

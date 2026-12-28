@@ -44,7 +44,7 @@ SWEEP_PREFIXES = (
 )
 
 
-def pythonpath_roots() -> list[Path]:
+def ordered_pythonpath_dirs() -> list[Path]:
     """`pytest.ini`'s `pythonpath` entries, reordered to match the REAL
     resolution priority `autobot-backend/conftest.py` establishes at runtime
     (`autobot-backend` first, then `autobot_shared`, then the rest as listed) --
@@ -59,7 +59,7 @@ def pythonpath_roots() -> list[Path]:
     return [p for p in priority if p in dirs] + [p for p in dirs if p not in priority]
 
 
-ROOTS = pythonpath_roots()
+ROOTS = ordered_pythonpath_dirs()
 _resolve_cache: dict[str, Path | None] = {}
 
 
@@ -205,16 +205,20 @@ def module_is_dynamic(tree: ast.Module, bound: set[str]) -> bool:
 
 
 _provider_cache: dict[Path, tuple[set[str], bool, set[str]]] = {}
-_tree_cache: dict[Path, ast.Module | None] = {}
 
 
 def parse(path: Path) -> ast.Module | None:
-    if path not in _tree_cache:
-        try:
-            _tree_cache[path] = parse_cache.parse(path.read_text(encoding="utf-8"))
-        except SyntaxError:
-            _tree_cache[path] = None
-    return _tree_cache[path]
+    """Parse ``path`` (``None`` on a syntax error), retaining no tree.
+
+    The sweep reads every swept file once and a provider's facts are kept in
+    ``_provider_cache``, so a per-path tree cache bought nothing; it held every
+    AST of 3000+ files and pushed a pytest worker to a 4670 MB peak (#23021).
+    ``parse_cache`` keeps the last few trees, which covers back-to-back probes.
+    """
+    try:
+        return parse_cache.parse(path.read_text(encoding="utf-8"))
+    except SyntaxError:
+        return None
 
 
 def submodule_names(package_init: Path) -> set[str]:

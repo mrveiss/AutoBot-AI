@@ -27,6 +27,7 @@ from api.user_management.dependencies import (
     get_user_service,
 )
 from api.user_management.router import router as user_management_router
+from testkit.fake_async_session import FakeAsyncSession
 from user_management.services import TenantContext, UserService
 
 # Fixed, not uuid4(): these appear in the parametrize ids below, and each
@@ -113,6 +114,8 @@ def test_an_admin_reaches_an_admin_only_route():
     """The contrast case for the admin-only gate."""
     service = MagicMock()
     service.delete_team = AsyncMock(return_value=True)
+    service.session = FakeAsyncSession()  # the route commits through it (#20443)
+    service.session.info = {}
     response = _client(_ADMIN, team_service=service).delete(f"/user-management/teams/{_TEAM}")
     assert response.status_code == 200, response.text
     service.delete_team.assert_awaited_once()
@@ -125,7 +128,7 @@ def test_my_teams_stays_open_to_a_logged_in_member():
     response = _client(_MEMBER, team_service=service).get("/user-management/teams/my-teams")
     assert response.status_code == 200, response.text
     assert response.json() == []
-    service.get_user_teams.assert_awaited_once_with(_CALLER)
+    service.get_user_teams.assert_awaited_once_with(_CALLER, with_memberships=True)
 
 
 def _refuse_login():

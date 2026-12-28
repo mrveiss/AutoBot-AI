@@ -86,6 +86,28 @@ async def test_second_capture_rotates_not_duplicates(session):
     assert value == b"sk-second"  # updated, not stale
 
 
+async def test_create_only_capture_never_rotates_a_held_name(session):
+    await capture_provider_key(
+        session, name="OPENAI_API_KEY", plaintext="sk-vaulted", created_by=_SENTINEL_USER, root_key=_ROOT
+    )
+    await session.commit()
+    wrote = await capture_provider_key(
+        session,
+        name="OPENAI_API_KEY",
+        plaintext="sk-env",
+        created_by=_SENTINEL_USER,
+        root_key=_ROOT,
+        create_only=True,
+    )
+    await session.commit()
+    assert wrote is False
+
+    svc = EnvelopeSecretsService(root_key=_ROOT)
+    secrets = await svc.list_for_vaults(session, accessible_vaults={_SYSTEM_VAULT})
+    assert len(secrets) == 1
+    assert await svc.read(session, secret_id=secrets[0].id, accessible_vaults={_SYSTEM_VAULT}) == b"sk-vaulted"
+
+
 async def test_non_provider_name_is_a_noop(session):
     wrote = await capture_provider_key(
         session, name="SOME_UNRELATED_SECRET", plaintext="whatever", created_by=_SENTINEL_USER, root_key=_ROOT
@@ -121,7 +143,7 @@ async def test_hydrate_loads_the_vault_even_when_env_var_is_set(session, monkeyp
     )
     await session.commit()
 
-    provider_key_vault._hydrated_keys.clear()  # prove hydration (not the capture-time refresh) loads it
+    provider_key_vault._hydrated_keys.clear()  # clear the cache so hydration is what loads it
     hydrated = await hydrate_provider_keys_from_vault(session, root_key=_ROOT)
     assert "GROQ_API_KEY" in hydrated
     assert resolve_provider_key("GROQ_API_KEY", "env-value") == "vault-value"

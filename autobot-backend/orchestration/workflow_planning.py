@@ -34,7 +34,9 @@ from typing import Any, Dict, List, Set
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.workflow import ExecutionStrategy
+from exceptions import WorkflowValidationError
 
+from .dag_executor import WorkflowDAG
 from .types import AgentCapability, AgentTask, WorkflowPlan
 
 logger = get_logger(__name__)
@@ -362,40 +364,51 @@ class StrategyPlanner:
         )
 
     def topological_sort_tasks(self, tasks: List[AgentTask], dependencies: Dict[str, List[str]]) -> List[AgentTask]:
-        """Sort tasks based on dependencies"""
-        # Create task lookup
+        """Order tasks so every task follows its dependencies (Kahn's algorithm, #23252).
+
+        ``dependencies`` maps a task id to the ids it depends on; each task's own declared
+        dependencies are added to it. Among tasks that are
+        ready together, higher priority goes first and ties keep the input order.
+        Dependency ids that are not tasks in this plan are ignored here; the sequential
+        strategy rejects them when the task runs.
+
+        Raises:
+            WorkflowValidationError: the dependencies contain a cycle.
+        """
         task_map = {task.task_id: task for task in tasks}
-
-        # Kahn's algorithm for topological sort
-        in_degree = {task.task_id: 0 for task in tasks}
-        for deps in dependencies.values():
-            for dep in deps:
-                if dep in in_degree:
-                    in_degree[dep] += 1
-
-        queue = [task_id for task_id, degree in in_degree.items() if degree == 0]
-        sorted_tasks = []
-
-        while queue:
-            # Sort by priority within same dependency level
-            queue.sort(key=lambda tid: task_map[tid].priority, reverse=True)
-
-            task_id = queue.pop(0)
-            sorted_tasks.append(task_map[task_id])
-
-            # Reduce in-degree for dependent tasks
-            for other_id, deps in dependencies.items():
-                if task_id in deps:
-                    in_degree[other_id] -= 1
-                    if in_degree[other_id] == 0:
-                        queue.append(other_id)
-
-        # Add any remaining tasks (cycles)
-        for task in tasks:
-            if task not in sorted_tasks:
-                sorted_tasks.append(task)
-
+        dependencies = self._merged_dependencies(task_map, dependencies)
+        self._raise_on_dependency_cycle(task_map, dependencies)
+        position = {task_id: index for index, task_id in enumerate(task_map)}
+        remaining = {tid: {d for d in dependencies.get(tid, []) if d in task_map} for tid in task_map}
+        sorted_tasks: List[AgentTask] = []
+        while remaining:
+            ready = [tid for tid, deps in remaining.items() if not deps]
+            next_id = min(ready, key=lambda tid: (-task_map[tid].priority, position[tid]))
+            del remaining[next_id]
+            for deps in remaining.values():
+                deps.discard(next_id)
+            sorted_tasks.append(task_map[next_id])
         return sorted_tasks
+
+    @staticmethod
+    def _merged_dependencies(
+        task_map: Dict[str, AgentTask], dependencies: Dict[str, List[str]]
+    ) -> Dict[str, List[str]]:
+        """The graph's edges plus each task's declared ones: the sort orders every dependency the run waits on."""
+        return {
+            tid: list(dict.fromkeys([*dependencies.get(tid, []), *task.dependencies])) for tid, task in task_map.items()
+        }
+
+    @staticmethod
+    def _raise_on_dependency_cycle(task_map: Dict[str, AgentTask], dependencies: Dict[str, List[str]]) -> None:
+        """Reuse WorkflowDAG.detect_cycle so cycle detection has one home (#23252)."""
+        edges = [
+            {"source": dep, "target": tid} for tid in task_map for dep in dependencies.get(tid, []) if dep in task_map
+        ]
+        dag = WorkflowDAG([{"id": tid} for tid in task_map], edges)
+        cycle = dag.detect_cycle()
+        if cycle:
+            raise WorkflowValidationError(f"Task dependencies contain a cycle: {' -> '.join(cycle)}")
 
     def dependencies_met(self, task: AgentTask, results: Dict[str, Any]) -> bool:
         """Check if task dependencies are met"""

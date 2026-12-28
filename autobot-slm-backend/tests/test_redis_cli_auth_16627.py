@@ -30,13 +30,15 @@ finally:
 
 #: A stand-in value; the point is only that it never shows up in a command string.
 _SAMPLE = "stdin-only-sample-value"
+#: Not Redis's own default, so a command that names no port is seen (#23851).
+_PORT = 6390
 
 
 @pytest.fixture
 def canonical(monkeypatch):
     def _set(value, username=None):
         redis = SimpleNamespace(password=value, username=username)
-        monkeypatch.setattr(_mod, "ssot_config", SimpleNamespace(redis=redis))
+        monkeypatch.setattr(_mod, "ssot_config", SimpleNamespace(redis=redis, port=SimpleNamespace(redis=_PORT)))
 
     return _set
 
@@ -45,7 +47,7 @@ def test_no_credential_means_plain_redis_cli(canonical):
     canonical(None)
     auth = _mod.redis_cli_auth()
     assert auth.stdin is None
-    assert auth.remote("PING") == "redis-cli PING"
+    assert auth.remote("PING") == f"redis-cli -p {_PORT} PING"
 
 
 def test_the_credential_goes_on_stdin_and_never_into_the_command(canonical):
@@ -55,19 +57,19 @@ def test_the_credential_goes_on_stdin_and_never_into_the_command(canonical):
     assert _SAMPLE not in remote
     assert auth.stdin == f"{_SAMPLE}\n".encode()
     assert remote.startswith("IFS= read -r REDISCLI_AUTH && export REDISCLI_AUTH && ")
-    assert remote.endswith("redis-cli --user default INFO replication")
+    assert remote.endswith(f"redis-cli -p {_PORT} --user default INFO replication")
 
 
 def test_one_read_serves_several_commands(canonical):
     canonical(_SAMPLE)
     remote = _mod.redis_cli_auth().remote("INFO keyspace", "DBSIZE")
     assert remote.count("read -r REDISCLI_AUTH") == 1
-    assert remote.count("redis-cli --user default ") == 2
+    assert remote.count(f"redis-cli -p {_PORT} --user default ") == 2
 
 
 def test_the_configured_username_is_used_and_shell_quoted(canonical):
     canonical(_SAMPLE, "ops user")
-    assert "redis-cli --user 'ops user' PING" in _mod.redis_cli_auth().remote("PING")
+    assert f"redis-cli -p {_PORT} --user 'ops user' PING" in _mod.redis_cli_auth().remote("PING")
 
 
 def test_an_explicit_value_wins_and_an_explicit_empty_one_means_no_auth(canonical):
@@ -76,9 +78,22 @@ def test_an_explicit_value_wins_and_an_explicit_empty_one_means_no_auth(canonica
     assert _mod.redis_cli_auth("").stdin is None
 
 
+def test_a_local_command_names_the_port_and_keeps_the_credential_out_of_its_argv(canonical, monkeypatch):
+    """#23851: the SLM host's own status check, without a shell between the service and redis-cli."""
+    monkeypatch.delenv("REDISCLI_AUTH", raising=False)
+    canonical(_SAMPLE, "ops user")
+    argv, env = _mod.redis_cli_auth().local("INFO", "server")
+    assert argv == ["/usr/bin/redis-cli", "-p", str(_PORT), "--user", "ops user", "INFO", "server"]
+    assert env["REDISCLI_AUTH"] == _SAMPLE
+    canonical(None)
+    argv, env = _mod.redis_cli_auth().local("PING")
+    assert argv == ["/usr/bin/redis-cli", "-p", str(_PORT), "PING"]
+    assert "REDISCLI_AUTH" not in env
+
+
 # --- replication and backup no longer grep a config file or put it in argv -----------
 
-_CALLERS = ["services/replication.py", "services/backup.py"]
+_CALLERS = ["services/replication.py", "services/backup.py", "api/stateful.py", "api/redis_service.py"]
 
 
 def _string_parts(rel: str) -> list[str]:
@@ -97,7 +112,7 @@ def test_no_command_carries_the_credential_as_an_env_assignment(rel):
 
 
 @pytest.mark.parametrize("rel", _CALLERS)
-def test_both_build_their_redis_cli_commands_through_the_helper(rel):
+def test_every_caller_builds_its_redis_cli_commands_through_the_helper(rel):
     assert "redis_cli_auth(" in (_SLM / rel).read_text(encoding="utf-8")
 
 

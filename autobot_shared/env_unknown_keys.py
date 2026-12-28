@@ -32,6 +32,10 @@ POLICY_REFUSE = "refuse"
 #: ``difflib`` ratio below which two names are not offered as "did you mean".
 SUGGESTION_CUTOFF = 0.8
 _NAMESPACE = "AUTOBOT_"
+#: ``AUTOBOT_*`` keys that were removed on purpose, mapped to the issue that retired them. A ``.env`` still carrying
+#: one is told to drop it ("retired", warn only) and is never counted unknown, so a stale file cannot stop startup
+#: once the refuse date passes. Add a key here in the same change that removes it from the registry.
+RETIRED_ENV_KEYS: dict[str, int] = {"AUTOBOT_AUDIT_LOG_FILE": 18280}
 #: ``LLMConfig.get_provider_for_agent`` reads ``AUTOBOT_<AGENT_ID>_PROVIDER`` at runtime for any agent id, so the
 #: agent segment is open-ended and cannot be listed. The ``_PROVIDER`` suffix is the contract: a key ending in it
 #: is a supported override, and a misspelt suffix (``_PROVIDR``) or prefix (``AUTOBOT_`` mistyped) still fails.
@@ -53,6 +57,16 @@ def refuse_notice(deadline: date = UNKNOWN_KEY_REFUSE_AFTER) -> str:
 def is_agent_provider_override(key: str) -> bool:
     """True for a per-agent provider override: supported at runtime though no model field declares it."""
     return _AGENT_PROVIDER_OVERRIDE.fullmatch(key) is not None
+
+
+def is_retired_key(key: str) -> bool:
+    """True for a key removed on purpose (``RETIRED_ENV_KEYS``): warned about, never refused."""
+    return key in RETIRED_ENV_KEYS
+
+
+def describe_retired_key(key: str) -> str:
+    """One warning telling the operator to remove a retired key from ``.env``."""
+    return f"{_NAMESPACE} key '{key}' is retired (#{RETIRED_ENV_KEYS[key]}); remove it from .env"
 
 
 def resolve_policy(today: date | None = None, *, deadline: date = UNKNOWN_KEY_REFUSE_AFTER) -> str:

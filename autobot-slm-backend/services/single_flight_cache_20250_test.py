@@ -202,3 +202,33 @@ async def test_two_forced_callers_on_one_refresh_start_one_more_not_two() -> Non
     await first
     assert await asyncio.gather(*forced) == ["v2", "v2"]
     assert refresh.calls == 2
+
+
+class _Clock:
+    """A settable monotonic clock, swapped in for the module's `time` so the event loop keeps real time."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_that_outlasts_the_ttl_is_fresh_when_it_completes(monkeypatch) -> None:
+    clock = _Clock()
+    monkeypatch.setattr(_module, "time", clock)
+    calls: list[int] = []
+
+    async def slow() -> str:
+        calls.append(1)
+        clock.now += 100  # the scan lasts longer than the 60 s TTL
+        return f"v{len(calls)}"
+
+    cache = SingleFlightCache(60, 30)
+    assert await cache.get(slow) == "v1"
+    assert await cache.get(slow) == "v1", "the next poll must not start another scan"
+    assert len(calls) == 1
+    clock.now += 61  # contrast: past the TTL after completion, the value is stale again
+    assert await cache.get(slow) == "v2"
+    assert len(calls) == 2

@@ -4,94 +4,56 @@
 # Author: mrveiss
 """Transcriber SQLite sidecar — all CRUD for projects, recordings, speakers, segments, notes, kb_pushes."""
 
+import asyncio
 import os
+import time
 
 import aiosqlite
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.sqlite_connection import apply_sqlite_pragmas_async
+from transcriber.db_people import PeopleStore, SpeakerStore, shown_speakers
+from transcriber.db_runs import AnalysisStore, RunStore, saved_analyses
+from transcriber.db_schema import MIGRATIONS, apply_schema_step, write_transaction
+from transcriber.db_segments import SegmentStore, shown_notes, shown_segments
+from transcriber.store_startup import hold_store_shared
+from transcriber.upload_security import transcriber_data_dir, transcriber_db_path
 
 logger = get_logger(__name__)
 
-# Each tuple is (version, sql). Append new entries; never reorder or delete.
-# Migration 1 uses CREATE TABLE IF NOT EXISTS so it is safe to run against an
-# existing pre-migration database — tables already present are left untouched
-# and the version row is inserted, bringing the DB under version-tracked control.
-_MIGRATIONS: list[tuple[int, str]] = [
-    (
-        1,
-        """
-CREATE TABLE IF NOT EXISTS projects (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    description TEXT NOT NULL DEFAULT '',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    user_id TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS recordings (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    filename TEXT NOT NULL,
-    filepath TEXT NOT NULL,
-    duration REAL,
-    status TEXT NOT NULL DEFAULT 'pending',
-    speaker_count INTEGER DEFAULT 0,
-    process_seconds REAL,
-    engine_used TEXT,
-    language_detected TEXT,
-    uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    user_id TEXT NOT NULL,
-    failure_stage TEXT,
-    failure_reason TEXT
-);
-CREATE TABLE IF NOT EXISTS speakers (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
-    label TEXT NOT NULL,
-    display_name TEXT NOT NULL,
-    language TEXT
-);
-CREATE TABLE IF NOT EXISTS segments (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
-    speaker_id INTEGER REFERENCES speakers(id),
-    start_time REAL NOT NULL,
-    end_time REAL NOT NULL,
-    text TEXT NOT NULL DEFAULT '',
-    original_text TEXT NOT NULL DEFAULT '',
-    is_edited INTEGER NOT NULL DEFAULT 0,
-    is_overlap INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS notes (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    segment_id INTEGER NOT NULL REFERENCES segments(id) ON DELETE CASCADE,
-    recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
-    content TEXT NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS kb_pushes (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
-    kb_collection_id TEXT NOT NULL,
-    pushed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    pushed_by TEXT NOT NULL
-);
-""",
-    ),
-    (
-        2,
-        """
-CREATE INDEX IF NOT EXISTS idx_recordings_project_id ON recordings(project_id);
-CREATE INDEX IF NOT EXISTS idx_speakers_recording_id ON speakers(recording_id);
-CREATE INDEX IF NOT EXISTS idx_segments_recording_id ON segments(recording_id);
-CREATE INDEX IF NOT EXISTS idx_segments_speaker_id ON segments(speaker_id);
-CREATE INDEX IF NOT EXISTS idx_notes_recording_id ON notes(recording_id);
-CREATE INDEX IF NOT EXISTS idx_notes_segment_id ON notes(segment_id);
-""",
-    ),
-]
+#: Recording columns a caller may set through :meth:`Database.update_recording_fields`.
+_WRITABLE_RECORDING_FIELDS = frozenset(
+    {"separation_status", "separation_reason", "expected_speakers", "failed_turns", "noise_turns"}
+    | {"speech_model", "speech_model_revision", "speech_model_note"}
+    | {"run_requested_at", "has_video", "handover", "filepath", "filename", "failure_stage", "failure_reason"}
+)
 
 
-class Database:
+#: A recording row, with whether its current version holds a transcript.
+_RECORDING_ROWS = (
+    "SELECT *, EXISTS(SELECT 1 FROM segments s WHERE s.recording_id=recordings.id "
+    "AND s.version=recordings.transcript_version) AS has_transcript FROM recordings"
+)
+
+
+async def _shown_transcript(conn: aiosqlite.Connection, recording_id: int) -> tuple[list[dict], list[dict], list[dict]]:
+    return (
+        await shown_speakers(conn, recording_id, None, 0),
+        await shown_segments(conn, recording_id, None, 0),
+        await shown_notes(conn, recording_id, None, 0),
+    )
+
+
+async def _note_files(conn: aiosqlite.Connection, files: list[tuple[int, str]]) -> None:
+    """List *files*, given as (recording id, path), as still to remove."""
+    now = time.time()
+    await conn.executemany(
+        "INSERT OR REPLACE INTO files_to_remove (recording_id, path, noted_at) VALUES (?, ?, ?)",
+        [(recording_id, path, now) for recording_id, path in files],
+    )
+
+
+class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore):
     def __init__(self, path: str) -> None:
         self._path = path
         self._conn: aiosqlite.Connection | None = None
@@ -101,14 +63,45 @@ class Database:
             raise RuntimeError("Database.connect() has not been called")
         return self._conn
 
+    def _write(self):
+        """A transaction on a connection of its own; see :func:`transcriber.db_schema.write_transaction`."""
+        return write_transaction(self._path)
+
+    async def read_transcript(self, recording_id: int) -> tuple[list[dict], list[dict], list[dict]]:
+        """``(speakers, segments, notes)`` of the shown version, all as of one moment."""
+        async with write_transaction(self._path, reading=True) as conn:
+            return await _shown_transcript(conn, recording_id)
+
+    async def read_transcript_and_analyses(
+        self, recording_id: int
+    ) -> tuple[tuple[list[dict], list[dict], list[dict]], list[dict]]:
+        """What :meth:`read_transcript` gives and the stored analyses, all as of one moment."""
+        async with write_transaction(self._path, reading=True) as conn:
+            return await _shown_transcript(conn, recording_id), await saved_analyses(conn, recording_id)
+
     async def connect(self) -> None:
         if self._conn is not None:
             return  # already connected — idempotent
-        self._conn = await aiosqlite.connect(self._path)
-        self._conn.row_factory = aiosqlite.Row
-        await self._conn.execute("PRAGMA foreign_keys = ON")
-        await self._run_migrations()
+        conn = await aiosqlite.connect(self._path)
+        self._conn = conn
+        try:
+            conn.row_factory = aiosqlite.Row
+            await apply_sqlite_pragmas_async(conn)  # the one canonical pragma set (#22328)
+            await self._run_migrations()
+        except BaseException:
+            # Failed setup must not leave a half-configured connection that a retry would reuse.
+            self._conn = None
+            await self._close_quietly(conn)
+            raise
         logger.info("Transcriber DB connected: %s", self._path)
+
+    @staticmethod
+    async def _close_quietly(conn: aiosqlite.Connection) -> None:
+        """Close a failed connection without masking the setup error being re-raised."""
+        try:
+            await conn.close()
+        except Exception:  # CancelledError (BaseException) still propagates
+            logger.warning("Transcriber DB: closing failed connection raised", exc_info=True)
 
     async def _run_migrations(self) -> None:
         await self._db().execute(
@@ -119,13 +112,9 @@ class Database:
         cur = await self._db().execute("SELECT COALESCE(MAX(version), 0) FROM _schema_migrations")
         row = await cur.fetchone()
         current: int = row[0]
-        for version, sql in _MIGRATIONS:
-            if version <= current:
-                continue
-            await self._db().executescript(sql)
-            await self._db().execute("INSERT INTO _schema_migrations (version) VALUES (?)", (version,))
-            await self._db().commit()
-            logger.info("Transcriber DB: applied migration %d", version)
+        for version, sql in MIGRATIONS:
+            if version > current and await apply_schema_step(self._path, version, sql):
+                logger.info("Transcriber DB: applied migration %d", version)
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -140,6 +129,19 @@ class Database:
             (name, description, user_id),
         )
         await self._db().commit()
+        return cur.lastrowid
+
+    async def project_named(self, name: str, *, user_id: str) -> int:
+        """The user's project called *name*, made if there is none; looked up and made under one write lock."""
+        async with self._write() as conn:
+            cur = await conn.execute(
+                "SELECT id FROM projects WHERE user_id=? AND name=? ORDER BY id LIMIT 1", (user_id, name)
+            )
+            if found := await cur.fetchone():
+                return found["id"]
+            cur = await conn.execute(
+                "INSERT INTO projects (name, description, user_id) VALUES (?,?,?)", (name, "", user_id)
+            )
         return cur.lastrowid
 
     async def get_project(self, project_id: int) -> dict | None:
@@ -173,32 +175,47 @@ class Database:
         if cur.rowcount == 0:
             raise KeyError(f"no project with id={project_id}")
 
-    async def delete_project(self, project_id: int) -> None:
-        cur = await self._db().execute("DELETE FROM projects WHERE id=?", (project_id,))
-        await self._db().commit()
-        if cur.rowcount == 0:
-            raise KeyError(f"no project with id={project_id}")
+    async def delete_project(self, project_id: int) -> list[tuple[int, str]]:
+        """Delete the project and its recordings; returns (id, file) of each, noted as still to remove."""
+        async with self._write() as conn:
+            cur = await conn.execute("SELECT id, filepath FROM recordings WHERE project_id=?", (project_id,))
+            files = [(row["id"], row["filepath"]) for row in await cur.fetchall()]
+            await _note_files(conn, files)
+            cur = await conn.execute("DELETE FROM projects WHERE id=?", (project_id,))
+            if cur.rowcount == 0:
+                raise KeyError(f"no project with id={project_id}")
+        return files
 
     # ── Recordings ────────────────────────────────────────────────────────────
 
-    async def create_recording(self, project_id: int, filename: str, filepath: str, user_id: str) -> int:
+    async def create_recording(
+        self,
+        project_id: int,
+        filename: str,
+        filepath: str,
+        user_id: str,
+        *,
+        handover: str | None = None,
+        requested_language: str | None = None,
+    ) -> int:
         if not os.path.isabs(filepath):
             raise ValueError(f"filepath must be absolute, got: {filepath!r}")
-        cur = await self._db().execute(
-            "INSERT INTO recordings (project_id, filename, filepath, user_id) VALUES (?,?,?,?)",
-            (project_id, filename, filepath, user_id),
-        )
-        await self._db().commit()
+        async with self._write() as conn:  # its own, so a failed commit takes no other caller's write with it
+            cur = await conn.execute(
+                "INSERT INTO recordings (project_id, filename, filepath, user_id, handover, requested_language) "
+                "VALUES (?,?,?,?,?,?)",
+                (project_id, filename, filepath, user_id, handover, requested_language),
+            )
         return cur.lastrowid
 
     async def get_recording(self, recording_id: int) -> dict | None:
-        cur = await self._db().execute("SELECT * FROM recordings WHERE id=?", (recording_id,))
+        cur = await self._db().execute(f"{_RECORDING_ROWS} WHERE id=?", (recording_id,))  # nosec B608  # constant
         row = await cur.fetchone()
         return dict(row) if row else None
 
     async def list_recordings(self, project_id: int, *, limit: int = 200, offset: int = 0) -> list[dict]:
         cur = await self._db().execute(
-            "SELECT * FROM recordings WHERE project_id=? ORDER BY uploaded_at DESC LIMIT ? OFFSET ?",
+            f"{_RECORDING_ROWS} WHERE project_id=? ORDER BY uploaded_at DESC LIMIT ? OFFSET ?",  # nosec B608
             (project_id, limit, offset),
         )
         return [dict(r) for r in await cur.fetchall()]
@@ -249,144 +266,98 @@ class Database:
         if cur.rowcount == 0:
             raise KeyError(f"no recording with id={recording_id}")
 
-    async def delete_recording(self, recording_id: int) -> None:
-        cur = await self._db().execute("DELETE FROM recordings WHERE id=?", (recording_id,))
+    async def update_recording_fields(self, recording_id: int, **fields: object) -> None:
+        """Set the named recording columns (allow-listed; ``None`` clears a value)."""
+        unknown = set(fields) - _WRITABLE_RECORDING_FIELDS
+        if unknown or not fields:
+            raise ValueError(f"not writable recording fields: {sorted(unknown)}")
+        assignments = ", ".join(f"{name}=?" for name in fields)
+        sql = f"UPDATE recordings SET {assignments} WHERE id=?"  # nosec B608  # names are allow-listed above
+        cur = await self._db().execute(sql, (*fields.values(), recording_id))
         await self._db().commit()
         if cur.rowcount == 0:
             raise KeyError(f"no recording with id={recording_id}")
 
-    # ── Speakers ──────────────────────────────────────────────────────────────
+    async def delete_recording(self, recording_id: int) -> str:
+        """Delete the recording; returns the file it named at that moment, noted as still to remove."""
+        async with self._write() as conn:
+            cur = await conn.execute("SELECT filepath FROM recordings WHERE id=?", (recording_id,))
+            row = await cur.fetchone()
+            if row is None:
+                raise KeyError(f"no recording with id={recording_id}")
+            await _note_files(conn, [(recording_id, row["filepath"])])
+            await conn.execute("DELETE FROM recordings WHERE id=?", (recording_id,))
+        return row["filepath"]
 
-    async def create_speaker(self, recording_id: int, label: str, display_name: str, language: str | None) -> int:
-        cur = await self._db().execute(
-            "INSERT INTO speakers (recording_id, label, display_name, language) VALUES (?,?,?,?)",
-            (recording_id, label, display_name, language),
-        )
-        await self._db().commit()
-        return cur.lastrowid
+    # ── Files to remove ───────────────────────────────────────────────────────
 
-    async def list_speakers(self, recording_id: int, *, limit: int = 200, offset: int = 0) -> list[dict]:
-        cur = await self._db().execute(
-            "SELECT * FROM speakers WHERE recording_id=? ORDER BY id LIMIT ? OFFSET ?",
-            (recording_id, limit, offset),
-        )
-        return [dict(r) for r in await cur.fetchall()]
+    async def note_arriving_file(self, recording_id: int, path: str) -> None:
+        """List a file that is about to be moved into the store, so that a killed run leaves it listed."""
+        async with self._write() as conn:
+            await _note_files(conn, [(recording_id, path)])
+            await conn.execute("UPDATE files_to_remove SET arriving=1 WHERE path=?", (path,))
 
-    async def get_speaker(self, speaker_id: int) -> dict | None:
-        cur = await self._db().execute("SELECT * FROM speakers WHERE id=?", (speaker_id,))
-        row = await cur.fetchone()
-        return dict(row) if row else None
+    async def file_is_arriving(self, path: str) -> bool:
+        cur = await self._db().execute("SELECT 1 FROM files_to_remove WHERE path=? AND arriving=1", (path,))
+        return await cur.fetchone() is not None
 
-    async def update_speaker(self, speaker_id: int, display_name: str) -> None:
-        cur = await self._db().execute("UPDATE speakers SET display_name=? WHERE id=?", (display_name, speaker_id))
-        await self._db().commit()
-        if cur.rowcount == 0:
-            raise KeyError(f"no speaker with id={speaker_id}")
+    async def put_back_file(self, path: str) -> None:
+        """Move a listed file behind the ones not tried since."""
+        async with self._write() as conn:
+            await conn.execute("UPDATE files_to_remove SET noted_at=? WHERE path=?", (time.time(), path))
 
-    async def merge_speakers(self, source_speaker_id: int, target_speaker_id: int) -> None:
-        """Merge source speaker into target speaker.
+    async def forget_removed_file(self, path: str) -> None:
+        async with self._write() as conn:
+            await conn.execute("DELETE FROM files_to_remove WHERE path=?", (path,))
 
-        All segments referencing source will point to target, then source is deleted.
-        """
-        # Verify both speakers exist and belong to the same recording
-        src_cur = await self._db().execute("SELECT recording_id FROM speakers WHERE id=?", (source_speaker_id,))
-        src_row = await src_cur.fetchone()
-        if not src_row:
-            raise KeyError(f"no speaker with id={source_speaker_id}")
+    async def files_to_remove(self) -> list[tuple[int, str]]:
+        """(recording id, file) of deleted recordings' files still there or not yet tried, oldest try first."""
+        cur = await self._db().execute("SELECT recording_id, path FROM files_to_remove ORDER BY noted_at, path")
+        return [(row["recording_id"], row["path"]) for row in await cur.fetchall()]
 
-        tgt_cur = await self._db().execute("SELECT recording_id FROM speakers WHERE id=?", (target_speaker_id,))
-        tgt_row = await tgt_cur.fetchone()
-        if not tgt_row:
-            raise KeyError(f"no speaker with id={target_speaker_id}")
-
-        if src_row[0] != tgt_row[0]:
-            raise ValueError("Cannot merge speakers from different recordings")
-
-        if source_speaker_id == target_speaker_id:
-            raise ValueError("Cannot merge a speaker into itself")
-
-        # Update all segments that reference source speaker to point to target speaker
-        await self._db().execute(
-            "UPDATE segments SET speaker_id=? WHERE speaker_id=?", (target_speaker_id, source_speaker_id)
-        )
-
-        # Delete the source speaker
-        await self._db().execute("DELETE FROM speakers WHERE id=?", (source_speaker_id,))
-        await self._db().commit()
-
-    # ── Segments ──────────────────────────────────────────────────────────────
-
-    async def create_segment(
-        self,
-        recording_id: int,
-        speaker_id: int | None,
-        start_time: float,
-        end_time: float,
-        text: str,
-        is_overlap: bool = False,
-    ) -> int:
-        cur = await self._db().execute(
-            """INSERT INTO segments
-               (recording_id, speaker_id, start_time, end_time, text, original_text, is_overlap)
-               VALUES (?,?,?,?,?,?,?)""",
-            (recording_id, speaker_id, start_time, end_time, text, text, int(is_overlap)),
-        )
-        await self._db().commit()
-        return cur.lastrowid
-
-    async def list_segments(self, recording_id: int, *, limit: int = 200, offset: int = 0) -> list[dict]:
-        cur = await self._db().execute(
-            "SELECT * FROM segments WHERE recording_id=? ORDER BY start_time LIMIT ? OFFSET ?",
-            (recording_id, limit, offset),
-        )
-        return [dict(r) for r in await cur.fetchall()]
-
-    async def get_segment(self, segment_id: int) -> dict | None:
-        cur = await self._db().execute("SELECT * FROM segments WHERE id=?", (segment_id,))
-        row = await cur.fetchone()
-        return dict(row) if row else None
-
-    async def update_segment_text(self, segment_id: int, text: str) -> None:
-        cur = await self._db().execute("UPDATE segments SET text=?, is_edited=1 WHERE id=?", (text, segment_id))
-        await self._db().commit()
-        if cur.rowcount == 0:
-            raise KeyError(f"no segment with id={segment_id}")
-
-    # ── Notes ─────────────────────────────────────────────────────────────────
-
-    async def create_note(self, segment_id: int, recording_id: int, content: str) -> int:
-        cur = await self._db().execute(
-            "INSERT INTO notes (segment_id, recording_id, content) VALUES (?,?,?)",
-            (segment_id, recording_id, content),
-        )
-        await self._db().commit()
-        return cur.lastrowid
-
-    async def get_note(self, note_id: int) -> dict | None:
-        cur = await self._db().execute("SELECT * FROM notes WHERE id=?", (note_id,))
-        row = await cur.fetchone()
-        return dict(row) if row else None
-
-    async def list_notes(self, recording_id: int, *, limit: int = 200, offset: int = 0) -> list[dict]:
-        cur = await self._db().execute(
-            "SELECT * FROM notes WHERE recording_id=? ORDER BY created_at LIMIT ? OFFSET ?",
-            (recording_id, limit, offset),
-        )
-        return [dict(r) for r in await cur.fetchall()]
-
-    async def update_note(self, note_id: int, content: str) -> None:
-        cur = await self._db().execute("UPDATE notes SET content=? WHERE id=?", (content, note_id))
-        await self._db().commit()
-        if cur.rowcount == 0:
-            raise KeyError(f"no note with id={note_id}")
-
-    async def delete_note(self, note_id: int) -> None:
-        cur = await self._db().execute("DELETE FROM notes WHERE id=?", (note_id,))
-        await self._db().commit()
-        if cur.rowcount == 0:
-            raise KeyError(f"no note with id={note_id}")
+    async def names_file(self, path: str) -> bool:
+        """True when a recording names a file of this name. Names are random, so this errs towards keeping."""
+        tail = "/" + os.path.basename(path)
+        cur = await self._db().execute("SELECT 1 FROM recordings WHERE substr(filepath, ?) = ?", (-len(tail), tail))
+        return await cur.fetchone() is not None
 
     # ── KB Pushes ─────────────────────────────────────────────────────────────
+
+    async def claim_kb_add(self, recording_id: int, owner: str, now: float, *, stale_before: float) -> bool:
+        """True when *owner* alone may add the recording: it is free, already *owner*'s, or older than
+        *stale_before*."""
+        async with self._write() as conn:
+            cur = await conn.execute(
+                "UPDATE recordings SET kb_claimed_at=?, kb_claimed_by=? "
+                "WHERE id=? AND (kb_claimed_at IS NULL OR kb_claimed_at<? OR kb_claimed_by=?)",
+                (now, owner, recording_id, stale_before, owner),
+            )
+        return cur.rowcount == 1
+
+    async def refresh_kb_add(self, recording_id: int, owner: str, now: float) -> None:
+        """Say that *owner* is still adding the recording."""
+        async with self._write() as conn:
+            await conn.execute(
+                "UPDATE recordings SET kb_claimed_at=? WHERE id=? AND kb_claimed_by=?", (now, recording_id, owner)
+            )
+
+    async def release_kb_add(self, recording_id: int, owner: str) -> None:
+        """Give *owner*'s claim back; another's is left alone."""
+        async with self._write() as conn:
+            await conn.execute(
+                "UPDATE recordings SET kb_claimed_at=NULL, kb_claimed_by=NULL WHERE id=? AND kb_claimed_by=?",
+                (recording_id, owner),
+            )
+
+    async def fail_held_kb_add(self, recording_id: int, owner: str, stage: str, reason: str) -> None:
+        """Keep a failure for *owner*, who found the add held by another; nothing once that one has stored it."""
+        async with self._write() as conn:
+            await conn.execute(
+                "UPDATE recordings SET failure_stage=?, failure_reason=? "
+                "WHERE id=? AND kb_claimed_by IS NOT NULL AND kb_claimed_by<>? "
+                "AND NOT EXISTS (SELECT 1 FROM kb_pushes p WHERE p.recording_id=recordings.id)",
+                (stage, reason, recording_id, owner),
+            )
 
     async def create_kb_push(self, recording_id: int, kb_collection_id: str, pushed_by: str) -> int:
         cur = await self._db().execute(
@@ -408,6 +379,7 @@ class Database:
 # ── Singleton ─────────────────────────────────────────────────────────────
 
 _db_instance: Database | None = None
+_db_lock = asyncio.Lock()  # serialises first-call construction (#22328)
 
 
 async def get_transcriber_db() -> Database:
@@ -421,10 +393,15 @@ async def get_transcriber_db() -> Database:
     """
     global _db_instance
     if _db_instance is None:
-        db_path = os.getenv("AUTOBOT_TRANSCRIBER_DB_PATH", "data/transcriber.db")
-        _db_instance = Database(db_path)
-        await _db_instance.connect()
-        logger.info("Transcriber database initialized at %s", db_path)
+        async with _db_lock:
+            if _db_instance is None:  # re-check: another caller may have built it
+                # The hold comes first: resolving the path reads the store a backend may be swapping (#23526).
+                await asyncio.to_thread(hold_store_shared, transcriber_data_dir())
+                db_path = str(transcriber_db_path())  # the backend's file too; its directory is made there (#23454)
+                db = Database(db_path)
+                await db.connect()  # publish the singleton only once setup succeeded
+                _db_instance = db
+                logger.info("Transcriber database initialized at %s", db_path)
     return _db_instance
 
 

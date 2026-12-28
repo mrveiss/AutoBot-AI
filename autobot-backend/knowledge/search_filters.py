@@ -20,6 +20,7 @@ from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.scoping import Principal
 from autobot_shared.ssot_config import config
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.root_read import (
     AdminReadLedger,
@@ -266,13 +267,18 @@ async def can_read_fact(
     )
 
 
+async def can_read_fact_as_person(ownership_manager, fact_id: str, metadata: Dict, current_user) -> bool:
+    """:func:`can_read_fact` with no admin bypass, for a caller that is no explicit read API (#16654)."""
+    return await can_read_fact(ownership_manager, fact_id, metadata, current_user, is_admin=False)
+
+
 def fact_not_found() -> HTTPException:
     """The one answer for a fact that is missing or that the caller may not read (#18220).
 
     A non-reader must not be able to tell an existing fact from an absent one, so both
     carry this exact status and detail.
     """
-    return HTTPException(status_code=404, detail="Fact not found")
+    return HTTPException(status_code=404, detail=FACT_NOT_FOUND)
 
 
 def object_metadata(fact_id: str, metadata) -> Dict:

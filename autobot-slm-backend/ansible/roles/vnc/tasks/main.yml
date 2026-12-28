@@ -48,6 +48,19 @@
       (autobot-vnc).
     success_msg: "VNC will run as '{{ vnc_user }}'"
 
+# #13148: the rule of config.misc.vnc_login_methods, on the list that reaches ~/.vnc/config. A list with None, TLSNone
+# or X509None would start a server that anybody can log in to; one without VncAuth locks the desktop proxy out.
+- name: "VNC | Refuse a login method without a password (#13148)"
+  ansible.builtin.assert:
+    that:
+      - "'VncAuth' in vnc_security_type.split(',')"
+      - "vnc_security_type is match('^(?!.*none(,|$))[a-z0-9]+(,[a-z0-9]+)*$', ignorecase=True)"
+    fail_msg: >-
+      The VNC login methods are '{{ vnc_security_type }}'. The list must name VncAuth and no method without a
+      password. Correct AUTOBOT_VNC_SECURITY_TYPES or VNC_SECURITY_TYPE on the control node, or unset them to use the
+      default.
+    success_msg: "VNC login methods: {{ vnc_security_type }}"
+
 # #14319: VNC needs a real HOME directory (~/.vnc/passwd, xstartup, config)
 # that the other per-service accounts (roles/backend, roles/npu-worker,
 # roles/tts-worker, roles/browser) do not — that is the one dimension it
@@ -224,11 +237,10 @@
   ansible.builtin.fail:
     msg: >-
       vnc_type={{ vnc_type }} is not "desktop" -- this role's secrets-vault registration
-      reaches the backend over plain HTTP (backend_port is loopback-only, no TLS listener),
-      which is only safe for the co-located desktop host. Wire real HTTPS with certificate
-      validation (the shared TLS keypair, #16020) before enabling this for a genuinely
-      remote host; sending the password in cleartext cross-host is not an acceptable
-      fallback.
+      is written for the desktop only. It calls the backend from the backend's own host, over
+      loopback (backend_port has no TLS listener). Any other type needs the same path, or real
+      HTTPS with certificate validation (#16020), before it is enabled; sending the password in
+      cleartext between hosts is not an acceptable fallback.
   when:
     - vnc_password_result.stdout | length > 0
     - vnc_type != 'desktop'
@@ -276,6 +288,9 @@
 # {{ vnc_user }} and must be able to read this key. Previously websockify pointed
 # at the shared node key above, which is root:root 0600 — so the --ssl-only unit
 # could never start.
+- name: "VNC | Resolve the names the certificate is valid for (#23858)"
+  ansible.builtin.include_tasks: ../../../_shared/tasks/node_cert_names.yml
+
 - name: Generate dedicated VNC TLS keypair (#13060)
   ansible.builtin.command:
     cmd: >-
@@ -284,6 +299,7 @@
       -out {{ vnc_tls_cert }}
       -days 3650
       -subj /CN={{ inventory_hostname }}.autobot.internal
+      -addext 'subjectAltName={{ autobot_node_cert_san }}'
     creates: "{{ vnc_tls_key }}"
   become: true
 

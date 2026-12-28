@@ -48,6 +48,12 @@ def test_no_import_order_loops_back_into_redis_client(first: str) -> None:
     assert _hits(f"import {first}") == "CYCLE_HITS []"
 
 
+def test_reading_a_constant_first_does_not_loop_back_into_redis_client() -> None:
+    """Importing ``constants`` no longer reads a value (#23610), so the read that loads the client is its own case."""
+    body = "import constants\nconstants.REDIS_HOST\nassert 'autobot_shared.redis_client' in sys.modules"
+    assert _hits(body) == "CYCLE_HITS []"
+
+
 def test_contrast_the_probe_sees_a_loop() -> None:
     planted = (
         "import types\n"

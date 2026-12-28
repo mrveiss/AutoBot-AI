@@ -87,7 +87,7 @@ async def analyze_failure(request: FailureAnalysisRequest):
             )
             raise HTTPException(
                 status_code=500,
-                detail=f"Analysis failed: {report.error_message}",
+                detail=f"Analysis failed for task {request.task_id}",  # error_message is logged, never sent (#22947)
             )
 
         return FailureAnalysisResponse(data=report.to_dict())
@@ -99,7 +99,7 @@ async def analyze_failure(request: FailureAnalysisRequest):
         raise HTTPException(status_code=500, detail=safe_http_detail(e, "Analysis error"))
 
 
-register_singleton_probe("diagnostics", get_engine)
+register_singleton_probe("diagnostics", get_engine.peek)
 
 
 @router.get("/analyze-failure", response_model=FailureAnalysisResponse)

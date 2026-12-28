@@ -56,10 +56,19 @@ from services.node_health_status import (
     status_level_and_reason,
     strip_reserved,
 )
+from services.node_reachability import ping_all
 from services.pending_role_provisioning import provisioner_holds, set_role_status_if_unchanged
+from services.remediation_pass import (
+    NodeSelection,
+    nodes_by_last_attempt,
+    run_duties,
+    run_within_budget,
+    services_by_last_attempt,
+)
 from services.self_model_store import apply_heartbeat_extra_data
 from services.service_extra_data import engine_degraded_fields, is_managed_autobot_service
 from services.service_remediation_tracker import (
+    attempts_after_failure,
     clear_service_remediation,
     log_restart_result,
     read_service_remediation,
@@ -71,17 +80,6 @@ from services.service_upsert import load_node_services, remove_stale_services, u
 from services.unit_names import discovered_unit_name_ok
 
 logger = logging.getLogger(__name__)
-
-# Role to systemd service mapping
-ROLE_SERVICE_MAP: Dict[str, list] = {
-    "slm-agent": ["slm-agent"],
-    "redis": ["redis-stack-server", "redis-server", "redis"],  # canonical 1st (#16060)
-    "backend": ["autobot-backend", "autobot"],
-    "frontend": ["autobot-frontend"],
-    "npu-worker": ["autobot-npu-worker"],
-    "browser-automation": ["playwright-server", "browser-automation"],
-    "monitoring": ["prometheus", "grafana-server", "node_exporter"],
-}
 
 # Maximum remediation attempts before requiring human intervention
 MAX_REMEDIATION_ATTEMPTS = 3
@@ -118,21 +116,12 @@ REMEDIATION_HEARTBEAT_POLL_S = env_int_clamped("AUTOBOT_REMEDIATION_HEARTBEAT_PO
 # orders of magnitude of headroom over that, while staying comfortably below
 # REMEDIATION_COOLDOWN (300s).
 #
-# Review, round 2, corrected the original justification here: a host that
-# cleanly REFUSES the connection is not actually a ~240s risk -- ansible
-# marks it UNREACHABLE and drops it from the rest of the play after the
-# FIRST connecting task fails, so only one task pays `timeout = 30` (ssh
-# ConnectTimeout) x up to 4 attempts (`ANSIBLE_SSH_RETRIES=3` retries + the
-# initial try) =~ 124s, not two tasks =~ 240s. That case was never this
-# timeout's real target anyway -- it already fails cleanly on its own well
-# inside 180s. The genuine unbounded risk `timeout = 30` does NOT cover is a
-# host that ACCEPTS the TCP connection (so ConnectTimeout never fires) and
-# then stops responding -- including a hung `ControlPersist=60s`
-# (ssh_connection.ssh_args, ansible.cfg) multiplexed session, which is
-# exactly the "genuinely hung SSH connection" this constant exists to bound
-# from the OUTSIDE, since nothing in ansible.cfg bounds it from the inside.
-# See `_effective_tracker_expiry_s` for how this now feeds the escalation
-# floor.
+# A host that REFUSES the connection fails on its own in about 124s (one task,
+# `timeout = 30` x 4 attempts). The unbounded risk is a host that ACCEPTS the
+# TCP connection and then stops responding, a hung `ControlPersist=60s`
+# session included (ssh_connection.ssh_args, ansible.cfg): nothing in
+# ansible.cfg bounds that, so this does. `_effective_tracker_expiry_s` feeds
+# it into the escalation floor.
 REMEDIATION_PLAYBOOK_TIMEOUT_S = env_int_clamped("AUTOBOT_REMEDIATION_PLAYBOOK_TIMEOUT_S", 180, min_v=1)
 
 # Review on #14524 (round 2): the 180s bound above is sized for
@@ -154,11 +143,10 @@ REMEDIATION_PLAYBOOK_TIMEOUT_S = env_int_clamped("AUTOBOT_REMEDIATION_PLAYBOOK_T
 # found the decoupling unsafe for reasons independent of timing: (a)
 # `_restart_service_via_ansible` goes through the SINGLETON
 # `get_playbook_executor()`, and `execute_playbook` always runs
-# `_update_code_source()` first -- a `git checkout`/`fetch`/`reset --hard` in
-# the ONE shared `code_source` working tree, with nothing to serialise a
-# concurrent node-pass call against a concurrent sweep call; worst case one
-# run rewrites roles/templates under a live `ansible-playbook` whose `cwd` is
-# that same tree. (b) `AUTOBOT_SERVICE_PATTERNS` includes `^slm-`, so the
+# `_update_code_source()` first -- a `git checkout`/`fetch`/`checkout -B` in
+# the ONE shared `code_source` working tree, and nothing serialised a
+# node-pass call against a sweep call, so one could change it under the other
+# (solved: #14570, `services/code_tree_lock.py`). (b) `AUTOBOT_SERVICE_PATTERNS` includes `^slm-`, so the
 # sweep (which skips only OFFLINE nodes) can restart the SAME `slm-agent`
 # unit `_remediate_node` is independently restarting on a DEGRADED node --
 # `_heartbeat_returned` cannot attribute a resulting heartbeat to either
@@ -168,19 +156,12 @@ REMEDIATION_PLAYBOOK_TIMEOUT_S = env_int_clamped("AUTOBOT_REMEDIATION_PLAYBOOK_T
 # is fully serial again (`_check_node_health` -> `_attempt_remediation` ->
 # `_remediate_failed_services` -> ...).
 #
-# With the sweep serial again, this budget directly extends the SAME
-# node-pass gap `_effective_tracker_expiry_s()` bounds (see there) -- a
-# single service run at the full 2100s this constant used to allow would, by
-# itself, exceed even the 1800s DEFAULT `AUTOBOT_REMEDIATION_TRACKER_
-# EXPIRY_S`. Capped instead at the SAME 180s as `REMEDIATION_PLAYBOOK_
-# TIMEOUT_S` above -- reintroducing round 2's own finding (a legitimate
-# multi-minute backup/rotation restart is killed early and eventually
-# escalates for human review, rather than running to completion) is the
-# lesser, and currently only SAFE, of the two known bad outcomes. The real
-# fix -- concurrency safe against the singleton executor (a per-executor
-# lock, a per-host lock, or a redesign) or a per-unit budget derived from
-# the unit's own `TimeoutStartSec` -- is a design decision with a real cost,
-# tracked separately rather than guessed at here: #14570.
+# With the sweep serial, one long restart holds up every other duty, so this
+# is capped at the SAME 180s as `REMEDIATION_PLAYBOOK_TIMEOUT_S` above. A
+# legitimate multi-minute backup/rotation restart is then killed early and
+# escalates for human review: the lesser of the two known bad outcomes. The
+# real fix (a per-unit budget from the unit's own `TimeoutStartSec`, or a sweep
+# that leaves `slm-agent` to the node pass) is a design decision: #14570.
 SERVICE_RESTART_PLAYBOOK_TIMEOUT_S = env_int_clamped(
     "AUTOBOT_SERVICE_RESTART_PLAYBOOK_TIMEOUT_S", REMEDIATION_PLAYBOOK_TIMEOUT_S, min_v=1
 )
@@ -252,19 +233,10 @@ def _effective_tracker_expiry_s() -> int:
     another `MagicMock`, which `max()` against would raise `TypeError` one
     call later instead of never.
 
-    The margin is NOT `reconcile_interval` alone (review, round 6):
-    `_attempt_remediation` processes every currently-degraded node SERIALLY
-    within one pass, and `_heartbeat_returned` blocks that pass for up to
-    `REMEDIATION_HEARTBEAT_WAIT_S` for EACH node that gets an actual attempt.
-    With more than one such node in the same pass, the real gap between two
-    `_remediate_node` calls for a GIVEN node can run well beyond `reconcile_
-    interval` -- a margin of `reconcile_interval` alone was measured
-    defeated for realistic real-world pass durations. This does NOT bound
-    the case of many nodes degraded simultaneously, which needs either a
-    known fleet-size ceiling or restructuring `_attempt_remediation` to
-    process nodes concurrently (each with its own DB session -- sharing one
-    `AsyncSession` across concurrent coroutines is unsafe, so that is a real
-    change, not a one-line fix). Tracked as #14515.
+    The margin is NOT `reconcile_interval` alone (review, round 6): one
+    node's own attempt can outlast it. Time a node spends waiting for OTHER
+    nodes is not in the margin and needs no margin: a node selected in two
+    recent passes is never forgiven (`NodeSelection`, #14515).
 
     #14524 (round 8): `execute_playbook`'s own runtime is now bounded too
     (`REMEDIATION_PLAYBOOK_TIMEOUT_S`, wired through `_restart_service_via_
@@ -273,12 +245,11 @@ def _effective_tracker_expiry_s() -> int:
     happens, then, only if it succeeded, `_heartbeat_returned` polls for up
     to `REMEDIATION_HEARTBEAT_WAIT_S` more -- so the worst-case duration of a
     single node's own attempt is their SUM, not either alone (`ceiling`
-    below). Still scoped to ONE node; #14515's many-nodes gap is unchanged
-    by this. A round-3 attempt to also fold in `_update_code_source`'s own
+    below). A round-3 attempt to also fold in `_update_code_source`'s own
     worst case, and to run the service-restart sweep off the node pass
     entirely, was reverted (review round 3 re-review): the sweep change
     introduced two Criticals of its own -- a singleton `PlaybookExecutor`
-    left with two concurrent callers racing `git reset --hard` in the one
+    left with two concurrent callers racing a forced checkout in the one
     shared `code_source` tree, and a sweep that can restart the SAME
     `slm-agent` unit `_remediate_node` is independently restarting (`^slm-`
     is itself one of `AUTOBOT_SERVICE_PATTERNS`), letting the sweep's
@@ -539,6 +510,7 @@ class ReconcilerService:
         self._heartbeat_timeout = settings.heartbeat_interval * settings.unhealthy_threshold
         # Track remediation attempts per node: {node_id: {"count": int, "last_attempt": datetime}}
         self._remediation_tracker: Dict[str, Dict] = {}
+        self._node_selection = NodeSelection()
         # Service restart attempts persist on Service.extra_data["remediation"] (#16712), not here.
         # Timestamps for rate-limited background tasks (#926 Phase 3)
         self._last_manifest_health_check: float = 0.0
@@ -571,11 +543,15 @@ class ReconcilerService:
 
         while self._running:
             try:
-                await self._check_node_health()
-                await self._attempt_remediation()
-                await self._remediate_failed_services()
-                await self._check_auto_rollback()
-                await self._reconcile_roles()
+                await run_duties(
+                    (
+                        self._check_node_health,
+                        self._attempt_remediation,
+                        self._remediate_failed_services,
+                        self._check_auto_rollback,
+                        self._reconcile_roles,
+                    )
+                )
 
                 # Rate-limited manifest tasks (Issue #926 Phase 3)
                 now = time.monotonic()
@@ -665,10 +641,11 @@ class ReconcilerService:
             tracked = [s.value for s in (NodeStatus.ONLINE, NodeStatus.DEGRADED, NodeStatus.ERROR, NodeStatus.OFFLINE)]
             stale = or_(Node.last_heartbeat < cutoff, Node.last_heartbeat.is_(None))
             result = await db.execute(select(Node).where(Node.status.in_(tracked)).where(stale))
-            for node in result.scalars().all():
-                if is_manager_node(node.node_id):
-                    continue
-                await self._demote_stale_node(db, node, cutoff)
+            nodes = [node for node in result.scalars().all() if not is_manager_node(node.node_id)]
+            # Only the pings run side by side; the session stays in this task (#23943).
+            answers = await ping_all(self._ping_host, [node.ip_address for node in nodes])
+            for node, is_reachable in zip(nodes, answers):
+                await self._demote_stale_node(db, node, cutoff, is_reachable)
 
             await db.commit()
 
@@ -684,9 +661,8 @@ class ReconcilerService:
         beat = as_utc(getattr(node, "last_heartbeat", None))
         return beat is None or beat < cutoff
 
-    async def _demote_stale_node(self, db: AsyncSession, node: Node, cutoff: datetime) -> None:
-        """Ping one stale node and mark it degraded (no_heartbeat) or offline (#665, #19292)."""
-        is_reachable = await self._ping_host(node.ip_address)
+    async def _demote_stale_node(self, db: AsyncSession, node: Node, cutoff: datetime, is_reachable: bool) -> None:
+        """Mark one stale node degraded (no_heartbeat) or offline, by its ping (#665, #19292)."""
         if not await self._still_stale(db, node, cutoff):
             await db.commit()  # release the row lock; a beat landed during the ping
             return
@@ -747,6 +723,7 @@ class ReconcilerService:
         - Human required: Re-enrollment requires manual approval
         - Rate limited: Max 3 attempts per node, 5 min cooldown
         - Respects maintenance windows: Skip nodes in maintenance
+        - Bounded: starts no restart once the pass budget is spent (#14383)
         """
         from services.database import db_service
 
@@ -756,30 +733,39 @@ class ReconcilerService:
             setting = auto_remediate.scalar_one_or_none()
 
             if not setting or setting.value != "true":
+                self._node_selection.clear()
                 return
 
-            # Degraded nodes; only those degraded for no_heartbeat get a restart (#19292)
-            result = await db.execute(select(Node).where(Node.status == NodeStatus.DEGRADED.value))
-            degraded_nodes = result.scalars().all()
             now = datetime.now(timezone.utc)
+            due = await self._nodes_due_for_restart(db, now)
+            self._node_selection.select(node.node_id for node in due)
+            for node in due:  # before any wait: a count left from an old incident goes now or not at all
+                if node.node_id in self._remediation_tracker:
+                    self._forgive_if_expired(node.node_id, self._remediation_tracker[node.node_id], now)
+            due = nodes_by_last_attempt(due, self._remediation_tracker)
+            await run_within_budget("nodes", due, lambda node: self._remediate_queued_node(db, node))
 
-            for node in degraded_nodes:
-                if not needs_agent_restart(node, now, self._heartbeat_timeout):
-                    logger.debug(
-                        "Skipping agent restart for node %s - degraded for %s, which a restart cannot fix",
-                        node.node_id,
-                        degraded_reason(node),
-                    )
-                    continue
-                # Check if node is in maintenance window with remediation suppression
-                if await self._is_remediation_suppressed(db, node.node_id):
-                    logger.debug(
-                        "Skipping remediation for node %s - in maintenance window",
-                        node.node_id,
-                    )
-                    continue
+    async def _remediate_queued_node(self, db: AsyncSession, node: Node) -> None:
+        """Restart one selected node, unless a maintenance window opened while it waited."""
+        if not await self._is_remediation_suppressed(db, node.node_id):
+            await self._remediate_node(db, node)
 
-                await self._remediate_node(db, node)
+    async def _nodes_due_for_restart(self, db: AsyncSession, now: datetime) -> list:
+        """Nodes degraded for no_heartbeat (#19292) and not in a maintenance window. Helper for _attempt_remediation."""
+        result = await db.execute(select(Node).where(Node.status == NodeStatus.DEGRADED.value))
+        due = []
+        for node in result.scalars().all():
+            if not needs_agent_restart(node, now, self._heartbeat_timeout):
+                logger.debug(
+                    "Skipping agent restart for node %s - degraded for %s, which a restart cannot fix",
+                    node.node_id,
+                    degraded_reason(node),
+                )
+            elif await self._is_remediation_suppressed(db, node.node_id):
+                logger.debug("Skipping remediation for node %s - in maintenance window", node.node_id)
+            else:
+                due.append(node)
+        return due
 
     def _forgive_if_expired(self, node_id: str, tracker: dict, now: datetime) -> dict:
         """Reset a stale, non-exhausted tracker's count to zero, once genuinely idle (#14465).
@@ -794,8 +780,11 @@ class ReconcilerService:
         `exhausted` trackers are deliberately excluded: that flag means human
         intervention was already required, and forgiving it on a timer alone
         would be a silent, unbounded auto-retry -- a scope change this issue
-        does not ask for, not a bug fix.
+        does not ask for, not a bug fix. So is a node that recent passes
+        also selected: it was waiting for its turn, not idle (#14515).
         """
+        if self._node_selection.was_waiting(node_id):
+            return tracker
         if tracker.get("exhausted") or not tracker.get("count"):
             return tracker
         last_attempt = tracker.get("last_attempt")
@@ -1053,17 +1042,10 @@ class ReconcilerService:
         # transition, then behind a dwell window there. All three cleared on a
         # POSITIVE observation of health that a later flap does not retract,
         # which made each one fakeable by a flap in a different way. Replaced
-        # with `_forgive_if_expired`, inside `_check_remediation_limits` --
-        # gated on elapsed time since the last ATTEMPT rather than any
-        # heartbeat/streak signal, but NOT a complete fix on its own: see
-        # `_effective_tracker_expiry_s` for what its margin does and does not
-        # bound (`execute_playbook`'s own runtime IS now bounded --
-        # REMEDIATION_PLAYBOOK_TIMEOUT_S, #14524 -- and folded into that
-        # margin; the margin's own N-nodes coverage gap at this floor is
-        # still #14515). It is also not the reason `count` stays low for a
-        # node whose agent keeps heartbeating;
-        # `success = restarted and await self._heartbeat_returned(...)`, a
-        # few lines below, is.
+        # with `_forgive_if_expired`, inside `_check_remediation_limits`, gated
+        # on elapsed time since the last ATTEMPT. It is not the reason `count`
+        # stays low for a node whose agent keeps heartbeating: `_heartbeat_
+        # returned`, a few lines below, is.
 
         # Check remediation limits (cooldown and max attempts)
         can_proceed, skip_reason, tracker = self._check_remediation_limits(node_id, now)
@@ -1080,6 +1062,10 @@ class ReconcilerService:
             tracker["count"] + 1,
             MAX_REMEDIATION_ATTEMPTS,
         )
+
+        # Stamped before any work: an attempt that raises must still pace the next one and
+        # give up its place at the head of the queue (`nodes_by_last_attempt`).
+        self._remediation_tracker[node_id] = {**tracker, "last_attempt": now}
 
         # Create remediation started event
         event = NodeEvent(
@@ -1100,10 +1086,9 @@ class ReconcilerService:
             message=f"Attempting to restart SLM agent on {node.hostname}",
         )
 
-        # Try to restart the SLM agent via Ansible (#1814: prefer ansible_name)
-        ansible_target = node.ansible_target
-        restarted, _cause = await self._restart_service_via_ansible(
-            ansible_target,
+        # Restart the SLM agent via Ansible. The run's inventory lists nodes by ID (#23972).
+        restarted, cause = await self._restart_service_via_ansible(
+            node.node_id,
             "slm-agent",
             timeout_s=REMEDIATION_PLAYBOOK_TIMEOUT_S,
         )
@@ -1118,7 +1103,7 @@ class ReconcilerService:
 
         # Update tracker (reset on success, increment on failure)
         self._remediation_tracker[node_id] = {
-            "count": tracker["count"] + 1 if not success else 0,
+            "count": 0 if success else attempts_after_failure(tracker["count"], cause),
             "last_attempt": now,
         }
 
@@ -1246,37 +1231,42 @@ class ReconcilerService:
             )
             failed_services = result.scalars().all()
 
-            for service in failed_services:
-                if not discovered_unit_name_ok(service.node_id, service.service_name):
-                    continue  # #19005: a row stored before the ingest check; never handed to Ansible
-                # Check if node is in maintenance window
-                if await self._is_remediation_suppressed(db, service.node_id):
-                    logger.debug(
-                        "Skipping service remediation for %s on %s - maintenance window",
-                        service.service_name,
-                        service.node_id,
-                    )
-                    continue
+            await run_within_budget(
+                "failed services",
+                services_by_last_attempt(failed_services),
+                lambda service: self._remediate_failed_row(db, service),
+            )
 
-                # Get node for SSH details
-                node_result = await db.execute(select(Node).where(Node.node_id == service.node_id))
-                node = node_result.scalar_one_or_none()
-                if not node:
-                    continue
+    async def _remediate_failed_row(self, db: AsyncSession, service: Service) -> None:
+        """Restart one failed service, unless its name, maintenance window or node rules it out.
 
-                # Skip if node is offline (can't SSH to it)
-                if node.status == NodeStatus.OFFLINE.value:
-                    continue
+        Helper for _remediate_failed_services.
+        """
+        if not discovered_unit_name_ok(service.node_id, service.service_name):
+            return  # #19005: a row stored before the ingest check; never handed to Ansible
+        if await self._is_remediation_suppressed(db, service.node_id):
+            logger.debug(
+                "Skipping service remediation for %s on %s - maintenance window",
+                service.service_name,
+                service.node_id,
+            )
+            return
 
-                # One bad row must not halt remediation for the rest (#17096).
-                try:
-                    await self._remediate_failed_service(db, node, service)
-                except Exception:
-                    logger.exception(
-                        "Service remediation failed for %s on %s -- continuing with the next service",
-                        service.service_name,
-                        service.node_id,
-                    )
+        # Get node for SSH details; an offline node can't be reached by SSH
+        node_result = await db.execute(select(Node).where(Node.node_id == service.node_id))
+        node = node_result.scalar_one_or_none()
+        if not node or node.status == NodeStatus.OFFLINE.value:
+            return
+
+        # One bad row must not halt remediation for the rest (#17096).
+        try:
+            await self._remediate_failed_service(db, node, service)
+        except Exception:
+            logger.exception(
+                "Service remediation failed for %s on %s -- continuing with the next service",
+                service.service_name,
+                service.node_id,
+            )
 
     def _check_service_cooldown(self, node_id: str, service_name: str, tracker: dict, now: datetime) -> bool:
         """Check if service is in remediation cooldown.
@@ -1413,15 +1403,10 @@ class ReconcilerService:
             message=f"Attempting to restart {service.service_name} on {node.hostname}",
         )
 
-        # Try to restart via Ansible (#1814: prefer ansible_name). Review, round
-        # 2: this can be ANY ServiceCategory.AUTOBOT unit, including a
-        # Type=oneshot job with a multi-minute TimeoutStartSec -- the
-        # slm-agent-sized REMEDIATION_PLAYBOOK_TIMEOUT_S would SIGKILL a
-        # legitimate long-running restart, so this path gets its own, much
-        # larger budget (see SERVICE_RESTART_PLAYBOOK_TIMEOUT_S).
-        ansible_target = node.ansible_target
+        # Restart via Ansible, by the node's ID (#23972). This can be ANY
+        # ServiceCategory.AUTOBOT unit, so it has its own timeout setting.
         success, cause = await self._restart_service_via_ansible(
-            ansible_target,
+            node.node_id,
             service.service_name,
             timeout_s=SERVICE_RESTART_PLAYBOOK_TIMEOUT_S,
         )
@@ -1988,8 +1973,8 @@ class ReconcilerService:
     async def _upsert_services(self, db, node_id, services: list, now) -> bool:
         """All of a node's services in one lookup and one savepoint; row by row only if that fails (#20250).
 
-        A savepoint and a lookup per service took a heartbeat past the agent's 10 s limit. The row-by-row
-        retry keeps #17070: one bad row costs that row, not the whole batch.
+        Per-service savepoints overran the agent's 10 s limit. The retry keeps #17070 (a bad row costs that row)
+        and, run only after a batch failure, takes its own lookup per row, not a read from before the rollback (#20407).
         """
         try:
             async with db.begin_nested():
@@ -2136,7 +2121,7 @@ class ReconcilerService:
             threshold = loader.get_tls_rotate_days_before(role_name)
             if days_left <= threshold:
                 logger.warning(
-                    "TLS cert for %s expires in %d day(s) (threshold: %d). " "Run rotate-certs.yml to renew.",
+                    "TLS cert for %s expires in %d day(s) (threshold: %d). Update the node to renew it.",
                     role_name,
                     days_left,
                     threshold,

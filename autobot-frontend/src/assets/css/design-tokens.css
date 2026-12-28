@@ -147,8 +147,8 @@
   --overlay-backdrop: rgba(0, 0, 0, 0.8);
 
   /* Semi-transparent backgrounds (for overlays) */
-  --bg-secondary-alpha: rgba(30, 41, 59, 0.5);
-  --bg-tertiary-alpha: rgba(51, 65, 85, 0.5);
+  --bg-secondary-alpha: color-mix(in srgb, var(--bg-secondary) 50%, transparent);
+  --bg-tertiary-alpha: color-mix(in srgb, var(--bg-tertiary) 50%, transparent);
   --bg-overlay-light: rgba(255, 255, 255, 0.2);
   --bg-overlay-medium: rgba(255, 255, 255, 0.3);
   --bg-dark: #000000;
@@ -312,13 +312,8 @@
   --spacing-neg-40px: -40px;
   --spacing-neg-0-5: -0.5rem;
 
-  /* Semantic spacing aliases */
-  --spacing-xs: var(--spacing-1);
-  --spacing-sm: var(--spacing-2);
-  --spacing-md: var(--spacing-4);
-  --spacing-lg: var(--spacing-6);
-  --spacing-xl: var(--spacing-8);
-  --spacing-2xl: var(--spacing-12);
+  /* --spacing-xs to --spacing-2xl follow the layout density:
+     libs/autobot-ui/src/tokens/density.css (#22007). */
 
   /* ============================================
    * TYPOGRAPHY
@@ -504,7 +499,7 @@
   --card-border: rgba(71, 85, 105, 0.5);
   --card-shadow: var(--shadow-md);
   --card-radius: var(--radius-lg);
-  --card-padding: var(--spacing-4);
+  --card-padding-steps: 4; /* spacing units; the kit's density.css derives --card-padding */
   /* Palette primitives (formerly vue-notus.css, #14785). --red-500 and
      --orange-500 are the default palette; the ember variant restates them
      behind [data-theme-variant="ember"] (themes/ember.css, #18161). */
@@ -538,12 +533,6 @@
   --orange-500: #ff7849;
   --yellow-500: #eab308;
   --yellow-50: #fefce8;
-
-  /* Density tokens (#17564). Comfortable values; themes/preferences.css
-     redefines them per density scope ([data-layout-density]). */
-  --spacing-unit: 0.25rem;
-  --table-row-height: var(--tbl-row-h);
-  --table-cell-py: var(--tbl-cell-py);
 
   /* Buttons */
   --btn-height-sm: 32px;
@@ -600,7 +589,7 @@
   --accent-dark: var(--color-primary-active);
 
   /* Legacy background transparency aliases */
-  --bg-primary-alpha: rgba(15, 23, 42, 0.5);
+  --bg-primary-alpha: color-mix(in srgb, var(--bg-primary) 50%, transparent);
   --bg-primary-transparent: rgba(15, 23, 42, 0.8);
   --bg-primary-transparent-hover: rgba(15, 23, 42, 0.9);
   --bg-quaternary: var(--bg-tertiary);
@@ -629,7 +618,7 @@
   /* ============================================
    * TERMINAL COMPONENT TOKENS
    * Issue #11859 (umbrella #11515). Shared by the terminal component family
-   * (TerminalWindow, CompletionSuggestions, BaseXTerminal, TerminalOutput, …).
+   * (the SshTerminal / @autobot/terminal plugin and its BaseXTerminal).
    * The terminal renders a distinct dark-chrome palette plus a literal ANSI
    * content palette. ANSI content colors are INTENTIONALLY literal (they carry
    * terminal semantics) and are NOT mapped to semantic UI tokens.
@@ -902,32 +891,6 @@
   --intscreenshot-popup-save-bg: #3b82f6;      /* popup save-button fill */
 
   /* ============================================
-   * HEARTBEAT PANEL TOKENS
-   * Issue #12004 (umbrella #11515). Scoped to agents/HeartbeatPanel.vue.
-   * Hex-only (deliberately NO OKLCH override) so the panel renders
-   * pixel-identical to its previous hardcoded values across all browsers.
-   * --hbpanel-border, --hbpanel-btn-bg, --hbpanel-btn-border,
-   * --hbpanel-btn-hover-bg are the literal fallbacks the panel rendered
-   * because --border, --bg-btn, --bg-btn-hover are never defined in any
-   * theme; preserved behind those intended token names via nested var().
-   * The badge/button text hues each match a --color-x-light or
-   * --text-secondary base value, but those semantic tokens carry OKLCH
-   * overrides that would shift the rendered pixels, so they are captured
-   * here verbatim.
-   * ============================================ */
-  --hbpanel-border: #334155;        /* card, input and divider borders (undefined --border fallback) */
-  --hbpanel-btn-bg: #334155;        /* default button fill (undefined --bg-btn fallback) */
-  --hbpanel-btn-border: #475569;    /* default button border (undefined --border fallback) */
-  --hbpanel-btn-hover-bg: #475569;  /* default button hover fill (undefined --bg-btn-hover fallback) */
-  --hbpanel-error-text: #fca5a5;    /* error banner and inline error-message text */
-  --hbpanel-success-text: #34d399;  /* green status badge and resume-button text */
-  --hbpanel-neutral-text: #94a3b8;  /* gray status badge text */
-  --hbpanel-info-text: #60a5fa;     /* blue status badge text */
-  --hbpanel-warning-text: #facc15;  /* yellow status badge text */
-  --hbpanel-danger-text: #f87171;   /* red status badge text */
-  --hbpanel-orange-text: #fb923c;   /* orange status badge and pause-button text */
-
-  /* ============================================
    * SECRETS VIEW TOKENS
    * Issue #12005 (umbrella #11515). Scoped to llc/CompanySecretsView.vue.
    * Hex-only (deliberately NO OKLCH override) so the view renders
@@ -1162,14 +1125,10 @@
    * VIDEO CELL TOKENS (#12046, umbrella #11515)
    * Scoped to artifact-cells/VideoCell.vue. Hex-only (deliberately NO OKLCH
    * override) so the cell renders pixel-identical to its previous hardcoded
-   * values across all browsers. --videocell-surface-2 is the literal fallback
-   * the badges, spinner track, progress track, error panel and button hover
-   * rendered because --color-surface-2 is never defined in any theme;
-   * preserved behind that intended token name via nested var().
-   * --videocell-video-bg is the pure-black letterbox fill behind the video
-   * element (--bg-dark carries an OKLCH override that would drift).
+   * values across all browsers. --videocell-video-bg is the pure-black
+   * letterbox fill behind the video element (--bg-dark carries an OKLCH
+   * override that would drift).
    * ============================================ */
-  --videocell-surface-2: #f3f4f6;  /* badge, track, error and hover fill (undefined --color-surface-2 fallback) */
   --videocell-video-bg: #000;      /* video wrapper letterbox fill */
 
   /* ============================================
@@ -1297,8 +1256,9 @@
   --opdetail-success-soft: #bbf7d0;        /* resume-button border and hover fill */
 
   /* Base values moved here from styles/theme.css, themes/dark.css and themes/accents.css (#14785): one base declaration site per token name. */
-  --content-padding-x: 1rem;
-  --content-padding-y: 1.5rem;
+  /* Page edges in spacing units; the kit's density.css derives --content-padding-x/y (#22007). */
+  --content-padding-x-steps: 4;
+  --content-padding-y-steps: 6;
   --scrollbar-thumb-radius: 4px;
   --transition-fast: 0.15s ease;
   --transition-normal: 0.2s ease;
@@ -1480,10 +1440,7 @@
 
   /* Table */
   --tbl-font-size: 13px;
-  --tbl-row-h: 44px;
-  --tbl-cell-px: 16px;
-  --tbl-cell-py: 10px;
-  --tbl-head-h: 36px;
+  /* Row, cell and head sizes follow the layout density: the kit's density.css (#22007). */
   --tbl-head-bg: var(--surface2);
   --tbl-head-fg: var(--muted);
   --tbl-head-font: 600 11.5px/1.2 'IBM Plex Sans',system-ui,sans-serif;
@@ -1687,8 +1644,6 @@
     --overlay-backdrop: oklch(0% 0 0 / 0.8);
 
     /* Semi-transparent backgrounds */
-    --bg-secondary-alpha: oklch(27.9% 0.037 260.0 / 0.5);
-    --bg-tertiary-alpha: oklch(37.2% 0.039 257.3 / 0.5);
     --bg-overlay-light: oklch(100% 0 0 / 0.2);
     --bg-overlay-medium: oklch(100% 0 0 / 0.3);
     --bg-dark: oklch(0% 0 0);
@@ -1759,7 +1714,6 @@
     --chart-purple-dark: oklch(49.1% 0.241 292.6);
 
     /* Legacy alpha backgrounds */
-    --bg-primary-alpha: oklch(20.8% 0.040 265.8 / 0.5);
     --bg-primary-transparent: oklch(20.8% 0.040 265.8 / 0.8);
     --bg-primary-transparent-hover: oklch(20.8% 0.040 265.8 / 0.9);
     --bg-tertiary-transparent: oklch(37.2% 0.039 257.3 / 0.7);

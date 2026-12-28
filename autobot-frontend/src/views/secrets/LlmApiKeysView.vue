@@ -24,14 +24,14 @@
         {{ t('llmKeys.rawKeyWarning') }}
       </p>
       <div class="flex items-center gap-2">
-        <code class="flex-1 text-sm font-mono bg-autobot-bg-card px-2 py-1 rounded border">{{ newRawKey }}</code>
+        <code class="flex-1 text-sm font-mono bg-autobot-bg-elevated px-2 py-1 rounded border">{{ newRawKey }}</code>
         <button class="btn-secondary text-xs" @click="copyRawKey">{{ t('common.copy') }}</button>
       </div>
       <button class="mt-2 text-xs text-yellow-600 underline" @click="newRawKey = ''">{{ t('common.dismiss') }}</button>
     </div>
 
     <!-- Keys table -->
-    <div class="bg-autobot-bg-card rounded-lg shadow overflow-x-auto">
+    <div class="bg-autobot-bg-elevated rounded-lg shadow overflow-x-auto">
       <table class="w-full text-sm">
         <thead class="bg-autobot-bg-surface text-autobot-text-muted uppercase text-xs">
           <tr>
@@ -75,7 +75,7 @@
             <td class="px-4 py-3">
               <span
                 :class="key.revoked
-                  ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
+                  ? 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
                   : 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'"
                 class="px-2 py-0.5 rounded-full text-xs font-medium"
               >
@@ -96,7 +96,7 @@
                 </button>
                 <button
                   v-if="!key.revoked"
-                  class="text-xs text-red-600 hover:underline"
+                  class="text-xs text-autobot-error hover:underline"
                   @click="confirmRevoke(key.key_id)"
                 >
                   {{ t('llmKeys.revoke') }}
@@ -214,7 +214,7 @@ const form = reactive({
 function spendClass(key: KeyRow): string {
   if (key.monthly_budget_usd <= 0) return 'text-autobot-text-secondary'
   const ratio = key.spend_usd_this_month / key.monthly_budget_usd
-  if (ratio >= 0.9) return 'text-red-600 font-semibold'
+  if (ratio >= 0.9) return 'text-autobot-error font-semibold'
   if (ratio >= 0.7) return 'text-yellow-600 font-semibold'
   return 'text-green-600'
 }

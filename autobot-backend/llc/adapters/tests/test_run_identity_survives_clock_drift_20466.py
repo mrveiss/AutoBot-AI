@@ -69,7 +69,7 @@ async def test_exited_process_is_completed_after_several_running_polls() -> None
 async def test_other_process_under_the_same_pid_is_still_not_this_run() -> None:
     async with _live_process() as proc:
         recorded = spawn_create_time(proc.pid)
-        assert probe_pid_identity(proc.pid, recorded + 5.0).status is LLCRunStatus.COMPLETED
+        assert probe_pid_identity(proc.pid, recorded + 5.0).status is LLCRunStatus.FAILED
 
 
 @pytest.mark.asyncio

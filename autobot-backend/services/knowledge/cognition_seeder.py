@@ -27,6 +27,7 @@ import yaml
 from autobot_shared.logging_manager import get_logger
 from constants.path_constants import PATH
 from knowledge.chunk_identity import seed_chunk_id, stamp_chunk_id
+from utils.chromadb_client import get_all_paginated
 from utils.text_chunking import chunk_text
 
 if TYPE_CHECKING:
@@ -149,10 +150,11 @@ class CognitionSeeder:
             from llama_index.embeddings.ollama import OllamaEmbedding
 
             from autobot_shared.embedding_model import active_embedding_model
+            from autobot_shared.runtime_data_paths import chromadb_data_dir
             from autobot_shared.ssot_config import get_ollama_url
             from knowledge.backends import get_default_client
 
-            chromadb_path = self._root_dir / "data" / "chromadb"
+            chromadb_path = chromadb_data_dir()  # the one spelling (#18143), test-redirectable (#22829)
             self._client = await asyncio.to_thread(get_default_client, db_path=str(chromadb_path))
             ollama_url = get_ollama_url()
             self._model_name = active_embedding_model()
@@ -363,7 +365,7 @@ class CognitionSeeder:
             coll_name = coll_meta.name if hasattr(coll_meta, "name") else str(coll_meta)
             try:
                 coll = self._client.get_collection(coll_name)
-                results = coll.get(where={"seeded": "true"}, include=["metadatas"])
+                results = get_all_paginated(coll, where={"seeded": "true"}, include=["metadatas"])
                 metas = results.get("metadatas") or []
                 if not metas:
                     continue

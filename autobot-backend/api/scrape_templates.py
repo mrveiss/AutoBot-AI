@@ -39,6 +39,7 @@ from pydantic import BaseModel, Field
 
 from auth_middleware import check_admin_permission
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -152,7 +153,7 @@ async def _list_templates(created_by: str) -> List[ScrapeTemplate]:
     ids = await redis.smembers(_index_key(created_by))
     if not ids:
         return []
-    keys = [_template_key(tid.decode() if isinstance(tid, bytes) else tid) for tid in ids]
+    keys = [_template_key(decode_redis_value(tid)) for tid in ids]
     raws = await redis.mget(*keys)
     templates = []
     for raw in raws:

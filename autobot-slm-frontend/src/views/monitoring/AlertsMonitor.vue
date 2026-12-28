@@ -9,6 +9,7 @@
  * Displays active alerts, performance warnings, and optimization recommendations.
  */
 
+import { MONITORING_POLL_INTERVAL_MS } from '@/constants/monitoring'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PollingPausedAlert, createLogger, createDateFormatter, createRecencyFormatter } from '@autobot/ui'
@@ -37,7 +38,7 @@ const activeTab = ref<'alerts' | 'recommendations'>('alerts')
 const severityFilter = ref<string>('all')
 const acknowledgedAlerts = ref<Set<number>>(new Set())
 
-const REFRESH_INTERVAL_MS = 30000
+const REFRESH_INTERVAL_MS = MONITORING_POLL_INTERVAL_MS
 
 // Severity levels
 const severityLevels = ['all', 'critical', 'high', 'warning', 'info']
@@ -105,7 +106,7 @@ function getPriorityBadgeClass(priority: string): string {
     case 'high': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     case 'medium': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
     case 'low': return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 

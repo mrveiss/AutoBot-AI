@@ -6,13 +6,13 @@
  * Issue #2861: Replaces `catch (err: any)` patterns with type-safe extraction.
  */
 
-import { RequestTimeoutError } from '@autobot/ui'
+import { detailText, httpErrorText, isHttpError, RequestTimeoutError } from '@autobot/ui'
 import i18n from '@/i18n'
 
 interface AxiosLikeError {
   response?: {
     data?: {
-      detail?: string | { message?: string }
+      detail?: string | { message?: string; error?: { message?: string } }
       message?: string
     }
   }
@@ -27,12 +27,20 @@ function isAxiosLikeError(err: unknown): err is AxiosLikeError {
   )
 }
 
+/**
+ * What a user reads for a failed call. An HttpError's `message` is log text (`HTTP 500: ...`), so it shows its
+ * backend `detail` or the caller's translated `fallback` instead (#23023, the `httpErrorText` contract).
+ */
 export function extractApiErrorMessage(err: unknown, fallback: string): string {
+  if (isHttpError(err)) return httpErrorText(err, fallback)
   if (isAxiosLikeError(err)) {
     const detail = err.response?.data?.detail
     if (typeof detail === 'string' && detail) return detail
     // A structured detail ({code, message, ...}) is read as its message, never returned as the object.
     if (detail && typeof detail === 'object' && detail.message) return detail.message
+    // The standard error envelope ({error: {message, ...}}) is read as its message (#22965).
+    const enveloped = detailText(detail)
+    if (enveloped) return enveloped
     const message = err.response?.data?.message
     if (message) return message
   }
@@ -41,7 +49,9 @@ export function extractApiErrorMessage(err: unknown, fallback: string): string {
   return fallback
 }
 
+/** As `extractApiErrorMessage` without the axios shapes; an HttpError shows its `detail` or `fallback` (#23023). */
 export function extractErrorMessage(err: unknown, fallback: string): string {
+  if (isHttpError(err)) return httpErrorText(err, fallback)
   if (err instanceof Error) return err.message
   if (typeof err === 'string') return err
   return fallback

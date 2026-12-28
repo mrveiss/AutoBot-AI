@@ -9,7 +9,7 @@ Routes:
   POST   /llc/goals                — create a goal
   GET    /llc/goals/{id}           — get single goal
   PATCH  /llc/goals/{id}           — update goal fields
-  DELETE /llc/goals/{id}           — delete goal + subtree
+  DELETE /llc/goals/{id}           — delete a goal with no goals below it (409 otherwise)
   GET    /llc/goals/{id}/ancestors — ancestor chain (root-first)
   GET    /llc/goals/{id}/tasks     — work items linked to this goal (GH#6469)
 """
@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -80,8 +80,7 @@ class GoalResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class GoalTreeNode(GoalResponse):
@@ -104,8 +103,7 @@ class WorkItemSummaryResponse(BaseModel):
     assignee_agent_id: Optional[uuid.UUID]
     assignee_user_id: Optional[uuid.UUID]
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 async def _get_authorized_goal(session: AsyncSession, goal_id: uuid.UUID, ctx: TenantContext) -> LLCGoal:
@@ -265,12 +263,10 @@ async def get_ancestors(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> List[GoalResponse]:
-    await _get_authorized_goal(session, goal_id, ctx)
-    # #15930: `company_id` is DELIBERATELY not passed. `get_ancestors` derives the
-    # scope from the starting goal, which is the goal just authorised -- so for a
-    # normal caller the two agree, and for a platform admin (exempted above) the
-    # derived one is right where `ctx.org_id` would empty the chain.
-    ancestors = await _svc().get_ancestors(session, goal_id)
+    goal = await _get_authorized_goal(session, goal_id, ctx)
+    # #15930: the goal's own company, not `ctx.org_id`. For a normal caller the two agree; for a platform
+    # admin (exempted above) `ctx.org_id` would empty the chain.
+    ancestors = await _svc().get_ancestors(session, goal_id, company_id=str(goal.company_id))
     return [GoalResponse.model_validate(a) for a in ancestors]
 
 
@@ -281,8 +277,9 @@ async def list_tasks_for_goal(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> List[WorkItemSummaryResponse]:
-    """Return all work items linked to a goal (GH#6469)."""
-    await _get_authorized_goal(session, goal_id, ctx)
-    result = await session.execute(select(LLCWorkItem).where(LLCWorkItem.goal_id == goal_id))
+    """Return the work items of the goal's own company that are linked to it (GH#6469, #23960)."""
+    goal = await _get_authorized_goal(session, goal_id, ctx)
+    own = LLCWorkItem.company_id == uuid.UUID(str(goal.company_id))
+    result = await session.execute(select(LLCWorkItem).where(LLCWorkItem.goal_id == goal_id, own))
     items = result.scalars().all()
     return [WorkItemSummaryResponse.model_validate(item) for item in items]

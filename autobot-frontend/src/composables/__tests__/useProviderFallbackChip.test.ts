@@ -20,6 +20,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { REASON_CALLER_CREDENTIAL_NOT_FAILED_OVER } from '@/constants/providerFallbackEvents'
 import type { ProviderFallbackPayload } from '@/constants/providerFallbackEvents'
 
 vi.mock('@/composables/useProviderFallbackApi', () => ({
@@ -84,6 +85,16 @@ describe('useProviderFallbackChip', () => {
     expect(resolve).toHaveBeenCalledWith('conv-B')
     expect(fallbackByMessageId.size).toBe(0)
     expect(getFallbackForMessage('msg-A')).toBeNull()
+  })
+
+  it('ignores a caller-credential not-failed-over event: no model switch, no chip (#22265)', () => {
+    const { start, fallbackByMessageId } = useProviderFallbackChip()
+    const resolve = vi.fn(() => 'msg-A')
+    start(resolve)
+
+    captured?.({ ...makePayload('conv-A'), reason: REASON_CALLER_CREDENTIAL_NOT_FAILED_OVER, fallback_model: null })
+
+    expect(fallbackByMessageId.size).toBe(0)
   })
 
   it('stops correlating after the returned unsubscribe is called', () => {

@@ -9,7 +9,8 @@
   claim lapses -- a new start, or a cancel, recovers from it. The state hash itself has NO TTL: it is
   the last-run record and stays until the next start replaces it. Every write after the start is
   owner-conditional (``_SET_IF_OWNER_LUA``), so a hash that vanished (eviction, flush) is never
-  recreated ownerless -- it stays absent and reads ``idle`` (#20023). Each attempt writes a NEW collection
+  recreated ownerless -- it stays absent and reads ``idle`` while no claim is held, ``orphaned`` while one is
+  (#20023, #21017). Each attempt writes a NEW collection
   (``<base>__<model>__<attempt>``), so switching A→B→A never reopens an abandoned A collection.
 - **Build:** every fact from the system of record (``fact_store.iter_facts``, PostgreSQL) is
   re-embedded with the TARGET model into the new collection, stamped with its provenance. Search and
@@ -65,6 +66,8 @@ SWITCH_REPLAY_ROUNDS = env_int_clamped("AUTOBOT_EMBEDDING_SWITCH_REPLAY_ROUNDS",
 _FAILED_IDS_SHOWN = 50
 #: While building, and while settling after cutover, every write is noted for replay.
 _ACTIVE = ("building", "settling")
+#: The claim is held but the state record is gone: possibly still running, never idle (#21017).
+ORPHANED = "orphaned"
 #: Set the cancel flag only while the build is still before cutover; 0 once it is settling or done.
 _CANCEL_IF_BUILDING_LUA = """
 if redis.call('HGET', KEYS[1], 'state') == 'building' then
@@ -136,15 +139,20 @@ async def _redis():
 
 
 async def switch_status() -> Dict[str, Any]:
-    """The current or last switch; an active one whose heartbeat lock expired reads ``stale``."""
+    """The current or last switch; an active one whose heartbeat lock expired reads ``stale``.
+
+    A claim held with no state record at all reads ``orphaned`` (#21017), never ``idle``: a build
+    may still be running, so a caller must not start a second one or assume nothing is running.
+    """
     client = await _redis()
     status: Dict[str, Any] = dict((await client.hgetall(STATE_KEY)) or {}) if client is not None else {}
     for key in ("done", "total", "failed", "previous_vectors"):
         if key in status:
             status[key] = int(status[key])
     status["failed_ids"] = json.loads(status.get("failed_ids", "[]"))
+    recorded = "state" in status
     status.setdefault("state", "idle")
-    if status["state"] not in _ACTIVE or client is None:
+    if client is None or (recorded and status["state"] not in _ACTIVE):
         return status
     try:
         holder = await lock.holder()
@@ -153,9 +161,12 @@ async def switch_status() -> Dict[str, Any]:
         logger.warning("embedding switch status: the claim registry is not available: %s", exc)
         status["lock_unknown"] = True
         return status
-    if holder is None:
+    if holder is None and recorded:
         status["state"] = "stale"
         status["reason"] = "the build stopped heartbeating; its worker is presumed gone"
+    elif holder is not None and not recorded:
+        status["state"] = ORPHANED
+        status["reason"] = "a switch claim is held but its state record is missing; it clears when the claim lapses"
     return status
 
 
@@ -175,6 +186,12 @@ async def _set_state_if_owner(owner: str, **fields: Any) -> bool:
     return bool(await client.eval(_SET_IF_OWNER_LUA, 1, STATE_KEY, owner, *args))
 
 
+def _registry_refusal(exc: Exception) -> SwitchRefused:
+    """Log the claim-registry failure in full; the refusal itself carries no internals."""
+    logger.warning("embedding switch start: the claim registry is not available", exc_info=exc)
+    return SwitchRefused("the claim registry is not available")
+
+
 async def start_switch(kb, model: str, actor: str = "unknown") -> Dict[str, Any]:
     """Start a background rebuild for *model*; refuses rather than queueing a second one."""
     if not is_embedding_model_id(model):
@@ -191,7 +208,7 @@ async def start_switch(kb, model: str, actor: str = "unknown") -> Dict[str, Any]
     try:
         acquired = await lock.acquire(owner, int(SWITCH_STALE_S))
     except ClaimUnavailable as exc:
-        raise SwitchRefused(f"the claim registry is not available: {exc}") from exc
+        raise _registry_refusal(exc) from exc
     if not acquired:
         raise SwitchRefused("a switch is already running")
     run = _Run(owner, model, collection, time.monotonic())
@@ -213,7 +230,10 @@ async def start_switch(kb, model: str, actor: str = "unknown") -> Dict[str, Any]
 
 
 async def request_switch_cancel(actor: str = "unknown") -> str:
-    """Cancel a running build at its next batch, or force-close a stale one; ``none`` when idle."""
+    """Cancel a running build at its next batch, or force-close a stale one.
+
+    ``none`` when idle, ``orphaned`` (nothing changed) when the claim has no record.
+    """
     status = await switch_status()
     if status["state"] == "stale":
         # the stale record's owner, so a run that started since the read is neither overwritten nor unclaimed
@@ -225,6 +245,8 @@ async def request_switch_cancel(actor: str = "unknown") -> str:
         )
         _audit(actor, "switch_force_close", status.get("model"), status.get("collection"))
         return "force_closed"
+    if status["state"] == ORPHANED:
+        return ORPHANED  # the claim is another owner's: it lapses on its TTL or its run ends; never cleared here
     if status["state"] not in _ACTIVE:
         return "none"
     if not await (await _redis()).eval(_CANCEL_IF_BUILDING_LUA, 1, STATE_KEY):
@@ -280,9 +302,13 @@ async def run_switch(kb, run: _Run) -> None:
         if failed_ids or not converged:
             await _finish(run, "failed", reason=reason, failed=len(failed_ids), failed_ids=failed_ids)
             return
+    except _DeadlineExceeded as exc:  # its message is a fixed string: safe to show the user plainly
+        logger.error("embedding switch to %s failed: %s", run.model, exc)
+        await _finish(run, "failed", reason=str(exc))
+        return
     except Exception as exc:  # noqa: BLE001 - recorded, not raised: nobody awaits a background job
         logger.exception("embedding switch to %s failed", run.model)
-        await _finish(run, "failed", reason=f"{type(exc).__name__}: {exc}")
+        await _finish(run, "failed", reason=f"the build failed ({type(exc).__name__}); see the server log")
         return
     await _cut_over(kb, store, run)
 
@@ -425,6 +451,12 @@ def _settle_seconds() -> float:
     return EMBEDDING_OVERRIDE_CACHE_S + SPACE_CHECK_INTERVAL_S + SWITCH_SETTLE_MARGIN_S
 
 
+async def _cutover_failed(run: _Run, exc: Exception) -> None:
+    """The override record was not written, so nothing switched: log in full, record a generic reason."""
+    logger.exception("embedding switch to %s: the cutover did not happen", run.model)
+    await _finish(run, "failed", reason=f"cutover did not happen ({type(exc).__name__}); see the server log")
+
+
 async def _cut_over(kb, store, run: _Run) -> None:
     """Write the record once; whatever fails after that is a warning, never an undone switch."""
     from knowledge.embedding_space_binding import rebind
@@ -441,7 +473,7 @@ async def _cut_over(kb, store, run: _Run) -> None:
         # settling from here: a cancel request is refused (too_late)
         space = await asyncio.to_thread(set_embedding_model_override, run.model, run.collection)
     except Exception as exc:  # noqa: BLE001 - the record was not written: nothing switched
-        await _finish(run, "failed", reason=f"cutover did not happen: {type(exc).__name__}: {exc}")
+        await _cutover_failed(run, exc)
         return
     try:
         await rebind(kb, space)
@@ -462,6 +494,6 @@ async def _cut_over(kb, store, run: _Run) -> None:
             await _finish(run, "completed", reason=f"{held} facts re-embedded with {run.model}")
     except Exception as exc:  # noqa: BLE001 - the switch happened; say what did not
         logger.exception("embedding switch to %s: a post-cutover step failed", run.model)
-        reason = f"switched to {run.model}; after cutover: {type(exc).__name__}: {exc}"
+        reason = f"switched to {run.model}; after cutover: {type(exc).__name__}; see the server log"
         await _finish(run, "completed_with_warnings", reason=reason)
     logger.warning("Embedding model switched to %s in %s (#19379)", run.model, run.collection)

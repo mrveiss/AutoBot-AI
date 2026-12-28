@@ -17,6 +17,7 @@ import { BaseAlert, BaseSwitch } from '@autobot/ui'
 
 import { onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import SettingConflictAlert from '@/components/common/SettingConflictAlert.vue'
 import { useSlmJsonSetting } from '@/composables/useSlmJsonSetting'
 
 interface FindingsPolicyPayload {
@@ -29,7 +30,7 @@ interface FindingsPolicyPayload {
 
 const KEY = 'llc.findings_policy'
 const { t } = useI18n()
-const { saving, saved, load: loadJson, save: saveJson } = useSlmJsonSetting<FindingsPolicyPayload>(KEY)
+const { saving, saved, conflict, load: loadJson, save: saveJson } = useSlmJsonSetting<FindingsPolicyPayload>(KEY)
 const policy = reactive({
   enabled: false,
   min_severity: 'medium' as 'high' | 'medium' | 'low',
@@ -68,7 +69,7 @@ async function save(): Promise<void> {
       },
       'Company OS findings policy',
     )
-    if (!ok) {
+    if (!ok && !conflict.value) {
       error.value = t('settings.findingsPolicySettings.failedToSaveFindingsPolicy')
     }
   } catch (e) {
@@ -81,13 +82,14 @@ onMounted(load)
 
 <template>
   <div class="p-6">
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <h2 class="text-lg font-semibold text-autobot-text-primary mb-2">{{ $t('settings.findingsPolicySettings.findingsPolicy') }}</h2>
       <p class="text-sm text-autobot-text-tertiary mb-6">
         {{ $t('settings.findingsPolicySettings.controlsHowCompanyOS') }}
       </p>
 
       <BaseAlert v-if="error" variant="error" class="mb-4" :message="error" />
+      <SettingConflictAlert v-if="conflict" class="mb-4" @reload="load" />
       <BaseAlert v-if="saved" variant="success" class="mb-4" :message="$t('settings.findingsPolicySettings.policySavedSuccessfully')" />
 
       <div class="space-y-6">

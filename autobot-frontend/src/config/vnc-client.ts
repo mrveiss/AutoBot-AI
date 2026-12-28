@@ -12,12 +12,12 @@
 
 import { getEnvPositiveInt } from '@autobot/ui'
 import { getConfig } from '@/config/ssot-config'
+import { VNC_CLIENT_PATH } from '@/config/vnc-client-path'
 
 /** Picker id of AutoBot's own desktop VM; distinct from any /secrets host id. Mirrors api/vnc_host_target.py. */
 export const DESKTOP_VM_HOST_ID = 'autobot-desktop-vm'
 
-/** Path of the noVNC client page on a websockify host. */
-export const VNC_CLIENT_PATH: string = import.meta.env.VITE_VNC_CLIENT_PATH || '/vnc.html'
+export { VNC_CLIENT_PATH }
 
 /** Scheme noVNC is served on; websockify is --ssl-only. */
 export const VNC_CLIENT_SCHEME: string = import.meta.env.VITE_VNC_CLIENT_SCHEME || 'https'
@@ -27,6 +27,9 @@ export const VNC_CLIENT_QUERY: string = import.meta.env.VITE_VNC_CLIENT_QUERY ||
 
 /** How long a reachability probe of a VNC host may take (ms). */
 export const VNC_PROBE_TIMEOUT_MS: number = getEnvPositiveInt(import.meta.env, 'VITE_VNC_PROBE_TIMEOUT_MS', 5000)
+
+/** How long the embedded desktop may take to load before the loading boundary times out (ms). */
+export const VNC_LOAD_TIMEOUT_MS: number = getEnvPositiveInt(import.meta.env, 'VITE_VNC_LOAD_TIMEOUT_MS', 15000)
 
 export interface VncClientHost {
   host: string

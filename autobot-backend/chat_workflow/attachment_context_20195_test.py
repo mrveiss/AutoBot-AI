@@ -443,7 +443,7 @@ def test_a_store_that_reports_failure_is_logged_as_a_lost_notice_and_the_stream_
     seen: list = []
     with caplog.at_level(logging.ERROR):
         asyncio.run(attachment_context.deliver_notices(_ALICE, params, seen.append))
-    assert "Attachment notices not stored" in caplog.text
+    assert "Chat notices not stored" in caplog.text
     assert [m["metadata"]["code"] for m in seen] == ["unavailable"]
 
 

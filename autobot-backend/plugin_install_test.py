@@ -12,6 +12,8 @@ Tests are deliberately lightweight:
 
 import io
 import json
+import shutil
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -20,6 +22,7 @@ from fastapi import HTTPException
 
 import archive_safety as _arch
 import plugin_install
+from autobot_shared.isolated_git import git, isolated_git_env, make_repo
 from plugin_install import _read_manifest
 
 
@@ -164,3 +167,56 @@ def test_read_manifest_missing_required_field_rejected(tmp_path: Path):
     with pytest.raises(HTTPException) as exc:
         _read_manifest(tmp_path)
     assert exc.value.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# #19080: no submodule recursion, one hardened clone argv
+# ---------------------------------------------------------------------------
+
+_OLD_FLAG = "--recurse-submodules=no"
+_NEW_FLAG = "--no-recurse-submodules"
+
+
+def test_clone_argv_is_hardened_and_uses_literal_no_recurse_flag(tmp_path: Path):
+    cmd = plugin_install._clone_argv("https://example.invalid/p.git", "v1", tmp_path / "c")
+    assert _NEW_FLAG in cmd
+    assert not [a for a in cmd if a.startswith("--recurse-submodules")]
+    for cfg in ("protocol.file.allow=never", "submodule.recurse=false"):
+        assert cmd[cmd.index(cfg) - 1] == "-c"
+    assert cmd[0] == "git" and cmd[-3:] == ["--", "https://example.invalid/p.git", str(tmp_path / "c")]
+    assert cmd[cmd.index("--branch") + 1] == "v1"
+
+
+def _repo_with_submodule_at_no(root: Path) -> Path:
+    sub = make_repo(root / "sub")
+    (sub / "f.txt").write_text("x", encoding="utf-8")
+    git(sub, "add", ".")
+    git(sub, "commit", "-q", "-m", "s")
+    parent = make_repo(root / "parent")
+    # a local-path submodule needs the file transport, allowed for this fixture call only
+    git(parent, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "no")
+    git(parent, "commit", "-q", "-m", "p")
+    return parent
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+@pytest.mark.parametrize(
+    "flag,populated",
+    [(None, False), (_OLD_FLAG, True)],
+    ids=["real-argv-does-not-populate", "mutation-old-flag-populates"],
+)
+def test_submodule_at_path_no_is_not_populated(tmp_path: Path, flag, populated):
+    parent = _repo_with_submodule_at_no(tmp_path)
+    dest = tmp_path / "out"
+    cmd = plugin_install._clone_argv(parent.as_uri(), None, dest)
+    if flag:
+        cmd[cmd.index(_NEW_FLAG)] = flag
+    # The argv forbids the local transport (protocol.file.allow=never), so the
+    # test source would be refused. Git honours the LAST -c, so this override sits
+    # after the hardened -c block (just before "clone") and re-enables the file
+    # transport for this local fixture only; it is not in the production argv.
+    at = cmd.index("clone")
+    cmd[at:at] = ["-c", "protocol.file.allow=always"]
+    subprocess.run(cmd, check=True, capture_output=True, env=isolated_git_env())
+    assert (dest / ".gitmodules").exists(), "the fixture must declare the submodule, or 'not populated' proves nothing"
+    assert (dest / "no" / "f.txt").exists() is populated

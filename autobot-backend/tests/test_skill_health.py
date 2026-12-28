@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.redis_utils import decode_redis_value
 from services.skill_management.skill_feedback import SkillFeedbackAnalyzer
 from services.skill_management.skill_health_scheduler import SkillHealthScheduler
 from services.skill_management.skill_metrics import SkillMetrics
@@ -130,7 +131,7 @@ async def test_get_metrics_with_data(skill_metrics):
 
     # Setup mock to return invocation counts for single day
     def mock_get(key):
-        key_str = key.decode() if isinstance(key, bytes) else str(key)
+        key_str = str(decode_redis_value(key))
         if "total" in key_str:
             return b"10"
         elif "success" in key_str:
@@ -168,7 +169,7 @@ async def test_health_score_healthy(skill_metrics):
 
     # Setup mock metrics
     def mock_get(key):
-        key_str = key.decode() if isinstance(key, bytes) else str(key)
+        key_str = str(decode_redis_value(key))
         if "total" in key_str:
             return b"100"
         elif "success" in key_str:
@@ -190,7 +191,7 @@ async def test_health_score_degraded(skill_metrics):
     """Test health score for degraded skill."""
 
     def mock_get(key):
-        key_str = key.decode() if isinstance(key, bytes) else str(key)
+        key_str = str(decode_redis_value(key))
         if "total" in key_str:
             return b"100"
         elif "success" in key_str:

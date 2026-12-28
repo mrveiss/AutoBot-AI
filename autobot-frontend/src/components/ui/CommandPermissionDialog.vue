@@ -1,15 +1,13 @@
 <template>
-  <div v-if="showDialog" class="command-overlay">
-    <div ref="dialogRef" class="command-dialog" role="dialog" aria-modal="true" aria-labelledby="cmd-permission-title" @keydown="onKeydown">
-      <div class="command-header">
-        <div class="command-icon" aria-hidden="true">
-          <Icon name="terminal" size="md" />
-        </div>
-        <div class="command-title">
-          <h3 id="cmd-permission-title">{{ t('ui.commandPermission.title') }}</h3>
-          <p class="command-subtitle">{{ purpose || t('ui.commandPermission.defaultPurpose') }}</p>
-        </div>
-      </div>
+  <BaseModal
+    :model-value="showDialog"
+    :title="t('ui.commandPermission.title')"
+    size="sm"
+    :width="500"
+    locked
+    :close-label="t('ui.modal.closeDialog')"
+  >
+    <template #subtitle>{{ purpose || t('ui.commandPermission.defaultPurpose') }}</template>
 
       <div class="command-body">
         <div class="command-details">
@@ -89,6 +87,7 @@
         </div>
       </div>
 
+    <template #actions>
       <div class="command-footer">
         <div class="button-group">
           <BaseButton
@@ -122,8 +121,8 @@
           <span>{{ t('ui.commandPermission.securityNote') }}</span>
         </div>
       </div>
-    </div>
-  </div>
+    </template>
+  </BaseModal>
 </template>
 
 <script setup lang="ts">
@@ -132,7 +131,7 @@ import { useI18n } from 'vue-i18n'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { useModal } from '@/composables/useModal'
-import { useFocusTrap, useFocusRestore, BaseButton } from '@autobot/ui'
+import { BaseButton, BaseModal } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { useCommandPermissions } from '@/composables/useCommandPermissions'
 import { approvalErrorMessage } from '@/utils/approvalResult'
@@ -162,11 +161,6 @@ const { isOpen: showDialog } = useModal({ id: 'command-permission-dialog' })
 const rememberForSession = ref(false)
 const showCommentInput = ref(false)
 const commentText = ref('')
-
-// Focus trap and restore
-const dialogRef = ref<HTMLElement | null>(null)
-const { onKeydown } = useFocusTrap(dialogRef)
-useFocusRestore(showDialog)
 
 const handleAllow = async () => {
   if (isProcessing.value) return
@@ -283,71 +277,6 @@ const getRiskVariant = (riskLevel: string): 'success' | 'warning' | 'info' | 'pr
 
 <style scoped>
 /* Issue #704: Migrated to CSS design tokens */
-.command-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: var(--bg-backdrop);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-maximum);
-  backdrop-filter: blur(4px);
-}
-
-.command-dialog {
-  background: var(--bg-primary);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-2xl);
-  width: 90vw;
-  max-width: 500px;
-  max-height: 80vh;
-  overflow: hidden;
-  animation: slideIn var(--duration-300) var(--ease-out);
-}
-
-@keyframes slideIn {
-  from {
-    opacity: 0;
-    transform: translateY(-20px) scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-.command-header {
-  background: var(--color-success);
-  color: var(--text-on-primary);
-  padding: var(--spacing-5);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-4);
-}
-
-.command-icon {
-  font-size: var(--text-3xl);
-  opacity: 0.9;
-}
-
-.command-title h3 {
-  margin: 0 0 var(--spacing-1) 0;
-  font-size: var(--text-lg);
-  font-weight: var(--font-weight-semibold);
-}
-
-.command-subtitle {
-  margin: var(--spacing-0);
-  font-size: var(--text-sm);
-  opacity: 0.9;
-}
-
-.command-body {
-  padding: var(--spacing-6);
-}
 
 .command-details {
   margin-bottom: var(--spacing-6);
@@ -464,9 +393,7 @@ const getRiskVariant = (riskLevel: string): 'success' | 'warning' | 'info' | 'pr
 }
 
 .command-footer {
-  background: var(--bg-secondary);
-  padding: var(--spacing-5) var(--spacing-6);
-  border-top: 1px solid var(--border-primary);
+  width: 100%;
 }
 
 .button-group {
@@ -552,19 +479,6 @@ const getRiskVariant = (riskLevel: string): 'success' | 'warning' | 'info' | 'pr
 }
 
 @media (max-width: 640px) {
-  .command-dialog {
-    width: 95vw;
-    margin: var(--spacing-4);
-  }
-
-  .command-header {
-    padding: var(--spacing-4);
-  }
-
-  .command-body {
-    padding: var(--spacing-5);
-  }
-
   .button-group {
     flex-direction: column;
   }

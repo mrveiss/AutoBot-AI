@@ -4,13 +4,13 @@
 # Author: mrveiss
 """Env vars for the bounds on files attached to a chat message (chat_workflow/limits.py, #20195).
 
-A sibling of ``env_registry_backend_services.py``, which sits too close to the file-size ceiling to take
+A sibling of ``env_registry_backend_services.py``, which sat too close to the file-size ceiling to take
 them; it imports this module.
 """
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(

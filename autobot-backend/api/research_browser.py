@@ -342,6 +342,11 @@ def _get_or_create_browser_session(session_id: str):
     return session
 
 
+def _vnc_base_url(vnc_url: str, client_path: str) -> str:
+    """The noVNC page URL minus its page name, keeping the trailing slash (#22144)."""
+    return vnc_url.removesuffix(client_path.lstrip("/"))
+
+
 async def _get_docker_browser_info(session) -> dict:
     """Get Docker browser container info (Issue #665: extracted helper)."""
     try:
@@ -351,7 +356,7 @@ async def _get_docker_browser_info(session) -> dict:
 
         return {
             "available": True,
-            "vnc_url": vnc_url.replace("vnc.html", ""),
+            "vnc_url": _vnc_base_url(vnc_url, ssot_config.port.vnc_client_path),
             "direct_url": vnc_url,
             "session_active": session.status == "active",
             "environment": ("container" if await asyncio.to_thread(os.path.exists, "/.dockerenv") else "host"),
@@ -482,7 +487,7 @@ async def get_chat_browser_session(conversation_id: str):
 
         docker_browser_info = {
             "available": True,
-            "vnc_url": vnc_url.replace("vnc.html", ""),
+            "vnc_url": _vnc_base_url(vnc_url, ssot_config.port.vnc_client_path),
             "direct_url": vnc_url,
             "session_active": session.status == "active",
         }

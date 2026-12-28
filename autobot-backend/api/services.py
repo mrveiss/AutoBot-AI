@@ -7,6 +7,7 @@ AutoBot Services API
 Provides service status, health checks, and system information endpoints.
 """
 
+import asyncio
 import time
 from datetime import datetime, timezone
 
@@ -23,6 +24,7 @@ from api.schemas_system import (
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.release_info import get_release_info
 
 # Import existing monitoring functionality
 # #7007: single-symbol import kept verbose (not migrated to optional_import)
@@ -353,9 +355,10 @@ async def get_version():
             # Get default service count from config
             services_count = system_config.get("default_services_count", 6)
 
+        release = await asyncio.to_thread(get_release_info)  # #23171: the one release source, as /api/version
         return SystemInfo(
-            version=system_config.get("version", "unknown"),  # the repo declares no version (#17821)
-            build=system_config.get("build", "distributed-vm"),
+            version=release.label,
+            build=release.commit or "unknown",
             environment=backend_config.get("environment", "production"),
             uptime=uptime_seconds,
             services_count=services_count,

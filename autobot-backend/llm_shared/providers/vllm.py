@@ -9,22 +9,24 @@ High-performance inference for HuggingFace models using vLLM.
 Moved from llm_providers/ as part of Phase 2 consolidation (MVA-178 / GH#7637).
 """
 
+from __future__ import annotations
+
 import asyncio
 import time
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import LLMDefaults
+from llm_shared.models import VLLM_UNSET_TOP_P, vllm_top_p
+from llm_shared.torch_loader import LazyAttr, modules_available
 
-try:
-    from vllm import LLM, SamplingParams
-
-    VLLM_AVAILABLE = True
-except ImportError:
-    VLLM_AVAILABLE = False
-    LLM = None
-    SamplingParams = None
+# vLLM imports torch: resolved on first use through the shared loader (#22946).
+LLM = LazyAttr("vllm", "LLM")
+SamplingParams = LazyAttr("vllm", "SamplingParams")
+VLLM_AVAILABLE = modules_available("vllm")
 
 from .chat_template_loader import DEFAULT_TEMPLATE, render_chat_template
+from .vllm_engine_args import optimization_engine_args
 
 logger = get_logger(__name__)
 
@@ -101,6 +103,7 @@ class VLLMProvider:
             trust_remote_code=self.trust_remote_code,
             dtype=self.dtype,
             enable_chunked_prefill=self.enable_chunked_prefill,
+            **optimization_engine_args(self.config),  # prefix caching + speculation (#22809)
         )
 
     def _format_completion_response(self, output: Any, generation_time: float) -> Dict[str, Any]:
@@ -158,9 +161,9 @@ class VLLMProvider:
     def _create_sampling_params(self, **kwargs) -> SamplingParams:
         """Create vLLM sampling parameters."""
         return SamplingParams(
-            temperature=kwargs.get("temperature", 0.7),
-            max_tokens=kwargs.get("max_tokens", 512),
-            top_p=kwargs.get("top_p", 0.95),
+            temperature=kwargs.get("temperature", LLMDefaults.DEFAULT_TEMPERATURE),
+            max_tokens=kwargs.get("max_tokens", LLMDefaults.CHAT_MAX_TOKENS),
+            top_p=vllm_top_p(kwargs.get("top_p", VLLM_UNSET_TOP_P)),
             top_k=kwargs.get("top_k", -1),
             frequency_penalty=kwargs.get("frequency_penalty", 0.0),
             presence_penalty=kwargs.get("presence_penalty", 0.0),

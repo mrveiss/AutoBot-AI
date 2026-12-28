@@ -1,8 +1,8 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 //
-// useChatCompanyScope (#21997): switching the active company reloads the chat list and closes an open chat
-// of another company; assignment is an explicit call through ApiClient.assignChatCompany, never automatic.
+// useChatCompanyScope (#21997): assignment is an explicit call through ApiClient.assignChatCompany, never automatic;
+// a company switch leaves the personal /chat alone (#23167).
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { nextTick, reactive } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
@@ -50,28 +50,11 @@ beforeEach(() => {
   h.assign.mockResolvedValue({})
 })
 
-describe('company switch', () => {
-  it('closes an open chat of the other company and reloads the list in place', async () => {
+describe('company switch (#23167: /chat is personal, never a company)', () => {
+  it('neither reloads the list nor closes the open chat when the top-bar company changes', async () => {
     const store = open('a', chat('a'))
     setup()
     h.company.selectedCompanyId = 'co-2'
-    await nextTick(); await flushPromises()
-    expect(store.currentSessionId).toBeNull()
-    expect(h.controller.loadChatSessions).toHaveBeenCalledWith(true)
-  })
-
-  it('keeps the open chat when it is Unassigned, which every company lists', async () => {
-    const store = open('a', chat('a', true))
-    setup()
-    h.company.selectedCompanyId = 'co-2'
-    await nextTick(); await flushPromises()
-    expect(store.currentSessionId).toBe('a')
-    expect(h.controller.loadChatSessions).toHaveBeenCalledWith(true)
-  })
-
-  it('does nothing when the company did not change', async () => {
-    const store = open('a', chat('a'))
-    setup()
     await nextTick(); await flushPromises()
     expect(h.controller.loadChatSessions).not.toHaveBeenCalled()
     expect(store.currentSessionId).toBe('a')

@@ -14,11 +14,12 @@ Issue #357: Wrapped blocking SQLite operations with asyncio.to_thread().
 import asyncio
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_redis_client
+from autobot_shared.runtime_data_paths import runtime_data_dir
 from autobot_shared.status_enums import Severity
 from constants.path_constants import PATH
 from constants.threshold_constants import TimingConstants
@@ -82,9 +83,9 @@ logger = get_logger(__name__)
 class ProjectStateTracker:
     """Tracking system for comprehensive project state management."""
 
-    def __init__(self, db_path: str = "data/project_state_tracking.db"):
+    def __init__(self, db_path: str | None = None):
         """Initialize project state tracker with database and validators."""
-        self.db_path = db_path
+        self.db_path = db_path or str(runtime_data_dir(Path("data")) / "project_state_tracking.db")
         # Use centralized PathConstants (Issue #380)
         self.project_root = PATH.PROJECT_ROOT
 
@@ -112,18 +113,11 @@ class ProjectStateTracker:
             metric: [] for metric in TrackingMetric
         }
 
-        # Redis client for real-time metrics
-        self.redis_client = get_redis_client()
-
         # Error tracking
         self.error_boundary_manager = get_error_boundary_manager()
 
         # Tracking state
         self._last_snapshot_time = datetime.now(tz=timezone.utc)
-        self._api_call_count = 0
-        self._user_interaction_count = 0
-        self._error_count = 0
-        self._counter_lock = asyncio.Lock()
 
         # Initialize database and load state
         init_state_tracking_database(self.db_path)
@@ -196,12 +190,10 @@ class ProjectStateTracker:
             TrackingMetric.CAPABILITY_COUNT: len(capabilities["active_capabilities"]),
             TrackingMetric.VALIDATION_SCORE: validation_figure(validation_results["overall_assessment"]),
             TrackingMetric.SYSTEM_MATURITY: capabilities["system_maturity"],
-            TrackingMetric.ERROR_RATE: await get_error_rate(self.redis_client, self._error_count),
+            TrackingMetric.ERROR_RATE: await get_error_rate(),
             TrackingMetric.PROGRESSION_VELOCITY: calculate_progression_velocity(self.state_history),
-            TrackingMetric.USER_INTERACTIONS: await get_user_interactions_count(
-                self.redis_client, self._user_interaction_count
-            ),
-            TrackingMetric.API_CALLS: await get_api_calls_count(self.redis_client, self._api_call_count),
+            TrackingMetric.USER_INTERACTIONS: await get_user_interactions_count(),
+            TrackingMetric.API_CALLS: await get_api_calls_count(),
         }
 
     async def capture_state_snapshot(self) -> StateSnapshot:
@@ -416,12 +408,9 @@ class ProjectStateTracker:
             logger.error("Error saving milestone: %s", e)
 
     async def track_error(self, error: Exception, context: Dict[str, Any] | None = None):
-        """Track an error occurrence for error rate calculation (thread-safe)."""
+        """Track an error occurrence for error rate calculation."""
         try:
-            async with self._counter_lock:
-                self._error_count += 1
-
-            await track_error_to_redis(self.redis_client, error, context)
+            await track_error_to_redis()
 
             await self.record_state_change(
                 StateChangeType.ERROR_OCCURRED,
@@ -444,12 +433,9 @@ class ProjectStateTracker:
             logger.error("Failed to track error: %s", e)
 
     async def track_api_call(self, endpoint: str, method: str = "GET", response_status: int | None = None):
-        """Track an API call for metrics (thread-safe)."""
+        """Track an API call for metrics."""
         try:
-            async with self._counter_lock:
-                self._api_call_count += 1
-
-            await track_api_call_to_redis(self.redis_client, endpoint, method, response_status)
+            await track_api_call_to_redis(response_status)
 
             logger.debug("API call tracked: %s %s -> %s", method, endpoint, response_status)
 
@@ -462,12 +448,9 @@ class ProjectStateTracker:
         user_id: str | None = None,
         context: Dict[str, Any] | None = None,
     ):
-        """Track a user interaction for metrics (thread-safe)."""
+        """Track a user interaction for metrics."""
         try:
-            async with self._counter_lock:
-                self._user_interaction_count += 1
-
-            await track_user_interaction_to_redis(self.redis_client, interaction_type, user_id, context)
+            await track_user_interaction_to_redis()
 
             if interaction_type in SIGNIFICANT_INTERACTIONS:
                 await self.record_state_change(
@@ -490,13 +473,7 @@ class ProjectStateTracker:
 
     async def get_metrics_summary(self) -> Dict[str, Any]:
         """Get a comprehensive summary of tracked metrics."""
-        return await get_metrics_summary(
-            self.redis_client,
-            self._error_count,
-            self._api_call_count,
-            self._user_interaction_count,
-            self.error_boundary_manager,
-        )
+        return await get_metrics_summary(self.error_boundary_manager)
 
     def _start_background_tracking(self):
         """Start background tracking tasks."""

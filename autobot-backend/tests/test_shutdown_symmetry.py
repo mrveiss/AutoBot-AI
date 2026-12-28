@@ -21,25 +21,25 @@ class TestCloseDatabase:
         import user_management.database as db
 
         fake_engine = AsyncMock()
-        monkeypatch.setattr(db, "_async_engine", fake_engine)
-        monkeypatch.setattr(db, "_async_session_factory", object())
+        monkeypatch.setattr(db._holder, "_engine", fake_engine)
+        monkeypatch.setattr(db._holder, "_maker", object())
 
         await db.close_database()
 
         fake_engine.dispose.assert_awaited_once()
-        assert db._async_engine is None
-        assert db._async_session_factory is None
+        assert db._holder._engine is None
+        assert db._holder._maker is None
 
     @pytest.mark.asyncio
     async def test_noop_when_engine_never_created(self, monkeypatch):
         import user_management.database as db
 
-        monkeypatch.setattr(db, "_async_engine", None)
-        monkeypatch.setattr(db, "_async_session_factory", None)
+        monkeypatch.setattr(db._holder, "_engine", None)
+        monkeypatch.setattr(db._holder, "_maker", None)
 
         await db.close_database()  # must not raise
 
-        assert db._async_engine is None
+        assert db._holder._engine is None
 
 
 class TestStopAutonomousLoop:

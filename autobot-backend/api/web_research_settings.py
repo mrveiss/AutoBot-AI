@@ -27,7 +27,7 @@ from api.schemas_web_research import (
 )
 from api.system_health import HEALTH_PROBE_TIMEOUT_S
 from auth_middleware import check_admin_permission, get_current_user
-from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from services import web_research_config
 
@@ -153,6 +153,8 @@ async def _set_enabled(request: Request, enabled: bool) -> JSONResponse:
     word = "enabled" if enabled else "disabled"
     try:
         _persist({"enabled": enabled})
+    except PassThroughError:
+        raise  # a refused config write says which file (#23738)
     except Exception as e:
         logger.error("Failed to save web research as %s: %s", word, e)
         raise HTTPException(status_code=500, detail=f"Failed to switch web research to {word}")
@@ -218,6 +220,8 @@ async def update_research_settings(
 
     try:
         settings = _persist(changes.model_dump(exclude_unset=True, exclude_none=True))
+    except PassThroughError:
+        raise  # a refused config write says which file (#23738)
     except Exception as e:
         logger.error("Failed to update research settings: %s", e)
         raise HTTPException(status_code=500, detail="Failed to update research settings")

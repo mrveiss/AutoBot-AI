@@ -25,7 +25,6 @@ Business logic for organization (tenant) management operations.
 Used in multi_company and provider deployment modes.
 """
 
-import asyncio
 import uuid
 from typing import ClassVar, List
 
@@ -295,8 +294,8 @@ class OrganizationService(BaseService):
         org.is_active = False
         org.updated_at = now_utc()
         await self.session.flush()
+        defer_until_commit(self.session, MembershipEpochBump(org_id), scope=True)  # team lookups hide it (#20443)
         revocation = await queue_member_token_revocation(self.session, self.user_model, org_id)
-
         await self._audit_log(
             action=IdentityAuditAction.ORG_UPDATED,
             resource_type=AuditResourceType.ORGANIZATION,
@@ -331,10 +330,10 @@ class OrganizationService(BaseService):
         revocation = await queue_member_token_revocation(self.session, self.user_model, org_id)
         if hard_delete:
             await self.session.delete(org)  # cascades the org's teams, users and memberships
-            defer_until_commit(self.session, MembershipEpochBump(org_id), scope=True)  # #19670
         else:
             org.deleted_at = org.deleted_at or now_utc()
             org.is_active = False
+        defer_until_commit(self.session, MembershipEpochBump(org_id), scope=True)  # team lookups hide it; #19670
 
         await self.session.flush()
 
@@ -422,12 +421,10 @@ class OrganizationService(BaseService):
         if not org:
             raise OrganizationNotFoundError(f"Organization {org_id} not found")
 
-        # Issue #619: Parallelize independent async operations
-        user_count, team_count, can_add = await asyncio.gather(
-            self.get_user_count(org_id),
-            self.get_team_count(org_id),
-            self.can_add_user(org_id),
-        )
+        # One after the other: a session cannot run two queries at the same time (#24086).
+        user_count = await self.get_user_count(org_id)
+        team_count = await self.get_team_count(org_id)
+        can_add = await self.can_add_user(org_id)
 
         return {
             "organization_id": str(org_id),

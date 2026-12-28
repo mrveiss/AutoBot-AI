@@ -19,13 +19,17 @@ import pathlib as _pathlib
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from redis.exceptions import RedisError
 
+from api.chat import router as chat_router
 from api.users import (
     UserPreferences,
     _get_user_preferences_from_redis,
     _store_user_preferences_to_redis,
 )
+from config.manager import ConfigManager
 
 _re_spec = _ilu.spec_from_file_location(
     "llm_shared.providers.reasoning_effort",
@@ -287,7 +291,7 @@ async def test_chat_send_message_passes_thinking_fields_to_process():
 
     with (
         patch("api.chat.process_chat_message", return_value=fake_response_data) as mock_process,
-        patch("api.chat.provide_config_manager", return_value=MagicMock(chat_timeout=30.0)),
+        patch("api.chat.provide_config_manager", return_value=MagicMock(spec=ConfigManager)),
         patch("api.chat.provide_knowledge_base", return_value=MagicMock()),
         patch("api.chat.get_chat_history_manager", return_value=AsyncMock()),
         patch("api.chat.get_llm_service", return_value=AsyncMock()),
@@ -299,7 +303,7 @@ async def test_chat_send_message_passes_thinking_fields_to_process():
             current_user={"user_id": "u-1"},
             message=msg,
             request=mock_request,
-            config=MagicMock(chat_timeout=30.0),
+            config_manager=MagicMock(spec=ConfigManager),
             knowledge_base=MagicMock(),
         )
 
@@ -308,6 +312,51 @@ async def test_chat_send_message_passes_thinking_fields_to_process():
     passed_message = call_kwargs[0][0]
     assert passed_message.thinking_mode_enabled is True
     assert passed_message.thinking_budget_tokens == 8000
+
+
+_SSOT_CHAT_TIMEOUT = 7
+
+
+def _route_client() -> TestClient:
+    """The real chat router with auth and the DI providers overridden; ConfigManager has no chat_timeout."""
+    from auth_middleware import get_current_user
+    from dependencies import provide_config_manager, provide_knowledge_base
+
+    app = FastAPI()
+    app.include_router(chat_router, prefix="/api")
+    app.dependency_overrides[get_current_user] = lambda: {"user_id": "u-1"}
+    app.dependency_overrides[provide_config_manager] = lambda: MagicMock(spec=ConfigManager)
+    app.dependency_overrides[provide_knowledge_base] = lambda: MagicMock()
+    return TestClient(app)
+
+
+def test_post_chat_route_reads_timeout_from_ssot_not_config_manager():
+    """#23407: POST /api/chat answers 200 and waits with the SSOT chat_timeout, not a ConfigManager field."""
+    import asyncio
+
+    from autobot_shared.ssot_config import get_config
+
+    fake_response = MagicMock()
+    fake_response.model_dump.return_value = {"content": "ok", "role": "assistant"}
+    real_wait_for = asyncio.wait_for
+    seen: list = []
+
+    async def _spy_wait_for(awaitable, timeout=None):
+        seen.append(timeout)
+        return await real_wait_for(awaitable, timeout=timeout)
+
+    with (
+        patch.object(get_config().misc, "chat_timeout", _SSOT_CHAT_TIMEOUT),
+        patch("api.chat.asyncio.wait_for", new=_spy_wait_for),
+        patch("api.chat.process_chat_message", new=AsyncMock(return_value=fake_response)),
+        patch("api.chat.get_chat_history_manager", return_value=AsyncMock()),
+        patch("api.chat.get_llm_service", return_value=AsyncMock()),
+        patch("api.chat.get_memory_interface", return_value=AsyncMock()),
+    ):
+        response = _route_client().post("/api/chat", json={"content": "hi", "session_id": "sess-001"})
+
+    assert response.status_code == 200
+    assert float(_SSOT_CHAT_TIMEOUT) in seen
 
 
 # ---------------------------------------------------------------------------

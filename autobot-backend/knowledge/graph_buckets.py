@@ -19,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, List, NamedTuple, Tuple
 
+from autobot_shared import kb_collection_prefixes as kb_prefixes
 from autobot_shared.logging_manager import get_logger
 from knowledge.backends.async_chromadb_adapter import _chroma_safe_name
 from knowledge.graph_bucket_visibility import (
@@ -38,11 +39,12 @@ from knowledge.graph_limits import (
 )
 from knowledge.index_embedding_space import (
     ACCELERATOR_COLLECTIONS,
+    CODE_GRAPH_COLLECTION,
     CODE_INDEX,
     PATTERN_INDEXES,
 )
 from knowledge.summary_visibility import resolve_sources
-from llc.kb.collections import KbCollectionManager
+from utils.chroma_paging import iter_collection_pages
 
 logger = get_logger(__name__)
 
@@ -56,29 +58,19 @@ class BucketSection:
     names: Tuple[str, ...] = ()
     prefixes: Tuple[str, ...] = ()
     access: str = OWNER  # who reads a record: PUBLIC (product docs/code), OWNER (per-user), TENANT_ADMIN
-    late_names: Tuple[Callable[[], str], ...] = ()  # names owned by another module, resolved on first use
 
     def matches(self, collection: str) -> bool:
         """True for the logical name or the ChromaDB-stored one (``:`` is stored as ``_``, #10743)."""
         stored = _chroma_safe_name(collection)
-        names = self.names + tuple(resolve() for resolve in self.late_names)
         return (
-            collection in names
-            or stored in {_chroma_safe_name(n) for n in names}
+            collection in self.names
+            or stored in {_chroma_safe_name(n) for n in self.names}
             or any(collection.startswith(p + ":") or stored.startswith(p + "_") for p in self.prefixes)
         )
 
 
-_P = KbCollectionManager
-
 CODE_SECTION_KEY = "code"  # the one section that also carries the per-codebase nodes (#20945)
-
-
-def _code_graph_name() -> str:
-    """The code-graph collection's name from its one home (#17254); the router stack imports on first match."""
-    from api.codebase_analytics.storage import code_graph_collection_name  # noqa: PLC0415 -- heavy package init
-
-    return code_graph_collection_name()
+MEMORY_SECTION_KEY = "memory"
 
 
 _MEMORY = (
@@ -92,12 +84,11 @@ _MEMORY = (
 _RESEARCH = ("trajectories", "autoresearch_insights", "autoresearch_experiments", "security_findings")
 BUCKET_SECTIONS: Tuple[BucketSection, ...] = (
     BucketSection("docs", "Documentation", names=("autobot_docs",), access=PUBLIC),
-    BucketSection("memory", "Memory", names=_MEMORY),
+    BucketSection(MEMORY_SECTION_KEY, "Memory", names=_MEMORY),
     BucketSection(
         CODE_SECTION_KEY,
         "Code analysis",
-        names=("autobot_code", CODE_INDEX, *PATTERN_INDEXES, "code_kb"),
-        late_names=(_code_graph_name,),
+        names=("autobot_code", CODE_INDEX, *PATTERN_INDEXES, "code_kb", CODE_GRAPH_COLLECTION),
         access=PUBLIC,
     ),
     BucketSection(
@@ -107,10 +98,15 @@ BUCKET_SECTIONS: Tuple[BucketSection, ...] = (
     ),
     BucketSection("embeddings", "Media embeddings", names=tuple(ACCELERATOR_COLLECTIONS)),
     BucketSection("research", "Trajectories and research", names=_RESEARCH),
-    BucketSection("company", "Company buckets", prefixes=(_P.COMPANY_PREFIX,), access=TENANT_ADMIN),
-    BucketSection("project", "Project buckets", prefixes=(_P.PROJECT_PREFIX, _P.SPRINT_PREFIX), access=TENANT_ADMIN),
-    BucketSection("work_item", "Work item buckets", prefixes=(_P.WORK_ITEM_PREFIX,), access=TENANT_ADMIN),
-    BucketSection("agent", "Agent buckets", prefixes=(_P.AGENT_PREFIX,), access=TENANT_ADMIN),
+    BucketSection("company", "Company buckets", prefixes=(kb_prefixes.COMPANY_PREFIX,), access=TENANT_ADMIN),
+    BucketSection(
+        "project",
+        "Project buckets",
+        prefixes=(kb_prefixes.PROJECT_PREFIX, kb_prefixes.SPRINT_PREFIX),
+        access=TENANT_ADMIN,
+    ),
+    BucketSection("work_item", "Work item buckets", prefixes=(kb_prefixes.WORK_ITEM_PREFIX,), access=TENANT_ADMIN),
+    BucketSection("agent", "Agent buckets", prefixes=(kb_prefixes.AGENT_PREFIX,), access=TENANT_ADMIN),
 )
 
 # Covered by the Redis fact listing (facts section) or deliberately not sections.
@@ -124,6 +120,13 @@ SCRATCH_COLLECTIONS: Tuple[str, ...] = ("benchmark_run", "real_kb_bench", "loop_
 def section_for(collection: str) -> BucketSection | None:
     """The section a collection feeds, or None when it is excluded or unmapped."""
     return next((s for s in BUCKET_SECTIONS if s.matches(collection)), None)
+
+
+def _section_in(collection: str, kb: Any) -> BucketSection | None:
+    """:func:`section_for`, plus *kb*'s bound collection as memory: an embedding switch renames it (#23775)."""
+    if collection == getattr(kb, "chromadb_collection", None) and not is_accounted_for(collection):
+        return next(s for s in BUCKET_SECTIONS if s.key == MEMORY_SECTION_KEY)
+    return section_for(collection)
 
 
 def is_accounted_for(collection: str) -> bool:
@@ -159,16 +162,20 @@ async def _scan_collection(
     collection = await client.get_collection(name)
     kept: List[Dict[str, Any]] = []
     raw = 0
-    while len(kept) < GRAPH_SCAN_LIMIT:
-        if raw >= GRAPH_RAW_SCAN_BUDGET:
-            return kept, False, await collection.count() > raw
-        size = min(SCAN_BATCH, GRAPH_RAW_SCAN_BUDGET - raw)
-        window = _rows_of(await collection.get(limit=size, offset=raw, include=["metadatas"]))
+    pages = iter_collection_pages(
+        collection.get, page_size=SCAN_BATCH, max_rows=GRAPH_RAW_SCAN_BUDGET, include=["metadatas"]
+    )
+    async for page in pages:
+        window = _rows_of(page)
         kept.extend(await readable(window))
         raw += len(window)
-        if len(window) < size:
+        if len(window) < SCAN_BATCH and raw < GRAPH_RAW_SCAN_BUDGET:  # the collection ended
             return kept[:GRAPH_SCAN_LIMIT], len(kept) > GRAPH_SCAN_LIMIT, False
-    return kept[:GRAPH_SCAN_LIMIT], len(kept) > GRAPH_SCAN_LIMIT or await collection.count() > raw, False
+        if len(kept) >= GRAPH_SCAN_LIMIT:
+            return kept[:GRAPH_SCAN_LIMIT], len(kept) > GRAPH_SCAN_LIMIT or await collection.count() > raw, False
+    if raw < GRAPH_RAW_SCAN_BUDGET:  # the collection ended on an empty page
+        return kept, False, False
+    return kept, False, await collection.count() > raw
 
 
 async def _previews(client: Any, picked: List[Tuple[str, str]]) -> Dict[Tuple[str, str], str]:
@@ -303,7 +310,7 @@ async def build_bucket_sections(
     unmapped: List[str] = []
     by_section: Dict[str, List[str]] = {}
     for name in _collection_names(await client.list_collections()):
-        section = section_for(name)
+        section = _section_in(name, kb)
         if section is None:
             if not is_accounted_for(name):
                 unmapped.append(name)
@@ -348,6 +355,15 @@ def attach_section_nodes(
         if counted["total"] is not None:
             counted["total"] += len(nodes) if total_share is None else total_share
     entry["returned"] += len(nodes)
+
+
+def mark_section_failed(built: Dict[str, Any], key: str) -> None:
+    """Report section ``key`` of a built result as unreadable: its total is unknown, not zero."""
+    attach_section_nodes(built, key, [], [])  # creates the section when nothing fed it
+    meta = next(n for n in built["nodes"] if n["id"] == f"section:{key}")["metadata"]
+    entry = next(r for r in built["sections"] if r["key"] == key)
+    meta["total"] = entry["total"] = None
+    entry["failed"] = entry["limited"] = True
 
 
 def section_report(

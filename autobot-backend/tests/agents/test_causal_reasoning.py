@@ -70,6 +70,15 @@ from reasoning.causal_reasoning import (
     build_causal_reasoning_prompt,
 )
 
+
+def test_think_tool_is_the_real_class_not_a_conftest_stand_in():
+    """The conftest real-loads ``agent_loop.think_tool``; if that load ever falls back to its
+    stub, the ThinkTool tests below would assert over a MagicMock. Fail loudly instead (#23531).
+    Nothing here touches ``sys.modules``, so the leak guard sees no replaced key."""
+    assert isinstance(ThinkTool, type), f"ThinkTool is {type(ThinkTool).__name__}, a conftest stand-in"
+    assert ThinkTool.__module__ == "agent_loop.think_tool"
+
+
 # =============================================================================
 # Unit Tests for Think Tool CAUSAL_ANALYSIS
 # =============================================================================

@@ -38,7 +38,7 @@ def validate_and_sanitize_rich_payload(rich_payload: dict | None, cell_type: str
         return None
     if not isinstance(rich_payload, dict):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="richPayload must be a JSON object or null.",
         )
 
@@ -47,19 +47,19 @@ def validate_and_sanitize_rich_payload(rich_payload: dict | None, cell_type: str
     # executable: true is forbidden in Phase 2
     if rich_payload.get("executable") is True:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="executable: true is not supported until Phase 3.",
         )
 
     if cell_type == "chart":
         if payload_type != "vega-lite":
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="chart cells require richPayload.payloadType='vega-lite'.",
             )
         if rich_payload.get("specVersion") != "5":
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="chart cells require richPayload.specVersion='5' (Vega-Lite v5).",
             )
         try:
@@ -69,7 +69,7 @@ def validate_and_sanitize_rich_payload(rich_payload: dict | None, cell_type: str
             # validate_vegalite_spec and reflects only the caller's own spec,
             # so returning it leaks no internal state (unlike 500 paths).
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=str(exc),
             ) from exc
         return {**rich_payload, "spec": sanitized_spec, "executable": False}
@@ -77,7 +77,7 @@ def validate_and_sanitize_rich_payload(rich_payload: dict | None, cell_type: str
     if cell_type == "code":
         if payload_type != "code":
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="code cells require richPayload.payloadType='code'.",
             )
         # Force executable: false

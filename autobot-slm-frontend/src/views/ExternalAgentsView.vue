@@ -210,7 +210,7 @@ onMounted(() => {
     <!-- Error banner -->
     <div
       v-if="registry.error"
-      class="p-3 bg-autobot-error-bg border border-autobot-error-hover rounded-lg text-autobot-error-light text-sm"
+      class="p-3 bg-autobot-error-bg border border-autobot-error-hover rounded-lg text-autobot-error text-sm"
     >
       {{ registry.error }}
     </div>
@@ -229,7 +229,7 @@ onMounted(() => {
     </div>
 
     <!-- Agent table -->
-    <div v-else class="bg-autobot-bg-card rounded-xl overflow-hidden border border-autobot-border">
+    <div v-else class="bg-autobot-bg-secondary rounded-xl overflow-hidden border border-autobot-border">
       <table class="w-full text-sm">
         <thead>
           <tr class="border-b border-autobot-border text-autobot-text-tertiary text-left">
@@ -265,7 +265,7 @@ onMounted(() => {
               <span :class="['font-medium', statusClass(agent)]">
                 {{ statusLabel(agent) }}
               </span>
-              <div v-if="agent.card_error" class="text-xs text-autobot-error-light mt-0.5">
+              <div v-if="agent.card_error" class="text-xs text-autobot-error mt-0.5">
                 {{ agent.card_error }}
               </div>
             </td>
@@ -275,7 +275,7 @@ onMounted(() => {
                 <span
                   v-for="tag in agent.tags"
                   :key="tag"
-                  class="px-1.5 py-0.5 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm text-xs"
+                  class="px-1.5 py-0.5 bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm text-xs"
                 >
                   {{ tag }}
                 </span>
@@ -385,7 +385,7 @@ onMounted(() => {
 
         <div
           v-if="saveError"
-          class="p-2 bg-autobot-error-bg border border-autobot-error-hover rounded-sm text-autobot-error-light text-xs"
+          class="p-2 bg-autobot-error-bg border border-autobot-error-hover rounded-sm text-autobot-error text-xs"
         >
           {{ saveError }}
         </div>
@@ -454,7 +454,7 @@ onMounted(() => {
                 <span
                   v-for="tag in detailAgent.tags"
                   :key="tag"
-                  class="px-1.5 py-0.5 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm text-xs"
+                  class="px-1.5 py-0.5 bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm text-xs"
                 >
                   {{ tag }}
                 </span>
@@ -463,7 +463,7 @@ onMounted(() => {
             </div>
           </div>
 
-          <div v-if="detailAgent.card_error" class="p-2 bg-autobot-error-bg border border-autobot-error-hover rounded-sm text-autobot-error-light text-xs">{{ $t('externalAgentsView.cardErrorValue0', { value0: detailAgent.card_error }) }}</div>
+          <div v-if="detailAgent.card_error" class="p-2 bg-autobot-error-bg border border-autobot-error-hover rounded-sm text-autobot-error text-xs">{{ $t('externalAgentsView.cardErrorValue0', { value0: detailAgent.card_error }) }}</div>
 
           <div v-if="detailCardJson">
             <div class="text-xs text-autobot-text-tertiary mb-1">{{ $t('externalAgentsView.agentCardJSON') }}</div>

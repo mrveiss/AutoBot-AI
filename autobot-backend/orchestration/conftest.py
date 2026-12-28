@@ -20,10 +20,10 @@ def _reset_circuit_breakers():
     """Reset all registered circuit breakers before each test (#11754).
 
     Import is deferred to test time so the fixture binds to the same
-    ``circuit_breaker`` module object the production code uses (the root
+    ``autobot_shared.circuit_breaker`` module object the production code uses (the root
     conftest real-loads/stubs modules during its own import).
     """
-    from circuit_breaker import get_circuit_breaker_manager
+    from autobot_shared.circuit_breaker import get_circuit_breaker_manager
 
     get_circuit_breaker_manager().reset_all_circuit_breakers()
     yield

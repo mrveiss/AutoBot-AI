@@ -21,17 +21,17 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Callable, Dict, List, Set
 
 import pytest
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import infrastructure_dir
+from autobot_shared.paths import infrastructure_dir, project_root
+from autobot_shared.ssot_constants import LLMDefaults
 from constants.user_scope_constants import GLOBAL_USER
 
 # Project root and shared infrastructure (#20578: from code_source), so benchmark_base is importable
-_repo_root = Path(__file__).parent.parent.parent
+_repo_root = project_root()  # #18101: the canonical resolver, not a depth
 sys.path.insert(0, str(_repo_root))
 sys.path.insert(0, str(infrastructure_dir(fallback_root=_repo_root) / "shared"))
 
@@ -154,7 +154,7 @@ class TestRAGQueryBenchmarks:
             for i in range(10)
         ]
 
-        def assemble_context(max_tokens=2048):
+        def assemble_context(max_tokens=LLMDefaults.LONG_MAX_TOKENS):
             context_parts = []
             current_tokens = 0
 
@@ -173,7 +173,7 @@ class TestRAGQueryBenchmarks:
             name="rag_context_assembly",
             func=assemble_context,
             iterations=100,
-            metadata={"max_tokens": 2048, "num_docs": 10},
+            metadata={"max_tokens": LLMDefaults.LONG_MAX_TOKENS, "num_docs": 10},
         )
 
         logger.info(
@@ -1500,10 +1500,9 @@ def run_benchmark_suite(
         )
         retrieved_ids: List[str] = raw["ids"][0]
 
-        # Simulate a mild reranking step: documents whose IDs appear in the
-        # expected set are promoted to the front of the ranked list.  This
-        # produces a measurable rerank-position gain that the RetrievalLearner
-        # can detect as a successful trajectory.
+        # Simulate a mild reranking step: documents whose IDs appear in the expected set are promoted to the front of
+        # the ranked list.  This produces a measurable rerank-position gain that the RetrievalLearner can detect as a
+        # successful trajectory.
         expected_first = [d for d in retrieved_ids if d in expected_ids]
         others = [d for d in retrieved_ids if d not in expected_ids]
         ranked_ids = expected_first + others

@@ -104,10 +104,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseTable, type BaseTableColumn } from '@autobot/ui'
-import { askHolderToRelease, useAgentLedger, type AskOutcome } from '@/composables/useAgentLedger'
+import { BaseTable, ledgerAskKey, readableCount, useLedgerAsk, useRovingTabs, type BaseTableColumn } from '@autobot/ui'
+import { askHolderToRelease, useAgentLedger } from '@/composables/useAgentLedger'
 import { useUiMode } from '@/composables/useUiMode'
 import LedgerSectionState from '@/components/llc/ledger/LedgerSectionState.vue'
 
@@ -145,48 +145,23 @@ const claimColumns = computed<BaseTableColumn[]>(() => [
 ])
 const claimRows = computed(() => ledger.claims.value.rows.map((c) => ({ ...c, id: `${c.scope}:${c.task_id}` })))
 const active = ref<TabId>('now')
-const tabEls = ref<HTMLButtonElement[]>([])
 
 /** #18391 AC4: one request per holder, its outcome announced; asking never releases anything. */
-const asks = reactive<Record<string, AskOutcome['state'] | 'sending'>>({})
-const askKey = (scope: string, taskId: string) => `${scope}\u0000${taskId}`
-
-async function ask(scope: string, holderTaskId: string): Promise<void> {
-  const key = askKey(scope, holderTaskId)
-  asks[key] = 'sending'
-  asks[key] = (await askHolderToRelease(scope, holderTaskId)).state
-}
-
-const ASK_TEXT_KEY = {
-  sending: 'sending', sent: 'sent', 'too-soon': 'tooSoon', 'not-found': 'notFound', unavailable: 'unavailable', error: 'error',
-} as const
-
-function askText(state: AskOutcome['state'] | 'sending' | undefined): string {
-  return state ? t(`llc.ledger.askState.${ASK_TEXT_KEY[state]}`) : ''
-}
-
-/** WAI-ARIA tabs: arrows move between tabs (wrapping), Home/End jump; focus follows selection. */
-function onTabKey(event: KeyboardEvent, index: number): void {
-  const count = tabs.value.length
-  const target = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: count - 1 }[event.key]
-  if (target === undefined) return
-  event.preventDefault()
-  const next = (target + count) % count
-  active.value = tabs.value[next].id
-  nextTick(() => tabEls.value[next]?.focus())
-}
+const { asks, ask, askText } = useLedgerAsk(askHolderToRelease, t, 'llc.ledger')
+const askKey = ledgerAskKey
 
 /** Activity is a Full-mode tab (mockup: `adv`); counts appear once a section is readable. */
 const tabs = computed(() => {
-  const count = (s: { state: string; rows: unknown[] }) => (s.state === 'ready' ? ` (${s.rows.length})` : '')
   const all: { id: TabId; label: string }[] = [
     { id: 'now', label: t('llc.ledger.tabs.now') },
-    { id: 'claims', label: t('llc.ledger.tabs.claims') + count(ledger.claims.value) },
-    { id: 'contention', label: t('llc.ledger.tabs.contention') + count(ledger.contention.value) },
+    { id: 'claims', label: t('llc.ledger.tabs.claims') + readableCount(ledger.claims.value) },
+    { id: 'contention', label: t('llc.ledger.tabs.contention') + readableCount(ledger.contention.value) },
     { id: 'activity', label: t('llc.ledger.tabs.activity') },
   ]
   return uiMode.value === 'full' ? all : all.filter((x) => x.id !== 'activity')
 })
+
+const { tabEls, onTabKey } = useRovingTabs(tabs, active)
 
 watch(uiMode, (mode) => {
   if (mode !== 'full' && active.value === 'activity') active.value = 'now'

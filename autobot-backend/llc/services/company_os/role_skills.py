@@ -12,7 +12,7 @@ meta skill; ``held_skills`` resolves both and reports the source of each.
 from __future__ import annotations
 
 import uuid
-from typing import List, Optional
+from typing import List, Optional, Protocol
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -21,15 +21,34 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_manager import get_logger
 from llc.models.company_os import LLCRoleSkill
 from llc.models.company_os_enums import WorkflowKind
+from llc.models.enums import ActivityEventType
 from llc.services.authz import require_company_admin
 from llc.services.base import LLCServiceBase
 from models.workflow import Workflow
 
+from .audit import audit_company_os
 from .errors import CompanyOsConflict, CompanyOsError, CompanyOsNotFound
 from .loaders import get_workflow_row, load_meta_skills, require_role_in_company
 from .skill_resolution import HeldSkill, resolve_held_skills
 
 logger = get_logger(__name__)
+
+
+class _GrantColumns(Protocol):
+    """The columns the audit reads: an ``LLCRoleSkill`` or the row a ``DELETE ... RETURNING`` gives back."""
+
+    role_id: uuid.UUID
+    skill_name: Optional[str]
+    meta_skill_row_id: Optional[uuid.UUID]
+
+
+def _view(grant: _GrantColumns) -> dict:
+    """The audited fields of a grant (a row, or the columns a DELETE returned)."""
+    return {
+        "role_id": str(grant.role_id),
+        "skill_name": grant.skill_name,
+        "meta_skill_row_id": grant.meta_skill_row_id and str(grant.meta_skill_row_id),
+    }
 
 
 class RoleSkillService(LLCServiceBase):
@@ -93,13 +112,33 @@ class RoleSkillService(LLCServiceBase):
             meta_skill_row_id=meta_row_id,
             created_by=actor,
         )
+        await self._add(session, grant)
+        event = ActivityEventType.ROLE_SKILL_GRANTED
+        await self._audit(session, company_id, event, grant.id, actor, after=_view(grant))
+        return grant
+
+    async def _add(self, session: AsyncSession, grant: LLCRoleSkill) -> None:
         session.add(grant)
         try:
             await session.flush()
         except IntegrityError as exc:
             await session.rollback()
             raise CompanyOsConflict("the role already holds this skill") from exc
-        return grant
+
+    async def _audit(
+        self,
+        session: AsyncSession,
+        company_id: uuid.UUID,
+        event: ActivityEventType,
+        grant_id: uuid.UUID,
+        actor: Optional[uuid.UUID],
+        *,
+        before: Optional[dict] = None,
+        after: Optional[dict] = None,
+    ) -> None:
+        """Record the grant change in the caller's transaction (#20101)."""
+        entity = ("llc_role_skill", grant_id)
+        await audit_company_os(self.activity_log, session, company_id, event, entity, actor, before=before, after=after)
 
     async def _meta_row(self, session: AsyncSession, company_id: uuid.UUID, meta_skill_id: Optional[str]):
         if meta_skill_id is None:
@@ -120,9 +159,12 @@ class RoleSkillService(LLCServiceBase):
     ) -> None:
         await require_company_admin(session, company_id, actor)
         result = await session.execute(
-            delete(LLCRoleSkill).where(
-                LLCRoleSkill.id == grant_id, LLCRoleSkill.role_id == role_id, LLCRoleSkill.company_id == company_id
-            )
+            delete(LLCRoleSkill)
+            .where(LLCRoleSkill.id == grant_id, LLCRoleSkill.role_id == role_id, LLCRoleSkill.company_id == company_id)
+            .returning(LLCRoleSkill.role_id, LLCRoleSkill.skill_name, LLCRoleSkill.meta_skill_row_id)
         )
-        if result.rowcount == 0:
+        gone = result.first()
+        if gone is None:
             raise CompanyOsNotFound("grant not found")
+        event = ActivityEventType.ROLE_SKILL_REVOKED
+        await self._audit(session, company_id, event, grant_id, actor, before=_view(gone))

@@ -9,7 +9,7 @@ Starlette tries routes in registration order and the first FULL match wins. A ``
 the anonymous embed widget got the authenticated chat handler (401), the plugin audit panel got "plugin
 'audit' not found", the SLM node conflicts list got "node not found". Per-router tests mount one router and
 cannot see it; this reads the REAL registration order of both apps from source
-(``autobot_shared/api_routing/route_order.py``) and asks Starlette's own compiled path regex.
+(``repo_tests/_route_order.py``) and asks Starlette's own compiled path regex.
 
 Two checks:
 
@@ -33,15 +33,14 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
-from starlette.routing import compile_path
-
-from autobot_shared.api_routing.route_order import (
+from repo_tests._route_order import (
     OrderedRoute,
     RouteOrder,
     backend_routes,
     shadowed_literals,
     slm_routes,
 )
+from starlette.routing import compile_path
 
 _BACKEND = "autobot-backend"
 _SLM = "autobot-slm-backend"
@@ -231,3 +230,13 @@ def test_api_route_without_methods_is_a_get_route(tmp_path: Path) -> None:
     order = _api_route_app(tmp_path, '@router.api_route("/x")\ndef a(): ...\n')
     assert [(r.method, r.path) for r in slm_routes(order)] == [("GET", "/api/p/x")]
     assert not order.unresolved
+
+
+def test_routes_mounted_through_the_app_helper_are_seen_in_main_order() -> None:
+    """#23533: ``main.py`` mounts the services and roles routers through ``mount_backend_read_routers``; the reader
+    follows it, so the order is read, not lost (a lost router made /api/nodes/conflicts look shadowed)."""
+    routes = _apps(_ROOT)[_SLM].routes
+    owners = first_match(routes, "GET", "/api/roles/owners")
+    listing = first_match(routes, "GET", "/api/nodes/n1/services")
+    assert owners is not None and owners.site.startswith("api.roles:")
+    assert listing is not None and listing.site.startswith("api.services:")

@@ -14,9 +14,11 @@ import re
 import sqlite3
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.runtime_data_paths import runtime_data_dir
 from constants.threshold_constants import CategoryDefaults
 
 logger = get_logger(__name__)
@@ -51,13 +53,9 @@ class CommandManual:
 class CommandManualManager:
     """Manages command manuals in the knowledge base."""
 
-    def __init__(self, db_path: str = "data/knowledge_base.db"):
-        """Initialize the Command Manual Manager.
-
-        Args:
-            db_path: Path to the SQLite database
-        """
-        self.db_path = db_path
+    def __init__(self, db_path: str | None = None):
+        """Initialize the manager; ``db_path`` defaults to ``data/knowledge_base.db`` relative to the cwd."""
+        self.db_path = db_path or str(runtime_data_dir(Path("data")) / "knowledge_base.db")
         self.risk_patterns = self._load_risk_patterns()
         self.category_patterns = self._load_category_patterns()
         self._initialize_database()
@@ -65,7 +63,7 @@ class CommandManualManager:
     def _initialize_database(self):
         """Initialize the command_manuals table in the database."""
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with sqlite3.connect(self.db_path) as conn:  # sqlite-defaults: file-only backup would miss a WAL
                 cursor = conn.cursor()
                 cursor.execute("""
                     CREATE TABLE IF NOT EXISTS command_manuals (
@@ -752,7 +750,7 @@ class CommandManualManager:
             True if successful, False otherwise
         """
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with sqlite3.connect(self.db_path) as conn:  # sqlite-defaults: file-only backup would miss a WAL
                 cursor = conn.cursor()
                 cursor.execute(
                     """
@@ -801,7 +799,7 @@ class CommandManualManager:
     def get_manual(self, command_name: str) -> CommandManual | None:
         """Retrieve a command manual from the database."""
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with sqlite3.connect(self.db_path) as conn:  # sqlite-defaults: file-only backup would miss a WAL
                 cursor = conn.cursor()
                 cursor.execute(
                     """SELECT command_name, description, syntax, common_options,
@@ -833,7 +831,7 @@ class CommandManualManager:
     def search_manuals(self, query: str, category: str | None = None) -> List[CommandManual]:
         """Search command manuals by query and optional category."""
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with sqlite3.connect(self.db_path) as conn:  # sqlite-defaults: file-only backup would miss a WAL
                 cursor = conn.cursor()
                 sql, params = self._build_search_query(query, category)
                 cursor.execute(sql, params)

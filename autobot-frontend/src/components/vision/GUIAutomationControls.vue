@@ -55,7 +55,7 @@
           </div>
           <div class="card-actions">
             <BaseButton size="xs" @click.stop="executeAction(opportunity)" :disabled="executing">
-              <i :class="executing ? 'fas fa-spinner fa-spin' : 'play'"></i>
+              <Icon :name="executing ? 'spinner' : 'play'" :spin="executing" />
               {{ executing ? t('vision.guiAutomation.verifying') : t('vision.guiAutomation.execute') }}
             </BaseButton>
             <BaseButton variant="secondary" size="xs" @click.stop="viewDetails(opportunity)">
@@ -154,7 +154,7 @@
         </div>
         <div class="modal-actions">
           <BaseButton size="sm" @click="executeAction(selectedOpportunity)" :disabled="executing">
-            <i :class="executing ? 'fas fa-spinner fa-spin' : 'play'"></i>
+            <Icon :name="executing ? 'spinner' : 'play'" :spin="executing" />
             {{ executing ? t('vision.guiAutomation.verifying') : t('vision.guiAutomation.executeAction') }}
           </BaseButton>
           <BaseButton variant="secondary" size="sm" @click="selectedOpportunity = null">
@@ -534,7 +534,7 @@ onMounted(() => {
   gap: var(--spacing-2-5);
 }
 
-.reference-header i:last-child {
+.reference-header .icon:last-child {
   color: var(--text-tertiary);
 }
 
@@ -601,7 +601,7 @@ onMounted(() => {
   border-radius: var(--radius-lg);
 }
 
-.interaction-item i {
+.interaction-item .icon {
   color: var(--color-primary);
 }
 

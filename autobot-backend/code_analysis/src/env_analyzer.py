@@ -21,6 +21,7 @@ from typing import Any
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url, ollama_tags_url
+from autobot_shared.paths import project_root
 from autobot_shared.slug import sanitize_token
 from autobot_shared.ssot_config import QUALITY_MODEL, config
 from autobot_shared.ssot_constants import TTL_1_HOUR
@@ -31,7 +32,7 @@ from utils.line_index import LineIndex  # #12884
 # Issue #542: Handle imports for both standalone execution and backend import
 # When imported from backend, project root is in sys.path
 # When running standalone, we need to add it manually
-_project_root = Path(__file__).resolve().parents[3]  # tools/code-analysis-suite/src -> project root
+_project_root = project_root()  # #18101: the canonical resolver, not a depth
 if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
@@ -1311,9 +1312,7 @@ class EnvironmentAnalyzer:
     ) -> list[HardcodedValue]:
         """Use LLM to filter false positives. Issue #633."""
 
-        ollama_host = config.vm.ollama
-        ollama_port = config.port.ollama
-        ollama_url = ollama_generate_url(f"http://{ollama_host}:{ollama_port}")
+        ollama_url = ollama_generate_url(config.ollama_url)
 
         candidates = self._select_llm_candidates(hardcoded_values, priority_filter)
         if not candidates:
@@ -1322,7 +1321,7 @@ class EnvironmentAnalyzer:
 
         logger.info(f"LLM filtering {len(candidates)} candidates " f"with {model} (batch_size={batch_size})")
 
-        if not await self._check_ollama_health(ollama_host, ollama_port):
+        if not await self._check_ollama_health(config.ollama_url):
             return candidates
 
         filtered = await self._process_llm_batches(candidates, ollama_url, model, batch_size)
@@ -1342,7 +1341,7 @@ class EnvironmentAnalyzer:
             return [v for v in hardcoded_values if v.severity == priority_filter]
         return hardcoded_values
 
-    async def _check_ollama_health(self, host: str, port: str) -> bool:
+    async def _check_ollama_health(self, base_url: str) -> bool:
         """Check if Ollama service is available.
 
         Helper for llm_filter_hardcoded (#633).
@@ -1359,7 +1358,7 @@ class EnvironmentAnalyzer:
         try:
             async with get_http_client().tracked_request(
                 "GET",
-                ollama_tags_url(f"http://{host}:{port}"),
+                ollama_tags_url(base_url),
                 timeout=aiohttp.ClientTimeout(total=5),
                 suppress_error_log=True,
             ) as resp:

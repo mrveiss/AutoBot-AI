@@ -23,6 +23,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from autobot_shared.coordination.work_claims import ClaimConflictError, work_claim
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.store_authority import system_of_record
 from models.session_share import SessionShare, SessionShareAdoption
 
@@ -58,10 +59,6 @@ def _factory():
     from user_management.database import get_async_session_factory
 
     return get_async_session_factory()
-
-
-def _text(value) -> str:
-    return value.decode() if isinstance(value, bytes) else value
 
 
 async def durable_add(session_id: str, user_ids: list[str], shared_by: str) -> None:
@@ -180,10 +177,10 @@ async def remove_share(redis, session_id: str, user_id: str) -> bool:
 async def _adopt_from_session_keys(redis) -> int:
     copied = 0
     async for raw in redis.scan_iter(match=_SESSION_KEY_PATTERN, count=500):
-        session_id = _text(raw).split(":", 2)[2]
-        members = [_text(m) for m in await redis.smembers(raw)]
+        session_id = decode_redis_value(raw).split(":", 2)[2]
+        members = [decode_redis_value(m) for m in await redis.smembers(raw)]
         await durable_add_unless_adopted(session_id, members)
-        await redis.persist(_text(raw))
+        await redis.persist(decode_redis_value(raw))
         copied += len(members)
     return copied
 
@@ -192,11 +189,11 @@ async def _adopt_from_user_keys(redis) -> int:
     """Shares whose session-side key already expired but whose user-side key is still there; clears every TTL."""
     copied = 0
     async for raw in redis.scan_iter(match=_USER_KEY_PATTERN, count=500):
-        user_id = _text(raw).split(":", 2)[2]
-        sessions = [_text(m) for m in await redis.smembers(raw)]
+        user_id = decode_redis_value(raw).split(":", 2)[2]
+        sessions = [decode_redis_value(m) for m in await redis.smembers(raw)]
         for session_id in sessions:
             await durable_add_unless_adopted(session_id, [user_id])
-        await redis.persist(_text(raw))
+        await redis.persist(decode_redis_value(raw))
         copied += len(sessions)
     return copied
 

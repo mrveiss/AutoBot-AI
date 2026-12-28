@@ -20,12 +20,19 @@ if someone restored the parameter, and they do not care how the re-read is spelt
 
 from __future__ import annotations
 
+import uuid
+from unittest.mock import AsyncMock
+
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
+from autobot_shared.status_enums import SecretType
+from services import provider_key_vault as vault
+from services.envelope_secrets_service import EnvelopeSecretsService
 from services.provider_key_vault import VAULT_RESOLVED_CREDENTIAL_NAMES, mirror_provider_key_best_effort
 from testkit.fake_async_session import FakeAsyncSession
 
-_SECRET = "sk-not-a-real-key-0123456789"  # pragma: allowlist secret
+_SECRET = openai_api_key(body="not-a-real-key-0123456789")
 
 
 def test_the_registry_is_not_empty() -> None:
@@ -161,3 +168,116 @@ async def test_a_transient_vault_failure_then_success_ends_with_the_key_loaded(m
     assert len(attempts) == 2
     assert vault._vault_state == vault.VAULT_REACHABLE
     assert vault.resolve_provider_key(name, "env-value") == "vaulted-value-1"  # pragma: allowlist secret
+
+
+class _CommitFailsSession(FakeAsyncSession):
+    async def commit(self) -> None:
+        raise OSError("commit failed")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_dependency_commit_is_labelled_register_dependency_not_open_session(monkeypatch, caplog) -> None:
+    """#21156 (b): the commit that makes the dependency edges durable belongs to the register stage."""
+
+    async def _found(_session, _name):
+        return "id-1"
+
+    async def _registered(_session, **_kw) -> None:
+        return None
+
+    async def _read(_session, _service, *, name, secret_id):  # noqa: ARG001 - external boundary stub
+        return "vaulted-value"  # pragma: allowlist secret
+
+    logged = await _unreachable_log(
+        monkeypatch,
+        caplog,
+        _CommitFailsSession,
+        _find_system_secret_id=_found,
+        _register_credential_dependency=_registered,
+        _read_one_key=_read,
+    )
+    assert "stage: register dependency" in logged and "OSError" in logged
+    assert "stage: open session" not in logged
+
+
+class _CloseFailsSession(FakeAsyncSession):
+    async def __aexit__(self, *_exc) -> None:
+        raise OSError("close failed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("step", "stage"),
+    [
+        ("_decrypting_service", "prepare decryption"),
+        ("_publish", "publish cache"),
+        (None, "after open: hydrate or close session"),
+    ],
+)
+async def test_a_failure_after_the_session_opened_is_never_labelled_open_session(
+    monkeypatch, caplog, step: str | None, stage: str
+) -> None:
+    """#21156 (b): a failed cache swap was logged as a session that did not open."""
+
+    async def _absent(_session, _name):
+        return None
+
+    def _fails(*_args):
+        raise ArithmeticError("step failed")
+
+    patched = {"_find_system_secret_id": _absent, **({step: _fails} if step else {})}
+    logged = await _unreachable_log(monkeypatch, caplog, FakeAsyncSession if step else _CloseFailsSession, **patched)
+    assert f"stage: {stage}, {'ArithmeticError' if step else 'OSError'}" in logged
+
+
+def test_an_evicted_key_stops_resolving_from_the_process_cache(monkeypatch) -> None:
+    """A deleted vault key is dropped from the cache, not served until restart (#22614)."""
+    from services import provider_key_vault as vault
+
+    name = next(iter(VAULT_RESOLVED_CREDENTIAL_NAMES))
+    monkeypatch.setattr(vault, "_hydrated_keys", {})
+    monkeypatch.setattr(vault, "_unreadable_keys", set())
+    monkeypatch.setattr(vault, "_vault_state", vault.VAULT_REACHABLE)
+    vault.refresh_hydrated_key(name, "vaulted-value")  # pragma: allowlist secret
+    assert vault.resolve_provider_key(name, "") == "vaulted-value"
+    vault.evict_hydrated_key(name)
+    assert name not in vault._hydrated_keys
+    assert vault.resolve_provider_key(name, "") == ""
+    vault.evict_hydrated_key(name)  # evicting an absent key is a no-op
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held, rotates, creates", [(True, 0, 0), (False, 0, 1)])
+async def test_create_only_never_rotates_a_held_name_and_still_creates_an_absent_one(
+    monkeypatch, held, rotates, creates
+):
+    rotate, create = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(vault, "_find_system_secret_id", AsyncMock(return_value=uuid.uuid4() if held else None))
+    monkeypatch.setattr(EnvelopeSecretsService, "rotate_value", rotate)
+    monkeypatch.setattr(EnvelopeSecretsService, "create", create)
+
+    wrote = await vault.capture_provider_key(
+        object(),
+        name="VIRUSTOTAL_API_KEY",
+        plaintext=_SECRET,
+        created_by=uuid.uuid4(),
+        root_key=bytes(range(32)),
+        create_only=True,
+    )
+
+    assert wrote is (not held)
+    assert (rotate.await_count, create.await_count) == (rotates, creates)
+
+
+@pytest.mark.asyncio
+async def test_a_new_key_is_stored_under_the_taxonomys_own_kind(monkeypatch) -> None:
+    """#15009: the kind was a bare string, which a rename or a sweep of ``SecretType`` would have missed."""
+    create = AsyncMock()
+    monkeypatch.setattr(EnvelopeSecretsService, "create", create)
+    monkeypatch.setattr(vault, "_find_system_secret_id", AsyncMock(return_value=None))
+
+    name = sorted(VAULT_RESOLVED_CREDENTIAL_NAMES)[0]
+    assert await vault.capture_provider_key(
+        FakeAsyncSession(), name=name, plaintext=_SECRET, created_by=uuid.uuid4(), root_key=b"0" * 32
+    )
+    assert create.await_args.kwargs["secret_type"] == SecretType.API_KEY.value

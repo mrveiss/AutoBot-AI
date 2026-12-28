@@ -57,6 +57,7 @@ from autobot_shared.coordination.work_claims import (
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 
 logger = get_logger(__name__)
@@ -122,8 +123,7 @@ async def _redis() -> Any:
 
 
 def _decode(raw: bytes | str) -> Interest:
-    if isinstance(raw, bytes):
-        raw = raw.decode()
+    raw = decode_redis_value(raw)
     data = json.loads(raw)
     data["handoffs"] = tuple(data.get("handoffs", ()))
     return Interest(**data)
@@ -176,7 +176,7 @@ async def interests(scope: str | Scope) -> list[Interest]:
     index = _INDEX_KEY.format(kind=parsed.kind)
     found: list[Interest] = []
     for member in await client.smembers(index):
-        member = member.decode() if isinstance(member, bytes) else member
+        member = decode_redis_value(member)
         path, _, branch = member.partition("|")
         raw = await client.get(_INTEREST_KEY.format(kind=parsed.kind, path=path, branch=branch))
         if raw is None:
@@ -291,7 +291,7 @@ async def _sweep_kind(client: Any, kind: str, live: set[str]) -> list[Interest]:
     index = _INDEX_KEY.format(kind=kind)
     dropped: list[Interest] = []
     for member in await client.smembers(index):
-        member = member.decode() if isinstance(member, bytes) else member
+        member = decode_redis_value(member)
         path, _, branch = member.partition("|")
         if branch in live:
             continue

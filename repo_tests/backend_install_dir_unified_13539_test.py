@@ -6,27 +6,24 @@
 everywhere it is defined -- never the deploy root.
 
 roles/backend/templates/autobot-backend.service.j2 (and the celery / celery-beat
-/ mcp-bridge units, which share the same line) derive autobot_shared's
-PYTHONPATH entry as `{{ backend_install_dir | dirname }}/autobot_shared`. That
-`| dirname` is only correct if `backend_install_dir` is the component directory
-(`.../autobot-backend`, one level BELOW the deploy root) -- the meaning
-`roles/backend/defaults/main.yml` and `roles/ai-stack/defaults/main.yml` give it.
-`setup-user-backend.yml`, `fix-backend-environment.yml` (which renders this same
-template directly),`deploy-backend-remote.yml` and `deploy-backend-local.yml`
-(both of which run the `backend` role) used to override it with the deploy ROOT
-instead, so `| dirname` walked one level too far and the rendered unit's
-autobot_shared PYTHONPATH entry pointed outside the deploy tree entirely
-(`/opt/autobot_shared` instead of `/opt/autobot/autobot_shared`) -- silent
-because nothing imports from that path today, so the unit merely runs with a
-narrower PYTHONPATH than intended, and it would defeat pinning outright once a
-release root is anything other than /opt/autobot.
+/ mcp-bridge units) derive the PYTHONPATH entry that provides `autobot_shared` as
+`{{ backend_install_dir | dirname }}`, the package's PARENT (#23161 removed the
+package directory itself from the path). That `| dirname` is only correct if
+`backend_install_dir` is the component directory (`.../autobot-backend`, one
+level BELOW the deploy root) -- the meaning `roles/backend/defaults/main.yml` and
+`roles/ai-stack/defaults/main.yml` give it. `setup-user-backend.yml`,
+`fix-backend-environment.yml` (which renders this same template directly),
+`deploy-backend-remote.yml` and `deploy-backend-local.yml` (both of which run the
+`backend` role) used to override it with the deploy ROOT instead, so `| dirname`
+walked one level too far and the entry pointed outside the deploy tree (`/opt`
+instead of `/opt/autobot`).
 
 This module renders the REAL `Environment="PYTHONPATH=...` line extracted from
 the real template (never a copied rule) against every scope that defines
-`backend_install_dir`, and asserts the rendered autobot_shared segment is a
-sibling of that scope's own deploy root -- `test_the_root_meaning_would_have_
-rendered_the_wrong_pythonpath` is the contrast mutation restoring the historical
-root-meaning override and showing the same render goes wrong.
+`backend_install_dir`, and asserts the rendered last entry is that scope's own
+deploy root -- `test_the_root_meaning_would_have_rendered_the_wrong_pythonpath`
+is the contrast mutation restoring the historical root-meaning override and
+showing the same render goes wrong.
 """
 
 from __future__ import annotations
@@ -136,39 +133,36 @@ def _render_pythonpath(context: dict) -> str:
     return env.from_string(_pythonpath_line()).render(**context)
 
 
-def _autobot_shared_entry(rendered_pythonpath: str) -> str:
-    """Pull the `.../autobot_shared` colon-delimited entry out of a rendered
-    `Environment="PYTHONPATH=a:b:c:d"` line."""
+def _shared_parent_entry(rendered_pythonpath: str) -> str:
+    """The last colon-delimited entry of a rendered `Environment="PYTHONPATH=a:b:c"`
+    line: the one that provides `autobot_shared`. No entry may be the package itself."""
     match = re.search(r'PYTHONPATH=([^"]+)"', rendered_pythonpath)
     assert match, f"could not find a PYTHONPATH value in {rendered_pythonpath!r}"
     entries = match.group(1).split(":")
-    shared_entries = [entry for entry in entries if entry.endswith("/autobot_shared")]
-    assert (
-        len(shared_entries) == 1
-    ), f"expected exactly one autobot_shared PYTHONPATH entry, found {shared_entries} in {rendered_pythonpath!r}"
-    return shared_entries[0]
+    assert not [e for e in entries if e.endswith("/autobot_shared")], rendered_pythonpath  # #23161
+    return entries[-1]
 
 
 def test_the_pythonpath_line_was_actually_extracted() -> None:
     """An empty/renamed line would make every render below vacuous."""
     line = _pythonpath_line()
     assert "backend_install_dir" in line
-    assert "autobot_shared" in line
+    assert "| dirname" in line
 
 
-def test_component_meaning_renders_the_shared_dir_as_a_sibling_of_the_component() -> None:
+def test_component_meaning_renders_the_parent_of_the_component() -> None:
     """roles/backend/defaults/main.yml's OWN meaning, rendered through the
     template's own expression -- the positive baseline every consumer must match."""
     defaults = _resolve(yaml.safe_load(_BACKEND_DEFAULTS.read_text(encoding="utf-8")))
     rendered = _render_pythonpath(defaults)
-    shared_entry = _autobot_shared_entry(rendered)
-    expected = str(Path(defaults["backend_install_dir"]).parent / "autobot_shared")
+    shared_entry = _shared_parent_entry(rendered)
+    expected = str(Path(defaults["backend_install_dir"]).parent)
     assert shared_entry == expected, (
         f"roles/backend/defaults/main.yml's own backend_install_dir "
-        f"({defaults['backend_install_dir']!r}) no longer renders autobot_shared as its own "
-        f"sibling ({expected!r}); got {shared_entry!r}."
+        f"({defaults['backend_install_dir']!r}) no longer renders its own "
+        f"parent ({expected!r}); got {shared_entry!r}."
     )
-    assert shared_entry == "/opt/autobot/autobot_shared", rendered
+    assert shared_entry == "/opt/autobot", rendered
 
 
 @pytest.mark.parametrize("name, path", sorted(_CONSUMER_PLAYBOOKS.items()))
@@ -179,15 +173,15 @@ def test_each_consumer_renders_the_same_correct_pythonpath_entry(name: str, path
     context = _resolve(_play_vars(path))
     assert "backend_install_dir" in context, f"{path} no longer defines backend_install_dir"
     rendered = _render_pythonpath(context)
-    shared_entry = _autobot_shared_entry(rendered)
-    expected = str(Path(context["backend_install_dir"]).parent / "autobot_shared")
+    shared_entry = _shared_parent_entry(rendered)
+    expected = str(Path(context["backend_install_dir"]).parent)
     assert shared_entry == expected, (
-        f"{path.relative_to(_REPO_ROOT)} renders autobot_shared's PYTHONPATH entry as "
-        f"{shared_entry!r}, not the {expected!r} sibling of its own backend_install_dir "
+        f"{path.relative_to(_REPO_ROOT)} renders the shared-package PYTHONPATH entry as "
+        f"{shared_entry!r}, not the {expected!r} parent of its own backend_install_dir "
         f"({context['backend_install_dir']!r}) -- the two-meanings regression B3 exists to "
         "prevent (#13539)."
     )
-    assert shared_entry == "/opt/autobot/autobot_shared", rendered
+    assert shared_entry == "/opt/autobot", rendered
 
 
 @pytest.mark.parametrize("name, path", sorted(_CONSUMER_PLAYBOOKS.items()))
@@ -204,12 +198,12 @@ def test_the_root_meaning_would_have_rendered_the_wrong_pythonpath(name: str, pa
     mutated = dict(context)
     mutated["backend_install_dir"] = deployed_root  # the historical (wrong) override
     rendered = _render_pythonpath(mutated)
-    shared_entry = _autobot_shared_entry(rendered)
-    correct_expected = str(Path(context["backend_install_dir"]).parent / "autobot_shared")
+    shared_entry = _shared_parent_entry(rendered)
+    correct_expected = str(Path(context["backend_install_dir"]).parent)
     assert shared_entry != correct_expected, (
         f"{path.relative_to(_REPO_ROOT)}: feeding the historical root-meaning override "
         f"({deployed_root!r}) into backend_install_dir unexpectedly still rendered the "
-        f"correct autobot_shared entry ({shared_entry!r}); this contrast mutation is not "
+        f"correct entry ({shared_entry!r}); this contrast mutation is not "
         "discriminating anything (#13539/B3)."
     )
-    assert shared_entry == "/opt/autobot_shared", rendered
+    assert shared_entry == "/opt", rendered

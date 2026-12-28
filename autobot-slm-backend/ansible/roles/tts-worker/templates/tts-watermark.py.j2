@@ -1,0 +1,153 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""AudioSeal watermark for the TTS worker (#23316), deployed next to tts-worker.py.
+
+Standalone: the worker cannot import ``autobot_shared``. Weights are fetched at a pinned revision and each
+file's sha256 is checked before AudioSeal loads it; a mismatch raises, so unverified weights never run.
+The constants below are copies of ``autobot_shared.pinned_model_registry._REGISTRY["facebook/audioseal"]``;
+a repo test asserts they stay equal.
+
+AudioSeal code and weights: MIT (upstream README 2024-04-02 'full MIT license (including the license for the
+model weights)'; HF card license: mit).
+"""
+
+import hashlib
+import logging
+import tempfile
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import numpy as np
+import torch
+
+logger = logging.getLogger("tts-worker")
+
+AUDIOSEAL_REPO = "facebook/audioseal"
+# pragma: allowlist nextline secret
+AUDIOSEAL_REVISION = "3c19eba53390776cf2cc9ed5f6c9ac67ce72ecba"
+AUDIOSEAL_DIGESTS = {
+    # pragma: allowlist nextline secret
+    "generator_base.pth": "7a845b5fbe9364a63a3909d8ab3fe064d13a76ae4c2e983573e08c69b7b51748",
+    # pragma: allowlist nextline secret
+    "detector_base.pth": "8a78e8a83584113523e161fc599fcab10fd0e94c04d2eb9d2fa1e9ec91ab69d9",
+}
+
+GENERATOR_FILE = "generator_base.pth"
+DETECTOR_FILE = "detector_base.pth"
+
+#: Shortest input given to the generator: the worker's regular stream chunk (_STREAM_CHUNK_MS = 250).
+_MIN_SECONDS = 0.25
+
+_lock = threading.Lock()
+_verified: dict = {}  # filename -> bytes checked by ensure_weights, until the loader takes them
+_generator = None
+_detector = None
+
+
+def _fetch_verified(filename: str) -> bytes:
+    """The pinned file's bytes, fetched at the pinned revision into the default HuggingFace cache.
+
+    ``HF_HOME`` already names the worker's models directory, so there is one cache layout. The sha256
+    is taken over the very bytes returned, so what is checked is what is used. Fails closed: a mismatch
+    raises ``RuntimeError`` and nothing is loaded.
+    """
+    from huggingface_hub import hf_hub_download
+
+    path = hf_hub_download(repo_id=AUDIOSEAL_REPO, filename=filename, revision=AUDIOSEAL_REVISION)
+    data = Path(path).read_bytes()
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != AUDIOSEAL_DIGESTS[filename]:
+        raise RuntimeError(f"AudioSeal weight {filename} failed its sha256 check (got {actual}); refusing to load")
+    return data
+
+
+def ensure_weights(filenames) -> None:
+    """Fetch and verify *filenames* now (the worker's startup preload) and keep the verified bytes.
+
+    The loader takes those bytes instead of fetching and hashing the file again. A mismatch raises.
+    """
+    for filename in filenames:
+        _verified[filename] = _fetch_verified(filename)
+
+
+def _take_verified(filename: str) -> bytes:
+    """The bytes ``ensure_weights`` verified (handed over once, then released), else fetched and verified now."""
+    return _verified.pop(filename, None) or _fetch_verified(filename)
+
+
+@contextmanager
+def _verified_local_path(filename: str):
+    """A private (0700 directory) copy of the verified bytes, for AudioSeal to load from a path.
+
+    Relies on audioseal 0.2.1 ``loader.py`` ``load_model_checkpoint``: ``if Path(model_path).is_file(): return
+    _safe_load_checkpoint(...)``, i.e. an existing local file is read with no download and no other lookup.
+    Loading from the shared cache path would leave a window between the hash and the load; this copy is
+    written from the hashed bytes and removed afterwards.
+    """
+    data = _take_verified(filename)
+    with tempfile.TemporaryDirectory(prefix="audioseal-") as directory:
+        path = Path(directory) / filename
+        path.write_bytes(data)
+        yield path
+
+
+def load_watermarker():
+    """The AudioSeal generator, loaded once (thread-safe) from the verified weights."""
+    global _generator
+    if _generator is None:  # double-checked: the per-chunk path takes no lock once loaded
+        with _lock:
+            if _generator is None:
+                from audioseal import AudioSeal
+
+                with _verified_local_path(GENERATOR_FILE) as path:
+                    _generator = AudioSeal.load_generator(str(path))
+                logger.info("AudioSeal generator loaded (revision %s)", AUDIOSEAL_REVISION[:12])
+    return _generator
+
+
+def load_detector():
+    """The AudioSeal detector, loaded once (thread-safe) from the verified weights."""
+    global _detector
+    if _detector is None:
+        with _lock:
+            if _detector is None:
+                from audioseal import AudioSeal
+
+                with _verified_local_path(DETECTOR_FILE) as path:
+                    _detector = AudioSeal.load_detector(str(path))
+    return _detector
+
+
+def _as_batch(samples: np.ndarray):
+    """*samples* (mono float32) as the (1, 1, frames) tensor AudioSeal takes."""
+    return torch.from_numpy(np.ascontiguousarray(samples, dtype=np.float32)).reshape(1, 1, -1)
+
+
+def watermark(samples: np.ndarray, sample_rate: int):
+    """Watermark mono float32 *samples*; returns ``(watermarked samples, elapsed_ms)``.
+
+    AudioSeal's own ``sample_rate`` handling only acts at 16 kHz and it never resamples; its README says
+    the model works at 24 kHz. The worker's audio is 24 kHz, so it is watermarked at that rate directly.
+    ``forward`` returns the input plus the watermark. A stream's tail chunk can be shorter than the
+    generator's frame; it is zero-padded to the size of a regular chunk and trimmed back afterwards.
+    """
+    if samples.shape[0] == 0:
+        return samples.astype(np.float32), 0.0  # an empty chunk carries nothing to mark
+    generator = load_watermarker()
+    started = time.perf_counter()
+    padded = np.pad(samples, (0, max(0, int(sample_rate * _MIN_SECONDS) - samples.shape[0])))
+    with torch.no_grad():
+        marked = generator(_as_batch(padded), sample_rate=sample_rate)
+    out = marked.reshape(-1).cpu().numpy().astype(np.float32)[: samples.shape[0]]
+    return out, (time.perf_counter() - started) * 1000.0
+
+
+def detect(samples: np.ndarray, sample_rate: int) -> float:
+    """Probability (0..1) that *samples* carry the watermark. Diagnostic and measurement use only."""
+    with torch.no_grad():
+        result, _message = load_detector().detect_watermark(_as_batch(samples), sample_rate)
+    return float(torch.as_tensor(result).float().mean())

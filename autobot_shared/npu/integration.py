@@ -34,9 +34,13 @@ if TYPE_CHECKING:  # backend-only type, annotation-only usage
 
 from autobot_shared.http_client import HTTPClientManager, get_http_client
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_constants import CircuitState, LLMDefaults, TimingConstants
+from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.ssot_constants import PATH, CircuitState, LLMDefaults, TimingConstants
 
 logger = get_logger(__name__)
+
+#: The worker registry, for this pool and ``NPUWorkerManager`` alike (#22639).
+NPU_WORKERS_CONFIG = PATH.BACKEND_DIR / "config" / "npu_workers.yaml"
 
 # Issue #255: authenticated service-to-service client. False falls back to
 # unauthenticated mode (development/testing, and the standalone worker build).
@@ -72,12 +76,9 @@ class WorkerState:
     circuit_open_until: float = 0
 
 
-def load_worker_config(config_path: str = "config/npu_workers.yaml") -> List[Dict]:
+def load_worker_config(config_path: str | os.PathLike = NPU_WORKERS_CONFIG) -> List[Dict]:
     """
     Parse and validate NPU worker configuration from YAML file (Issue #168).
-
-    Args:
-        config_path: Path to the YAML configuration file
 
     Returns:
         List of validated worker configurations with constructed URLs
@@ -133,7 +134,7 @@ class NPUInferenceRequest:
 
     model_id: str
     input_text: str
-    max_tokens: int = LLMDefaults.DEFAULT_MAX_TOKENS
+    max_tokens: int = LLMDefaults.BRIEF_ANSWER_MAX_TOKENS
     temperature: float = LLMDefaults.DEFAULT_TEMPERATURE
     top_p: float = LLMDefaults.DEFAULT_TOP_P
 
@@ -203,10 +204,7 @@ class NPUWorkerClient:
                 self._auth_client_initialized = True
                 logger.info("NPU client using authenticated ServiceHTTPClient (Issue #255)")
             except Exception as e:
-                logger.warning(
-                    "Failed to create authenticated client, falling back to " "unauthenticated mode: %s",
-                    e,
-                )
+                logger.warning("Continuing without the authenticated client (it failed: %s)", describe_failure(e))
                 self._http_client = get_http_client()
         else:
             self._http_client = get_http_client()
@@ -294,7 +292,7 @@ class NPUWorkerClient:
         self,
         model_id: str,
         input_text: str,
-        max_tokens: int = LLMDefaults.DEFAULT_MAX_TOKENS,
+        max_tokens: int = LLMDefaults.BRIEF_ANSWER_MAX_TOKENS,
         temperature: float = LLMDefaults.DEFAULT_TEMPERATURE,
         top_p: float = LLMDefaults.DEFAULT_TOP_P,
     ) -> Dict[str, Any]:
@@ -386,7 +384,7 @@ class NPUWorkerPool:
     intelligent task routing using priority-first + least-connections algorithm.
     """
 
-    def __init__(self, config_path: str = "config/npu_workers.yaml"):
+    def __init__(self, config_path: str | os.PathLike = NPU_WORKERS_CONFIG):
         """
         Initialize worker pool from configuration.
 
@@ -769,7 +767,7 @@ class NPUWorkerPool:
         """
         Hot-reload worker configuration from YAML file (Issue #168).
 
-        Reloads config/npu_workers.yaml and updates the worker pool:
+        Reloads ``config_path`` and updates the worker pool:
         - New workers are added
         - Removed workers are removed (after active tasks drain)
         - Existing workers are updated

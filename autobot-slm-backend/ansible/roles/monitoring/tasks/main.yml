@@ -6,15 +6,14 @@
 # Ansible Monitoring Role - Main Tasks
 ---
 
-# #18556: Alertmanager's config, and the rules Prometheus routes to it, are copied from the
-# host's repo clone (remote_src). Both are looked up here, before anything is installed, so a
+# #18556: the rules Prometheus routes to Alertmanager are copied from the
+# host's repo clone (remote_src). They are looked up here, before anything is installed, so a
 # host without that checkout fails at once and by name -- in check mode too, where the copy's
 # own source lookup would otherwise fail halfway through the install.
 - name: "Alertmanager | Look up the repo files it is installed from (#18556)"
   ansible.builtin.stat:
     path: "{{ item }}"
   loop:
-    - "{{ alertmanager_config_src }}"
     - "{{ alertmanager_rules_src }}"
   register: _alertmanager_sources
   when: monitoring_install_alertmanager | bool
@@ -27,6 +26,15 @@
       | map(attribute='item') | join(', ') }}. Alertmanager installs from the repo clone at
       code_source_dir; sync the code to this host first (the builtin updater), or set
       monitoring_install_alertmanager=false.
+  when: monitoring_install_alertmanager | bool
+
+# prometheus_config.yml decides how this host reaches the backend, and the webhook address needs that decision.
+- name: "Alertmanager | Require Prometheus in the same run (#23809)"
+  ansible.builtin.assert:
+    that: monitoring_install_prometheus | bool
+    fail_msg: >-
+      Alertmanager's webhook address follows Prometheus' scrape topology: install both
+      (monitoring_install_prometheus=true), or set monitoring_install_alertmanager=false.
   when: monitoring_install_alertmanager | bool
 
 - name: Include Prometheus installation
@@ -52,3 +60,12 @@
 - name: Include daily health check cron installation
   ansible.builtin.include_tasks: health_check_cron.yml
   when: monitoring_install_health_check_cron | bool
+
+# #23809: a healthy Alertmanager whose alerts the backend refuses delivers nothing. Last, and after the pending
+# restarts, so that a refusal does not cut off the rest of the install.
+- name: "Alertmanager | Apply pending restarts before the webhook check (#23809)"
+  ansible.builtin.meta: flush_handlers
+
+- name: "Alertmanager | Check that the backend accepts its webhook (#23809)"
+  ansible.builtin.include_tasks: alertmanager_webhook_check.yml
+  when: monitoring_install_alertmanager | bool

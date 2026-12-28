@@ -1,6 +1,6 @@
 <template>
   <ErrorBoundary :fallback="$t('chat.interface.loadFailed')">
-    <div class="chat-interface flex h-full bg-autobot-bg-card overflow-hidden">
+    <div class="chat-interface flex h-full bg-autobot-bg-elevated overflow-hidden">
 
       <!-- Mobile Sidebar Backdrop -->
       <div
@@ -246,7 +246,7 @@
 
     <!-- Chat Settings Modal (MVA-2006) -->
     <ChatSettingsModal
-      :show="showChatSettings"
+      :show="showChatSettings" :session-id="store.currentSessionId || ''"
       @close="showChatSettings = false"
     />
   </ErrorBoundary>
@@ -311,7 +311,7 @@ import MultiModelChat from './MultiModelChat.vue'
 // GH#8990: context window usage indicator
 import { useContextWindow } from '@/composables/chat/useContextWindow'
 // GH#9043: context overflow protection — auto-summarize on overflow
-import { useContextOverflowProtection } from '@/composables/chat/useContextOverflowProtection'
+import { addContextSummary, useContextOverflowProtection } from '@/composables/chat/useContextOverflowProtection'
 
 // Chat context passed to KnowledgePersistenceDialog (mirrors its chatContext prop).
 interface KnowledgeChatContext {
@@ -373,20 +373,8 @@ const { isProtectionActive: _isProtectionActive, isSummarizing } = useContextOve
   messages: computed(() => store.currentSession?.messages ?? []),
   modelName: computed(() => store.settings.model),
   enabled: computed(() => store.settings.persistHistory), // Only when history is persistent
-  onSummarize: (summaryMessage) => {
-    // Replace old messages with summary in the current session
-    if (store.currentSession) {
-      const summarizedIds = summaryMessage.metadata?.summarized_message_ids as string[] || []
-      // Keep messages that weren't summarized, plus the new summary
-      store.currentSession.messages = [
-        summaryMessage,
-        ...store.currentSession.messages.filter(
-          msg => !msg.message_id || !summarizedIds.includes(msg.message_id)
-        )
-      ]
-      logger.info('Replaced %d messages with summary', summarizedIds.length)
-    }
-  },
+  // #23911: added to the chat it was made for; no message is removed, so no later save can drop one
+  onSummarize: addContextSummary(store),
 })
 
 // Issue #4952: agent-loop tool approval via POST /api/agent-terminal/tools/approve/{id}
@@ -631,8 +619,7 @@ const submitOverseerQuery = async (query: string) => {
     await new Promise(resolve => setTimeout(resolve, 500))
   }
 
-  overseerAgent.value.submitQuery(query)
-  return true
+  return overseerAgent.value.submitQuery(query) // false while still unconnected: the composer falls back (#23167)
 }
 
 // Provide submit function to child components
@@ -991,7 +978,7 @@ const messagePoller = useBackoffPoller({
       return
     }
     if (!store.currentSessionId) return
-    await controller.loadChatMessages(store.currentSessionId)
+    await controller.loadChatMessages(store.currentSessionId, { background: true })
   },
 })
 
@@ -1001,14 +988,10 @@ const startMessagePolling = () => {
 }
 
 
-// Keyboard shortcuts
+// Keyboard shortcuts of this page. New chat is app-wide (useGlobalShortcuts): two owners made two chats (#24031).
 const handleKeyboardShortcuts = (event: KeyboardEvent) => {
   if (event.ctrlKey || event.metaKey) {
     switch (event.key) {
-      case 'n':
-        event.preventDefault()
-        controller.createNewSession()
-        break
       case 'k':
         event.preventDefault()
         showKnowledgeDialog.value = true
@@ -1051,6 +1034,7 @@ const initializeChatInterface = async () => {
     // BUG4: 5s was too aggressive — a slow backend timed out all three init
     // calls. 10s matches the per-request init timeout; partial data still
     // renders because BatchApiService uses Promise.allSettled.
+    const heldWhenAsked = new Set(store.sessions.map(s => s.id))
     const loadPromise = batchApiService.initializeChatInterface()
     const timeoutPromise = new Promise<never>((_, reject) => {
       initTimeoutHandle = setTimeout(() => reject(new Error('Initialization timeout')), 10000)
@@ -1071,16 +1055,15 @@ const initializeChatInterface = async () => {
         // pushed (empty placeholders are skipped).
         const backendIds = new Set<string>((sessions as Array<{ id: string }>).map(s => s.id))
         await controller.pushLocalOnlySessions(backendIds)
-        // #16274: same rule as the Promise.race guard above — this await does
-        // real network I/O, and a component that unmounted while it was in
-        // flight must not write to the store below.
+        // #16274: same rule as the Promise.race guard above — this await does real network I/O;
+        // a component unmounted meanwhile must not write to the store below.
         if (isUnmounted) return
-        // Issue #4352: intentional_empty=true means the backend confirmed 0 sessions
-        // is correct (user deleted all). Pass this through so syncSessionsWithBackend
-        // can bypass the #4328 defensive guard and clear local sessions as intended.
+        // Issue #4352: intentional_empty=true = backend confirmed 0 sessions (user deleted all);
+        // syncSessionsWithBackend then bypasses the #4328 defensive guard and clears local sessions.
         const intentionalEmpty = Boolean(data.chat_sessions.intentional_empty)
         // Backend JSON boundary: raw session objects match ChatSession at runtime
-        store.syncSessionsWithBackend(sessions as unknown as ChatSession[], intentionalEmpty)
+        store.syncSessionsWithBackend(sessions as unknown as ChatSession[], intentionalEmpty, heldWhenAsked)
+        controller.syncTyping(store.currentSessionId ?? undefined) // a stale indicator ends, a running answer's stays
       } else if (data.chat_sessions?.error) {
         // Handled below by the fallback loadChatSessions() retry — debug only.
         logger.debug('Chat sessions unavailable from backend:', data.chat_sessions.error)
@@ -1421,7 +1404,7 @@ watch(
   @apply fixed inset-0 z-50 flex items-center justify-center bg-black/50;
 }
 .tool-approval-dialog {
-  @apply bg-autobot-bg-card rounded-xl shadow-2xl max-w-md w-full mx-4 p-0 overflow-hidden;
+  @apply bg-autobot-bg-elevated rounded-xl shadow-2xl max-w-md w-full mx-4 p-0 overflow-hidden;
   border: 1px solid var(--border-light);
 }
 .tool-approval-header {
@@ -1439,12 +1422,12 @@ watch(
 .tool-approval-args { @apply text-xs font-mono p-2 rounded overflow-auto max-h-32; background: var(--bg-tertiary); color: var(--text-primary); margin: var(--spacing-0); }
 .risk-low    { color: var(--color-success); font-weight: 600; }
 .risk-medium { color: var(--color-warning); font-weight: 600; }
-.risk-high   { color: var(--color-error); font-weight: 600; }
-.risk-critical { color: var(--color-error-hover); font-weight: 700; }
+.risk-high   { color: var(--alert-text); font-weight: 600; }
+.risk-critical { color: var(--alert-text); font-weight: 700; }
 .tool-approval-footer { @apply flex items-center justify-end gap-3 px-5 py-4; border-top: 1px solid var(--border-subtle); }
 .tool-approval-btn { @apply flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors; }
 .tool-approval-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.tool-approval-btn--deny { background: var(--color-error-bg); color: var(--color-error); border: 1px solid var(--color-error-border); }
+.tool-approval-btn--deny { background: var(--color-error-bg); color: var(--alert-text); border: 1px solid var(--color-error-border); }
 .tool-approval-btn--deny:hover:not(:disabled) { background: var(--color-error-solid); color: var(--text-on-error); }
 .tool-approval-btn--approve { background: var(--color-success-bg); color: var(--color-success); border: 1px solid var(--color-success-border); }
 .tool-approval-btn--approve:hover:not(:disabled) { background: var(--color-success); color: var(--text-on-success); }

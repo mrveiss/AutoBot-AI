@@ -54,6 +54,7 @@ from __future__ import annotations
 import ast
 import configparser
 import fnmatch
+import importlib.util
 import re
 from pathlib import Path
 
@@ -176,6 +177,38 @@ def _flake8_prunes(rel: str, patterns: list[str]) -> bool:
     return False
 
 
+def _hook_scope():
+    """tools/lint/hook_scope.py, imported by path: the gate's black and flake8 take their files from it (#22600)."""
+    spec = importlib.util.spec_from_file_location("hook_scope", _REPO / "tools" / "lint" / "hook_scope.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _covers(line: str, tool: str, rel: str) -> bool:
+    """Whether the invocation *line* of *tool* arrives at *rel*: via the hook's scope, else via a named tree."""
+    if f"hook_scope.py {tool} --" in line:
+        scope = _hook_scope()
+        config = scope.load_config(_REPO)
+        return scope.selects(rel, config, scope.find_hook(config, tool))
+    return any(rel.startswith(tree) for tree in re.findall(r"\S+/", line))
+
+
+@pytest.mark.parametrize(
+    ("tool", "rel", "expected"),
+    [
+        ("black", "autobot_shared/example.py", True),
+        ("black", "autobot-infrastructure/example.py", False),
+        ("flake8", "autobot-backend/api/example.py", True),
+        ("flake8", "tests/unit/example.py", False),
+    ],
+)
+def test_a_routed_line_covers_what_the_hook_selects_and_not_what_it_excludes(tool, rel, expected):
+    """Contrast: a routed command is judged by the hook's own filters, so an excluded path is not covered (#22600)."""
+    line = f"python3 tools/lint/hook_scope.py {tool} -- python3 -m {tool} --check"
+    assert _covers(line, tool, rel) is expected
+
+
 def _invocation(workflow_text: str, tool: str) -> str | None:
     """The line in _gate-code-quality.yml that actually runs *tool*, if any."""
     for line in workflow_text.splitlines():
@@ -196,14 +229,14 @@ def _reach(rel: str, workflow_text: str | None = None, flake8_text: str | None =
     reaching = set()
 
     black = _invocation(workflow, "black")
-    if black and any(rel.startswith(tree) for tree in re.findall(r"\S+/", black)):
+    if black and _covers(black, "black", rel):
         # black takes no exclusion in this invocation, and `[tool.black]` in
         # pyproject.toml declares none either. Both are asserted below.
         if not re.search(r"--(extend-|force-)?exclude", black):
             reaching.add("black")
 
     flake8 = _invocation(workflow, "flake8")
-    if flake8 and any(rel.startswith(tree) for tree in re.findall(r"\S+/", flake8)):
+    if flake8 and _covers(flake8, "flake8", rel):
         if not _flake8_prunes(rel, _flake8_exclude_patterns(flake8_text)):
             reaching.add("flake8")
 

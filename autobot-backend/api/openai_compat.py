@@ -41,16 +41,20 @@ from api.schemas_code import (
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.token_count import estimate_nonzero
 from llm_shared import get_provider_registry
 from llm_shared.model_fallback_coordinator import get_fallback_coordinator
 from llm_shared.models import LLMRequest
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
+from llm_shared.provider_egress import switch_refusal
 from llm_shared.run_credentials import get_llm_principal, llm_principal_scope_for, stream_with_llm_principal
 from llm_shared.tiered_routing.registry import get_active_router
 from llm_shared.tiered_routing.tier_router import get_tiered_router
 from services.chat_budget_gate import enforce_chat_budget
 from services.llm_api_key_service import LLMApiKeyRecord, get_llm_api_key_service
 from services.llm_cost_tracker import get_cost_tracker
+from services.llm_default_route import route_request
 from services.llm_usage_recording import (
     ESTIMATED_TOKENS,
     MEASURED_TOKENS,
@@ -116,7 +120,7 @@ async def _get_user(request: Request) -> Dict[str, Any]:
     except HTTPException:
         raise
     except Exception as exc:
-        logger.warning("OpenAI compat auth error: %s", exc)
+        logger.warning("OpenAI compat auth error: %s", describe_failure(exc))
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 
@@ -184,7 +188,9 @@ async def _select_provider_or_503(registry, llm_request: LLMRequest):
     except AllCredentialsNeedReauthError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     if provider is None:
-        raise HTTPException(status_code=503, detail="No LLM providers available")
+        # the switch is the operator's choice, not a capacity problem
+        reason = await switch_refusal(registry, model_name=llm_request.model_name)
+        raise HTTPException(status_code=503, detail=reason or "No LLM providers available")
     return provider
 
 
@@ -232,7 +238,8 @@ def _build_llm_request(body: ChatCompletionRequest, resolved_model: str | None =
         model_name=effective_model,
         temperature=body.temperature,
         max_tokens=body.max_tokens,
-        top_p=body.top_p,
+        max_tokens_explicit=body.max_tokens is not None,  # the client's cap reaches Ollama as num_predict (#23416)
+        top_p=body.top_p if "top_p" in body.model_fields_set else None,  # unset: the provider default (#23428)
         frequency_penalty=body.frequency_penalty,
         presence_penalty=body.presence_penalty,
         stop=body.stop,
@@ -245,16 +252,12 @@ def _make_completion_id() -> str:
 
 
 def _estimate_tokens(text: str) -> int:
-    """Approximate token count (OpenAI convention: 1 token ≈ 0.75 words).
+    """Character-based token estimate (chars/4, rounded down, at least 1; empty text is 0).
 
     Used for streaming usage when the provider does not return native token
-    counts per chunk. Slight overestimate so downstream budgeting is safe.
+    counts per chunk.
     """
-    if not text:
-        return 0
-    import math
-
-    return math.ceil(len(text.split()) * 1.3)
+    return estimate_nonzero(text)
 
 
 def _delta_chunk_sse(
@@ -516,15 +519,18 @@ async def _complete_chat(body: ChatCompletionRequest, api_key_record: LLMApiKeyR
     # Resolve auto-* model aliases to concrete model names via tiered routing (#6592)
     resolved_model = await _resolve_requested_model(body)
 
-    registry = get_provider_registry()
     llm_request = _build_llm_request(body, resolved_model=resolved_model)
+    named = None if body.model == "autobot-default" or body.model in _AUTO_MODEL_NAMES else body.model
+    registry, failure = await route_request(get_provider_registry(), llm_request, named_model=named)  # #23730
+    if failure:
+        raise HTTPException(status_code=503, detail=failure)
 
     provider = await _select_provider_or_503(registry, llm_request)
     if not inspect.isasyncgenfunction(provider.stream_completion):
         raise ValueError(f"Provider {provider.provider_name!r} stream_completion must be an async generator function")
 
     completion_id = _make_completion_id()
-    resolved_model = _response_model_or_502(resolved_model, provider)
+    resolved_model = _response_model_or_502(llm_request.model_name, provider)
 
     if body.stream:
         return _streaming_response(body, provider, llm_request, completion_id, resolved_model, api_key_record)

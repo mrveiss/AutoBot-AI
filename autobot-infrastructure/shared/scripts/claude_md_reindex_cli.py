@@ -23,9 +23,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import kb_wipe_cli  # noqa: E402
 from autobot_shared.logging_manager import get_logger, setup_logging  # noqa: E402
+from autobot_shared.paths import project_root  # noqa: E402
 
 logger = get_logger(__name__)
-_REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 async def request(dry_run: bool) -> bool:
@@ -57,7 +57,7 @@ async def reindex() -> int:
     if (stale := (await plan_claude_md_reindex())["chunks"]) > 0:
         logger.error("%s stale CLAUDE.md chunks remain; run --request and have an admin approve it first", stale)
         return 1
-    path = _REPO_ROOT / "CLAUDE.md"
+    path = project_root() / "CLAUDE.md"
     if not path.exists():
         logger.error("CLAUDE.md not found at %s; nothing was re-indexed", path)
         return 1

@@ -14,7 +14,7 @@
         class="refresh-btn"
         style="margin-left: 10px;"
       >
-        <i :class="loading ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+        <Icon :name="loading ? 'spinner' : 'sync-alt'" :spin="loading" />
       </button>
       <button
         @click="emit('run-full-scan')"
@@ -22,7 +22,7 @@
         class="btn-scan"
         style="margin-left: 5px;"
       >
-        <i :class="loading ? 'fas fa-spinner fa-spin' : 'search'"></i>
+        <Icon :name="loading ? 'spinner' : 'search'" :spin="loading" />
         {{ loading ? $t('analytics.codebase.buttons.scanning') : $t('analytics.codebase.crossLanguage.fullScan') }}
       </button>
       <div class="section-export-buttons">
@@ -57,7 +57,7 @@
       </button>
     </div>
 
-    <div v-else-if="analysis" class="section-content">
+    <div v-else-if="analysis">
       <div class="summary-cards">
         <div class="summary-card total">
           <div class="summary-value">
@@ -390,7 +390,7 @@ const { isExpanded, toggle } = useExpansion<Section>()
 const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 </script>
 
-<style scoped src="@/design-system/styles/panel-api-cross-shared.css"></style>
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
 
 <style scoped>
 /* Charts Section Styles */
@@ -398,9 +398,9 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 .cross-language-section {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
   contain: layout style;}
 
 .cross-language-section h3 {
@@ -413,29 +413,8 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   font-weight: 600;
 }
 
-.cross-language-section h3 i {
+.cross-language-section h3 .icon {
   color: var(--chart-purple);
-}
-
-.cross-language-section .loading-state,
-.cross-language-section .error-state {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  padding: var(--spacing-4);
-  border-radius: var(--radius-lg);
-}
-
-.cross-language-section .loading-state {
-  background: rgba(139, 92, 246, 0.1);
-  border: 1px solid rgba(139, 92, 246, 0.3);
-  color: var(--chart-purple-light);
-}
-
-.cross-language-section .error-state {
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  color: var(--color-error-light);
 }
 
 /* Language Breakdown */
@@ -445,7 +424,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   gap: var(--spacing-3);
   margin: var(--spacing-4) var(--spacing-0);
   padding: var(--spacing-3);
-  background: rgba(30, 41, 59, 0.8);
+  background: var(--bg-tertiary);
   border-radius: var(--radius-lg);
 }
 
@@ -460,21 +439,21 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 }
 
 .language-badge.python {
-  background: rgba(59, 130, 246, 0.2);
-  color: var(--color-info);
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  background: var(--info-bg);
+  color: var(--info-fg);
+  border: var(--pill-b);
 }
 
 .language-badge.typescript {
-  background: rgba(49, 120, 198, 0.2);
-  color: var(--chart-blue-light);
-  border: 1px solid rgba(49, 120, 198, 0.3);
+  background: var(--info-bg);
+  color: var(--info-fg);
+  border: var(--pill-b);
 }
 
 .language-badge.vue {
-  background: rgba(66, 184, 131, 0.2);
-  color: var(--chart-green);
-  border: 1px solid rgba(66, 184, 131, 0.3);
+  background: var(--ok-bg);
+  color: var(--ok-fg);
+  border: var(--pill-b);
 }
 
 /* Cross-language Type Badges */
@@ -486,21 +465,21 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   font-weight: 500;
   text-transform: uppercase;
   margin-right: var(--spacing-2);
-  background: rgba(139, 92, 246, 0.2);
-  color: var(--chart-purple-light);
-  border: 1px solid rgba(139, 92, 246, 0.3);
+  background: var(--info-bg);
+  color: var(--info-fg);
+  border: var(--pill-b);
 }
 
 .type-badge.missing {
-  background: rgba(239, 68, 68, 0.2);
-  color: var(--color-error-light);
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: var(--bad-bg);
+  color: var(--bad-fg);
+  border: var(--pill-b);
 }
 
 .type-badge.orphaned {
-  background: rgba(245, 158, 11, 0.2);
-  color: var(--color-warning-light);
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  border: var(--pill-b);
 }
 
 /* Validation Type Badge */
@@ -511,9 +490,9 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   font-size: var(--text-xs);
   font-weight: 500;
   margin-right: var(--spacing-2);
-  background: rgba(59, 130, 246, 0.2);
-  color: var(--color-info-light);
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  background: var(--info-bg);
+  color: var(--info-fg);
+  border: var(--pill-b);
 }
 
 /* Similarity Score */
@@ -523,15 +502,15 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   border-radius: var(--radius-default);
   font-size: var(--text-xs);
   font-weight: 600;
-  background: rgba(34, 197, 94, 0.2);
-  color: var(--color-success-light);
-  border: 1px solid rgba(34, 197, 94, 0.3);
+  background: var(--ok-bg);
+  color: var(--ok-fg);
+  border: var(--pill-b);
 }
 
 .similarity-score.highlight {
-  background: rgba(139, 92, 246, 0.2);
-  color: var(--chart-purple-light);
-  border: 1px solid rgba(139, 92, 246, 0.3);
+  background: var(--info-bg);
+  color: var(--info-fg);
+  border: var(--pill-b);
 }
 
 /* Match Type */
@@ -542,9 +521,9 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   border-radius: var(--radius-default);
   font-size: var(--text-xs);
   font-weight: 500;
-  background: rgba(100, 116, 139, 0.2);
-  color: var(--text-muted);
-  border: 1px solid rgba(100, 116, 139, 0.3);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
+  border: var(--pill-b);
 }
 
 /* Item Locations for cross-language */
@@ -563,11 +542,11 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 }
 
 .item-locations .location.python {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .item-locations .location.typescript {
-  color: var(--chart-blue-light);
+  color: var(--info-fg);
 }
 
 .item-locations .arrow {
@@ -584,7 +563,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 
 .item-field code {
   padding: var(--spacing-0-5) var(--spacing-1-5);
-  background: rgba(0, 0, 0, 0.3);
+  background: var(--bg-tertiary);
   border-radius: var(--radius-default);
   color: var(--text-secondary);
   font-family: 'JetBrains Mono', monospace;
@@ -600,9 +579,9 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 .item-recommendation {
   margin-top: var(--spacing-1-5);
   padding: var(--spacing-2) var(--spacing-3);
-  background: rgba(59, 130, 246, 0.1);
+  background: var(--info-bg);
   border-radius: var(--radius-md);
-  color: var(--color-info-light);
+  color: var(--info-fg);
   font-size: 0.8rem;
   border-left: 2px solid var(--chart-blue);
 }
@@ -617,8 +596,8 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 /* Scan Button */
 .btn-scan {
   padding: var(--spacing-1) var(--spacing-2-5);
-  background: var(--chart-purple);
-  color: white;
+  background: var(--color-primary);
+  color: var(--text-on-primary);
   border: none;
   border-radius: var(--radius-default);
   font-size: 0.8rem;
@@ -630,7 +609,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 }
 
 .btn-scan:hover:not(:disabled) {
-  background: var(--chart-purple-dark);
+  background: var(--color-primary-hover);
 }
 
 .btn-scan:disabled {

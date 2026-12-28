@@ -140,7 +140,7 @@ def test_delete_removes_it_from_the_conversation(real):
 def destinations(real, monkeypatch):
     """The two transfer destinations: a temp shared root and a recording knowledge base."""
     kb = SimpleNamespace(add_document=AsyncMock(return_value={"status": "success"}))
-    monkeypatch.setattr("conversation_file_transfer.SHARED_ROOT", real.tmp / "shared")
+    monkeypatch.setattr("conversation_file_transfer.shared_root", lambda: real.tmp / "shared")
     monkeypatch.setattr("conversation_file_transfer.get_knowledge_base_async", AsyncMock(return_value=kb))
     (real.tmp / "shared").mkdir()
     real.kb = kb

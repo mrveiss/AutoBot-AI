@@ -9,7 +9,7 @@
     <div
       v-for="approval in approvals"
       :key="approval.id"
-      class="bg-autobot-bg-card rounded-lg border border-autobot-border p-4"
+      class="bg-autobot-bg-secondary rounded-lg border border-autobot-border p-4"
     >
       <div class="flex items-start justify-between mb-2">
         <div>
@@ -18,12 +18,12 @@
         </div>
         <span
           :class="[
-            'text-xs px-2 py-0.5 rounded-sm border',
+            'text-xs px-2 py-0.5 rounded-sm',
             approval.status === 'pending'
-              ? 'bg-autobot-warning/20 text-autobot-warning border-autobot-warning/30'
+              ? 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
               : approval.status === 'approved'
-                ? 'bg-autobot-success/20 text-autobot-success border-autobot-success/30'
-                : 'bg-autobot-error/20 text-autobot-error border-autobot-error/30',
+                ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
+                : 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
           ]"
         >
           {{ approval.status }}

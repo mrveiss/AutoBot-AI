@@ -39,7 +39,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from autobot_shared.tool_sdk.registry import get_tool_registry
 from llc.models.activity import LLCActivityLog
 from llc.models.company_tool import LLCCompanyTool
-from llc.models.enums import MembershipRole
 from llc.models.membership import LLCCompanyMembership
 from llc.models.role_tool import LLCRoleTool
 from llc.models.role_workflow import LLCRoleWorkflow
@@ -110,29 +109,8 @@ async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     await engine.dispose()
 
 
-async def _grant_admin(session_factory, company_id: uuid.UUID) -> None:  # noqa: ANN001
-    async with session_factory() as session:
-        existing = await session.execute(
-            sa.select(LLCCompanyMembership.id).where(
-                LLCCompanyMembership.company_id == company_id,
-                LLCCompanyMembership.user_id == _ADMIN_USER,
-            )
-        )
-        if existing.scalar_one_or_none() is not None:
-            return
-        session.add(
-            LLCCompanyMembership(
-                id=uuid.uuid4(),
-                company_id=company_id,
-                user_id=_ADMIN_USER,
-                role=MembershipRole.ADMIN.value,
-            )
-        )
-        await session.commit()
-
-
 async def _seed_role(session_factory, company_id: uuid.UUID, name: str) -> uuid.UUID:  # noqa: ANN001
-    await _grant_admin(session_factory, company_id)
+    await harness.grant_admin(session_factory, company_id, _ADMIN_USER)
     async with session_factory() as session:
         role = await RoleService().create(session, company_id=company_id, name=name, actor_user_id=_ADMIN_USER)
         await session.commit()
@@ -159,7 +137,7 @@ def _by_name(entries) -> dict:  # noqa: ANN001
 async def test_a_tool_with_no_overlay_still_appears(session_factory, registry):  # noqa: ANN001
     """The registry drives the catalogue; the overlay only decorates it."""
     company = uuid.uuid4()
-    await _grant_admin(session_factory, company)
+    await harness.grant_admin(session_factory, company, _ADMIN_USER)
 
     async with session_factory() as session:
         entries = _by_name(await CompanyToolService().catalogue(session, company))
@@ -176,7 +154,7 @@ async def test_a_tool_with_no_overlay_still_appears(session_factory, registry): 
 @pytest.mark.asyncio
 async def test_an_overlay_supplies_url_and_logo(session_factory, registry):  # noqa: ANN001
     company = uuid.uuid4()
-    await _grant_admin(session_factory, company)
+    await harness.grant_admin(session_factory, company, _ADMIN_USER)
     service = CompanyToolService()
 
     async with session_factory() as session:
@@ -203,7 +181,7 @@ async def test_an_overlay_supplies_url_and_logo(session_factory, registry):  # n
 async def test_upsert_replaces_rather_than_duplicates(session_factory, registry):  # noqa: ANN001
     """Second write updates the same row — the unique constraint holds."""
     company = uuid.uuid4()
-    await _grant_admin(session_factory, company)
+    await harness.grant_admin(session_factory, company, _ADMIN_USER)
     service = CompanyToolService()
 
     for url in ("https://example.invalid/one", "https://example.invalid/two"):
@@ -231,7 +209,7 @@ async def test_upsert_replaces_rather_than_duplicates(session_factory, registry)
 async def test_an_unregistered_tool_cannot_be_overlaid(session_factory, registry):  # noqa: ANN001
     """An overlay for an unattachable name would be a row nothing ever reads."""
     company = uuid.uuid4()
-    await _grant_admin(session_factory, company)
+    await harness.grant_admin(session_factory, company, _ADMIN_USER)
 
     async with session_factory() as session:
         with pytest.raises(ValueError, match="unknown tool"):
@@ -248,7 +226,7 @@ async def test_an_unregistered_tool_cannot_be_overlaid(session_factory, registry
 @pytest.mark.asyncio
 async def test_a_non_admin_cannot_record_company_facts(session_factory, registry):  # noqa: ANN001
     company = uuid.uuid4()
-    await _grant_admin(session_factory, company)
+    await harness.grant_admin(session_factory, company, _ADMIN_USER)
 
     async with session_factory() as session:
         with pytest.raises(NotAuthorisedError):
@@ -347,7 +325,7 @@ async def test_the_catalogue_does_not_leak_another_company(session_factory, regi
     """Overlay, attachment and count are each company-scoped."""
     mine = uuid.uuid4()
     theirs = uuid.uuid4()
-    await _grant_admin(session_factory, mine)
+    await harness.grant_admin(session_factory, mine, _ADMIN_USER)
     their_role = await _seed_role(session_factory, theirs, "Their SRE")
     await _attach(session_factory, theirs, their_role, _TOOL)
 
@@ -386,7 +364,7 @@ async def test_a_concurrent_insert_is_adopted_not_a_500(session_factory, registr
     other writer committed. A timing-based test would pass or fail by luck.
     """
     company = uuid.uuid4()
-    await _grant_admin(session_factory, company)
+    await harness.grant_admin(session_factory, company, _ADMIN_USER)
     service = CompanyToolService()
 
     async with session_factory() as session:

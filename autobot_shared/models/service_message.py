@@ -28,6 +28,7 @@ from typing import Any, Dict, Literal
 
 from pydantic import BaseModel, Field
 
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import utc_timestamp
 
 logger = logging.getLogger(__name__)
@@ -104,7 +105,7 @@ def deserialize_message(raw: str | bytes) -> ServiceMessage | None:
     Returns ``None`` (and logs a warning) if parsing fails instead
     of raising, so callers can treat bad payloads as non-fatal.
     """
-    text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+    text = decode_redis_value(raw)
     try:
         return ServiceMessage.model_validate_json(text)
     except (json.JSONDecodeError, Exception) as exc:

@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from autobot_shared.bounded_queue import BoundedEventQueue
 from chat_workflow import turn_control
 
 pytestmark = pytest.mark.asyncio
@@ -19,7 +20,7 @@ pytestmark = pytest.mark.asyncio
 async def _events(monkeypatch, body, deadline: float = 30.0) -> list:
     monkeypatch.setattr(turn_control, "_drop_checkpoint", AsyncMock())
     monkeypatch.setattr(turn_control, "CHAT_TURN_TIMEOUT_SECONDS", deadline)
-    queue: asyncio.Queue = asyncio.Queue()
+    queue = BoundedEventQueue(10, drop_namespace="queues", drop_reason="turn_progress_dropped_oldest")
     await turn_control._run_turn(body, queue, turn_control._Turn(session_id="s1"))
     return [queue.get_nowait() for _ in range(queue.qsize())]
 

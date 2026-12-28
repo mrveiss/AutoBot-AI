@@ -20,8 +20,7 @@ collection-named receiver also counts, when the receiver is the KB's own collect
 modules whose collections hold KB facts, summaries, cached RAG results or vector chunks. That is
 how the raw explorer and the summary routes bypassed fact visibility (#16666, #16694).
 
-**What counts as filtering.** The enclosing function (anywhere in its body) calls one of
-:data:`FILTER_HELPERS`.
+**What counts as filtering.** The enclosing function (anywhere in its body) calls one of :data:`FILTER_HELPERS`.
 
 **Scope.** Git-tracked production Python under :data:`SCAN_ROOTS`; tests and scripts are
 excluded.
@@ -52,6 +51,7 @@ from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 from repo_tests.kb_read_visibility_allowlist import ALLOWLIST
 
+from autobot_shared.ast_own_scope import owned_nodes, scope_nodes
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -108,6 +108,7 @@ FILTER_HELPERS = frozenset(
         "build_chromadb_permission_filter",
         "check_access",
         "can_read_fact",
+        "can_read_fact_as_person",  # can_read_fact without the admin bypass: a strict subset of it (#16654)
         "can_write_fact",  # owner-or-admin: a strict subset of who can_read_fact allows (#18184)
         "filter_accessible_facts",
         "get_all_accessible_facts",
@@ -118,8 +119,8 @@ FILTER_HELPERS = frozenset(
         # #16665: the API-caller and identified-user adapters over filter_for_principal.
         "filter_for_caller",
         "filter_for_user_id",
-        # #19280: api/knowledge_search.py's permission filter plus the shared stale filter, in that order
-        # (filter_search_results_by_permission, then drop_stale) -- the same filter, not a second one.
+        "visible_to_caller",  # api/knowledge_mcp_reads.py: one of the two above, by how the caller signed in
+        # #19280: api/knowledge_search.py: filter_search_results_by_permission, then drop_stale -- no second filter.
         "_readable_fresh",
     }
 )
@@ -221,7 +222,9 @@ MIN_READS_FOUND = 40
 #: difference is four new keys, all in ``api/knowledge.py`` and all behind ``Depends(check_admin_permission)``,
 #: classified _SCOPED_ADMIN_ROUTER: ``get_knowledge_categories``, ``get_knowledge_entries``, ``get_detailed_stats``,
 #: ``get_man_pages_summary``. A measured widening, not new debt.
-UNFILTERED_READ_CEILING = 71
+#: Then 70 -> 72 (#20028): knowledge_sync_removal_proposals live_fact_ids and _remove_one, both NOT_USER_FACING.
+#: Then 72 -> 73 (#22384): knowledge_sync_removal_proposals _set_mark, NOT_USER_FACING.
+UNFILTERED_READ_CEILING = 73
 
 _REASON_PREFIXES = ("TRACKED_GAP #", "SCOPED: ", "NOT_USER_FACING: ", "IMPL: ", "ADMIN_ONLY: ")
 _NESTED = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -279,16 +282,8 @@ def _dotted(node: ast.AST) -> str | None:
 
 
 def _own_calls(func: ast.AST) -> list[ast.Call]:
-    """Calls in *func*'s own body -- nested functions and classes are attributed to themselves."""
-    calls, stack = [], list(ast.iter_child_nodes(func))
-    while stack:
-        node = stack.pop()
-        if isinstance(node, _NESTED):
-            continue
-        if isinstance(node, ast.Call):
-            calls.append(node)
-        stack.extend(ast.iter_child_nodes(node))
-    return calls
+    """Calls in *func*'s header and body, lambdas included -- a nested def's are attributed to that def."""
+    return [node for node in owned_nodes(func, enter=(ast.Lambda,)) if isinstance(node, ast.Call)]
 
 
 def _called_name(call: ast.Call) -> str | None:
@@ -298,11 +293,24 @@ def _called_name(call: ast.Call) -> str | None:
 #: Calls that run their first argument on a worker thread: ``asyncio.to_thread(kb.get_fact, fid)``
 #: is a ``kb.get_fact`` read (#16670 moved the synchronous ``get_fact`` behind it).
 THREAD_OFFLOADS = frozenset({"asyncio.to_thread", "to_thread"})
+#: Retry runners that call their first argument: ``RetryMechanism(p).execute_async(kb.search, q)`` is a
+#: ``kb.search`` read (#21799 moved the NPU CPU fallback's search behind it). The receiver is a call
+#: result, so these match by method name, not dotted path.
+RETRY_RUNNERS = frozenset({"execute_async"})
+#: The one Chroma pager's entry points call their first argument page by page: ``gather_pages(collection.get, ...)``
+#: is a ``collection.get`` read, classified like the call it replaced (#23426).
+PAGING_RUNNERS = frozenset({"gather_pages", "iter_collection_pages", "iter_collection_pages_sync", "fold_pages"})
+
+
+def _runs_first_argument(call: ast.Call) -> bool:
+    """True when *call* hands its first argument to a runner (thread offload, retry runner or pager) to be called."""
+    runner = _dotted(call.func) in THREAD_OFFLOADS or _called_name(call) in RETRY_RUNNERS | PAGING_RUNNERS
+    return runner and bool(call.args)
 
 
 def _is_kb_read(call: ast.Call) -> bool:
     func, args = call.func, call.args
-    if _dotted(func) in THREAD_OFFLOADS and args:
+    if _runs_first_argument(call):
         func, args = args[0], args[1:]
     if isinstance(func, ast.Attribute):
         receiver, method = _dotted(func.value), func.attr
@@ -338,14 +346,10 @@ def _is_kb_handle(receiver: str) -> bool:
 
 def _handle_aliases(func: ast.AST) -> frozenset[str]:
     """Locals assigned from a KB handle in *func*'s own body (``c = self.vector_store._collection``)."""
-    names, stack = set(), list(ast.iter_child_nodes(func))
-    while stack:
-        node = stack.pop()
-        if isinstance(node, _NESTED):
-            continue
+    names = set()
+    for node in scope_nodes(func):
         if isinstance(node, ast.Assign) and _is_kb_handle(_dotted(node.value) or ""):
             names.update(t.id for t in node.targets if isinstance(t, ast.Name))
-        stack.extend(ast.iter_child_nodes(node))
     return frozenset(names)
 
 
@@ -355,7 +359,7 @@ def _is_raw_kb_read(call: ast.Call, rel: str, aliases: frozenset[str] = frozense
     ``asyncio.to_thread(<collection>.<read>, ...)`` counts as the read it offloads. A positional
     string is not excluded: ChromaDB's ``get`` takes ``ids`` positionally.
     """
-    func = call.args[0] if _dotted(call.func) in THREAD_OFFLOADS and call.args else call.func
+    func = call.args[0] if _runs_first_argument(call) else call.func
     if not isinstance(func, ast.Attribute) or func.attr not in RAW_READ_METHODS:
         return False
     receiver = _dotted(func.value) or ""
@@ -373,6 +377,7 @@ def kb_reads(source: str, rel: str = "") -> list[tuple[str, int, bool]]:
     def visit(node: ast.AST, qual: str) -> None:
         for child in ast.iter_child_nodes(node):
             if not isinstance(child, _NESTED):
+                visit(child, qual)  # a def under if / try / with
                 continue
             name = f"{qual}.{child.name}" if qual else child.name
             if not isinstance(child, ast.ClassDef):
@@ -419,6 +424,23 @@ def test_a_read_offloaded_to_a_thread_is_still_a_read():
     """Moving a sync read behind ``asyncio.to_thread`` must not hide it from the guard (#16670)."""
     src = "import asyncio\nasync def f(kb, fid):\n    return await asyncio.to_thread(kb.get_fact, fid)\n"
     assert kb_reads(src) == [("f", 3, False)]
+
+
+def test_a_read_handed_to_the_retry_runner_is_still_a_read():
+    """``RetryMechanism(p).execute_async(kb.search, q)`` runs ``kb.search``; the runner must not hide it (#21799)."""
+    src = "async def f(kb, p, q):\n    return await RetryMechanism(p).execute_async(kb.search, q)\n"
+    assert kb_reads(src) == [("f", 2, False)]
+
+
+def test_a_paged_read_is_still_a_read_and_its_filter_still_counts():
+    """``gather_pages(collection.get, ...)`` runs ``collection.get`` page by page; the pager must not hide it (#23426)."""
+    rel = "autobot-backend/api/knowledge_chroma.py"
+    read = "    rows = await gather_pages(collection.get, where=w)\n"
+    assert kb_reads("async def f(collection):\n" + read, rel) == [("f", 2, False)]
+    assert kb_reads("async def f(collection, p):\n" + read + "    return filter_for_principal(rows, p)\n", rel) == [
+        ("f", 2, True)
+    ]
+    assert kb_reads("async def f(rows):\n    return await gather_pages(rows, where=w)\n", rel) == []
 
 
 def test_every_unfiltered_kb_read_is_allowlisted():
@@ -565,3 +587,14 @@ def test_an_offloaded_read_through_a_local_kb_handle_is_found_anywhere():
         "    return await asyncio.to_thread(c.query, query_texts=['x'])\n"
     )
     assert kb_reads(src, "autobot-backend/knowledge/elsewhere.py") == [("q", 4, False)]
+
+
+def test_a_read_in_a_defs_own_header_is_that_defs_read_and_only_its():
+    assert kb_reads("def f(kb, facts=kb.search('q')):\n    return facts\n") == [("f", 1, False)]
+    assert kb_reads("@cached(kb.search('q'))\ndef f():\n    pass\n") == [("f", 1, False)]
+    nested = "def f(kb):\n    def g(q=kb.search('q')):\n        pass\n"
+    assert kb_reads(nested) == [("f.g", 2, False)]
+
+
+def test_a_def_under_a_compound_statement_is_still_judged():
+    assert kb_reads("if X:\n    def f(kb):\n        return kb.search('q')\n") == [("f", 3, False)]

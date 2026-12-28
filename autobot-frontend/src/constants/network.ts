@@ -22,6 +22,7 @@
  */
 
 import { getConfig, getServiceUrl, getVmIp } from '../config/ssot-config';
+import { VNC_CLIENT_PATH } from '../config/vnc-client';
 
 // Get the singleton config instance
 const config = getConfig();
@@ -95,7 +96,7 @@ export const ServiceURLs = Object.freeze({
 
   // VNC Desktop URLs
   VNC_DESKTOP: config.vncUrl,
-  VNC_LOCAL: `${config.httpProtocol}://${NetworkConstants.LOCALHOST_NAME}:${config.port.vnc}/vnc.html`,
+  VNC_LOCAL: `${config.httpProtocol}://${NetworkConstants.LOCALHOST_NAME}:${config.port.vnc}${VNC_CLIENT_PATH}`,
 
   // Browser automation service
   BROWSER_SERVICE: config.browserServiceUrl,

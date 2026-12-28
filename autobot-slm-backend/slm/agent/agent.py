@@ -11,7 +11,6 @@ Lightweight daemon that runs on each managed node:
 - Buffers events when admin is offline
 """
 
-import argparse
 import asyncio
 import json
 import logging
@@ -24,10 +23,11 @@ import sys
 import aiohttp
 from aiohttp import web
 
-from autobot_shared import async_compat, env_utils, node_proxy, time_utils
+from autobot_shared import async_compat, node_proxy, time_utils
 from autobot_shared.fleet_constants import DEFAULT_HEARTBEAT_INTERVAL
 
 from . import event_buffer, request_timeouts
+from .cli_options import DEFAULT_ADMIN_URL, DEFAULT_NOTIFY_PORT, configure_agent_logging, parse_agent_options
 from .health_collector import HealthCollector
 from .heartbeat_payload import build_heartbeat_payload, confirm_inventory
 from .role_detector import RoleDetector
@@ -69,34 +69,6 @@ def sd_notify(state: str) -> bool:
 
 logger = logging.getLogger(__name__)
 
-# Local notification server port (for git hooks)
-DEFAULT_NOTIFY_PORT = env_utils.env_int("SLM_NOTIFY_PORT", 8000)
-
-# Standalone agent defaults - agent runs on remote VMs, not AutoBot main host
-# These are configured via CLI args or environment variables at deployment
-# Issue #694: Use environment variable with fallback
-# Issue #768: Use SSOT config when available, fall back to env var
-
-
-def _get_default_admin_url() -> str:
-    """Get default admin URL from env or SSOT config."""
-    env_url = os.getenv("SLM_ADMIN_URL")
-    if env_url:
-        return env_url
-    try:
-        from autobot_shared.ssot_config import get_config
-
-        return get_config().slm_url
-    except Exception:
-        # Fallback for standalone deployments without full AutoBot.
-        # Use 127.0.0.1 rather than a hardcoded fleet IP so the agent fails
-        # clearly on a misconfigured node instead of routing to the wrong host
-        # (#2747).  Set SLM_ADMIN_URL or SLM_HOST env vars to override.
-        slm_host = os.getenv("SLM_HOST", "127.0.0.1")  # noqa: ssot-fallback
-        return f"http://{slm_host}:8000"
-
-
-DEFAULT_ADMIN_URL = _get_default_admin_url()
 # Buffer database path - use /var/lib/slm-agent for systemd compatibility
 # (systemd service has ProtectHome=read-only and ReadWritePaths=/var/lib/slm-agent)
 DEFAULT_BUFFER_DB = os.getenv("SLM_BUFFER_DB", "/var/lib/slm-agent/events.db")
@@ -345,7 +317,7 @@ class SLMAgent:
 
         # Single session for the lifetime of the agent (#9086). The internal
         # API key rides as a default header on every request (#11450).
-        _default_headers = {"X-Internal-API-Key": self._internal_api_key} if self._internal_api_key else {}
+        _default_headers = node_proxy.key_headers()  # {} when no key: never an empty header
         async with aiohttp.ClientSession(headers=_default_headers) as session:
             self._session = session
 
@@ -520,68 +492,6 @@ class SLMAgent:
         )
 
 
-def _parse_cli_args():
-    """
-    Parse command-line arguments.
-
-    Related to Issue #726.
-    """
-    parser = argparse.ArgumentParser(description="SLM Node Agent")
-    parser.add_argument(
-        "--admin-url",
-        default=os.environ.get("SLM_ADMIN_URL", DEFAULT_ADMIN_URL),
-        help="Admin machine URL",
-    )
-    parser.add_argument(
-        "--node-id",
-        default=os.environ.get("SLM_NODE_ID"),
-        help="Node ID",
-    )
-    parser.add_argument(
-        "--interval",
-        type=int,
-        default=DEFAULT_HEARTBEAT_INTERVAL,
-        help="Heartbeat interval in seconds",
-    )
-    parser.add_argument(
-        "--services",
-        nargs="*",
-        default=[],
-        help="Systemd services to monitor",
-    )
-    parser.add_argument(
-        "--debug",
-        action="store_true",
-        help="Enable debug logging",
-    )
-    parser.add_argument(
-        "--code-source",
-        action="store_true",
-        default=os.environ.get("SLM_CODE_SOURCE", "").lower() == "true",
-        help="Enable code-source mode (starts notify server for git hooks)",
-    )
-    parser.add_argument(
-        "--notify-port",
-        type=int,
-        default=int(os.environ.get("SLM_NOTIFY_PORT", str(DEFAULT_NOTIFY_PORT))),
-        help="Port for notification server (code-source mode)",
-    )
-    return parser.parse_args()
-
-
-def _configure_logging(debug: bool):
-    """
-    Configure logging based on debug flag.
-
-    Related to Issue #726.
-    """
-    level = logging.DEBUG if debug else logging.INFO
-    logging.basicConfig(
-        level=level,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    )
-
-
 def _setup_signal_handlers(agent: SLMAgent):
     """
     Set up signal handlers for graceful shutdown.
@@ -599,8 +509,8 @@ def _setup_signal_handlers(agent: SLMAgent):
 
 def main():
     """CLI entrypoint for SLM agent."""
-    args = _parse_cli_args()
-    _configure_logging(args.debug)
+    args = parse_agent_options()
+    configure_agent_logging(args.debug)
 
     if not args.node_id:
         logger.error("Node ID required (--node-id or SLM_NODE_ID)")

@@ -83,10 +83,28 @@ def _steps() -> dict[str, dict]:
     return {step["id"]: step for step in job["steps"] if "id" in step}
 
 
-def _scanned_trees(run: str) -> tuple[str, ...]:
-    """The positional paths between ``jscpd@...`` and the first flag."""
+def _scanned_trees(run: str, env: dict | None = None) -> tuple[str, ...]:
+    """The trees jscpd scans: the positional paths between ``jscpd@...`` and the first flag.
+
+    A scope is stated once, as the job-env value ``<NAME>_SCOPE_DIRS`` that the step reads into ``scope``
+    (#23125), so the positional is ``"${scope[@]}"`` and the trees are that env value. *env* is the job's env
+    mapping (the real workflow's when omitted); a test passes its own to prove the contract tells scopes apart.
+    """
     head = run.split('"jscpd@${JSCPD_VERSION}"', 1)[1].split(" -k ", 1)[0]
-    return tuple(head.replace("\\", " ").split())
+    positional = tuple(head.replace("\\", " ").split())
+    if positional != ('"${scope[@]}"',):
+        return positional
+    var = re.search(r'<<< "\$\{(\w+_SCOPE_DIRS)\}"', run).group(1)
+    return tuple((env if env is not None else _document()["jobs"]["duplication-guard"]["env"])[var].split())
+
+
+def test_the_scope_contract_tells_a_missing_tree_in_the_env_value_from_the_right_one() -> None:
+    """#23538 review: the env-resolved scope had no contrast pair; a dropped directory must stop matching."""
+    run = _steps()["main_scope"]["run"]
+    trees, _pin, _log = EXPECTED_SCOPES["main_scope"]
+    var = re.search(r'<<< "\$\{(\w+_SCOPE_DIRS)\}"', run).group(1)
+    assert _scanned_trees(run, {var: " ".join(trees)}) == trees  # the valid value matches the contract
+    assert _scanned_trees(run, {var: " ".join(trees[:-1])}) != trees  # one directory removed no longer does
 
 
 def _flags(run: str) -> str:
@@ -99,8 +117,10 @@ def test_every_scope_scans_exactly_its_trees_and_is_gated_on_its_pin() -> None:
         assert step_id in steps, f"scope step {step_id} is gone from {WORKFLOW}"
         run = steps[step_id]["run"]
         assert _scanned_trees(run) == trees, f"{step_id} no longer scans {trees}"
-        assert f"tee /tmp/{log}" in run, f"{step_id} no longer tees /tmp/{log}"
-        assert f'duplication_gate.py /tmp/{log} "${{{pin_var}}}"' in run, f"{step_id} is not gated on {pin_var}"
+        assert f'tee "${{DUP_LOG_DIR}}/{log}"' in run, f"{step_id} no longer tees ${{DUP_LOG_DIR}}/{log}"
+        assert (
+            f'duplication_gate.py "${{DUP_LOG_DIR}}/{log}" "${{{pin_var}}}"' in run
+        ), f"{step_id} is not gated on {pin_var}"
 
 
 def test_no_scope_step_is_added_without_joining_the_contract() -> None:
@@ -176,9 +196,9 @@ def _uncovered(paths: list[str], trigger_paths: list[str]) -> list[str]:
 
 def test_every_file_a_scope_scans_is_covered_by_a_trigger_glob() -> None:
     """Per scanned extension, not per tree: a tree can be scanned for .ts yet only trigger on .py."""
-    on = _document()[True]
-    # A pull request reaches this workflow through ci.yml's fan-out, which reads the paths from the satellite filter (#20825).
-    trigger_paths = {"pull_request (satellite filter)": _satellite_paths(), "push": on["push"]["paths"]}
+    # A pull request or a landing stack reaches this workflow through ci.yml's fan-out, which reads the paths from the
+    # satellite filter (#20825); the workflow has no push trigger of its own.
+    trigger_paths = {"pull_request (satellite filter)": _satellite_paths()}
     for event, paths in trigger_paths.items():
         for _id, (trees, _pin, _log) in EXPECTED_SCOPES.items():
             for tree in trees:
@@ -226,7 +246,7 @@ def _lower_job() -> dict:
 def test_the_job_runs_only_on_a_green_push_and_never_pushes_main() -> None:
     job = _lower_job()
     assert job["needs"] == "duplication-guard"
-    assert "github.event_name == 'push'" in job["if"] and "result == 'success'" in job["if"]
+    assert "github.event_name == 'schedule'" in job["if"] and "result == 'success'" in job["if"]
     assert job["permissions"] == {"contents": "write", "pull-requests": "write"}
     run = "\n".join(step.get("run", "") for step in job["steps"])
     assert "git push --force-with-lease" in run

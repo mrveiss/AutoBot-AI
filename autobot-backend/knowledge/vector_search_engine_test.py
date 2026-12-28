@@ -84,7 +84,7 @@ try:
     # utils.gpu_vector_search (for GPUBackend and _check_faiss_flags)
     _gpu_mod = types.ModuleType("utils.gpu_vector_search")
     _gpu_mod.FAISS_AVAILABLE = False
-    _gpu_mod.FAISS_GPU_AVAILABLE = False
+    _gpu_mod.faiss_gpu_available = lambda: False
     _gpu_mod.VectorSearchConfig = MagicMock()
     _gpu_mod.get_hybrid_vector_search = AsyncMock()
     _install_stub("utils", types.ModuleType("utils"))
@@ -363,7 +363,7 @@ class TestFallback:
         assert results[0].text == "cpu_result"
 
     @pytest.mark.asyncio
-    async def test_returns_empty_on_total_failure(self):
+    async def test_total_failure_raises_instead_of_returning_nothing(self):
         npu_backend = MagicMock()
         npu_backend.search = AsyncMock(side_effect=RuntimeError("NPU failed"))
         cpu_backend = MagicMock()
@@ -373,10 +373,8 @@ class TestFallback:
         engine._npu = npu_backend
         engine._cpu = cpu_backend
 
-        with patch.object(vse, "_npu_enabled", return_value=True):
-            results = await engine.search("query")
-
-        assert results == []
+        with patch.object(vse, "_npu_enabled", return_value=True), pytest.raises(vse.SearchFailedError):
+            await engine.search("query")
 
 
 # ---------------------------------------------------------------------------

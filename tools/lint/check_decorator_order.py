@@ -48,7 +48,7 @@ from typing import List, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _scan_helpers import PY_FLOOR, enforce_reach, scan_python_files  # noqa: E402
+from _scan_helpers import PY_FLOOR, enforce_reach, project_root, scan_python_files  # noqa: E402
 
 try:
     import libcst as cst
@@ -353,7 +353,7 @@ def _fix_file(path: Path, repo_root: Path) -> int:
 
 
 def main(argv: List[str]) -> int:
-    repo_root = Path(__file__).resolve().parents[2]
+    repo_root = project_root()
 
     parser = argparse.ArgumentParser(
         description="Check (or fix) @router.* / @with_error_handling decorator order.",

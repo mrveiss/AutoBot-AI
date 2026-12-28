@@ -90,15 +90,15 @@ def test_the_public_accessor_passes() -> None:
 
 
 def test_the_fake_kb_helper_is_exempt_for_a_stated_reason() -> None:
-    """`fake_kb.py` *defines* the attribute on its stubs so their own `redis()`
+    """`_fake_kb.py` *defines* the attribute on its stubs so their own `redis()`
     has something to return — it does not reach into a real KnowledgeBase.
 
     Pinned because the distinction is the whole basis for exempting it, and a
     future reader deleting the entry would reintroduce three violations that
     are not violations.
     """
-    assert "autobot-backend/tests/helpers/fake_kb.py" in ALLOWLIST
-    source = (_REPO / "autobot-backend/tests/helpers/fake_kb.py").read_text(encoding="utf-8")
+    assert "autobot-backend/tests/helpers/_fake_kb.py" in ALLOWLIST
+    source = (_REPO / "autobot-backend/tests/helpers/_fake_kb.py").read_text(encoding="utf-8")
     assert re.search(r"def redis\(self\)", source), "the fake must expose the public accessor it stands in for"
 
 
@@ -118,3 +118,16 @@ def test_this_test_file_does_not_violate_the_rule_it_tests() -> None:
         "this test file trips the checker it tests — assemble banned patterns "
         "from fragments instead of writing them verbatim"
     )
+
+
+def test_main_reports_a_bad_file_and_passes_a_clean_one(tmp_path: Path, caplog) -> None:
+    """The shared run-loop's verdicts and output line for this checker (#22550)."""
+    from check_no_kb_aioredis_access import main
+
+    bad = _write(tmp_path, "bad.py", "client = kb." + "aioredis" + "_client\n")
+    clean = _write(tmp_path, "clean.py", "client = kb.redis()\n")
+    assert main(["prog", str(clean)]) == 0
+    assert caplog.text == ""
+    assert main(["prog", str(bad)]) == 1
+    assert f"[no-kb-aioredis-access] {bad}:1: " in caplog.text
+    assert "banned pattern(s) found" in caplog.text

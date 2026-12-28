@@ -111,7 +111,7 @@ async def _execute_vnc_step(step_type: str, config: dict[str, Any], backend_url:
 
     url = f"{backend_url}{endpoint}"
     await assert_egress_policy(url)
-    async with httpx.AsyncClient(verify=_VERIFY_TLS, timeout=30.0) as client:
+    async with httpx.AsyncClient(verify=_VERIFY_TLS, timeout=ssot_config.timeout.default_request) as client:
         if step_type == "vision-wait":
             payload = _build_vnc_payload(step_type, config)
             return await _poll_vnc_element(client, backend_url, endpoint, payload, config)
@@ -210,7 +210,7 @@ async def _execute_web_step(step_type: str, config: dict[str, Any], backend_url:
 
     url = f"{backend_url}/api/research-browser/session/action"
     await assert_egress_policy(url)
-    async with httpx.AsyncClient(verify=_VERIFY_TLS, timeout=30.0) as client:
+    async with httpx.AsyncClient(verify=_VERIFY_TLS, timeout=ssot_config.timeout.default_request) as client:
         response = await client.post(url, json={"session_id": session_id, **action_payload})
         response.raise_for_status()
         return response.json()
@@ -240,7 +240,7 @@ async def _web_ocr_step(session_id: str, config: dict[str, Any], backend_url: st
       1. POST to /api/research-browser/session/action with action=screenshot
       2. POST the screenshot image data to /api/vision/ocr
     """
-    async with httpx.AsyncClient(verify=_VERIFY_TLS, timeout=30.0) as client:
+    async with httpx.AsyncClient(verify=_VERIFY_TLS, timeout=ssot_config.timeout.default_request) as client:
         screenshot_data = await _capture_browser_screenshot(client, session_id, backend_url)
         return await _run_ocr_on_screenshot(client, screenshot_data, config, backend_url)
 

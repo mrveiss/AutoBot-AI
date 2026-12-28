@@ -96,7 +96,7 @@ export class MockApiClient {
     }))
 
     // Workflow endpoints
-    this.mockGet('/api/workflow/workflows', createMockApiResponse({
+    this.mockGet('/api/workflow-automation/active_workflows', createMockApiResponse({
       workflows: [
         { id: 'workflow-1', name: 'Test Workflow', status: 'running' },
       ],
@@ -140,23 +140,23 @@ export const createMockApiService = () => {
 
     // Workflow API methods
     async getWorkflows() {
-      return this.get('/api/workflow/workflows')
+      return this.get('/api/workflow-automation/active_workflows')
     },
 
     async getWorkflowDetails(workflowId: string) {
-      return this.get(`/api/workflow/workflow/${workflowId}`)
+      return this.get(`/api/workflow-automation/workflow_status/${workflowId}`)
     },
 
     async getWorkflowStatus(workflowId: string) {
-      return this.get(`/api/workflow/workflow/${workflowId}/status`)
+      return this.get(`/api/workflow-automation/workflow_progress/${workflowId}`)
     },
 
     async approveWorkflowStep(workflowId: string, stepId: string) {
-      return this.post(`/api/workflow/workflow/${workflowId}/approve`, { stepId })
+      return this.post('/api/workflow-automation/control_workflow', { workflow_id: workflowId, action: 'approve_step', step_id: stepId })
     },
 
     async cancelWorkflow(workflowId: string) {
-      return this.delete(`/api/workflow/workflow/${workflowId}`)
+      return this.post('/api/workflow-automation/control_workflow', { workflow_id: workflowId, action: 'cancel' })
     },
 
     // Settings API methods

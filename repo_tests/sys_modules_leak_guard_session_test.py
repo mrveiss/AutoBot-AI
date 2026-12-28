@@ -536,7 +536,8 @@ sys.path.insert(0, {str(_SLM_BACKEND)!r})
 from _slm_stub_lifetime import register_stub_lifetime
 
 _STUB = types.ModuleType({_VICTIM!r})
-sys.modules[{_VICTIM!r}] = _STUB
+if not {{register!r}}:
+    sys.modules[{_VICTIM!r}] = _STUB  # the control: nothing manages this stub, so it is left behind
 
 
 def pytest_configure(config):

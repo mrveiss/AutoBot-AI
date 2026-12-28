@@ -28,8 +28,8 @@ import pathlib
 import re
 
 from autobot_shared.auth.mcp_bridge_scan import (
-    BRIDGE_DIR,
     EXCLUDED_BRIDGE_STEMS,
+    bridge_dir,
     bridge_files,
     bridge_name,
 )
@@ -58,8 +58,8 @@ def _mounted_bridge_stems(path: pathlib.Path) -> set[str]:
 
 def _real_bridge_stems() -> set[str]:
     """Every `*_mcp.py`/`*_mcp/` stem on disk, before any exclusion applies."""
-    modules = {p.stem for p in BRIDGE_DIR.glob("*_mcp.py")}
-    packages = {p.name for p in BRIDGE_DIR.glob("*_mcp") if p.is_dir()}
+    modules = {p.stem for p in bridge_dir().glob("*_mcp.py")}
+    packages = {p.name for p in bridge_dir().glob("*_mcp") if p.is_dir()}
     return modules | packages
 
 

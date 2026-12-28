@@ -45,9 +45,9 @@ import pytest
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 _AUTOBOT_BACKEND = _REPO_ROOT / "autobot-backend"
 _AUTOBOT_SLM = _REPO_ROOT / "autobot-slm-backend"
-_AUTOBOT_SHARED = _REPO_ROOT / "autobot_shared"
 
-for p in (_AUTOBOT_BACKEND, str(_AUTOBOT_SHARED)):
+# The repo root provides `autobot_shared`, never the directory itself (#23161); backend ends up first.
+for p in (_REPO_ROOT, _AUTOBOT_BACKEND):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 

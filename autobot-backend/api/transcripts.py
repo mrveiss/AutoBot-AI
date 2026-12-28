@@ -32,18 +32,29 @@ from auth_middleware import authenticate_websocket, get_current_user
 from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS, log_client_disconnect
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.principal import resolve_principal_id
+from autobot_shared.principal import require_principal_id, resolve_principal_id
 from autobot_shared.websocket_subprotocol import accept_websocket
 from constants.threshold_constants import CategoryDefaults
 from knowledge import get_knowledge_base
+from knowledge.upload_rejections import UploadRejection
+from knowledge.write_scope import server_source_type
 from llm_shared.run_credentials import llm_principal_scope_for
 from services.chat_budget_gate import ChatBudgetExceeded
+from services.llm_fallback_chain import ProviderNotAllowed, only_external
 from services.llm_service import get_llm_service
 from services.llm_usage_recording import spend_attribution
-from transcriber.ai.context import build_context
-from transcriber.ai.prompts import ANALYSIS_MAX_TOKENS, get_system_prompt
+from transcriber.ai.context import (
+    SELECTED_MODEL_UNAVAILABLE,
+    Transcript,
+    analyse_parts,
+    chosen_llm_provider,
+    main_language,
+    split_into_parts,
+    time_ranges,
+)
+from transcriber.ai.prompts import ANALYSIS_MAX_TOKENS, get_system_prompt, language_instruction
 from transcriber.deps import can_access_transcriber_row, resolve_user_id
-from transcriber.export.segments import build_segment_list
+from transcriber.export.segments import build_segment_list, missing_transcript_detail
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -74,10 +85,10 @@ async def _load_recording(state: State, transcript_id: str, caller_id: str) -> d
 async def _load_transcript_content(state: State, transcript_id: str, caller_id: str) -> str:
     """Build the full transcript text for a recording (segments + speakers)."""
     rec = await _load_recording(state, transcript_id, caller_id)
-    if rec["status"] != "complete":
-        raise HTTPException(status_code=400, detail="Recording not yet transcribed")
+    if not rec["has_transcript"]:  # a failed later run leaves the earlier transcript shown
+        raise HTTPException(status_code=400, detail=missing_transcript_detail(rec))
     segments = await build_segment_list(rec["id"], state.transcriber_db)
-    return build_context(segments)
+    return Transcript(segments)
 
 
 def _validate_analysis_request(request: TranscriptAnalyzeRequest) -> None:
@@ -89,15 +100,54 @@ def _validate_analysis_request(request: TranscriptAnalyzeRequest) -> None:
 def _analysis_messages(transcript_content: str, request: TranscriptAnalyzeRequest) -> List[Dict[str, str]]:
     """System prompt, optional caller context, then the transcript -- each its own message.
 
+    The answer language is the asked one, else the meeting's main language, as ``transcriber/routes/ai.py`` (#23676).
+
     Security: context is passed as a separate system message boundary instead of
     being concatenated into the prompt.
     """
+    language = request.language or main_language(getattr(transcript_content, "segments", []))
     system_prompt = get_system_prompt(request.analysis_type.value, custom_question=request.custom_prompt)
+    system_prompt = f"{system_prompt}\n{language_instruction(language)}"
     messages = [{"role": CategoryDefaults.ROLE_SYSTEM, "content": system_prompt}]
     if request.context:
         messages.append({"role": CategoryDefaults.ROLE_SYSTEM, "content": f"Context: {request.context}"})
     messages.append({"role": CategoryDefaults.ROLE_USER, "content": f"Transcript:\n\n{transcript_content}"})
     return messages
+
+
+async def _analysis_tokens(transcript: str, request: TranscriptAnalyzeRequest, ask) -> AsyncIterator[str]:
+    """One call for a transcript that fits; parts and a merge for a longer one, as the transcriber does (#23676)."""
+    segments = getattr(transcript, "segments", [])
+    parts = split_into_parts(segments)
+    messages = _analysis_messages(transcript, request)
+    if len(parts) <= 1:
+        async for token in ask(messages):
+            yield token
+        return
+
+    def ask_part(system_prompt: str, text: str):
+        part_messages = _analysis_messages(text, request)
+        part_messages[0]["content"] = system_prompt
+        return ask(part_messages)
+
+    async for event in analyse_parts(parts, messages[0]["content"], ask_part):
+        if "missing" in event:
+            yield f"[Missing from this analysis: {time_ranges(event['missing'])}]\n\n"
+        if "content" in event:
+            yield event["content"]
+
+
+def _llm_ask(user_id: str | None, recording_id: int | None):
+    """``(provider, ask)``: one streamed call to the model the user chose, recorded against them."""
+    attribution = spend_attribution(user_id=user_id, endpoint=_ANALYZE_ENDPOINT, recording_id=recording_id)
+    provider = chosen_llm_provider()
+
+    def ask(messages):
+        return get_llm_service().stream(
+            messages, provider_name=provider, max_tokens=ANALYSIS_MAX_TOKENS, metadata=attribution
+        )
+
+    return provider, ask
 
 
 async def _stream_analysis(
@@ -107,21 +157,21 @@ async def _stream_analysis(
     user_id: str | None = None,
     recording_id: int | None = None,
 ) -> AsyncIterator[str]:
-    """Stream AI analysis of transcript content through ``LLMService.stream()``.
+    """Stream AI analysis of a transcript; prompts and the part-by-part path are the transcriber's own.
 
-    Prompts are shared with the transcriber SSE endpoint
-    (transcriber/routes/ai.py) via transcriber.ai.prompts so the two
-    analysis surfaces cannot drift. ``LLMService.stream()`` resolves the
-    provider, falls back on a rate limit, and records the spend against
-    ``user_id`` and the recording (#16924).
+    The transcript reaches a local model or the provider the user selected, never another external one
+    (#18233); spend is recorded against ``user_id`` (#16924).
     """
     try:
-        attribution = spend_attribution(user_id=user_id, endpoint=_ANALYZE_ENDPOINT, recording_id=recording_id)
-        messages = _analysis_messages(transcript_content, request)
-        async for token in get_llm_service().stream(messages, max_tokens=ANALYSIS_MAX_TOKENS, metadata=attribution):
-            yield token
+        provider, ask = _llm_ask(user_id, recording_id)
+        with only_external(provider):
+            async for token in _analysis_tokens(transcript_content, request, ask):
+                yield token
     except ChatBudgetExceeded as exc:
         yield f"\n\n[ERROR: {exc.message}]"  # the refusal text is written for the user (#16845)
+    except ProviderNotAllowed as exc:
+        logger.warning("Analysis refused: %s", exc)
+        yield f"\n\n[ERROR: {SELECTED_MODEL_UNAVAILABLE}]"
     except Exception as e:
         # Security: Log full error but only send generic message to client
         logger.error("Analysis streaming failed: %s", e, exc_info=True)
@@ -196,7 +246,7 @@ async def analyze_transcript_ws(websocket: WebSocket, transcript_id: str):
             await websocket.close(code=1011)
 
 
-def _build_kb_metadata(request: TranscriptKBPushRequest, transcript_id: str, caller_id: str) -> dict:
+def _build_kb_metadata(request: TranscriptKBPushRequest, transcript_id: str) -> dict:
     """Build KB metadata; system fields last so clients cannot override them."""
     user_metadata = {}
     if request.speaker:
@@ -216,7 +266,6 @@ def _build_kb_metadata(request: TranscriptKBPushRequest, transcript_id: str, cal
         "transcript_id": transcript_id,
         "source": f"transcript:{transcript_id}",
         "verification_status": "unverified",
-        "user_id": caller_id,
     }
 
 
@@ -238,29 +287,24 @@ async def push_transcript_to_kb(
     """
     caller_id = resolve_user_id(user)
     await _load_recording(raw_request.app.state, transcript_id, caller_id)
+    require_principal_id(user)  # a 401 rather than "failed": the entry is stored as theirs (#24070)
+    from api.knowledge import _store_entry_of_caller
 
     try:
         kb = await get_knowledge_base()
-        result = await kb.add_document(
-            content=request.segment_text,
-            metadata=_build_kb_metadata(request, transcript_id, caller_id),
+        with server_source_type("transcript"):
+            doc_id = await _store_entry_of_caller(
+                raw_request, kb, request.segment_text, _build_kb_metadata(request, transcript_id), user
+            )
+        return TranscriptKBPushResponse(
+            success=True,
+            doc_id=doc_id,
+            message="Transcript segment added to Knowledge Base",
         )
 
-        if result.get("status") == "success":
-            # add_document returns the id under "fact_id" -- "doc_id" is a key it has
-            # never set, so the response advertised a document identifier that was
-            # always null and gave the caller nothing to find the segment by (#17022).
-            return TranscriptKBPushResponse(
-                success=True,
-                doc_id=result.get("fact_id"),
-                message="Transcript segment added to Knowledge Base",
-            )
+    except UploadRejection as refused:
         # Security: log the KB-internal reason; return only a generic message
-        logger.warning(
-            "KB push rejected for transcript %s: %s",
-            transcript_id,
-            result.get("message"),
-        )
+        logger.warning("KB push rejected for transcript %s: %s", transcript_id, refused.detail)
         return TranscriptKBPushResponse(
             success=False,
             message="Failed to add to Knowledge Base",

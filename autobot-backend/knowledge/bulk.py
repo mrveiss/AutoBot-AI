@@ -20,6 +20,8 @@ from io import StringIO
 from typing import TYPE_CHECKING, Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.security.path_validator import require_path_string
 from autobot_shared.time_utils import parse_utc_iso
 from constants.threshold_constants import CategoryDefaults
@@ -28,10 +30,10 @@ from knowledge.backup_embeddings import fetch_backup_embeddings, restore_backup_
 from knowledge.backup_stream import write_backup
 from knowledge.export_fields import filter_fact_fields
 from knowledge.quarantine import BACKUP_AUDIT_ACTOR, EXPORT_AUDIT_ACTOR, QuarantineAuditFailed, read_every_fact
+from knowledge.write_scope import retention_exempt_writes
 from services.audit.taxonomy import AuditAction
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
 
 logger = get_logger(__name__)
@@ -138,7 +140,6 @@ class BulkOperationsMixin:
 
     # Type hints for attributes from base class
     redis_client: "redis.Redis"
-    _aioredis_client: "aioredis.Redis"
     vector_store: Any
 
     async def _get_export_facts(
@@ -293,11 +294,8 @@ class BulkOperationsMixin:
 
     def _decode_redis_field(self, data: dict, *keys: str) -> str | None:
         """Decode a Redis field value (Issue #398: extracted)."""
-        for key in keys:
-            value = data.get(key.encode()) or data.get(key)
-            if value:
-                return value.decode("utf-8") if isinstance(value, bytes) else value
-        return None
+        values = (data.get(key.encode()) or data.get(key) for key in keys)
+        return decode_redis_value(next((value for value in values if value), None))
 
     def _parse_fact_data(self, fact_id: str, fact_data: dict) -> Dict[str, Any]:
         """Parse Redis fact data to dict (Issue #398: extracted)."""
@@ -506,7 +504,7 @@ class BulkOperationsMixin:
             "imported": import_results["imported"],
             "skipped": import_results["skipped"],
             "updated": import_results.get("updated", 0),
-            "errors": import_results["errors"] + invalid_count,
+            "errors": import_results["errors"],
             "import_results": import_results.get("per_fact_results", []),
             "validation_errors": [v for v in validation_results if not v["valid"]],
         }
@@ -787,46 +785,24 @@ class BulkOperationsMixin:
             }
 
     def _count_import_results(self, results: List[Any]) -> Dict[str, Any]:
-        """
-        Count import results by action type.
-
-        Issue #398: Extracted from _import_valid_facts.
-        """
-        imported = 0
-        skipped = 0
-        updated = 0
-        errors = 0
-        per_fact_results = []
-
-        for result in results:
-            if isinstance(result, Exception):
-                errors += 1
-                per_fact_results.append(
-                    {
-                        "action": "error",
-                        "status": "error",
-                        "message": str(result),
-                    }
-                )
-            else:
-                per_fact_results.append(result)
-                action = result.get("action")
-                status = result.get("status")
-
-                if action == "imported" and status == "success":
-                    imported += 1
-                elif action == "updated" and status == "success":
-                    updated += 1
-                elif action == "skipped":
-                    skipped += 1
-                else:
-                    errors += 1
-
+        """Count import results by action; ``errors`` lists the failed ones, as the response model takes (#23998)."""
+        per_fact_results = [
+            {"action": "error", "status": "error", "message": str(result)} if isinstance(result, Exception) else result
+            for result in results
+        ]
+        stored = [r.get("action") for r in per_fact_results if r.get("status") == "success"]
+        skipped = [r for r in per_fact_results if r.get("action") == "skipped"]
+        done = (("imported", "success"), ("updated", "success"))
+        failed = [
+            r
+            for r in per_fact_results
+            if (r.get("action"), r.get("status")) not in done and r.get("action") != "skipped"
+        ]
         return {
-            "imported": imported,
-            "skipped": skipped,
-            "updated": updated,
-            "errors": errors,
+            "imported": stored.count("imported"),
+            "skipped": len(skipped),
+            "updated": stored.count("updated"),
+            "errors": failed,
             "per_fact_results": per_fact_results,
         }
 
@@ -1178,15 +1154,10 @@ class BulkOperationsMixin:
             logger.error("Bulk delete failed: %s", e)
             return {"status": "error", "message": "Bulk operation failed"}
 
-    def _count_bulk_update_results(self, results: List[Any]) -> tuple[int, int]:
-        """Count bulk update results (Issue #398: extracted)."""
-        updated = errors = 0
-        for result in results:
-            if isinstance(result, Exception) or result.get("status") != "success":
-                errors += 1
-            else:
-                updated += 1
-        return updated, errors
+    @staticmethod
+    def _failed_updates(fact_ids: List[str], results: List[Any]) -> List[str]:
+        """The ids whose update did not succeed; the route's response model takes a list, not a count (#23998)."""
+        return [i for i, r in zip(fact_ids, results) if isinstance(r, Exception) or r.get("status") != "success"]
 
     async def bulk_update_category(self, fact_ids: List[str], new_category: str) -> Dict[str, Any]:
         """Update category for multiple facts using parallel processing (Issue #398: refactored)."""
@@ -1201,12 +1172,12 @@ class BulkOperationsMixin:
                         return {"status": "error", "message": "Bulk operation failed"}
 
             results = await asyncio.gather(*[bounded_update(fid) for fid in fact_ids], return_exceptions=True)
-            updated, errors = self._count_bulk_update_results(results)
+            failed = self._failed_updates(fact_ids, results)
 
             return {
                 "status": "success",
-                "updated": updated,
-                "errors": errors,
+                "updated": len(results) - len(failed),
+                "errors": failed,
                 "total": len(fact_ids),
             }
 
@@ -1457,10 +1428,7 @@ class BulkOperationsMixin:
         """
         if backup_dir is not None:
             return require_path_string(backup_dir, context="create_backup(backup_dir)")
-        from pathlib import Path
-
-        project_root = Path(__file__).parent.parent.parent
-        return str(project_root / "backups" / "knowledge")
+        return str(project_root() / "backups" / "knowledge")
 
     def _resolve_backup_path(self, backup_file: str) -> str | None:
         return resolve_backup_name(self._get_backup_dir(None), backup_file)
@@ -1677,22 +1645,10 @@ class BulkOperationsMixin:
         Issue #419: Helper for backup restore.
         Issue #398: Refactored using extracted helpers.
         """
-        semaphore = asyncio.Semaphore(50)
-
-        restore_results = await asyncio.gather(
-            *[
-                self._restore_single_backup_fact(
-                    fact,
-                    semaphore,
-                    overwrite_existing,
-                    skip_duplicates,
-                    restore_embeddings,
-                )
-                for fact in facts
-            ],
-            return_exceptions=True,
-        )
-
+        options = (asyncio.Semaphore(50), overwrite_existing, skip_duplicates, restore_embeddings)
+        with retention_exempt_writes():  # #22348: a backup holds the metadata this store wrote itself
+            restores = [self._restore_single_backup_fact(fact, *options) for fact in facts]
+            restore_results = await asyncio.gather(*restores, return_exceptions=True)
         return self._count_restore_results(restore_results)
 
     async def _restore_single_backup_fact(

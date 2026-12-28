@@ -4,9 +4,18 @@
 # Author: mrveiss
 """Every agent-terminal test starts with an empty learned-rule set (#16840)."""
 
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 
+from llc.services.workspace_lease import session_workspace_path
+from services.agent_terminal import session_workspace
 from services.command_line_risk import reset_shared_approval_manager
+from testkit.agent_terminal_workspace import config_for
+from testkit.workspace_registries import stop_workspace_beats  # noqa: F401 -- autouse: these tests start beats
+from user_management import platform_admin
 
 
 @pytest.fixture(autouse=True)
@@ -14,3 +23,41 @@ def _fresh_learned_rules():
     reset_shared_approval_manager()
     yield
     reset_shared_approval_manager()
+
+
+@pytest.fixture
+def pty_manager(monkeypatch):
+    """The PTY manager, recording the cwd each shell is started in."""
+    from api import terminal_handlers, terminal_workspace  # only the tests that start a shell need the terminal API
+
+    manager = MagicMock()
+    manager.get_session.return_value = None
+    manager.create_session.return_value = MagicMock()
+    for module in (session_workspace, terminal_handlers, terminal_workspace):
+        monkeypatch.setattr(module, "simple_pty_manager", manager)
+    return manager
+
+
+@pytest.fixture
+def leasing(monkeypatch, tmp_path):
+    """A configured workspaces root and a lease taker that answers with the real session directory."""
+    root = tmp_path / "workspaces"
+    monkeypatch.setattr(session_workspace, "config", config_for(root))
+    db = MagicMock()
+    db.commit = AsyncMock()
+
+    @asynccontextmanager
+    async def _db():
+        yield db
+
+    monkeypatch.setattr(session_workspace, "get_async_session_factory", lambda: _db)
+    monkeypatch.setattr(platform_admin, "get_async_session_factory", lambda: _db)  # the live admin read (#23133)
+    taken = AsyncMock(
+        side_effect=lambda _db, company_id, owner, root, holder, renew_only=False, generation=None: SimpleNamespace(
+            path=session_workspace_path(root, company_id, owner), generation=1
+        )
+    )
+    monkeypatch.setattr(session_workspace, "acquire_session_workspace", taken)
+    released = AsyncMock()
+    monkeypatch.setattr(session_workspace, "release_holder", released)
+    return SimpleNamespace(root=root.resolve(), taken=taken, released=released, db=db)

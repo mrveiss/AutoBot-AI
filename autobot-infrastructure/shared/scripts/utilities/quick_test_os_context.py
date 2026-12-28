@@ -12,9 +12,12 @@ import logging
 import sys
 from pathlib import Path
 
-# Add project root to Python path
-project_root = Path(__file__).resolve().parent.parent.parent
-sys.path.insert(0, str(project_root))
+# Runs from any directory with no PYTHONPATH: the repository root provides `autobot_shared`, and
+# autobot-backend the backend modules this script imports (the old `shared/` insert provided neither).
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
+    if str(_root) not in sys.path:
+        sys.path.insert(0, str(_root))
 
 from utils.system_context import generate_unique_key, get_system_context
 

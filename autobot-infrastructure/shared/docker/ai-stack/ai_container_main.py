@@ -49,8 +49,8 @@ def setup_environment():
     # Vector database configuration
     os.environ.setdefault("CHROMA_DB_PATH", "/app/data/chroma_db")
 
-    # Disable external API calls by default (privacy-first)
-    os.environ.setdefault("DISABLE_EXTERNAL_APIS", "true")
+    # AUTOBOT_DISABLE_EXTERNAL_APIS: no literal here; the default is registered in
+    # autobot_shared/env_registry_ai_stack.py (#19822) and set by the operator when wanted.
 
     logger.info("Container environment setup completed")
 

@@ -277,16 +277,16 @@ def pre_action_verifier_enabled() -> bool:
 # ---------------------------------------------------------------------------
 
 
-async def _select_verifier_provider(actor_provider: str | None) -> Any:
+async def _select_verifier_provider(actor_provider: str | None, may_use: Any = None) -> Any:
     """Return a provider instance different from *actor_provider* when possible.
 
     Falls back to any available provider if no distinct one exists.
-    Returns None when no provider is available.
+    None when no provider is available. *may_use* drops every name it answers False for.
     """
     from llm_shared.provider_registry import get_provider_registry
 
     registry = get_provider_registry()
-    all_names: list[str] = [p["name"] for p in registry.list_providers()]
+    all_names: list[str] = [p["name"] for p in registry.list_providers() if may_use is None or may_use(p["name"])]
 
     # Prefer a provider that differs from the actor.
     candidates = [n for n in all_names if n != actor_provider] or all_names
@@ -310,6 +310,7 @@ async def _call_verifier_once(
     args: dict[str, Any],
     reason: str,
     actor_provider: str | None,
+    may_use: Any = None,
 ) -> VerifierObservation:
     """Call the verifier LLM once and return what came back.
 
@@ -318,7 +319,7 @@ async def _call_verifier_once(
     switches it -- but the caller now resolves it through policy instead of
     comparing ``0.0`` to a threshold, and the result says which happened.
     """
-    provider = await _select_verifier_provider(actor_provider)
+    provider = await _select_verifier_provider(actor_provider, may_use)
     if provider is None:
         logger.warning("pre_action_verifier: no provider available — degraded (no_provider)")
         return VerifierObservation.failed(VerifierDegradation.NO_PROVIDER, "No verifier provider available.")
@@ -388,8 +389,9 @@ class PreActionVerifier:
     verifier can select a distinct model when available.
     """
 
-    def __init__(self, actor_provider: str | None = None) -> None:
+    def __init__(self, actor_provider: str | None = None, *, may_use: Any = None) -> None:
         self._actor_provider = actor_provider
+        self._may_use = may_use  # which provider names this verifier may call; None is every one
 
     async def verify(
         self,
@@ -437,7 +439,7 @@ class PreActionVerifier:
         threshold: float,
     ) -> VerifierResult:
         """Single-verifier path (default)."""
-        observation = await _call_verifier_once(tool_name, args, reason, self._actor_provider)
+        observation = await _call_verifier_once(tool_name, args, reason, self._actor_provider, self._may_use)
         verdict = resolve_verdict(observation, threshold)
         result = VerifierResult(
             verdict=verdict,
@@ -469,7 +471,8 @@ class PreActionVerifier:
         import asyncio
 
         tasks = [
-            asyncio.create_task(_call_verifier_once(tool_name, args, reason, self._actor_provider)) for _ in range(n)
+            asyncio.create_task(_call_verifier_once(tool_name, args, reason, self._actor_provider, self._may_use))
+            for _ in range(n)
         ]
         panel_results = await asyncio.gather(*tasks, return_exceptions=True)
 

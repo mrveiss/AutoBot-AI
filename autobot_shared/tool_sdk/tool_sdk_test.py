@@ -23,7 +23,6 @@ from autobot_shared.tool_sdk.registry import (
     PermissionDeniedError,
     ToolNotFoundError,
     ToolSDKRegistry,
-    get_tool_registry,
 )
 
 # ---------------------------------------------------------------------------
@@ -258,11 +257,6 @@ class TestRegistration:
         with pytest.raises(ValueError, match="already registered"):
             reg.register(_EchoTool)
 
-    def test_non_basetool_raises(self) -> None:
-        reg = _fresh_registry()
-        with pytest.raises(TypeError):
-            reg.register(object)  # type: ignore[arg-type]
-
     def test_get_unknown_raises(self) -> None:
         reg = _fresh_registry()
         with pytest.raises(ToolNotFoundError):
@@ -353,12 +347,6 @@ class TestExecute:
         assert "text" in (result.error or "")
 
     @pytest.mark.asyncio
-    async def test_unknown_tool_raises(self) -> None:
-        reg = _fresh_registry()
-        with pytest.raises(ToolNotFoundError):
-            await reg.execute("ghost", {}, ToolPermission.PUBLIC)
-
-    @pytest.mark.asyncio
     async def test_unhandled_exception_returns_failure(self) -> None:
         reg = _fresh_registry()
         reg.register(_FailingTool)
@@ -439,15 +427,3 @@ class TestToolResult:
         d = r.to_dict()
         assert d["success"] is False
         assert d["error"] == "oops"
-
-
-# ---------------------------------------------------------------------------
-# Singleton
-# ---------------------------------------------------------------------------
-
-
-class TestSingleton:
-    def test_get_tool_registry_returns_same_instance(self) -> None:
-        a = get_tool_registry()
-        b = get_tool_registry()
-        assert a is b

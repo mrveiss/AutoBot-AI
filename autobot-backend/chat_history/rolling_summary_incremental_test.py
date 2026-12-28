@@ -71,11 +71,14 @@ async def test_a_failure_at_chunk_k_keeps_the_chunks_already_folded(env):
     with patch.object(rs, "ROLLING_SUMMARY_CHUNK_TURNS", 2):
         await rs.refresh_summary(SID, "m", env.stub, now=1000.0)
     entry = rs._entry_from(env.redis.data[f"{rs._SUMMARY_KEY_PREFIX}{SID}"])
-    assert entry.folded == 4 and entry.failed_at == 1000.0  # two chunks kept, the failure recorded
+    assert entry.folded == 4 and 1000.0 <= entry.failed_at < 1060.0  # two chunks kept, stamped at failure
     assert entry.guard == rs.prefix_guard(env.durable[:4])
     env.stub = StubSummarizer()
+    # The stamp carries the call's elapsed time, so it is not a whole number: (failed_at + backoff) - failed_at
+    # can round just below the backoff and skip this refresh (about 1 run in 4). One second past the window cannot.
+    past_backoff = entry.failed_at + rs.ROLLING_SUMMARY_FAILURE_BACKOFF_SECONDS + 1.0
     with patch.object(rs, "ROLLING_SUMMARY_CHUNK_TURNS", 2):
-        await rs.refresh_summary(SID, "m", env.stub, now=1000.0 + rs.ROLLING_SUMMARY_FAILURE_BACKOFF_SECONDS)
+        await rs.refresh_summary(SID, "m", env.stub, now=past_backoff)
     assert env.stub.calls[0]["prior"] != "" and env.stub.calls[0]["turns"] == 6  # continued, not restarted
 
 
@@ -88,14 +91,15 @@ async def test_the_lock_is_renewed_before_each_gateway_call_of_one_chunk(env):
     for i in range(5):
         env.durable.append({"user": f"q{i} {big}", "assistant": f"a{i}"})
     calls = []
+    step = rs._LOCK_TTL_SECONDS / 2 + 1  # each call alone fits the lock; three together do not
 
     async def slow_chat(**_kw):
         calls.append(1)
-        now[0] += 50.0
+        now[0] += step
         return SimpleNamespace(content="summary", usage=None)
 
     summarizer = ConversationSummarizer(gateway=SimpleNamespace(chat=slow_chat))
-    assert 3 * 50.0 > rs._LOCK_TTL_SECONDS  # without per-call renewal the lock would be gone by the store
+    assert 3 * step > rs._LOCK_TTL_SECONDS  # without per-call renewal the lock would be gone by the store
     await rs.refresh_summary(SID, "m", summarizer, now=1000.0)
     assert len(calls) >= 3
     entry = rs._entry_from(env.redis.data[f"{rs._SUMMARY_KEY_PREFIX}{SID}"])

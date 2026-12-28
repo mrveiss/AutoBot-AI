@@ -12,7 +12,7 @@ Part of Issue #870 - User-Centric Session Tracking (#608 Phase 1-2).
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import Uuid
@@ -60,7 +60,11 @@ class Secret(Base):
     #: Not a column: set on the row ``EnvelopeSecretsService.create`` returns when it already existed (#17850).
     already_existed = False
 
-    __table_args__ = (UniqueConstraint("owner_vault", "name", name=SECRET_OWNER_VAULT_NAME_UNIQUE),)
+    __table_args__ = (
+        UniqueConstraint("owner_vault", "name", name=SECRET_OWNER_VAULT_NAME_UNIQUE),
+        # The per-user credential lookups filter owner_id and scope together (migration 20261208_130, #22850).
+        Index("ix_secrets_owner_scope", "owner_id", "scope"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),

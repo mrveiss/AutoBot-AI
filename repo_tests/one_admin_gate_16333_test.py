@@ -79,11 +79,8 @@ _RECORDED = {
     ("autobot-backend/knowledge/root_read.py", "literal"): 1,
     # Cross-org KB writes: platform_admin / superadmin, a platform-level concept (#12786).
     ("autobot-backend/llc/kb/write_guard.py", "set"): 1,
-    # Company membership roles (owner / admin / lead of ONE company), not the system admin role.
-    ("autobot-backend/llc/api/controls.py", "set"): 1,
-    ("autobot-backend/llc/api/replay.py", "set"): 1,
+    # Company membership roles (owner / admin of ONE company), not the system admin role: the one board-role set.
     ("autobot-backend/llc/services/authz.py", "set"): 1,
-    ("autobot-backend/llc/services/work_item_service.py", "set"): 1,
 }
 
 _GATE = "the one gate is the HTTP route dependency; this delegates to it, then adds a step"
@@ -121,7 +118,10 @@ _RECORDED_DEFS: dict[tuple[str, str], str] = {
     ("api/user_management/dependencies.py", "_is_platform_admin_claim"): _PLATFORM_CLAIM,
     ("api/user_management/dependencies.py", "require_platform_admin_claim"): _PLATFORM_CLAIM,
     ("api/user_management/dependencies.py", "require_platform_admin"): _PLATFORM_CLAIM,
-    ("chat_workflow/tiered_context_sources.py", "_is_platform_admin"): _PLATFORM_CLAIM,
+    (
+        "user_management/platform_admin.py",
+        "is_platform_admin",
+    ): "the one live read of users.is_platform_admin (flag, not role); session=None opens its own",
     ("knowledge/root_read.py", "is_superadmin_role"): _SUPERADMIN,
     ("knowledge/root_read.py", "is_superadmin_user"): _SUPERADMIN,
     ("api/chat_presets.py", "_is_org_admin"): _ORG_ROLE,

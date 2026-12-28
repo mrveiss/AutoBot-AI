@@ -15,6 +15,7 @@ import { showSubtleErrorNotification } from '@/utils/cacheManagement'
 import { usePollingJob } from '@/composables/usePollingJob'
 import { useLoadingState } from '@/composables/useLoadingState'
 import { isoDateStamp } from '@/utils/formatHelpers'
+import { saveTextFile } from '@autobot/ui'
 import type {
   AuditEntry,
   AuditQueryParams,
@@ -466,15 +467,7 @@ export function useAuditState() {
     const content = format === 'json' ? exportToJson() : exportToCsv()
     const mimeType = format === 'json' ? 'application/json' : 'text/csv'
     const filename = `audit-logs-${isoDateStamp()}.${format}`
-    const blob = new Blob([content], { type: mimeType })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = filename
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    URL.revokeObjectURL(url)
+    saveTextFile(content, filename, mimeType)
   }
 
   // usePollingJob handles cleanup via its own onScopeDispose hook.

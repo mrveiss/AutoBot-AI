@@ -99,14 +99,12 @@ domain_security:
   # External reputation services (require API keys)
   reputation_services:
     virustotal:
-      enabled: false  # Enable when API key is available
-      api_key: ""     # Set via environment variable VIRUSTOTAL_API_KEY
+      enabled: false  # Enable once the key is saved on /secrets (never in this file)
       timeout: 5.0
       cache_duration: 7200  # 2 hours
 
     urlvoid:
-      enabled: false  # Enable when API key is available
-      api_key: ""     # Set via environment variable URLVOID_API_KEY
+      enabled: false  # Enable once the key is saved on /secrets (never in this file)
       timeout: 5.0
       cache_duration: 7200  # 2 hours
 

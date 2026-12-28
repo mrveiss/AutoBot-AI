@@ -159,7 +159,7 @@ class SecretMaskingExtension(Extension):
             logger.error(
                 "[Issue #658] Invalid regex pattern '%s': %s",
                 name,
-                str(e),
+                type(e).__name__,
             )
             return False
 
@@ -228,7 +228,7 @@ class SecretMaskingExtension(Extension):
                 logger.error(
                     "[Issue #658] Error applying pattern '%s': %s",
                     name,
-                    str(e),
+                    type(e).__name__,
                 )
 
         if masks_applied > 0:

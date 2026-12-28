@@ -11,6 +11,7 @@
 # A second, #21428: following a router included through a package router unmasked twelve routes, added once and frozen.
 # A third, #21651 (2026-11-15/16): judging SLM routes at their real mount unmasked seven routes, added once and frozen.
 # A fourth, #21927 (owner ruling 2026-11-21, recorded on #10603): the collection-wide bulk-delete route, added once and frozen.
+# A fifth, #21366 (owner ruling 2026-12-19, via coordinator): prose mentions stopped counting as callers; five routes (re-derived), frozen.
 #
 # What it cannot see: a function nobody calls inside a module somebody imports; a module imported
 # only by another unused module; callers that build a path or key at runtime; plugins and
@@ -22,11 +23,12 @@
 #
 # Format: <key><TAB>#<issue>
 
+module:autobot-backend/agents/ac_criteria.py	#10603
+module:autobot-backend/agents/ac_poster.py	#10603
 module:autobot-backend/agents/ac_verification_run.py	#10603
-module:autobot-backend/agents/browser/captcha_solver.py	#10603
+module:autobot-backend/agents/ac_verifier.py	#10603
 module:autobot-backend/agents/dev_loop_issue_gate.py	#10603
 module:autobot-backend/agents/knowledge_retrieval_agent.py	#10603
-module:autobot-backend/code_analysis/auto-tools/tool_base.py	#10603
 module:autobot-backend/code_analysis/setup.py	#10603
 module:autobot-backend/code_analysis/src/performance_analyzer.py	#10603
 module:autobot-backend/code_analysis/src/remediation_loop.py	#10603
@@ -34,6 +36,7 @@ module:autobot-backend/code_analysis/src/security_analyzer.py	#10603
 module:autobot-backend/code_intelligence/co_change.py	#10603
 module:autobot-backend/code_intelligence/security_analyzer.py	#10603
 module:autobot-backend/error_handler.py	#10603
+module:autobot-backend/initialization/ai_stack_init.py	#10603
 module:autobot-backend/initialization/background_tasks.py	#10603
 module:autobot-backend/knowledge/backends/_chromadb_support.py	#10603
 module:autobot-backend/knowledge/memory_graph/hybrid_scorer.py	#10603
@@ -47,18 +50,12 @@ module:autobot-backend/media/manager.py	#10603
 module:autobot-backend/models/document_version.py	#10603
 module:autobot-backend/models/settings.py	#10603
 module:autobot-backend/operator_dashboard/gmail_service.py	#10603
-module:autobot-backend/plugin_sdk/capabilities.py	#10603
-module:autobot-backend/plugin_sdk/extension_manifest.py	#10603
-module:autobot-backend/plugin_sdk/manifest_contract.py	#10603
-module:autobot-backend/plugin_sdk/plugin_manager.py	#10603
-module:autobot-backend/plugin_sdk/registry.py	#10603
 module:autobot-backend/resources/prompts/default/agent.system.tool.call_sub.py	#10603
 module:autobot-backend/services/agent_session_service.py	#10603
 module:autobot-backend/services/claim_classifier.py	#10603
 module:autobot-backend/services/command_extraction_service.py	#10603
 module:autobot-backend/services/conflict_resolver.py	#10603
 module:autobot-backend/services/json_secrets_importer.py	#10603
-module:autobot-backend/services/legacy_secrets_migrator.py	#10603
 module:autobot-backend/services/llc_secrets_importer.py	#10603
 module:autobot-backend/services/load_balancer.py	#10603
 module:autobot-backend/services/mesh_brain/agent_evolution.py	#10603
@@ -72,7 +69,6 @@ module:autobot-backend/services/notification_suppression.py	#10603
 module:autobot-backend/services/npu_pipeline/dispatcher.py	#10603
 module:autobot-backend/services/npu_pipeline/npu_client.py	#10603
 module:autobot-backend/services/slack_approval_integration.py	#10603
-module:autobot-backend/services/sqlite_secrets_importer.py	#10603
 module:autobot-backend/services/task_decomposition_service.py	#10603
 module:autobot-backend/services/terminal_history_service.py	#10603
 module:autobot-backend/services/url_validator.py	#10603
@@ -89,9 +85,9 @@ module:autobot-backend/utils/adaptive_memory_manager.py	#10603
 module:autobot-backend/utils/async_database_pool.py	#10603
 module:autobot-backend/utils/chat_exceptions.py	#10603
 module:autobot-backend/utils/common.py	#10603
+module:autobot-backend/utils/database_helpers.py	#10603
 module:autobot-backend/utils/database_pool.py	#10603
 module:autobot-backend/utils/experiment_tracker.py	#10603
-module:autobot-backend/utils/kb_validation.py	#10603
 module:autobot-backend/utils/llm_stream_processor.py	#10603
 module:autobot-backend/utils/monitoring_alerts.py	#10603
 module:autobot-backend/utils/ollama_connection_pool.py	#10603
@@ -101,24 +97,10 @@ module:autobot-backend/utils/token_budget_chunking.py	#10603
 module:autobot-backend/utils/traced_http_client.py	#10603
 module:autobot-slm-backend/_slm_stub_lifetime.py	#10603
 module:autobot-slm-backend/monitoring/benchmark_types.py	#10603
-module:autobot-slm-backend/monitoring/metrics/api_requests.py	#10603
-module:autobot-slm-backend/monitoring/metrics/base.py	#10603
-module:autobot-slm-backend/monitoring/metrics/claude_api.py	#10603
-module:autobot-slm-backend/monitoring/metrics/frontend.py	#10603
-module:autobot-slm-backend/monitoring/metrics/github.py	#10603
-module:autobot-slm-backend/monitoring/metrics/knowledge_base.py	#10603
-module:autobot-slm-backend/monitoring/metrics/llm_provider.py	#10603
-module:autobot-slm-backend/monitoring/metrics/performance.py	#10603
-module:autobot-slm-backend/monitoring/metrics/redis.py	#10603
-module:autobot-slm-backend/monitoring/metrics/service_health.py	#10603
-module:autobot-slm-backend/monitoring/metrics/system.py	#10603
-module:autobot-slm-backend/monitoring/metrics/task.py	#10603
-module:autobot-slm-backend/monitoring/metrics/websocket.py	#10603
-module:autobot-slm-backend/monitoring/metrics/workflow.py	#10603
 module:autobot-slm-backend/monitoring/metrics_types.py	#10603
 module:autobot-slm-backend/services/capability_tiers.py	#10603
+module:autobot_shared/agent_registry_protocol.py	#10603
 module:autobot_shared/api_routing/mount_graph.py	#10603
-module:autobot_shared/api_routing/route_order.py	#10603
 module:autobot_shared/declared_egress.py	#10603
 module:autobot_shared/delta_engine.py	#10603
 module:autobot_shared/eventually.py	#10603
@@ -200,7 +182,6 @@ route:autobot-backend/api/ai_stack_integration.py:POST /rag/analyze-documents	#1
 route:autobot-backend/api/ai_stack_integration.py:POST /rag/query	#10603
 route:autobot-backend/api/ai_stack_integration.py:POST /rag/reformulate	#10603
 route:autobot-backend/api/ai_stack_multi_agent.py:POST /orchestrate/multi-agent-query	#10603
-route:autobot-backend/api/alertmanager_webhook.py:GET /alertmanager/health	#10603
 route:autobot-backend/api/analytics.py:GET /dashboard/overview/status/{task_id}	#10603
 route:autobot-backend/api/analytics.py:GET /performance/metrics	#10603
 route:autobot-backend/api/analytics.py:GET /realtime/metrics	#10603
@@ -261,18 +242,7 @@ route:autobot-backend/api/branch_health.py:GET /branch-health/all	#10603
 route:autobot-backend/api/branch_health.py:GET /branch-health/diverged	#10603
 route:autobot-backend/api/branch_health.py:GET /branch-health/stale	#10603
 route:autobot-backend/api/branch_health.py:GET /branch-health/unhealthy	#10603
-route:autobot-backend/api/browser_mcp.py:POST /mcp/click_index	#10603
-route:autobot-backend/api/browser_mcp.py:POST /mcp/fill_index	#10603
-route:autobot-backend/api/browser_mcp.py:POST /mcp/get_attribute	#10603
-route:autobot-backend/api/browser_mcp.py:POST /mcp/get_text	#10603
-route:autobot-backend/api/browser_mcp.py:POST /mcp/hover	#10603
-route:autobot-backend/api/browser_mcp.py:POST /mcp/hover_index	#10603
-route:autobot-backend/api/browser_mcp.py:POST /mcp/intercept_api	#10603
-route:autobot-backend/api/browser_mcp.py:POST /mcp/page_snapshot	#10603
-route:autobot-backend/api/browser_mcp.py:POST /mcp/select	#10603
-route:autobot-backend/api/browser_mcp.py:POST /mcp/select_index	#10603
 route:autobot-backend/api/browser_mcp.py:POST /mcp/state	#10603
-route:autobot-backend/api/browser_mcp.py:POST /mcp/wait_for_selector	#10603
 route:autobot-backend/api/cache_management.py:DELETE /invalidate/{data_type}	#10603
 route:autobot-backend/api/cache_management.py:DELETE /semantic-cache/clear	#10603
 route:autobot-backend/api/cache_management.py:GET /context-sufficiency/stats	#10603
@@ -323,7 +293,7 @@ route:autobot-backend/api/codebase_analytics/endpoints/duplicates.py:GET /duplic
 route:autobot-backend/api/codebase_analytics/endpoints/duplicates.py:POST /duplicates/analyze	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/import_tree.py:GET /analytics/import-tree/status/{task_id}	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/import_tree.py:POST /analytics/import-tree/analyze	#10603
-route:autobot-backend/api/codebase_analytics/endpoints/indexing.py:GET /index/status/{task_id}	#10603
+route:autobot-backend/api/codebase_analytics/endpoints/indexing.py:GET /index/status/{task_id}	#23402
 route:autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py:DELETE /patterns/task/{task_id}	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py:GET /patterns/cached-patterns	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py:GET /patterns/result/{task_id}	#10603
@@ -378,19 +348,8 @@ route:autobot-backend/api/execution_snapshots.py:POST /execution/snapshots/{snap
 route:autobot-backend/api/files.py:GET /download/{path:path}	#10603
 route:autobot-backend/api/files.py:GET /view/{path:path}	#10603
 route:autobot-backend/api/filesystem_mcp.py:GET /mcp/list_allowed_directories	#10603
-route:autobot-backend/api/filesystem_mcp.py:POST /mcp/create_directory	#10603
-route:autobot-backend/api/filesystem_mcp.py:POST /mcp/directory_tree	#10603
-route:autobot-backend/api/filesystem_mcp.py:POST /mcp/edit_file	#10603
-route:autobot-backend/api/filesystem_mcp.py:POST /mcp/get_file_info	#10603
-route:autobot-backend/api/filesystem_mcp.py:POST /mcp/list_directory	#10603
-route:autobot-backend/api/filesystem_mcp.py:POST /mcp/list_directory_with_sizes	#10603
-route:autobot-backend/api/filesystem_mcp.py:POST /mcp/move_file	#10603
-route:autobot-backend/api/filesystem_mcp.py:POST /mcp/read_media_file	#10603
-route:autobot-backend/api/filesystem_mcp.py:POST /mcp/read_multiple_files	#10603
-route:autobot-backend/api/filesystem_mcp.py:POST /mcp/read_text_file	#10603
 route:autobot-backend/api/filesystem_mcp.py:POST /mcp/resources/subscribe	#10603
 route:autobot-backend/api/filesystem_mcp.py:POST /mcp/resources/unsubscribe	#10603
-route:autobot-backend/api/filesystem_mcp.py:POST /mcp/search_files	#10603
 route:autobot-backend/api/git_mcp.py:GET /mcp/info	#10603
 route:autobot-backend/api/git_mcp.py:GET /mcp/service_status	#10603
 route:autobot-backend/api/git_mcp.py:POST /mcp/blame	#10603
@@ -497,19 +456,8 @@ route:autobot-backend/api/knowledge_maintenance.py:POST /bulk/category	#10603
 route:autobot-backend/api/knowledge_maintenance.py:POST /deduplicate/advanced	#10603
 route:autobot-backend/api/knowledge_maintenance.py:POST /import/scan	#10603
 route:autobot-backend/api/knowledge_mcp.py:GET /mcp/schema	#10603
-route:autobot-backend/api/knowledge_mcp.py:POST /mcp/add_to_knowledge_base	#10603
-route:autobot-backend/api/knowledge_mcp.py:POST /mcp/crawl_site	#10603
-route:autobot-backend/api/knowledge_mcp.py:POST /mcp/extract_structured_data	#10603
-route:autobot-backend/api/knowledge_mcp.py:POST /mcp/get_knowledge_stats	#10603
-route:autobot-backend/api/knowledge_mcp.py:POST /mcp/langchain_qa_chain	#10603
-route:autobot-backend/api/knowledge_mcp.py:POST /mcp/map_site	#10603
-route:autobot-backend/api/knowledge_mcp.py:POST /mcp/redis_vector_operations	#10603
 route:autobot-backend/api/knowledge_mcp.py:POST /mcp/resources/subscribe	#10603
 route:autobot-backend/api/knowledge_mcp.py:POST /mcp/resources/unsubscribe	#10603
-route:autobot-backend/api/knowledge_mcp.py:POST /mcp/scrape_url	#10603
-route:autobot-backend/api/knowledge_mcp.py:POST /mcp/search_knowledge_base	#10603
-route:autobot-backend/api/knowledge_mcp.py:POST /mcp/summarize_knowledge_topic	#10603
-route:autobot-backend/api/knowledge_mcp.py:POST /mcp/vector_similarity_search	#10603
 route:autobot-backend/api/knowledge_metadata.py:DELETE /facts/{fact_id}/versions	#10603
 route:autobot-backend/api/knowledge_metadata.py:DELETE /metadata/templates/{template_id}	#10603
 route:autobot-backend/api/knowledge_metadata.py:GET /facts/{fact_id}/versions	#10603
@@ -525,7 +473,6 @@ route:autobot-backend/api/knowledge_metadata.py:PUT /metadata/templates/{templat
 route:autobot-backend/api/knowledge_ownership.py:GET /facts/mine	#10603
 route:autobot-backend/api/knowledge_ownership.py:GET /facts/shared-with-me	#10603
 route:autobot-backend/api/knowledge_ownership.py:PUT /facts/{fact_id}/visibility	#10603
-route:autobot-backend/api/knowledge_population.py:GET /index/code/status/{task_id}	#10603
 route:autobot-backend/api/knowledge_population.py:GET /populate_autobot_docs/status/{task_id}	#10603
 route:autobot-backend/api/knowledge_rag.py:GET /config/rag	#10603
 route:autobot-backend/api/knowledge_rag.py:GET /entity/{entity_id}/history	#10603
@@ -593,9 +540,6 @@ route:autobot-backend/api/long_running_operations.py:POST /migrate/existing	#106
 route:autobot-backend/api/long_running_operations.py:POST /security/scan	#10603
 route:autobot-backend/api/long_running_operations.py:POST /testing/comprehensive	#10603
 route:autobot-backend/api/long_running_operations.py:WEBSOCKET /{operation_id}/progress	#10603
-route:autobot-backend/api/manual_mcp.py:POST /mcp/get_doc_index	#10603
-route:autobot-backend/api/manual_mcp.py:POST /mcp/lookup_man_page	#10603
-route:autobot-backend/api/manual_mcp.py:POST /mcp/search_man_pages	#10603
 route:autobot-backend/api/marketplace.py:GET /catalog/{plugin_name}	#10603
 route:autobot-backend/api/mcp_registry.py:POST /cache/invalidate	#10603
 route:autobot-backend/api/mcp_token_admin.py:DELETE /tokens/{token_id}	#10603
@@ -657,7 +601,6 @@ route:autobot-backend/api/security_assessment.py:POST /assessments/{assessment_i
 route:autobot-backend/api/security_assessment.py:POST /assessments/{assessment_id}/vulnerabilities	#10603
 route:autobot-backend/api/sequential_thinking_mcp.py:DELETE /sessions/{session_id}	#10603
 route:autobot-backend/api/sequential_thinking_mcp.py:GET /sessions/{session_id}	#10603
-route:autobot-backend/api/sequential_thinking_mcp.py:POST /mcp/sequential_thinking	#10603
 route:autobot-backend/api/services.py:GET /services/health	#10603
 route:autobot-backend/api/services.py:GET /vms/status	#10603
 route:autobot-backend/api/settings.py:GET /rbac/status/{task_id}	#10603
@@ -684,9 +627,6 @@ route:autobot-backend/api/slm/deployments.py:POST /{deployment_id}/rollback	#106
 route:autobot-backend/api/state_tracking.py:GET /phase-history/{phase_name}	#10603
 route:autobot-backend/api/state_tracking.py:GET /trends/{metric}	#10603
 route:autobot-backend/api/structured_thinking_mcp.py:GET /sessions/{session_id}	#10603
-route:autobot-backend/api/structured_thinking_mcp.py:POST /mcp/clear_history	#10603
-route:autobot-backend/api/structured_thinking_mcp.py:POST /mcp/generate_summary	#10603
-route:autobot-backend/api/structured_thinking_mcp.py:POST /mcp/process_thought	#10603
 route:autobot-backend/api/system.py:GET /cache/activity	#10603
 route:autobot-backend/api/system_cache_coordinator.py:GET /cache/coordinator/stats	#10603
 route:autobot-backend/api/system_cache_coordinator.py:POST /cache/evict	#10603
@@ -731,15 +671,6 @@ route:autobot-backend/api/vnc_manager.py:POST /macro/record/stop	#10603
 route:autobot-backend/api/vnc_manager.py:POST /session/log-action	#10603
 route:autobot-backend/api/vnc_manager.py:POST /session/save-screenshot	#10603
 route:autobot-backend/api/vnc_manager.py:POST /session/save-state	#10603
-route:autobot-backend/api/vnc_mcp.py:POST /mcp/check_vnc_status	#10603
-route:autobot-backend/api/vnc_mcp.py:POST /mcp/desktop_control_status	#10603
-route:autobot-backend/api/vnc_mcp.py:POST /mcp/desktop_keyboard_type	#10603
-route:autobot-backend/api/vnc_mcp.py:POST /mcp/desktop_mouse_click	#10603
-route:autobot-backend/api/vnc_mcp.py:POST /mcp/desktop_observe_state	#10603
-route:autobot-backend/api/vnc_mcp.py:POST /mcp/desktop_screenshot	#10603
-route:autobot-backend/api/vnc_mcp.py:POST /mcp/desktop_special_key	#10603
-route:autobot-backend/api/vnc_mcp.py:POST /mcp/get_browser_vnc_context	#10603
-route:autobot-backend/api/vnc_mcp.py:POST /mcp/observe_vnc_activity	#10603
 route:autobot-backend/api/vnc_proxy.py:WEBSOCKET /{vnc_type}/websockify	#10603
 route:autobot-backend/api/voice_bundle_user.py:GET /users/{user_id}/bundle	#10603
 route:autobot-backend/api/voice_bundle_user.py:PUT /users/{user_id}/bundle	#10603
@@ -821,7 +752,6 @@ route:autobot-slm-backend/api/blue_green.py:POST /{bg_deployment_id}/stop-monito
 route:autobot-slm-backend/api/capability_profile.py:GET /{node_id}/capability-profile	#10603
 route:autobot-slm-backend/api/code_sync.py:POST /nodes/{node_id}/mark-synced	#10603
 route:autobot-slm-backend/api/discovery.py:GET /{service_name}/all	#10603
-route:autobot-slm-backend/api/full_tree_drift.py:GET /drift/full	#10603
 route:autobot-slm-backend/api/infrastructure.py:GET /playbooks/{playbook_id}	#10603
 route:autobot-slm-backend/api/node_post_sync.py:POST /{node_id}/sync	#10603
 route:autobot-slm-backend/api/nodes.py:DELETE /{node_id}/dependencies/{dep_name}	#10603
@@ -854,7 +784,6 @@ route:autobot-backend/api/a2a.py:GET /tasks	#20970
 route:autobot-backend/api/a2a.py:POST /tasks	#20970
 route:autobot-backend/api/adapters.py:DELETE /agent/{agent_id}/override	#20970
 route:autobot-backend/api/adapters.py:POST /agent/{agent_id}/override	#20970
-route:autobot-backend/api/admin_oauth_bundle_strip.py:GET /oauth-bundle-strip	#20971
 route:autobot-backend/api/admin_retention_policies.py:GET /retention-policies	#20971
 route:autobot-backend/api/admin_retention_policies.py:GET /retention-settings	#20971
 route:autobot-backend/api/admin_retention_policies.py:POST /retention-policies	#20971
@@ -1079,8 +1008,6 @@ route:autobot-backend/api/knowledge_audit.py:GET /permission-changes	#20975
 route:autobot-backend/api/knowledge_audit.py:GET /user-activity	#20975
 route:autobot-backend/api/knowledge_audit.py:POST /compliance-report	#20975
 route:autobot-backend/api/knowledge_claude_memory.py:POST /import_claude_memory	#20975
-route:autobot-backend/api/knowledge_collections.py:GET /collections	#20975
-route:autobot-backend/api/knowledge_collections.py:POST /collections	#20975
 route:autobot-backend/api/knowledge_crawl.py:POST /crawl	#20975
 route:autobot-backend/api/knowledge_debug.py:GET /debug_redis	#20975
 route:autobot-backend/api/knowledge_debug.py:GET /fresh_stats	#20975
@@ -1140,7 +1067,6 @@ route:autobot-backend/api/llm_awareness.py:POST /inject-context	#20970
 route:autobot-backend/api/llm_optimization.py:GET /config	#20970
 route:autobot-backend/api/llm_optimization.py:GET /models/available	#20970
 route:autobot-backend/api/llm_providers.py:GET /providers	#20970
-route:autobot-backend/api/llm_providers.py:POST /switch	#20970
 route:autobot-backend/api/log_forwarding.py:GET /destination-types	#20974
 route:autobot-backend/api/log_forwarding.py:GET /known-hosts	#20974
 route:autobot-backend/api/logs.py:GET /list	#20974
@@ -1148,8 +1074,6 @@ route:autobot-backend/api/logs.py:GET /search	#20974
 route:autobot-backend/api/logs.py:GET /sources	#20974
 route:autobot-backend/api/mcp_registry.py:GET /cache/stats	#20970
 route:autobot-backend/api/mcp_registry.py:GET /tools/{bridge_name}/{tool_name}	#20970
-route:autobot-backend/api/mcp_token_admin.py:GET /tokens	#20971
-route:autobot-backend/api/mcp_token_admin.py:POST /tokens	#20971
 route:autobot-backend/api/memory.py:DELETE /relations	#20975
 route:autobot-backend/api/memory.py:GET /graph	#20975
 route:autobot-backend/api/memory.py:GET /search	#20975
@@ -1190,8 +1114,6 @@ route:autobot-backend/api/project_state.py:GET /status	#20974
 route:autobot-backend/api/project_state.py:POST /auto-progress	#20974
 route:autobot-backend/api/project_state.py:POST /validate	#20974
 route:autobot-backend/api/push.py:DELETE /unsubscribe	#20974
-route:autobot-backend/api/realtime_session.py:GET /providers	#20970
-route:autobot-backend/api/realtime_session.py:PATCH /providers	#20970
 route:autobot-backend/api/redis.py:POST /test_connection	#20974
 route:autobot-backend/api/redis_service.py:GET /status	#20974
 route:autobot-backend/api/redis_service.py:POST /restart	#20974
@@ -1436,10 +1358,6 @@ frontend:autobot-frontend/src/components/chat/MCPPromptTemplatePicker.vue	#21629
 frontend:autobot-frontend/src/components/collaboration/index.ts	#21629
 frontend:autobot-frontend/src/components/examples/ThemingPatternExample.vue	#21629
 frontend:autobot-frontend/src/components/manpage/index.ts	#21629
-frontend:autobot-frontend/src/components/transcriber/AiAnalysisPanel.vue	#21629
-frontend:autobot-frontend/src/components/transcriber/ExportMenu.vue	#21629
-frontend:autobot-frontend/src/components/transcriber/KbPushButton.vue	#21629
-frontend:autobot-frontend/src/components/transcriber/SpeakerLabel.vue	#21629
 frontend:autobot-frontend/src/components/visualizations/index.ts	#21629
 frontend:autobot-frontend/src/composables/useAgentEvents.ts	#21629
 frontend:autobot-frontend/src/composables/useAnalyticsFetch.ts	#21629
@@ -1447,7 +1365,6 @@ frontend:autobot-frontend/src/composables/useConnectionTester.ts	#21629
 frontend:autobot-frontend/src/composables/useDebouncedSearch.ts	#21629
 frontend:autobot-frontend/src/composables/useFakeProgress.ts	#21629
 frontend:autobot-frontend/src/composables/useHostInventory.ts	#21629
-frontend:autobot-frontend/src/composables/useKnowledgeBase.ts	#21629
 frontend:autobot-frontend/src/composables/useKnowledgeCollaboration.ts	#21629
 frontend:autobot-frontend/src/composables/useLocalStorage.ts	#21629
 frontend:autobot-frontend/src/composables/useServiceDiscovery.ts	#21629
@@ -1455,7 +1372,6 @@ frontend:autobot-frontend/src/composables/useSessionSync.ts	#21629
 frontend:autobot-frontend/src/composables/useSettingsHandlers.ts	#21629
 frontend:autobot-frontend/src/composables/useSvgIcons.ts	#21629
 frontend:autobot-frontend/src/composables/useTLSCredentials.ts	#21629
-frontend:autobot-frontend/src/composables/useTerminalHistory.ts	#21629
 frontend:autobot-frontend/src/composables/useVideoGeneration.ts	#21629
 frontend:autobot-frontend/src/utils/StoreMonitor.js	#21629
 frontend:autobot-frontend/src/utils/WebSocketMonitor.js	#21629
@@ -1471,3 +1387,10 @@ frontend:autobot-slm-frontend/src/composables/useNodeHealth.ts	#21629
 # The one-time addition of #21927 (frozen in unconnected_code_remeasure_21927.txt; owner ruling 2026-11-21 on #10603): the approval-gated
 # collection-wide delete from #21885 has no frontend caller because no collections UI exists yet. It is wired in when that UI is built (#10603).
 route:autobot-backend/api/knowledge_collections.py:POST /collections/{collection_id}/bulk-delete	#10603
+# The one-time addition of #21366 (frozen in unconnected_code_remeasure_21366.txt; owner ruling 2026-12-19, via coordinator): routes
+# only a prose mention connected. Wired in by #23185 (envelope_secrets), #23397 (clone-voice) and #23402 (index/status).
+# The workflow approve route is not here: a served JS template calls it.
+route:autobot-backend/api/envelope_secrets.py:DELETE /{secret_id}/share/{grantee}	#23185
+route:autobot-backend/api/envelope_secrets.py:GET 	#23185
+route:autobot-backend/api/envelope_secrets.py:POST 	#23185
+route:autobot-backend/api/voice.py:POST /clone-voice	#23397

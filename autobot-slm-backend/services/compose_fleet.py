@@ -333,6 +333,7 @@ async def _ensure_compose_nodes() -> None:
         # the uq_node_role unique constraint or premature-autoflush ordering.
         await session.execute(delete(NodeRole).where(NodeRole.node_id.in_(node_ids)))
         await session.flush()
+        ip_changed = False
         for spec in _COMPOSE_NODE_SPECS:
             node_id = spec["id"]
             _SELF_MANAGED_NODE_IDS.add(node_id)
@@ -340,6 +341,7 @@ async def _ensure_compose_nodes() -> None:
             all_roles = running + spec["assigned"]  # + mandatory roles parked here (yellow)
             existing = (await session.execute(select(Node).where(Node.node_id == node_id))).scalar_one_or_none()
             if existing:
+                ip_changed = ip_changed or existing.ip_address != mgmt_ip(spec["host"])
                 existing.ip_address = mgmt_ip(spec["host"])
                 existing.roles = all_roles
                 existing.detected_roles = running
@@ -371,6 +373,10 @@ async def _ensure_compose_nodes() -> None:
             for role_name in all_roles:
                 session.add(NodeRole(node_id=node_id, role_name=role_name, status="active", assignment_type="auto"))
         await session.commit()
+    if ip_changed:
+        from services.vnc_proxy_target import forget_node_origins
+
+        forget_node_origins()  # #22144: a committed address change invalidates the cached VNC egress origins
     logger.info("Registered/updated %d compose fleet nodes", len(_COMPOSE_NODE_SPECS))
 
 

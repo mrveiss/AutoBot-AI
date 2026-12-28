@@ -11,6 +11,7 @@ reconciler restores the missing member instead, as it does for a routine.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from typing import Any
@@ -47,7 +48,7 @@ def _factory() -> MagicMock:
     return factory
 
 
-async def _tick(scheduler: LLCHeartbeatScheduler, redis: MagicMock, run_adapter: AsyncMock) -> None:
+async def _tick(scheduler: LLCHeartbeatScheduler, redis: MagicMock, run_adapter: Any, factory: Any = None) -> None:
     run = MagicMock(id=uuid.uuid4(), context_snapshot=None, retry_count=0)
     with (
         patch(f"{_HBS}.get_async_redis_client", AsyncMock(return_value=redis)),
@@ -59,7 +60,7 @@ async def _tick(scheduler: LLCHeartbeatScheduler, redis: MagicMock, run_adapter:
         patch(f"{_HBS}.has_pending_work", AsyncMock(return_value=True)),
         patch(f"{_HBS}.acquire_run_workspace", AsyncMock(return_value=True)),
         patch(f"{_HBS}.enrich_run_context", AsyncMock()),
-        patch(f"{_HBS}.get_async_session_factory", return_value=_factory()),
+        patch(f"{_HBS}.get_async_session_factory", return_value=factory or _factory()),
     ):
         await scheduler._dispatch_due()
         for task in list(scheduler._tasks):
@@ -90,3 +91,28 @@ async def test_a_failure_before_the_run_starts_is_still_requeued() -> None:
 
     run_adapter.assert_not_awaited()
     assert zadd.await_count == 1  # the requeue
+
+
+@pytest.mark.asyncio
+async def test_commit_precedes_task_start_which_precedes_reschedule() -> None:
+    """The lease commit lands before the adapter starts; the reschedule follows the start."""
+    order: list[str] = []
+    session = FakeAsyncSession()
+    real_commit = session.commit
+
+    async def commit() -> None:
+        order.append("commit")
+        await real_commit()
+
+    def run_adapter(*_args: Any) -> Any:
+        order.append("start")
+        return asyncio.sleep(0)
+
+    async def zadd(*_args: Any) -> None:
+        order.append("reschedule")
+
+    session.commit = commit  # type: ignore[method-assign]
+    factory = _factory()
+    factory.return_value.__aenter__ = AsyncMock(return_value=session)
+    await _tick(LLCHeartbeatScheduler(), _redis(zadd), run_adapter, factory)
+    assert order == ["commit", "start", "reschedule"]

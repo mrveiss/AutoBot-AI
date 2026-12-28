@@ -17,10 +17,12 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from llc.models.company_os import LLCProcess, LLCWorkflowNode, LLCWorkflowTransition
+from llc.models.enums import ActivityEventType
 from llc.services.authz import require_company_admin
 from llc.services.base import LLCServiceBase
 from models.workflow import Workflow
 
+from .audit import audit_company_os
 from .errors import GraphInvalid
 from .graph_types import GraphContext, GraphReport, GraphSpec, HandoffTarget, NodeSpec, TransitionSpec
 from .graph_validation import validate_graph
@@ -90,7 +92,16 @@ class GraphService(LLCServiceBase):
             await session.execute(delete(model).where(model.workflow_row_id == row.id, model.company_id == company_id))
         await self._insert(session, company_id, row, spec)
         await session.flush()
+        await self._audit_replaced(session, company_id, row, spec, actor)
         return report
+
+    async def _audit_replaced(
+        self, session: AsyncSession, company_id: uuid.UUID, row: Workflow, spec: GraphSpec, actor: Optional[uuid.UUID]
+    ) -> None:
+        """Record the swap under the workflow row's id, in the caller's transaction (#20101)."""
+        after = {"workflow_id": row.workflow_id, "nodes": len(spec.nodes), "transitions": len(spec.transitions)}
+        event = ActivityEventType.WORKFLOW_GRAPH_REPLACED
+        await audit_company_os(self.activity_log, session, company_id, event, ("workflow", row.id), actor, after=after)
 
     async def _insert(self, session: AsyncSession, company_id: uuid.UUID, row: Workflow, spec: GraphSpec) -> None:
         proc_ids = {

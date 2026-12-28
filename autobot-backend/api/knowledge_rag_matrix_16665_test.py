@@ -84,6 +84,9 @@ class _RealGateKB(SearchMixin, FakeKB):
     the gate through ``KnowledgeBaseAdapter.search`` -> ``KnowledgeBase.search`` (#16665 AC3).
     """
 
+    def redis_ready(self) -> bool:
+        return False  # no Redis client on this host
+
     def __init__(self, leak: bool = False):
         FakeKB.__init__(self)
         self.leak = leak

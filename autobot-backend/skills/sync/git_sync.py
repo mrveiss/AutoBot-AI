@@ -10,7 +10,7 @@ import tempfile
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.paths import hardened_clone_args, scrubbed_git_env
 from skills.sync.base_sync import BaseRepoSync
 from skills.sync.local_sync import LocalDirSync
 
@@ -35,17 +35,16 @@ class GitRepoSync(BaseRepoSync):
             skills_dir = self._find_skills_dir(tmpdir)
             return await LocalDirSync(skills_dir).discover()
 
+    def _clone_args(self, dest: str) -> list[str]:
+        """Hardened ``git`` args (after ``git``) for the clone (#19080)."""
+        return [*hardened_clone_args(), "--branch", self.branch, "--", self.url, dest]
+
     async def _clone(self, dest: str) -> None:
         """Clone repo shallowly into dest directory."""
         try:
             proc = await asyncio.create_subprocess_exec(
                 "git",
-                "clone",
-                "--depth=1",
-                "--branch",
-                self.branch,
-                self.url,
-                dest,
+                *self._clone_args(dest),
                 stderr=asyncio.subprocess.PIPE,
                 env=scrubbed_git_env(),
             )

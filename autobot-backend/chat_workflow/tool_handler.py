@@ -12,19 +12,20 @@ and approval workflows.
 from __future__ import annotations
 
 import asyncio
-import html
 import inspect
 import json
 import re
+import time
 import uuid
 from typing import TYPE_CHECKING, Any, AsyncIterator
 
 from async_chat_workflow import WorkflowMessage
-from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY, VERIFIED_USER_KEY
 from autobot_shared.auth.permissions import Permission
+from autobot_shared.browser.index_binding import index_tool_schema
 from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.tool_catalogue import APPROVAL_CATEGORY_TOOLS, BROWSER_TOOLS
+from autobot_shared.tool_spec import CATEGORY_WEB_RESEARCH, LOCATION_BACKEND, declares_tool
 from chat_workflow.browser_tool_handler import (
     extract_browser_image,
     format_browser_action_text,
@@ -63,13 +64,15 @@ from chat_workflow.compose_tool_handler import (
 from chat_workflow.interpretation_turn_mixin import InterpretationTurnMixin
 from chat_workflow.manual_lookup import COMMAND_MANUAL_SCHEMA, handle_command_manual
 from chat_workflow.mcp_approval_message import build_mcp_approval_message as _build_mcp_approval_message
+from chat_workflow.module_tool_handler import ModuleToolMixin
 from chat_workflow.step_evidence import begin_step
 from chat_workflow.step_outcome import exit_code_field
 from chat_workflow.tool_call_args import parse_tool_args
-from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN
+from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN, decode_reply
 from chat_workflow.tool_dispatch_guards import (
     COMMAND_APPROVED_KEY,
     COMMAND_FORCE_APPROVAL_KEY,
+    call_params,
     enforce_ai_line,
     enforce_config_protection,
     enforce_fact_forcing,
@@ -79,14 +82,21 @@ from chat_workflow.tool_dispatch_guards import (
     enforce_repetition,
     is_held_message,
     is_registered_tool,
-    llc_scope_error,
+    module_tool_schemas,
     unknown_tool_error,
 )
-from chat_workflow.tool_permission_gate import caller_identity, permission_denial
-from llc.agent_tools import LLC_TOOL_NAMES, LLC_TOOL_SCHEMAS, LLCToolError, dispatch_llc_tool
+from chat_workflow.tool_permission_gate import caller_identity, dispatch_bridge_call, permission_denial
+from chat_workflow.web_search_results import WEB_SEARCH_MAX_RESULTS as _SEARCH_MAX
+from chat_workflow.web_search_results import (
+    cap_entries,
+    format_search_entries,
+    page_text_fallback,
+    parse_search_entries,
+)
+from services.remote_approval import APPROVAL_LIFETIME_SECONDS, APPROVAL_MISMATCH_GRACE_SECONDS
 from services.remote_approval_sender import mirror_approval_request
 from tools.code_interpreter import CODE_INTERPRETER_SCHEMA
-from tools.tool_records import CATEGORY_WEB_RESEARCH, permission_value_for, tool_names_in_category
+from tools.tool_records import permission_value_for, tool_names_in_category
 from utils.errors import RepairableException
 from web_search_schema import WEB_SEARCH_SCHEMA  # noqa: F401  (re-exported: the schema lives in one module, #21877)
 
@@ -440,62 +450,30 @@ WAIT_FOR_SELECTOR_SCHEMA: dict = {
 # of inventing a CSS selector — the index below is resolved to a concrete
 # element server-side (autobot-browser-worker/element-index.js).
 #
-# `expected_element_count` (optional, from a prior browser_state's
-# `element_count`) is the stale-index guard: if the live element count no
-# longer matches, the worker rejects the call instead of silently acting on
-# whatever now sits at that index (review #11538 MINOR 3).
-_EXPECTED_ELEMENT_COUNT_FIELD = {
-    "type": "integer",
-    "description": (
-        "Optional: element_count from the browser_state call this index was chosen against. "
-        "If the live page's element count no longer matches, the action is rejected instead of "
-        "silently acting on the wrong element — re-fetch browser_state and retry."
-    ),
-}
+# Issue #23348: an index is a position, not an identity, so every call also carries the element's `role` and `name`
+# (from the browser_state menu) and the menu's `expected_element_count`, all REQUIRED. They are params, so the
+# approval card shows them and `shown_call_fingerprint` binds them; the worker refuses on any mismatch.
+# One declaration: autobot_shared/browser/index_binding.py.
+_INDEX_TIMEOUT_FIELD = {"type": "integer", "description": "Timeout in milliseconds", "default": 10000}
 
-CLICK_INDEX_SCHEMA: dict = {
-    "type": "object",
-    "description": "Click an interactive element by its numbered index from the page's element menu.",
-    "properties": {
-        "index": {"type": "integer", "description": "Element index from the numbered element menu."},
-        "timeout": {"type": "integer", "description": "Timeout in milliseconds", "default": 10000},
-        "expected_element_count": _EXPECTED_ELEMENT_COUNT_FIELD,
-    },
-    "required": ["index"],
-}
+CLICK_INDEX_SCHEMA: dict = index_tool_schema(
+    "Click an interactive element by its numbered index from the page's element menu.",
+    {"timeout": _INDEX_TIMEOUT_FIELD},
+)
 
-FILL_INDEX_SCHEMA: dict = {
-    "type": "object",
-    "description": "Fill an interactive element by its numbered index from the page's element menu.",
-    "properties": {
-        "index": {"type": "integer", "description": "Element index from the numbered element menu."},
-        "value": {"type": "string", "description": "Value to fill into the element."},
-        "timeout": {"type": "integer", "description": "Timeout in milliseconds", "default": 10000},
-        "expected_element_count": _EXPECTED_ELEMENT_COUNT_FIELD,
-    },
-    "required": ["index", "value"],
-}
+FILL_INDEX_SCHEMA: dict = index_tool_schema(
+    "Fill an interactive element by its numbered index from the page's element menu.",
+    {"value": {"type": "string", "description": "Value to fill into the element."}, "timeout": _INDEX_TIMEOUT_FIELD},
+    ["value"],
+)
 
-SELECT_INDEX_SCHEMA: dict = {
-    "type": "object",
-    "description": "Select a dropdown option on an element identified by its numbered index.",
-    "properties": {
-        "index": {"type": "integer", "description": "Element index from the numbered element menu."},
-        "value": {"type": "string", "description": "Value to select."},
-        "expected_element_count": _EXPECTED_ELEMENT_COUNT_FIELD,
-    },
-    "required": ["index", "value"],
-}
+SELECT_INDEX_SCHEMA: dict = index_tool_schema(
+    "Select a dropdown option on an element identified by its numbered index.",
+    {"value": {"type": "string", "description": "Value to select."}},
+    ["value"],
+)
 
-HOVER_INDEX_SCHEMA: dict = {
-    "type": "object",
-    "description": "Hover over an interactive element by its numbered index.",
-    "properties": {
-        "index": {"type": "integer", "description": "Element index from the numbered element menu."},
-        "expected_element_count": _EXPECTED_ELEMENT_COUNT_FIELD,
-    },
-    "required": ["index"],
-}
+HOVER_INDEX_SCHEMA: dict = index_tool_schema("Hover over an interactive element by its numbered index.")
 
 BROWSER_STATE_SCHEMA: dict = {
     "type": "object",
@@ -547,10 +525,6 @@ _BUILTIN_TOOL_SCHEMAS: dict[str, dict] = {
     "extract_content": EXTRACT_CONTENT_SCHEMA,
     # #10932: Unified content_reach gateway (5 source chains).
     "content_reach": CONTENT_REACH_SCHEMA,
-    # #11501: LLC board/CEO-chat work-object tools (create_task, update_goal,
-    # request_approval, record_decision). Company-scoped; dispatched to the
-    # existing llc/services. Merged below so they validate like any built-in.
-    **LLC_TOOL_SCHEMAS,
 }
 
 # GH#11568: compose tool — sandboxed Python script with injectable RPC shims.
@@ -578,12 +552,12 @@ if CODEEXEC_ENABLED:
 def _validate_builtin_tool_arguments(tool_name: str, tool_call: dict[str, Any]) -> WorkflowMessage | None:
     """Validate params for a direct-dispatch built-in tool. Issue #4529.
 
-    Built-in tools use the ``params`` key (not ``arguments`` like MCP tools).
+    Built-in tools use the ``params`` key; MCP dispatch reads ``call_params`` (``params``, else ``arguments``).
     Returns a WorkflowMessage error if validation fails, or None on success.
     The error message mirrors the pattern used in ``_try_mcp_dispatch()`` so
     the agent loop can feed it back as a tool_result for self-correction.
     """
-    schema = _BUILTIN_TOOL_SCHEMAS.get(tool_name)
+    schema = _BUILTIN_TOOL_SCHEMAS.get(tool_name) or module_tool_schemas().get(tool_name)  # #23842: per call
     if not schema:
         return None  # No schema defined — skip validation
 
@@ -966,8 +940,7 @@ async def _try_mcp_dispatch(
         session_id: Session identifier for hook invocation (#4261).
         max_schema_retries: Max allowed retries for schema self-correction (#4482).
 
-    Returns a WorkflowMessage on success, or None if the tool is not found
-    in the registry (so the caller can fall through to the unknown-tool error).
+    Returns a WorkflowMessage on success, or None if the tool is not in the registry (-> unknown-tool error).
     """
     from services.mcp_dispatch import get_mcp_dispatcher
 
@@ -977,10 +950,10 @@ async def _try_mcp_dispatch(
     tool = dispatcher.find_tool(tool_name)
     if tool is None:
         return None
-    if (held := await enforce_ai_line({**tool_call, "name": tool_name}, ctx, execution_results)) is not None:
+    if (held := await enforce_ai_line(call := {**tool_call, "name": tool_name}, ctx, execution_results)) is not None:
         return held
 
-    arguments = tool_call.get("arguments", {})
+    arguments = call_params(call)  # the parser writes `params`; the same dict the person was shown (#23347)
 
     schema_error_message = _build_schema_validation_error(
         tool_name, tool, arguments, tool_call, max_schema_retries, execution_results
@@ -993,7 +966,7 @@ async def _try_mcp_dispatch(
         return cancellation_message
 
     try:
-        mcp_result = await dispatcher.dispatch(tool_name, arguments, role=role, **caller_identity(ctx, session_id))
+        mcp_result = await dispatch_bridge_call(dispatcher, tool_name, arguments, role, ctx, session_id, call)
         bridge = mcp_result.get("bridge", "unknown")
         success = mcp_result.get("success", False)
         raw_result = mcp_result.get("result", "")
@@ -1179,7 +1152,7 @@ def _format_map_results(site_result) -> str:
     return "".join(lines)
 
 
-class ToolHandlerMixin(InterpretationTurnMixin):
+class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
     """Mixin for tool and command handling."""
 
     def _init_terminal_tool(self):
@@ -1216,7 +1189,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             "[_parse_tool_calls] Searching for TOOL_CALL markers in text of length %d",
             len(text),
         )
-        text = html.unescape(text)
+        text = decode_reply(text)
         has_tool_call, has_planning = self._detect_tool_call_markers(text)
 
         if self._should_defer_for_planning(is_first_iteration, has_planning, has_tool_call):
@@ -1348,8 +1321,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             force_approval=force_approval,
             person_approved=person_approved,
         )
-
-        return result
+        return {**result, COMMAND_APPROVED_KEY: person_approved}  # the record of the run says who approved it (#22018)
 
     async def _persist_approval_request(
         self, approval_msg: WorkflowMessage, session_id: str, terminal_session_id: str
@@ -1387,13 +1359,12 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         command: str,
         last_command: dict[str, Any],
         elapsed_time: float,
-        max_wait_time: float,
     ) -> tuple | None:
         """Check for command mismatch in history. Issue #620."""
         if last_command.get("command") == command:
             return None  # Command matched, continue processing
 
-        if elapsed_time > max_wait_time - 3590:
+        if elapsed_time > APPROVAL_MISMATCH_GRACE_SECONDS:
             logger.warning(
                 "Timeout: pending_approval is None but command not found. "
                 "Expected: '%s', Last: '%s'. Breaking after %.1fs.",
@@ -1429,7 +1400,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             return self._check_empty_command_history(elapsed_time)
 
         last_command = command_history[-1]
-        mismatch_result = self._check_command_mismatch(command, last_command, elapsed_time, max_wait_time)
+        mismatch_result = self._check_command_mismatch(command, last_command, elapsed_time)
         if mismatch_result is not None:
             return mismatch_result
 
@@ -1493,7 +1464,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         self,
         terminal_session_id: str,
         command: str,
-        max_wait_time: int = 3600,
+        max_wait_time: int = APPROVAL_LIFETIME_SECONDS,
         poll_interval: float = 0.5,
         command_id: str | None = None,
     ):
@@ -1791,7 +1762,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             WorkflowMessage for interpretation
             Tuple of (exec_result, additional_text) as final item
         """
-        exec_result = _create_execution_result(command, host, result, approved=False)
+        exec_result = _create_execution_result(command, host, result, approved=bool(result.get(COMMAND_APPROVED_KEY)))
 
         interpretation = ""
         async for msg in self._interpret_command_results(
@@ -2179,7 +2150,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         from chat_workflow.delegation import (
             DELEGATION_ENABLED,
             MAX_DELEGATIONS_PER_TURN,
-            run_delegated_subtask,
+            run_delegation_call,
         )
 
         params = tool_call.get("params", {})
@@ -2227,43 +2198,8 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         if ctx is not None and ctx.context is not None:
             ctx.context["delegations_this_turn"] = delegations_this_turn + 1
 
-        agent_type = params.get("agent_type", "research_agent")
-        engine = params.get("engine", "claude_code")
-        depth = int(ctx_dict.get("delegation_depth", 0))
-        from chat_workflow.session_role import DEFAULT_AUTH_ROLE  # noqa: PLC0415
-
-        try:
-            result = await run_delegated_subtask(
-                task,
-                agent_type=agent_type,
-                depth=depth,
-                engine=engine,
-                auth_role=ctx.auth_role if ctx is not None else DEFAULT_AUTH_ROLE,
-                parent=ctx,  # #16950: the child inherits the parent's authority
-            )
-            execution_results.append(
-                {
-                    "tool": "delegate",
-                    "task": task,
-                    "agent_type": agent_type,
-                    "engine": engine,
-                    "status": "completed",
-                    "result": result,
-                }
-            )
-            yield WorkflowMessage(
-                type="delegation",
-                content=f"Subagent ({agent_type}) completed: {result[:200]}",
-                metadata={"message_type": "delegate_tool", "agent_type": agent_type, "engine": engine},
-            )
-        except Exception as exc:
-            logger.warning("[GH#11207] Delegation failed: %s", exc)
-            execution_results.append({"tool": "delegate", "task": task, "status": "error", "error": str(exc)})
-            yield WorkflowMessage(
-                type="error",
-                content=f"Delegation failed: {exc}",
-                metadata={"message_type": "delegate_tool", "error": True},
-            )
+        async for msg in run_delegation_call(task, params, ctx, execution_results):
+            yield msg
 
     # #14469: the browser-tool handling below moved to browser_tool_handler.py
     # to bring this file under its file-size ceiling (see that module's
@@ -2348,6 +2284,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         """
         return format_browser_action_text(tool_name, params, inner, result)
 
+    @declares_tool("web", LOCATION_BACKEND, Permission.MCP_BROWSER_READ, name="web_search", prompt_rank=7)
     async def _handle_web_search_tool(
         self,
         tool_call: dict[str, Any],
@@ -2360,10 +2297,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         Abstracts the multi-step browser flow (navigate → fill → click → get_text)
         into a single tool call so small models don't need to orchestrate it.
         Issue #4261: Wires BEFORE/AFTER_TOOL_EXECUTE and TOOL_ERROR hooks.
-        Issue #14469: declares the same ``MCP_BROWSER_READ`` baseline the
-        ``browser_mcp`` bridge grants an undeclared tool — this abstracts
-        read-only browser navigation (search + read results), never drives
-        arbitrary page state, so it does not need ``MCP_BROWSER_CONTROL``.
+        Issue #14469: ``@declares_tool`` grants ``MCP_BROWSER_READ`` only (read-only, no page-state control).
 
         Yields:
             WorkflowMessage for search execution stages
@@ -2371,7 +2305,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         params = tool_call.get("params", {})
         query = params.get("query", "").strip()
         fetch_full: bool = bool(params.get("fetch_full", False))
-        max_pages: int = min(max(int(params.get("max_pages", 5)), 1), 10)
+        max_pages: int = min(max(int(params.get("max_pages", _SEARCH_MAX)), 1), 10)
         description = tool_call.get("description", f"Web search: {query}")
 
         if not query:
@@ -2506,70 +2440,6 @@ class ToolHandlerMixin(InterpretationTurnMixin):
                 metadata={"tool": tool_name, "error": True},
             )
 
-    async def _handle_llc_tool(
-        self, tool_name, tool_call, execution_results, ctx, session_id: str = "", role: str = "user"
-    ):
-        """Dispatch an LLC work-object tool company-scoped (#11501).
-
-        company_id is the AUTHENTICATED company (``verified_company_id``), never the request context's own
-        ``company_id`` claim; without one the tool is refused (#18430). A missing/invalid context surfaces as a
-        tool error the LLM can react to, rather than a crash.
-
-        #14491: every LLC tool mutates company-scoped work objects (``dispatch_llc_tool`` has no RBAC check of
-        its own), so ``Permission.WORKFLOW_CREATE`` -- the permission this system already uses for "create/mutate
-        a unit of work", held by admin/operator/editor, withheld from analyst/user/readonly -- is declared at
-        BEFORE_TOOL_EXECUTE. Denial returns before ``dispatch_llc_tool`` is ever awaited.
-        """
-        params = tool_call.get("params", {}) or {}
-        _cctx = ctx.context if ctx is not None and ctx.context else {}
-        company_id = _cctx.get(VERIFIED_COMPANY_KEY)
-        # #11501 review: actor for audit/authz comes from the authenticated chat
-        # context, never from LLM-supplied params or the request's own claim.
-        user_id = _cctx.get(VERIFIED_USER_KEY)
-
-        denial = await permission_denial(
-            tool_name, params, session_id, Permission.WORKFLOW_CREATE.value, role, execution_results
-        )
-        if denial is not None:
-            yield denial
-            return
-
-        if (scope_msg := llc_scope_error(tool_name, company_id, execution_results)) is not None:
-            yield scope_msg
-            return
-
-        try:
-            result = await dispatch_llc_tool(tool_name, params, company_id, user_id)
-            # #14284: `output` must stay a str — the offload adapter
-            # (spill_execution_results) type-guards on str before it looks at a
-            # key, so a raw dict here silently defeated it. Serialise at the
-            # producer, matching every other handler's envelope.
-            output_text = json.dumps(result, default=str, ensure_ascii=False)
-            execution_results.append({"tool": tool_name, "status": "success", "output": output_text})
-            entity = result.get("entity_type", "item")
-            entity_id = result.get("entity_id")
-            summary = f"Done ({entity})" + (f" [{entity_id}]" if entity_id else "")
-            yield WorkflowMessage(
-                type="command_output",
-                content=summary,
-                metadata={"tool": tool_name, "status": "success", "result": result},
-            )
-        except LLCToolError as exc:
-            execution_results.append({"tool": tool_name, "status": "error", "error": str(exc)})
-            yield WorkflowMessage(
-                type="error",
-                content=f"{tool_name}: {exc}",
-                metadata={"tool": tool_name, "error": True},
-            )
-        except Exception as exc:  # noqa: BLE001 — surface any service error to the LLM, don't crash the turn
-            logger.error("[#11501] LLC tool %s failed: %s", tool_name, exc)
-            execution_results.append({"tool": tool_name, "status": "error", "error": str(exc)})
-            yield WorkflowMessage(
-                type="error",
-                content=f"{tool_name} failed: {exc}",
-                metadata={"tool": tool_name, "error": True},
-            )
-
     async def _exec_scrape_url(self, params: dict) -> str:
         """Fetch a URL and return markdown content. Issue #7509."""
         from knowledge.query_sanitizer import sanitize_and_wrap_web_content
@@ -2596,9 +2466,11 @@ class ToolHandlerMixin(InterpretationTurnMixin):
 
     async def _exec_crawl_site(self, params: dict) -> str:
         """BFS crawl seed URLs and return a markdown index. Issue #7509."""
+        from knowledge.connectors.claim import ingest_note, new_tally
         from knowledge.connectors.models import ConnectorConfig
         from knowledge.connectors.web_crawler import WebCrawlerConnector
         from knowledge.query_sanitizer import sanitize_and_wrap_web_content
+        from knowledge.write_scope import agent_write_scope
 
         seed_urls: list = params.get("seed_urls", [])
         max_depth: int = int(params.get("max_depth", 1))
@@ -2614,20 +2486,17 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             config={"urls": seed_urls, "max_depth": max_depth, "max_pages": max_pages},
         )
         connector = WebCrawlerConnector(cfg)
-        results = await connector.crawl(
-            seed_urls=seed_urls,
-            max_depth=max_depth,
-            max_pages=max_pages,
-            respect_robots=respect_robots,
-            ingest=ingest,
-            same_origin=same_origin,
-        )
+        tally = new_tally("agent_crawl")
+        with agent_write_scope():  # #18122: ingested pages are the turn's user's own, never an admin's
+            results = await connector.crawl(
+                seed_urls, max_depth, max_pages, respect_robots, ingest, same_origin, sync_result=tally
+            )
         # #12757: crawled page text is untrusted third-party content.
         # #12758: preview by default — expand one page via scrape_url.
         return sanitize_and_wrap_web_content(
             _format_crawl_results(seed_urls, results, preview=bool(params.get("preview", True))),
             ", ".join(seed_urls),
-        )
+        ) + ingest_note(tally, ingest)
 
     async def _exec_map_site(self, params: dict) -> str:
         """Discover URLs for a domain via sitemap or BFS. Issue #7509."""
@@ -2738,25 +2607,25 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         uses (``llm_shared.structured_ops.extract``, #11520) with a single
         free-text ``answer`` field described by the goal instead of a full
         JSON Schema, and the same content-firewall gate ``extract_url()``
-        applies (#10552) before any web content reaches the LLM. ``extract()``
-        auto-chunks input over ``AUTOBOT_EXTRACT_CHUNK_THRESHOLD`` chars — the
-        context-budget-aware cap in place of OpenManus's fixed 2000-char clip.
+        applies (#10552); a withheld page raises (#17820). ``extract()``
+        auto-chunks input over ``AUTOBOT_EXTRACT_CHUNK_THRESHOLD`` chars, the context-budget-aware cap.
         """
         from llm_shared.structured_ops import extract
-        from security.content_firewall import ContentSource, get_content_firewall
+        from security.content_firewall import ContentSource, ContentWithheld, apply_verdict, get_content_firewall
+        from security.detection_modes import TextMode
 
         fw_verdict = await get_content_firewall().inspect(
-            markdown, source=ContentSource.WEB, context_label=url or "live_page"
+            markdown, source=ContentSource.WEB, context_label=url or "live_page", mode=TextMode.READ
         )
-        if fw_verdict.blocked:
-            return f"extract_content blocked by content firewall (risk={fw_verdict.risk.value})"
+        if fw_verdict.blocked or fw_verdict.escalated or fw_verdict.unclean:
+            raise ContentWithheld()
 
         answer_schema = {
             "type": "object",
             "properties": {"answer": {"type": "string", "description": goal}},
             "required": ["answer"],
         }
-        data = await extract(fw_verdict.content, answer_schema)
+        data = await extract(apply_verdict(fw_verdict, markdown), answer_schema)
         answer = data.get("answer", "") if isinstance(data, dict) else str(data)
         header = f"## Extracted from live page{f': {url}' if url else ''}\n\nGoal: {goal}\n\n"
         return header + (answer or "*(nothing relevant found)*")
@@ -2780,7 +2649,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         text = extract_page(html_content, IngestProfile.DOCUMENT, base_url=url or "").text
         return await self._answer_goal_from_markdown(text, url, goal)
 
-    async def _execute_web_search(self, query: str, max_pages: int = 5, session_id: str = "") -> str:
+    async def _execute_web_search(self, query: str, max_pages: int = _SEARCH_MAX, session_id: str = "") -> str:
         """Run a web search and return formatted results. Issue #2306.
 
         Tries the existing Playwright search service first (structured results),
@@ -2799,10 +2668,10 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             if result:
                 return result
         except Exception as e:
-            logger.debug("[Issue #2306] Playwright search unavailable: %s", e)
+            logger.warning("web_search path=playwright-text failed: %s", e)
 
         # Fallback: browser VM with DuckDuckGo HTML
-        return await self._web_search_final_fallback(query, session_id)
+        return await self._web_search_final_fallback(query, session_id, max_pages)
 
     async def _execute_web_search_full(self, query: str, max_pages: int, session_id: str = "") -> str:
         """Search + full-page fetch mode. Issue #7404.
@@ -2822,7 +2691,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         """
         entries = await self._web_search_structured_entries(query, max_pages)
         if not entries:
-            return await self._web_search_final_fallback(query, session_id)
+            return await self._web_search_final_fallback(query, session_id, max_pages)
         enriched = await _fetch_pages_concurrent(entries, max_pages)
         return _format_full_search_results(query, enriched)
 
@@ -2837,29 +2706,35 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         provider_entries = await self._web_search_via_registry(query, max_pages)
         if provider_entries:
             return provider_entries
+        started = time.monotonic()
         try:
             from services.playwright_service import search_web_embedded
 
             result = await search_web_embedded(query, max_results=max_pages)
-            if not result.get("success", False):
-                return []
-            return result.get("results", [])[:max_pages]
+            entries = result.get("results", [])[:max_pages] if result.get("success", False) else []
+            if not entries:
+                reason = result.get("error") or "0 entries"
+                logger.warning("web_search path=playwright failed: %s (%.1fs)", reason, time.monotonic() - started)
+            return entries
         except Exception as exc:
-            logger.debug("[Issue #7404] Playwright structured search unavailable: %s", exc)
+            logger.warning("web_search path=playwright failed: %s (%.1fs)", exc, time.monotonic() - started)
             return []
 
     async def _web_search_via_registry(self, query: str, max_pages: int) -> list[dict]:
         """Search via the provider registry. Returns [] when none configured. #9022/#9023."""
+        started = time.monotonic()
         try:
             from agent_loop.search import registry_search
 
             results = await registry_search(query, count=max_pages)
+            if not results:
+                logger.info("web_search path=registry: 0 entries (%.1fs)", time.monotonic() - started)
             return [r.to_dict() for r in results]
         except Exception as exc:
-            logger.debug("[#9022/#9023] Search provider registry unavailable: %s", exc)
+            logger.warning("web_search path=registry failed: %s (%.1fs)", exc, time.monotonic() - started)
             return []
 
-    async def _web_search_via_playwright(self, query: str, max_results: int = 5) -> str:
+    async def _web_search_via_playwright(self, query: str, max_results: int = _SEARCH_MAX) -> str:
         """Search via the provider registry / Playwright service. Issue #2306.
 
         ``max_results`` (#7479): caller-requested result count. Now sourced from
@@ -2871,15 +2746,9 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         if not entries:
             return ""
 
-        lines = [f'Web search results for "{query}":\n']
-        for i, entry in enumerate(entries[:max_results], 1):
-            title = entry.get("title", "No title")
-            url = entry.get("url", "")
-            snippet = entry.get("snippet", entry.get("description", ""))
-            lines.append(f"{i}. **{title}**\n   {url}\n   {snippet}\n")
-        return "\n".join(lines)
+        return format_search_entries(query, entries, max_results)
 
-    async def _web_search_final_fallback(self, query: str, session_id: str = "") -> str:
+    async def _web_search_final_fallback(self, query: str, session_id: str = "", max_pages: int = _SEARCH_MAX) -> str:
         """Browser-VM last resort with actionable guidance instead of silence (#11665).
 
         When the registry and Playwright yielded nothing and even the browser
@@ -2888,49 +2757,31 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         configuration that unlocks topic search.
         """
         try:
-            result = await self._web_search_via_browser_vm(query, session_id)
+            result = await self._web_search_via_browser_vm(query, session_id, max_pages)
             if result:
                 return result
         except Exception as exc:
-            logger.debug("[#11665] Browser VM search fallback unavailable: %s", exc)
+            logger.warning("web_search path=browser-vm failed: %s", exc)
         return _search_unavailable_message(query)
 
-    async def _web_search_via_browser_vm(self, query: str, session_id: str = "") -> str:
-        """Fallback: search via browser VM DuckDuckGo HTML page. Issue #2306."""
-        from urllib.parse import (  # stdlib — lazy to match surrounding pattern
-            quote_plus,
-        )
+    async def _web_search_via_browser_vm(self, query: str, session_id: str = "", max_pages: int = _SEARCH_MAX) -> str:
+        """Fallback: browser VM DuckDuckGo HTML page; entries, else flagged page text. #2306, #23512."""
+        from urllib.parse import quote_plus  # stdlib — lazy to match surrounding pattern
 
-        from api.browser_mcp import (  # lazy to avoid circular import
-            DEFAULT_BROWSER_SESSION_ID,
-            send_to_browser_vm,
-        )
+        from api.browser_mcp import DEFAULT_BROWSER_SESSION_ID, send_to_browser_vm  # lazy: circular import
 
         search_url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
         # #11539: route through this conversation's isolated browser context.
         vm_session_id = session_id or DEFAULT_BROWSER_SESSION_ID
-
         nav_result = await send_to_browser_vm("navigate", {"url": search_url}, session_id=vm_session_id)
         if not nav_result.get("success", True):
             raise RuntimeError(f"Failed to navigate to search page: {nav_result.get('error', 'unknown')}")
 
-        # Try results div first, then fall back to body
-        for selector in ("div.results", "body"):
-            text_result = await send_to_browser_vm(
-                "get_text",
-                {"selector": selector},
-                session_id=vm_session_id,
-            )
-            inner = text_result.get("result", text_result)
-            raw_text = inner.get("text", "")
-            if raw_text:
-                max_len = 3000
-                truncated = raw_text[:max_len]
-                if len(raw_text) > max_len:
-                    truncated += "\n\n... [results truncated]"
-                return f'Web search results for "{query}":\n\n{truncated}'
-
-        return f"No search results found for: {query}"
+        html_content, _ = await self._capture_live_page_snapshot(vm_session_id)
+        capped = cap_entries(parse_search_entries(html_content, max_pages))
+        if capped:
+            return format_search_entries(query, capped, max_pages)
+        return await page_text_fallback(query, vm_session_id)
 
     def _build_execution_summary(self, execution_results: list[dict[str, Any]]) -> WorkflowMessage:
         """Build execution summary message from results. Issue #620."""
@@ -3130,7 +2981,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         # to the existing llc/services. Handled here (not via _builtin_route)
         # because the handler needs ctx.context["company_id"], which the uniform
         # route does not receive.
-        if tool_name in LLC_TOOL_NAMES:
+        if tool_name in module_tool_schemas():
             if ctx is not None:
                 ctx.consecutive_invalid_tool_calls = 0
             validation_msg = _schema_error_message(tool_name, tool_call, execution_results)
@@ -3252,6 +3103,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         # Issue #2305/#2310: Report unknown tool and track consecutive failures.
         yield self._build_unknown_tool_error(tool_name, ctx, execution_results)
 
+    @declares_tool("system", LOCATION_BACKEND, Permission.SHELL_EXECUTE, name="execute_command", listed=False)
     async def _dispatch_execute_command(
         self,
         tool_call: dict[str, Any],

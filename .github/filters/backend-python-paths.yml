@@ -74,8 +74,11 @@ deps:
   - 'autobot_shared/pyproject.toml'
   - 'autobot-frontend/package*.json'
   - 'libs/autobot-ui/package*.json'  # #18890: the shared UI kit is audited by the same gate
+  - 'pipeline-scripts/npm_audit_gate.py'  # #23520: the frontend audit gate runs in dependency-security now
+  - 'pipeline-scripts/npm_audit_exceptions.py'  # #23520: the gate's recorded exceptions
 
-# ci.yml AI security review gate, output `reviewable`.
+# Output `reviewable`. The ci.yml AI security review job it fed is gone (#23575: CI runs no Claude job), but the key
+# stays: filters_moved_intact_18208_test pins every pattern the pre-#15360 gates read, and no entry leaves without a tombstone.
 reviewable:
   - *backend_python
   - 'ansible/**'

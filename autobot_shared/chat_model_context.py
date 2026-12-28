@@ -21,6 +21,7 @@ from contextvars import ContextVar
 from autobot_shared.env_utils import env_raw
 from autobot_shared.gpu_telemetry import query_nvidia_gpus
 from autobot_shared.network_utils import is_local_host
+from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import ModelConfig
 from autobot_shared.verifier_model import model_listed
 
@@ -136,6 +137,19 @@ def chat_context_options(model: str | None, *, reuses_chat: bool = False) -> dic
     return options
 
 
+def chat_keep_alive_field(model: str | None, *, reuses_chat: bool = False) -> dict[str, str]:
+    """Ollama's top-level ``keep_alive`` (NOT an ``options`` key) for a request to the chat model, else ``{}`` (#22809).
+
+    Same gate as ``chat_context_options``: every caller of the chat model sends the same value, otherwise a call with
+    its own idle timeout changes when the resident model is unloaded. Unset leaves the server's default in force.
+    """
+    from autobot_shared.env_utils import blank_to_none
+    from autobot_shared.ssot_config import config
+
+    value = blank_to_none(config.llm.llm_keep_alive)
+    return {"keep_alive": value} if value and (reuses_chat or is_chat_model(model)) else {}
+
+
 #: Per-session thinking preference (the conversation's toggle), kept for the calls of that session that carry no
 #: request context (the command-interpretation pass). Bounded: the oldest session is dropped past the cap.
 _THINKING_SESSIONS_MAX = 256
@@ -185,6 +199,6 @@ def chat_think_field(thinking_enabled: bool, supports_thinking: bool) -> dict[st
 
 def interpretation_llm_options(model: str | None) -> dict[str, float | int | None]:
     """The options of a command-interpretation call; the chat model is asked with the chat's options (#21878)."""
-    options: dict[str, float | int | None] = {"temperature": 0.7, "top_p": 0.9}
+    options: dict[str, float | int | None] = {"temperature": config.llm_temperature, "top_p": config.llm_top_p}
     options.update(chat_context_options(model) or {"num_ctx": ModelConfig.DEFAULT_NUM_CTX})
     return options

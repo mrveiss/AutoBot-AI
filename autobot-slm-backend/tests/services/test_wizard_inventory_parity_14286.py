@@ -92,6 +92,11 @@ def _load():
         "services.role_manifest_shape",
         "services.playbook_output_stream",
         "services.ssh_utils",
+        "services.playbook_code_source_gate",  # #23144
+        "services.process_group",  # #23144
+        "services.rollback_target",  # #23144
+        "services.code_tree_lock",  # #14570
+        "services.role_settings",  # #23461
     )
     saved = {name: sys.modules.get(name) for name in touched}
     try:

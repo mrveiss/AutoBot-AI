@@ -52,7 +52,7 @@ defineProps<{ state: ConversationState; icon: IconName; label: string }>()
   border-color: color-mix(in srgb, var(--voice-tone) 50%, transparent);
 }
 .voice-state__label { color: var(--aui-color-text-muted); }
-.voice-state__label--listening { color: var(--aui-color-error); }
+.voice-state__label--listening { color: var(--aui-color-error-text); }
 .voice-state__label--processing { color: var(--aui-color-info); }
 .voice-state__label--speaking { color: var(--aui-color-success); }
 

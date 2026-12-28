@@ -130,10 +130,17 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         "#21202 -- the per-command interpretation compare-and-set (absent -> turn:<token> -> done): a state "
         "transition, no holder renews it and its TTL is garbage collection only. Not a work claim.",
     ),
+    "autobot_shared/redis_utils.py": (
+        1,
+        "#21304 -- COMPARE_AND_SET_EX_LUA: a generic compare-and-set helper, not an acquire. Acquires stay "
+        "registered at each caller's own SET NX site.",
+    ),
     "autobot-backend/llc/scheduler/dispatch_gate.py": (
         1,
-        "#21212 -- budget-refusal dedup marker (idempotency, not a lease): SET NX EX records a refused "
-        "dispatch once. No holder, no renewal, its TTL is garbage collection only.",
+        "#21212/#21304 -- budget-refusal dedup claim (idempotency, not a lease): a short SET NX EX holding a "
+        "per-call token claims the episode before the row is written; a failed write releases it by "
+        "compare-and-delete on the token and the commit extends it by compare-and-set on the token to the "
+        "dedup TTL. No holder, no renewal, its TTL is garbage collection only.",
     ),
     "autobot_shared/membership_epoch.py": (
         1,
@@ -169,6 +176,11 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         1,
         "#14143 — inbound message dedup keyed by platform/channel/message id.",
     ),
+    "autobot-backend/services/mcp_approval_grant.py": (
+        1,
+        "#23347 -- spends a single-use approval token (SET NX EX on its MAC) so a replayed header is refused. "
+        "No holder, no renewal, nothing released; not a work claim.",
+    ),
     "autobot-backend/services/run_jwt.py": (
         1,
         "#7677 — a refreshed JTI's denylist entry, so an old token is one-use.",
@@ -180,6 +192,19 @@ _ALLOWED: dict[str, tuple[int, str]] = {
     "autobot-backend/utils/celery_reliability.py": (
         1,
         "#11607 — Celery task dedup by task id.",
+    ),
+    "autobot-backend/api/codebase_analytics/progress_tracker.py": (
+        1,
+        "#18764 -- a guarded save, not a lock: the script writes a task's record unless the saved one is already "
+        "finished, and gives it a lifetime. Nothing is acquired, held or released, and it names no owner.",
+    ),
+    "autobot-backend/api/codebase_analytics/index_dedup.py": (
+        3,
+        "#22435, tracked fork until #23236 -- one index run per source across workers: the run claim "
+        "acquired with its last-owner mark (one script), its renew-or-revive script, and the holderless "
+        "admission mark. work_claims has no "
+        "fencing record that outlives a claim and no guarded write in the analytics database, so a lapsed run "
+        "could not be told from a superseded one.",
     ),
     "autobot_shared/coordination/work_claims_lua.py": (
         2,

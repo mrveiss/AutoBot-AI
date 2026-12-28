@@ -198,11 +198,11 @@ async def test_a_non_shallow_repo_is_unaffected_by_the_guard(tmp_path) -> None:
     assert plan.delete == ["gone.py"]
 
 
-def test_update_all_nodes_playbook_clones_code_source_at_full_depth() -> None:
+def test_update_all_nodes_playbook_syncs_code_source_at_full_depth() -> None:
     """The other half of the fix (#16310): even with the guard above, a
     permanently-shallow pre-flight checkout would refuse bootstrap on EVERY
-    run forever, never actually cleaning up a target. The clone itself must
-    not ask for `depth:`, matching pre-flight-code-sync.yml and
+    run forever, never actually cleaning up a target. The sync itself must
+    not ask for a depth, matching pre-flight-code-sync.yml and
     provision-fleet-roles.yml, which already clone the same repo in full."""
     import yaml
 
@@ -210,7 +210,9 @@ def test_update_all_nodes_playbook_clones_code_source_at_full_depth() -> None:
     playbook = yaml.safe_load(playbook_path.read_text(encoding="utf-8"))
 
     tasks = [t for play in playbook for t in play.get("tasks", [])]
-    clone_tasks = [t for t in tasks if isinstance(t.get("git"), dict) and t["git"].get("dest") == "{{ git_repo_root }}"]
-    assert clone_tasks, "the code_source pre-flight clone task is no longer named/shaped as expected"
-    for task in clone_tasks:
-        assert "depth" not in task["git"], f"{task.get('name')}: shallow clone breaks sync_deletions bootstrap (#16310)"
+    # #14570: the sync is a script now, because it takes the checkout's lock.
+    syncs = [t for t in tasks if "sync_code_tree.sh" in str(t.get("ansible.builtin.script", ""))]
+    assert syncs, "the code_source pre-flight sync task is no longer named/shaped as expected"
+    script = (playbook_path.parents[2] / "scripts" / "sync_code_tree.sh").read_text(encoding="utf-8")
+    assert "fetch --prune origin" in script and "clone" not in script
+    assert "--depth" not in script, "a shallow fetch breaks sync_deletions bootstrap (#16310)"

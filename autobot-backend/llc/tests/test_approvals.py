@@ -60,6 +60,7 @@ def _make_approval(
     a.context = payload or {}
     a.decided_by_user = str(decided_by) if decided_by else None
     a.decided_at = decided_at
+    a.expires_at = None
     a.created_at = datetime.now(timezone.utc)
     a.updated_at = datetime.now(timezone.utc)
     return a

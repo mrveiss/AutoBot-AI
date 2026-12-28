@@ -29,13 +29,15 @@ if TYPE_CHECKING:
 from autobot_shared.error_boundaries import error_boundary, get_error_boundary_manager
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_management.types import DATABASE_MAPPING
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config as ssot_config
 from config.manager import get_config_manager
+from knowledge import chroma_settings
 from knowledge.backends import BaseCollection, get_async_default_client, get_default_client
 from knowledge.embedding_space_binding import initial_collection
 from knowledge.fact_stream import FACT_KEY_PATTERN, fact_keys_only, is_fact_key
 from knowledge.index_scope import configured_kb_index_name
-from services.provider_key_vault import resolve_provider_key
+from knowledge.rotating_llama_models import new_anthropic_llm, new_openai_embedding, new_openai_llm
 from utils.knowledge_base_timeouts import kb_timeouts
 
 logger = get_logger(__name__)
@@ -56,8 +58,7 @@ def _extract_embedding_model_from_metadata(
         return None
 
     try:
-        if isinstance(metadata_json, bytes):
-            metadata_json = metadata_json.decode("utf-8")
+        metadata_json = decode_redis_value(metadata_json)
         metadata = json.loads(metadata_json)
         return metadata.get("embedding_model")
     except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
@@ -87,14 +88,10 @@ class KnowledgeBaseCore:
 
     def _init_chromadb_config(self) -> None:
         """Initialize ChromaDB configuration (Issue #398: extracted)."""
-        self.chromadb_path = self.config_manager.get("memory.chromadb.path", "data/chromadb")
-        configured = self.config_manager.get("memory.chromadb.collection_name", "autobot_memory")
+        self.chromadb_path, configured = chroma_settings.settings_for_start(self.config_manager)
         self.chromadb_collection = initial_collection(self, configured)  # a switched space wins (#19379)
-        # Issue #72: HNSW parameters optimized for 545K+ vectors
-        self.hnsw_space = self.config_manager.get("memory.chromadb.hnsw.space", "cosine")
-        self.hnsw_construction_ef = self.config_manager.get("memory.chromadb.hnsw.construction_ef", 300)
-        self.hnsw_search_ef = self.config_manager.get("memory.chromadb.hnsw.search_ef", 100)
-        self.hnsw_m = self.config_manager.get("memory.chromadb.hnsw.M", 32)
+        hnsw = chroma_settings.hnsw_settings(self.config_manager)
+        self.hnsw_space, self.hnsw_construction_ef, self.hnsw_search_ef, self.hnsw_m = hnsw
         # Issue #8155: SQ8 scalar quantization — opt-in via AUTOBOT_HNSW_QUANTIZATION_TYPE=sq.
         # Empty string (default) disables quantization (safe for ChromaDB 1.5.x which rejects
         # the key; non-empty value is added to hnsw_metadata and tried at collection creation).
@@ -214,21 +211,9 @@ class KnowledgeBaseCore:
                 base_url=endpoint,
             )
         elif provider == "openai":
-            from llama_index.llms.openai import OpenAI as LlamaIndexOpenAI
-
-            Settings.llm = LlamaIndexOpenAI(
-                model=model,
-                api_key=resolve_provider_key("OPENAI_API_KEY", ssot_config.llm.openai_api_key),
-                timeout=timeout,
-            )
+            Settings.llm = new_openai_llm(model, timeout)
         elif provider == "anthropic":
-            from llama_index.llms.anthropic import Anthropic as LlamaIndexAnthropic
-
-            Settings.llm = LlamaIndexAnthropic(
-                model=model,
-                api_key=resolve_provider_key("ANTHROPIC_API_KEY", ssot_config.llm.anthropic_api_key),
-                timeout=timeout,
-            )
+            Settings.llm = new_anthropic_llm(model, timeout)
         else:
             raise ValueError(f"Unsupported LlamaIndex LLM provider: {provider}")
 
@@ -256,12 +241,7 @@ class KnowledgeBaseCore:
             )
             return 768  # nomic-embed-text dimensions
         elif provider == "openai":
-            from llama_index.embeddings.openai import OpenAIEmbedding
-
-            Settings.embed_model = OpenAIEmbedding(
-                model=model_name,
-                api_key=resolve_provider_key("OPENAI_API_KEY", ssot_config.llm.openai_api_key),
-            )
+            Settings.embed_model = new_openai_embedding(model_name)
             # OpenAI text-embedding-3-small: 1536, text-embedding-3-large: 3072
             return 1536
         else:
@@ -421,7 +401,8 @@ class KnowledgeBaseCore:
         try:
             chroma_path = Path(self.chromadb_path)
             logger.info("Initializing ChromaDB at path: %s", chroma_path)
-
+            named = chroma_settings.configured_collection(self.config_manager)
+            await chroma_settings.refuse_if_vectors_would_be_hidden(self.chromadb_path, named, self.chromadb_collection)
             chroma_client = get_default_client(db_path=str(chroma_path), allow_reset=False, anonymized_telemetry=False)
 
             hnsw_metadata = self._build_hnsw_metadata()
@@ -567,6 +548,10 @@ class KnowledgeBaseCore:
             raise RuntimeError("KnowledgeBase.redis() called before initialize() completed")
         return self._aioredis_client
 
+    def redis_ready(self) -> bool:
+        """Whether ``redis()`` has a client to return; never raises (#23547)."""
+        return bool(getattr(self, "_aioredis_client", None))
+
     async def ping_redis(self) -> str:
         """Test Redis connection"""
         self.ensure_initialized()
@@ -586,9 +571,7 @@ class KnowledgeBaseCore:
             return []
 
         try:
-            keys = []
-            for key in self.redis_client.scan_iter(match=pattern):
-                keys.append(key.decode("utf-8") if isinstance(key, bytes) else str(key))
+            keys = [decode_redis_value(key) for key in self.redis_client.scan_iter(match=pattern)]
             return fact_keys_only(keys) if pattern == FACT_KEY_PATTERN else keys
         except Exception as e:
             logger.error("Error scanning Redis keys: %s", e)
@@ -601,12 +584,7 @@ class KnowledgeBaseCore:
             return []
 
         try:
-            keys = []
-            async for key in self.redis().scan_iter(match=pattern):
-                if isinstance(key, bytes):
-                    keys.append(key.decode("utf-8"))
-                else:
-                    keys.append(str(key))
+            keys = [decode_redis_value(key) async for key in self.redis().scan_iter(match=pattern)]
 
             logger.debug("Scanned %d keys matching pattern '%s'", len(keys), pattern)
             return fact_keys_only(keys) if pattern == FACT_KEY_PATTERN else keys

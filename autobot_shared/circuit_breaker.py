@@ -9,6 +9,7 @@ Prevents cascading failures by automatically stopping calls to failing services
 """
 
 import asyncio
+import inspect
 import statistics
 import time
 from dataclasses import dataclass
@@ -322,13 +323,10 @@ class CircuitBreaker:
 
         try:
             # Execute with timeout
-            if asyncio.iscoroutinefunction(func):
+            if inspect.iscoroutinefunction(func):
                 result = await asyncio.wait_for(func(*args, **kwargs), timeout=self.config.timeout)
             else:
-                result = await asyncio.wait_for(
-                    asyncio.to_thread(func, *args, **kwargs),
-                    timeout=self.config.timeout,
-                )
+                result = await asyncio.wait_for(asyncio.to_thread(func, *args, **kwargs), timeout=self.config.timeout)
 
             duration = time.time() - start_time
             self._record_success(duration)

@@ -11,6 +11,7 @@ two declarations should share a parent (or extracted base/Mixin) but
 do not.  Sibling to #6661's *broken* inheritance detector.
 """
 
+import asyncio
 import importlib.util
 import textwrap
 from pathlib import Path
@@ -24,13 +25,7 @@ def _load_detector_module():
         "autobot-backend/code_analysis/src/anti_pattern_detector.py",
     )
     mod = importlib.util.module_from_spec(spec)
-    try:
-        spec.loader.exec_module(mod)
-    except Exception as exc:  # pragma: no cover
-        pytest.skip(f"AntiPatternDetector dep chain unavailable: {exc}")
-    # Pre-existing latent NameError on line 273 — see #6733.
-    if not hasattr(mod, "config"):
-        mod.config = None
+    spec.loader.exec_module(mod)
     return mod
 
 
@@ -552,7 +547,7 @@ async def test_composable_opportunity_loading_pattern(tmp_path):
     apd = _load_detector_module()
     comp_dir = _make_vue_root(tmp_path)
     for i in range(6):
-        (comp_dir / f"Widget{i}.vue").write_text(_LOADING_ERROR_VUE, encoding="utf-8")
+        await asyncio.to_thread((comp_dir / f"Widget{i}.vue").write_text, _LOADING_ERROR_VUE, encoding="utf-8")
 
     detector = apd.AntiPatternDetector()
     findings = await detector._detect_composable_opportunities(str(tmp_path))
@@ -569,7 +564,7 @@ async def test_composable_opportunity_below_threshold(tmp_path):
     apd = _load_detector_module()
     comp_dir = _make_vue_root(tmp_path)
     for i in range(4):
-        (comp_dir / f"Widget{i}.vue").write_text(_LOADING_ERROR_VUE, encoding="utf-8")
+        await asyncio.to_thread((comp_dir / f"Widget{i}.vue").write_text, _LOADING_ERROR_VUE, encoding="utf-8")
 
     detector = apd.AntiPatternDetector()
     findings = await detector._detect_composable_opportunities(str(tmp_path))
@@ -585,9 +580,9 @@ async def test_composable_opportunity_different_patterns_not_clustered(tmp_path)
     comp_dir = _make_vue_root(tmp_path)
     # 4 loading+error, 4 count+computed — neither group reaches threshold alone
     for i in range(4):
-        (comp_dir / f"LoadWidget{i}.vue").write_text(_LOADING_ERROR_VUE, encoding="utf-8")
+        await asyncio.to_thread((comp_dir / f"LoadWidget{i}.vue").write_text, _LOADING_ERROR_VUE, encoding="utf-8")
     for i in range(4):
-        (comp_dir / f"CountWidget{i}.vue").write_text(_DIFFERENT_PATTERN_VUE, encoding="utf-8")
+        await asyncio.to_thread((comp_dir / f"CountWidget{i}.vue").write_text, _DIFFERENT_PATTERN_VUE, encoding="utf-8")
 
     detector = apd.AntiPatternDetector()
     findings = await detector._detect_composable_opportunities(str(tmp_path))
@@ -605,9 +600,9 @@ async def test_composable_opportunity_excludes_composables_dir(tmp_path):
     composable_dir.mkdir()
     # 6 files in composables/ plus 3 outside — only outside 3 count; below threshold
     for i in range(6):
-        (composable_dir / f"use{i}.vue").write_text(_LOADING_ERROR_VUE, encoding="utf-8")
+        await asyncio.to_thread((composable_dir / f"use{i}.vue").write_text, _LOADING_ERROR_VUE, encoding="utf-8")
     for i in range(3):
-        (comp_dir / f"Widget{i}.vue").write_text(_LOADING_ERROR_VUE, encoding="utf-8")
+        await asyncio.to_thread((comp_dir / f"Widget{i}.vue").write_text, _LOADING_ERROR_VUE, encoding="utf-8")
 
     detector = apd.AntiPatternDetector()
     findings = await detector._detect_composable_opportunities(str(tmp_path))

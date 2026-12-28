@@ -126,8 +126,10 @@ User: "what processes are using the most CPU?"
 
 User: "find all Python files in backend"
 ```
-<TOOL_CALL name="execute_command" params='{"command":"find backend -name '*.py' -type f","host":"main"}'>Find Python files</TOOL_CALL>
+<TOOL_CALL name="execute_command" params='{"command":"find backend -name \"*.py\" -type f","host":"main"}'>Find Python files</TOOL_CALL>
 ```
+
+Quoting rule: `params` is strict JSON, so escape every double quote inside a value as `\"`; never put a single quote around the value of `params` itself and another inside it.
 
 User: "go to example.com and take a screenshot"
 {{ browser_flow_example }}
@@ -186,7 +188,7 @@ User: "scan the local network and show what services are running"
 Step 1 response:
 ```
 Scanning the local network first.
-<TOOL_CALL name="execute_command" params='{"command":"ip route | grep default | awk \"{print $3}\""}'>Get default gateway</TOOL_CALL>
+<TOOL_CALL name="execute_command" params='{"command":"ip route show default"}'>Get default gateway</TOOL_CALL>
 ```
 
 After step 1 results, step 2 response:

@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Tool-effect facts are declared once and every consumer's tools exist in the catalogue (#18294)."""
 
+import ast
 import sys
 from pathlib import Path
 
@@ -80,6 +81,41 @@ def test_every_mutating_tool_is_reachable_through_a_declared_category():
         assert any(
             match_tool_name(tool, tools, word_boundary=True) for tools in APPROVAL_CATEGORY_TOOLS.values()
         ), f"{tool} is mutating but no approval category names it"
+
+
+def test_desktop_actuation_is_mutating_and_gated_and_observation_is_a_read():
+    """#21920: the mouse/keyboard tools are sensitive and mutating; status/screenshot/observe are explicit reads."""
+    from autobot_shared.tool_catalogue import DESKTOP_ACTION_TOOLS, DESKTOP_READ_TOOLS
+
+    assert set(DESKTOP_ACTION_TOOLS) == {"desktop_mouse_click", "desktop_keyboard_type", "desktop_special_key"}
+    for tool in DESKTOP_ACTION_TOOLS:
+        assert tool in SENSITIVE_TOOLS and has_effect(tool, ToolEffect.MUTATING), tool
+    for tool in DESKTOP_READ_TOOLS:
+        assert has_effect(tool, ToolEffect.READ) and match_tool_name(tool, SENSITIVE_TOOLS) is None, tool
+
+
+def _declared_vnc_tool_names() -> set:
+    """First element of each tuple in VNC_MCP_TOOL_DEFINITIONS, read by ast (no import of the module)."""
+    source = (Path(_BACKEND) / "api" / "vnc_mcp.py").read_text(encoding="utf-8")
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "VNC_MCP_TOOL_DEFINITIONS" for t in node.targets
+        ):
+            return {
+                entry.elts[0].value
+                for entry in node.value.elts
+                if isinstance(entry, ast.Tuple) and isinstance(entry.elts[0], ast.Constant)
+            }
+    return set()
+
+
+def test_every_desktop_mcp_tool_is_classified():
+    """#21920: a tool added to api/vnc_mcp.py without a catalogue entry fails here, not silently ungated."""
+    from autobot_shared.tool_catalogue import DESKTOP_ACTION_TOOLS, DESKTOP_READ_TOOLS
+
+    declared = _declared_vnc_tool_names()
+    assert declared, "parsed no tool names from VNC_MCP_TOOL_DEFINITIONS"
+    assert declared == set(DESKTOP_ACTION_TOOLS) | set(DESKTOP_READ_TOOLS)
 
 
 def test_no_read_or_poll_tool_is_approval_gated():

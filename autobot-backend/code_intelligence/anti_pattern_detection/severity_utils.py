@@ -187,6 +187,24 @@ def get_data_clump_severity(occurrence_count: int) -> AntiPatternSeverity:
     return AntiPatternSeverity.LOW
 
 
+def get_double_load_severity(rule: str) -> AntiPatternSeverity:
+    """
+    Calculate severity for a double-load finding (#22946).
+
+    Args:
+        rule: ``retry_after_failed_import``, ``module_re_execution``, ``two_import_names``
+            or ``eager_heavy_import``
+
+    Returns:
+        HIGH for a retried import, MEDIUM for re-execution or a second name, LOW for an eager heavy import
+    """
+    if rule == "retry_after_failed_import":
+        return AntiPatternSeverity.HIGH
+    if rule in ("module_re_execution", "two_import_names"):
+        return AntiPatternSeverity.MEDIUM
+    return AntiPatternSeverity.LOW
+
+
 def severity_to_numeric(severity: AntiPatternSeverity) -> int:
     """
     Convert severity to numeric value for sorting/comparison.

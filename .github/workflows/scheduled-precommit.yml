@@ -18,5 +18,8 @@ permissions:
 jobs:
   precommit-sweep:
     uses: ./.github/workflows/_gate-precommit.yml
+    with:
+      # #23520: the nightly sweep keeps the full hook set; ci.yml's skips the hooks code-quality already runs.
+      full_hook_set: true
     permissions:
       contents: read

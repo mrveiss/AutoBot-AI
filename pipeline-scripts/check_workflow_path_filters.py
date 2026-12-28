@@ -18,7 +18,7 @@ copies are unavoidable. This guard is what stops them being *silent*.
 
 #18208 MOVED THE FILTERS' CONSUMER. ci.yml has one `changes` job that loads every file in
 `.github/filters/`, and no `on.*.paths` of its own, so the per-workflow `paths:` copies of the
-canonical sets that this guard policed (security, ai-security-review, startup-import-smoke,
+canonical sets that this guard policed (security, startup-import-smoke,
 api-wiring, code-quality, verify-generated-types) no longer exist. What is left to police:
 the two workflows that still carry a literal copy (``INLINE_CONSUMERS``), the one filter key in
 `gate-paths.yml` that is a copy of the canonical set (``FILTER_KEY_COPIES``), and the
@@ -79,9 +79,10 @@ FILTERS_DIR = Path(".github/filters")
 # events that mean "backend Python changed", or in NOT_CONSUMERS below with the
 # reason it is not. There is no third state, so nothing falls off the list by
 # being forgotten.
-INLINE_CONSUMERS: dict[str, tuple[str, ...]] = {
-    "phase_validation.yml": ("push",),
-}
+#
+# Empty since a push to main started no CI (owner rule 2026-12-09): phase_validation.yml, the last
+# inline copy, lost its `on.push.paths` and is selected by the satellite key (FILTER_KEY_COPIES).
+INLINE_CONSUMERS: dict[str, tuple[str, ...]] = {}
 
 # Filter files whose KEYS are literal copies of the canonical set (#18208). A key here must
 # contain every canonical entry, exactly as an `on.*.paths` copy above must. `security_scope` is
@@ -100,6 +101,11 @@ FILTER_KEY_COPIES: dict[str, tuple[str, ...]] = {
 # consumers of the canonical set. Recorded so a reader can see they were
 # considered rather than missed.
 NOT_CONSUMERS: dict[str, str] = {
+    "phase_validation.yml": (
+        "dispatched by the stack fan-out from the `phase_validation` key of satellite-paths.yml, which "
+        "FILTER_KEY_COPIES keeps equal to the canonical set; it declares no `on.*.paths` of its own "
+        "since a push to main starts no CI (owner rule 2026-12-09)."
+    ),
     "ci.yml": (
         "the one workflow whose `changes` job loads this file by path (#18208). It declares NO "
         "`paths:` of its own, deliberately -- a workflow that publishes required contexts and "
@@ -169,7 +175,7 @@ SHARED_TREE_WATCHERS: dict[str, tuple[str, ...]] = {
 }
 
 # `paths:` on these events must stay ABSENT for these workflows (#12934). ci.yml has no `pull_request`
-# trigger since #20825 (the PR coordinator dispatches it), so the events left to police are the three
+# trigger since #20825 (the PR coordinator dispatches it), so the events left to police are the two
 # that still start it.
 _CI_ABSENCE_REASON = (
     "#12934: a path-filtered required check never triggers, and an absent required context is "
@@ -177,7 +183,7 @@ _CI_ABSENCE_REASON = (
     "gates have work is decided by the `changes` job instead."
 )
 REQUIRED_ABSENT_PATHS: dict[str, tuple[tuple[str, ...], str]] = {
-    "ci.yml": (("push", "merge_group", "workflow_dispatch"), _CI_ABSENCE_REASON),
+    "ci.yml": (("merge_group", "workflow_dispatch"), _CI_ABSENCE_REASON),
 }
 
 
@@ -480,9 +486,10 @@ def main(argv: list[str] | None = None) -> int:
     failures += cq_failures
 
     checked = inline_checked + copy_checked
-    if inline_checked == 0 or copy_checked == 0 or shared_checked == 0:
+    # INLINE_CONSUMERS is legitimately empty (no workflow filters a trigger on the set any more).
+    if copy_checked == 0 or shared_checked == 0:
         print(  # noqa: print
-            f"\n  FAIL   {inline_checked} inline path list(s), {copy_checked} filter-key copie(s) "
+            f"\n  FAIL   {copy_checked} filter-key copie(s) "
             f"and {shared_checked} shared-tree watcher(s) were checked -- a zero on any side "
             "means the guard scanned nothing"
         )

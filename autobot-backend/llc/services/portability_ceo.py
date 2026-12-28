@@ -108,7 +108,12 @@ async def _landed_designee(
 
 
 async def settle_imported_ceo(
-    session: AsyncSession, template: Dict[str, Any], company_id: uuid.UUID, landed: Dict[str, str]
+    session: AsyncSession,
+    template: Dict[str, Any],
+    company_id: uuid.UUID,
+    landed: Dict[str, str],
+    *,
+    actor_user_id: Optional[str] = None,
 ) -> None:
     """Give the imported company exactly one CEO, in the import's transaction.
 
@@ -118,6 +123,8 @@ async def settle_imported_ceo(
     designation, designates the re-slugged imported default node, or provisions
     a fresh default when the template carried no CEO. Last, a default CEO node
     left beside that designation is demoted to a normal agent (#19643).
+
+    The CEO rows name *actor_user_id*, the user who ran the import (#20101); none is the system's act.
     """
     service = CompanyCEOService()
     org = await session.get(Organization, company_id)
@@ -125,9 +132,10 @@ async def settle_imported_ceo(
     if parent_org_id is None and await service.designation(session, company_id) is None:
         designee = await _landed_designee(session, template, company_id, landed)
         if designee is not None:
-            await service.set_ceo(session, company_id, RoleHolderType.AGENT.value, designee)
+            holder = RoleHolderType.AGENT.value
+            await service.set_ceo(session, company_id, holder, designee, actor_user_id=actor_user_id)
             logger.info("Imported company %s keeps its template's CEO %s", company_id, designee)
-    await service.sync_with_parent(session, company_id, parent_org_id)
+    await service.sync_with_parent(session, company_id, parent_org_id, actor_user_id=actor_user_id)
     await demote_surplus_ceo(session, template, company_id, landed)
 
 

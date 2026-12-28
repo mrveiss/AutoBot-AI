@@ -26,10 +26,15 @@ from ai_hardware_accelerator import (
     accelerated_embedding_generation,
     get_ai_accelerator,
 )
-from autobot_shared.embedding_model import EmbeddingUnavailableError, raise_if_embedding_refused
+from autobot_shared.embedding_model import (
+    EmbeddingUnavailableError,
+    TransientEmbeddingError,
+    raise_if_embedding_refused,
+)
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.singleton_factory import async_lazy_singleton
 from autobot_shared.ssot_config import config
 from config import config_manager as cfg
 
@@ -44,13 +49,14 @@ from knowledge.index_embedding_space import (
 )
 from knowledge.quarantine import servable_unquarantined, with_quarantine
 from knowledge_factory import get_knowledge_base_async
+from npu_cpu_fallback import cpu_search, cpu_search_or_error
 
 # Issue #387: GPU-accelerated vector search
 from utils.gpu_vector_search import (
     FAISS_AVAILABLE,
-    FAISS_GPU_AVAILABLE,
     HybridVectorSearch,
     VectorSearchConfig,
+    faiss_gpu_available,
     get_hybrid_vector_search,
 )
 
@@ -147,11 +153,6 @@ def _convert_chroma_results(
 ) -> List[MultiModalSearchResult]:
     """Convert ChromaDB search results to MultiModalSearchResult objects (Issue #315).
 
-    Args:
-        search_results: Raw ChromaDB query results
-        modality: Target modality name
-        threshold: Minimum similarity threshold
-
     Returns:
         List of MultiModalSearchResult objects above threshold
     """
@@ -220,7 +221,7 @@ class NPUSemanticSearch:
                 "NPU Worker configuration missing: AUTOBOT_NPU_WORKER_HOST and "
                 "AUTOBOT_NPU_WORKER_PORT environment variables must be set"
             )
-        self.npu_worker_url = cfg.get("npu_worker.url", f"http://{npu_worker_host}:{npu_worker_port}")
+        self.npu_worker_url = cfg.get_nested("npu_worker.url", f"http://{npu_worker_host}:{npu_worker_port}")
 
         # ChromaDB multi-modal collections
         self.chroma_client = None
@@ -236,7 +237,7 @@ class NPUSemanticSearch:
 
         # Issue #387: GPU-accelerated hybrid vector search
         self.hybrid_search: HybridVectorSearch | None = None
-        self.use_gpu_search = cfg.get("vector_search.use_gpu", True)
+        self.use_gpu_search = cfg.get_nested("vector_search.use_gpu", True)
 
         # Issue #8159: L1/L2 embedding cache hit counters (per-worker, reset on restart)
         self._l1_hits: int = 0
@@ -274,13 +275,13 @@ class NPUSemanticSearch:
     async def _initialize_hybrid_search(self):
         """Issue #387: Initialize GPU-accelerated hybrid vector search."""
         try:
-            config = VectorSearchConfig(
+            vcfg = VectorSearchConfig(
                 embedding_dim=384,  # sentence-transformers default
                 use_gpu=True,
                 index_path="data/faiss_index",
             )
 
-            self.hybrid_search = await get_hybrid_vector_search(chromadb_client=self.chroma_client, config=config)
+            self.hybrid_search = await get_hybrid_vector_search(chromadb_client=self.chroma_client, config=vcfg)
 
             stats = self.hybrid_search.get_stats()
             backend = stats.get("faiss_index", {}).get("backend", "unknown")
@@ -345,7 +346,7 @@ class NPUSemanticSearch:
             return await self._search_with_llamaindex(query, similarity_top_k, filters), "knowledge_base"
 
         logger.warning("Vector store not available, using basic search fallback")
-        hits = await self.knowledge_base.search(query, top_k=similarity_top_k, filters=filters, hardware_backend="cpu")
+        hits = await cpu_search(self.knowledge_base, query, similarity_top_k, filters)
         return self._convert_basic_results(hits, "cpu_fallback"), "cpu_fallback"  # KB.search gated it (#19144)
 
     def _hybrid_populated(self) -> bool:
@@ -392,18 +393,13 @@ class NPUSemanticSearch:
     ) -> Tuple[List[NpuSearchResult], SearchMetrics]:
         """Handle search error with fallback."""
         logger.error("❌ Enhanced search failed: %s", error)
-        hits = await self.knowledge_base.search(query, top_k=similarity_top_k, filters=filters, hardware_backend="cpu")
+        hits, failure = await cpu_search_or_error(self.knowledge_base, query, similarity_top_k, filters, error)
+        if failure:
+            return [], self._failed_metrics(failure, start_time)
         fallback_results = self._convert_basic_results(hits, "fallback")  # KB.search gated it (#19144)
         total_time = (time.time() - start_time) * 1000
 
-        fallback_metrics = SearchMetrics(
-            total_documents_searched=len(fallback_results),
-            embedding_generation_time_ms=0,
-            similarity_computation_time_ms=total_time,
-            total_search_time_ms=total_time,
-            device_used="fallback",
-            hardware_utilization={},
-        )
+        fallback_metrics = SearchMetrics(len(fallback_results), 0, total_time, total_time, "fallback", {})
         return fallback_results, fallback_metrics
 
     def _log_search_completion(
@@ -475,9 +471,9 @@ class NPUSemanticSearch:
 
         try:
             return await self._execute_search_pipeline(query, similarity_top_k, filters, start_time, cache_key)
-        except EmbeddingUnavailableError as e:
-            return [], self._failed_metrics(str(e), start_time)
         except Exception as e:
+            if isinstance(e, EmbeddingUnavailableError) and not isinstance(e, TransientEmbeddingError):
+                return [], self._failed_metrics(str(e), start_time)  # a transient one gets the retry (#22373)
             return await self._handle_search_error(e, query, similarity_top_k, filters, start_time)
 
     def _failed_metrics(self, reason: str, start_time: float) -> SearchMetrics:
@@ -954,58 +950,55 @@ class NPUSemanticSearch:
             # Issue #387: GPU-accelerated vector search stats
             "gpu_vector_search": gpu_search_stats,
             "faiss_available": FAISS_AVAILABLE,
-            "faiss_gpu_available": FAISS_GPU_AVAILABLE,
+            "faiss_gpu_available": faiss_gpu_available(),
         }
 
+    def _get_or_create_collection(self, modality: str, collection_name: str, base_hnsw: Dict[str, Any]):
+        """Blocking Chroma get-or-create for one modality (run off the event loop)."""
+        try:
+            collection = self.chroma_client.get_collection(name=collection_name)
+            logger.info(f"✅ Loaded existing ChromaDB collection: {collection_name}")
+            return collection
+        except ValueError:
+            pass
+        # Create new collection if it doesn't exist
+        col_meta: Dict[str, Any] = {
+            "modality": modality,
+            "description": f"AutoBot {modality} embeddings",
+            **base_hnsw,
+        }
+        try:
+            collection = self.chroma_client.create_collection(name=collection_name, metadata=col_meta)
+        except Exception:
+            # Quantization key rejected by this ChromaDB version — retry without it.
+            fallback_meta = {k: v for k, v in col_meta.items() if k != "hnsw:quantization_type"}
+            collection = self.chroma_client.create_collection(name=collection_name, metadata=fallback_meta)
+        logger.info(f"✅ Created new ChromaDB collection: {collection_name}")
+        return collection
+
+    def _open_chroma_collections(self) -> None:
+        """Blocking Chroma client + collection setup (#23426: run via ``asyncio.to_thread``)."""
+        self.chroma_client = get_default_client(
+            db_path=str(self.chroma_db_path),
+            allow_reset=True,
+            anonymized_telemetry=False,
+        )
+        # Issue #8155: build collection metadata with hnsw:space + optional SQ8.
+        _quantization_type: str = config.misc.hnsw_quantization_type
+        _base_hnsw: Dict[str, Any] = {"hnsw:space": "cosine"}
+        if _quantization_type:
+            _base_hnsw["hnsw:quantization_type"] = _quantization_type
+        for modality, collection_name in self.collection_names.items():
+            self.collections[modality] = self._get_or_create_collection(modality, collection_name, _base_hnsw)
+
     async def _initialize_chromadb(self):
-        """Initialize ChromaDB client and multi-modal collections."""
+        """Initialize ChromaDB client and multi-modal collections (off the event loop, #23426)."""
         if not CHROMADB_AVAILABLE:
             logger.warning("ChromaDB not available. Multi-modal storage disabled.")
             return
 
         try:
-            # Initialize ChromaDB client using shared utility function
-            self.chroma_client = get_default_client(
-                db_path=str(self.chroma_db_path),
-                allow_reset=True,
-                anonymized_telemetry=False,
-            )
-
-            # Issue #8155: build collection metadata with hnsw:space + optional SQ8.
-            _quantization_type: str = config.misc.hnsw_quantization_type
-            _base_hnsw: Dict[str, Any] = {"hnsw:space": "cosine"}
-            if _quantization_type:
-                _base_hnsw["hnsw:quantization_type"] = _quantization_type
-
-            # Initialize collections for each modality
-            for modality, collection_name in self.collection_names.items():
-                try:
-                    # Try to get existing collection
-                    collection = self.chroma_client.get_collection(name=collection_name)
-                    logger.info(f"✅ Loaded existing ChromaDB collection: {collection_name}")
-                except ValueError:
-                    # Create new collection if it doesn't exist
-                    col_meta: Dict[str, Any] = {
-                        "modality": modality,
-                        "description": f"AutoBot {modality} embeddings",
-                        **_base_hnsw,
-                    }
-                    try:
-                        collection = self.chroma_client.create_collection(
-                            name=collection_name,
-                            metadata=col_meta,
-                        )
-                    except Exception:
-                        # Quantization key rejected by this ChromaDB version — retry without it.
-                        fallback_meta = {k: v for k, v in col_meta.items() if k != "hnsw:quantization_type"}
-                        collection = self.chroma_client.create_collection(
-                            name=collection_name,
-                            metadata=fallback_meta,
-                        )
-                    logger.info(f"✅ Created new ChromaDB collection: {collection_name}")
-
-                self.collections[modality] = collection
-
+            await asyncio.to_thread(self._open_chroma_collections)
             logger.info("✅ ChromaDB multi-modal collections initialized")
 
         except Exception as e:
@@ -1146,18 +1139,22 @@ class NPUSemanticSearch:
             logger.error("Failed to store multimodal embedding: %s", e)
             return False
 
-    def _generate_code_doc_id(self, element_type: str, language: str, content_hash: str) -> str:
+    def _generate_code_doc_id(
+        self, element_type: str, language: str, content_hash: str, source_id: str | None = None
+    ) -> str:
         """Generate unique document ID for code embedding. Issue #620.
 
         Args:
             element_type: Type of code element
             language: Programming language
             content_hash: Hash of code content
+            source_id: Source the code belongs to; identical code in two sources must not collide (#20402)
 
         Returns:
             Unique document ID string. Issue #620.
         """
-        return f"code_{element_type}_{language}_{content_hash[:16]}_{int(time.time() * 1000)}"
+        scope = f"{source_id}_" if source_id else ""
+        return f"code_{element_type}_{language}_{scope}{content_hash[:16]}_{int(time.time() * 1000)}"
 
     def _prepare_code_metadata(
         self,
@@ -1212,7 +1209,7 @@ class NPUSemanticSearch:
             return None
 
         try:
-            doc_id = self._generate_code_doc_id(element_type, language, content_hash)
+            doc_id = self._generate_code_doc_id(element_type, language, content_hash, (metadata or {}).get("source_id"))
             doc_metadata = self._prepare_code_metadata(
                 file_path,
                 line_number,
@@ -1244,25 +1241,15 @@ class NPUSemanticSearch:
             logger.error("Failed to store code embedding: %s", e)
             return None
 
-    def _build_code_search_filter(self, language: str | None, element_type: str | None) -> Dict[str, Any] | None:
-        """Build ChromaDB where filter for code search. Issue #620.
-
-        Args:
-            language: Filter by programming language
-            element_type: Filter by element type (function, class, etc.)
-
-        Returns:
-            ChromaDB where filter dict or None if no filters. Issue #620.
-        """
-        if not language and not element_type:
-            return None
-
-        conditions = []
-        if language:
-            conditions.append({"language": language})
-        if element_type:
-            conditions.append({"element_type": element_type})
-
+    def _build_code_search_filter(
+        self, language: str | None, element_type: str | None, source_id: str | None = None
+    ) -> Dict[str, Any]:
+        """ChromaDB where filter for code search; a missing ``source_id`` is refused, never dropped. #620, #20402."""
+        if not source_id:
+            raise ValueError("code search requires a source_id")
+        conditions = [
+            {key: value} for key, value in (("language", language), ("element_type", element_type)) if value
+        ] + [{"source_id": source_id}]
         if len(conditions) == 1:
             return conditions[0]
         return {"$and": conditions}
@@ -1310,18 +1297,17 @@ class NPUSemanticSearch:
         element_type: str | None = None,
         max_results: int = 20,
         similarity_threshold: float = 0.5,
+        source_id: str | None = None,
     ) -> List[Dict[str, Any]]:
-        """Search the code collection; a query not in its space is refused. Issue #207, #620, #18185."""
+        """Search the code collection (one source's with ``source_id``); a foreign query space is refused. #20402."""
         if not self.chroma_client or "code" not in self.collections:
             logger.warning("ChromaDB code collection not available")
             return []
         require_query_dim(self.collection_names["code"], query_embedding)
+        where_filter = self._build_code_search_filter(language, element_type, source_id)
 
         try:
-            collection = self.collections["code"]
-            where_filter = self._build_code_search_filter(language, element_type)
-
-            search_results = collection.query(
+            search_results = self.collections["code"].query(
                 query_embeddings=[query_embedding.tolist()],
                 n_results=max_results,
                 where=where_filter,
@@ -1488,23 +1474,15 @@ class NPUSemanticSearch:
         return optimizations
 
 
-# Global instance (thread-safe)
-import asyncio as _asyncio_lock
+async def _build_npu_search_engine() -> NPUSemanticSearch:
+    """Construct and initialise the engine; a failure caches nothing (#19156)."""
+    engine = NPUSemanticSearch()
+    await engine.initialize()
+    return engine
 
-_npu_search_engine = None
-_npu_search_engine_lock = _asyncio_lock.Lock()
 
-
-async def get_npu_search_engine() -> NPUSemanticSearch:
-    """Get the global NPU semantic search engine instance (thread-safe)."""
-    global _npu_search_engine
-    if _npu_search_engine is None:
-        async with _npu_search_engine_lock:
-            if _npu_search_engine is None:  # double-check under the lock
-                engine = NPUSemanticSearch()
-                await engine.initialize()  # a failure leaves nothing cached: next call retries (#19156)
-                _npu_search_engine = engine
-    return _npu_search_engine
+# Single-flight, cancellation-safe singleton (#23426): one shielded build task.
+get_npu_search_engine = async_lazy_singleton(_build_npu_search_engine)
 
 
 # ---------------------------------------------------------------------------

@@ -54,7 +54,7 @@ const processFileUpload = async (file) => {
 
   try {
     const headers = {
-      'X-User-Role': 'admin' // Proper permission handling
+      Authorization: `Bearer ${token}` // the user's login token
     };
 
     const response = await fetch('https://localhost:8443/api/files/upload', {
@@ -142,7 +142,7 @@ if (response.status === 403) {
 #### Key Features:
 - **Security**: Sandboxed file storage in `data/file_manager_root/`
 - **Validation**: File type restrictions and size limits (50MB max)
-- **Permissions**: Role-based access control with `X-User-Role` header
+- **Permissions**: Role-based access control; the role comes from the login token or session, never from a header
 - **Audit Trail**: Complete logging of upload activities
 
 #### Allowed File Types:
@@ -276,6 +276,9 @@ await fileInput.setInputFiles('./test-files/sample.txt');
 ## Testing Commands
 
 ```bash
+# Both upload tests need a login: the token that POST /api/auth/login returns
+read -rs AUTOBOT_TEST_TOKEN && export AUTOBOT_TEST_TOKEN
+
 # Run comprehensive file upload tests
 ./scripts/testing/test_file_upload.sh
 
@@ -283,7 +286,7 @@ await fileInput.setInputFiles('./test-files/sample.txt');
 cd autobot-vue && npx playwright test tests/gui/test_file_upload_functionality.js
 
 # Test API directly with curl
-curl -H "X-User-Role: admin" -F "file=@sample.txt" https://localhost:8443/api/files/upload
+curl -H "Authorization: Bearer $AUTOBOT_TEST_TOKEN" -F "file=@sample.txt" https://localhost:8443/api/files/upload
 ```
 
 ## Validation Criteria

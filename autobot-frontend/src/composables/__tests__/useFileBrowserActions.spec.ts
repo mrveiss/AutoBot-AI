@@ -23,7 +23,10 @@ const confirm = vi.fn()
 const logFileActivity = vi.fn()
 
 vi.mock('@/composables/file-browser/useFileBrowser', () => ({ useFileBrowser: () => browser }))
-vi.mock('@/composables/useToast', () => ({ useToast: () => ({ showToast }) }))
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
+  useToast: () => ({ showToast }),
+}))
 vi.mock('@/composables/useConfirmDialog', () => ({ useConfirmDialog: () => ({ confirm }) }))
 vi.mock('@/composables/useSessionActivityLogger', () => ({ useSessionActivityLogger: () => ({ logFileActivity }) }))
 vi.mock('vue-i18n', async (importOriginal) => ({

@@ -56,7 +56,7 @@ async def get_task_workspace(
     """
     if not _SAFE_TASK_ID_RE.match(task_id):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Invalid task_id format",
         )
 

@@ -293,7 +293,6 @@ In single-user mode:
 |----------|-------------|---------|
 | `AUTOBOT_JWT_SECRET` | JWT signing secret (min 32 chars) | Auto-generated |
 | `AUTOBOT_SINGLE_USER_MODE` | Enable single-user mode | `true` |
-| `AUTOBOT_AUDIT_LOG_FILE` | Audit log file path | `data/audit.log` |
 
 ### Configured user credentials (`allowed_users`)
 
@@ -455,7 +454,7 @@ The only remaining mode axis for this subsystem is `AUTOBOT_USER_MODE` (`single_
 `multi_company` / `provider` — see `user_management/config.py`'s `UserManagementMode`), which
 toggles feature flags (team switcher, SSO, billing) but never disables authentication or the
 signup endpoint. `AUTOBOT_DEPLOYMENT_MODE` is a separate, infrastructure-only setting
-(`hybrid` / `local` / `distributed`) and has no bearing on user-management authorization.
+and has no bearing on user-management authorization.
 
 ### Onboarding Flow
 

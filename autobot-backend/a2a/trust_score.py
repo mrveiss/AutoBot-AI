@@ -222,9 +222,6 @@ def _default_trust_audit_db() -> Path:
     return config.data_path / "a2a_trust_audit.db"
 
 
-_SQLITE_DB_DEFAULT = _default_trust_audit_db()
-
-
 # ---------------------------------------------------------------------------
 # TrustScoreManager
 # ---------------------------------------------------------------------------
@@ -247,7 +244,7 @@ class TrustScoreManager:
     """
 
     def __init__(self, sqlite_path: Optional[Path] = None) -> None:
-        self._sqlite_path = sqlite_path or _SQLITE_DB_DEFAULT
+        self._sqlite_path = sqlite_path or _default_trust_audit_db()
         self._ensure_schema()
 
     # ------------------------------------------------------------------
@@ -381,7 +378,7 @@ class TrustScoreManager:
     def get_audit_log(self, peer_id: str, limit: int = 100) -> list[dict]:
         """Return recent audit snapshots for a peer from SQLite (newest first)."""
         try:
-            with sqlite3.connect(self._sqlite_path) as conn:
+            with sqlite3.connect(self._sqlite_path) as conn:  # sqlite-defaults: audit log, keeps synchronous=FULL
                 rows = conn.execute(
                     """
                     SELECT peer_id, old_level, new_level, score, reason, snapshot_json, recorded_at
@@ -508,7 +505,7 @@ class TrustScoreManager:
 
     def _ensure_schema(self) -> None:
         try:
-            with sqlite3.connect(self._sqlite_path) as conn:
+            with sqlite3.connect(self._sqlite_path) as conn:  # sqlite-defaults: audit log, keeps synchronous=FULL
                 conn.execute("""
                     CREATE TABLE IF NOT EXISTS trust_audit (
                         id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -533,7 +530,7 @@ class TrustScoreManager:
         reason: str = "",
     ) -> None:
         try:
-            with sqlite3.connect(self._sqlite_path) as conn:
+            with sqlite3.connect(self._sqlite_path) as conn:  # sqlite-defaults: audit log, keeps synchronous=FULL
                 conn.execute(
                     """
                     INSERT INTO trust_audit

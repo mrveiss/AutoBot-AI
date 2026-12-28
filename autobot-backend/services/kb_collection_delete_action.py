@@ -44,9 +44,9 @@ from typing import TYPE_CHECKING
 from sqlalchemy import text
 
 from autobot_shared.logging_manager import get_logger
-from knowledge.collections import NOT_FOUND
+from knowledge.collection_bulk import NOT_FOUND
 from models.approval import Approval, ApprovalComment, ApprovalType
-from services.approval_execution import register_post_approval_action, verified_decider
+from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import AuditResult, audit_log
 from services.kb_approved_delete import (
@@ -258,12 +258,12 @@ def _check_scope(op: CollectionOp, approval: "Approval") -> dict:
     selector = plan.get("selector") if isinstance(plan, dict) else None
     if op is DOCUMENTS_DELETE:
         if not _documents_scope_valid(selector):
-            raise ValueError(f"approval {approval.id} names a different selector; the deletion is refused")
+            raise ActionRefused(f"approval {approval.id} names a different selector; the deletion is refused")
         return selector
     cid = selector.get("collection_id") if isinstance(selector, dict) else None
     valid = isinstance(cid, str) and COLLECTION_ID_RE.match(cid) is not None
     if not valid or selector != selector_for(op, cid, (selector or {}).get("delete_facts", False)):
-        raise ValueError(f"approval {approval.id} names a different selector; the deletion is refused")
+        raise ActionRefused(f"approval {approval.id} names a different selector; the deletion is refused")
     return selector
 
 
@@ -286,6 +286,11 @@ def _deletes_facts(op: CollectionOp, selector: dict) -> bool:
     return op is BULK_DELETE or bool(selector.get("delete_facts"))
 
 
+def _leased_collections(op: CollectionOp, kb, selector: dict) -> list[str]:
+    """The Chroma collection whose delete lease this delete needs (#21945): none when no fact is deleted."""
+    return [kb.chromadb_collection] if op is DOCUMENTS_DELETE or _deletes_facts(op, selector) else []
+
+
 async def _refuse_recreated(approval: "Approval", audit: Audit, collection: dict) -> None:
     """Delete nothing when the collection is not the one that was approved (deleted and re-created under its id)."""
     approved = ((approval.context or {}).get("plan") or {}).get("created_at")
@@ -295,7 +300,7 @@ async def _refuse_recreated(approval: "Approval", audit: Audit, collection: dict
         "failed",
         {"phase": "refused", "approved_created_at": approved, "found_created_at": collection.get("created_at")},
     )
-    raise ValueError(
+    raise ActionRefused(
         f"approval {approval.id} names a collection that changed since it was approved; nothing was deleted"
     )
 
@@ -330,7 +335,7 @@ async def _guarded_selected(approval: "Approval", kb, selector: dict, audit: Aud
     """The selected facts that exist now, after the count check; refuses (deleting nothing) when none are left."""
     found = await selected_facts_count(kb, selector["fact_ids"])
     if found == 0:
-        raise ValueError(f"approval {approval.id}: none of the selected facts exist any more; nothing was deleted")
+        raise ActionRefused(f"approval {approval.id}: none of the selected facts exist any more; nothing was deleted")
     await refuse_more_than_approved(
         audit,
         approval,
@@ -348,7 +353,7 @@ async def _guarded_state(op: CollectionOp, approval: "Approval", kb, selector: d
         return await _guarded_selected(approval, kb, selector, audit)
     state = await collection_state(kb, selector["collection_id"])
     if state is None:
-        raise ValueError(f"approval {approval.id}: collection {selector['collection_id']!r} no longer exists")
+        raise ActionRefused(f"approval {approval.id}: collection {selector['collection_id']!r} no longer exists")
     await _refuse_recreated(approval, audit, state[0])
     if _deletes_facts(op, selector):
         await refuse_more_than_approved(
@@ -366,20 +371,21 @@ async def execute(op: CollectionOp, approval: "Approval", session: "AsyncSession
     """Delete the approved scope: intent entry first, then the delete, then the outcome."""
     require_approved(approval, op.action, "the deletion")
     if verified_decider(approval) is None:
-        raise ValueError(f"approval {approval.id} has no verified decider; the deletion is refused")
+        raise ActionRefused(f"approval {approval.id} has no verified decider; the deletion is refused")
     self_approval = await _review(approval, session)
     selector = _check_scope(op, approval)
     kb, audit = await _kb(), _auditor(op, approval, self_approval, selector)
     facts = await _guarded_state(op, approval, kb, selector, audit)
     deleted = await run_audited_delete(
         approval,
-        audit,
+        op.audit,
         what="the deletion",
         intent={"facts": facts},
         delete=lambda: _run_delete(op, kb, selector, _approved_scope(approval)),
         failure=lambda exc: {"error": type(exc).__name__},
         completion=lambda count: {"deleted": count},
-        log=logger,
+        details=lambda fields: decision_details(approval, self_approval, selector=selector, **fields),
+        collections=_leased_collections(op, kb, selector),
     )
     suffix = " (self-approved by the only admin)." if self_approval else "."
     body = f"Ran {op.operation}: {deleted} facts deleted{suffix}"

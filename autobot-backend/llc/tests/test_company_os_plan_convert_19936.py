@@ -254,8 +254,10 @@ async def test_convert_before_the_gates_pass_is_409_with_the_unmet_items(ctx):
     r = await admin.post(f"{PREFIX}/intake/convert")
     assert r.status_code == 409
     missing = r.json()["detail"]["missing"]
-    assert missing and all(set(m) == {"gate", "message", "step"} for m in missing)
+    assert missing and all(set(m) == {"gate", "message", "step", "code", "params"} for m in missing)
     assert {m["gate"] for m in missing} >= {"G2"}
+    assert all(m["code"] and m["code"].startswith(m["gate"].lower() + "_") for m in missing)
+    assert {"code": "g2_no_one_number", "params": {}} in [{k: m[k] for k in ("code", "params")} for m in missing]
     assert await _count(factory, Workflow) == 0 and await _count(factory, LLCProcess) == 0
 
 
@@ -284,6 +286,15 @@ async def test_approve_without_a_preview_or_with_g5_open_is_409(ctx):
     await _labeled(admin, role)
     r = await admin.post(f"{PREFIX}/intake/approve")
     assert r.status_code == 409 and "preview" in r.text
+    assert r.json()["detail"]["missing"] == [
+        {
+            "gate": "G6",
+            "message": "No conversion preview exists yet: request one",
+            "step": "s2",
+            "code": "g6_no_preview",
+            "params": {},
+        }
+    ]
     assert (await admin.post(f"{PREFIX}/intake/convert/preview")).status_code == 200
     r = await admin.post(f"{PREFIX}/intake/approve")
     assert r.status_code == 409 and {m["gate"] for m in r.json()["detail"]["missing"]} == {"G5"}
@@ -297,6 +308,9 @@ async def test_an_uncovered_ai_sub_step_fails_g5_and_send_is_not_a_value(ctx):
     await _labeled(admin, role)
     gate = (await admin.get(f"{PREFIX}/intake/gate")).json()
     assert any("p1" in m["message"] and m["gate"] == "G5" for m in gate["missing"])
+    coded = [m for m in gate["missing"] if m["code"] == "g5_ai_sub_step_no_policy"]
+    assert coded and coded[0]["params"] == {"sub_step": "p1"}
+    assert coded[0]["message"] == 'AI sub-step "p1" is not covered by a workflow_gate approval policy'
     bad = {"policies": [{"key": "g", "sub_step_keys": ["p1"], "on_timeout": "send"}]}
     assert (await admin.put(f"{PREFIX}/intake/approval-policies", json=bad)).status_code == 422
     other = {"policies": [{"key": "g", "sub_step_keys": ["p1"], "approval_type": "plain"}]}

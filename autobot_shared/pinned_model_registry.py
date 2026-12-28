@@ -75,6 +75,8 @@ class PinnedModel:
     revision: str
     weight_digests: dict[str, str] = field(default_factory=dict)
     no_weight_files: bool = False
+    #: Files a load reads besides the weights; set for a model loaded strictly from the cache (#20110).
+    load_files: tuple[str, ...] = ()
 
 
 # Bumped by: mrveiss, 2026-09-17, via the procedure in this module's docstring.
@@ -99,6 +101,45 @@ _REGISTRY: dict[str, PinnedModel] = {
         weight_digests={
             "model.safetensors": "07cadb9f25677c8d50df603e66a98fbd842cce45047139baeb16e6219a1e807b",
         },
+    ),
+    # Bumped by: mrveiss, 2026-12-23, via the procedure in this module's docstring (#23664).
+    "openai/whisper-small": PinnedModel(
+        repo_id="openai/whisper-small",
+        revision="973afd24965f72e36ca33b3055d56a652f456b4d",  # pragma: allowlist secret
+        weight_digests={
+            # pragma: allowlist nextline secret
+            "model.safetensors": "1d7734884874f1a1513ed9aa760a4f8e97aaa02fd6d93a3a85d27b2ae9ca596b",
+        },
+    ),
+    # Bumped by: mrveiss, 2026-12-23, via the procedure in this module's docstring (#23664).
+    "openai/whisper-large-v3-turbo": PinnedModel(
+        repo_id="openai/whisper-large-v3-turbo",
+        revision="41f01f3fe87f28c78e2fbf8b568835947dd65ed9",  # pragma: allowlist secret
+        weight_digests={
+            # pragma: allowlist nextline secret
+            "model.safetensors": "542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1",
+        },
+    ),
+    # Bumped by: mrveiss, 2026-12-27, via the procedure in this module's docstring (#20110).
+    "AiLab-IMCS-UL/whisper-large-v3-lv-late-cv19": PinnedModel(
+        repo_id="AiLab-IMCS-UL/whisper-large-v3-lv-late-cv19",
+        revision="94d86513ea085c962af2bd689dd7d1122496e16d",  # pragma: allowlist secret
+        weight_digests={
+            # pragma: allowlist nextline secret
+            "model.safetensors": "93a8b56a15d9e8688980f1eb11220733ee9b77b8b22cc4202667fe6dd3b3e16d",
+        },
+        load_files=(
+            "added_tokens.json",
+            "config.json",
+            "generation_config.json",
+            "merges.txt",
+            "normalizer.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.json",
+        ),
     ),
     "Salesforce/blip2-opt-2.7b": PinnedModel(
         repo_id="Salesforce/blip2-opt-2.7b",
@@ -127,6 +168,27 @@ _REGISTRY: dict[str, PinnedModel] = {
         repo_id="pyannote/speaker-diarization-3.1",
         revision="84fd25912480287da0247647c3d2b4853cb3ee5d",  # pragma: allowlist secret
         no_weight_files=True,
+    ),
+    # Bumped by: mrveiss, 2026-12-23 (#23661). The speaker-separation pipeline transcription loads. One
+    # repo holds the pipeline config and all of its sub-models (segmentation, embedding, PLDA), referenced
+    # as "$model/<subfolder>", which pyannote.audio 4.x resolves at the parent's revision, so this one pin
+    # covers them. The 3.1 definition above cannot be fully pinned on 4.x: its constructor also loads a
+    # PLDA from this repo with no revision. The repo is gated, so the raw LFS pointers answer 401; the
+    # revision and digests are the Hub API's own (``/api/models/<repo>?blobs=true``), copied verbatim.
+    # ``config.yaml`` has the revision pin only: it is not an LFS file, so the API gives no sha256 (#23776).
+    "pyannote/speaker-diarization-community-1": PinnedModel(
+        repo_id="pyannote/speaker-diarization-community-1",
+        revision="3533c8cf8e369892e6b79ff1bf80f7b0286a54ee",  # pragma: allowlist secret
+        weight_digests={
+            # pragma: allowlist nextline secret
+            "embedding/pytorch_model.bin": "6f10ff60898a1d185fa22e1d11e0bfa8a92efec811f11bca48cb8cafebefd929",
+            # pragma: allowlist nextline secret
+            "plda/plda.npz": "9b77bcd840692710dd3496f62ecfeed8d8e5f002fd991b785079b244eab7d255",
+            # pragma: allowlist nextline secret
+            "plda/xvec_transform.npz": "325f1ce8e48f7e55e9c8aa47e05d2766b7c48c4b25b8de8dd751e7a4cc5fbe8f",
+            # pragma: allowlist nextline secret
+            "segmentation/pytorch_model.bin": "7ad24338d844fb95985486eb1a464e32d229f6d7a03c9abe60f978bacf3f816e",
+        },
     ),
     # Bumped by: mrveiss, 2026-10-24, via the procedure in this module's docstring (#19430).
     # The semantic chunker's sentence model and its two fallbacks, code-pinned by owner decision
@@ -175,6 +237,21 @@ _REGISTRY: dict[str, PinnedModel] = {
             "pytorch_model.bin": "3ae17b87eda3d184502a821fddff43d82feb7c206f665a851c491ec715b497ed",
         },
     ),
+    # Bumped by: mrveiss, 2026-12-19, via the procedure in this module's docstring (#23316).
+    # The TTS worker's optional audio watermark. AudioSeal code and weights: MIT (upstream README 2024-04-02
+    # 'full MIT license (including the license for the model weights)'; HF card license: mit). The worker
+    # cannot import this module, so ``tts-watermark.py.j2`` carries copies of these values; a repo test
+    # asserts they are equal.
+    "facebook/audioseal": PinnedModel(
+        repo_id="facebook/audioseal",
+        revision="3c19eba53390776cf2cc9ed5f6c9ac67ce72ecba",  # pragma: allowlist secret
+        weight_digests={
+            # pragma: allowlist nextline secret
+            "generator_base.pth": "7a845b5fbe9364a63a3909d8ab3fe064d13a76ae4c2e983573e08c69b7b51748",
+            # pragma: allowlist nextline secret
+            "detector_base.pth": "8a78e8a83584113523e161fc599fcab10fd0e94c04d2eb9d2fa1e9ec91ab69d9",
+        },
+    ),
 }
 
 
@@ -198,6 +275,23 @@ def pinned_weight_files(repo_id: str) -> tuple[str, ...]:
     """The weight filenames *repo_id* is pinned with, so a pre-fetch downloads those and not every format (#19869)."""
     get_pinned_revision(repo_id)  # the one KeyError, for an unregistered id
     return tuple(_REGISTRY[repo_id].weight_digests)
+
+
+def cached_snapshot(repo_id: str) -> str | None:
+    """The local directory holding every weight and load file of *repo_id* at its pin, else None; no network.
+
+    A partly downloaded model is None: the hub puts a file in the snapshot only once it is complete.
+    """
+    try:
+        from huggingface_hub import try_to_load_from_cache  # noqa: PLC0415 -- optional/heavy at import time
+    except ImportError:
+        return None
+    revision = get_pinned_revision(repo_id)
+    names = (*_REGISTRY[repo_id].weight_digests, *_REGISTRY[repo_id].load_files)
+    paths = [try_to_load_from_cache(repo_id, name, revision=revision) for name in names]
+    if not paths or not all(isinstance(path, str) for path in paths):
+        return None
+    return str(Path(paths[0]).parent)
 
 
 def pinned_revision_kwargs(model_ref: str) -> dict[str, str]:

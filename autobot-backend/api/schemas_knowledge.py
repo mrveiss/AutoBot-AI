@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Literal
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
+from api.schemas_knowledge_audio import AudioIngestRequest  # noqa: F401 -- re-export (#23678)
 from api.schemas_knowledge_graph import GraphRequest, GraphStats  # noqa: F401  (GraphRequest re-export)
 from api.schemas_knowledge_share import ShareKnowledgeRequest  # noqa: F401 -- re-export (#18795)
 from autobot_memory_graph.core import (
@@ -27,7 +28,7 @@ from constants.rag_graph_constants import (
     RAG_GRAPH_TRAVERSAL_DEPTH,
     RAG_RELATION_DEPTH,
 )
-from constants.threshold_constants import CategoryDefaults, QueryDefaults
+from constants.threshold_constants import AgentThresholds, CategoryDefaults, QueryDefaults
 from knowledge.ownership import AccessLevel, VisibilityLevel
 from type_defs.common import Metadata
 from utils.path_validation import contains_dotdot_traversal, contains_path_traversal
@@ -377,13 +378,11 @@ class KnowledgeMultiSourceSearchResponse(BaseModel):
     documentation: List[Any]
     sources_searched: List[str]
     total_results: int
+    sources_failed: List[str] = []  # sources whose search failed (#22373)
 
 
 class KnowledgeMultiSourceStatsResponse(BaseModel):
-    """Response for GET /multi-source/stats.
-
-    Sections are populated dynamically — extra fields allowed.
-    """
+    """Response for GET /multi-source/stats; sections are dynamic, extra fields allowed."""
 
     model_config = {"extra": "allow"}
 
@@ -1057,7 +1056,7 @@ class SearchRequest(BaseModel):
     category: str | None = Field(default=None, max_length=100)
     tags: List[str] | None = Field(
         default=None,
-        max_items=10,
+        max_length=10,
         description="Filter results by tags (facts must have ALL specified tags)",
     )
     tags_match_any: bool = Field(
@@ -1116,12 +1115,12 @@ class SearchRequest(BaseModel):
     )
     exclude_terms: List[str] | None = Field(
         default=None,
-        max_items=20,
+        max_length=20,
         description="Exclude results containing these terms",
     )
     require_terms: List[str] | None = Field(
         default=None,
-        max_items=20,
+        max_length=20,
         description="Only include results containing ALL of these terms",
     )
     # Documentation / relation expansion (from former SearchRequest / SearchRequest)
@@ -1173,7 +1172,7 @@ class SearchRequest(BaseModel):
     )
     exclude_sources: List[str] | None = Field(
         default=None,
-        max_items=20,
+        max_length=20,
         description="Exclude results from these source identifiers",
     )
     verified_only: bool = Field(
@@ -1376,7 +1375,7 @@ class AddTextRequest(BaseModel):
     )
     shared_with: List[str] | None = Field(
         default=None,
-        max_items=50,
+        max_length=50,
         description="List of user IDs to share with",
     )
     # Issue #685: Hierarchical access fields
@@ -1391,7 +1390,7 @@ class AddTextRequest(BaseModel):
     )
     group_ids: List[str] | None = Field(
         default=None,
-        max_items=20,
+        max_length=20,
         description="List of group/team IDs for group-level knowledge",
     )
 
@@ -1475,8 +1474,8 @@ class AddTagsRequest(BaseModel):
 
     tags: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=20,
+        min_length=1,
+        max_length=20,
         description="List of tags to add (max 20 per request)",
     )
 
@@ -1500,8 +1499,8 @@ class RemoveTagsRequest(BaseModel):
 
     tags: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=20,
+        min_length=1,
+        max_length=20,
         description="List of tags to remove",
     )
 
@@ -1523,14 +1522,14 @@ class BulkTagRequest(BaseModel):
 
     fact_ids: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=100,
+        min_length=1,
+        max_length=100,
         description="List of fact IDs to tag",
     )
     tags: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=20,
+        min_length=1,
+        max_length=20,
         description="List of tags to apply",
     )
     operation: str = Field(
@@ -1580,8 +1579,8 @@ class SearchByTagsRequest(BaseModel):
 
     tags: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=10,
+        min_length=1,
+        max_length=10,
         description="Tags to search for",
     )
     match_all: bool = Field(
@@ -1635,8 +1634,8 @@ class MergeTagsRequest(BaseModel):
 
     source_tags: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=20,
+        min_length=1,
+        max_length=20,
         description="Tags to merge (these will be removed)",
     )
     target_tag: str = Field(
@@ -2252,8 +2251,8 @@ class CollectionFactsRequest(BaseModel):
 
     fact_ids: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=500,
+        min_length=1,
+        max_length=500,
         description="List of fact IDs to add/remove",
     )
 
@@ -2561,13 +2560,13 @@ class CreateMetadataTemplateRequest(BaseModel):
     )
     fields: List[MetadataFieldDefinition] = Field(
         ...,
-        min_items=1,
-        max_items=20,
+        min_length=1,
+        max_length=20,
         description="List of field definitions",
     )
     applicable_categories: List[str] | None = Field(
         default=None,
-        max_items=20,
+        max_length=20,
         description="Categories this template applies to",
     )
 
@@ -2599,12 +2598,12 @@ class UpdateMetadataTemplateRequest(BaseModel):
     )
     fields: List[MetadataFieldDefinition] | None = Field(
         default=None,
-        max_items=20,
+        max_length=20,
         description="New field definitions (replaces all existing)",
     )
     applicable_categories: List[str] | None = Field(
         default=None,
-        max_items=20,
+        max_length=20,
         description="New applicable categories",
     )
 
@@ -2713,8 +2712,8 @@ class ExportFormat(str, Enum):
 class ExportFilters(BaseModel):
     """Filters for export operations"""
 
-    categories: List[str] | None = Field(default=None, max_items=20)
-    tags: List[str] | None = Field(default=None, max_items=20)
+    categories: List[str] | None = Field(default=None, max_length=20)
+    tags: List[str] | None = Field(default=None, max_length=20)
     date_from: str | None = Field(
         default=None,
         description="ISO date string (YYYY-MM-DD)",
@@ -2723,7 +2722,7 @@ class ExportFilters(BaseModel):
         default=None,
         description="ISO date string (YYYY-MM-DD)",
     )
-    fact_ids: List[str] | None = Field(default=None, max_items=1000)
+    fact_ids: List[str] | None = Field(default=None, max_length=1000)
 
     @field_validator("date_from", "date_to")
     @classmethod
@@ -2821,8 +2820,8 @@ class BulkDeleteRequest(BaseModel):
 
     fact_ids: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=500,
+        min_length=1,
+        max_length=500,
         description="List of fact IDs to delete",
     )
     confirm: bool = Field(
@@ -2850,8 +2849,8 @@ class BulkCategoryUpdateRequest(BaseModel):
 
     fact_ids: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=500,
+        min_length=1,
+        max_length=500,
     )
     new_category: str = Field(
         ...,
@@ -3017,8 +3016,8 @@ class ShareFactRequest(BaseModel):
 
     user_ids: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=50,
+        min_length=1,
+        max_length=50,
         description="List of user IDs to share with",
     )
 
@@ -3039,8 +3038,8 @@ class UnshareFactRequest(BaseModel):
 
     user_ids: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=50,
+        min_length=1,
+        max_length=50,
         description="List of user IDs to remove from sharing",
     )
 
@@ -3147,7 +3146,7 @@ class VerificationConfig(BaseModel):
         description="Verification mode: autonomous|collaborative",
     )
     quality_threshold: float = Field(
-        default=0.7,
+        default=AgentThresholds.QUALITY_THRESHOLD,
         ge=0.0,
         le=1.0,
         description="Minimum quality score for autonomous storage",
@@ -3671,7 +3670,7 @@ class ConversationFileListResponse(BaseModel):
     total_files: int
     total_size: int
     page: int = 1
-    page_size: int = 50
+    page_size: int = QueryDefaults.DEFAULT_PAGE_SIZE
 
 
 class FileUploadResponse(BaseModel):
@@ -3966,7 +3965,6 @@ class CreateContextRequest(BaseModel):
     chat_id: str
     topic: str | None = None
     keywords: List[str] | None = None
-    user_id: str | None = None
 
 
 class AssociateFileRequest(BaseModel):
@@ -4218,33 +4216,6 @@ class AddUrlRequest(BaseModel):
         return v
 
 
-class AudioIngestRequest(BaseModel):
-    """Request body for POST /api/knowledge_base/audio (URL-based ingestion)."""
-
-    url: str = Field(..., min_length=1, max_length=2000, description="YouTube URL or direct audio/video URL")
-    title: str = Field(default="", max_length=500)
-    category: str = Field(default="audio", max_length=100)
-    tags: List[str] = Field(default_factory=list)
-    whisper_model: str = Field(
-        default="base", pattern=r"^(tiny|base|small|medium|large|large-v2|large-v3)\z", description="Whisper model size"
-    )
-    language: str | None = Field(default=None, max_length=10, description="ISO-639-1 language hint")
-
-    @field_validator("url")
-    @classmethod
-    def validate_url(cls, v: str) -> str:
-        if not v.startswith(("http://", "https://")):
-            raise ValueError("URL must start with http:// or https://")
-        return v
-
-    @field_validator("tags")
-    @classmethod
-    def validate_tags(cls, v: list) -> list:
-        if len(v) > 20:
-            raise ValueError("Maximum 20 tags allowed")
-        return [str(t)[:50] for t in v]
-
-
 class DocsBrowseRequest(BaseModel):
     """Request model for browsing indexed documentation."""
 
@@ -4366,7 +4337,7 @@ class HybridSearchRequest(BaseModel):
     """Request model for hybrid (vector + graph) search."""
 
     query: str = Field(..., description="Search query text")
-    top_k: int = Field(10, ge=1, le=100, description="Number of vector matches")
+    top_k: int = Field(QueryDefaults.DEFAULT_TOP_K, ge=1, le=100, description="Number of vector matches")
     expand_relations: bool = Field(True, description="Expand results with graph relations")
     relation_depth: int = Field(RAG_RELATION_DEPTH, ge=1, le=3, description="Relation traversal depth")
     relation_types: List[str] | None = Field(None, description="Filter by relation types")
@@ -4802,7 +4773,7 @@ class NPUSearchRequest(BaseModel):
     """AI Stack search request model."""
 
     query: str = Field(..., description="Search query")
-    similarity_top_k: int = Field(10, description="Number of results to return", ge=1, le=100)
+    similarity_top_k: int = Field(QueryDefaults.DEFAULT_TOP_K, description="Number of results to return", ge=1, le=100)
     filters: Metadata | None = Field(None, description="Optional metadata filters")
     enable_npu_acceleration: bool = Field(True, description="Enable NPU acceleration")
     force_device: str | None = Field(None, description="Force specific device (npu/gpu/cpu)")
@@ -4957,7 +4928,7 @@ class ScopedSearchRequest(BaseModel):
     """Scoped search request with automatic permission filtering."""
 
     query: str = Field(..., min_length=1, description="Search query")
-    top_k: int = Field(default=10, ge=1, le=100, description="Maximum results")
+    top_k: int = Field(default=QueryDefaults.DEFAULT_TOP_K, ge=1, le=100, description="Maximum results")
     mode: str = Field(
         default=CategoryDefaults.SEARCH_MODE_HYBRID,
         pattern=r"^(" + "|".join(CategoryDefaults.SEARCH_MODES) + r")\z",

@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from api.integration_credential_headers import PatHeader
 from api.schemas_workflows import (
     CommProviderInfo,
     SendMessageRequest,
@@ -24,6 +25,7 @@ from api.schemas_workflows import (
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from integrations.base import IntegrationConfig, IntegrationHealth
 from integrations.communication_integration import (
     DiscordIntegration,
@@ -114,7 +116,7 @@ async def list_providers() -> List[CommProviderInfo]:
 )
 async def list_channels(
     provider: str,
-    token: str,
+    token: PatHeader,
     guild_id: str | None = None,
     team_id: str | None = None,
 ) -> Dict[str, Any]:
@@ -166,7 +168,7 @@ async def list_channels(
 )
 async def send_message(
     provider: str,
-    token: str,
+    token: PatHeader,
     message: SendMessageRequest,
 ) -> Dict[str, Any]:
     """Send a message to the specified provider channel.
@@ -242,7 +244,7 @@ async def send_message(
 async def get_channel_history(
     provider: str,
     channel_id: str,
-    token: str,
+    token: PatHeader,
     limit: int = 100,
 ) -> Dict[str, Any]:
     """Get message history from a channel (Slack only)."""
@@ -322,7 +324,7 @@ async def send_webhook_message(
         result = await integration.execute_action("send_message", params)
         return result
     except Exception as exc:
-        logger.exception("Failed to send webhook message")
+        logger.error("Failed to send webhook message: %s", describe_failure(exc))  # the address holds a token
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Internal server error",

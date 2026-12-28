@@ -42,7 +42,7 @@ Context7 завантажує свіжі приклади коду й докум
 
 ### Системні вимоги
 
-- Node.js ≥ v18.0.0
+- Node.js ≥ v22.19.0
 - Cursor, Windsurf, Claude Desktop або інший MCP-клієнт
 
 <details>
@@ -411,7 +411,7 @@ claude mcp add context7 -- npx -y @upstash/context7-mcp
    <summary>Натисніть, щоб побачити вміст Dockerfile</summary>
 
    ```Dockerfile
-   FROM node:18-alpine
+   FROM node:lts-alpine
 
    WORKDIR /app
 
@@ -852,7 +852,7 @@ npx -y @modelcontextprotocol/inspector npx @upstash/context7-mcp
 1. Спробуйте додати `@latest` до назви пакунка
 2. Використовуйте `bunx` як альтернативу до `npx`
 3. Розгляньте використання `deno` як іншу альтернативу
-4. Переконайтеся, що ви використовуєте Node.js v18 або вище для підтримки нативного fetch
+4. Переконайтеся, що ви використовуєте Node.js v22.19 або вище для підтримки нативного fetch
 
 </details>
 

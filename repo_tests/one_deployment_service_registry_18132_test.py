@@ -17,9 +17,8 @@ other by comment; their overlapping core now lives in
 `autobot_shared/service_registry_core.py`. The guard therefore also fails, ANYWHERE in the
 repo, when a second service-definition table (>=4 known service names keyed to values
 carrying port literals) or a second copy of the URL-join logic is declared outside that
-core. The SLM setup wizard's port table is a different domain (Ansible role vars) and is
-listed in `_KNOWN_OTHER_TABLES`; that
-list is shrink-only and bidirectional.
+core. `_KNOWN_OTHER_TABLES` lists tables of another domain; it is shrink-only and
+bidirectional, and empty since the SLM setup wizard's table reads the shared settings (#23838).
 """
 
 from __future__ import annotations
@@ -39,8 +38,10 @@ _SERVICE_NAMES = frozenset({"backend", "frontend", "redis", "ollama", "ai-stack"
 _MIN_TABLE_SERVICES = 4
 _PORT_RANGE = range(1024, 65536)
 
-#: Port tables that are NOT the registry's: SLM role vars and the SLM systemd orchestrator.
-_KNOWN_OTHER_TABLES = ("autobot-slm-backend/api/setup_wizard.py",)
+#: Port tables that are NOT the registry's. Only shrinks.
+_KNOWN_OTHER_TABLES: tuple[str, ...] = ()
+#: The scan has to parse it: it names the services, and held a table of its own until #23838.
+_SCAN_CONTROL = "autobot-slm-backend/api/setup_wizard.py"
 _SLM_ORCHESTRATOR = "autobot-slm-backend/services/service_orchestrator.py"
 _CANONICAL = "autobot-infrastructure/shared/scripts/deployment_registry.py"
 
@@ -274,10 +275,11 @@ def _repo_scan() -> tuple[tuple[str, ...], tuple[str, ...], int, int]:
 
 
 def test_the_repo_scan_is_not_vacuous() -> None:
-    """It saw the whole tree and parsed candidates, including both known port tables."""
-    tables, _, seen, parsed = _repo_scan()
-    assert seen > 1000 and parsed >= len(_KNOWN_OTHER_TABLES), (seen, parsed)
-    assert set(_KNOWN_OTHER_TABLES) <= set(tables), "a known table was not even seen by the scan"
+    """It saw the whole tree and parsed candidates, the file that last held a table included."""
+    _, _, seen, parsed = _repo_scan()
+    assert seen > 1000 and parsed > 100, (seen, parsed)  # 255 files name rstrip alone on 2026-12-26
+    assert _SCAN_CONTROL in tracked_paths(repo_root(), "."), "the scan does not list the wizard"
+    assert _could_declare(_read(_SCAN_CONTROL)), "the prefilter skips the wizard"
 
 
 def test_the_core_itself_is_detected() -> None:

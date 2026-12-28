@@ -35,6 +35,7 @@ import pytest
 
 from api.analytics_embedding_patterns import EmbeddingPatternAnalyzer
 from api.schemas_analytics import EmbeddingUsageRequest
+from autobot_shared.redis_utils import decode_redis_value
 from testkit.fake_redis_pipeline import FakeAsyncPipeline
 
 # text-embedding-3-small bills 0.02 USD / 1M tokens with no compute cost, so
@@ -72,8 +73,7 @@ class _FakeAsyncRedis:
     async def hgetall(self, key):
         # scan() hands back bytes keys on a non-decoding client, and redis-py
         # accepts either form for HGETALL regardless of decode_responses.
-        if isinstance(key, bytes):
-            key = key.decode()
+        key = decode_redis_value(key)
         bucket = self._hashes.get(key, {})
         if self._decoded:
             return dict(bucket)

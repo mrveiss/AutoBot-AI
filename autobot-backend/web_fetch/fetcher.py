@@ -353,7 +353,7 @@ class WebFetcher:
         cls,
         url: str,
         render: RenderMode = RenderMode.AUTO,
-        timeout: float = 30.0,
+        timeout: float = config.timeout.default_request,
         redis_client=None,
         robots_cache=None,
         profile: IngestProfile = IngestProfile.DOCUMENT,
@@ -372,7 +372,9 @@ class WebFetcher:
         return await instance._fetch(url, render, timeout)
 
     @classmethod
-    async def fetch_raw_html(cls, url: str, timeout: float = 30.0) -> tuple[str | None, int | None]:
+    async def fetch_raw_html(
+        cls, url: str, timeout: float = config.timeout.default_request
+    ) -> tuple[str | None, int | None]:
         """Fetch raw HTML + status code via aiohttp (no markdown extraction).
 
         Public API for callers that need the HTML body itself — link
@@ -403,7 +405,9 @@ class WebFetcher:
         return html, status
 
     @classmethod
-    async def fetch_raw_page(cls, url: str, timeout: float = 30.0) -> tuple[str | None, int | None, str | None]:
+    async def fetch_raw_page(
+        cls, url: str, timeout: float = config.timeout.default_request
+    ) -> tuple[str | None, int | None, str | None]:
         """Like :meth:`fetch_raw_html`, plus the response Content-Type (``None`` when absent).
 
         Callers that turn the body into stored text pass the header on to

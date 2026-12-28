@@ -34,6 +34,7 @@ from utils.async_chromadb_client import (
     get_async_chromadb_client,
     wrap_collection_async,
 )
+from utils.chroma_paging import empty_result, iter_collection_pages_sync, merge_page
 from utils.chromadb_auth import chroma_client_auth_kwargs
 from utils.chromadb_store_repairs import prepare_local_store
 from utils.leased_chroma import lease_client
@@ -196,28 +197,11 @@ def get_all_paginated(
         Dict with merged results in the same shape as Collection.get():
         {"ids": [...], "metadatas": [...], ...}
     """
-    if include is None:
-        include = ["metadatas"]
-
-    merged: dict = {}
-    offset = 0
-    while True:
-        page = collection.get(
-            where=where,
-            limit=page_size,
-            offset=offset,
-            include=include,
-        )
-        if not merged:
-            merged = {k: list(v) if v is not None else [] for k, v in page.items()}
-        else:
-            for key, values in page.items():
-                if values:
-                    merged[key].extend(values)
-        ids = page.get("ids") or []
-        if len(ids) < page_size:
-            break
-        offset += page_size
+    include = ["metadatas"] if include is None else include
+    merged = empty_result(include)
+    pages = iter_collection_pages_sync(collection.get, page_size=page_size, where=where, include=include)
+    for page in pages:
+        merge_page(merged, page)
     return merged
 
 

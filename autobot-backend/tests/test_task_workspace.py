@@ -603,7 +603,7 @@ def test_authenticate_ws_admin_allows_admin_and_internal_key():
 
 
 def test_authenticate_ws_admin_dev_bypass_when_disabled():
-    """AUTOBOT_REQUIRE_WS_AUTH != '1' (dev/test) → allow without credentials (#11016)."""
+    """AUTOBOT_REQUIRE_WS_AUTH=0 (dev/test) → allow without credentials (#11016)."""
     from types import SimpleNamespace
     from unittest.mock import patch
 

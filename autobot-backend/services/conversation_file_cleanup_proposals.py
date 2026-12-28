@@ -19,12 +19,9 @@ loser's ``IntegrityError`` is read as "already proposed".
 
 from __future__ import annotations
 
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-
 from autobot_shared.logging_manager import get_logger
-from models.approval import ApprovalStatus
 from services.conversation_file_cleanup_action import ACTION, register_conversation_file_cleanup_action
+from services.kb_cleanup_proposals import create_proposal_or_none, propose_logged, proposed_values
 
 logger = get_logger(__name__)
 
@@ -35,46 +32,23 @@ REQUESTED_BY = "conversation-file-cleanup"
 register_conversation_file_cleanup_action()
 
 
-#: Proposal states that keep a file from being proposed again.
-_BLOCKING = (ApprovalStatus.PENDING.value, ApprovalStatus.REJECTED.value, ApprovalStatus.REVISION_REQUESTED.value)
-
-
-async def _already_proposed(db) -> set[str]:
-    """File ids with a proposal that must not be repeated. Plain columns only, any SQL dialect."""
-    from models.approval import Approval, ApprovalType
-
-    query = select(Approval.context).where(
-        Approval.approval_type == ApprovalType.DESTRUCTIVE_ACTION.value,
-        Approval.requested_by_agent == REQUESTED_BY,
-        Approval.status.in_(_BLOCKING),
-    )
-    contexts = (await db.execute(query)).scalars().all()
-    return {str(c["file_id"]) for c in contexts if c and c.get("action") == ACTION and c.get("file_id")}
-
-
 async def _propose_one(db, service, item: dict):
     """Create the proposal, or ``None`` when another worker's pending one won the unique index."""
-    from models.approval import ApprovalType
-
-    try:
-        return await service.create_approval(
-            title=f"Remove deleted conversation file: {item['original_filename']}",
-            approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
-            description=f"The file was deleted from its conversation; its {item['file_size']} bytes are still on disk.",
-            requested_by_agent=REQUESTED_BY,
-            context={"action": ACTION, "file_id": item["file_id"], "session_id": item["session_id"]},
-        )
-    except IntegrityError:
-        await db.rollback()
-        logger.info("Cleanup proposal for file %s already pending (raised concurrently)", item["file_id"])
-        return None
+    return await create_proposal_or_none(
+        db,
+        service,
+        requested_by=REQUESTED_BY,
+        title=f"Remove deleted conversation file: {item['original_filename']}",
+        description=f"The file was deleted from its conversation; its {item['file_size']} bytes are still on disk.",
+        context={"action": ACTION, "file_id": item["file_id"], "session_id": item["session_id"]},
+    )
 
 
 async def propose_cleanups_for(db, candidates: list[dict]) -> list[str]:
     """Create one PENDING proposal per candidate with no pending or denied proposal; returns the new ids."""
     from services.approval_gate_service import ApprovalGateService
 
-    seen = await _already_proposed(db)
+    seen = await proposed_values(db, REQUESTED_BY, ACTION, "file_id")
     service = ApprovalGateService(db)
     created = []
     for item in candidates:
@@ -100,9 +74,6 @@ async def propose_due_cleanups(manager) -> list[str]:
 
 async def propose_due_cleanups_logged(manager) -> None:
     """Trigger for callers that must not fail on it: a failure is logged at error, the files stay."""
-    try:
-        created = await propose_due_cleanups(manager)
-        if created:
-            logger.info("Raised %d conversation file cleanup proposal(s) for review", len(created))
-    except Exception as exc:
-        logger.error("Could not raise conversation file cleanup proposals (files kept): %s", exc)
+    created = await propose_logged(propose_due_cleanups(manager), "conversation file cleanup proposals", "files")
+    if created:
+        logger.info("Raised %d conversation file cleanup proposal(s) for review", len(created))

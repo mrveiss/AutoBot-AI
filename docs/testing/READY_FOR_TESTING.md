@@ -84,7 +84,6 @@ POST   /api/workflow/execute                      - Execute new workflow
 GET    /api/workflow/workflow/{id}/status         - Get workflow status
 POST   /api/workflow/workflow/{id}/approve        - Approve workflow steps
 DELETE /api/workflow/workflow/{id}                - Cancel workflow
-GET    /api/workflow/workflow/{id}/pending_approvals - Get pending approvals
 ```
 
 ## 🧪 **Test Scenarios**

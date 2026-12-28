@@ -15,15 +15,16 @@ import re
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
 from api._post_sync_plan import ordered_post_sync_plan
 from api._role_procedure_vars import role_procedure_extra_vars
+from autobot_shared.subprocess_reap import communicate_or_kill
 from models.database import Node, NodeRole, Role, RoleStatus, SyncType
-from services.auth import get_current_user
+from services.auth import get_current_user, get_current_user_or_registry_service
 from services.database import get_db
 from services.role_nodes import RoleNodeHealth, get_role_owners, get_roles_with_nodes_down, with_nodes_down
 from services.role_registry import MULTI_NODE_ROLES, get_role_definitions, list_roles
@@ -51,8 +52,7 @@ class RoleDefinitionResponse(BaseModel):
     degraded_without: list = Field(default_factory=list)
     ansible_playbook: str | None = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class RoleDefinitionCreate(BaseModel):
@@ -116,7 +116,7 @@ class PostSyncAction(BaseModel):
 
     role_name: str
     display_name: str
-    category: str  # build | restart | schema | install
+    category: str  # build | restart | schema | install | optional
     label: str
     command: str | None = None
     systemd_service: str | None = None
@@ -170,9 +170,9 @@ async def get_definitions_for_agents() -> List[dict]:
 @router.get("/owners")
 async def get_role_owners_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
-    _: Annotated[dict, Depends(get_current_user)],
+    _: Annotated[dict, Depends(get_current_user_or_registry_service)],
 ) -> dict:
-    """Return role -> node ids, and which roles may hold several (#1389, #19706)."""
+    """Role -> node ids, and which roles may hold several (#1389, #19706); the internal key too (#23533)."""
     return {"owners": await get_role_owners(db), "multi_node_roles": sorted(MULTI_NODE_ROLES)}
 
 
@@ -373,13 +373,13 @@ async def migrate_role(
         )
     if not role.ansible_playbook:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Role '{role_name}' has no ansible_playbook configured",
         )
     result = await run_role_full_procedure(role, migrate_req.target_node_id)
     if result.get("error") == "playbook_not_found":
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Ansible playbook not found",
         )
     if result.get("error") == "execution_error":
@@ -485,7 +485,7 @@ def _role_procedure_result(
 # =========================================================================
 
 # Patterns to classify post_sync_cmd segments
-_BUILD_PATTERNS = re.compile(r"npm run build|webpack|vite build", re.IGNORECASE)
+_BUILD_PATTERNS = re.compile(r"npm run build|webpack|vite build|build-publish-slm-frontend", re.IGNORECASE)
 _SCHEMA_PATTERNS = re.compile(r"alembic upgrade|migrate|db upgrade", re.IGNORECASE)
 _INSTALL_PATTERNS = re.compile(r"pip install|npm install|yarn install", re.IGNORECASE)
 
@@ -615,7 +615,7 @@ async def execute_node_action(
     if req.category == "restart":
         if not role.systemd_service:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Role has no systemd_service",
             )
         success, output = await _reported(
@@ -625,18 +625,12 @@ async def execute_node_action(
         cmd = role.post_sync_cmd
         if not cmd:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Role has no post_sync_cmd",
             )
         success, output = await _run_ssh_cmd(node, cmd)
 
-    logger.info(
-        "Executed %s action for role %s on %s: success=%s",
-        req.category,
-        req.role_name,
-        node_id,
-        success,
-    )
+    logger.info("Executed %s action for role %s on %s: success=%s", req.category, req.role_name, node_id, success)
     return {
         "success": success,
         "node_id": node_id,
@@ -656,8 +650,8 @@ async def _spawn_ssh(ssh_cmd: list) -> tuple:
     process = await asyncio.create_subprocess_exec(
         *ssh_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
-    stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=_SSH_ACTION_TIMEOUT_S)
-    return process.returncode, stdout, stderr
+    out = await communicate_or_kill(process, timeout=_SSH_ACTION_TIMEOUT_S)
+    return process.returncode, *out
 
 
 async def _restart_over_ssh(ssh_base_cmd: list, units: List[str]) -> tuple:

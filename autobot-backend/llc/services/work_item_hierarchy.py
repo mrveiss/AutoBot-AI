@@ -16,7 +16,7 @@ from typing import Awaitable, Callable, Dict, FrozenSet, List, Optional, Tuple
 
 from sqlalchemy import and_, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, lazyload
 
 from autobot_shared.env_utils import env_int_clamped
 
@@ -84,8 +84,10 @@ async def _fetch_parent(session: AsyncSession, get: ItemGetter, company_id: str,
     return parent
 
 
-async def _assert_no_cycle(session: AsyncSession, get: ItemGetter, item_id: Optional[str], parent: LLCWorkItem) -> None:
-    """Walk the parent chain up; refuse if it reaches the item, loops, or is too deep."""
+async def _assert_no_cycle(
+    session: AsyncSession, get: ItemGetter, company_id: str, item_id: Optional[str], parent: LLCWorkItem
+) -> None:
+    """Walk the parent chain up; refuse if it reaches the item, loops, is too deep, or leaves the company."""
     seen = set()
     node: Optional[LLCWorkItem] = parent
     while node is not None:
@@ -94,7 +96,7 @@ async def _assert_no_cycle(session: AsyncSession, get: ItemGetter, item_id: Opti
         if node.id in seen or len(seen) >= MAX_HIERARCHY_DEPTH:
             raise HierarchyViolation("parent chain is cyclic or deeper than the allowed depth")
         seen.add(node.id)
-        node = None if node.parent_id is None else await get(session, node.parent_id)
+        node = None if node.parent_id is None else await _fetch_parent(session, get, company_id, node.parent_id)
 
 
 async def _assert_project_in_company(session: AsyncSession, company_id: str, project_id: str) -> None:
@@ -156,7 +158,7 @@ async def validate_parent(
             raise HierarchyViolation(
                 f"a {kind.value} cannot sit under a {_type_of(parent.type).value}; allowed: {allowed}"
             )
-        await _assert_no_cycle(session, get, item_id, parent)
+        await _assert_no_cycle(session, get, company_id, item_id, parent)
     resolved = _resolve_project(kind, parent, project_id, current_project)
     await _assert_project_in_company(session, company_id, resolved)
     return resolved, parent
@@ -200,16 +202,32 @@ async def parent_if_allowed(
     return parent_id
 
 
+async def _children_of_level(
+    session: AsyncSession, frontier: List[uuid.UUID], company_id: uuid.UUID
+) -> List[uuid.UUID]:
+    """Children of *frontier* in *company_id*, queried in batches of ``SUBTREE_UPDATE_BATCH`` parents (#21790)."""
+    children: List[uuid.UUID] = []
+    for start in range(0, len(frontier), SUBTREE_UPDATE_BATCH):
+        rows = await session.execute(
+            select(LLCWorkItem.id).where(
+                LLCWorkItem.parent_id.in_(frontier[start : start + SUBTREE_UPDATE_BATCH]),
+                LLCWorkItem.company_id == company_id,
+            )
+        )
+        children.extend(rows.scalars().all())
+    return children
+
+
 async def _descendant_ids(session: AsyncSession, root_id: uuid.UUID, company_id: uuid.UUID) -> List[uuid.UUID]:
-    """Every descendant of *root_id* in *company_id*, to any depth. Cycle-safe: a row is visited once."""
+    """Every descendant of *root_id* in *company_id*, to any depth. Cycle-safe: a row is visited once.
+
+    One query per batch of frontier ids per level, so no ``IN (...)`` exceeds the driver's bind limit.
+    """
     seen = {root_id}
     found: List[uuid.UUID] = []
     frontier = [root_id]
     while frontier:
-        rows = await session.execute(
-            select(LLCWorkItem.id).where(LLCWorkItem.parent_id.in_(frontier), LLCWorkItem.company_id == company_id)
-        )
-        frontier = [i for i in rows.scalars().all() if i not in seen]
+        frontier = [i for i in await _children_of_level(session, frontier, company_id) if i not in seen]
         seen.update(frontier)
         found.extend(frontier)
     return found
@@ -266,7 +284,11 @@ async def reparent(
 
 
 def _cycle_members(company: uuid.UUID):
-    """Recursive CTE: ids whose parent chain returns to them, or runs deeper than ``MAX_HIERARCHY_DEPTH``."""
+    """Recursive CTE: ids whose parent chain returns to them, or runs deeper than ``MAX_HIERARCHY_DEPTH``.
+
+    The walk goes one level past the limit (depth ``MAX + 1``) before classifying, so a chain of exactly
+    ``MAX_HIERARCHY_DEPTH`` ancestors that terminates is not mislabelled a cycle (#21790).
+    """
     parent = aliased(LLCWorkItem)
     base = (
         select(LLCWorkItem.id.label("start"), parent.id.label("node"), literal(1).label("depth"))
@@ -279,9 +301,9 @@ def _cycle_members(company: uuid.UUID):
         select(base.c.start, nxt.id, base.c.depth + 1)
         .join(cur, cur.id == base.c.node)
         .join(nxt, nxt.id == cur.parent_id)
-        .where(base.c.depth < MAX_HIERARCHY_DEPTH, base.c.node != base.c.start, nxt.company_id == company)
+        .where(base.c.depth <= MAX_HIERARCHY_DEPTH, base.c.node != base.c.start, nxt.company_id == company)
     )
-    looped = or_(walk.c.node == walk.c.start, walk.c.depth >= MAX_HIERARCHY_DEPTH)
+    looped = or_(walk.c.node == walk.c.start, walk.c.depth > MAX_HIERARCHY_DEPTH)
     return select(walk.c.start).where(looped)
 
 
@@ -313,6 +335,7 @@ def violations_statement(company: uuid.UUID, limit: int):
     cycle_ids = _cycle_members(company)
     return (
         select(LLCWorkItem, parent, LLCWorkItem.id.in_(cycle_ids))
+        .options(lazyload("*"))  # the report reads scalar fields only; no relationship loads (#21790)
         .outerjoin(parent, and_(parent.id == LLCWorkItem.parent_id, parent.company_id == company))
         .where(LLCWorkItem.company_id == company, _violation_filter(parent, cycle_ids))
         .order_by(LLCWorkItem.identifier, LLCWorkItem.id)

@@ -30,8 +30,21 @@ Closes GH#7081.
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 from autobot_shared.llm_provider_order import DEFAULT_ORDER
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLM_SWITCH_TIMEOUT_SECONDS",
+        type=float,
+        default=5.0,
+        description=(
+            "How long a default LLM request waits for the shared provider switch before it counts as "
+            "unreadable and the request fails (services/llm_provider_switch.py)."
+        ),
+        component="ai",
+    )
+)
 
 register_env_var(
     EnvVarSpec(
@@ -98,10 +111,23 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_CHAT_TRAJECTORY_TASK_CHARS",
+        type=int,
+        default=1000,
+        description=(
+            "Characters of each past task kept in the pre-answer trajectory block, clamped to 100-4000. "
+            "It bounds the content firewall's scan, which the search timeout cannot interrupt (#23812)."
+        ),
+        component="ai",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_CHAT_TRAJECTORY_TOP_K",
         type=int,
         default=3,
-        description=("How many past trajectories the pre-answer search retrieves."),
+        description=("How many past trajectories the pre-answer search retrieves, clamped to 1-10."),
         component="ai",
     )
 )
@@ -330,150 +356,10 @@ register_env_var(
         description=(
             "Scope trajectory retrieval by user as well as tenant. tenant_id alone is "
             "insufficient in single-company deployments where org_id is empty or identical "
-            "for everyone (#11089)."
+            "for everyone (#11089). On, a search needs a user id. Off (shared organisation "
+            "learning), it needs a tenant id instead and returns nothing without one (#23812)."
         ),
         component="ai",
-    )
-)
-
-
-# ---------------------------------------------------------------------------
-# Pricing (#16229, #16230).
-#
-# These lived in env_registry_backend_services.py until #16230's three additions
-# took that file to 632 against the 600 hard limit. They are here rather than in
-# a new env_registry_pricing.py for one reason worth stating: a new module needs
-# a new import line in env_registry.py, which is grandfathered at its own
-# ceiling with nothing to spare, and every way of freeing that line is worse.
-# Relocating specs out of the parent is refused by the hardcoded-value baseline,
-# which is keyed by file and deliberately does not cover a move -- correctly,
-# since it cannot tell a moved value from a newly authored one.
-#
-# So: the file that already owns the LLM-facing variables takes the prices of
-# the LLMs. They keep component="pricing", so the generated docs and any
-# component query are unaffected by which file they sit in.
-# ---------------------------------------------------------------------------
-
-#: Default pricing catalogue URLs, keyed by the variable that overrides each (#16229).
-#: One home for the value: live_sources.py reads it back from REGISTRY, so the code,
-#: the registry and the generated docs table cannot drift apart.
-_PRICING_LITELLM_FILE = "model_prices_and_context_window.json"
-_PRICING_URL_DEFAULTS = {
-    "AUTOBOT_PRICING_LITELLM_URL": "https://raw.githubusercontent.com/BerriAI/litellm/main/" + _PRICING_LITELLM_FILE,
-    "AUTOBOT_PRICING_OPENROUTER_URL": "https://openrouter.ai/api/v1/models",
-}
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_PRICING_CROSSCHECK_TOLERANCE_PERCENT",
-        type=float,
-        default=10.0,
-        description=(
-            "Percent difference between LiteLLM's and OpenRouter's price for one model above which the "
-            "pricing refresh flags a disagreement. Flagged, never resolved silently (#16229)."
-        ),
-        component="pricing",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_PRICING_FETCH_TIMEOUT_SECONDS",
-        type=float,
-        default=30.0,
-        description=(
-            "Total timeout, in seconds, for one live pricing catalogue fetch. A timed-out fetch is a failed "
-            "refresh and leaves stored prices to age, never looking fresh (#16229)."
-        ),
-        component="pricing",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_PRICING_LITELLM_URL",
-        type=str,
-        default=_PRICING_URL_DEFAULTS["AUTOBOT_PRICING_LITELLM_URL"],
-        description=(
-            "URL of LiteLLM's model price map, the primary live pricing catalogue. Fetched public-only "
-            "through the egress guard (#16229)."
-        ),
-        component="pricing",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_PRICING_OPENROUTER_URL",
-        type=str,
-        default=_PRICING_URL_DEFAULTS["AUTOBOT_PRICING_OPENROUTER_URL"],
-        description=(
-            "URL of OpenRouter's public models API, the cross-check pricing catalogue. Fetched public-only "
-            "through the egress guard (#16229)."
-        ),
-        component="pricing",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_PRICING_REFRESH_INTERVAL_HOURS",
-        type=int,
-        default=24,
-        description=(
-            "Hours between automatic pricing refreshes: the Celery beat cadence, and the floor under the "
-            "Redis TTL so stored prices can never expire before the next scheduled refresh (#16231)."
-        ),
-        component="pricing",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_PRICING_LOCAL_CACHE_REFRESH_INTERVAL_S",
-        type=int,
-        default=300,
-        description=(
-            "Seconds between re-reads of the pricing store into each process's own in-memory mirror "
-            "(llm_shared/pricing/sync_cache.py, #16230). Independent of "
-            "AUTOBOT_PRICING_REFRESH_INTERVAL_HOURS, which is how often Redis itself is refreshed from "
-            "the live catalogues: this only has to stay close enough to that upstream write to be a "
-            "mirror, and a short interval also recovers a worker that restarted mid-cycle rather than "
-            "leaving it cold for the rest of the daily cadence."
-        ),
-        component="pricing",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_PRICING_FIRST_REFRESH_TIMEOUT_S",
-        type=float,
-        default=10.0,
-        description=(
-            "Bound, in seconds, on the single pricing refresh awaited at startup before the app "
-            "serves traffic (#16230). Without it the scheduler's first tick raced incoming "
-            "requests, and budget.py refuses a cost event against a cold cache rather than "
-            "recording zero. Exceeding the bound is non-fatal: the cache begins cold, which every "
-            "caller already handles, and the next scheduled tick fills it."
-        ),
-        component="pricing",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_PRICING_LOCAL_CACHE_MAX_AGE_S",
-        type=int,
-        default=3600,
-        description=(
-            "Age, in seconds, past which a process's pricing mirror is refused as stale rather than "
-            "served (PricingCacheStale, #16230). This is what stops a scheduler that quietly stopped "
-            "refreshing from looking identical to one that is working -- above this bound a reader gets "
-            "an exception, never an old price presented as current. Must exceed "
-            "AUTOBOT_PRICING_LOCAL_CACHE_REFRESH_INTERVAL_S by enough to survive a few failed ticks."
-        ),
-        component="pricing",
     )
 )
 
@@ -542,22 +428,6 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH",
-        type=bool,
-        default=False,
-        description=(
-            "When true, a speech provider that could not run or raised may hand the same audio to a "
-            "NON-selected external provider (another cloud ASR, Tilde, Generic/recognize_google). Default "
-            "false: the first provider that ran ends the chain, a failed selected cloud goes to local "
-            "Whisper, and audio never reaches a second third party "
-            "(voice_processing/providers/__init__.py, #17778)."
-        ),
-        component="voice",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
         name="AUTOBOT_AUDIO_UPLOAD_MAX_BYTES",
         type=int,
         default=52428800,
@@ -575,9 +445,10 @@ register_env_var(
         type=float,
         default=600.0,
         description=(
-            "Longest audio, in seconds, the upload decoder will transcode. ffmpeg is told to stop one "
-            "second past this and anything longer is refused, so a decompression bomb cannot outlive the "
-            "request timeout (media/audio/decode.py, #17778)."
+            "Longest audio, in seconds, taken whole into memory. It refuses nothing: a longer recording stays on "
+            "disk and is transcribed piece by piece, without a voice command or an audio embedding, and an audio "
+            "upload longer than this is handed to the transcriber's background run, answered with 202 "
+            "(media/audio/decode.py, chunked_transcription.py, #23731)."
         ),
         component="voice",
     )
@@ -585,13 +456,27 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_AUDIO_DECODE_MAX_OUTPUT_BYTES",
+        name="AUTOBOT_MEDIA_DISK_RESERVE_BYTES",
         type=int,
-        default=33554432,
+        default=1073741824,
         description=(
-            "Largest transcoded WAV, in bytes, the upload decoder will read back into memory; the file is "
-            "stat-ed first and refused when over (media/audio/decode.py, #17778)."
+            "Disk space, in bytes, media downloads and decoding keep free. Work stops with a clear message before "
+            "the reserve would be used up (media/audio/disk_reserve.py, #23731)."
         ),
         component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MEDIA_DOWNLOAD_STALL_SECONDS",
+        type=float,
+        default=120.0,
+        description=(
+            "Longest a media download by URL may go without receiving anything before it is stopped. There is no "
+            "limit on its total time (knowledge/connectors/audio_connector.py, #23731)."
+        ),
+        component="voice",
+        range=(0.1, 86400.0),
     )
 )

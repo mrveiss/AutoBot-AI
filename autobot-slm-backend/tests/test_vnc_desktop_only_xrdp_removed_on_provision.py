@@ -90,7 +90,8 @@ def _rfb_port(display: int) -> int:
     vars_ = yaml.safe_load((_ANSIBLE / "roles" / "vnc" / "vars" / "main.yml").read_text(encoding="utf-8"))
     env = jinja2.Environment()
     ctx = {"vnc_display": str(display)}
-    base = int(vars_["vnc_rfb_base_port"])
+    shared = yaml.safe_load((_ANSIBLE / "inventory" / "group_vars" / "all.yml").read_text(encoding="utf-8"))
+    base = int(shared["vnc_rfb_base_port"])
     ctx["vnc_rfb_base_port"] = base
     return int(env.from_string(vars_["vnc_rfb_port"]).render(**ctx))
 

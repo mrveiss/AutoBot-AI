@@ -43,10 +43,11 @@ import aiohttp
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
 from autobot_shared.store_authority import system_of_record
 from constants.ttl_constants import TTL_7_DAYS
-from services.gateway.egress_governor import egress_governor
+from services.gateway.egress_governor import egress_governor, mask_email
 from services.notification_types import NotificationChannel, NotificationEvent  # noqa: F401 -- #19334
 
 logger = get_logger(__name__)
@@ -58,23 +59,7 @@ _NOTIFICATIONS_REDIS_DB = "main"
 _NOTIFICATION_TTL_SECONDS = TTL_7_DAYS
 
 
-def _mask_email(email: str) -> str:
-    """Mask a recipient address for the egress audit record and log line.
-
-    An email address is directly usable outside this system on its own — more
-    identifying than the phone number the WhatsApp seam already masks via
-    ``whatsapp_integration._mask_phone`` (channel-identity rule, #14540, see
-    ``services.gateway.egress_governor``). The local part is redacted; the
-    domain is kept, since "which mailbox" plus "which domain" is enough for
-    an operator to locate the blocked send without a plaintext address
-    sitting in every audit row (#14573).
-    """
-    if not email or "@" not in email:
-        return "<none>"
-    local, _, domain = email.rpartition("@")
-    if not local:
-        return f"***@{domain}"
-    return f"{local[0]}***@{domain}"
+_mask_email = mask_email  # one definition, in services.gateway.egress_governor (#21867)
 
 
 # ---------------------------------------------------------------------------
@@ -323,7 +308,7 @@ class NotificationService:
                     channel.value,
                     event.value,
                     workflow_id,
-                    exc,
+                    describe_failure(exc),
                 )
 
     def render_template(self, event: str, context: Dict[str, Any]) -> str:
@@ -481,12 +466,12 @@ class NotificationService:
                     if smtp_user:
                         server.login(smtp_user, smtp_password)
                     server.sendmail(smtp_from, [to], msg.as_string())
-            logger.info("Email sent to %s (subject=%s)", to, subject)
+            logger.info("Email sent to %s (subject=%s)", masked_to, subject)
         except smtplib.SMTPException as exc:
-            logger.error("SMTP error sending email to %s: %s", to, exc)
+            logger.error("SMTP error sending email to %s: %s", masked_to, describe_failure(exc))
             raise
         except OSError as exc:
-            logger.error("Network error sending email to %s: %s", to, exc)
+            logger.error("Network error sending email to %s: %s", masked_to, describe_failure(exc))
             raise
 
     async def _send_webhook(self, url: str, payload: Dict[str, Any]) -> None:
@@ -525,17 +510,12 @@ class NotificationService:
                 "POST", url, json=payload, headers=headers, timeout=timeout
             ) as resp:
                 if resp.status >= 400:
-                    body_text = await resp.text()
-                    logger.error(
-                        "Webhook POST to %s returned HTTP %d: %s",
-                        url,
-                        resp.status,
-                        body_text[:200],
-                    )
+                    # Not the answer: it may quote the address, whose path can hold a token
+                    logger.error("Webhook POST to %s returned HTTP %d", host, resp.status)
                     resp.raise_for_status()
-                logger.info("Webhook delivered to %s (status=%d)", url, resp.status)
+                logger.info("Webhook delivered to %s (status=%d)", host, resp.status)
         except aiohttp.ClientError as exc:
-            logger.error("HTTP client error delivering webhook to %s: %s", url, exc)
+            logger.error("HTTP client error delivering webhook to %s: %s", host, describe_failure(exc))
             raise
 
     async def _send_slack(self, webhook_url: str, message: str) -> None:
@@ -570,7 +550,7 @@ class NotificationService:
             )
             logger.info(f"Sent Telegram notification to chat {chat_id}")
         except Exception as exc:
-            logger.error(f"Failed to send Telegram notification to chat {chat_id}: {exc}")
+            logger.error(f"Failed to send Telegram notification to chat {chat_id}: {describe_failure(exc)}")
             raise
 
     async def _send_in_app(

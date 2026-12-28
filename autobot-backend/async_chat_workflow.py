@@ -15,7 +15,9 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.retry_mechanism import RetryPolicy, RetryStrategy, with_retry
 from autobot_shared.singleton_factory import lazy_singleton
 from constants.threshold_constants import TimingConstants
 from dependency_container import inject_services
@@ -25,7 +27,6 @@ from knowledge.search import map_kb_result_to_dict
 from knowledge.search_filters import filter_for_user_id
 from knowledge_base_factory import get_knowledge_base_or_none
 from llm_shared.models import LLMResponse  # Phase 2D #3185
-from retry_mechanism import RetryPolicy, RetryStrategy, with_retry
 
 logger = get_logger(__name__)
 _CHAT_WORKFLOW_TIMEOUT_S = 25.0  # hang protection; one value for the wait and its message (#18056)
@@ -66,6 +67,7 @@ class KnowledgeStatus(Enum):
     FOUND = "found"
     PARTIAL = "partial"
     MISSING = "missing"
+    SEARCH_FAILED = "search_failed"  # #22373: the search could not run; not the same as MISSING
     BYPASSED = "bypassed"
 
 
@@ -253,7 +255,10 @@ class AsyncChatWorkflow:
                 return KnowledgeStatus.MISSING, []
             results = [map_kb_result_to_dict(r) for r in raw]  # Issue #10740
             return KnowledgeStatus.FOUND, results
-        except Exception as exc:
+        except SearchFailedError as exc:
+            logger.error("Knowledge base search failed: %s", exc)
+            return KnowledgeStatus.SEARCH_FAILED, []
+        except Exception as exc:  # safe fallback (#20384): scoped view, never audited, no leak
             logger.error("Knowledge base search failed: %s", exc)
             return KnowledgeStatus.MISSING, []
 
@@ -356,14 +361,15 @@ class AsyncChatWorkflow:
         """Budget KB context via ContextWindowManager (#10735/#10837).
 
         Delegates to the shared budget_grounded_context helper
-        (services/knowledge/service.py) with model_name=None so the YAML default
+        (services/knowledge/grounding.py) with model_name=None so the YAML default
         model budget applies.  Returns empty string when kb_results is empty.
         """
         from services.knowledge.service import budget_grounded_context
 
         # budget_grounded_context returns (context_str, effective_kb_results).
         # _budget_kb_context only needs the string; discard the list (#10837).
-        context, _ = await budget_grounded_context(kb_results, model_name=None)
+        # Copies: a quarantine scrubs the dicts it is given, and a retry rebuilds from these (#23706).
+        context, _ = await budget_grounded_context([dict(r) for r in kb_results], model_name=None)
         return context
 
     @with_retry(_LLM_CALL_RETRY_POLICY)

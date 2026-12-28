@@ -12,6 +12,7 @@ import uuid
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.approval_gates_approver import require_action_approver_role
@@ -48,11 +49,15 @@ from services.approval_gate_service import ApprovalGateService
 from services.chat_company_assignment_action import register_chat_company_assignment_action
 from services.claude_md_reindex_action import register_claude_md_reindex_action
 from services.conversation_file_cleanup_action import register_conversation_file_cleanup_action
+from services.kb_cleanup_proposals import refuse_duplicate_pending
 from services.kb_collection_delete_action import register_collection_delete_actions
 from services.knowledge.collection_space_stamp_action import register_stamp_action
+from services.log_env_override_purge_action import register_log_env_override_purge_action
 from services.project_backfill_action import register_project_backfill_action
+from services.source_code_graph_cleanup_action import register_source_code_graph_cleanup_action
 from services.source_run_record_cleanup_action import register_source_run_record_cleanup_action
 from services.workflow_automation.step_approval_gate import register_workflow_step_resume
+from user_management.legacy_email_rewrite_action import register_legacy_email_rewrite_action
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -62,8 +67,11 @@ register_project_backfill_action()  # #18978: a person's approval is what back-f
 register_chat_company_assignment_action()  # #16905: approving a legacy chat's company needs its handler
 register_conversation_file_cleanup_action()  # approving a pending file cleanup after a restart needs its handler
 register_source_run_record_cleanup_action()  # same, for a deleted source's run record (#21417)
+register_source_code_graph_cleanup_action()  # same, for a deleted source's orphaned code graph (#23514)
 register_claude_md_reindex_action()  # #21383: approving the CLAUDE.md chunk deletion after a restart needs its handler
 register_collection_delete_actions()  # #21383: approving a collection delete after a restart needs its handlers
+register_legacy_email_rewrite_action()  # #18395: approving the legacy email rewrite after a restart needs its handler
+register_log_env_override_purge_action()  # #23456: approving the log purge after a restart needs its handler
 register_workflow_step_resume()  # #20917: a person's approval is what releases a waiting workflow step
 
 
@@ -470,12 +478,14 @@ async def resubmit(
     _guard_resubmit(await svc.get(approval_id), body.context, current_user)
     try:
         approval = await svc.resubmit(
-            approval_id,
-            body.description,
-            body.context,
+            *(approval_id, body.description, body.context),
+            actor=current_user.get("username", "unknown"),
+            check=lambda row: _guard_resubmit(row, body.context, current_user),  # again, on the locked row
         )
     except ValueError:
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST)
+    except IntegrityError as exc:  # its one-pending index: a newer proposal of the same target is waiting
+        await refuse_duplicate_pending(session, exc)
     return await _respond_one(session, approval)
 
 

@@ -102,7 +102,6 @@ def _verdict(outcome: Outcome) -> SimpleNamespace:
     return SimpleNamespace(
         outcome=outcome,
         message="held",
-        approval_id=None,
         resolution=SimpleNamespace(line=AiLine.DRAFT_THEN_SEND, floor_category=None),
     )
 
@@ -114,16 +113,15 @@ async def test_a_held_command_goes_to_the_terminal_queue_and_files_no_second_app
     with patch(f"{_ENF}.enforce_line", enforce):
         assert await enforce_ai_line(tool_call, _ctx(), []) is None
     assert tool_call[COMMAND_FORCE_APPROVAL_KEY] is True
-    assert enforce.await_args.kwargs["hold_in_approvals"] is False
 
 
 @pytest.mark.asyncio
-async def test_a_held_tool_is_still_answered_with_its_approval():
+async def test_a_held_tool_is_ended_as_a_stated_not_run_result():
     results: list = []
     with patch(f"{_ENF}.enforce_line", AsyncMock(return_value=_verdict(Outcome.HOLD))):
         message = await enforce_ai_line({"name": "send_mail", "params": {}}, _ctx(), results)
-    assert message.type == "approval_required"
-    assert results[0]["status"] == "pending_approval"
+    assert message.type == "error" and message.metadata["needs_approval"] is True
+    assert results[0]["status"] == "error"
 
 
 @pytest.mark.asyncio
@@ -185,7 +183,7 @@ async def _through_the_seam(command: str) -> tuple:
         patch(f"{_ENF}._stored", AsyncMock(return_value=(None, False))),
         patch("chat_workflow.approval_baseline.baseline_approval_categories", AsyncMock(return_value=[])),
         patch(f"{_ENF}.audit_log", AsyncMock(return_value=True)),
-        patch(f"{_ENF}._file_hold", AsyncMock()) as file_hold,
+        patch("services.approval_gate_service.ApprovalGateService.create_approval", AsyncMock()) as file_hold,
     ):
         message = await enforce_ai_line(tool_call, _ctx(), [])
     file_hold.assert_not_awaited()

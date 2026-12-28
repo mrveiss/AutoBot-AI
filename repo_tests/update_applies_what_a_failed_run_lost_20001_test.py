@@ -117,3 +117,10 @@ def test_contrast_the_condition_decides_on_the_values(tmp_path, running: str, re
     )
     assert done.returncode == 0, done.stdout[-1200:]
     assert ('"msg": "FIRES"' in done.stdout) is fires, done.stdout[-1200:]
+
+
+def test_the_optional_media_manifest_never_marks_python_deps_changed() -> None:
+    """#23661: media installs on every update on its own step, so a media gap must not rerun the required ones."""
+    checks = [t for t in _preflight() if t.get("register") in ("python_tree_check", "python_deps_diff")]
+    assert len(checks) == 2
+    assert all("requirements-media" not in str(check) for check in checks)

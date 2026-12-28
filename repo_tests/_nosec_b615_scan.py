@@ -16,6 +16,7 @@ import ast
 import io
 import tokenize
 
+from autobot_shared.ast_own_scope import SCOPE_NODES, scope_nodes
 from tools.lint import _parse_cache as parse_cache
 
 #: The bandit test id the guard is about. Built from parts so that this
@@ -69,8 +70,6 @@ def supplies_pin(value: ast.AST | None) -> bool:
     )
 
 
-_SCOPE_BOUNDARIES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
-
 #: Dict methods that change a splatted mapping in place -- each is a rebinding in effect.
 _MUTATORS = frozenset({"pop", "popitem", "clear", "update", "setdefault", "__setitem__", "__delitem__"})
 
@@ -83,16 +82,6 @@ Binding = tuple[tuple[int, int], bool]
 def _may_touch_revision(key: ast.AST) -> bool:
     """False only for a constant key other than ``revision`` -- e.g. ``kwargs["cache_dir"] = ...``."""
     return not (isinstance(key, ast.Constant) and isinstance(key.value, str) and key.value != "revision")
-
-
-def scope_nodes(scope: ast.AST):
-    """Every node in *scope*'s own body, not descending into nested defs, lambdas or classes."""
-    stack = list(ast.iter_child_nodes(scope))
-    while stack:
-        node = stack.pop()
-        yield node
-        if not isinstance(node, _SCOPE_BOUNDARIES):
-            stack.extend(ast.iter_child_nodes(node))
 
 
 def _bound_names(node: ast.AST) -> list[str]:
@@ -203,7 +192,7 @@ def unpinned_suppressed_calls(source: str) -> list[int]:
     """
     marker_lines = set(comment_markers(source))
     module = parse_cache.parse(source)
-    scopes = [n for n in ast.walk(module) if isinstance(n, _SCOPE_BOUNDARIES)] + [module]
+    scopes = [n for n in ast.walk(module) if isinstance(n, SCOPE_NODES)] + [module]
     bad: set[int] = set()
     seen: set[int] = set()
     for scope in sorted(scopes, key=lambda n: -getattr(n, "lineno", 0)):  # innermost first

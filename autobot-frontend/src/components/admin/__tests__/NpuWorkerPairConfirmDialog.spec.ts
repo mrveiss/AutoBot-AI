@@ -3,8 +3,19 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { nextTick } from 'vue'
 import { mount, type VueWrapper } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
 import NpuWorkerPairConfirmDialog from '../NpuWorkerPairConfirmDialog.vue'
 import type { NpuWorkerPairResult } from '@/composables/useNpuWorkers'
+
+// useI18n() in the component needs a real instance; empty messages return the key.
+const i18n = createI18n({
+  legacy: false,
+  locale: 'en',
+  fallbackLocale: 'en',
+  messages: { en: {} },
+  missingWarn: false,
+  fallbackWarn: false,
+})
 
 const inferenceResult: NpuWorkerPairResult = {
   success: true,
@@ -44,6 +55,7 @@ const wrappers: VueWrapper<any>[] = []
 function mountDialog(pairResult: NpuWorkerPairResult, modelValue = true) {
   const w = mount(NpuWorkerPairConfirmDialog, {
     props: { modelValue, pairResult },
+    global: { plugins: [i18n] },
     attachTo: document.body,
   })
   wrappers.push(w)

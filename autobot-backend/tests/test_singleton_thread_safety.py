@@ -14,8 +14,31 @@ lazy_singleton in #10784.  vision.get_screen_analyzer was already protected
 contract is met regardless of implementation.
 """
 
+import importlib.util
 import threading
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+_REGISTRY_PATH = Path(__file__).resolve().parents[1] / "llm_shared" / "adapters" / "registry.py"
+
+
+def _real_adapter_registry_cls():
+    """Load the REAL ``AdapterRegistry`` under a private module name (#23531).
+
+    conftest installs ``llm_shared.adapters.registry`` as a stub whose
+    ``AdapterRegistry`` is a MagicMock, so importing it normally races a mock
+    whose ``return_value`` is trivially identical. The file is executed as a
+    sibling inside ``llm_shared.adapters`` so its ``from .base import`` resolves
+    against the real ``adapters/`` directory (conftest gives that package its
+    on-disk ``__path__``) while ``sys.modules`` keeps the shared stub.
+    """
+    name = "llm_shared.adapters._registry_real_23531"
+    spec = importlib.util.spec_from_file_location(name, _REGISTRY_PATH)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"could not build an import spec for {_REGISTRY_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.AdapterRegistry
 
 
 class TestDiagnosticsGetEngineSingleton:
@@ -158,7 +181,9 @@ class TestLockedNewSingletons:
         self._race(CapabilityChecker, lambda: setattr(CapabilityChecker, "_instance", None))
 
     def test_adapter_registry_concurrent_new(self):
-        from llm_shared.adapters.registry import AdapterRegistry
+        AdapterRegistry = _real_adapter_registry_cls()
+        assert not isinstance(AdapterRegistry, MagicMock), "AdapterRegistry is a conftest stand-in (#23531)"
+        assert isinstance(AdapterRegistry, type)
 
         self._race(AdapterRegistry, AdapterRegistry.reset)
 

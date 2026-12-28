@@ -24,6 +24,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.security.constant_time import secure_compare
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
@@ -199,7 +200,7 @@ class LLMApiKeyService:
         else:
             key_ids = list(await redis.smembers("llm:apikeys:all"))
 
-        kid_strs = [kid if isinstance(kid, str) else kid.decode() for kid in key_ids]
+        kid_strs = [decode_redis_value(kid) for kid in key_ids]
         if not kid_strs:
             return []
 
@@ -337,7 +338,7 @@ class LLMApiKeyService:
         key_ids = await redis.smembers("llm:apikeys:all")
         revoked_count = 0
         for kid in key_ids:
-            kid_str = kid if isinstance(kid, str) else kid.decode()
+            kid_str = decode_redis_value(kid)
             data = await redis.hgetall(f"llm:apikey:{kid_str}")
             if not data:
                 continue

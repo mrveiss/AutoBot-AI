@@ -21,7 +21,7 @@ from llc.models.activity import ActorType  # noqa: F401 -- re-exported for the t
 from llc.models.budget import LLCAgentBudget
 from llc.services.approval import ApprovalService
 from llc.tests import _e2e_harness as harness
-from models.approval import Approval
+from models.approval import Approval, ApprovalComment
 from user_management.models.organization import Organization
 from user_management.models.user import User
 
@@ -34,8 +34,9 @@ async def session_factory():  # noqa: ANN201
     eng = create_async_engine("sqlite+aiosqlite:///:memory:")  # canonical: ignore py-adhoc-db-engine (test-local)
     from user_management.models.base import Base
 
-    tables = harness.loop_tables() + [Approval.__table__]
+    tables = harness.loop_tables() + [Approval.__table__, ApprovalComment.__table__]
     harness._clientside_timestamps(Approval.__table__)
+    harness._clientside_timestamps(ApprovalComment.__table__)
     async with eng.begin() as conn:
         await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=tables))
     factory = async_sessionmaker(  # canonical: ignore py-adhoc-db-engine (test-local session factory)

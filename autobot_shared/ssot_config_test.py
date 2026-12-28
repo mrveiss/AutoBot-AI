@@ -191,14 +191,13 @@ class TestAutoBotConfig:
             assert config.backend_url.startswith("http://")
             assert ":8001" in config.backend_url
 
-    def test_computed_redis_url(self) -> None:
-        """Test that Redis URL is computed correctly."""
+    def test_computed_redis_url(self, default_redis_port) -> None:
+        """Redis URL from a clean environment (#22975: the runner's ephemeral port is pinned out by default_redis_port)."""
         from autobot_shared.ssot_config import AutoBotConfig
 
         with patch.dict(os.environ, {}, clear=True):
             config = AutoBotConfig(_env_file=None)
-            expected = f"redis://{config.vm.redis}:{config.port.redis}"
-            assert config.redis_url == expected
+            assert config.redis_url == f"redis://{config.vm.redis}:{config.port.redis}"
             assert config.redis_url.startswith("redis://")
 
     def test_computed_redis_url_with_password(self) -> None:
@@ -353,20 +352,19 @@ class TestConfigProxy:
 
 
 class TestProjectRoot:
-    """Tests for PROJECT_ROOT detection."""
+    """Tests for the root the settings modules read ``.env`` from."""
 
     def test_project_root_is_path(self) -> None:
-        """Test that PROJECT_ROOT is a Path object."""
-        from autobot_shared.ssot_config import PROJECT_ROOT
+        """Test that the resolved root is a Path object."""
+        from autobot_shared.ssot_paths import ssot_project_root
 
-        assert isinstance(PROJECT_ROOT, Path)
+        assert isinstance(ssot_project_root(), Path)
 
     def test_project_root_exists(self) -> None:
-        """Test that PROJECT_ROOT directory exists."""
-        from autobot_shared.ssot_config import PROJECT_ROOT
+        """Test that the resolved root exists."""
+        from autobot_shared.ssot_paths import ssot_project_root
 
-        assert PROJECT_ROOT.exists()
-        assert PROJECT_ROOT.is_dir()
+        assert ssot_project_root().is_dir()
 
 
 class TestMCPAuthDefaults:
@@ -497,13 +495,13 @@ class TestEnvIntSafeParse:
 
 
 class TestCheckoutRootDetection:
-    """The checkout-root fallback that keeps PROJECT_ROOT real (#13572, #13149).
+    """The checkout-root fallback that keeps the project root real (#13572, #13149).
 
     ``.env`` is git-ignored, so a fresh clone, a container build and every CI job
     fall past the ``.env`` walk. Before this step they landed on the packaged
     install location, which does not exist there — failing
     ``TestProjectRoot::test_project_root_exists`` and pointing the module's
-    ``env_file=str(PROJECT_ROOT / ".env")`` declarations at production config
+    ``env_file=ssot_env_file()`` declarations at production config
     from a source tree.
     """
 
@@ -644,35 +642,6 @@ class TestPathConfigLazyDefaults:
         cfg = PathConfig(_env_file=None)
 
         assert cfg.code_source_dir == "/opt/autobot/code_source"
-
-
-class TestAuditLogFileLazyDefault:
-    """#14050: MiscConfig.audit_log_file is the field security_layer.py's own
-    project_root()-derived fallback (#13149) was silently overridden by —
-    ``_resolve_audit_log_file()`` only ever reaches its fallback when
-    ``config.audit_log_file`` is falsy, and a hardcoded "/opt/autobot/..."
-    default here was never falsy.
-    """
-
-    def test_resolves_in_the_logs_dir_when_unset(self, monkeypatch, tmp_path) -> None:
-        """#20894: the default follows the one log-dir resolver, never the checkout's logs/."""
-        from autobot_shared.paths import project_root
-        from autobot_shared.ssot_config import MiscConfig
-
-        monkeypatch.delenv("AUTOBOT_AUDIT_LOG_FILE", raising=False)
-        monkeypatch.setenv("AUTOBOT_LOGS_DIR", str(tmp_path / "logs"))
-        cfg = MiscConfig(_env_file=None)
-        assert cfg.audit_log_file == str(tmp_path / "logs" / "audit.log")
-        assert not Path(cfg.audit_log_file).is_relative_to(project_root())
-
-    def test_honors_a_real_deployment_env_var(self, monkeypatch) -> None:
-        from autobot_shared.ssot_config import MiscConfig
-
-        monkeypatch.setenv("AUTOBOT_AUDIT_LOG_FILE", "/opt/autobot/logs/audit.log")
-
-        cfg = MiscConfig(_env_file=None)
-
-        assert cfg.audit_log_file == "/opt/autobot/logs/audit.log"
 
 
 class TestShellVarFamiliesWithNoPriorSsot14173:

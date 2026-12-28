@@ -33,6 +33,7 @@ import { isChunkLoadError } from '@/utils/chunkLoadError'
 import { createLogger } from '@/utils/debugUtils'
 import { setDocumentTitle } from '@/utils/documentTitle'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
+import { transcriberRoute } from './transcriberRoutes'
 import { getBackendUrl } from '@/config/ssot-config'
 import { llcCompanyParamGuard } from './llcGuards'
 import { approvalsRoutes, llcCompanyChildren } from './llcRoutes'
@@ -160,38 +161,7 @@ export const routes: RouteRecordRaw[] = [
         name: 'knowledge-default',
         redirect: '/knowledge/browser'
       },
-      {
-        // TASK 1b (#9044): Transcriber migrated under Knowledge sidebar.
-        // Legacy /transcriber/* redirects here (see below). Child route names
-        // are preserved so name-based navigation keeps working.
-        path: 'transcriber',
-        name: 'knowledge-transcriber',
-        component: () => import('@/views/transcriber/TranscriberLayout.vue'),
-        meta: {
-          title: 'Transcriber',
-          parent: 'knowledge'
-        },
-        children: [
-          {
-            path: '',
-            name: 'transcriber-projects',
-            component: () => import('@/views/transcriber/ProjectsView.vue'),
-            meta: { title: 'Projects', parent: 'knowledge' }
-          },
-          {
-            path: 'projects/:projectId',
-            name: 'transcriber-project-detail',
-            component: () => import('@/views/transcriber/ProjectDetailView.vue'),
-            meta: { title: 'Project', parent: 'knowledge' }
-          },
-          {
-            path: 'projects/:projectId/recordings/:recordingId',
-            name: 'transcriber-transcript',
-            component: () => import('@/views/transcriber/TranscriptView.vue'),
-            meta: { title: 'Transcript', parent: 'knowledge' }
-          }
-        ]
-      },
+      transcriberRoute,
       {
         path: 'browser',
         name: 'knowledge-browser',
@@ -451,6 +421,15 @@ export const routes: RouteRecordRaw[] = [
             }
           },
           {
+            path: 'technical-debt',
+            name: 'analytics-codebase-technical-debt',
+            component: () => import('@/components/analytics/TechnicalDebtDashboard.vue'),
+            meta: {
+              title: 'Technical Debt',
+              parent: 'analytics'
+            }
+          },
+          {
             path: 'code-generation',
             name: 'analytics-codebase-code-generation',
             component: () => import('@/components/analytics/CodeGenerationDashboard.vue'),
@@ -507,7 +486,7 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/views/DevSpeedupView.vue'),
         meta: {
           title: 'Dev Tools',
-          parent: 'analytics'
+          parent: 'analytics', admin: true // #22378: backend routes are admin-only
         }
       },
       // bug-prediction route removed — functionality in CodebaseBugPredictionPanel
@@ -565,15 +544,6 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/components/analytics/PrecommitHookDashboard.vue'),
         meta: {
           title: 'Pre-commit Hooks',
-          parent: 'analytics'
-        }
-      },
-      {
-        path: 'technical-debt',
-        name: 'analytics-technical-debt',
-        component: () => import('@/components/analytics/TechnicalDebtDashboard.vue'),
-        meta: {
-          title: 'Technical Debt',
           parent: 'analytics'
         }
       },
@@ -1137,8 +1107,8 @@ router.beforeEach(async (to, from) => {
       }
     }
 
-    // If user is authenticated and trying to access login page, redirect to home
-    if (to.name === 'login' && userStore.isAuthenticated) {
+    // If user is authenticated and trying to access login page, redirect to home. An expired session ends below.
+    if (to.name === 'login' && userStore.isAuthenticated && !userStore.isTokenExpired()) {
       logger.debug('User already authenticated, redirecting to home')
       return { path: '/home' }
     }
@@ -1180,7 +1150,7 @@ router.beforeEach(async (to, from) => {
     }
 
     // Check for expired tokens
-    if (userStore.isAuthenticated && userStore.isTokenExpired) {
+    if (userStore.isAuthenticated && userStore.isTokenExpired()) {
       logger.debug('Token expired, logging out user')
       userStore.logout()
 

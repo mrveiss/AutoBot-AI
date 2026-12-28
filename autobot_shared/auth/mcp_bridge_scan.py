@@ -22,8 +22,13 @@ from __future__ import annotations
 import pathlib
 import re
 
-#: Bridges live under here; two parents up from this file (``autobot_shared/auth/``).
-BRIDGE_DIR = pathlib.Path(__file__).resolve().parents[2] / "autobot-backend" / "api"
+from autobot_shared.paths import project_root
+
+
+def bridge_dir() -> pathlib.Path:
+    """Where the bridges live, beside ``autobot_shared`` (#18101: resolved on use, so importing this never raises)."""
+    return project_root() / "autobot-backend" / "api"
+
 
 # Three source shapes a bridge uses to declare a tool:
 #  - a `("name", "description", {...})` tuple, 4-space indented inside a list
@@ -60,7 +65,7 @@ def bridge_files(base: pathlib.Path | None = None) -> list[pathlib.Path]:
     inline name check, so a new exclusion cannot land without a reason next
     to it.
     """
-    directory = base or BRIDGE_DIR
+    directory = base or bridge_dir()
     modules = [p for p in directory.glob("*_mcp.py") if p.stem not in EXCLUDED_BRIDGE_STEMS]
     packages = [
         p / "tools.py"
@@ -89,9 +94,9 @@ def all_declared_tools(base: pathlib.Path | None = None) -> dict[str, set[str]]:
 
 
 __all__ = [
-    "BRIDGE_DIR",
     "EXCLUDED_BRIDGE_STEMS",
     "all_declared_tools",
+    "bridge_dir",
     "bridge_files",
     "bridge_name",
     "declared_tools",

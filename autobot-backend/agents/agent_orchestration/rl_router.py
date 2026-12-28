@@ -25,6 +25,7 @@ from typing import Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -233,7 +234,7 @@ class RLRouter(AsyncRedisClientMixin):
             redis = await self._get_redis()
             key = _KEY_QTABLE.format(state=state_key)
             raw_all = await redis.hgetall(key)
-            q_map = {k.decode() if isinstance(k, bytes) else k: float(v) for k, v in raw_all.items()}
+            q_map = {decode_redis_value(k): float(v) for k, v in raw_all.items()}
         except Exception as exc:
             logger.debug("RL greedy-select Redis error: %s", exc)
             q_map = {}
@@ -333,7 +334,7 @@ class RLRouter(AsyncRedisClientMixin):
             redis = await self._get_redis()
             key = _KEY_QTABLE.format(state=state_key)
             raw = await redis.hgetall(key)
-            return {k.decode() if isinstance(k, bytes) else k: float(v) for k, v in raw.items()}
+            return {decode_redis_value(k): float(v) for k, v in raw.items()}
         except Exception as exc:
             logger.warning("RL q-table-snapshot failed: %s", exc)
             return {}

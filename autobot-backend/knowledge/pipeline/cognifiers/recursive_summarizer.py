@@ -13,10 +13,11 @@ Issue #1383: Follow-up from #1373.
 """
 
 import math
-from typing import Dict, List
+from typing import Any, Dict, List
 from uuid import UUID
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import AgentThresholds
 from knowledge.pipeline.base import BaseCognifier, PipelineContext
 from knowledge.pipeline.cognifiers.llm_utils import (
     build_entity_map,
@@ -27,12 +28,17 @@ from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity
 from knowledge.pipeline.models.summary import Summary, SummaryLevel
 from knowledge.pipeline.registry import TaskRegistry
+from llm_shared.admission import AdmissionPriority, is_admission_timeout
+from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
 from rlm.evaluator import ResponseQualityEvaluator
 from rlm.types import RLMConfig
 from services.llm_service import get_llm_service
 
 logger = get_logger(__name__)
+
+#: Key set on a failed ``_generate_and_parse`` result when the admission queue timed out (#21917).
+_ADMISSION_TIMEOUT_FLAG = "admission_timeout"
 
 # -----------------------------------------------------------------------
 # Evaluation prompt specialised for summaries
@@ -122,7 +128,7 @@ class RecursiveSummarizer(BaseCognifier):
         self.max_refinement_depth = max_refinement_depth
         self.rlm_config = rlm_config or RLMConfig(
             max_reflections=max_refinement_depth,
-            quality_threshold=0.7,
+            quality_threshold=AgentThresholds.QUALITY_THRESHOLD,
         )
         self.llm = get_llm_service()
         self.evaluator = ResponseQualityEvaluator(config=self.rlm_config)
@@ -264,6 +270,8 @@ class RecursiveSummarizer(BaseCognifier):
         for attempt in range(self.max_refinement_depth + 1):
             try:
                 parsed = await self._generate_and_parse(prompt)
+                if parsed.get(_ADMISSION_TIMEOUT_FLAG):
+                    break  # the queue gave up; more refinement rounds would only repeat the wait (#21917)
                 summary_text = parsed.get("summary", "")
                 if not summary_text:
                     continue
@@ -294,11 +302,7 @@ class RecursiveSummarizer(BaseCognifier):
                     )
                     break
 
-                hint = result.refinement_hint or result.critique
-                prompt = (
-                    SUMMARY_PROMPT.format(max_words=max_words, text=text)
-                    + f"\n\n[Feedback — improve your summary: {hint}]"
-                )
+                prompt = self._refinement_prompt(text, max_words, result)
             except Exception as exc:
                 logger.warning(
                     "Recursive summarizer attempt %d failed: %s",
@@ -308,9 +312,22 @@ class RecursiveSummarizer(BaseCognifier):
 
         return best_summary
 
+    @staticmethod
+    def _refinement_prompt(text: str, max_words: int, result: Any) -> str:
+        """Summary prompt carrying the evaluator's feedback for the next attempt."""
+        hint = result.refinement_hint or result.critique
+        return SUMMARY_PROMPT.format(max_words=max_words, text=text) + f"\n\n[Feedback — improve your summary: {hint}]"
+
     async def _generate_and_parse(self, prompt: str) -> dict:
         """Call LLM and parse JSON response (#1383: extracted helper)."""
-        response = await self.llm.chat([{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS)
+        response = await self.llm.chat(
+            [{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS, priority=AdmissionPriority.BACKGROUND
+        )
+        if response_failed(response, what="Recursive summarization"):
+            failed = {"summary": "", "key_topics": [], "key_entities": []}
+            if is_admission_timeout(response):
+                failed[_ADMISSION_TIMEOUT_FLAG] = True
+            return failed
         raw = parse_llm_json_response(response.content, fallback_dict=True)
         if isinstance(raw, dict):
             return raw

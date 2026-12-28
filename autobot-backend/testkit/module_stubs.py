@@ -57,12 +57,18 @@ from __future__ import annotations
 import importlib.util
 import sys
 import types
-from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple
-from unittest.mock import MagicMock
+from typing import Any, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
 
 import pytest
+
+from testkit.module_stub_loaders import (  # noqa: F401 - re-exported: callers import these from here
+    OPTIONAL_REAL_LOAD_DEPENDENCIES,
+    RealLoadError,
+    install_error_boundaries_stub,
+    make_pkg_stub,
+    real_load_and_bind,
+)
 
 _MISSING = object()
 
@@ -82,6 +88,22 @@ def _is_real_module(module: Any) -> bool:
     correctly either way. Only a genuine ``str`` path proves a real module.
     """
     return isinstance(getattr(module, "__file__", None), str)
+
+
+def _package_attrs(root: str) -> dict:
+    """``{module name: its attributes now}`` for *root* and every loaded module under it (a shallow snapshot)."""
+    return {
+        key: dict(vars(mod))
+        for key, mod in list(sys.modules.items())
+        if (key == root or key.startswith(root + ".")) and hasattr(mod, "__dict__")
+    }
+
+
+class ImportSnapshot(NamedTuple):
+    """What :meth:`StubSet.snapshot` saw: the loaded keys, and each package's attributes by package name."""
+
+    loaded: set
+    package_attrs: dict
 
 
 class StubSet:
@@ -151,8 +173,14 @@ class StubSet:
             module = types.ModuleType(name)
             module.__path__ = [str(path)]  # type: ignore[attr-defined]
             module.__package__ = name
-            self._owned[name] = module
+        return self._install(name, module)
 
+    def owns(self, name: str) -> bool:
+        """True when this set installed (or took ownership of) *name*, so :meth:`restore` will take it back out."""
+        return name in self._owned
+
+    def _install(self, name: str, module: types.ModuleType) -> types.ModuleType:
+        self._owned[name] = module
         self._displaced.setdefault(name, sys.modules.get(name, _MISSING))
         self._detached.pop(name, None)
         sys.modules[name] = module
@@ -216,6 +244,15 @@ class StubSet:
         self._bind_on_parent(name, module)
         return module
 
+    def install_module(self, name: str, module: types.ModuleType) -> types.ModuleType:
+        """Register an already-built *module* as *name*, recorded so :meth:`restore` takes it back out.
+
+        For a module that is not loaded from a file (a placeholder that raises on use); same rules as
+        :meth:`real_load`: a real, file-backed module is never displaced, and the parent gets the attribute.
+        """
+        self._refuse_if_real(name)
+        return self._install(name, module)
+
     def evict(self, name: str, descendants: bool = True, only_stubs: bool = False) -> None:
         """Remove *name* (and by default everything under it) from ``sys.modules``.
 
@@ -248,13 +285,42 @@ class StubSet:
         package become owned: transitive third-party imports are real modules
         nobody stubbed and are left alone.
         """
-        before = set(sys.modules)
-        module = importlib.import_module(name)
         root = name.partition(".")[0]
-        for key in [k for k in sys.modules if k not in before and (k == root or k.startswith(root + "."))]:
+        snap = self.snapshot([root])
+        module = importlib.import_module(name)
+        self.own_imported_since(snap, lambda key, _mod: key == root or key.startswith(root + "."))
+        return module
+
+    @staticmethod
+    def snapshot(roots: Iterable[str]) -> ImportSnapshot:
+        """Loaded keys plus the attributes of every package under *roots*; input to :meth:`own_imported_since`."""
+        attrs = {k: v for root in set(roots) for k, v in _package_attrs(root).items()}
+        return ImportSnapshot(loaded=set(sys.modules), package_attrs=attrs)
+
+    def own_imported_since(self, snap: ImportSnapshot, should_own: Callable[[str, Any], bool]) -> None:
+        """Own each module added since *snap* for which ``should_own(key, module)`` holds, so restore drops it."""
+        for key in [k for k in sys.modules if k not in snap.loaded and should_own(k, sys.modules[k])]:
             self._displaced.setdefault(key, _MISSING)
             self._owned[key] = sys.modules[key]
-        return module
+            self._record_import_bind(key, before=snap.loaded, attrs_before=snap.package_attrs)
+
+    def _record_import_bind(self, key: str, before: set, attrs_before: dict) -> None:
+        """Remember the parent attribute the import machinery bound for a key we now own.
+
+        Importing ``pkg.leaf`` sets ``pkg.leaf`` as an attribute of an already
+        loaded ``pkg``. Popping the ``sys.modules`` key alone leaves that
+        attribute pointing at the module, so a later ``from pkg import leaf``
+        gets the stale copy. Only a parent that existed before the import needs
+        this: a parent we also own is discarded whole.
+
+        What the parent held under that name BEFORE the import (``attrs_before``)
+        is what restore puts back, for every key the import added. A transitive
+        ``import pkg.sibling`` rebinds ``pkg.sibling`` over a value it already held.
+        """
+        parent_name, _, leaf = key.rpartition(".")
+        if parent_name in before:
+            previous = attrs_before.get(parent_name, {}).get(leaf, _MISSING)
+            self._binds.append((sys.modules[parent_name], leaf, previous))
 
     def _bind_on_parent(self, name: str, module: types.ModuleType) -> None:
         """Rule 3 — make ``getattr(parent, leaf)`` work, so patch() can resolve."""
@@ -419,107 +485,3 @@ class StubSet:
             self.detach()
 
         return _reattach_stubs
-
-
-def make_pkg_stub(name: str, real_dir: Path | None = None) -> types.ModuleType:
-    """Create a minimal package stub that Python's import machinery accepts.
-
-    A bare MagicMock() cannot serve as a package because the importer
-    requires ``__path__`` to be set for submodule resolution (e.g. when the
-    code does ``from sqlalchemy.dialects.postgresql import ARRAY``).  We
-    create a real ModuleType with ``__path__ = []`` so the dotted import chain
-    succeeds while leaving every attribute access as a MagicMock via
-    ``__getattr__``.
-
-    With *real_dir* the stub fronts a real package directory: ``__path__`` points
-    at it and an attribute naming a real submodule there (``from models import
-    settings``) imports that module instead of answering with the mock, so the
-    result does not depend on whether the real package happened to be imported
-    before the stub was installed (#17850).
-    """
-    mod = types.ModuleType(name)
-    mod.__path__ = [] if real_dir is None else [str(real_dir)]  # marks this as a package to the import system
-    mod.__package__ = name
-    mock_attr = MagicMock()
-
-    def _getattr(attr: str) -> MagicMock:  # noqa: ANN001
-        if real_dir is not None and not attr.startswith("__") and (real_dir / f"{attr}.py").is_file():
-            return importlib.import_module(f"{name}.{attr}")
-        return mock_attr
-
-    mod.__getattr__ = _getattr  # type: ignore[attr-defined]
-    mod.pytest_plugins = []  # prevent MagicMock __getattr__ leaking into pytest plugin scan
-    # Prevent _get_first_non_fixture_func from picking up MagicMock as setup/teardown hooks
-    mod.setUpModule = None  # type: ignore[attr-defined]
-    mod.setup_module = None  # type: ignore[attr-defined]
-    mod.tearDownModule = None  # type: ignore[attr-defined]
-    mod.teardown_module = None  # type: ignore[attr-defined]
-    sys.modules[name] = mod
-    return mod
-
-
-def real_load_and_bind(name: str, path: Path) -> None:
-    """Real-load module *name* from *path*, overwriting any stub, and ALWAYS
-    bind it as an attribute on its parent package module (#11661 — merged
-    ``_load_real_mod`` + ``_real_load_service``).
-
-    The parent bind is load-bearing (#11532/#11618): ``unittest.mock.patch``
-    resolves ``"pkg.mod.NAME"`` via ``getattr(sys.modules["pkg"], "mod")``.
-    When ``pkg`` is a MagicMock package stub, its catch-all ``__getattr__``
-    returns a mock singleton, so without the setattr patch() silently patches
-    the wrong object while the real module's globals stay untouched (inert
-    patch).  Falls back to a package stub if the real file can't be loaded in
-    this environment.
-    """
-    # #12839: never re-execute a module that is ALREADY real-loaded from this
-    # same file. Re-executing builds a second set of class objects and swaps
-    # them into sys.modules, while every module that imported the first set
-    # keeps referencing it — so `isinstance(x, Cls)` fails against an object
-    # whose repr says it IS a Cls. That is what broke test_claim_classifier:
-    # services.claim_classifier imported .knowledge_grounding_models at
-    # collection, then _real_load_light_services re-executed the same file.
-    # Re-execution is only needed to replace a *stub*, so an already-real module
-    # is left alone and only the parent bind below is (re)applied.
-    _existing = sys.modules.get(name)
-    if _existing is not None and getattr(_existing, "__file__", None) == str(path):
-        parent, _, child = name.rpartition(".")
-        if parent and parent in sys.modules:
-            setattr(sys.modules[parent], child, _existing)
-        return
-
-    spec = importlib.util.spec_from_file_location(name, str(path))
-    if not spec or not spec.loader:
-        return
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    try:
-        spec.loader.exec_module(mod)
-    except Exception:
-        sys.modules[name] = make_pkg_stub(name)
-        return
-    parent, _, child = name.rpartition(".")
-    if parent and parent in sys.modules:
-        setattr(sys.modules[parent], child, mod)
-
-
-def install_error_boundaries_stub() -> None:
-    """Install a minimal ``autobot_shared.error_boundaries`` unless one is already loaded (#22157).
-
-    Moved unchanged from ``api/batch_jobs_schedules_test.py`` and
-    ``tests/test_health_probe_data_contract.py``, which each carried a copy.
-    """
-    if "autobot_shared.error_boundaries" in sys.modules:
-        return
-
-    class _ErrorCategory(Enum):
-        # #14881: CLIENT_ERROR removed -- production's ErrorCategory
-        # (utils/error_boundaries/types.py) has 18 members and that is not one
-        # of them; nothing referenced it. A minimal stub is fine, an invented
-        # member is not.
-        SERVER_ERROR = "server_error"
-
-    _eb = types.ModuleType("autobot_shared.error_boundaries")
-    _eb.__package__ = "autobot_shared"
-    _eb.ErrorCategory = _ErrorCategory  # type: ignore[attr-defined]
-    _eb.with_error_handling = lambda *a, **k: (lambda f: f)  # type: ignore[attr-defined]
-    sys.modules["autobot_shared.error_boundaries"] = _eb

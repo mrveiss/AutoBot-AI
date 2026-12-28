@@ -24,7 +24,7 @@ def _ssot(monkeypatch):
         vm=SimpleNamespace(main="127.0.0.1", browser="127.0.0.1"),
         port=SimpleNamespace(vnc=6080),
         slm_url="https://slm.test:443/slm",
-        llm=SimpleNamespace(lmstudio_host="http://lms.test:1234"),
+        llm=SimpleNamespace(lmstudio_host="http://lms.test:1234", ollama_gpu_endpoint=""),
         vllm_host="http://vllm.test:8000",
     )
     monkeypatch.setattr("autobot_shared.ssot_config.config", fake)

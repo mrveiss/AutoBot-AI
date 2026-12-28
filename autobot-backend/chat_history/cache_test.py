@@ -18,6 +18,17 @@ import pytest
 from autobot_shared.ssot_config import config
 
 
+@pytest.fixture(autouse=True)
+def _unguarded_writes(monkeypatch):
+    """These tests fake the Redis client's own commands; the tombstone guard has its own tests (#23333)."""
+
+    def passthrough(redis, _session_id, queue):
+        queue(redis)
+        return True
+
+    monkeypatch.setattr("chat_history.conversation_tombstone.run_unless_deleted_sync", passthrough)
+
+
 def _reload_cache_with_env(env_value):
     """Reload cache module with given env-var value (None = unset)."""
     if env_value is None:

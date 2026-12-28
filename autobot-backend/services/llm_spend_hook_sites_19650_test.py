@@ -135,6 +135,8 @@ async def test_the_startup_entry_point_wires_the_recorder(monkeypatch):
         monkeypatch.setattr(bw, name, AsyncMock())
     monkeypatch.setattr(bw, "start_schedule_reconciler", AsyncMock())
     monkeypatch.setattr(bw, "wire_llm_service", MagicMock())
+    monkeypatch.setattr("initialization.code_graph_backfill.start_code_graph_backfill", MagicMock())
+    monkeypatch.setattr("initialization.ivfpq_warmup.start_ivfpq_build", MagicMock())  # #23426
 
     await bw.start_background_workers(SimpleNamespace(state=SimpleNamespace()))
 

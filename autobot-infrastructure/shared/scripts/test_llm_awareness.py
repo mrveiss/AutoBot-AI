@@ -10,18 +10,15 @@ Demonstrates the functionality of the awareness injection system
 
 import asyncio
 import logging
-import sys
 
-from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 # A backend tool (#18288, #18289): it puts the backend and the repository root (for `autobot_shared`)
 # on its own path, so it runs from any directory with no PYTHONPATH.
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
-    if str(_root) not in sys.path:
-        sys.path.insert(0, str(_root))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
+
+repo_root_bootstrap.add_backend_to_path()
 
 from autobot_shared.network_constants import ServiceURLs  # noqa: E402
 
@@ -29,8 +26,18 @@ from llm_self_awareness import get_llm_self_awareness
 from middleware.llm_awareness_middleware import get_awareness_injector
 
 
-async def test_awareness_system():
-    """Test the LLM awareness system components"""
+async def test_awareness_system(monkeypatch):
+    """Pytest entry: stub the tracker's background loop, then run the fixture-free body."""
+    # The tracker starts an hourly fire_and_forget loop on construction; a test body must not return with
+    # it pending (#23031), and this test needs no snapshots. Same stub as project_state_tracking/tracker_test.py.
+    from project_state_tracking import tracker as tracker_module
+
+    monkeypatch.setattr(tracker_module.ProjectStateTracker, "_start_background_tracking", lambda self: None)
+    await run_awareness_system()
+
+
+async def run_awareness_system():
+    """Test the LLM awareness system components (fixture-free; the standalone runner calls this)"""
     logger.info("🤖 Testing AutoBot LLM Self-Awareness System\n")
 
     try:
@@ -164,7 +171,7 @@ if __name__ == "__main__":
     logger.info("=" * 50)
 
     # Run main awareness system test
-    asyncio.run(test_awareness_system())
+    asyncio.run(run_awareness_system())
 
     # Test API integration if backend is running
     try:

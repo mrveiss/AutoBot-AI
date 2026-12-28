@@ -11,6 +11,7 @@ import { showSubtleErrorNotification } from '@/utils/cacheManagement'
 import { getApiBase } from '@/config/ssot-config'
 import { usePollingJob } from '@/composables/usePollingJob'
 import { useLoadingState } from '@/composables/useLoadingState'
+import i18n from '@/i18n'
 
 const logger = createLogger('useAutoResearch')
 
@@ -145,7 +146,7 @@ export function useAutoResearch() {
         const response = await api.get<ExperimentsResponse>(`${getApiBase()}/autoresearch/experiments?${query}`)
         experiments.value = response.experiments ?? []
       } catch (err) {
-        const msg = extractApiErrorMessage(err, 'Failed to fetch experiments')
+        const msg = extractApiErrorMessage(err, i18n.global.t('autoResearch.errors.fetchExperiments'))
         logger.error('fetchExperiments failed:', err)
         error.value = msg
         showSubtleErrorNotification('AutoResearch', msg, 'warning')
@@ -158,7 +159,7 @@ export function useAutoResearch() {
       const response = await api.get<ExperimentStats>(`${getApiBase()}/autoresearch/experiments/stats`)
       stats.value = response
     } catch (err) {
-      const msg = extractApiErrorMessage(err, 'Failed to fetch experiment stats')
+      const msg = extractApiErrorMessage(err, i18n.global.t('autoResearch.errors.fetchExperimentStats'))
       logger.error('fetchStats failed:', err)
       error.value = msg
       showSubtleErrorNotification('AutoResearch', msg, 'warning')
@@ -172,7 +173,7 @@ export function useAutoResearch() {
       const response = await api.get<OptimizerStatusResponse>(`${getApiBase()}/autoresearch/prompt-optimizer/status`)
       optimizerStatus.value = response.session ?? null
     } catch (err) {
-      const msg = extractApiErrorMessage(err, 'Failed to fetch optimizer status')
+      const msg = extractApiErrorMessage(err, i18n.global.t('autoResearch.errors.fetchOptimizerStatus'))
       logger.error('fetchOptimizerStatus failed:', err)
       error.value = msg
       showSubtleErrorNotification('AutoResearch', msg, 'warning')

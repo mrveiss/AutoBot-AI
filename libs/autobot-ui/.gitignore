@@ -1,3 +1,5 @@
 dist/
 node_modules/
 *.tsbuildinfo
+# #22026: per-pass vitest duration reports (scripts/ci/kit_vitest_pass.sh)
+test-results/

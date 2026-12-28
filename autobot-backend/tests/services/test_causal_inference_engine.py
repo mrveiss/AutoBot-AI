@@ -47,7 +47,7 @@ def _mock_engine_redis(monkeypatch):
     deterministic without touching resolution logic.
     """
     monkeypatch.setattr(
-        "services.causal_inference_engine.get_async_redis_client",
+        "services.root_cause_analyzer.get_async_redis_client",
         AsyncMock(return_value=AsyncMock()),
     )
 

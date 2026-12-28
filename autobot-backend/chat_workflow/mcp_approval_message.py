@@ -11,6 +11,14 @@ from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
 
+#: A bridge refused a call the AI line had already let through, so there is no approval card to answer: the call
+#: either ran on line 1 with no person's yes, or took a route that does not carry one (#23347). It must not say
+#: "answer the approval card".
+NOT_RUN_NOT_AVAILABLE = (
+    "It was not run: this tool is not available on this route unless a person approved this exact call, "
+    "and no approval applies to it."
+)
+
 
 def build_mcp_approval_message(
     tool_name: str,
@@ -35,11 +43,8 @@ def build_mcp_approval_message(
     )
     return WorkflowMessage(
         type="tool_result",
-        content=(
-            f"[{bridge}] **Approval required:** {approval_msg}\n"
-            "Ask the user to confirm, then retry with `approved: true` "
-            "in the arguments."
-        ),
+        # #23347: the model is never told to set an approval flag; the person's yes is a server-side grant.
+        content=f"[{bridge}] **Approval required:** {approval_msg}\n{NOT_RUN_NOT_AVAILABLE}",
         metadata={
             "tool_name": tool_name,
             "bridge": bridge,

@@ -78,7 +78,6 @@ def _run_wrapper(tmp_path: Path, hook_name: str, base: str, head: str) -> subpro
     )
 
 
-@pytest.mark.skipif(not WRAPPER.exists(), reason="wrapper script not found")
 class TestArgvDispatch:
     """The wrapper's first arg picks which hook to run."""
 
@@ -105,7 +104,6 @@ class TestArgvDispatch:
         assert "Usage" in result.stderr
 
 
-@pytest.mark.skipif(not WRAPPER.exists(), reason="wrapper script not found")
 class TestNoChangedFiles:
     """Skip cleanly when the diff has no source files."""
 
@@ -116,7 +114,6 @@ class TestNoChangedFiles:
         assert "No changed source files" in result.stdout
 
 
-@pytest.mark.skipif(not WRAPPER.exists(), reason="wrapper script not found")
 class TestUncomputableScopeFailsLoudly:
     """#13880 — an unresolvable ref must FAIL, never read as 'no changed files'.
 
@@ -149,7 +146,6 @@ class TestUncomputableScopeFailsLoudly:
         assert "does not resolve" not in result.stderr
 
 
-@pytest.mark.skipif(not WRAPPER.exists(), reason="wrapper script not found")
 class TestPathspecIsNotShellExpanded:
     """#13880 — the extension pathspec must reach git verbatim.
 
@@ -178,7 +174,6 @@ class TestPathspecIsNotShellExpanded:
         assert "No changed source files" not in result.stdout
 
 
-@pytest.mark.skipif(not WRAPPER.exists(), reason="wrapper script not found")
 class TestForwardsArgvToHooks:
     """End-to-end: wrapper passes argv to hooks correctly."""
 
@@ -217,7 +212,6 @@ def _run_wrapper_python(
     )
 
 
-@pytest.mark.skipif(not WRAPPER.exists(), reason="wrapper script not found")
 class TestPythonValidatorMode:
     """--python flag: routes to a Python validator instead of a bash hook."""
 
@@ -304,7 +298,6 @@ _OFFENDING = '    URL = "http://127.0.0.1:8001/api/health"\n'
 _CLEAN = "    VALUE = compute()\n"
 
 
-@pytest.mark.skipif(not WRAPPER.exists(), reason="wrapper script not found")
 class TestChangedLinesOnly:
     """#13950: a PR answers for the lines it added, not for the file it touched."""
 
@@ -384,7 +377,6 @@ def _run_hook(tmp_path: Path, filename: str) -> subprocess.CompletedProcess:
     return subprocess.run(["bash", str(NO_PRINT_CONSOLE_HOOK), filename], cwd=tmp_path, capture_output=True, text=True)
 
 
-@pytest.mark.skipif(not NO_PRINT_CONSOLE_HOOK.exists(), reason="hook script not found")
 class TestMultilineNoqaRecognition:
     """The hook's own multi-line scan (#14051), invoked directly (argv mode).
 
@@ -448,7 +440,6 @@ class TestMultilineNoqaRecognition:
         assert "No production files staged" not in result.stdout, "file was filtered, not scanned"
 
 
-@pytest.mark.skipif(not NO_PRINT_CONSOLE_HOOK.exists(), reason="hook script not found")
 class TestMultilineScanDoesNotOverreach:
     """#14051 code review round 2 (PR #14112): the forward scan seeded its
     paren balance from a STRIPPED first line but then read RAW candidate
@@ -529,7 +520,6 @@ class TestMultilineScanDoesNotOverreach:
         assert result.returncode == 1, result.stdout
 
 
-@pytest.mark.skipif(not NO_PRINT_CONSOLE_HOOK.exists(), reason="hook script not found")
 class TestVueAttributeQuotesAreNotStrings:
     """#14051 code review round 3, finding 1: `"` inside a .vue <template> or
     a Vue template embedded as a backtick string (a .stories.ts render())
@@ -583,7 +573,6 @@ class TestVueAttributeQuotesAreNotStrings:
         assert result.returncode == 1, result.stdout
 
 
-@pytest.mark.skipif(not NO_PRINT_CONSOLE_HOOK.exists(), reason="hook script not found")
 class TestUnresolvedBalanceReportsAWideRange:
     """#14051 code review round 3, finding 2: when the forward scan exits
     WITHOUT the balance ever reaching zero (bound hit, or a tokenizer gap —
@@ -603,7 +592,7 @@ class TestUnresolvedBalanceReportsAWideRange:
     def test_deleting_a_noqa_past_an_unresolved_triple_quote_is_still_caught(self, tmp_path: Path) -> None:
         """End-to-end through the scoped wrapper: the finding-4 shape,
         reached via the triple-quote gap instead of a stray comment paren.
-        density like autobot-backend/cli/service_registry_cli.py (near-every
+        density like autobot-backend/utils/service_registry_cli.py (near-every
         print line carries a noqa) makes an unrelated noqa within 20 lines
         the norm, not the exception, once balance stops resolving."""
         base_lines = ['print("""', "    line 0", "    line 1", '""")', "other_call()  # noqa"]
@@ -617,7 +606,6 @@ class TestUnresolvedBalanceReportsAWideRange:
         assert result.returncode == 1, f"unrelated edit near an unresolved call was not caught:\n{result.stdout}"
 
 
-@pytest.mark.skipif(not NO_PRINT_CONSOLE_HOOK.exists(), reason="hook script not found")
 class TestSuppressionOnlyOnTheTrueClosingLine:
     """#14051 code review round 3, finding 3: a noqa is accepted only on a
     line where the running balance genuinely reaches zero — not on any line
@@ -649,7 +637,6 @@ class TestSuppressionOnlyOnTheTrueClosingLine:
         assert result.returncode == 1, result.stdout
 
 
-@pytest.mark.skipif(not WRAPPER.exists(), reason="wrapper script not found")
 class TestChangedLinesOnlyPrintConsole:
     """#14051 fix (2): the same --changed-lines-only scoping #13950 gave the
     hardcoded-values guard, applied to pre-commit-no-print-console.

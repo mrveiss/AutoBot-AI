@@ -106,6 +106,9 @@ class SessionList(BaseModel):
     org_id: str | None = None
     team_id: str | None = None
     intentional_empty: bool | None = None
+    # #22100: echoed only when the caller asked for a page; absent on the full list.
+    page: int | None = None
+    per_page: int | None = None
 
 
 class SessionMessages(BaseModel):
@@ -198,6 +201,15 @@ class SessionDeleteKnowledgeContextCleanup(BaseModel):
     file_associations_removed: int | None = None
 
 
+class SessionDeleteMemoryCleanup(BaseModel):
+    """Inline ``memory_cleanup`` block; mirrors ``MemoryCleanupResult`` (#23894)."""
+
+    verbatim_turns_deleted: int | None = None
+    verbatim_error: str | None = None
+    past_questions_deleted: int | None = None
+    past_questions_error: str | None = None
+
+
 class SessionDelete(BaseModel):
     """``data`` payload of ``DELETE /chat/sessions/{id}``; mirrors ``SessionDeleteData``.
 
@@ -217,6 +229,7 @@ class SessionDelete(BaseModel):
     # the field at all. Declared on BOTH sides; the backend half alone leaves
     # `sdk_response_model_contract_test` red, which is how this was found.
     knowledge_context_cleanup: SessionDeleteKnowledgeContextCleanup | None = None
+    memory_cleanup: SessionDeleteMemoryCleanup | None = None
 
 
 # ---------------------------------------------------------------------------

@@ -204,7 +204,7 @@ class Config:
 
     def __init__(self):
         self.redis_host = _ssot_config.vm.redis  # (#1148)
-        self.redis_port = 6379
+        self.redis_port = _ssot_config.port.redis
         self.redis_db = DATABASE_MAPPING["memory"]  # DB 0 — required for RediSearch FT.* (#9943)
         self.index_prefix = "autobot:entities"
         self.relations_prefix = "autobot:relations"

@@ -55,6 +55,7 @@ until it is.
 
 from __future__ import annotations
 
+import logging
 import re
 from fnmatch import fnmatch
 from pathlib import Path
@@ -62,9 +63,8 @@ from pathlib import Path
 from prometheus_client.core import GaugeMetricFamily
 from prometheus_client.registry import Collector
 
-from autobot_shared.logging_manager import get_logger
-
-logger = get_logger(__name__)
+# stdlib logger: get_logger reads config, which reaches backend monitoring and re-enters this package (#23026)
+logger = logging.getLogger(__name__)
 
 # cgroup v2 mount point. Overridable so tests can point at a fixture tree.
 DEFAULT_CGROUP_ROOT = Path("/sys/fs/cgroup")

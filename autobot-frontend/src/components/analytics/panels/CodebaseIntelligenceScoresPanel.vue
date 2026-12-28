@@ -14,13 +14,7 @@
         class="refresh-btn"
         style="margin-left: 10px;"
       >
-        <i
-          :class="
-            securityLoading || performanceLoading || redisLoading
-              ? 'fas fa-spinner fa-spin'
-              : 'sync-alt'
-          "
-        ></i>
+        <Icon :name="securityLoading || performanceLoading || redisLoading ? 'spinner' : 'sync-alt'" :spin="securityLoading || performanceLoading || redisLoading" />
       </button>
     </h3>
 
@@ -36,7 +30,7 @@
             class="card-refresh-btn"
             :title="$t('analytics.codebase.intelligence.refreshSecurity')"
           >
-            <i :class="securityLoading ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+            <Icon :name="securityLoading ? 'spinner' : 'sync-alt'" :spin="securityLoading" />
           </button>
         </div>
         <div v-if="securityLoading" class="score-loading">
@@ -55,13 +49,13 @@
           />
           <div class="score-details">
             <span class="detail-item critical" v-if="securityScore.critical_issues > 0">
-              <Icon name="times-circle" /> {{ securityScore.critical_issues }} critical
+              <Icon name="times-circle" /> {{ $t('analytics.codebase.intelligence.criticalCount', { count: securityScore.critical_issues }) }}
             </span>
             <span class="detail-item warning" v-if="securityScore.high_issues > 0">
-              <Icon name="exclamation-circle" /> {{ securityScore.high_issues }} high
+              <Icon name="exclamation-circle" /> {{ $t('analytics.codebase.intelligence.highCount', { count: securityScore.high_issues }) }}
             </span>
             <span class="detail-item info">
-              <Icon name="file-code" /> {{ securityScore.files_analyzed }} files
+              <Icon name="file-code" /> {{ $t('analytics.codebase.shared.files', { count: securityScore.files_analyzed }, securityScore.files_analyzed) }}
             </span>
           </div>
           <button
@@ -69,15 +63,7 @@
             @click="toggleSecurityDetails"
             :disabled="securityFindingsLoading"
           >
-            <i
-              :class="
-                securityFindingsLoading
-                  ? 'fas fa-spinner fa-spin'
-                  : showSecurityDetails
-                  ? 'chevron-up'
-                  : 'chevron-down'
-              "
-            ></i>
+            <Icon :name="securityFindingsLoading ? 'spinner' : showSecurityDetails ? 'chevron-up' : 'chevron-down'" :spin="securityFindingsLoading" />
             {{
               showSecurityDetails
                 ? $t('analytics.codebase.intelligence.hideDetails')
@@ -101,7 +87,7 @@
             class="card-refresh-btn"
             :title="$t('analytics.codebase.intelligence.refreshPerformance')"
           >
-            <i :class="performanceLoading ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+            <Icon :name="performanceLoading ? 'spinner' : 'sync-alt'" :spin="performanceLoading" />
           </button>
         </div>
         <div v-if="performanceLoading" class="score-loading">
@@ -120,10 +106,10 @@
           />
           <div class="score-details">
             <span class="detail-item warning" v-if="performanceScore.total_issues > 0">
-              <Icon name="exclamation-triangle" /> {{ performanceScore.total_issues }} issues
+              <Icon name="exclamation-triangle" /> {{ $t('analytics.codebase.intelligence.issuesCount', { count: performanceScore.total_issues }, performanceScore.total_issues) }}
             </span>
             <span class="detail-item info">
-              <Icon name="file-code" /> {{ performanceScore.files_analyzed }} files
+              <Icon name="file-code" /> {{ $t('analytics.codebase.shared.files', { count: performanceScore.files_analyzed }, performanceScore.files_analyzed) }}
             </span>
           </div>
           <button
@@ -131,15 +117,7 @@
             @click="togglePerformanceDetails"
             :disabled="performanceFindingsLoading"
           >
-            <i
-              :class="
-                performanceFindingsLoading
-                  ? 'fas fa-spinner fa-spin'
-                  : showPerformanceDetails
-                  ? 'chevron-up'
-                  : 'chevron-down'
-              "
-            ></i>
+            <Icon :name="performanceFindingsLoading ? 'spinner' : showPerformanceDetails ? 'chevron-up' : 'chevron-down'" :spin="performanceFindingsLoading" />
             {{
               showPerformanceDetails
                 ? $t('analytics.codebase.intelligence.hideDetails')
@@ -163,7 +141,7 @@
             class="card-refresh-btn"
             :title="$t('analytics.codebase.intelligence.refreshRedis')"
           >
-            <i :class="redisLoading ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+            <Icon :name="redisLoading ? 'spinner' : 'sync-alt'" :spin="redisLoading" />
           </button>
         </div>
         <div v-if="redisLoading" class="score-loading">
@@ -182,10 +160,10 @@
           />
           <div class="score-details">
             <span class="detail-item warning" v-if="redisHealth.total_issues > 0">
-              <Icon name="exclamation-triangle" /> {{ redisHealth.total_issues }} issues
+              <Icon name="exclamation-triangle" /> {{ $t('analytics.codebase.intelligence.issuesCount', { count: redisHealth.total_issues }, redisHealth.total_issues) }}
             </span>
-            <span class="detail-item info">
-              <Icon name="file-code" /> {{ redisHealth.total_files }} files
+            <span v-if="redisHealth.total_files !== undefined" class="detail-item info">
+              <Icon name="file-code" /> {{ $t('analytics.codebase.shared.files', { count: redisHealth.total_files }, redisHealth.total_files) }}
             </span>
           </div>
           <button
@@ -193,15 +171,7 @@
             @click="toggleRedisDetails"
             :disabled="redisOptimizationsLoading"
           >
-            <i
-              :class="
-                redisOptimizationsLoading
-                  ? 'fas fa-spinner fa-spin'
-                  : showRedisDetails
-                  ? 'chevron-up'
-                  : 'chevron-down'
-              "
-            ></i>
+            <Icon :name="redisOptimizationsLoading ? 'spinner' : showRedisDetails ? 'chevron-up' : 'chevron-down'" :spin="redisOptimizationsLoading" />
             {{
               showRedisDetails
                 ? $t('analytics.codebase.intelligence.hideDetails')
@@ -235,16 +205,16 @@
           />
           <div class="score-details">
             <span class="detail-item critical" v-if="healthScore.issues_count.critical > 0">
-              <Icon name="times-circle" /> {{ healthScore.issues_count.critical }} critical
+              <Icon name="times-circle" /> {{ $t('analytics.codebase.intelligence.criticalCount', { count: healthScore.issues_count.critical }) }}
             </span>
             <span class="detail-item warning" v-if="healthScore.issues_count.high > 0">
-              <Icon name="exclamation-circle" /> {{ healthScore.issues_count.high }} high
+              <Icon name="exclamation-circle" /> {{ $t('analytics.codebase.intelligence.highCount', { count: healthScore.issues_count.high }) }}
             </span>
             <span class="detail-item info">
-              <Icon name="file-code" /> {{ healthScore.total_files }} files
+              <Icon name="file-code" /> {{ $t('analytics.codebase.shared.files', { count: healthScore.total_files }, healthScore.total_files) }}
             </span>
-            <span class="detail-item info">
-              <Icon name="clock" /> {{ healthScore.technical_debt_hours }}h debt
+            <span v-if="healthScore.technical_debt_hours !== undefined" class="detail-item info">
+              <Icon name="clock" /> {{ $t('analytics.codebase.intelligence.technicalDebtHours', { hours: healthScore.technical_debt_hours }) }}
             </span>
           </div>
         </div>
@@ -274,7 +244,7 @@
           />
           <div class="quality-metrics">
             <div class="quality-metric">
-              <span class="metric-label">Complexity</span>
+              <span class="metric-label">{{ $t('analytics.evolution.metrics.complexity') }}</span>
               <div class="metric-bar">
                 <div
                   class="metric-fill"
@@ -285,7 +255,7 @@
               <span class="metric-value">{{ qualityScore.metrics.complexity }}</span>
             </div>
             <div class="quality-metric">
-              <span class="metric-label">Maintainability</span>
+              <span class="metric-label">{{ $t('analytics.evolution.metrics.maintainability') }}</span>
               <div class="metric-bar">
                 <div
                   class="metric-fill"
@@ -296,7 +266,7 @@
               <span class="metric-value">{{ qualityScore.metrics.maintainability }}</span>
             </div>
             <div class="quality-metric">
-              <span class="metric-label">Documentation</span>
+              <span class="metric-label">{{ $t('analytics.evolution.metrics.documentation') }}</span>
               <div class="metric-bar">
                 <div
                   class="metric-fill"
@@ -307,7 +277,7 @@
               <span class="metric-value">{{ qualityScore.metrics.documentation }}</span>
             </div>
             <div class="quality-metric">
-              <span class="metric-label">Testing</span>
+              <span class="metric-label">{{ $t('analytics.codebase.intelligence.metricTesting') }}</span>
               <div class="metric-bar">
                 <div
                   class="metric-fill"
@@ -318,7 +288,7 @@
               <span class="metric-value">{{ qualityScore.metrics.testing }}</span>
             </div>
             <div class="quality-metric">
-              <span class="metric-label">Security</span>
+              <span class="metric-label">{{ $t('analytics.codebase.intelligence.security') }}</span>
               <div class="metric-bar">
                 <div
                   class="metric-fill"
@@ -330,15 +300,7 @@
             </div>
           </div>
           <div v-if="qualityScore.trend" class="quality-trend" :class="'trend-' + qualityScore.trend">
-            <i
-              :class="
-                qualityScore.trend === 'improving'
-                  ? 'arrow-up'
-                  : qualityScore.trend === 'declining'
-                  ? 'arrow-down'
-                  : 'minus'
-              "
-            ></i>
+            <Icon :name="qualityScore.trend === 'improving' ? 'arrow-up' : qualityScore.trend === 'declining' ? 'arrow-down' : 'minus'" />
             {{ qualityScore.trend }}
           </div>
         </div>
@@ -355,7 +317,7 @@
           <Icon name="shield-alt" />
           {{ $t('analytics.codebase.intelligence.securityFindings') }}
         </h4>
-        <span class="findings-count">{{ securityFindings?.length ?? 0 }} findings</span>
+        <span class="findings-count">{{ $t('analytics.codebase.intelligence.findingsCount', { count: securityFindings?.length ?? 0 }, securityFindings?.length ?? 0) }}</span>
       </div>
       <div v-if="securityFindingsLoading" class="findings-loading">
         <Icon name="spinner" class="animate-spin" />
@@ -366,31 +328,17 @@
         {{ $t('analytics.codebase.intelligence.noSecurityVulnerabilities') }}
       </div>
       <div v-else class="findings-list">
-        <div
+        <FindingItem
           v-for="(finding, index) in securityFindings"
           :key="'sec-' + index"
-          class="finding-item"
-          :class="getSeverityClass(finding.severity)"
-        >
-          <div class="finding-header">
-            <span class="finding-severity" :class="getSeverityClass(finding.severity)">
-              {{ finding.severity }}
-            </span>
-            <span class="finding-type">{{ finding.vulnerability_type }}</span>
-          </div>
-          <div class="finding-description">{{ finding.description }}</div>
-          <div class="finding-location">
-            <Icon name="file-code" />
-            {{ finding.file_path }}
-            <span v-if="finding.line">:{{ finding.line }}</span>
-          </div>
-          <div v-if="finding.recommendation" class="finding-recommendation">
-            <Icon name="lightbulb" /> {{ finding.recommendation }}
-          </div>
-          <div v-if="finding.owasp_category" class="finding-owasp">
-            <Icon name="tag" /> OWASP: {{ finding.owasp_category }}
-          </div>
-        </div>
+          :severity="finding.severity"
+          :type="finding.vulnerability_type"
+          :description="finding.description"
+          :file-path="finding.file_path"
+          :line-start="finding.line_start"
+          :recommendation="finding.recommendation"
+          :owasp-category="finding.owasp_category"
+        />
       </div>
     </div>
 
@@ -401,7 +349,7 @@
           <Icon name="tachometer-alt" />
           {{ $t('analytics.codebase.intelligence.performanceIssues') }}
         </h4>
-        <span class="findings-count">{{ performanceFindings?.length ?? 0 }} issues</span>
+        <span class="findings-count">{{ $t('analytics.codebase.intelligence.issuesCount', { count: performanceFindings?.length ?? 0 }, performanceFindings?.length ?? 0) }}</span>
       </div>
       <div v-if="performanceFindingsLoading" class="findings-loading">
         <Icon name="spinner" class="animate-spin" />
@@ -412,31 +360,16 @@
         {{ $t('analytics.codebase.intelligence.noPerformanceIssues') }}
       </div>
       <div v-else class="findings-list">
-        <div
+        <FindingItem
           v-for="(finding, index) in performanceFindings"
           :key="'perf-' + index"
-          class="finding-item"
-          :class="getSeverityClass(finding.severity)"
-        >
-          <div class="finding-header">
-            <span class="finding-severity" :class="getSeverityClass(finding.severity)">
-              {{ finding.severity }}
-            </span>
-            <span class="finding-type">{{ finding.issue_type }}</span>
-          </div>
-          <div class="finding-description">{{ finding.description }}</div>
-          <div class="finding-location">
-            <Icon name="file-code" />
-            {{ finding.file_path }}
-            <span v-if="finding.line">:{{ finding.line }}</span>
-            <span v-if="finding.function_name" class="function-name">
-              in {{ finding.function_name }}()
-            </span>
-          </div>
-          <div v-if="finding.recommendation" class="finding-recommendation">
-            <Icon name="lightbulb" /> {{ finding.recommendation }}
-          </div>
-        </div>
+          :severity="finding.severity"
+          :type="finding.issue_type"
+          :description="finding.description"
+          :file-path="finding.file_path"
+          :line-start="finding.line_start"
+          :recommendation="finding.recommendation"
+        />
       </div>
     </div>
 
@@ -447,7 +380,7 @@
           <Icon name="database" />
           {{ $t('analytics.codebase.intelligence.redisOptimizations') }}
         </h4>
-        <span class="findings-count">{{ redisOptimizations?.length ?? 0 }} suggestions</span>
+        <span class="findings-count">{{ $t('analytics.codebase.intelligence.suggestionsCount', { count: redisOptimizations?.length ?? 0 }, redisOptimizations?.length ?? 0) }}</span>
       </div>
       <div v-if="redisOptimizationsLoading" class="findings-loading">
         <Icon name="spinner" class="animate-spin" />
@@ -458,29 +391,16 @@
         {{ $t('analytics.codebase.intelligence.noRedisOptimizations') }}
       </div>
       <div v-else class="findings-list">
-        <div
+        <FindingItem
           v-for="(opt, index) in redisOptimizations"
           :key="'redis-' + index"
-          class="finding-item"
-          :class="getSeverityClass(opt.severity)"
-        >
-          <div class="finding-header">
-            <span class="finding-severity" :class="getSeverityClass(opt.severity)">
-              {{ opt.severity }}
-            </span>
-            <span class="finding-type">{{ opt.optimization_type }}</span>
-            <span v-if="opt.category" class="finding-category">{{ opt.category }}</span>
-          </div>
-          <div class="finding-description">{{ opt.description }}</div>
-          <div class="finding-location">
-            <Icon name="file-code" />
-            {{ opt.file_path }}
-            <span v-if="opt.line">:{{ opt.line }}</span>
-          </div>
-          <div v-if="opt.recommendation" class="finding-recommendation">
-            <Icon name="lightbulb" /> {{ opt.recommendation }}
-          </div>
-        </div>
+          :severity="opt.severity"
+          :type="opt.optimization_type"
+          :description="opt.description"
+          :file-path="opt.file_path"
+          :line-start="opt.line_start"
+          :recommendation="opt.suggestion"
+        />
       </div>
     </div>
 
@@ -512,37 +432,7 @@
         </div>
       </div>
     </div>
-
-    <!-- Analysis History Section (#3073) -->
-    <div v-if="ANALYSIS_HISTORY_ENABLED && analysisHistory && analysisHistory.length > 0" class="analysis-history-section">
-      <h4>
-        <Icon name="history" />
-        {{ $t('analytics.codebase.intelligence.analysisHistoryTitle') }}
-        <button
-          @click="emit('load-analysis-history')"
-          class="card-refresh-btn"
-          style="margin-left: 8px;"
-        >
-          <Icon name="sync-alt" />
-        </button>
-      </h4>
-      <div class="history-list">
-        <div
-          v-for="entry in analysisHistory"
-          :key="entry.id"
-          class="history-item"
-        >
-          <div class="history-meta">
-            <span class="history-language">{{ entry.language }}</span>
-            <span v-if="entry.filename" class="history-filename">{{ entry.filename }}</span>
-          </div>
-          <div class="history-score" :class="getScoreClass(entry.quality_score)">
-            {{ entry.quality_score }}
-          </div>
-          <div class="history-time">{{ formatTimestamp(entry.timestamp) }}</div>
-        </div>
-      </div>
-    </div>
+    <CodebaseAnalysisHistoryPanel v-if="userStore.isAdmin" />
 
     <EmptyState
       v-if="!rootPath && !securityScore && !performanceScore && !redisHealth"
@@ -557,6 +447,9 @@ import Icon from '@/components/ui/Icon.vue'
 import { ref } from 'vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import HealthScoreGauge from '@/components/analytics/HealthScoreGauge.vue'
+import CodebaseAnalysisHistoryPanel from './CodebaseAnalysisHistoryPanel.vue'
+import FindingItem from './FindingItem.vue'
+import { useUserStore } from '@/stores/useUserStore'
 import type {
   SecurityScoreResult,
   PerformanceScoreResult,
@@ -567,12 +460,7 @@ import type {
   CodeHealthScore,
   QualityScore,
   CodeSuggestion,
-  CodeAnalysisResult,
 } from './codebaseIntelligenceScoresTypes'
-import { createDateFormatter } from '@/utils/formatHelpers'
-
-// Analysis history returns with its route (#18748): GET /code-intelligence/history is not served.
-const ANALYSIS_HISTORY_ENABLED = false
 
 const props = defineProps<{
   rootPath: string
@@ -594,7 +482,6 @@ const props = defineProps<{
   healthScore: CodeHealthScore | null
   qualityScore: QualityScore | null
   suggestions: CodeSuggestion[]
-  analysisHistory: CodeAnalysisResult[]
 }>()
 
 const emit = defineEmits<{
@@ -607,9 +494,9 @@ const emit = defineEmits<{
   'load-redis-optimizations': []
   'load-health-score': []
   'load-quality-score': []
-  'load-analysis-history': []
 }>()
 
+const userStore = useUserStore() // the history routes are admin-only (#18748)
 const showSecurityDetails = ref(false)
 const showPerformanceDetails = ref(false)
 const showRedisDetails = ref(false)
@@ -641,16 +528,6 @@ function getScoreClass(score: number): string {
   return 'score-low'
 }
 
-function getSeverityClass(severity: string): string {
-  switch (severity?.toLowerCase()) {
-    case 'critical': return 'severity-critical'
-    case 'high': return 'severity-high'
-    case 'medium': return 'severity-medium'
-    case 'low': return 'severity-low'
-    default: return 'severity-info'
-  }
-}
-
 function getHealthGrade(score: number): string {
   if (score >= 90) return 'A+'
   if (score >= 80) return 'A'
@@ -660,16 +537,17 @@ function getHealthGrade(score: number): string {
   return 'F'
 }
 
-const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' } })
 </script>
+
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
 
 <style scoped>
 .code-intelligence-scores-section {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
   contain: layout style;}
 
 .code-intelligence-scores-section h3 {
@@ -682,7 +560,7 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
   font-weight: 600;
 }
 
-.code-intelligence-scores-section h3 i {
+.code-intelligence-scores-section h3 > .icon {
   color: var(--chart-blue);
 }
 
@@ -694,16 +572,15 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
 }
 
 .score-card {
-  background: rgba(17, 24, 39, 0.6);
+  background: var(--bg-secondary);
   border-radius: var(--radius-xl);
   padding: var(--spacing-5);
-  border: 1px solid rgba(71, 85, 105, 0.4);
+  border: 1px solid var(--border-default);
   transition: all var(--duration-200) var(--ease-out);
 }
 
 .score-card:hover {
-  border-color: rgba(71, 85, 105, 0.7);
-  background: rgba(17, 24, 39, 0.8);
+  background: var(--bg-tertiary);
 }
 
 .score-card .score-header {
@@ -719,19 +596,18 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
 .score-card .score-header .card-refresh-btn {
   margin-left: auto;
   padding: var(--spacing-1) var(--spacing-2);
-  background: rgba(59, 130, 246, 0.1);
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-default);
-  color: var(--color-info-light);
+  color: var(--text-primary);
   cursor: pointer;
   font-size: 0.8em;
   transition: all var(--duration-200) var(--ease-out);
 }
 
 .score-card .score-header .card-refresh-btn:hover:not(:disabled) {
-  background: rgba(59, 130, 246, 0.2);
-  border-color: rgba(59, 130, 246, 0.5);
-  color: var(--color-info);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
 }
 
 .score-card .score-header .card-refresh-btn:disabled {
@@ -739,17 +615,17 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
   cursor: not-allowed;
 }
 
-.score-card.security-card .score-header i { color: var(--color-error); }
-.score-card.performance-card .score-header i { color: var(--color-warning); }
-.score-card.redis-card .score-header i { color: var(--chart-green); }
-.score-card.health-card .score-header i { color: var(--color-error-light); }
-.score-card.quality-card .score-header i { color: var(--chart-indigo); }
+.score-card.security-card .score-header > .icon { color: var(--alert-text); }
+.score-card.performance-card .score-header > .icon { color: var(--color-warning); }
+.score-card.redis-card .score-header > .icon { color: var(--chart-green); }
+.score-card.health-card .score-header > .icon { color: var(--alert-text); }
+.score-card.quality-card .score-header > .icon { color: var(--chart-indigo); }
 
 .score-card .score-loading {
   display: flex;
   justify-content: center;
   padding: var(--spacing-8);
-  color: var(--color-info-light);
+  color: var(--info-fg);
   font-size: 1.5em;
 }
 
@@ -758,13 +634,13 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
   align-items: center;
   gap: var(--spacing-2);
   padding: var(--spacing-3);
-  background: rgba(239, 68, 68, 0.1);
+  background: var(--bad-bg);
   border-radius: var(--radius-lg);
-  color: var(--color-error-light);
+  color: var(--bad-fg);
   font-size: 0.85em;
 }
 
-.score-card .score-error i { color: var(--color-error); }
+.score-card .score-error .icon { color: inherit; }
 
 .score-card .score-content {
   display: flex;
@@ -791,18 +667,18 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
 }
 
 .score-card .detail-item.critical {
-  background: rgba(239, 68, 68, 0.2);
-  color: var(--color-error-light);
+  background: var(--bad-bg);
+  color: var(--bad-fg);
 }
 
 .score-card .detail-item.warning {
-  background: rgba(245, 158, 11, 0.2);
-  color: var(--color-warning-light);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
 }
 
 .score-card .detail-item.info {
-  background: rgba(59, 130, 246, 0.2);
-  color: var(--color-info-light);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
 .score-card .score-empty {
@@ -836,7 +712,7 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
 .quality-metric .metric-bar {
   flex: 1;
   height: 6px;
-  background: rgba(71, 85, 105, 0.4);
+  background: var(--bar-track);
   border-radius: var(--radius-default);
   overflow: hidden;
 }
@@ -870,27 +746,27 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
 }
 
 .quality-trend.trend-improving {
-  background: rgba(34, 197, 94, 0.15);
-  color: var(--color-success-light);
+  background: var(--ok-bg);
+  color: var(--ok-fg);
 }
 
 .quality-trend.trend-stable {
-  background: rgba(59, 130, 246, 0.15);
-  color: var(--color-info-light);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
 .quality-trend.trend-declining {
-  background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error-light);
+  background: var(--bad-bg);
+  color: var(--bad-fg);
 }
 
 /* Suggestions Section (#3073) */
 .suggestions-section {
   margin-top: var(--spacing-6);
   padding: var(--spacing-5);
-  background: rgba(30, 41, 59, 0.4);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.3);
+  border: 1px solid var(--border-default);
 }
 
 .suggestions-section h4 {
@@ -903,14 +779,14 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
   font-weight: 600;
 }
 
-.suggestions-section h4 i { color: var(--color-warning); }
+.suggestions-section h4 > .icon { color: var(--color-warning); }
 
 .suggestions-count {
   padding: var(--spacing-0-5) var(--spacing-2);
-  background: rgba(245, 158, 11, 0.2);
+  background: var(--warn-bg);
   border-radius: var(--radius-xl);
   font-size: 0.75em;
-  color: var(--color-warning-light);
+  color: var(--warn-fg);
 }
 
 .suggestions-list {
@@ -921,7 +797,7 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
 
 .suggestion-item {
   padding: var(--spacing-3-5) var(--spacing-4);
-  background: rgba(17, 24, 39, 0.5);
+  background: var(--bg-secondary);
   border-radius: var(--radius-lg);
   border-left: 4px solid var(--text-tertiary);
 }
@@ -939,10 +815,10 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
 
 .suggestion-type-badge {
   padding: var(--spacing-0-5) var(--spacing-2);
-  background: rgba(99, 102, 241, 0.2);
+  background: var(--info-bg);
   border-radius: var(--radius-default);
   font-size: 0.75em;
-  color: var(--chart-indigo-light);
+  color: var(--info-fg);
   text-transform: capitalize;
 }
 
@@ -955,18 +831,18 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
 }
 
 .suggestion-priority.priority-high {
-  background: rgba(239, 68, 68, 0.2);
-  color: var(--color-error-light);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
 }
 
 .suggestion-priority.priority-medium {
-  background: rgba(245, 158, 11, 0.2);
-  color: var(--color-warning-light);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
 .suggestion-priority.priority-low {
-  background: rgba(34, 197, 94, 0.2);
-  color: var(--color-success-light);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
 }
 
 .suggestion-title {
@@ -988,21 +864,21 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
   color: var(--text-muted);
 }
 
-.suggestion-impact i {
+.suggestion-impact .icon {
   color: var(--chart-green);
   margin-right: var(--spacing-1);
 }
 
-/* Analysis History Section (#3073) */
+/* Analysis History Section (#3073, #18748) */
 .analysis-history-section {
   margin-top: var(--spacing-6);
   padding: var(--spacing-5);
-  background: rgba(30, 41, 59, 0.4);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.3);
+  border: 1px solid var(--border-default);
 }
 
-.analysis-history-section h4 {
+.analysis-history-section :deep(h4) {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
@@ -1012,9 +888,9 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
   font-weight: 600;
 }
 
-.analysis-history-section h4 i { color: var(--chart-blue); }
+.analysis-history-section :deep(h4 .icon) { color: var(--chart-blue); }
 
-.history-list {
+.analysis-history-section :deep(.history-list) {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-2);
@@ -1022,52 +898,52 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
   overflow-y: auto;
 }
 
-.history-item {
+.analysis-history-section :deep(.history-item) {
   display: flex;
   align-items: center;
   gap: var(--spacing-3);
   padding: var(--spacing-2-5) var(--spacing-3-5);
-  background: rgba(17, 24, 39, 0.5);
+  background: var(--bg-secondary);
   border-radius: var(--radius-md);
   transition: background var(--duration-200) var(--ease-out);
 }
 
-.history-item:hover {
-  background: rgba(17, 24, 39, 0.8);
+.analysis-history-section :deep(.history-item:hover) {
+  background: var(--bg-tertiary);
 }
 
-.history-meta {
+.analysis-history-section :deep(.history-meta) {
   flex: 1;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-0-5);
 }
 
-.history-language {
+.analysis-history-section :deep(.history-language) {
   font-size: 0.85em;
   font-weight: 600;
   color: var(--text-primary);
   text-transform: capitalize;
 }
 
-.history-filename {
+.analysis-history-section :deep(.history-filename) {
   font-size: 0.75em;
   color: var(--text-muted);
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
 }
 
-.history-score {
+.analysis-history-section :deep(.history-score) {
   font-size: 1.2em;
   font-weight: 700;
   min-width: 40px;
   text-align: center;
 }
 
-.history-score.score-high { color: var(--chart-green); }
-.history-score.score-medium { color: var(--color-warning); }
-.history-score.score-low { color: var(--color-error); }
+.analysis-history-section :deep(.history-score.score-high) { color: var(--ok-fg); }
+.analysis-history-section :deep(.history-score.score-medium) { color: var(--warn-fg); }
+.analysis-history-section :deep(.history-score.score-low) { color: var(--alert-text); }
 
-.history-time {
+.analysis-history-section :deep(.history-time) {
   font-size: 0.75em;
   color: var(--text-tertiary);
   white-space: nowrap;
@@ -1078,10 +954,10 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
   width: 100%;
   margin-top: var(--spacing-3);
   padding: var(--spacing-2) var(--spacing-4);
-  background: rgba(99, 102, 241, 0.2);
-  border: 1px solid rgba(99, 102, 241, 0.4);
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  color: var(--chart-indigo-light);
+  color: var(--text-primary);
   font-size: 0.85em;
   font-weight: 500;
   cursor: pointer;
@@ -1093,9 +969,9 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
 }
 
 .view-details-btn:hover:not(:disabled) {
-  background: rgba(99, 102, 241, 0.3);
-  border-color: rgba(99, 102, 241, 0.6);
-  color: var(--chart-indigo-light);
+  background: var(--bg-tertiary);
+  border-color: var(--border-default);
+  color: var(--text-primary);
 }
 
 .view-details-btn:disabled {
@@ -1106,9 +982,9 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
 /* Findings Panel Styles */
 .findings-panel {
   margin-top: var(--spacing-4);
-  background: rgba(30, 41, 59, 0.6);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
   overflow: hidden;
   animation: slideDown 0.3s ease-out;
 }
@@ -1131,8 +1007,8 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
   justify-content: space-between;
   align-items: center;
   padding: var(--spacing-4) var(--spacing-5);
-  background: rgba(30, 41, 59, 0.8);
-  border-bottom: 1px solid rgba(71, 85, 105, 0.5);
+  background: var(--bg-tertiary);
+  border-bottom: 1px solid var(--border-default);
 }
 
 .findings-header h4 {
@@ -1145,15 +1021,15 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
   font-weight: 600;
 }
 
-.security-findings-panel .findings-header h4 i { color: var(--color-error-light); }
-.performance-findings-panel .findings-header h4 i { color: var(--color-warning-light); }
-.redis-findings-panel .findings-header h4 i { color: var(--color-info); }
+.security-findings-panel .findings-header h4 > .icon { color: var(--alert-text); }
+.performance-findings-panel .findings-header h4 > .icon { color: var(--warn-fg); }
+.redis-findings-panel .findings-header h4 > .icon { color: var(--color-info); }
 
 .findings-count {
   padding: var(--spacing-1) var(--spacing-3);
-  background: rgba(71, 85, 105, 0.5);
+  background: var(--idle-bg);
   border-radius: var(--radius-2xl);
-  color: var(--text-muted);
+  color: var(--idle-fg);
   font-size: 0.85em;
   font-weight: 500;
 }
@@ -1169,157 +1045,14 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
   font-size: 0.95em;
 }
 
-.findings-empty i {
+.findings-empty .icon {
   color: var(--chart-green);
-  font-size: 1.2em;
+  width: 1.2em; height: 1.2em;
 }
 
 .findings-list {
   padding: var(--spacing-3);
   max-height: 500px;
   overflow-y: auto;
-}
-
-.finding-item {
-  background: rgba(15, 23, 42, 0.6);
-  border-radius: var(--radius-lg);
-  padding: var(--spacing-3-5) var(--spacing-4);
-  margin-bottom: var(--spacing-2-5);
-  border-left: 4px solid var(--text-tertiary);
-  transition: all var(--duration-200) var(--ease-out);
-}
-
-.finding-item:last-child { margin-bottom: var(--spacing-0); }
-.finding-item:hover { background: rgba(15, 23, 42, 0.8); }
-
-.finding-item.severity-critical {
-  border-left-color: var(--color-error);
-  background: rgba(239, 68, 68, 0.08);
-}
-
-.finding-item.severity-high {
-  border-left-color: var(--chart-orange);
-  background: rgba(249, 115, 22, 0.08);
-}
-
-.finding-item.severity-medium {
-  border-left-color: var(--color-warning);
-  background: rgba(234, 179, 8, 0.08);
-}
-
-.finding-item.severity-low {
-  border-left-color: var(--chart-green);
-  background: rgba(34, 197, 94, 0.08);
-}
-
-.finding-item.severity-info {
-  border-left-color: var(--chart-blue);
-  background: rgba(59, 130, 246, 0.08);
-}
-
-.finding-header {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  margin-bottom: var(--spacing-2);
-  flex-wrap: wrap;
-}
-
-.finding-severity {
-  padding: var(--spacing-0-5) var(--spacing-2);
-  border-radius: var(--radius-default);
-  font-size: 0.75em;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.finding-severity.severity-critical {
-  background: rgba(239, 68, 68, 0.3);
-  color: var(--color-error-light);
-}
-
-.finding-severity.severity-high {
-  background: rgba(249, 115, 22, 0.3);
-  color: var(--chart-orange-light);
-}
-
-.finding-severity.severity-medium {
-  background: rgba(234, 179, 8, 0.3);
-  color: var(--color-warning-light);
-}
-
-.finding-severity.severity-low {
-  background: rgba(34, 197, 94, 0.3);
-  color: var(--color-success-light);
-}
-
-.finding-severity.severity-info {
-  background: rgba(59, 130, 246, 0.3);
-  color: var(--color-info-light);
-}
-
-.finding-type {
-  color: var(--text-secondary);
-  font-weight: 500;
-  font-size: 0.9em;
-}
-
-.finding-category {
-  padding: var(--spacing-0-5) var(--spacing-2);
-  background: rgba(71, 85, 105, 0.5);
-  border-radius: var(--radius-default);
-  font-size: 0.75em;
-  color: var(--text-muted);
-}
-
-.finding-description {
-  color: var(--text-secondary);
-  font-size: 0.9em;
-  line-height: 1.5;
-  margin-bottom: var(--spacing-2-5);
-}
-
-.finding-location {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1-5);
-  color: var(--text-tertiary);
-  font-size: 0.85em;
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
-}
-
-.finding-location i { color: var(--chart-indigo); }
-
-.finding-location .function-name {
-  color: var(--chart-indigo-light);
-  font-style: italic;
-}
-
-.finding-recommendation {
-  margin-top: var(--spacing-2-5);
-  padding: var(--spacing-2-5) var(--spacing-3);
-  background: rgba(34, 197, 94, 0.1);
-  border-radius: var(--radius-md);
-  border-left: 3px solid var(--chart-green);
-  color: var(--color-success-light);
-  font-size: 0.85em;
-  line-height: 1.4;
-}
-
-.finding-recommendation i {
-  color: var(--chart-green);
-  margin-right: var(--spacing-1-5);
-}
-
-.finding-owasp {
-  margin-top: var(--spacing-2);
-  color: var(--text-muted);
-  font-size: 0.8em;
-}
-
-.finding-owasp i {
-  color: var(--chart-orange);
-  margin-right: var(--spacing-1);
 }
 </style>

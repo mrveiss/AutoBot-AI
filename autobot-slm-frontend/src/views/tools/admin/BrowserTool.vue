@@ -13,7 +13,7 @@ const logger = createLogger('BrowserTool')
  * Migrated from main AutoBot frontend - Issue #729.
  */
 
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { autobotApiErrorMessage, useAutobotApi } from '@/composables/useAutobotApi'
 import { parseBrowseUrl } from '@/utils/browseUrl'
@@ -33,6 +33,11 @@ const error = ref<string | null>(null)
 // default that could be submitted as-is (#22142).
 const url = ref('')
 const screenshot = ref<string | null>(null)
+/** The address the Go button would submit; null while the field is empty or not an http(s) URL. */
+const addressTarget = computed<string | null>(() => parseBrowseUrl(url.value))
+const urlHint = computed<string | null>(() =>
+  url.value.trim() !== '' && addressTarget.value === null ? t('tools.admin.browserTool.invalidUrl') : null,
+)
 const browserStatus = ref<BrowserUiStatus>('unknown')
 
 const isConnected = ref(false)
@@ -56,31 +61,42 @@ async function checkStatus(): Promise<void> {
   }
 }
 
+// Bumped by every navigation action; a reply that is no longer the latest is dropped so it cannot
+// replace the address, picture or loading state of a newer navigation (#22142). On a same-type double
+// click the later reply wins, and the server still executes both.
+let navSeq = 0
+
 async function startBrowser(): Promise<void> {
   const target = parseBrowseUrl(url.value)
   if (target === null) {
     error.value = t('tools.admin.browserTool.invalidUrl')
     return
   }
+  const seq = ++navSeq
   loading.value = true
   error.value = null
   browserStatus.value = 'connecting'
 
   try {
     await api.browserNavigate(target)
+    if (seq !== navSeq) return
     isConnected.value = true
     browserStatus.value = 'connected'
-    await takeScreenshot()
+    await takeScreenshot(seq)
   } catch (e: unknown) {
+    if (seq !== navSeq) return
     // Surface the backend detail (e.g. "URL not in whitelist") when available (#985)
     error.value = autobotApiErrorMessage(e, t('tools.admin.browserTool.startFailed'))
     browserStatus.value = 'disconnected'
   } finally {
-    loading.value = false
+    if (seq === navSeq) loading.value = false
   }
 }
 
 function closeBrowser(): void {
+  // Invalidate any pending navigation or history reply so it cannot restore the address or picture after Close.
+  navSeq++
+  loading.value = false
   isConnected.value = false
   screenshot.value = null
   browserStatus.value = 'disconnected'
@@ -94,57 +110,98 @@ async function navigate(): Promise<void> {
     return
   }
 
+  const seq = ++navSeq
   loading.value = true
   error.value = null
 
   try {
     await api.browserNavigate(target)
-    await takeScreenshot()
+    if (seq !== navSeq) return
+    await takeScreenshot(seq)
   } catch (e: unknown) {
+    if (seq !== navSeq) return
     error.value = autobotApiErrorMessage(e, t('tools.admin.browserTool.navigateFailed'))
   } finally {
-    loading.value = false
+    if (seq === navSeq) loading.value = false
   }
 }
 
-async function takeScreenshot(): Promise<void> {
+async function takeScreenshot(seq: number): Promise<void> {
   if (!isConnected.value) return
 
   try {
     const data = await api.browserScreenshot()
-    screenshot.value = (data.screenshot as string) || null
+    if (seq !== navSeq) return
+    screenshot.value = (data.base64_image as string) || null
   } catch (e) {
     logger.error('Failed to take screenshot:', e)
   }
 }
 
+function refreshScreenshot(): Promise<void> {
+  return takeScreenshot(navSeq)
+}
+
+/**
+ * Apply a Back/Forward/Refresh reply: the worker returns the page it landed on (`url`) and its
+ * picture (`screenshot`), so the address bar follows history instead of keeping the typed text (#22142).
+ */
+async function applyHistoryResult(data: Record<string, unknown>, seq: number): Promise<void> {
+  if (seq !== navSeq) return
+  const landed = typeof data.url === 'string' ? parseBrowseUrl(data.url) : null
+  if (landed !== null) url.value = data.url as string
+  if (typeof data.screenshot === 'string' && data.screenshot !== '') {
+    screenshot.value = data.screenshot
+    return
+  }
+  await takeScreenshot(seq)
+}
+
 async function goBack(): Promise<void> {
   if (!isConnected.value) return
+  const seq = ++navSeq
   try {
-    await api.browserGoBack()
-    await takeScreenshot()
+    const data = await api.browserGoBack()
+    if (seq !== navSeq) return
+    await applyHistoryResult(data, seq)
   } catch (e) {
+    if (seq !== navSeq) return
     error.value = autobotApiErrorMessage(e, t('tools.admin.browserTool.backFailed'))
+  } finally {
+    // Only guards non-UI callers: the history buttons are disabled while loading.
+    if (seq === navSeq) loading.value = false
   }
 }
 
 async function goForward(): Promise<void> {
   if (!isConnected.value) return
+  const seq = ++navSeq
   try {
-    await api.browserGoForward()
-    await takeScreenshot()
+    const data = await api.browserGoForward()
+    if (seq !== navSeq) return
+    await applyHistoryResult(data, seq)
   } catch (e) {
+    if (seq !== navSeq) return
     error.value = autobotApiErrorMessage(e, t('tools.admin.browserTool.forwardFailed'))
+  } finally {
+    // Only guards non-UI callers: the history buttons are disabled while loading.
+    if (seq === navSeq) loading.value = false
   }
 }
 
 async function refresh(): Promise<void> {
   if (!isConnected.value) return
+  const seq = ++navSeq
   try {
-    await api.browserRefresh()
-    await takeScreenshot()
+    const data = await api.browserRefresh()
+    if (seq !== navSeq) return
+    await applyHistoryResult(data, seq)
   } catch (e) {
+    if (seq !== navSeq) return
     error.value = autobotApiErrorMessage(e, t('tools.admin.browserTool.refreshFailed'))
+  } finally {
+    // Only guards non-UI callers: the history buttons are disabled while loading.
+    if (seq === navSeq) loading.value = false
   }
 }
 
@@ -187,7 +244,7 @@ onMounted(() => {
           <button
             v-if="!isConnected"
             @click="startBrowser"
-            :disabled="loading || !url.trim()"
+            :disabled="loading || addressTarget === null"
             class="px-3 py-1 text-xs bg-autobot-success text-(--text-on-success) rounded-sm hover:bg-autobot-success-hover transition-colors disabled:opacity-50"
           >
             {{ $t('tools.admin.browserTool.startBrowser') }}
@@ -254,7 +311,8 @@ onMounted(() => {
             </div>
             <button
               @click="navigate"
-              :disabled="!isConnected || loading"
+              :disabled="!isConnected || loading || addressTarget === null"
+              :title="urlHint ?? undefined"
               class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover transition-colors disabled:opacity-50 text-sm"
             >
               {{ $t('tools.admin.browserTool.go') }}
@@ -263,7 +321,7 @@ onMounted(() => {
 
           <!-- Screenshot -->
           <button
-            @click="takeScreenshot"
+            @click="refreshScreenshot"
             :disabled="!isConnected || loading"
             class="p-2 text-autobot-text-secondary hover:bg-autobot-bg-active rounded-lg transition-colors disabled:opacity-50"
             :title="$t('tools.admin.browserTool.takeScreenshot')"
@@ -274,6 +332,7 @@ onMounted(() => {
             </svg>
           </button>
         </div>
+        <p v-if="urlHint" class="mt-1 text-xs text-autobot-text-tertiary" role="status">{{ urlHint }}</p>
       </div>
 
       <!-- Error Message -->
@@ -307,7 +366,7 @@ onMounted(() => {
         <div v-else class="text-center p-8">
           <p class="text-autobot-text-tertiary">{{ $t('tools.admin.browserTool.noScreenshotAvailable') }}</p>
           <button
-            @click="takeScreenshot"
+            @click="refreshScreenshot"
             class="mt-4 px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover transition-colors text-sm"
           >
             {{ $t('tools.admin.browserTool.takeScreenshot') }}

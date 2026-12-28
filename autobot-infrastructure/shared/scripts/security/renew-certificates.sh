@@ -98,12 +98,12 @@ done
 
 # VM Configuration
 declare -a VMS=(
-    "main-host:${AUTOBOT_BACKEND_HOST:-localhost}:autobot-backend"
-    "frontend:${AUTOBOT_FRONTEND_HOST:-localhost}:autobot-frontend"
-    "npu-worker:${AUTOBOT_NPU_WORKER_HOST:-localhost}:autobot-npu-worker"
-    "redis:${AUTOBOT_REDIS_HOST:-localhost}:autobot-redis"
-    "ai-stack:${AUTOBOT_AI_STACK_HOST:-localhost}:autobot-ai-stack"
-    "browser:${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}:autobot-browser"
+    "main-host:${AUTOBOT_BACKEND_HOST}:autobot-backend"
+    "frontend:${AUTOBOT_FRONTEND_HOST}:autobot-frontend"
+    "npu-worker:${AUTOBOT_NPU_WORKER_HOST}:autobot-npu-worker"
+    "redis:${AUTOBOT_REDIS_HOST}:autobot-redis"
+    "ai-stack:${AUTOBOT_AI_STACK_HOST}:autobot-ai-stack"
+    "browser:${AUTOBOT_BROWSER_SERVICE_HOST}:autobot-browser"
 )
 
 ################################################################################

@@ -9,23 +9,35 @@
 """Pyannote service for speaker diarization (lazy-loaded, CPU-based)."""
 
 import asyncio
-from typing import Any, List, Optional, Tuple
+import contextlib
+import os
+import wave
+from typing import Any, Iterator, List, Optional, Tuple
+
+import numpy as np
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.pinned_model_registry import get_pinned_revision
+from llm_shared.torch_loader import lazy_torch, modules_available
+from media.audio.diarization_loader import (
+    REASON_DISK,
+    REASON_ERROR,
+    REASON_LIBRARY_MISSING,
+    REASON_MEMORY,
+    SeparationError,
+    load_pipeline,
+)
+from media.audio.disk_reserve import DiskReserveError, full_disk_is_a_reserve_error, require_disk_reserve
+from media.audio.separation_memory import separation_memory_hook
+from media.audio.wav_reader import open_wav
+from media.audio.work_dir import decode_work_dir
 
 logger = get_logger(__name__)
 
-# Lazy imports - Pyannote is optional and heavy
-_pyannote_available = False
-_pipeline: Optional[Any] = None
-
-try:
-    from pyannote.audio import Pipeline
-
-    _pyannote_available = True
-except ImportError:
-    logger.warning("Pyannote not available. Install with: pip install pyannote.audio")
+# Pyannote is optional and heavy (it imports torch): imported on first load only, by diarization_loader.
+# Top-level name: find_spec on a dotted name imports the parent package, pulling pyannote in at API import.
+_pyannote_available = modules_available("pyannote")
+if not _pyannote_available:
+    logger.warning("Pyannote not available. Install with: pip install -r requirements-media.txt")
 
 
 class SpeakerSegment:
@@ -64,50 +76,38 @@ class SpeakerSegment:
         }
 
 
+class SpeakerTurns(list):
+    """The turns as heard, overlaps included; ``exclusive`` holds them with one speaker at a time (pyannote 4)."""
+
+    exclusive: Optional[List[SpeakerSegment]] = None
+
+
 class DiarizationService:
     """Service for speaker diarization using Pyannote."""
 
-    def __init__(self, model_name: str = "pyannote/speaker-diarization-3.1"):
+    def __init__(self, model_name: str = "pyannote/speaker-diarization-community-1"):
         """Initialize diarization service.
 
         Args:
-            model_name: Pyannote model identifier
+            model_name: Pyannote model identifier, registered in the pinned-model registry
         """
         self.model_name = model_name
         self._pipeline: Optional[Any] = None
 
     def _load_pipeline(self) -> Any:
-        """Lazy-load Pyannote pipeline.
-
-        Returns:
-            Pyannote Pipeline instance
+        """Lazy-load Pyannote pipeline. BLOCKING on first use.
 
         Raises:
-            RuntimeError: If Pyannote is not available
+            SeparationError: library missing, token or licence refused, or the load failed
         """
         if not _pyannote_available:
-            raise RuntimeError("Pyannote not available. Install with: pip install pyannote.audio")
-
+            raise SeparationError(
+                REASON_LIBRARY_MISSING, "Pyannote not available. Install with: pip install -r requirements-media.txt"
+            )
         if self._pipeline is None:
-            logger.info(f"Loading Pyannote pipeline: {self.model_name}")
-            try:
-                # Pinned to a verified revision, never the mutable default branch
-                # (#17087). No weight-digest verification here: this repo is a
-                # pipeline definition (config.yaml), not weights, and config.yaml
-                # is gated -- the segmentation/embedding sub-models it points to
-                # cannot be resolved and pinned without an authenticated,
-                # license-accepted HF session. See pinned_model_registry.py's
-                # entry for this repo_id for the full reasoning.
-                self._pipeline = Pipeline.from_pretrained(
-                    self.model_name,
-                    use_auth_token=None,  # Add HF token support if needed
-                    revision=get_pinned_revision(self.model_name),
-                )
-                logger.info("Pyannote pipeline loaded successfully")
-            except Exception as exc:
-                logger.error(f"Failed to load Pyannote pipeline: {exc}")
-                raise RuntimeError(f"Failed to load Pyannote pipeline: {exc}")
-
+            logger.info("Loading Pyannote pipeline: %s", self.model_name)
+            self._pipeline = load_pipeline(self.model_name)
+            logger.info("Pyannote pipeline loaded successfully")
         return self._pipeline
 
     async def diarize(
@@ -127,28 +127,21 @@ class DiarizationService:
             List of SpeakerSegment objects with (speaker_label, start_time, end_time)
 
         Raises:
-            RuntimeError: If diarization fails
-            FileNotFoundError: If audio file doesn't exist
+            SeparationError: If separation cannot run or fails
         """
-        pipeline = self._load_pipeline()
-
-        logger.info(f"Running diarization on: {audio_path}")
-
         try:
+            pipeline = await asyncio.to_thread(self._load_pipeline)
+            logger.info("Running diarization on: %s", audio_path)
             # Run diarization in thread to avoid blocking event loop
             diarization = await asyncio.to_thread(
                 self._run_diarization, pipeline, audio_path, min_speakers, max_speakers
             )
 
             # Convert to speaker segments
-            segments = []
-            for turn, _, speaker in diarization.itertracks(yield_label=True):
-                segment = SpeakerSegment(
-                    speaker_label=speaker,
-                    start_time=turn.start,
-                    end_time=turn.end,
-                )
-                segments.append(segment)
+            segments = SpeakerTurns(_segments_of(_annotation_of(diarization)))
+            exclusive = getattr(diarization, "exclusive_speaker_diarization", None)
+            if exclusive is not None and not hasattr(diarization, "itertracks"):
+                segments.exclusive = _segments_of(exclusive)
 
             logger.info(
                 f"Diarization complete: {len(segments)} segments, "
@@ -157,9 +150,17 @@ class DiarizationService:
 
             return segments
 
+        except SeparationError:
+            raise
+        except DiskReserveError as exc:
+            logger.error("Diarization has no disk space: %s", exc)
+            raise SeparationError(REASON_DISK, "Not enough free disk space to separate the speakers") from exc
+        except MemoryError as exc:
+            logger.error("Diarization ran out of memory")
+            raise SeparationError(REASON_MEMORY, "Diarization ran out of memory") from exc
         except Exception as exc:
-            logger.error(f"Diarization failed: {exc}")
-            raise RuntimeError(f"Diarization failed: {exc}")
+            logger.error("Diarization failed: %s", exc)
+            raise SeparationError(REASON_ERROR, f"Diarization failed: {type(exc).__name__}") from exc
 
     def _run_diarization(
         self,
@@ -185,7 +186,74 @@ class DiarizationService:
         if max_speakers is not None:
             kwargs["max_speakers"] = max_speakers
 
-        return pipeline(audio_path, **kwargs)
+        with _audio_input(audio_path) as audio:
+            return pipeline(audio, hook=separation_memory_hook, **kwargs)
+
+
+def _annotation_of(output: Any) -> Any:
+    """pyannote 4.x returns an object holding the annotation; 3.x returned the annotation itself."""
+    return output if hasattr(output, "itertracks") else output.speaker_diarization
+
+
+def _segments_of(annotation: Any) -> List["SpeakerSegment"]:
+    return [
+        SpeakerSegment(speaker_label=speaker, start_time=turn.start, end_time=turn.end)
+        for turn, _, speaker in annotation.itertracks(yield_label=True)
+    ]
+
+
+#: Frames read at a time while the waveform is filled.
+_BLOCK_FRAMES = 65536
+
+
+@contextlib.contextmanager
+def _audio_input(audio_path: str) -> Iterator[Any]:
+    """A 16-bit PCM WAV as a waveform, so decoding does not depend on torchcodec; else the path.
+
+    The samples are memory-mapped from a file in the media work directory, so they need not stay in memory. The file
+    is removed on exit.
+    """
+    try:
+        source = open_wav(audio_path)
+    except (wave.Error, EOFError, OSError):
+        yield audio_path
+        return
+    with source:
+        frame_bytes = max(1, source.getnchannels() * source.getsampwidth())
+        total = min(source.getnframes(), os.path.getsize(audio_path) // frame_bytes)  # a header may claim more
+        if source.getsampwidth() != 2 or total <= 0:
+            yield audio_path
+            return
+        with full_disk_is_a_reserve_error(), decode_work_dir() as work_dir:
+            samples = _float_samples(source, os.path.join(work_dir, "waveform.f32"), total)
+            yield {"waveform": lazy_torch().from_numpy(samples), "sample_rate": source.getframerate()}
+
+
+def _mapped_samples(path: str, channels: int, total: int) -> "np.ndarray":
+    """A writable ``(channels, total)`` float32 array backed by the file *path*, its disk space taken now."""
+    size = channels * total * np.dtype(np.float32).itemsize
+    require_disk_reserve(os.path.dirname(path), size)
+    with open(path, "wb") as handle:
+        os.posix_fallocate(handle.fileno(), 0, size)  # a full disk fails here, not at a later write to the map
+    return np.asarray(np.memmap(path, dtype=np.float32, mode="r+", shape=(channels, total)))
+
+
+def _float_samples(source: "wave.Wave_read", path: str, total: int) -> "np.ndarray":
+    """``(channels, frames)`` float32 samples in the file *path*, filled block by block.
+
+    pyannote takes the whole recording, so the file grows with its length (4 bytes a sample).
+    """
+    channels, filled = source.getnchannels(), 0
+    samples = _mapped_samples(path, channels, total)
+    while filled < total:
+        block = np.frombuffer(source.readframes(min(_BLOCK_FRAMES, total - filled)), dtype="<i2")
+        frames = block.size // channels
+        if not frames:
+            break  # the file ends before its header says
+        samples[:, filled : filled + frames] = block[: frames * channels].reshape(-1, channels).T
+        samples[:, filled : filled + frames] /= 32768.0
+        filled += frames
+    return samples[:, :filled]
 
 
 # Singleton instance

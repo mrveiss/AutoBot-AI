@@ -5,7 +5,7 @@
 /**
  * No WebSocket client puts the auth token in the URL, ever again (#16457).
  *
- * `useSessionCollaboration.ts` and `TerminalService.ts` both called
+ * `useSessionCollaboration.ts` and the retired terminal service both called
  * `buildAuthenticatedWsUrl()` to open `/ws/sessions/{id}/presence` and
  * `/ws/{session_id}` with the JWT embedded as `?token=...` -- the exact
  * exposure this issue exists to close, and the live nginx access log records

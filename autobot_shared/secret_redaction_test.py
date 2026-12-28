@@ -20,6 +20,14 @@ from __future__ import annotations
 
 import pytest
 
+from autobot_shared.fake_credentials import (
+    aws_access_key_id,
+    github_token,
+    jwt_token,
+    openai_api_key,
+    pem_marker,
+    slack_bot_token,
+)
 from autobot_shared.secret_redaction import (
     REDACTED_PLACEHOLDER,
     ContentMatch,
@@ -27,17 +35,11 @@ from autobot_shared.secret_redaction import (
     scan_content_for_credentials,
 )
 
-_OPENAI_SHAPED = "sk-" + "abcdefghijklmnopqrstuvwxyz123456"
-_GITHUB_SHAPED = "ghp_" + "abcdefghij1234567890ABCDEFGHIJ1234"
-_AWS_SHAPED = "".join(["AK", "IA", "IOSF", "ODNN7", "EXAMPLE"])
-_SLACK_SHAPED = "xoxb-" + "123456789012-abcdefghijklmnop"
-_JWT_SHAPED = ".".join(
-    [
-        "eyJhbGciOiJIUzI1NiJ9",
-        "eyJzdWIiOiIxMjM0NTY3ODkwIn0",
-        "dGhpc2lzYXNpZ25hdHVyZQ",
-    ]
-)
+_OPENAI_SHAPED = openai_api_key()
+_GITHUB_SHAPED = github_token(body="abcdefghij1234567890ABCDEFGHIJ1234")
+_AWS_SHAPED = aws_access_key_id()
+_SLACK_SHAPED = slack_bot_token("123456789012-abcdefghijklmnop")
+_JWT_SHAPED = jwt_token()
 
 # #16688: a JWT whose PAYLOAD does not begin ``eyJ``. A payload only starts
 # ``eyJ`` when its JSON begins exactly ``{"``; a serializer that emits a space
@@ -55,9 +57,9 @@ _JWT_NON_EYJ_PAYLOAD = ".".join(
 )
 _PEM_SHAPED = "\n".join(
     [
-        "-----BEGIN " + "RSA PRIVATE KEY-----",
+        pem_marker(kind="RSA"),
         "MIIBOgIBAAJBAK...",
-        "-----END " + "RSA PRIVATE KEY-----",
+        pem_marker("END", "RSA"),
     ]
 )
 

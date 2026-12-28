@@ -22,12 +22,24 @@ from initialization.router_registry import (
     load_core_routers,
     load_feature_routers,
     load_integration_routers,
+    load_log_purge_routers,
     load_mcp_routers,
     load_monitoring_routers,
     load_terminal_routers,
 )
 
 logger = get_logger(__name__)
+
+#: The domain loaders ``load_optional_routers`` runs, in load order.
+_OPTIONAL_LOADERS = (
+    load_analytics_routers,
+    load_terminal_routers,
+    load_monitoring_routers,
+    load_integration_routers,
+    load_log_purge_routers,  # #23456
+    load_feature_routers,
+    load_mcp_routers,
+)
 
 
 def load_optional_routers():
@@ -50,14 +62,8 @@ def load_optional_routers():
               Only includes routers that successfully imported.
     """
     optional_routers = []
-
-    # Load routers from domain-specific modules
-    optional_routers.extend(load_analytics_routers())
-    optional_routers.extend(load_terminal_routers())
-    optional_routers.extend(load_monitoring_routers())
-    optional_routers.extend(load_integration_routers())
-    optional_routers.extend(load_feature_routers())
-    optional_routers.extend(load_mcp_routers())
+    for load in _OPTIONAL_LOADERS:  # routers from domain-specific modules, in this order
+        optional_routers.extend(load())
 
     logger.info("✅ Loaded %s optional routers", len(optional_routers))
     return optional_routers

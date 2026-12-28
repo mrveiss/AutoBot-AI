@@ -69,3 +69,25 @@ get_staged_files() {
     }
     printf '%s\n' "$diff_output" | grep -E "$pattern" || true
 }
+
+# The `git` process this hook runs under, as "<pid>:<start time>", or "none" when no git
+# process is an ancestor (a bare `pre-commit run`, as the CI gate does). #23128: on a
+# self-hosted runner one .git is reused across jobs, so a record written by an earlier
+# `pre-commit run` outlives its job. pre-commit-record-branch and pre-commit-branch-guard
+# compute this through this one copy; a record is trusted only by the commit that wrote it.
+# The start time keeps a recycled pid from matching.
+commit_scope() {
+    local pid="$PPID" comm next start
+    while [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
+        comm=$(ps -o comm= -p "$pid" 2>/dev/null | tr -d ' ')
+        if [ "$comm" = "git" ]; then
+            start=$(ps -o lstart= -p "$pid" 2>/dev/null | tr -s ' ')
+            echo "${pid}:${start}"
+            return 0
+        fi
+        next=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+        [ "$next" = "$pid" ] && break
+        pid="$next"
+    done
+    echo "none"
+}

@@ -15,11 +15,16 @@ the dotted name, relative imports included.
 WHAT A CALLER IS
 ----------------
 * another production ``.py`` file that imports the module (``import a.b``, ``from a import b``,
-  ``from a.b import x``, relative forms resolved against the importer's package) or names it as a
+  ``from a.b import x``, relative forms resolved against the importer's package; in a script directory
+  -- one whose name is not an identifier, such as ``auto-tools`` -- a bare ``import b`` or ``from b import x``
+  names the sibling ``b.py``, because ``python script.py`` puts that directory on ``sys.path``) or names it as a
   dotted string (``importlib.import_module("a.b")``, the router registry's string entries);
 * a production non-Python file (shell, YAML, systemd unit, Jinja, TOML, Dockerfile, Makefile)
   that names the dotted module (``python -m a.b``, ``uvicorn a.b:app``, a celery ``include``) or
-  its path (``autobot-backend/a/b.py``, ``a/b.py``).
+  its path (``autobot-backend/a/b.py``, ``a/b.py``);
+* a package's own ``connection_points.json`` (#23842) that names a member of the module (``"point": "a.b:attr"``),
+  when the module lies inside that package and production Python names the point. A declaration of a point nobody
+  asks for, or of another package's module, connects nothing: the loader refuses the second as well.
 
 WHAT IS NOT CANDIDATE
 ---------------------
@@ -31,8 +36,9 @@ scanning the directory, and ``orphaned_database_migrations_test`` owns that wiri
 
 WHAT THIS CANNOT SEE
 --------------------
-* **Transitive death**: ``A`` imported only by ``B``, ``B`` imported by nobody, counts ``A`` as
-  connected. Only the leaf is reported.
+* **Cyclic death**: ``A`` and ``B`` importing only each other, imported by nobody else, stay connected: the
+  set grows from modules with no caller, so a cycle never enters it. (A chain ``A`` <- ``B`` <- nobody is
+  reported whole, #23090.)
 * **Name collisions**: backend and SLM modules share dotted names (``api.foo``); an import of
   either marks both connected, the safe direction for a guard that must not false-fail.
 * **Loading by directory scan** (``pkgutil.iter_modules``, glob-and-import, plugin directories):
@@ -44,10 +50,12 @@ WHAT THIS CANNOT SEE
 
 from __future__ import annotations
 
+import json
 import re
 
 from repo_tests._unconnected_common import Tree
 
+from autobot_shared.plugin_sdk.connection_points import DECLARATION_FILE
 from tools.lint._main_guard import source_has_main_guard
 
 #: Trees whose modules are candidates. The first two are not packages (dashed names), so their
@@ -75,7 +83,7 @@ _DOTTED_STR_RE = re.compile(r"""["']([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)["']""")
 _TOKEN_RE = re.compile(r"[\w./\-]+")
 
 
-def module_name(rel: str) -> str:
+def candidate_import_name(rel: str) -> str:
     """Dotted import name of a candidate file (relative to its import root)."""
     parts = rel.split("/")
     if parts[0] in _NON_PACKAGE_ROOTS:
@@ -106,8 +114,26 @@ def _statements(text: str):
         yield stripped
 
 
+def _is_script_dir(rel: str) -> bool:
+    """True when *rel* sits in a dashed directory, which cannot be a package: its scripts import siblings bare."""
+    parent = rel.split("/")[-2] if rel.count("/") else ""
+    return bool(parent) and not parent.isidentifier()
+
+
+def _with_sibling_names(rel: str, refs: set[str]) -> set[str]:
+    """*refs* plus each as a sibling of *rel*: ``import b`` in ``d/a.py`` also names ``d.b`` (script dirs only)."""
+    prefix = ".".join(_package_parts(rel))
+    if not prefix or not _is_script_dir(rel):
+        return refs
+    return refs | {f"{prefix}.{ref}" for ref in refs}
+
+
 def import_refs(rel: str, text: str) -> set[str]:
     """Every dotted module name *text* (the source of *rel*) imports or names."""
+    return _with_sibling_names(rel, _direct_refs(rel, text))
+
+
+def _direct_refs(rel: str, text: str) -> set[str]:
     refs: set[str] = set()
     pkg = _package_parts(rel)
     for stmt in _statements(text):
@@ -163,21 +189,63 @@ def _launcher_tokens(tree: Tree) -> set[str]:
     return out
 
 
-def unconnected(tree: Tree, cands: list[str] | None = None) -> list[str]:
-    """Candidates with no production caller, sorted."""
-    cands = candidates(tree) if cands is None else cands
-    wanted = {module_name(rel): rel for rel in cands}
-    called: set[str] = set()
+def _importers(tree: Tree, wanted: dict[str, str]) -> dict[str, set[str]]:
+    """Candidate dotted name -> the production files (other than itself) that import it."""
+    found: dict[str, set[str]] = {name: set() for name in wanted}
     for rel in tree.select(".py"):
         for ref in import_refs(rel, tree.text(rel)):
             if ref in wanted and wanted[ref] != rel:
-                called.add(ref)
+                found[ref].add(rel)
+    return found
+
+
+def _launched(tree: Tree, wanted: dict[str, str]) -> set[str]:
+    """Candidate names a launcher file (workflow, script, unit) starts by name or path."""
     suffixes, tokens = _path_suffixes(tree), _launcher_tokens(tree)
-    out = []
+    out = set()
     for name, rel in wanted.items():
         in_root = rel.split("/", 1)[1] if rel.split("/")[0] in _NON_PACKAGE_ROOTS else rel
         # `in_root` is `x.py` for a module at the top of its import root, so a bare `python x.py` names it.
-        launched = name in tokens or rel in suffixes or in_root in suffixes
-        if name not in called and not launched:
-            out.append(rel)
-    return sorted(out)
+        if name in tokens or rel in suffixes or in_root in suffixes:
+            out.add(name)
+    return out
+
+
+def _asked_for(tree: Tree, point: str) -> bool:
+    """Whether production Python names the connection point *point* as a string."""
+    return any(f'"{point}"' in tree.text(rel) for rel in tree.select(".py"))
+
+
+def _provided(tree: Tree, wanted: dict[str, str]) -> set[str]:
+    """Candidate names their own package's ``connection_points.json`` offers for a point the code asks for (#23842)."""
+    out = set()
+    for rel in tree.select(f"/{DECLARATION_FILE}", under=BACKEND_ROOTS):
+        package = ".".join(_package_parts(rel))
+        try:
+            entries = dict(json.loads(tree.text(rel)))
+        except (ValueError, TypeError):
+            continue  # the loader refuses an unreadable file too, so it connects nothing
+        for point, target in entries.items():
+            name = str(target).partition(":")[0]
+            if name in wanted and name.startswith(f"{package}.") and _asked_for(tree, point):
+                out.add(name)
+    return out
+
+
+def unconnected(tree: Tree, cands: list[str] | None = None) -> list[str]:
+    """Candidates no live production file reaches, sorted.
+
+    A module imported only by unconnected modules is itself unconnected (#23090): the set grows to a fixed point.
+    Only a candidate already in the set stops counting as a caller; anything else (an ``__init__``, a ``__main__``
+    script, a migration, a test-free non-candidate) stays a live root.
+    """
+    cands = candidates(tree) if cands is None else cands
+    wanted = {candidate_import_name(rel): rel for rel in cands}
+    importers, launched = _importers(tree, wanted), _launched(tree, wanted) | _provided(tree, wanted)
+    dead = {name for name in wanted if name not in launched and not importers[name]}
+    while True:
+        dead_rels = {wanted[name] for name in dead}
+        grown = {name for name in wanted if name not in launched and name not in dead and importers[name] <= dead_rels}
+        if not grown:
+            return sorted(wanted[name] for name in dead)
+        dead |= grown

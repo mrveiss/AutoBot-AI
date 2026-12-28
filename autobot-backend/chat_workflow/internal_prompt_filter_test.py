@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from chat_workflow.conversation import ConversationHandlerMixin
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.models import StreamingMessage, filter_internal_prompts
 
@@ -106,6 +107,7 @@ class _FakeManager:
         self.knowledge_service = None
         self._filter_internal_prompts = ChatWorkflowManager._filter_internal_prompts.__get__(self)
         self.persisted = {}
+        self._persist_turn = ConversationHandlerMixin._persist_turn.__get__(self)  # the real ordering (#23287)
 
     async def _prepare_llm_workflow_params(self, session, message, context):
         return {}

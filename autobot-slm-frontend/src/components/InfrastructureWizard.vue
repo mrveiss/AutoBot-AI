@@ -240,11 +240,11 @@ function getStatusColor(status: string): string {
     case 'completed':
       return 'text-autobot-success bg-autobot-pill-ok-bg'
     case 'failed':
-      return 'text-autobot-error bg-autobot-pill-bad-bg'
+      return 'text-autobot-pill-bad-fg bg-autobot-pill-bad-bg'
     case 'running':
       return 'text-autobot-text-link bg-autobot-pill-info-bg'
     case 'cancelled':
-      return 'text-autobot-text-secondary bg-autobot-bg-tertiary'
+      return 'text-autobot-pill-idle-fg bg-autobot-pill-idle-bg'
     default:
       return 'text-autobot-warning bg-autobot-pill-warn-bg'
   }
@@ -324,7 +324,7 @@ function getStatusColor(status: string): string {
                   >
                     <div
                       v-if="selectedPlaybookId === playbook.id"
-                      class="w-2 h-2 bg-white rounded-full"
+                      class="w-2 h-2 bg-autobot-bg-secondary rounded-full"
                     />
                   </div>
                   <div class="flex-1">
@@ -334,7 +334,7 @@ function getStatusColor(status: string): string {
                       <span
                         v-for="host in playbook.target_hosts"
                         :key="host"
-                        class="px-2 py-0.5 text-xs bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm"
+                        class="px-2 py-0.5 text-xs bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm"
                       >
                         {{ host }}
                       </span>

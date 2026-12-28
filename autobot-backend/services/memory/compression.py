@@ -17,13 +17,14 @@ import yaml
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import CategoryDefaults
 from autobot_shared.token_count import estimate_fast
+from context_window_manager import CONTEXT_WINDOWS_CONFIG
 
 logger = get_logger(__name__)
 
 # Default threshold: only compress for models with context_window_tokens <= 8192.
 _DEFAULT_COMPRESSION_THRESHOLD = 8192
 
-_CONFIG_PATH = Path(__file__).parent.parent.parent / "config" / "context_windows.yaml"
+_CONFIG_PATH = CONTEXT_WINDOWS_CONFIG
 
 
 def _estimate_tokens(text: str) -> int:

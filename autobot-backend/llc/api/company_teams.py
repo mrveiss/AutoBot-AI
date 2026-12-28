@@ -39,6 +39,11 @@ from api.schemas_agent import (
 )
 from api.user_management.dependencies import get_current_user, require_org_context
 from api.user_management.teams import _membership_to_response, _team_to_response
+from autobot_shared.user_management.revocation_outcome import (
+    MEMBERSHIP_NOT_REPEATABLE_MESSAGE,
+    MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE,
+    commit_or_503,
+)
 from llc.deps import SESSION_DEP, assert_company_access
 from llc.models.membership import LLCCompanyMembership
 from llc.services.authz import NotAuthorisedError, require_company_admin_unless_platform
@@ -116,7 +121,8 @@ async def delete_company_team(
     await _authorize(session, company_id, ctx)
     try:
         await _team_service(session, company_id, ctx).delete_team(team_id, hard_delete=False)
-        await session.commit()
+        # A soft-deleted team is no longer found, so a repeat answers 404 and cannot re-queue the bump (#20443).
+        await commit_or_503(session, membership_message=MEMBERSHIP_NOT_REPEATABLE_MESSAGE)
     except TeamNotFoundError:
         await session.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_TEAM_NOT_FOUND)
@@ -141,7 +147,9 @@ async def add_company_team_member(
     await _authorize(session, company_id, ctx)
     await _require_company_user(session, company_id, user_id)
     try:
-        membership = await _team_service(session, company_id, ctx).add_member(team_id, user_id, role=role)
+        service = _team_service(session, company_id, ctx)
+        # A member of the company may have an account in another organization; the check above decides.
+        membership = await service.add_member(team_id, user_id, role=role, person_checked=True)
         response = MemberAddedResponse(
             message=f"User added to team with role '{role}'", member=_membership_to_response(membership)
         )
@@ -168,7 +176,8 @@ async def remove_company_team_member(
     await _authorize(session, company_id, ctx)
     try:
         await _team_service(session, company_id, ctx).remove_member(team_id, user_id)
-        await session.commit()
+        # The membership row is gone, so a repeat answers 400 and cannot re-queue the bump (#20443).
+        await commit_or_503(session, membership_message=MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE)
     except TeamNotFoundError:
         await session.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_TEAM_NOT_FOUND)

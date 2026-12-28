@@ -24,14 +24,14 @@ from autobot_shared.logging_manager import get_logger
 import argparse
 import logging
 import sys
-from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger, setup_logging
+from autobot_shared.paths import project_root
 
 logger = get_logger(__name__)
 
 # Add project root to path
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = project_root()  # #18101: the canonical resolver, not a depth
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from pki.manager import PKIManager, setup_pki

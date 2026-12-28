@@ -43,6 +43,7 @@ from typing import Any, Iterator
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from constants.ttl_constants import TTL_24_HOURS
 
 logger = get_logger(__name__)
@@ -178,7 +179,7 @@ class SessionConfigStore:
                 raw = client.get(key)
                 if raw is None:
                     continue
-                key_str = key.decode("utf-8") if isinstance(key, bytes) else key
+                key_str = decode_redis_value(key)
                 session_id = key_str[len(_KEY_PREFIX) :]
                 try:
                     yield session_id, json.loads(raw)

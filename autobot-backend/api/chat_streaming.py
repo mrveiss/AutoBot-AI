@@ -9,12 +9,21 @@ AI lines are decided, so it must come from the session, never from the request's
 """
 
 import json
+from types import MappingProxyType, SimpleNamespace
+from typing import AsyncIterator
 
 from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
 
+from api.chat_response_metadata import reply_metadata_of
+from autobot_shared.category_defaults import CategoryDefaults
 from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id
+from autobot_shared.time_utils import utc_timestamp
+from chat_workflow.delta_stream import STREAM_FORMAT_DELTA, STREAM_FORMATS, delta_stream_scope
+from chat_workflow.reasoning_kwargs import chat_turn_request_kwargs
+from services.chat_budget_gate import ChatBudgetExceeded
 
 logger = get_logger(__name__)
 
@@ -110,6 +119,45 @@ async def attach_scope(current_user: dict | None, chat_id: str, request, context
     return scope
 
 
+#: The one SSE header set for every chat stream (#23259): ``X-Accel-Buffering`` keeps a reverse proxy from buffering.
+SSE_HEADERS = MappingProxyType({"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"})
+
+
+def parse_stream_format(request_data: dict) -> str | None:
+    """The request's ``stream_format`` (#23257): ``"delta"`` opts in; None or ``"cumulative"`` is today's stream."""
+    value = request_data.get("stream_format")
+    if value is not None and not (isinstance(value, str) and value in STREAM_FORMATS):
+        raise HTTPException(status_code=422, detail=f"stream_format must be one of {sorted(STREAM_FORMATS)}")
+    return value
+
+
+async def _workflow_frames(manager, chat_id: str, message: str, context: dict, auth: tuple, delta: bool):
+    """The workflow's messages as dicts; in delta mode (#23257) each ended reply is followed by its final frame.
+
+    A workflow error still sends the open replies' final frames before it propagates (so the error event follows
+    them). A cancelled request (``CancelledError`` / ``GeneratorExit``) cannot yield, so it sends none.
+    """
+    role, scope = auth
+    stream = manager.process_message_stream(
+        session_id=chat_id, message=message, context=context, auth_role=role, auth_scope=scope
+    )
+    if not delta:
+        async for msg in stream:
+            yield msg.to_dict() if hasattr(msg, "to_dict") else msg
+        return
+    with delta_stream_scope() as frames:
+        try:
+            async for msg in stream:
+                for out in frames.process(msg.to_dict() if hasattr(msg, "to_dict") else msg):
+                    yield out
+        except Exception:
+            for out in frames.finish():
+                yield out
+            raise
+        for out in frames.finish():
+            yield out
+
+
 async def _stream_chat_workflow_messages(
     chat_workflow_manager,
     chat_id: str,
@@ -118,8 +166,12 @@ async def _stream_chat_workflow_messages(
     request_id: str,
     auth_role: str | None = None,
     auth_scope: dict | None = None,
+    stream_format: str | None = None,
 ):
-    """Stream chat workflow messages as SSE events (Issue #398: extracted)."""
+    """Stream chat workflow messages as SSE events (Issue #398: extracted).
+
+    ``stream_format="delta"`` (#23257) sends each reply's new text only, then one final frame with the whole text.
+    """
     try:
         logger.debug("[%s] Starting stream for chat_id=%s", request_id, chat_id)
         evt = {"type": "start", "session_id": chat_id, "request_id": request_id}
@@ -127,11 +179,10 @@ async def _stream_chat_workflow_messages(
 
         logger.debug("[%s] Processing message: %s...", request_id, message[:50])
         message_count = 0
-        async for msg in chat_workflow_manager.process_message_stream(
-            session_id=chat_id, message=message, context=context, auth_role=auth_role, auth_scope=auth_scope
-        ):
+        delta = stream_format == STREAM_FORMAT_DELTA
+        frames = _workflow_frames(chat_workflow_manager, chat_id, message, context, (auth_role, auth_scope), delta)
+        async for msg_data in frames:
             message_count += 1
-            msg_data = msg.to_dict() if hasattr(msg, "to_dict") else msg
             yield f"data: {json.dumps(msg_data)}\n\n"
 
         logger.info("[%s] Stream complete: %d messages", request_id, message_count)
@@ -212,3 +263,96 @@ async def _stream_graph_resume(
             "request_id": request_id,
         }
         yield f"data: {json.dumps(evt)}\n\n"
+
+
+# ====================================================================
+# Direct LLM stream: POST /chat/stream (#23416)
+# ====================================================================
+
+
+def _sse(event: dict) -> str:
+    return f"data: {json.dumps(event)}\n\n"
+
+
+async def _stream_turn_text(llm_service, message, turn, request_id: str, usage: dict) -> AsyncIterator[str]:
+    """The turn's text chunks from the one ``LLMService.stream``; ``usage`` is filled from the final chunk."""
+    extras = chat_turn_request_kwargs(turn.reasoning_effort, *turn.thinking)  # #20922 thinking, #23428 CHAT tier
+    async for text in llm_service.stream(
+        turn.llm_context,
+        conversation_id=message.session_id,
+        model_name=message.model,
+        provider_name=message.provider,
+        request_id=request_id,
+        usage_sink=usage,
+        **extras,
+    ):
+        yield text
+
+
+async def _end_streamed_turn(chat_api, message, turn, manager, request_id: str, text: str, usage: dict) -> dict:
+    """Store the streamed reply as ``/chat`` stores its reply and return the ``end`` event.
+
+    Model and usage are the stream's own report (``usage`` as the provider filled it), stamped by the same
+    ``reply_metadata_of`` the blocking route uses; a reply with no text is an error and stores nothing.
+    """
+    if not text.strip():
+        raise RuntimeError("the model returned no answer text")
+    reported = SimpleNamespace(model=usage.pop("model", None), usage=usage)
+    reply = {"content": text, "role": CategoryDefaults.ROLE_ASSISTANT, "metadata": reply_metadata_of(reported)}
+    message_id = await chat_api._store_and_log_ai_response(reply, message.session_id, request_id, manager)
+    overflow = await chat_api._apply_context_overflow(
+        manager, message.session_id, turn.model_name, reported, turn.chat_context
+    )
+    metadata = dict(reply["metadata"])
+    if overflow.get("warning_triggered"):
+        metadata["context_warning"] = chat_api._context_warning(overflow)
+    return {"type": "end", "message_id": message_id, "metadata": metadata}
+
+
+async def _generate_llm_stream(message, chat_history_manager, llm_service, request_id: str, turn):
+    """SSE events of one streamed turn: ``start``, a ``chunk`` per text chunk as it arrives, then ``end``.
+
+    ``turn`` is prepared by ``stream_chat_response`` before the response opens (``_prepare_turn``, as
+    ``process_chat_message`` does) and stored with the same reply storage, so the stored reply carries the same
+    message type, model and real usage on both routes. The safety scan runs upstream in ``stream_message()``.
+    """
+    from api import chat as chat_api  # the turn helpers live there, and tests patch them there
+
+    try:
+        yield _sse({"type": "start", "session_id": message.session_id})
+        parts: list[str] = []
+        usage: dict = {}
+        async for text in _stream_turn_text(llm_service, message, turn, request_id, usage):
+            parts.append(text)
+            chunk = {"type": "chunk", "content": text, "session_id": message.session_id, "timestamp": utc_timestamp()}
+            yield _sse(chunk)
+        end = await _end_streamed_turn(chat_api, message, turn, chat_history_manager, request_id, "".join(parts), usage)
+        yield _sse(end)
+    except ChatBudgetExceeded as exc:  # the user reads why, as on /chat (#16845)
+        yield _sse({"type": "error", "content": exc.message, "timestamp": utc_timestamp()})
+    except Exception as e:
+        logger.error("Streaming error: %s", e)
+        yield _sse({"type": "error", "content": "Error generating response", "timestamp": utc_timestamp()})
+
+
+async def stream_chat_response(
+    message, chat_history_manager, llm_service, request_id: str, author_id: str | None = None
+) -> StreamingResponse:
+    """Stream chat response for real-time communication (Issue #398: refactored).
+
+    The turn is prepared before the response opens, so a bad session id or an unknown provider is the real
+    4xx ``HTTPException`` and not a 200 stream that ends in a generic error event; ``author_id`` is the caller's
+    principal, stored on the user message as ``/chat`` stores it (#3282).
+    """
+    from api import chat as chat_api
+
+    turn = await chat_api._prepare_turn(message, chat_history_manager, author_id)
+    return StreamingResponse(
+        _generate_llm_stream(message, chat_history_manager, llm_service, request_id, turn),
+        media_type="text/event-stream",
+        headers={
+            **SSE_HEADERS,  # #23259: the one set, X-Accel-Buffering included
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "Cache-Control",
+        },
+    )

@@ -26,6 +26,7 @@ from knowledge.summary_search import SummarySearchService
 from services.audit.taxonomy import AuditAction
 from services.knowledge.contradiction_detector import ConflictPair, _mark_quarantined
 from testkit.canonical_gate import HUMAN_PRINCIPAL
+from tests.fixtures.paged_collection import PagedCollection
 
 _RESEARCH = config.research_quarantine_collection
 _HELPER_AUDIT = "api.quarantine_read_audit.audit_quarantine_read"
@@ -110,12 +111,9 @@ async def test_explorer_writes_no_audit_entry_when_no_row_is_quarantined():
 
 @pytest.mark.asyncio
 async def test_lint_marks_quarantined_chunks_and_audits_once_per_run():
-    store = MagicMock()
-    store._collection.get.return_value = {
-        "ids": ["a", "q"],
-        "documents": ["plain", "held"],
-        "metadatas": [{}, {"collection": _RESEARCH}],
-    }
+    # Paged-contract collection (limit/offset asserted on every get, #23426).
+    rows = [("a", {}, "plain"), ("q", {"collection": _RESEARCH}, "held")]
+    store = SimpleNamespace(_collection=PagedCollection(rows))
     kb = SimpleNamespace(vector_store=store)
     chunks = await knowledge_maintenance._fetch_all_chunks(kb)
 
@@ -140,9 +138,8 @@ def test_a_conflict_citing_a_quarantined_chunk_is_marked():
 
 @pytest.mark.asyncio
 async def test_summary_search_filters_quarantine_in_every_reader():
-    collection = AsyncMock()
+    collection = PagedCollection([], is_async=True)
     collection.query = AsyncMock(return_value={"ids": [[]], "documents": [[]], "metadatas": [[]]})
-    collection.get = AsyncMock(return_value={"ids": [], "documents": [], "metadatas": []})
     client = AsyncMock()
     client.get_collection = AsyncMock(return_value=collection)
     service = SummarySearchService(client)
@@ -151,7 +148,7 @@ async def test_summary_search_filters_quarantine_in_every_reader():
     await service.search_summaries("q", level="document")
     assert clause in collection.query.await_args.kwargs["where"]["$and"]
     await service.get_document_overview("00000000-0000-0000-0000-000000000001")
-    assert all(clause in c.kwargs["where"]["$and"] for c in collection.get.await_args_list)
+    assert collection.calls and all(clause in c["where"]["$and"] for c in collection.calls)
 
 
 @pytest.mark.asyncio

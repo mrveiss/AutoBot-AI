@@ -15,7 +15,7 @@ from datetime import timedelta
 
 from celery import Celery
 from celery.schedules import crontab
-from celery.signals import beat_init, celeryd_init, worker_process_init, worker_process_shutdown
+from celery.signals import beat_init, celeryd_init, worker_process_init, worker_process_shutdown, worker_ready
 from kombu import Queue
 
 from autobot_shared.logging_manager import get_logger as _get_logger
@@ -167,20 +167,27 @@ celery_app.conf.update(
 # explicitly-imported modules registered. Beat then dispatched names (credential
 # reconcile, snapshot cleanup, LLC sprint auto-close, audit daemons) to workers
 # that never registered them ("Received unregistered task of type ...") and the
-# jobs never ran. related_name=None imports each PACKAGE __init__ instead, which
-# re-exports its task modules (tasks/__init__.py, workers/__init__.py,
-# llc/scheduler/__init__.py), so their @celery_app.task / @shared_task
-# decorators all run at worker/beat startup.
-celery_app.autodiscover_tasks(["tasks", "workers", "llc.scheduler"], related_name=None)
-# GH#6480: pricing refresh lives in services/, outside the discovered packages —
-# import explicitly so workers register pricing.refresh_daily and
-# pricing.refresh_if_empty, and connect the worker_ready handler that queues
-# the latter on worker startup (#16231, #16250).
-import services.pricing_refresh  # noqa: F401
+# jobs never ran. related_name=None imports each listed module itself instead: the
+# PACKAGE __init__ for tasks and workers, which re-exports its task modules, so their
+# @celery_app.task / @shared_task decorators all run at worker/beat startup.
+# llc.scheduler is listed as llc.scheduler.celery_tasks (#19642): its package
+# __init__ no longer imports the celery task modules, so that one module does.
+# GH#6480: services.pricing_refresh lives outside those packages, so it is listed by module: workers
+# register pricing.refresh_daily and pricing.refresh_if_empty and connect the worker_ready handler that
+# queues the latter on startup (#16231, #16250). Listed here, not imported here, because that module
+# imports ``celery_app`` from this one (#17586).
+celery_app.autodiscover_tasks(
+    ["tasks", "workers", "llc.scheduler.celery_tasks", "services.pricing_refresh"], related_name=None
+)
 from llc.storage_root import LLC_ATTACHMENT_SWEEP_INTERVAL_SECONDS  # noqa: E402
+from llc.sweep_cadence import STALLED_SWEEP_MINUTE  # noqa: E402
 from llm_shared.pricing.redis_store import REFRESH_INTERVAL_HOURS as _PRICING_REFRESH_INTERVAL_HOURS  # noqa: E402
 from services.trigger_secrets import TRIGGER_SECRET_AUDIT_SCHEDULE  # noqa: E402
+from user_management.legacy_email_audit import USER_EMAIL_AUDIT_SCHEDULE  # noqa: E402
 from utils.celery_schedules import (  # noqa: E402
+    AUDIT_CHAIN_FULL_VERIFY_SCHEDULE,
+    AUDIT_CHAIN_PUBLISH_INTERVAL_SECONDS,
+    AUDIT_CHAIN_VERIFY_INTERVAL_SECONDS,
     CAPABILITY_AUDIT_SCHEDULE,
     SERVICE_HEALTH_PROBE_INTERVAL_SECONDS,
     crontab_from_string,
@@ -214,6 +221,11 @@ celery_app.conf.beat_schedule = {
         "task": "llc.scheduler.sprint_autoclose.run_daily_check",
         "schedule": crontab(hour=0, minute=5),
     },
+    # #20209: re-run the KB summary of a closed sprint whose summary failed after the close committed
+    "llc-sprint-summary-rerun": {
+        "task": "llc.scheduler.sprint_autoclose.run_summary_rerun",
+        "schedule": crontab(minute=40),
+    },
     # #11129 P2: dispose pending_disposal projects whose retention has elapsed
     "llc-project-disposal-sweep": {
         "task": "llc.scheduler.project_disposal_sweep.run_disposal_sweep",
@@ -224,7 +236,7 @@ celery_app.conf.beat_schedule = {
     # late is a workspace nobody can reclaim until someone spots it by hand.
     "llc-stalled-run-sweep": {
         "task": "llc.scheduler.stalled_run_sweep.run_stalled_run_sweep",
-        "schedule": crontab(minute=20),
+        "schedule": crontab(minute=STALLED_SWEEP_MINUTE),  # hourly: see llc.sweep_cadence
     },
     # #16818: reclaim workspace leases past their deadline and *propose* disposal
     # of the workspaces whose work reached the remote. It does not dispose: under
@@ -249,6 +261,12 @@ celery_app.conf.beat_schedule = {
     "llc-trigger-secret-audit": {
         "task": "llc.scheduler.trigger_secret_audit.run_trigger_secret_audit",
         "schedule": crontab_from_string(TRIGGER_SECRET_AUDIT_SCHEDULE),
+    },
+    # #18395: propose (never perform) a human-approved rewrite of user emails stored in a form that
+    # differs from their normalised form. Schedule from AUTOBOT_USER_EMAIL_AUDIT_SCHEDULE (crontab).
+    "llc-user-email-audit": {
+        "task": "llc.scheduler.legacy_email_audit.run_legacy_email_audit",
+        "schedule": crontab_from_string(USER_EMAIL_AUDIT_SCHEDULE),
     },
     # GH#7356: background audit daemon — testgaps, dead-code, claims
     # Beat pidfile must NOT reside on tmpfs (/run/autobot/ is wiped on reboot).
@@ -316,6 +334,22 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.probe_service_health",
         "schedule": timedelta(seconds=SERVICE_HEALTH_PROBE_INTERVAL_SECONDS),
     },
+    # #22005: the audit hash chain. New rows often, the whole chain daily, and its head published in between.
+    "audit-chain-verify": {
+        "task": "tasks.verify_audit_chain",
+        "schedule": timedelta(seconds=AUDIT_CHAIN_VERIFY_INTERVAL_SECONDS),
+        "options": {"expires": AUDIT_CHAIN_VERIFY_INTERVAL_SECONDS},  # no backlog after a worker outage
+    },
+    "audit-chain-verify-full-daily": {
+        "task": "tasks.verify_audit_chain",
+        "schedule": crontab_from_string(AUDIT_CHAIN_FULL_VERIFY_SCHEDULE),
+        "kwargs": {"full": True},
+    },
+    "audit-chain-publish-head": {
+        "task": "tasks.publish_audit_chain_head",
+        "schedule": timedelta(seconds=AUDIT_CHAIN_PUBLISH_INTERVAL_SECONDS),
+        "options": {"expires": AUDIT_CHAIN_PUBLISH_INTERVAL_SECONDS},
+    },
     # GH#8995: data-hygiene retention tasks (nightly, staggered to avoid Redis contention)
     # All tasks are no-ops when their respective retention_days == 0 (safe default).
     # Schedules are configurable via AUTOBOT_*_RETENTION_SCHEDULE env vars (5-field cron).
@@ -357,13 +391,29 @@ celery_app.conf.beat_schedule = {
 }
 
 
+@celeryd_init.connect
+@beat_init.connect
+def _start_file_logging(**_kwargs: object) -> None:
+    """Worker and beat startup turn file logging on (#20894); forked pool children inherit it.
+
+    A signal, not a module-level call: API modules import this app to enqueue tasks, and importing
+    must write no file. Connected before the startup checks below, so their records reach the file.
+    """
+    setup_logging()
+
+
 # GH#12318: fail loudly if Beat is configured to dispatch a task no worker will
 # ever register. Force task discovery (import_default_modules runs the lazy
 # autodiscover callbacks), then assert every beat_schedule entry resolves to a
 # registered task. Previously such mismatches surfaced only as "Received
 # unregistered task of type ..." in a log nobody reads, and four scheduled
 # maintenance jobs silently never ran.
-def _assert_beat_tasks_registered() -> None:
+# #20891: on the worker's and Beat's startup signals, never at import. The backend
+# imports this module from inside a half-loaded ``tasks`` package, where the same
+# check named the whole package as missing at every start.
+@worker_ready.connect
+@beat_init.connect
+def _assert_beat_tasks_registered(**_kwargs: object) -> None:
     celery_app.loader.import_default_modules()
     registered = set(celery_app.tasks)
     scheduled = {entry["task"] for entry in celery_app.conf.beat_schedule.values()}
@@ -374,20 +424,6 @@ def _assert_beat_tasks_registered() -> None:
             "'Received unregistered task of type ...': %s",
             missing,
         )
-
-
-_assert_beat_tasks_registered()
-
-
-@celeryd_init.connect
-@beat_init.connect
-def _start_file_logging(**_kwargs: object) -> None:
-    """Worker and beat startup turn file logging on (#20894); forked pool children inherit it.
-
-    A signal, not a module-level call: API modules import this app to enqueue tasks, and importing
-    must write no file. Connected before the beat reconciliation below, so its records reach the file.
-    """
-    setup_logging()
 
 
 # GH#12354: complement to _assert_beat_tasks_registered() (#12353, which guards
@@ -437,11 +473,9 @@ except Exception:
 # Issue #10936: Reset async Redis pool state in each forked worker process.
 #
 # The singleton RedisConnectionManager is created before the prefork pool forks.
-# After fork the child process inherits _async_pools populated from the parent's
-# event loop (which no longer exists in the child).  Any async Redis call that
-# tries to reuse those pools gets connections tied to the dead parent loop,
-# causing get_async_client() to catch the error and return None — the
-# AttributeError: 'NoneType' object has no attribute 'zrangebyscore' symptom.
+# After fork the child process inherits the parent's async pools.  They are keyed
+# by the parent's event loop, so the child is never handed one (#23826); the
+# reset only drops the references.
 #
 # worker_process_init fires once inside each forked worker process, before any
 # task executes, making it the correct hook for this one-time reset.  The reset

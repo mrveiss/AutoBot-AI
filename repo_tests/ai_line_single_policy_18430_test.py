@@ -44,12 +44,13 @@ from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOTS = ("autobot-backend", "autobot_shared")
-_DECISION_NAME = re.compile(r"^_?(needs_approval|requires_approval)$|_needs_approval$")
+_DECISION_NAME = re.compile(r"^_?(needs_approval|requires_approval|needs_card)$|_needs_approval$")
 
 _ENFORCEMENT = "autobot-backend/services/ai_line_enforcement.py"
 _TERMINAL = "autobot-backend/services/agent_terminal/ai_line_gate.py"
 _GUARDS = "autobot-backend/chat_workflow/tool_dispatch_guards.py"
 _GRAPH = "autobot-backend/chat_workflow/graph.py"
+_VERIFIER_FLAG = "autobot-backend/chat_workflow/verifier_flag.py"
 _HANDLER = "autobot-backend/services/ai_line_change_action.py"
 _STORE = "autobot-backend/llc/services/ai_lines.py"
 _DISPATCH = "autobot-backend/chat_workflow/tool_handler.py"
@@ -66,7 +67,12 @@ DECISION_FUNCTIONS: dict[tuple[str, str], str] = {
     ("autobot-backend/services/agent_terminal/approval_handler.py", "needs_approval"): (
         "input: wrapper over the role policy, called by the terminal's AI-line resolver"
     ),
-    (_GRAPH, "_tool_call_needs_approval"): "projection: delegates to call_needs_approval, the point's own resolver",
+    (_GRAPH, "_tool_call_needs_approval"): (
+        "projection: delegates to verifier_flag.needs_card, which reaches the point's call_needs_approval"
+    ),
+    (_VERIFIER_FLAG, "needs_card"): (
+        "projection: the point's call_needs_approval, plus the verifier's flag, which can only add a card (#21843)"
+    ),
     (_ENFORCEMENT, "call_needs_approval"): "the point itself: plan-time projection of resolve_action_line",
     ("autobot-backend/agent_loop/loop.py", "_requires_approval"): (
         "dormant: AgentLoop has no production caller (#11221); see the dormancy check"
@@ -120,17 +126,25 @@ def decision_functions(source: str) -> list[str]:
     ]
 
 
+def _is_call_to(node: ast.AST, name: str) -> bool:
+    """True when *node* is ``name(...)`` or ``<obj>.name(...)``."""
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    return (isinstance(func, ast.Name) and func.id == name) or (isinstance(func, ast.Attribute) and func.attr == name)
+
+
 def calls_of(source: str, name: str) -> list[int]:
     """Lines calling ``name(...)`` or ``<obj>.name(...)``."""
-    found = []
+    return [node.lineno for node in ast.walk(parse_cache.parse(source)) if _is_call_to(node, name)]
+
+
+def calls_in(source: str, function: str, name: str) -> list[int]:
+    """Lines inside the ``def function`` of *source* that call ``name(...)``; [] when that def is absent."""
     for node in ast.walk(parse_cache.parse(source)):
-        if isinstance(node, ast.Call):
-            func = node.func
-            if (isinstance(func, ast.Name) and func.id == name) or (
-                isinstance(func, ast.Attribute) and func.attr == name
-            ):
-                found.append(node.lineno)
-    return found
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function:
+            return [inner.lineno for inner in ast.walk(node) if _is_call_to(inner, name)]
+    return []
 
 
 @functools.lru_cache(maxsize=1)
@@ -160,7 +174,8 @@ def _callers(name: str, *, skip: frozenset[str] = frozenset()) -> set[str]:
 
 def test_the_scan_is_not_vacuous() -> None:
     sources = _sources()
-    for rel in (_ENFORCEMENT, _TERMINAL, _GUARDS, _GRAPH, _HANDLER, _STORE, _DISPATCH, _BRIDGE, *_VOICE_ROUTES):
+    scanned = (_ENFORCEMENT, _TERMINAL, _GUARDS, _GRAPH, _VERIFIER_FLAG, _HANDLER, _STORE, _DISPATCH, _BRIDGE)
+    for rel in (*scanned, *_VOICE_ROUTES):
         assert rel in sources, f"the scan never read {rel}"
 
 
@@ -182,6 +197,8 @@ def test_the_detector_sees_a_decision_function_and_not_prose() -> None:
         "_requires_approval",
     ]
     assert decision_functions("def _tool_call_needs_approval(): ...\n") == ["_tool_call_needs_approval"]
+    assert decision_functions("async def needs_card(): ...\n") == ["needs_card"]
+    assert calls_in("def f():\n    g()\ndef h():\n    k()\n", "f", "k") == []
     assert decision_functions("# needs_approval\nx = 'requires_approval'\ndef approve(): ...\n") == []
 
 
@@ -192,7 +209,14 @@ def test_the_chat_seam_and_the_terminal_call_the_enforcement_point() -> None:
     sources = _sources()
     assert calls_of(sources[_GUARDS], "enforce_line"), "the chat seam no longer resolves a tool's line"
     assert calls_of(sources[_TERMINAL], "enforce_line"), "the agent terminal no longer resolves a command's line"
-    assert calls_of(sources[_GRAPH], "call_needs_approval"), "the plan-time interrupt decides without the point"
+    # #21843: graph.py asks verifier_flag.needs_card, which adds the verifier's flag on top of the point's own answer
+    # and reaches it through call_needs_approval; the interrupt still decides through the point, one hop away.
+    assert calls_in(
+        sources[_GRAPH], "_tool_call_needs_approval", "needs_card"
+    ), "the plan-time interrupt no longer asks the card decision"
+    assert calls_in(
+        sources[_VERIFIER_FLAG], "needs_card", "call_needs_approval"
+    ), "the plan-time interrupt decides without the point"
 
 
 def test_exactly_the_known_entry_points_enforce_a_line() -> None:

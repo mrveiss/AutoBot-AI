@@ -6,6 +6,7 @@
 
 import base64
 import hashlib
+from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -181,3 +182,14 @@ async def test_post_token_raises_on_http_error(monkeypatch):
     monkeypatch.setattr(oauth_flow.aiohttp, "ClientSession", _FakeSession)
     with pytest.raises(RuntimeError, match="bad code"):
         await oauth_flow._post_token("https://token", {"grant_type": "authorization_code"})
+
+
+@pytest.mark.asyncio
+async def test_post_token_raises_runtime_error_on_timeout(monkeypatch):
+    """#23778: the total time limit raises TimeoutError, which callers do not treat as a transport error."""
+    send = AsyncMock(side_effect=TimeoutError("rt-secret"))
+    monkeypatch.setattr(oauth_flow, "_send_token_request", send)
+    with pytest.raises(RuntimeError, match="timed out") as raised:
+        await oauth_flow._post_token("https://token", {"refresh_token": "rt-secret"})
+    assert "rt-secret" not in str(raised.value)
+    send.assert_awaited_once()

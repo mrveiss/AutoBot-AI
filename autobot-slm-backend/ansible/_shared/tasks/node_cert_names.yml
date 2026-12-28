@@ -1,0 +1,58 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Shared: the names and addresses a node's certificate is valid for (#23858).
+#
+# Registers `autobot_node_cert_san`, the value of the certificate's subjectAltName. A client that
+# checks who it talks to reads these and not the common name: Go (Prometheus, Alertmanager) and
+# Python refuse a certificate without them.
+#
+# The names are the ones the inventory gives other nodes to reach this one, plus loopback for a
+# service on the node itself, plus the common name: a client that finds names ignores the common name,
+# so one that connects by it needs it here too. A value that is neither an address nor a host name is
+# left out.
+#
+# Input: node_cert_names_trust_facts, default true. A certificate the fleet CA signs passes false: a
+# node reports its own facts, so with them it could ask for another node's name.
+# Input: node_cert_names_rows, default this host. The inventory names that share the certificate: a
+# machine can be in the inventory more than once.
+#
+# Discoverable: grep -rn "node_cert_names.yml" lists all consumers.
+
+# The fleet update runs its plays with `gather_facts: false`, and without facts the certificate would
+# lack the node's own host name and address until it is next renewed.
+- name: "TLS | Read this node's host name and address"
+  ansible.builtin.setup:
+    gather_subset:
+      - "!all"
+      - network
+  when:
+    - node_cert_names_trust_facts | default(true) | bool
+    - ansible_facts['default_ipv4'] is not defined or ansible_facts['fqdn'] is not defined
+
+- name: "TLS | Collect the names and addresses of this node"
+  ansible.builtin.set_fact:
+    autobot_node_cert_names: >-
+      {{ (node_cert_names_rows | default([inventory_hostname])
+          + node_cert_names_rows | default([inventory_hostname]) | map('regex_replace', '$', '.autobot.internal') | list
+          + node_cert_names_rows | default([]) | map('extract', hostvars, 'ansible_host') | select('defined') | list
+          + [ansible_host | default(''),
+          'localhost',
+          '127.0.0.1']
+          + ([ansible_facts['hostname'] | default(''),
+              ansible_facts['fqdn'] | default(''),
+              (ansible_facts['default_ipv4'] | default({})).address | default('')]
+             if node_cert_names_trust_facts | default(true) | bool else [])
+          + (_cert_subject | default('/CN=' ~ (node_cn | default('')), true)) | regex_findall('/CN=([^/]+)'))
+          | select('match', '^[A-Za-z0-9._:-]+$') | unique | list }}
+
+- name: "TLS | Write them as a subjectAltName"
+  ansible.builtin.set_fact:
+    autobot_node_cert_san: >-
+      {{ (autobot_node_cert_names | select('match', _address) | map('regex_replace', '^', 'IP:') | list
+          + autobot_node_cert_names | reject('match', _address) | reject('search', ':')
+          | map('regex_replace', '^', 'DNS:') | list) | join(',') }}
+  vars:
+    _address: '^([0-9]{1,3}([.][0-9]{1,3}){3}|[0-9A-Fa-f]*:[0-9A-Fa-f:.]*)$'

@@ -4,18 +4,18 @@
 # Author: mrveiss
 """Env vars for the tool-execution time budgets (autobot_shared/tool_timeouts.py, #19729).
 
-A sibling of ``env_registry_agent_runtime.py``, which sits too close to the file-size ceiling
+A sibling of ``env_registry_agent_runtime.py``, which sat too close to the file-size ceiling
 to take them; it imports this module. It also holds the chat-graph and ask-human vars
 (autobot_shared/ssot_chat_graph_settings.py, #21024); ``AUTOBOT_ASK_HUMAN_TIMEOUT_SECONDS`` stays
 registered in ``env_registry_agent_runtime.py`` (one registration). The third-party reader / search vars
-(autobot_shared/ssot_third_party_reach.py, #21850) are registered at the end, with their URL defaults.
+(autobot_shared/ssot_web_research.py, #21850) are registered at the end, with their URL defaults.
 """
 
 from __future__ import annotations
 
 from autobot_shared import env_registry_approvals  # noqa: F401  (registers the approval gate's vars, #18412)
 from autobot_shared import env_registry_verifier  # noqa: F401  (registers the pre-action verifier's vars, #21844)
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -43,6 +43,22 @@ register_env_var(
             "the agent loop and the parallel tool executor (autobot_shared/tool_timeouts.py, "
             "#19729, #19900). Never below the per-call budget: a smaller value is raised to "
             "AUTOBOT_TOOL_CALL_TIMEOUT_MS where it is read. Minimum 1."
+        ),
+        component="agent_loop",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AGENT_LOOP_TOTAL_TASK_TIMEOUT_MS",
+        type=int,
+        default=600000,
+        range=(1, None),
+        description=(
+            "Milliseconds one whole agent-loop task may run before it is cancelled and fails with "
+            "a timeout (autobot_shared/tool_timeouts.py, agent_loop/timeouts.py, #17469). Default "
+            "600000 (10 minutes). The chat-graph turn keeps its own budget, "
+            "AUTOBOT_CHAT_TURN_TIMEOUT_SECONDS. Minimum 1."
         ),
         component="agent_loop",
     )
@@ -154,6 +170,29 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_WEB_SEARCH_MAX_RESULTS",
+        type=int,
+        default=5,
+        description="How many results web_search returns when the model sets no max_pages (#23512).",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WEB_SEARCH_RESULTS_MAX_CHARS",
+        type=int,
+        default=3000,
+        description=(
+            "Cap on the content of one web_search result block handed to the model and shown in the chat "
+            "(#23512). Whitespace runs are collapsed first, so the cap counts content, not layout padding."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_BROWSER_SEARCH_SNIPPET_MAX_CHARS",
         type=int,
         default=500,
@@ -173,6 +212,45 @@ register_env_var(
         description=(
             "Deadline in milliseconds for reading the navigate excerpt (#21772); on expiry the excerpt is empty and "
             "the navigation result is kept. Read by the browser worker."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_BROWSER_GUARD_PYTHON",
+        type=str,
+        default="",
+        description=(
+            "Python that runs the browser worker's egress proxy (#16562); empty means the worker's own venv. "
+            "Read by the browser worker."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_BROWSER_GUARD_PUBLIC_PORT",
+        type=int,
+        default=0,
+        description=(
+            "Loopback port of an externally run public egress proxy (compose sidecar, #16562); when both guard "
+            "ports are set the browser worker starts no proxy of its own."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_BROWSER_GUARD_INTERNAL_PORT",
+        type=int,
+        default=0,
+        description=(
+            "Loopback port of an externally run internal egress proxy (compose sidecar, #16562); when both guard "
+            "ports are set the browser worker starts no proxy of its own."
         ),
         component="backend",
     )
@@ -350,7 +428,7 @@ register_env_var(
     )
 )
 
-#: One home for the two destinations: ``ssot_third_party_reach.py`` reads them back from here, so the
+#: One home for the two destinations: ``ssot_web_research.py`` reads them back from here, so the
 #: registry, the SSOT field defaults and the generated docs table cannot drift apart.
 THIRD_PARTY_URL_DEFAULTS = {
     "AUTOBOT_THIRD_PARTY_READER_BASE_URL": "https://r.jina.ai/",
@@ -396,5 +474,93 @@ register_env_var(
             "(config.feature.third_party_search_base_url, #21850)."
         ),
         component="web_research",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MINIFIED_MIN_LENGTH",
+        type=int,
+        default=200,
+        range=(1, None),
+        description=(
+            "Characters a single line must exceed before the auto-tools sanitizers consider its context minified "
+            "third-party code (#19046). Beyond the length, the line must also hold more than "
+            "AUTOBOT_MINIFIED_MIN_COMMAS commas OR contain a dotted identifier chain such as a.b.c; then the "
+            "match is skipped. A malformed value falls back to the default; minimum 1."
+        ),
+        component="analytics",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MINIFIED_MIN_COMMAS",
+        type=int,
+        default=10,
+        range=(0, None),
+        description=(
+            "Commas a line longer than AUTOBOT_MINIFIED_MIN_LENGTH must exceed to count as minified (#19046). "
+            "Alternatively that long line counts as minified when it contains a dotted identifier chain such as "
+            "a.b.c, regardless of its commas. A malformed value falls back to the default; minimum 0."
+        ),
+        component="analytics",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MINIFIED_MAX_WHITESPACE_RATIO",
+        type=float,
+        default=0.1,
+        range=(0.0, 1.0),
+        description=(
+            "Fraction of whitespace above which a long context is hand-written, not minified, so the auto-tools "
+            "sanitizers still scan it (#19046). A malformed value falls back to the default; clamped to 0..1."
+        ),
+        component="analytics",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CAPTCHA_AGENT_SOLVE_TIMEOUT_SECONDS",
+        type=float,
+        default=20.0,
+        range=(1.0, None),
+        description=(
+            "Seconds the research browser spends on its agent-side CAPTCHA solve attempt before it gives up "
+            "and registers the CAPTCHA as a pending user request (#23522). Raising it gives the local solver "
+            "more time but holds the browse request longer; minimum 1."
+        ),
+        component="agent_tools",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CAPTCHA_VERIFY_ATTEMPTS",
+        type=int,
+        default=3,
+        range=(1, None),
+        description=(
+            "How many times the research browser re-checks the page for a CAPTCHA widget after submitting an "
+            "agent-side answer, before it treats the solve as failed and escalates to the user (#23522). Minimum 1."
+        ),
+        component="agent_tools",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CAPTCHA_VERIFY_DELAY_SECONDS",
+        type=float,
+        default=1.0,
+        range=(0.0, None),
+        description=(
+            "Seconds the research browser waits before each re-check of the page after submitting an "
+            "agent-side CAPTCHA answer (#23522). Total verify time is this times AUTOBOT_CAPTCHA_VERIFY_ATTEMPTS."
+        ),
+        component="agent_tools",
     )
 )

@@ -4,11 +4,11 @@
 
 /**
  * AutoBot Custom MCP Server
- * 
+ *
  * Provides AutoBot-specific tools for development workflow:
  * - Project analysis and structure inspection
  * - Build system integration
- * - Test execution and reporting  
+ * - Test execution and reporting
  * - Configuration management
  * - Docker/deployment operations
  * - Chat history analysis
@@ -74,7 +74,7 @@ class AutoBotMCPServer {
                   default: "all"
                 },
                 coverage: {
-                  type: "boolean", 
+                  type: "boolean",
                   description: "Generate coverage report",
                   default: false
                 }
@@ -339,7 +339,7 @@ class AutoBotMCPServer {
       return {
         content: [
           {
-            type: "text", 
+            type: "text",
             text: `# AutoBot Project Analysis\n\n${JSON.stringify(analysis, null, 2)}`
           }
         ]
@@ -445,11 +445,11 @@ class AutoBotMCPServer {
       if (await this.fileExists(chatHistoryFile)) {
         const content = await fs.readFile(chatHistoryFile, 'utf8');
         const chatData = JSON.parse(content);
-        
+
         if (includeStats) {
           analysis.stats.totalSessions = Object.keys(chatData).length;
           analysis.stats.totalMessages = 0;
-          
+
           for (const session of Object.values(chatData)) {
             if (session.messages) {
               analysis.stats.totalMessages += session.messages.length;
@@ -485,7 +485,7 @@ class AutoBotMCPServer {
       const knowledgeDir = path.join(PROJECT_ROOT, 'knowledge_base');
       if (await this.directoryExists(knowledgeDir)) {
         analysis.stats = await this.getDirectoryStats(knowledgeDir);
-        
+
         if (includeContent) {
           analysis.fileTypes = {};
           const files = await fs.readdir(knowledgeDir, { recursive: true });
@@ -623,7 +623,7 @@ class AutoBotMCPServer {
           }
           break;
         case 'db-connections':
-          result.debug.redisConnection = await this.executeCommand('redis-cli ping 2>/dev/null || echo "Redis not available"');
+          result.debug.redisConnection = await this.executeCommand('redis-cli -p "${AUTOBOT_REDIS_PORT:-6379}" ping 2>/dev/null || echo "Redis not available"');
           break;
         case 'memory-usage':
           result.debug.memoryUsage = await this.executeCommand('ps aux | grep -E "(python|uvicorn)" | head -10');
@@ -669,7 +669,7 @@ class AutoBotMCPServer {
       logCommand += ' | tail -20';
 
       result.analysis.apiCalls = await this.executeCommand(logCommand, { cwd: PROJECT_ROOT });
-      
+
       // Get error patterns
       result.analysis.errorPatterns = await this.executeCommand('grep -E "Error|Exception|Failed" logs/backend.log | tail -10', { cwd: PROJECT_ROOT });
 
@@ -737,7 +737,7 @@ class AutoBotMCPServer {
 
     try {
       let logFiles = [];
-      
+
       switch (component) {
         case 'frontend':
           logFiles = ['logs/frontend.log', 'logs/frontend_runtime.log'];
@@ -852,7 +852,7 @@ class AutoBotMCPServer {
 
   setupErrorHandling() {
     this.server.onerror = (error) => {
-      console.error("[MCP Error]", error);
+      console.error("[MCP Error]", error);  // noqa: console - stdout carries the MCP protocol, so logs go to stderr
     };
 
     process.on('SIGINT', async () => {
@@ -864,7 +864,7 @@ class AutoBotMCPServer {
   async run() {
     const transport = new StdioServerTransport();
     await this.server.connect(transport);
-    console.error("AutoBot MCP Server running on stdio");
+    console.error("AutoBot MCP Server running on stdio");  // noqa: console - stdout carries the MCP protocol, so logs go to stderr
   }
 }
 

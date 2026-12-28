@@ -29,8 +29,10 @@ import hashlib
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Tuple
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from knowledge.write_scope import internal_write_scope
 from knowledge_base_factory import get_knowledge_base_or_none
 from services.claim_verifier import ClaimVerifier, CorroborationResult
 from services.knowledge_grounding_models import KBSource
@@ -94,7 +96,8 @@ async def _store_source_document(kb: Any, url: str, title: str, markdown: str) -
         "title": title,
         "collection": config.research_quarantine_collection,
     }
-    result = await kb.add_document(content=markdown, metadata=metadata)
+    with internal_write_scope():
+        result = await kb.add_document(content=markdown, metadata=metadata)
     if result.get("status") not in ("success", "duplicate"):
         logger.warning("ResearchOrchestrator: add_document failed for %s: %s", url, result)
         return None
@@ -111,7 +114,8 @@ async def _store_claim(kb: Any, claim: ExtractedClaim) -> StoredFact | None:
         "confidence": claim.confidence,
         "unique_key": _claim_unique_key(claim.source_url, claim.content),
     }
-    result = await kb.store_fact(claim.content, metadata=metadata)
+    with internal_write_scope():
+        result = await kb.store_fact(claim.content, metadata=metadata, near_match=True)
     if result.get("status") not in ("success", "duplicate"):
         logger.warning("ResearchOrchestrator: store_fact failed: %s", result)
         return None
@@ -252,6 +256,7 @@ class ResearchOrchestrator:
         budget: ResearchBudget,
         remaining_sources: int,
         user_id: str | None = None,
+        not_checked: List[str] | None = None,
     ) -> Tuple[List[StoredFact], int]:
         """One planner round: decompose -> prune -> skip-known -> fetch (design §4.3).
 
@@ -260,7 +265,7 @@ class ResearchOrchestrator:
         """
         sub_questions = await decompose_question(llm, question)
         kept, _pruned = prune_low_value(sub_questions)
-        to_search, _skipped = await filter_skip_known(kb, kept, user_id)
+        to_search, _skipped = await filter_skip_known(kb, kept, user_id, not_checked)
         landed: List[StoredFact] = []
         used = 0
         for sub in to_search:
@@ -276,7 +281,13 @@ class ResearchOrchestrator:
         return landed, used
 
     async def _plan_and_fetch(
-        self, kb: Any, llm: Any, question: str, budget: ResearchBudget, user_id: str | None = None
+        self,
+        kb: Any,
+        llm: Any,
+        question: str,
+        budget: ResearchBudget,
+        user_id: str | None = None,
+        not_checked: List[str] | None = None,
     ) -> Tuple[List[StoredFact], int]:
         """Run the bounded round loop until saturation, the round cap, or the
         total-source budget stops it — whichever comes first (#12624; never
@@ -294,7 +305,7 @@ class ResearchOrchestrator:
                     "ResearchOrchestrator: total-source budget (%d) exhausted before round %d", max_total, round_num
                 )
                 break
-            landed, used = await self._run_one_round(kb, llm, question, budget, remaining, user_id)
+            landed, used = await self._run_one_round(kb, llm, question, budget, remaining, user_id, not_checked)
             all_facts.extend(landed)
             sources_used += used
             round_progress.append(any(f.is_new for f in landed))
@@ -306,7 +317,7 @@ class ResearchOrchestrator:
         return all_facts, sources_used
 
     async def _corroborate_material_facts(
-        self, kb: Any, material_facts: List[StoredFact]
+        self, kb: Any, material_facts: List[StoredFact], not_checked: List[str] | None = None
     ) -> tuple[List[dict], Dict[str, float]]:
         """N-source corroboration + promotion gate for cited (material) facts only (#12623).
 
@@ -320,7 +331,13 @@ class ResearchOrchestrator:
         contradictions: List[dict] = []
         confidence_overrides: Dict[str, float] = {}
         for fact in material_facts:
-            candidates = await _gather_candidate_sources(kb, fact)
+            try:
+                candidates = await _gather_candidate_sources(kb, fact)
+            except SearchFailedError as exc:  # #22373: the fact stays quarantined, uncorroborated
+                logger.warning("ResearchOrchestrator: cannot corroborate %s: %s", fact.fact_id, exc)
+                if not_checked is not None:
+                    not_checked.append(f"other sources for: {fact.content[:120]}")
+                continue
             result = await verifier.corroborate(fact.content, candidates, claim_url=fact.source_url)
             if result.verified:
                 await _promote_fact(kb, fact, result)
@@ -342,12 +359,13 @@ class ResearchOrchestrator:
             return ResearchResponse(answer="Knowledge base unavailable; cannot perform research.", confidence=0.0)
 
         llm = await self._llm()
-        all_facts, sources_fetched = await self._plan_and_fetch(kb, llm, question, budget, user_id)
+        not_checked: List[str] = []
+        all_facts, sources_fetched = await self._plan_and_fetch(kb, llm, question, budget, user_id, not_checked)
 
         synthesis = await synthesize_answer(llm, question, all_facts)
         cited_ids = {c.fact_id for c in synthesis.citations}
         material_facts = [f for f in all_facts if f.fact_id in cited_ids]
-        contradictions, confidence_overrides = await self._corroborate_material_facts(kb, material_facts)
+        contradictions, confidence_overrides = await self._corroborate_material_facts(kb, material_facts, not_checked)
         facts_out = [
             ResearchFactOut(
                 fact_id=f.fact_id,
@@ -357,8 +375,11 @@ class ResearchOrchestrator:
             )
             for f in material_facts
         ]
+        unchecked = "".join(f"\n- {item}" for item in not_checked)
         return ResearchResponse(
-            answer=synthesis.answer,
+            answer=synthesis.answer
+            + (f"\n\nNot checked, the knowledge search failed:{unchecked}" if unchecked else ""),
+            not_checked=not_checked,
             citations=synthesis.citations,
             facts=facts_out,
             contradictions=contradictions,

@@ -5,6 +5,7 @@ import { createPinia } from 'pinia'
 import piniaPluginPersistedstate from 'pinia-plugin-persistedstate'
 import App from './App.vue'
 import router from './router/index'
+import { noteSurfaceChange } from '@/utils/orgContext'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('main');
@@ -77,6 +78,7 @@ const app = createApp(App)
 app.use(pinia)
 app.use(i18n)
 app.use(router)
+router.afterEach(noteSurfaceChange) // #23167: sockets re-scope when the page crosses the Company OS surface
 app.use(rumPlugin, { router })
 app.use(errorHandlerPlugin)
 app.use(ApiPlugin)

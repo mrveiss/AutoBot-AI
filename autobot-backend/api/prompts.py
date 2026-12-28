@@ -26,6 +26,7 @@ from api.schemas_workflows import (
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.prompt_files import is_prompt_file
 from autobot_shared.security.path_validator import validate_relative_path
 from constants.ttl_constants import TTL_5_MINUTES
 
@@ -115,11 +116,6 @@ async def _read_prompt_file(
         except Exception as e:
             logger.error("Error reading prompt file %s: %s", full_path, str(e))
             return None, None
-
-
-def _is_prompt_file(entry: str) -> bool:
-    """Check if entry is a prompt file (Issue #315: extracted)."""
-    return entry.endswith(".txt") or entry.endswith(".md")
 
 
 def _process_prompt_results(results: list, prompts: list, defaults: dict) -> None:
@@ -214,7 +210,7 @@ async def _collect_prompt_files(directory: str, base_path: str, semaphore: async
                 continue
 
             # Skip non-prompt files
-            if not _is_prompt_file(entry):
+            if not is_prompt_file(entry):
                 continue
 
             # Add prompt file read task

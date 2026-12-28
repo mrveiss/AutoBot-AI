@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import ast
+import pathlib
 from dataclasses import dataclass, field
 from unittest.mock import MagicMock, patch
 
@@ -41,6 +43,15 @@ class FakeResponse:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _vaulted_langsmith_key(monkeypatch):
+    """The observer resolves its key from the vault (#23412): hold a fake one for the tests that build it."""
+    import services.provider_key_vault as vault_mod
+
+    monkeypatch.setattr(vault_mod, "_vault_state", vault_mod.VAULT_REACHABLE, raising=False)
+    monkeypatch.setitem(vault_mod._hydrated_keys, "LANGSMITH_API_KEY", "fake-vault-value")
+
+
 @pytest.fixture()
 def mock_langsmith_module():
     """Patch the langsmith module so tests work without the real package."""
@@ -56,7 +67,7 @@ def mock_langsmith_module():
 def config():
     from llm_shared.observability.tracing_config import LangSmithTracingConfig
 
-    return LangSmithTracingConfig(api_url="http://ls", api_key="key-123", project="test-project")
+    return LangSmithTracingConfig(api_url="http://ls", project="test-project")
 
 
 @pytest.fixture()
@@ -208,3 +219,33 @@ class TestLangSmithObserverFlush:
         """flush() is a no-op since langsmith client auto-flushes."""
         # Should not raise
         observer.flush()
+
+
+class TestLangSmithObserverClientSurface:
+    def test_observer_only_calls_session_backed_client_methods(self):
+        """Only create_run/update_run use the guarded session; langsmith's v2 httpx sub-client bypasses it (#20144)."""
+        import llm_shared.observability.langsmith_observer as mod
+
+        tree = ast.parse(pathlib.Path(mod.__file__).read_text(encoding="utf-8"))
+        used = {
+            n.attr
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Attribute) and n.value.attr == "_client"
+        }
+        assert used == {"create_run", "update_run"}
+
+
+class TestLangSmithObserverDispatch:
+    @pytest.mark.asyncio
+    async def test_egress_block_never_reaches_llm_path(self, observer, mock_langsmith_module):
+        """registry.notify_* gathers with return_exceptions=True, so a blocked send is swallowed (#20144)."""
+        from llm_shared.observability import registry
+        from llm_shared.observability.guarded_session import TracingEgressBlocked
+
+        mock_langsmith_module.create_run.side_effect = TracingEgressBlocked("refused")
+        registry.clear()
+        registry.register(observer)
+        try:
+            await registry.notify_request(FakeRequest(), {})
+        finally:
+            registry.clear()

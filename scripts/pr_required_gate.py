@@ -56,6 +56,7 @@ from check_run_status import (  # noqa: E402
     check_runs_for,
     latest_per_name,
 )
+from gh_retry import run_gh  # noqa: E402
 
 #: Local aliases onto the shared vocabulary, so the rest of this module reads
 #: unchanged. The definitions live in scripts/lib/check_run_status.py -- one
@@ -294,7 +295,7 @@ def verdict(required: Iterable[str], observed: dict[str, str]) -> dict:
 
 
 def _gh(*args: str) -> str:
-    return subprocess.run(["gh", *args], capture_output=True, text=True, check=True).stdout
+    return run_gh(args).stdout
 
 
 def _all_pages(endpoint: str, key: str | None = None) -> list[dict]:

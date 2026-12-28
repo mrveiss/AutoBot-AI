@@ -128,8 +128,21 @@ describe('useTranscriberApi', () => {
     it('updateSegment calls PATCH /api/transcriber/segments/:id', async () => {
       mockPatch.mockResolvedValue({ id: 1, text: 'Updated text' })
       const api = useTranscriberApi()
-      await api.updateSegment(1, 'Updated text')
-      expect(mockPatch).toHaveBeenCalledWith('/api/transcriber/segments/1', { text: 'Updated text' })
+      await api.updateSegment(1, 'Updated text', 'Old text')
+      expect(mockPatch).toHaveBeenCalledWith('/api/transcriber/segments/1', {
+        text: 'Updated text',
+        expected_text: 'Old text',
+      })
+    })
+
+    it('splitSegment names the text the position was counted in', async () => {
+      mockPost.mockResolvedValue([])
+      const api = useTranscriberApi()
+      await api.splitSegment(1, 4, 'Old text')
+      expect(mockPost).toHaveBeenCalledWith('/api/transcriber/segments/1/split', {
+        position: 4,
+        expected_text: 'Old text',
+      })
     })
 
     it('updateSpeaker calls PATCH /api/transcriber/speakers/:id', async () => {
@@ -236,6 +249,13 @@ describe('useTranscriberApi', () => {
       expect(mockPost).toHaveBeenCalledWith('/api/transcriber/recordings/1/kb/push', {
         collection_id: 'collection-123'
       })
+    })
+
+    it('kbPush names no collection when the field is blank (#23731)', async () => {
+      mockPost.mockResolvedValue({ success: true })
+      const api = useTranscriberApi()
+      await api.kbPush(1, '')
+      expect(mockPost).toHaveBeenCalledWith('/api/transcriber/recordings/1/kb/push', {})
     })
 
     it('kbStatus calls GET /api/transcriber/recordings/:id/kb/status', async () => {

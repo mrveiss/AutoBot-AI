@@ -11,7 +11,7 @@
 -->
 <template>
   <div
-    class="file-item group p-2 bg-autobot-bg-card border rounded-lg transition-all"
+    class="file-item group p-2 bg-autobot-bg-elevated border rounded-lg transition-all"
     :class="selected ? 'border-autobot-primary bg-autobot-bg-tertiary' : 'border-autobot-border hover:border-autobot-primary'"
     data-testid="file-item"
     @contextmenu.prevent="menuOpen = true"

@@ -77,7 +77,7 @@ class MembershipService(LLCServiceBase):
             session,
             company_id,
             actor_id or user_id,
-            ActivityEventType.AGENT_ASSIGNED,
+            ActivityEventType.MEMBERSHIP_ADDED,
             str(membership.id),
             after={"user_id": user_id, "role": role.value},
         )
@@ -97,7 +97,7 @@ class MembershipService(LLCServiceBase):
             session,
             company_id,
             actor_id,
-            ActivityEventType.AGENT_ASSIGNED,
+            ActivityEventType.MEMBERSHIP_ROLE_CHANGED,
             str(existing.id),
             before={"user_id": user_id, "role": before},
             after={"user_id": user_id, "role": role.value},
@@ -119,7 +119,7 @@ class MembershipService(LLCServiceBase):
             session,
             company_id,
             actor_id or user_id,
-            ActivityEventType.AGENT_UNASSIGNED,
+            ActivityEventType.MEMBERSHIP_REMOVED,
             str(existing.id),
             before={"user_id": user_id, "role": str(getattr(existing.role, "value", existing.role))},
         )

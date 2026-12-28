@@ -5,7 +5,7 @@
 # Composite action: Setup Python + install CI dependencies (GH#7086)
 #
 # Encapsulates the repeated "setup Python + pip bootstrap + install deps"
-# pattern, so the interpreter version, pip cache and dependency install live in
+# pattern, so the interpreter version and dependency install live in
 # one place rather than a copy per workflow.
 #
 # #13517: this previously claimed to be "shared across ci.yml and the gate
@@ -29,15 +29,14 @@
 # #15313: actions/setup-python resolves a version by downloading a build from
 # actions/python-versions when it is not already in the runner's tool cache.
 # That publisher only ships builds for LTS Ubuntu releases (22.04, 24.04,
-# 26.04...); this repo's self-hosted runners are on 25.10, a non-LTS release
-# with no published build, so any self-hosted job needing a version GitHub
-# has not pre-cached fails outright (proven live on PR #15311). Moving the
-# runner OS to an LTS release is the fix that closes the whole class, but it
-# is a host change this repo cannot make. What IS available from here: on a
-# self-hosted runner, skip actions/setup-python's download path entirely and
-# use the interpreter already on that host's PATH -- if it is missing, this
-# fails with a clear, actionable message instead of setup-python's opaque
-# "not found for Ubuntu 25.10". GitHub-hosted runners are unaffected; they
+# 26.04...), so on a non-LTS host any self-hosted job needing a version GitHub
+# has not pre-cached fails outright (proven live on PR #15311, when the
+# self-hosted runners were on 25.10). An LTS runner OS closes the whole class,
+# but it is a host change this repo cannot make. What IS available from here:
+# on a self-hosted runner, skip actions/setup-python's download path entirely
+# and use the interpreter already on that host's PATH -- if it is missing,
+# this fails with a clear, actionable message instead of setup-python's opaque
+# "not found for Ubuntu <release>". GitHub-hosted runners are unaffected; they
 # keep using actions/setup-python's normal (cached) path below.
 #
 # Usage (python-version omitted -- reads .python-version, #13842):
@@ -68,19 +67,24 @@ inputs:
     default: ''
   cache-dependency-path:
     description: >-
-      Files whose hashes key pip's download cache. Most callers pin this to their
+      Files whose hashes key pip's download cache on a GitHub-hosted runner. Most callers pin this to their
       own requirements files; without it setup-python keys on a default glob, so
-      unrelated workflows share and evict each other's cache entries (#13517).
+      unrelated workflows share and evict each other's cache entries (#13517). A job that installs the full
+      requirements-ci.txt sets `pip-cache: 'false'` (below) or uses setup-python-suite (#22924).
     required: false
     default: ''
+
+  pip-cache:
+    description: >-
+      'false' turns off the GitHub-hosted pip download cache (#22924). A job that goes on to install the full
+      requirements-ci.txt (torch and its closure) sets it: that directory is the 3.4 GB entry of #19308.
+    required: false
+    default: 'true'
 
 outputs:
   python-version:
     description: 'The resolved Python version that was installed.'
     value: ${{ steps.setup.outputs.python-version || steps.setup-self-hosted.outputs.python-version }}
-  cache-key:
-    description: 'The pip cache key used (for documentation and debugging).'
-    value: ${{ steps.cache-key.outputs.value }}
 
 runs:
   using: composite
@@ -110,7 +114,7 @@ runs:
       uses: actions/setup-python@v7
       with:
         python-version: ${{ steps.resolve-version.outputs.version }}
-        cache: 'pip'
+        cache: ${{ inputs.pip-cache == 'true' && runner.environment != 'self-hosted' && 'pip' || '' }}
         cache-dependency-path: ${{ inputs.cache-dependency-path }}
 
     # #15313: no download here. If the requested interpreter is not already
@@ -178,26 +182,12 @@ runs:
     # These were unreachable while this action had no callers (#13517). They are
     # fixed FIRST precisely so wiring it up cannot turn `pip install -r $X` into
     # RCE on the runner.
-    - name: Compute cache key
-      id: cache-key
-      shell: bash
-      env:
-        PY_VERSION: ${{ steps.resolve-version.outputs.version }}
-        REQ_HASH: ${{ hashFiles('**/requirements*.txt', 'pyproject.toml') }}
-      run: |
-        echo "value=python-${PY_VERSION}-pip-${REQ_HASH}" >> "$GITHUB_OUTPUT"
-
-    # actions/setup-python's `cache: 'pip'` above only runs on the
-    # github-hosted branch. Self-hosted gets the equivalent explicitly, since
-    # skipping actions/setup-python there (#15313) also skips its caching.
-    - name: Cache pip downloads (self-hosted)
+    # #22924: a self-hosted runner keeps wheels on the host's own disk (the same PIP_CACHE_DIR host_venv_cache.sh
+    # gives the python suite, #22912), where actions/setup-python's `cache: 'pip'` above does not run.
+    - name: Host pip download cache (self-hosted)
       if: runner.environment == 'self-hosted'
-      uses: actions/cache@v6
-      with:
-        path: ~/.cache/pip
-        key: ${{ steps.cache-key.outputs.value }}
-        restore-keys: |
-          python-${{ steps.resolve-version.outputs.version }}-pip-
+      shell: bash
+      run: bash "$GITHUB_WORKSPACE/scripts/ci/host_venv_cache.sh" pip-cache
 
     - name: Upgrade pip, setuptools, wheel
       shell: bash

@@ -38,7 +38,7 @@ Legacy shared infra (retained from #3185):
 
 # Cloud API providers (Phase 2 — moved from llm_providers/)
 from .anthropic import AnthropicProvider
-from .bedrock import BEDROCK_MODELS, BedrockProvider
+from .bedrock import BedrockProvider
 
 # Utilities
 from .chat_template_loader import DEFAULT_TEMPLATE, render_chat_template
@@ -63,7 +63,6 @@ __all__ = [
     # Cloud API providers
     "AnthropicProvider",
     "BedrockProvider",
-    "BEDROCK_MODELS",
     "OpenAICompatibleProvider",
     "OpenAIProvider",
     "GroqProvider",

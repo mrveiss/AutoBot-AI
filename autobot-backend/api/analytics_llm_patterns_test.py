@@ -61,3 +61,15 @@ async def test_explicit_category_overrides_default():
     names = [c["category"] for c in result["categories"]]
     assert names == ["coding"]
     assert CategoryDefaults.UNKNOWN not in names
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("prompt", "tokens"), [("", 0), ("Yes", 1), ("\u6f22" * 40, 10)])
+async def test_analyze_prompt_uses_the_shared_token_estimate(monkeypatch, prompt, tokens):
+    async def _no_cache(*_args):
+        return False
+
+    analyzer = LLMUsagePatternAnalyzer()
+    monkeypatch.setattr(analyzer, "_check_cache_potential", _no_cache)
+    result = await analyzer.analyze_prompt(prompt)
+    assert result["estimated_tokens"] == tokens

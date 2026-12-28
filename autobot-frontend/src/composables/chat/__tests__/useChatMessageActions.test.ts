@@ -15,10 +15,17 @@ const h = vi.hoisted(() => ({
 vi.mock('@/stores/useChatStore', () => ({ useChatStore: () => ({ currentMessages: h.messages }) }))
 vi.mock('@/models/controllers', () => ({ useChatController: () => h.controller }))
 vi.mock('@/composables/useConfirmDialog', () => ({ useConfirmDialog: () => ({ confirm: h.confirm }) }))
-vi.mock('@/composables/useToast', () => ({ useToast: () => ({ showToast: h.showToast }) }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (k: string) => k }) }))
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
+  useToast: () => ({ showToast: h.showToast }),
+}))
+vi.mock('vue-i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-i18n')>()), // companyRefusal builds its message through the real i18n
+  useI18n: () => ({ t: (k: string) => k }),
+}))
 
 import { copyText, useChatMessageActions } from '../useChatMessageActions'
+import { CompanyRefusalHandled } from '@/models/controllers/companyRefusal'
 import type { ChatMessage } from '@/stores/useChatStore'
 
 const m = h.messages[0] as unknown as ChatMessage
@@ -47,6 +54,11 @@ describe('useChatMessageActions', () => {
   it('retry rethrows a failed send so the caller can tell it from a success', async () => {
     h.controller.sendMessage.mockRejectedValueOnce(new Error('down'))
     await expect(useChatMessageActions().retryMessage('m1')).rejects.toThrow('down')
+  })
+
+  it('retry resolves quietly after a handled company refusal (the person was already told, #23167)', async () => {
+    h.controller.sendMessage.mockRejectedValueOnce(new CompanyRefusalHandled())
+    await expect(useChatMessageActions().retryMessage('m1')).resolves.toBeUndefined()
   })
 
   it('saveEdit goes to the controller', () => {

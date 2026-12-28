@@ -19,16 +19,14 @@ from contextlib import aclosing
 from contextvars import ContextVar
 from typing import Any, Dict, FrozenSet, List
 
-import redis.asyncio as async_redis
-
+import chat_workflow.limits as limits
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY
 from autobot_shared.env_utils import env_int
 from autobot_shared.error_boundaries import error_boundary, get_error_boundary_manager
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_redis_client as get_redis_manager
 from browser_tool_prompt import render_tool_name_reminder_lines
-from chat_workflow import limits
+from chat_history.conversation_tombstone import get_chat_async_redis
 from chat_workflow.generation_timing import log_generation_timing
 from chat_workflow.invalid_call_abort import abort_message, should_abort
 from chat_workflow.persisted_metadata import persisted_metadata
@@ -45,13 +43,14 @@ from chat_workflow.step_collapse import render_history
 from chat_workflow.step_guidance import latest_step_guidance, return_code_line
 from chat_workflow.step_outcome import executed_count, not_run_note
 from chat_workflow.stream_identity import (
+    stamp_lightweight,
     stream_identity_marker,
     streamed_prose_identity,
     streamed_prose_model,
     streamed_prose_usage,
     usage_marker,
 )
-from chat_workflow.tool_call_args import clean_reply_text, parse_failure_step, record_parse_failure
+from chat_workflow.tool_call_args import clean_reply_text, lacks_answer, record_parse_failure
 from chat_workflow.tool_call_grammar import (
     TOOL_CALL_BARE_CLOSE_RE,
     TOOL_CALL_COMPLETE_RE,
@@ -60,8 +59,9 @@ from chat_workflow.tool_call_grammar import (
     strip_unparsed_tool_tags,
 )
 from chat_workflow.tool_call_loop import framed_tool_output
+from chat_workflow.typed_values import mask_replies
 from constants.api_constants import PATH_OLLAMA_GENERATE
-from constants.ttl_constants import TIMEOUT_HTTP_DEFAULT, TTL_24_HOURS
+from constants.ttl_constants import TTL_24_HOURS
 from llm_shared.run_credentials import llm_principal_scope_for
 from services.tool_output_filter import cap_unmatched_output, get_tool_output_filter
 from slash_command_handler import get_slash_command_handler
@@ -87,9 +87,10 @@ from .prompt_window import chat_request_options, note_prompt_eval
 from .reasoning_kwargs import build_reasoning_api_kwargs
 from .session_handler import SessionHandlerMixin
 from .session_role import resolve_auth_role, stamp_verified_identity
-from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start
+from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start, may_change_segment
 from .tool_handler import ToolHandlerMixin
-from .turn_control import CHAT_LLM_CALL_TIMEOUT_SECONDS, stream_graph_turn, stream_legacy_turn
+from .turn_control import TURN_ENDS, LlmCallTimeout, capped_llm_post, failed_turn, stream_graph_turn, stream_legacy_turn
+from .turn_identity import start_pre_compact_hook, start_stop_hook
 from .vision_capability import image_fits_budget, model_name_suggests_vision, resolve_model_supports_vision
 
 logger = get_logger(__name__)
@@ -303,11 +304,12 @@ class ChatWorkflowManager(
     async def _init_redis_client(self) -> None:
         """Initialize Redis client for conversation history."""
         try:
-            client = get_redis_manager(async_client=True, database="main")
-            if isinstance(client, async_redis.Redis):  # an async client is connected by awaiting it
-                client = await client
-            self.redis_client = client
-            logger.info("✅ Redis client initialized for conversation history")
+            # #23287: awaited accessor; the sync one returns a coroutine
+            self.redis_client = await get_chat_async_redis()
+            if self.redis_client is None:
+                logger.warning("Redis unavailable at init: conversation cache off until it is re-acquired on use")
+            else:
+                logger.info("✅ Redis client initialized for conversation history")
         except Exception as redis_error:
             logger.warning(
                 "⚠️ Redis initialization failed: %s - continuing without persistence",
@@ -632,9 +634,8 @@ class ChatWorkflowManager(
         Process chunk data and detect content type.
 
         Issue #665: Extracted from _stream_llm_response to reduce function length.
-        Issue #1313: Only run full type detection when chunk contains '[' or ']',
-        which is the only way a tag boundary can occur. This avoids scanning
-        the entire accumulated content on every chunk (O(n²) → amortized O(n)).
+        Issue #1313: Only run full type detection when the chunk may complete a tag
+        (``may_change_segment``), not on every chunk (O(n²) → amortized O(n)).
 
         Returns:
             Tuple of (chunk_text, new_llm_response, new_current_segment, new_type)
@@ -647,8 +648,8 @@ class ChatWorkflowManager(
         new_llm_response = llm_response + chunk_text
         new_current_segment = current_segment + chunk_text
 
-        # Issue #1313: Skip expensive full-content scan when chunk has no tag chars
-        if "[" in chunk_text or "]" in chunk_text:
+        # Issue #1313: Skip expensive full-content scan when the chunk completes no tag
+        if may_change_segment(new_llm_response, chunk_text):
             new_type = self._detect_content_type(new_llm_response, current_message_type)
         else:
             new_type = current_message_type
@@ -839,10 +840,10 @@ class ChatWorkflowManager(
         streaming_msg.set_metadata("message_type", "llm_response_chunk")
 
     def _handle_tool_call_done(self, chunk_data: Dict[str, Any], llm_response: str):
-        """Handle completion when tool call is done. Issue #620."""
+        """Tool call done (#620); the final chunk's usage rides out (#22123), model blank: the segment marker has it."""
         if chunk_data.get("done", False):
             self._log_stream_completion(llm_response)
-            return (None, llm_response, True, False)
+            return (usage_marker(chunk_data, ""), llm_response, True, False)
         return None
 
     def _process_chunk_with_transitions(
@@ -1962,7 +1963,6 @@ before summarizing.
         """
         from chat_workflow.llm_handler import _emit_before_tool_parse
 
-        # Emit BEFORE_TOOL_PARSE hook to allow extensions to inspect/modify response
         modified_response = await _emit_before_tool_parse(llm_response, session_id, context or {})
 
         has_tool_call_tag = "<TOOL_CALL" in modified_response or "<tool_call" in modified_response
@@ -1970,7 +1970,7 @@ before summarizing.
             "[Issue #651] Iteration %d: Response has TOOL_CALL tag: %s, snippet: %s",
             iteration,
             has_tool_call_tag,
-            modified_response[:500].replace("\n", " "),
+            mask_replies([modified_response])[0][:500].replace("\n", " "),  # #24000
         )
 
         # Issue #716: On first iteration, defer tool execution for plan-first
@@ -2038,8 +2038,6 @@ before summarizing.
         Spend exemption (#16924): records no LLM spend. True only while ``ollama_endpoint`` is self-hosted inference
         with no per-token bill; pointed at a metered endpoint, this must record via ``services.llm_usage_recording``.
         """
-        import aiohttp
-
         if (refusal := await budget_refusal_message()) is not None:  # budget gate, before any spend (#16845)
             yield refusal
             yield (None, None)
@@ -2056,37 +2054,30 @@ before summarizing.
         )
         llm_response = ""
 
-        try:
-            async with await http_client.post(
-                ollama_endpoint,
-                json=payload,
-                timeout=aiohttp.ClientTimeout(total=CHAT_LLM_CALL_TIMEOUT_SECONDS, connect=TIMEOUT_HTTP_DEFAULT),
-            ) as response:
-                logger.info("[ChatWorkflowManager] Ollama response status: %s", response.status)
-                if response.status != 200:
-                    yield self._create_llm_service_error(response.status)
-                    yield (None, None)
-                    return
+        async with capped_llm_post(http_client, ollama_endpoint, payload) as response:
+            logger.info("[ChatWorkflowManager] Ollama response status: %s", response.status)
+            if response.status != 200:
+                yield self._create_llm_service_error(response.status)
+                yield (None, None)
+                return
 
-                async for item in self._stream_and_collect_llm_chunks(
-                    response,
-                    selected_model,
-                    terminal_session_id,
-                    used_knowledge,
-                    rag_citations,
-                ):
-                    if isinstance(item, str):
-                        llm_response = item
-                    else:
-                        yield item
+            async for item in self._stream_and_collect_llm_chunks(
+                response,
+                selected_model,
+                terminal_session_id,
+                used_knowledge,
+                rag_citations,
+            ):
+                if isinstance(item, str):
+                    llm_response = item
+                else:
+                    yield item
 
-                logger.info(
-                    "[ChatWorkflowManager] Full LLM response length: %d chars (iter %d)",
-                    len(llm_response),
-                    iteration,
-                )
-        finally:
-            await http_client.decrement_active()
+            logger.info(
+                "[ChatWorkflowManager] Full LLM response length: %d chars (iter %d)",
+                len(llm_response),
+                iteration,
+            )
 
         tool_calls = await self._log_and_parse_tool_calls(llm_response, iteration, terminal_session_id, {})
         yield (llm_response, tool_calls)
@@ -2233,7 +2224,7 @@ before summarizing.
         Issue #13295 (review B1): *iteration* is stamped on EVERY yielded tool
         message, not only the ``_TERMINAL_MESSAGE_TYPES`` ones
         ``_handle_tool_message_types`` appends to ``workflow_messages``. The
-        graph path's accumulator (``graph._run_llm_iteration``) persists every
+        graph path's accumulator (``graph._run_llm_iteration_plan``) persists every
         non-streaming item this generator yields regardless of type — an
         untagged ``tool_result``/``response``/etc. fell into
         ``_build_persist_batch``'s untagged-leftover fallback and was
@@ -2383,8 +2374,6 @@ before summarizing.
                 iteration,
                 len(ctx.execution_history),
             )
-            if fallback := self._parse_exhausted_fallback(ctx, llm_response, iteration):
-                yield fallback
             yield (llm_response, tool_calls, True)
             return
 
@@ -2392,12 +2381,8 @@ before summarizing.
 
     @staticmethod
     def _parse_exhausted_fallback(ctx, llm_response: str, iteration: int) -> WorkflowMessage | None:
-        """The readable fallback when the last permitted iteration left only an unparsed TOOL_CALL (#21843).
-
-        Cleaning removes the call, so without this the turn would store no reply at all; the graph path
-        substitutes the same ``NO_ANSWER_FALLBACK`` (``graph_parse_feedback``).
-        """
-        if clean_reply_text(llm_response) or parse_failure_step(llm_response, iteration) is None:
+        """The readable fallback when the turn's last reply holds no answer (``lacks_answer``), else None."""
+        if not lacks_answer(llm_response, iteration):
             return None
         message = WorkflowMessage(
             type="response", content=NO_ANSWER_FALLBACK, metadata={"parse_fallback": True, "iteration": iteration}
@@ -2538,6 +2523,9 @@ before summarizing.
             else:
                 yield item
 
+        if should_stop and llm_response is not None:  # graph path: apply_parse_feedback owns it (#23296)
+            if fallback := self._parse_exhausted_fallback(ctx, llm_response, iteration):
+                yield fallback
         yield (llm_response, tool_calls, should_stop)
 
     async def _yield_tool_results_and_decide(
@@ -2641,11 +2629,9 @@ before summarizing.
         Run a single loop iteration. Yields (llm_response, should_continue) at end.
 
         Issue #375: Uses LLMIterationContext to reduce parameter count from 12 to 4.
-        Issue #11612: Sets the lightweight_mode_used ContextVar here — the single
-        seam both the legacy continuation loop (_run_llm_iterations) and the
-        LangGraph path (graph.py::_run_llm_iteration) call through — instead of
-        in the outer _execute_llm_continuation_loop wrapper, which the graph
-        path bypasses entirely (causing the cost badge to always read False).
+        Issue #11612: Sets the lightweight_mode_used ContextVar here, per iteration, instead of in the outer
+        _execute_llm_continuation_loop wrapper. Its callers are ``_run_llm_iterations`` (the legacy fallback turn and
+        the internal-subagent delegation); the graph's own iteration is ``_run_llm_iteration_plan_only`` (#23119).
         """
         logger.info(
             "[ChatWorkflowManager] Continuation iteration %d/%d",
@@ -2865,8 +2851,6 @@ before summarizing.
         _run_continuation_loop_iteration (the shared seam both this loop and the
         LangGraph path call through), not here — see that method's docstring.
         """
-        import aiohttp
-
         from autobot_shared.http_client import get_http_client
 
         try:
@@ -2874,10 +2858,8 @@ before summarizing.
             async for item in self._run_llm_iterations(http_client, ctx):
                 yield item
 
-        except aiohttp.ClientError as error:
-            error_msg = self._create_llm_error_message(error, ctx.workflow_messages)
-            yield error_msg
-            yield ([], [], error_msg)
+        except TURN_ENDS:
+            raise  # turn control classifies it (timeout log + TIMEOUT_MESSAGE), #23508
 
         except Exception as error:
             error_msg = self._create_llm_error_message(error, ctx.workflow_messages)
@@ -2926,9 +2908,9 @@ before summarizing.
             # that never matched the full grammar (genuinely unparsed)
             # so raw markup never renders. Guarded no-op otherwise.
             # Tool output is data, not a reply: only the guarded strip applies, never the reply cleaner (#21843).
-            content = (
-                clean_reply_text(wf_msg.content) if sender == "assistant" else strip_unparsed_tool_tags(wf_msg.content)
-            )
+            content = strip_unparsed_tool_tags(wf_msg.content or "")
+            if sender == "assistant":  # an answer given through a tool has its echoes removed here (#23893)
+                content = clean_reply_text(filter_internal_prompts(wf_msg.content or ""))
             # Issue #4448: Extract KB-only citations into top-level sources list.
             # metadata.citations holds knowledge-base entries only (#21976: the answer's own
             # sources, tool steps included, are attached at the turn's end) — keep those here.
@@ -2987,6 +2969,7 @@ before summarizing.
         for entry in tool_entries:
             stamp_model(entry, model)
         stamp_usage(surviving_reply(final_entry, tool_entries), streamed_prose_usage(iter_messages))  # #21880
+        stamp_lightweight(surviving_reply(final_entry, tool_entries), iter_messages)  # #23204
         return entries, consumed, final_entry
 
     def _build_persist_batch(
@@ -3081,6 +3064,7 @@ before summarizing.
         turn_id: str = "",
         history: List[Dict[str, Any]] | None = None,
         user_message: str = "",
+        raise_on_failure: bool = False,
     ) -> WorkflowMessage | None:
         """Persist WorkflowMessages to chat history in a single batch.
 
@@ -3131,11 +3115,9 @@ before summarizing.
             return proof_message(target) if target else None  # the live answer's sources, as stored (#21976)
 
         except Exception as persist_error:
-            logger.error(
-                "Failed to persist WorkflowMessages to chat history: %s",
-                persist_error,
-                exc_info=True,
-            )
+            logger.error("Failed to persist WorkflowMessages to chat history: %s", persist_error, exc_info=True)
+            if raise_on_failure:
+                raise
         return None
 
     async def _persist_user_message(self, session_id: str, message: str) -> None:
@@ -3245,7 +3227,8 @@ before summarizing.
         Returns:
             Dictionary with LLM parameters. Issue #620.
         """
-        self._register_user_message_in_history(session, message)
+        self._register_user_message_in_history(session, message)  # before the first await: concurrent turns (#22450)
+        lightweight_mode = await decide_lightweight_mode([{"role": "user", "content": message}])  # MVA-1992, GH#9050
 
         use_knowledge = context.get("use_knowledge", True) if context else True
         # Issue #1325: Extract language from context for system prompt
@@ -3253,22 +3236,24 @@ before summarizing.
         if language:
             session.metadata["language"] = language
 
-        # #11261/#18825: tenant scopes trajectory reads (#11089); user/org are the VERIFIED principal, every turn.
+        # #18825: the session's user/org are the VERIFIED principal, every turn. #23822: this turn reads its own.
         stamp_verified_identity(session.metadata, context)
         if context:
-            session.metadata["tenant_id"] = context.get("tenant_id") or context.get("org_id") or ""
-            # #11501 T2: the board-tool teaching is appended for this turn only. The company is the VERIFIED one, never
-            # the request body's own ``company_id`` (#16692).
+            # #16692: the VERIFIED company, never the request body's own ``company_id``. #23822: the prompt takes the
+            # turn's company from its context, not from here.
             session.metadata["company_id"] = context.get(VERIFIED_COMPANY_KEY) or ""
             # #11585: per-request model override — persisted on the session so
             # later messages in this conversation inherit the choice.
             if context.get("model"):
                 session.metadata["model_override"] = str(context["model"])
 
-        lightweight_mode = decide_lightweight_mode([{"role": "user", "content": message}])  # MVA-1992, GH#9050
-
         llm_params = await self._prepare_llm_request_params(
-            session, message, use_knowledge=use_knowledge, language=language, lightweight_mode=lightweight_mode
+            session,
+            message,
+            use_knowledge=use_knowledge,
+            language=language,
+            lightweight_mode=lightweight_mode,
+            context=context,
         )
         # MVA-1993: Store lightweight_mode in params for response metadata
         llm_params["lightweight_mode_used"] = lightweight_mode
@@ -3281,14 +3266,7 @@ before summarizing.
 
         # Issue #5073: pre-compact hook — fire-and-forget before returning so
         # the snapshot is enqueued before the next LLM call consumes the context.
-        asyncio.create_task(
-            self._fire_pre_compact_hook(
-                session_id=session.session_id,
-                conversation_history=session.conversation_history or [],
-                user_id=session.metadata.get("user_id"),  # the verified identity stamped above (#18825)
-                model_name=llm_params.get("model", ""),
-            )
-        )
+        start_pre_compact_hook(self, session, context, llm_params.get("model", ""))
 
         return llm_params
 
@@ -3379,17 +3357,17 @@ before summarizing.
             else:
                 yield item
 
-        # Issue #716/#11867: strip any internal continuation prompt the LLM echoed
-        # back before the response is persisted / shown to the user — per-iteration
-        # (Issue #13295: _persist_workflow_messages now needs each iteration's
-        # prose separately to interleave with its tool output), which is at least
-        # as precise as the prior joined-then-filtered pass since each pattern is
-        # matched within one iteration's own text.
+        # Issue #716/#11867: strip any internal continuation prompt the LLM echoed back before the response is
+        # persisted / shown — per-iteration (#13295: _persist_workflow_messages interleaves each iteration's prose
+        # with its tool output), as precise as the old joined pass since each pattern matches within one iteration.
         filtered_responses = [self._filter_internal_prompts(r) for r in all_llm_responses]
         combined_response = "\n\n".join(filtered_responses)
-        await self._persist_conversation(session_id, session, message, combined_response, model=ctx.selected_model)
-        proof = await self._persist_workflow_messages(
+        proof = await self._persist_turn(
             session_id,
+            session,
+            message,
+            combined_response,
+            ctx.selected_model,
             workflow_messages,
             filtered_responses,
             selected_model=ctx.selected_model,
@@ -3401,13 +3379,8 @@ before summarizing.
         if proof is not None:
             yield proof  # #21976: the answer's sources and proof, live as stored
 
-        # Issue #5073: fire-and-forget memory tasks via stop hook (non-blocking).
-        # Replaces the direct verbatim-store asyncio.create_task from #5070 with
-        # a Celery-backed stop hook so writes are durable and off the hot path.
-        user_id = context.get("user_id") if context else None
-        tenant_id = (context.get("tenant_id") or context.get("org_id")) if context else None
-        turn = len([m for m in workflow_messages if m.type == "response"])
-        asyncio.create_task(self._fire_stop_hook(session_id, message, combined_response, user_id, turn, tenant_id))
+        # Issue #5073: memory tasks via the stop hook (non-blocking), saved under this turn's verified identity.
+        start_stop_hook(self, session_id, message, combined_response, context, workflow_messages)
 
     async def _fire_stop_hook(
         self,
@@ -3423,7 +3396,7 @@ before summarizing.
         Issue #5073: Delegates to chat_workflow.stop_hook.on_turn_complete
         which enqueues write_verbatim + extract_facts Celery tasks.
         #11261: also passes tenant_id so trajectory capture stays scoped.
-        Called via asyncio.create_task — never blocks the response stream.
+        Called via fire_and_forget — never blocks the response stream.
         """
         from chat_workflow.stop_hook import on_turn_complete
 
@@ -3447,7 +3420,7 @@ before summarizing.
 
         Issue #5073: Delegates to chat_workflow.compact_hook.on_pre_compact
         which enqueues compact_snapshot_task when usage ≥ 85 %.
-        Called via asyncio.create_task — never blocks the response stream.
+        Called via fire_and_forget — never blocks the response stream.
         """
         from chat_workflow.compact_hook import on_pre_compact
 
@@ -3642,8 +3615,10 @@ before summarizing.
             ):
                 yield msg
 
+        except LlmCallTimeout:
+            raise  # turn control classifies it (timeout log + TIMEOUT_MESSAGE), #23508
         except Exception as e:
-            yield self._create_processing_error_message(session_id, e, workflow_messages)
+            yield await failed_turn(self, session_id, e, workflow_messages)
 
     async def resume_graph(
         self,

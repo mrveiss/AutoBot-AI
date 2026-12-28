@@ -354,7 +354,7 @@ async def _refuse_other_company(chat_history_manager, session_id: str, company_m
         stored = await chat_history_manager.get_session_company(session_id)
     except SessionOwnerUnreadable:
         raise deny_unreadable_owner(session_id, None) from None  # fails closed, as ``_recorded_owner`` does
-    refuse_other_company(active, stored)
+    refuse_other_company(active, stored, session_id)
 
 
 async def _import_target(manager, session_id: str, exists: bool, owns_it: bool, on_conflict: str):

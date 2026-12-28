@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from services.llm_service import LLMService
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from constants.ttl_constants import TTL_24_HOURS
 from llm_shared.decisions import LocalModelBackend, ScoreQuestion, decide
 
@@ -362,7 +363,7 @@ class HumanReviewScorer(AsyncRedisClientMixin, PromptScorer):
                 scorer_name=self.name,
             )
 
-        data = json.loads(raw if isinstance(raw, str) else raw.decode("utf-8"))
+        data = json.loads(decode_redis_value(raw))
         rating = max(0, min(_RATING_SCALE_MAX, int(data.get("score", 0))))
         return ScorerResult(
             score=rating / _RATING_SCALE_MAX,

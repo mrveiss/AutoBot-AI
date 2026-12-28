@@ -24,8 +24,9 @@ vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }))
 // The kit barrel pulls reka-ui; BaseTabs is stubbed to render every panel so each source is reachable.
-vi.mock('@autobot/ui', () => ({
-  httpErrorText: (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback),
+vi.mock('@autobot/ui', async () => ({
+  // The real error helpers, so the envelope handling under test is the shipped one, not a stub's.
+  ...(await import('../../../../libs/autobot-ui/src/utils/httpError')),
   formatDateTime: () => 'when',
   PageHeader: { template: '<header />' },
   BaseButton: { props: ['disabled', 'loading'], emits: ['click'], template: '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>' },
@@ -42,6 +43,7 @@ vi.mock('@autobot/ui', () => ({
 }))
 
 import VisionCaptureView from '../VisionCaptureView.vue'
+import { HttpError } from '../../../../libs/autobot-ui/src/utils/httpError'
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
 const png = (name = 'shot.png') => new File(['x'], name, { type: 'image/png' })
@@ -129,16 +131,46 @@ describe('VisionCaptureView (#20644)', () => {
     expect(wrapper.get('[data-testid="vision-result"]').text()).toContain('first')
   })
 
-  it('a 200 reply with success: false is an error, not a result, and adds nothing to history', async () => {
+  it('a non-2xx error envelope (the client throws) is shown as the error and adds nothing to history', async () => {
     captureImage.mockResolvedValue(png())
-    processImage.mockResolvedValue({ ...reply(''), success: false, result_data: {}, error_message: 'model not loaded' })
+    processImage.mockRejectedValue(new Error('HTTP 500: server_error'))
     const wrapper = mountView()
     await wrapper.get('[data-testid="vision-capture-camera"]').trigger('click')
     await flushPromises()
     await wrapper.get('[data-testid="vision-analyze"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="vision-error"]').text()).toBe('The analysis did not succeed: model not loaded')
+    expect(wrapper.get('[data-testid="vision-error"]').text()).toBe('HTTP 500: server_error')
     expect(wrapper.find('[data-testid="vision-result"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="vision-history"]').exists()).toBe(false)
+  })
+
+  it('a processing failure is an HTTP error envelope (the client throws), never a 200 success: false', async () => {
+    captureImage.mockResolvedValue(png())
+    processImage.mockRejectedValue(new Error('Multi-modal processing failed'))
+    const wrapper = mountView()
+    await wrapper.get('[data-testid="vision-capture-camera"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="vision-analyze"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="vision-error"]').text()).toBe('Multi-modal processing failed')
+    expect(wrapper.find('[data-testid="vision-result"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="vision-history"]').exists()).toBe(false)
+  })
+
+  it('shows the message of a standard error envelope, never its raw JSON', async () => {
+    captureImage.mockResolvedValue(png())
+    processImage.mockRejectedValue(
+      HttpError.withDetail(500, 'Internal Server Error', { error: { message: 'Multi-modal processing failed', code: 'MULTIMODAL_0001' } }),
+    )
+    const wrapper = mountView()
+    await wrapper.get('[data-testid="vision-capture-camera"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="vision-analyze"]').trigger('click')
+    await flushPromises()
+    const shown = wrapper.get('[data-testid="vision-error"]').text()
+    expect(shown).toBe('Multi-modal processing failed')
+    expect(shown).not.toContain('{')
+    expect(shown).not.toContain('MULTIMODAL_0001')
     expect(wrapper.find('[data-testid="vision-history"]').exists()).toBe(false)
   })
 

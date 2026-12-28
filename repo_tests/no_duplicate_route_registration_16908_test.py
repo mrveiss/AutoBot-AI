@@ -28,6 +28,7 @@ import functools
 import json
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -66,8 +67,16 @@ def registered_routes(entries: list[tuple[Any, str, Any, str]]) -> tuple[list[Or
 def _dumps(root: Path) -> dict[str, dict[str, Any]]:
     """Both apps' JSON, dumped by two child interpreters running at once (the backend import dominates).
 
-    A failed child fails the guard loudly; it never reads as an empty app.
+    A failed child fails the guard loudly; it never reads as an empty app. The children run in a scratch working
+    directory: importing the backend builds import-time singletons (``computer_vision``'s memory manager) whose
+    production default is the cwd-relative ``data/``, and a child cannot see the in-process ``runtime_data_dir``
+    redirect, so under the repo root it would write ``<repo>/data/unified_memory.db`` (#22259).
     """
+    with tempfile.TemporaryDirectory(prefix="route-dump-cwd-") as scratch:
+        return _run_dumps(root, scratch)
+
+
+def _run_dumps(root: Path, scratch: str) -> dict[str, dict[str, Any]]:
     script = str(root / "repo_tests" / "_dump_real_routes.py")
     kinds = {_BACKEND: "backend", _SLM: "slm"}
     procs = {
@@ -77,6 +86,7 @@ def _dumps(root: Path) -> dict[str, dict[str, Any]]:
             stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
+            cwd=scratch,
         )
         for app, kind in kinds.items()
     }
@@ -161,6 +171,48 @@ def test_a_dump_below_the_floors_is_a_finding() -> None:
 def test_a_dump_above_the_floors_is_not() -> None:
     dump = {"registrations": 11, "routes": [["GET", "/api/x", "s"]] * 11, "optional_failed": []}
     assert reach_shortfall(dump, (10, 10)) == []
+
+
+def _handler(site: str) -> str:
+    """The ``module.qualname`` half of a ``registry_name:module.qualname`` site."""
+    return site.split(":", 1)[1]
+
+
+def handlers_with_two_paths(routes: list[OrderedRoute], module: str) -> dict[tuple[str, str], list[str]]:
+    """``(method, handler)`` -> every path that handler is served on, when *module*'s handler has more than one.
+
+    A router mounted under two prefixes has the same handler on two paths, which ``duplicates`` cannot see because
+    the two (method, path) pairs differ (#22364).
+    """
+    seen: dict[tuple[str, str], list[str]] = collections.defaultdict(list)
+    for route in routes:
+        handler = _handler(route.site)
+        if handler.startswith(f"{module}."):
+            seen[(route.method, handler)].append(route.path)
+    return {key: paths for key, paths in seen.items() if len(paths) > 1}
+
+
+def test_the_code_analytics_router_is_mounted_once() -> None:
+    """``api.analytics`` includes ``analytics_code``; the registry must not mount it again (#22364)."""
+    routes, _ = _read(_ROOT)[_BACKEND]
+    twice = handlers_with_two_paths(routes, "api.analytics_code")
+    mounted = [r for r in routes if _handler(r.site).startswith("api.analytics_code.")]
+    assert mounted, "api.analytics_code is not mounted at all: no route's handler belongs to api.analytics_code."
+    assert not twice, "\n".join(f"{m} {h} served on {', '.join(p)}" for (m, h), p in sorted(twice.items()))
+
+
+def test_a_handler_served_on_two_prefixes_is_caught() -> None:
+    routes = [_r("GET", "/api/a/code/x", "a:api.m.h"), _r("GET", "/api/a/code/code/x", "b:api.m.h")]
+    assert handlers_with_two_paths(routes, "api.m") == {("GET", "api.m.h"): ["/api/a/code/x", "/api/a/code/code/x"]}
+
+
+def test_one_handler_on_one_path_and_other_modules_are_not_flagged() -> None:
+    routes = [
+        _r("GET", "/api/a/x", "a:api.m.h"),
+        _r("GET", "/api/a/y", "a:api.other.h"),
+        _r("GET", "/api/b/y", "a:api.other.h"),
+    ]
+    assert handlers_with_two_paths(routes, "api.m") == {}
 
 
 # -- the guard proved by plant --------------------------------------------------------------------------

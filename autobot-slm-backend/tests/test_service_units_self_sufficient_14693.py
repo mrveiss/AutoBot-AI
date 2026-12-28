@@ -22,6 +22,10 @@ attribute for a TaskInclude" -- which aborted the whole self-update play and
 broke code-sync on the live host. The guard had demanded something invalid, so
 the tests here now check both directions: every task that can escalate does, no
 include pretends to, and the files they include are read rather than trusted.
+
+#14730 and #17185 extend the first rule from this one file to the whole
+`slm_manager` role and to every shared task file: what a task may do is written
+on the task, and not left to whoever includes it.
 """
 
 from __future__ import annotations
@@ -32,30 +36,26 @@ import pytest
 
 yaml = pytest.importorskip("yaml")
 
+from testkit.ansible_tasks import INCLUDE_KEYS, included_file, leaf_tasks, walk_tasks  # noqa: E402
+
 _ANSIBLE = Path(__file__).resolve().parents[1] / "ansible"
 _SERVICE_UNITS = _ANSIBLE / "roles" / "slm_manager" / "tasks" / "service_units.yml"
 _PLAYBOOK = _ANSIBLE / "playbooks" / "update-all-nodes.yml"
 _HANDLERS = _ANSIBLE / "roles" / "slm_manager" / "handlers" / "main.yml"
 
 
-def _walk_tasks(container):
-    """Yield tasks from a play or block, including nested ones.
+_WHOLE = ("roles/slm_manager/tasks", "_shared/tasks", "roles/_shared/tasks")
 
-    `tasks` alone is not enough: this playbook also uses `pre_tasks` and
-    `block`, so a guard that reads only `tasks` reports "not found" when an
-    include is merely moved -- a false alarm that looks exactly like real
-    removal.
-    """
-    if isinstance(container, list):
-        for item in container:
-            yield from _walk_tasks(item)
-        return
-    if not isinstance(container, dict):
-        return
-    yield container
-    for key in ("tasks", "pre_tasks", "post_tasks", "block", "rescue", "always"):
-        if container.get(key):
-            yield from _walk_tasks(container[key])
+#: Modules that decide or report on the controller and touch nothing on the node.
+_CONTROL = {
+    *("add_host", "assert", "debug", "fail", "import_role", "import_tasks", "include_role", "include_tasks"),
+    *("include_vars", "meta", "pause", "set_fact", "setup", "uri", "wait_for", "wait_for_connection"),
+}
+#: Tasks that run on the node and rightly say nothing about privilege: part of the name, and why.
+_NEEDS_NO_ROOT = {
+    "Frontend: allocate a build id": "prints the time",
+    "Detect NVIDIA GPU": "asks the driver, which answers any user",
+}
 
 
 def _load(path: Path):
@@ -63,60 +63,11 @@ def _load(path: Path):
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-_INCLUDE_KEYS = (
-    "ansible.builtin.include_tasks",
-    "include_tasks",
-    "ansible.builtin.import_tasks",
-    "import_tasks",
-)
-
-
-def _included_file(task):
-    """The task file this task includes, or None if it is not an include.
-
-    Ansible accepts both the bare-string form (`include_tasks: f.yml`) and the
-    mapping form (`include_tasks: {file: f.yml}`). A guard that reads only the
-    first treats the second as an ordinary task and demands `become` on it --
-    which Ansible rejects at parse time. Reading both is what keeps this guard
-    from asking for something invalid.
-    """
-    for key in _INCLUDE_KEYS:
-        value = task.get(key)
-        if not value:
-            continue
-        return value if isinstance(value, str) else value.get("file")
-    return None
-
-
-def _leaf_tasks(container, inherited=False):
-    """Yield `(name, escalated)` for every leaf task, honouring inheritance.
-
-    `become` on a block applies to every task inside it, so a child that does
-    not set it is still privileged. A guard that reads tasks in isolation
-    reports the children of an escalating block as violations, and gets
-    "fixed" by pasting `become` onto each one -- noise that buries the real
-    question. Only leaves are yielded: a block is not a thing that runs.
-    """
-    if isinstance(container, list):
-        for item in container:
-            yield from _leaf_tasks(item, inherited)
-        return
-    if not isinstance(container, dict):
-        return
-    escalated = inherited or container.get("become") is True
-    children = [container[key] for key in ("block", "rescue", "always") if container.get(key)]
-    if not children:
-        yield container.get("name", "<unnamed>"), escalated
-        return
-    for child in children:
-        yield from _leaf_tasks(child, escalated)
-
-
 def test_every_service_unit_task_escalates() -> None:
     """The regression: these tasks write systemd state and need root."""
     tasks = _load(_SERVICE_UNITS)
     assert tasks, "service_units.yml defines no tasks"
-    missing = [t.get("name", "<unnamed>") for t in tasks if _included_file(t) is None and t.get("become") is not True]
+    missing = [t.get("name", "<unnamed>") for t in tasks if included_file(t) is None and t.get("become") is not True]
     assert not missing, (
         "these tasks write systemd state but rely on the caller to escalate, "
         f"which is what broke on the self-update path: {missing}"
@@ -140,7 +91,7 @@ def test_no_service_unit_include_carries_become() -> None:
     offenders = [
         task.get("name", "<unnamed>")
         for task in _load(_SERVICE_UNITS)
-        if _included_file(task) is not None and "become" in task
+        if included_file(task) is not None and "become" in task
     ]
     assert not offenders, (
         "these tasks set `become` on an include, which Ansible rejects at parse "
@@ -159,9 +110,9 @@ def test_every_included_task_file_escalates_on_its_own() -> None:
     one more level of indirection, and it would pass every other test here.
     """
     includes = [
-        (task.get("name", "<unnamed>"), _included_file(task))
+        (task.get("name", "<unnamed>"), included_file(task))
         for task in _load(_SERVICE_UNITS)
-        if _included_file(task) is not None
+        if included_file(task) is not None
     ]
     assert includes, (
         "service_units.yml includes no task files, so this guard examined "
@@ -172,7 +123,7 @@ def test_every_included_task_file_escalates_on_its_own() -> None:
     for task_name, target in includes:
         path = _SERVICE_UNITS.parent / target
         assert path.is_file(), f"{task_name} includes {target}, which does not exist"
-        leaves = list(_leaf_tasks(_load(path)))
+        leaves = list(leaf_tasks(_load(path)))
         assert leaves, f"{target} defines no tasks, so {task_name} includes nothing"
         reached += len(leaves)
         unescalated += [f"{target}::{name}" for name, escalated in leaves if not escalated]
@@ -208,14 +159,14 @@ def _unescalated_handlers(handlers: list, base: Path) -> list:
     missing = []
     for handler in handlers:
         name = handler.get("name", "<unnamed>")
-        target = _included_file(handler)
+        target = included_file(handler)
         if target is None:
             if handler.get("become") is not True:
                 missing.append(name)
             continue
-        include = next(handler[k] for k in _INCLUDE_KEYS if handler.get(k))
+        include = next(handler[k] for k in INCLUDE_KEYS if handler.get(k))
         applied = isinstance(include, dict) and (include.get("apply") or {}).get("become") is True
-        leaves = list(_leaf_tasks(_load(base / target)))
+        leaves = list(leaf_tasks(_load(base / target)))
         if not applied and not (leaves and all(escalated for _, escalated in leaves)):
             missing.append(name)
     return missing
@@ -232,7 +183,7 @@ def test_every_handler_escalates() -> None:
     assert handlers, "no handlers defined"
     missing = _unescalated_handlers(handlers, _HANDLERS.parent)
     assert not missing, f"these handlers perform privileged operations without escalating: {missing}"
-    assert any(_included_file(h) for h in handlers), "control: the handlers include the shared restart file"
+    assert any(included_file(h) for h in handlers), "control: the handlers include the shared restart file"
 
 
 def test_the_handler_guard_follows_an_include_and_still_flags_the_unescalated(tmp_path: Path) -> None:
@@ -257,10 +208,50 @@ def test_play_one_still_includes_the_shared_task_file() -> None:
     plays = _load(_PLAYBOOK)
     includes = [
         task
-        for task in _walk_tasks(plays)
+        for task in walk_tasks(plays)
         if (
             (task.get("ansible.builtin.include_role") or task.get("include_role") or {}).get("tasks_from")
             == "service_units.yml"
         )
     ]
     assert includes, "no play includes service_units.yml — the self-update path renders no unit again"
+
+
+def _silent_about_privilege(tasks: list, inherited: bool = False) -> list[str]:
+    """Names of the tasks that act on a node and neither set `become` nor sit in a block that does.
+
+    `become: false` is an answer. A task delegated to localhost runs in the code tree as the account that
+    started the run, which owns it.
+    """
+    silent = []
+    for task in tasks:
+        declared = inherited or "become" in task
+        parts = [task[key] for key in ("block", "rescue", "always") if task.get(key)]
+        for part in parts:
+            silent += _silent_about_privilege(part, declared)
+        control = {str(key).rsplit(".", 1)[-1] for key in task} & _CONTROL
+        if not (parts or declared or control or task.get("delegate_to") == "localhost"):
+            silent.append(task.get("name", "<unnamed>"))
+    return silent
+
+
+def _silent_in(folder: str) -> list[str]:
+    files = sorted((_ANSIBLE / folder).glob("*.yml"))
+    assert len(files) >= 10, f"{folder}: the walk found only {len(files)} task files"
+    return [f"{path.name}: {name}" for path in files for name in _silent_about_privilege(_load(path) or [])]
+
+
+def test_every_task_that_others_include_says_whether_it_needs_root() -> None:
+    silent = [name for folder in _WHOLE for name in _silent_in(folder)]
+    unused = [part for part in _NEEDS_NO_ROOT if not any(part in name for name in silent)]
+    assert not unused, f"these exemptions match no task any more; remove them: {unused}"
+    missing = [name for name in silent if not any(part in name for part in _NEEDS_NO_ROOT)]
+    assert not missing, f"add `become: true` (or `false`) to each of these tasks: {missing}"
+
+
+def test_that_check_sees_a_task_whose_become_was_taken_out() -> None:
+    for folder, name in zip(_WHOLE, ("main.yml", "stat_tls_certs.yml", "clean_legacy_dir.yml")):
+        text = (_ANSIBLE / folder / name).read_text(encoding="utf-8")
+        assert _silent_about_privilege(yaml.safe_load(text)) == []
+        without = text.replace("  become: true\n", "", 1)
+        assert len(_silent_about_privilege(yaml.safe_load(without))) == 1, f"{folder}/{name}"

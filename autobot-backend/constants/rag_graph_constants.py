@@ -14,26 +14,10 @@ The library already imports backend modules (``knowledge.serving``), so this sta
 ``services/rag_single_definition_19280_test`` fails if a literal default is re-added.
 """
 
-from autobot_shared.env_utils import env_float
-from autobot_shared.logging_manager import get_logger
+from autobot_shared.env_utils import env_float, env_unit_interval
 
-logger = get_logger(__name__)
-
-
-def env_unit_interval(name: str, default: float) -> float:
-    """A 0-1 weight or score from *name*; NaN or a value outside 0-1 falls back to *default*.
-
-    Clamping is wrong here (#19354 review): NaN clamps to 0.0 and admits every result, and a typo
-    such as ``30`` clamps to 1.0 and rejects every result. ``not 0 <= v <= 1`` is also True for NaN.
-    """
-    value = env_float(name, default)
-    if not 0.0 <= value <= 1.0:
-        logger.warning("Invalid %s=%r (must be 0-1); using %s", name, value, default)
-        return default
-    return value
-
-
-# Weight of the graph signal in the pre-rerank blend (0.0 = vector score only).
+# Weight of the graph signal in the pre-rerank blend (0.0 = vector score only). An out-of-range or NaN
+# value falls back to 0.3 with a warning naming the variable (#19889); it is never clamped.
 RAG_GRAPH_WEIGHT: float = env_unit_interval("AUTOBOT_RAG_GRAPH_WEIGHT", 0.3)
 # Default neighbourhood depth, in hops, for graph expansion requests.
 RAG_GRAPH_TRAVERSAL_DEPTH: int = 2

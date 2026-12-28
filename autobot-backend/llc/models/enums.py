@@ -129,7 +129,25 @@ class SprintStatus(str, Enum):
     ACTIVE = "active"
     REVIEW = "review"
     RETROSPECTIVE = "retrospective"
-    CLOSED = "closed"
+    SPRINT_CLOSED = "closed"
+    CANCELLED = "cancelled"
+
+
+class PlanGroupStatus(str, Enum):
+    """Status of a portfolio or a program: the ``portfoliostatus`` and ``programstatus`` types (#17694)."""
+
+    ACTIVE = "active"
+    PAUSED = "paused"
+    ARCHIVED = "archived"
+
+
+class ProjectWorkStatus(str, Enum):
+    """Work status of a project: the ``projectstatus`` type (#17694). Its archive lifecycle is a separate column."""
+
+    BACKLOG = "backlog"
+    PLANNED = "planned"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
     CANCELLED = "cancelled"
 
 
@@ -151,7 +169,8 @@ class LLCRunStatus(str, Enum):
     """Unified run status for heartbeat and adapter runs (GH#8261).
 
     Consolidates both heartbeat-specific states (QUEUED) and adapter-common states.
-    Maps SUCCEEDED (heartbeat language) to COMPLETED (adapter language).
+    Rows written before one vocabulary was settled keep their old value; calling the
+    enum with one of those reads as the member it means (``_missing_``, #14772).
     """
 
     QUEUED = "queued"
@@ -186,9 +205,27 @@ class LLCRunStatus(str, Enum):
         """
         return self not in _NONTERMINAL_RUN_STATUSES
 
+    @classmethod
+    def _missing_(cls, value: object) -> "LLCRunStatus | None":
+        """The member an older stored value stands for; None (a ValueError) for anything else."""
+        return _FORMER_RUN_STATUS_VALUES.get(value) if isinstance(value, str) else None
+
 
 # Run states that are still in flight; everything else is terminal (GH#9777).
 _NONTERMINAL_RUN_STATUSES = frozenset({LLCRunStatus.QUEUED, LLCRunStatus.RUNNING})
+
+#: Values older rows still hold: the liveness monitor wrote ``timed_out``, the heartbeat scheduler ``succeeded``.
+#: They are read, never written, and no row is rewritten (#14772).
+_FORMER_RUN_STATUS_VALUES = {"timed_out": LLCRunStatus.TIMEOUT, "succeeded": LLCRunStatus.COMPLETED}
+
+
+def stored_run_statuses(status: str) -> list[str]:
+    """Every value a run row can hold for *status*, so a filter also finds the older rows (#14772)."""
+    try:
+        member = LLCRunStatus(status)
+    except ValueError:
+        return [status]
+    return [member.value, *(old for old, now in _FORMER_RUN_STATUS_VALUES.items() if now is member)]
 
 
 class HeartbeatInvocationSource(str, Enum):
@@ -388,7 +425,7 @@ class WorkProductType(str, Enum):
     CODE = "code"
     DOCUMENT = "document"
     REPORT = "report"
-    PLAN = "plan"
+    PLAN_DOCUMENT = "plan"
     SCREENSHOT = "screenshot"
     PR_LINK = "pr_link"
     OTHER = "other"
@@ -426,6 +463,12 @@ class ActivityEventType(str, Enum):
     AGENT_UNASSIGNED = "agent.unassigned"
     AGENT_STATUS_CHANGED = "agent.status_changed"
     AGENT_OFFBOARDED = "agent.offboarded"
+
+    # Human membership (#19987): a membership audit filters on these, not on entity_type.
+    # Rows logged before #19987 keep agent.assigned/agent.unassigned: history queries must include both families.
+    MEMBERSHIP_ADDED = "membership.added"
+    MEMBERSHIP_ROLE_CHANGED = "membership.role_changed"
+    MEMBERSHIP_REMOVED = "membership.removed"
 
     # Work item lifecycle
     WORK_ITEM_CREATED = "work_item.created"
@@ -488,6 +531,36 @@ class ActivityEventType(str, Enum):
     # Template library (#20101: services/template.py named these before they existed)
     TEMPLATE_PUBLISHED = "template.published"
     TEMPLATE_IMPORTED = "template.imported"
+
+    # Smaller services (#20101): API keys, routines, review gate policies, work products.
+    API_KEY_ISSUED = "api_key.issued"  # pragma: allowlist secret — event-name string, not a credential
+    API_KEY_REVOKED = "api_key.revoked"  # pragma: allowlist secret — event-name string, not a credential
+    ROUTINE_CREATED = "routine.created"
+    ROUTINE_UPDATED = "routine.updated"
+    ROUTINE_ARCHIVED = "routine.archived"
+    ROUTINE_RUN_RECORDED = "routine.run_recorded"
+    REVIEW_GATE_POLICY_CREATED = "review_gate_policy.created"
+    REVIEW_GATE_POLICY_UPDATED = "review_gate_policy.updated"
+    REVIEW_GATE_POLICY_DELETED = "review_gate_policy.deleted"
+    WORK_PRODUCT_CREATED = "work_product.created"
+    BACKLOG_REORDERED = "backlog.reordered"
+    BUDGET_PROVISIONED = "budget.provisioned"
+    BUDGET_LIMIT_UPDATED = "budget.limit_updated"
+
+    # Company OS (#20101): processes, workflow graphs, role skills and the CEO designation. The workflow
+    # values are the strings WorkflowService already writes ("workflow.updated"/"workflow.deleted").
+    PROCESS_CREATED = "process.created"
+    PROCESS_UPDATED = "process.updated"
+    PROCESS_DELETED = "process.deleted"
+    WORKFLOW_CREATED = "workflow.created"
+    WORKFLOW_UPDATED = "workflow.updated"
+    WORKFLOW_DELETED = "workflow.deleted"
+    WORKFLOW_GRAPH_REPLACED = "workflow.graph_replaced"
+    ROLE_SKILL_GRANTED = "role_skill.granted"
+    ROLE_SKILL_REVOKED = "role_skill.revoked"
+    COMPANY_CEO_SET = "company_ceo.set"
+    COMPANY_CEO_CLEARED = "company_ceo.cleared"
+    COMPANY_CEO_RETIRED = "company_ceo.retired"
 
 
 class WorkflowStatus(str, Enum):

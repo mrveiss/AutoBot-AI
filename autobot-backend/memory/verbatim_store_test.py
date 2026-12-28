@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from memory.verbatim_store import UNSCOPED_ALL_USERS, VerbatimStore
+from tests.fixtures.paged_collection import PagedCollection
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -69,13 +70,9 @@ def _make_collection(stored: List[Dict[str, Any]] | None = None) -> MagicMock:
             "distances": [[0.1 * j for j in range(limit)]],
         }
 
-    async def _get(where=None, include=None):
-        sid = (where or {}).get("session_id", {}).get("$eq")
-        items = [i for i in stored if i.get("session_id") == sid] if sid else stored
-        return {"ids": [i["id"] for i in items]}
-
     collection.query = _query
-    collection.get = _get
+    rows = [(i["id"], {"session_id": i.get("session_id", "")}, i["text"]) for i in stored]
+    collection.get = PagedCollection(rows, is_async=True).get  # limit/offset asserted on every read (#23426)
     return collection
 
 

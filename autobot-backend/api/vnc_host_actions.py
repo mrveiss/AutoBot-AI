@@ -114,6 +114,8 @@ async def _dispatch(session: VncRfbSession, action: str, p: Dict[str, object]) -
     elif action == "screenshot":
         png = frame_to_png(await session.grab_frame())
         return {"status": "success", "message": "Screenshot captured", "image_data": base64.b64encode(png).decode()}
+    elif action == "context":
+        return {"status": "success", "message": "Context read", "resolution": f"{session.width}x{session.height}"}
     else:
         raise ValueError(f"Unknown desktop action: {action}")
     return {"status": "success", "message": "Action completed"}

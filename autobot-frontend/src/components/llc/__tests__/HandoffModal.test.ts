@@ -76,6 +76,23 @@ describe('HandoffModal (GH#10531)', () => {
     expect(body.company_id).toBeUndefined()
   })
 
+  it('marks an agent that cannot run and tells same-named agents apart (#22580)', async () => {
+    get.mockImplementation((url: string) => url.includes('/org-chart')
+      ? Promise.resolve({ nodes: [
+        { node_id: 'agent-pk-1', name: 'Builder', title: 'Dev', is_human: false, can_run: false },
+        { node_id: 'agent-pk-2', name: 'Builder', title: 'QA', is_human: false, can_run: true },
+      ] })
+      : Promise.resolve({ members: [], viewer_can_manage: false, viewer_role: 'member', viewer_grantable_roles: [] }))
+    const wrapper = mount(HandoffModal, {
+      props: { workItemId: 'wi-1', companyId: 'c1', direction: 'to_agent' },
+      ...mountOpts,
+    })
+    await flushPromises()
+    const labels = wrapper.findAll('select option').map((o) => o.text())
+    expect(labels).toContain('Builder \u2014 Dev (llc.agent.cannotRun)')
+    expect(labels).toContain('Builder \u2014 QA')
+  })
+
   it('to_human posts only the reviewer: the backend takes the agent from the item (#20476)', async () => {
     const wrapper = mount(HandoffModal, {
       props: { workItemId: 'wi-2', companyId: 'c1', direction: 'to_human' },

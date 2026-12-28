@@ -28,7 +28,9 @@ WORKFLOW_DIR = repo_root() / ".github" / "workflows"
 # (``python3 ../../tools/lint/x.py``). An explicit interpreter path (a venv's python, the
 # setup-python output) is not the runner default and is not matched.
 _REPO_SCRIPT = re.compile(
-    r"(?<![\w./-])python3?\s+(?:-[\w-]+\s+)*(?:\.\./)*" r"(?:pipeline-scripts|scripts|tools|repo_tests)/[\w./-]+\.py\b"
+    r"(?<![\w./-])python3?\s+(?:-[\w-]+\s+)*(?:\.\./)*"
+    r"(?:pipeline-scripts|scripts|tools|repo_tests|\.github/actions)/"
+    r"[\w./-]+\.py\b"
 )
 _PYTEST = re.compile(r"(?<![\w-])pytest(?![\w-])")
 _FLOOR_COMPOSITES = ("setup-python-ci", "setup-python-suite")
@@ -103,6 +105,9 @@ jobs:
     steps:
       - uses: ./.github/actions/setup-python-ci
       - run: pytest
+  action_script:
+    steps:
+      - run: python3 .github/actions/upsert-pr-comment/upsert_pr_comment.py
   stdlib_only:
     steps:
       - run: python3 -c "print(1)"
@@ -111,4 +116,4 @@ jobs:
 
 def test_control_planted_workflow_is_caught():
     planted = yaml.safe_load(_PLANTED)
-    assert jobs_missing_floor(planted) == ["bare", "late", "pinned_version"]
+    assert jobs_missing_floor(planted) == ["bare", "late", "pinned_version", "action_script"]

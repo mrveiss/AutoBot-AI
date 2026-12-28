@@ -255,7 +255,7 @@ onMounted(async () => {
 
     <template v-if="cacheApiAvailable && !loading">
       <!-- Cache Configuration -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <h2 class="text-lg font-semibold text-autobot-text-primary mb-4">{{ $t('settings.admin.cacheSettings.cacheConfiguration') }}</h2>
 
         <div class="space-y-4">
@@ -328,7 +328,7 @@ onMounted(async () => {
       </div>
 
       <!-- Cache Statistics -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <div class="flex items-center justify-between mb-4">
           <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('settings.admin.cacheSettings.cacheStatistics') }}</h2>
           <button
@@ -369,7 +369,7 @@ onMounted(async () => {
       </div>
 
       <!-- Redis Database Caches -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border overflow-hidden">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden">
         <div class="p-4 bg-autobot-bg-secondary border-b border-autobot-border">
           <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('settings.admin.cacheSettings.redisDatabaseCaches') }}</h2>
         </div>
@@ -433,7 +433,7 @@ onMounted(async () => {
       </div>
 
       <!-- Application Caches -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border overflow-hidden">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden">
         <div class="p-4 bg-autobot-bg-secondary border-b border-autobot-border">
           <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('settings.admin.cacheSettings.applicationCaches') }}</h2>
         </div>

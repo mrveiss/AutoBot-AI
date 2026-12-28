@@ -33,6 +33,7 @@ from typing import Dict, List, Optional
 
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.subprocess_reap import communicate_or_kill
 from services.deploy_artifacts import RSYNC_NEVER_WORLD_WRITABLE
 
 logger = get_logger(__name__)
@@ -51,6 +52,18 @@ _ROOT_REQS_CP_TIMEOUT_S: float = env_float("AUTOBOT_ROOT_REQS_CP_TIMEOUT_S", 10.
 
 #: Seconds `alembic upgrade heads` may run before it is abandoned (#11255).
 _ALEMBIC_UPGRADE_TIMEOUT_S: float = env_float("AUTOBOT_ALEMBIC_UPGRADE_TIMEOUT_S", 300.0)
+
+# Timeout (seconds) for `npm ci` (dependency install).  Windows-generated
+# package-lock.json on WSL can be slow; 300 s default matches pip (#11351).
+_NPM_INSTALL_TIMEOUT: float = env_float("AUTOBOT_NPM_INSTALL_TIMEOUT", 300.0)
+
+# Timeout (seconds) for the interpreter-provisioning playbook run and for `pg_dump`; the enforcing
+# `wait_for` and the timeout message read the same constant, so they cannot drift (#18056).
+_PYTHON_PROVISION_TIMEOUT: float = env_float("AUTOBOT_PYTHON_PROVISION_TIMEOUT", 600.0)
+_PG_DUMP_TIMEOUT: float = env_float("AUTOBOT_PG_DUMP_TIMEOUT", 300.0)
+
+# Timeout (seconds) for `npm run <build>` (vite build step) (#11351).
+_NPM_BUILD_TIMEOUT: float = env_float("AUTOBOT_NPM_BUILD_TIMEOUT", 300.0)
 
 
 async def _deploy_constraints_dir(source_root: str, steps: List[str]) -> None:
@@ -98,7 +111,7 @@ async def _deploy_constraints_dir(source_root: str, steps: List[str]) -> None:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        _, _ = await asyncio.wait_for(proc.communicate(), timeout=_CONSTRAINTS_RSYNC_TIMEOUT_S)
+        _, _ = await communicate_or_kill(proc, timeout=_CONSTRAINTS_RSYNC_TIMEOUT_S)
         if proc.returncode == 0:
             steps.append("constraints: deployed ok")
         else:
@@ -147,7 +160,7 @@ async def _deploy_repo_root_requirements(source_root: str, steps: List[str]) -> 
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
             )
-            _, _ = await asyncio.wait_for(proc.communicate(), timeout=_ROOT_REQS_CP_TIMEOUT_S)
+            _, _ = await communicate_or_kill(proc, timeout=_ROOT_REQS_CP_TIMEOUT_S)
             if proc.returncode == 0:
                 steps.append(f"root-reqs: {filename} deployed ok")
             else:
@@ -184,7 +197,7 @@ async def _run_alembic_upgrade_subprocess(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_ALEMBIC_UPGRADE_TIMEOUT_S)
+        stdout, _ = await communicate_or_kill(proc, timeout=_ALEMBIC_UPGRADE_TIMEOUT_S)
         out = stdout.decode(errors="replace") if stdout else ""
         if proc.returncode == 0:
             logger.info("drift resolve: alembic upgrade ok for %s", component)

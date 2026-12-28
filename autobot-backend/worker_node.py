@@ -31,15 +31,14 @@ BYTES_PER_GB = 1024**3  # Bytes to gigabytes conversion
 # runs the tool and splits its rows (#16289).
 _NVIDIA_DETAIL_FIELDS = ("name", "memory.total", "memory.used", "memory.free", "utilization.gpu", "utilization.memory")
 
-# Conditional torch import for environments without CUDA
-try:
-    import torch
+from llm_shared.torch_loader import LazyAttr, cuda_available, modules_available
 
-    TORCH_AVAILABLE = True
-except (ImportError, RuntimeError):
+# Conditional torch import for environments without CUDA
+# torch is resolved on first use, never at import time (#22946): availability is answered without importing it.
+torch = LazyAttr("torch")
+TORCH_AVAILABLE = modules_available("torch")
+if not TORCH_AVAILABLE:
     logger.warning("PyTorch not available or CUDA libraries missing")
-    TORCH_AVAILABLE = False
-    torch = None
 
 from autobot_shared.redis_client import get_redis_client
 
@@ -174,7 +173,7 @@ class WorkerNode:
         """Detect GPU and CUDA capabilities."""
         gpu_info = {
             "gpu": {
-                "cuda_available": TORCH_AVAILABLE and torch.cuda.is_available(),
+                "cuda_available": cuda_available(),
                 "cuda_devices": [],
             }
         }

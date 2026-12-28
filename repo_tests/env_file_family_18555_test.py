@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
@@ -210,6 +211,25 @@ def test_the_validator_checks_base_plus_overlay(tmp_path: Path) -> None:
     }
     (tmp_path / ".env").write_text("X=1\n", encoding="utf-8")
     assert validator.effective_env_vars(tmp_path / ".env") == {"X": "1"}, "a non-overlay file took the base"
+
+
+@pytest.mark.parametrize("unreadable", [".env.base", ".env.localhost"])
+def test_the_validator_reports_an_unreadable_file_by_name(tmp_path: Path, unreadable: str) -> None:
+    """#19749: read as empty, an unreadable base reported every shared key as missing instead."""
+    validator = _script("validate-env-files.py")
+    for name in (".env.base", ".env.localhost"):
+        (tmp_path / name).write_bytes(b"AUTOBOT_X=\xff\n" if name == unreadable else b"AUTOBOT_X=1\n")
+    results = validator.validate_environment_file(tmp_path / ".env.localhost", "localhost", {})
+    assert len(results["errors"]) == 1, results["errors"]
+    assert f"cannot be read: {tmp_path / unreadable}: not UTF-8" in results["errors"][0]
+
+
+def test_the_validator_does_not_read_a_directory_base_as_empty(tmp_path: Path) -> None:
+    validator = _script("validate-env-files.py")
+    (tmp_path / ".env.base").mkdir()
+    (tmp_path / ".env.localhost").write_text("AUTOBOT_X=1\n", encoding="utf-8")
+    results = validator.validate_environment_file(tmp_path / ".env.localhost", "localhost", {})
+    assert len(results["errors"]) == 1 and str(tmp_path / ".env.base") in results["errors"][0], results["errors"]
 
 
 def test_the_generator_writes_overlay_only_output() -> None:

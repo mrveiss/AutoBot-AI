@@ -380,7 +380,7 @@ The backend exposes the following metrics at `/api/monitoring/metrics`:
 
 ### Configuration Files
 - `autobot-slm-backend/ansible/roles/monitoring/templates/prometheus.yml.j2` - Prometheus scrape config
-- `config/prometheus/alertmanager.yml` - Alert routing rules
+- `autobot-slm-backend/ansible/roles/monitoring/templates/alertmanager.yml.j2` - Alert routing rules
 - `config/prometheus/alertmanager_rules.yml` - Alert definitions
 - `autobot-slm-backend/ansible/roles/monitoring/templates/grafana-datasource.yml.j2` - Grafana datasource
 - `config/grafana/dashboards/*.json` - Dashboard definitions

@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent / "autobot_shared"))
+# autobot_shared/ itself never goes in front: its user_management would shadow the SLM's own package (#23533)
 
 from autobot_shared.auth.permission_evaluator import permission_allowed
 from autobot_shared.auth.permissions import ROLE_PERMISSIONS, Permission, Role

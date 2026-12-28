@@ -10,6 +10,20 @@ comment on ``DECLARED_SCOPES`` says why it is written by hand and compared in bo
 
 from __future__ import annotations
 
+from repo_tests._reach_declared_scopes_more import MORE_DECLARED_SCOPES
+
+
+def _merged_scopes(*parts: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
+    """One record from its parts; a name in two of them is refused, never silently overwritten."""
+    merged: dict[str, tuple[str, ...]] = {}
+    for part in parts:
+        twice = sorted(set(merged) & set(part))
+        if twice:
+            raise ValueError(f"declared scope recorded twice: {twice}")
+        merged.update(part)
+    return merged
+
+
 #: What each scoped declaration claims, written out BY HAND rather than read from the constant the guard walks (#17844,
 #: review). Every call site passes `roots=SCAN_ROOTS` or the local equivalent, so narrowing that constant narrows the
 #: claim with it and `verify_scope` stays green over the smaller population -- which is the very mutation #17844's AC2
@@ -18,52 +32,21 @@ from __future__ import annotations
 #:
 #: Compared as a SET in both directions. Adding a scoped declaration means adding a line here, and that is the point --
 #: the scope is a decision, so it is written twice on purpose.
-DECLARED_SCOPES = {
+_HERE_DECLARED_SCOPES = {
+    "repo-root-bootstrap-scripts": ("autobot-infrastructure/shared/scripts",),
+    "locale-english-copies": ("autobot-frontend",),
     "env-alias-registry-gap": ("autobot_shared",),
-    "edge-configs-proxying-api-20046": ("autobot-infrastructure", "autobot-slm-backend", "docker"),
-    "inline-lazy-singleton": (
-        ".claude",
+    "import-cycle-population": (
         "autobot-backend",
-        "autobot-infrastructure",
-        "autobot-npu-worker",
         "autobot-slm-backend",
         "autobot_shared",
-        "libs",
-        "pipeline-scripts",
-        "plugins",
-        "repo_tests",
-        "scripts",
         "tools",
-    ),
-    "kb-destructive-paths": (
-        ".claude",
-        ".github",
-        "autobot-backend",
-        "autobot-browser-worker",
-        "autobot-frontend",
-        "autobot-infrastructure",
-        "autobot-npu-worker",
-        "autobot-slm-backend",
-        "autobot-slm-frontend",
-        "autobot-tts-worker",
-        "autobot_shared",
-        "check-grafana-health.sh",
-        "conftest.py",
-        "data",
-        "debug",
-        "docker",
-        "install.sh",
-        "libs",
-        "main.py",
-        "pipeline-scripts",
-        "plugins",
-        "run_agent.sh",
         "scripts",
-        "site",
-        "sync-frontend.sh",
-        "verify_causal_extractor.py",
+        "repo_tests",
     ),
+    "edge-configs-proxying-api-20046": ("autobot-infrastructure", "autobot-slm-backend", "docker"),
     "llc-exception-text-sweep-files-21579": ("autobot-backend/llc",),
+    "redis-open-without-password-17551": ("autobot-slm-backend/ansible", "autobot-infrastructure", "docker"),
     "slm-users-db-scan": ("autobot-slm-backend",),
     "slm-manager-no-literal-tls-port-19832": ("autobot-slm-backend/ansible/roles/slm_manager",),
     "slm-backend-unit-renderers-19832": ("autobot-slm-backend/ansible",),
@@ -91,6 +74,10 @@ DECLARED_SCOPES = {
         "scripts/deployment",
     ),
     "ci-requirements-one-install-workflows": (".github/workflows",),
+    "ci-sidepiece-every-job-workflows": (".github/workflows",),
+    "ci-trusted-sidepiece-all-workflows": (".github/workflows",),
+    "ci-sparse-checkout-cone-mode": (".github/workflows", ".github/actions"),
+    "ci-pool-setup-action-builtin-cache": (".github/workflows", ".github/actions"),
     "no_partial_key_mask_18221.sources": ("autobot_shared", "autobot-backend", "autobot-slm-backend"),
     "analytics-callers-scope-to-source-20513": ("autobot-frontend/src",),
     "autobot-has-no-pro-tier-in-user-text": ("autobot-frontend/src", "autobot-slm-frontend/src"),
@@ -112,11 +99,20 @@ DECLARED_SCOPES = {
         "libs/autobot-ui/index.ts",
     ),
     "audit-writer-single-source": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
+    "double-load-static-sources": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),  # #22946
     "audit-integrity-wording": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
-    "container-hardening-inline": ("autobot-backend", "autobot_shared"),
+    "container-hardening-inline": (
+        "autobot-backend",
+        "autobot-browser-worker",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot-tts-worker",
+        "autobot_shared",
+    ),
     "brand-mark-announcer-scan": ("libs/autobot-ui", "autobot-frontend/src", "autobot-slm-frontend/src"),
     "one-content-digest-scan": ("autobot-backend", "autobot_shared"),
-    "timeout-message-from-constant": (
+    "restated-literal-one-home": (
         "autobot-backend",
         "autobot-slm-backend",
         "autobot_shared",
@@ -127,9 +123,10 @@ DECLARED_SCOPES = {
     "audit-action-vocabulary": ("autobot-backend", "autobot_shared", "autobot-slm-backend"),
     "hand-rolled-redis-pipeline-scan": ("autobot-backend", "autobot-slm-backend"),
     "one-internal-api-key-reader-scan": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
-    "provider-key-env-read-scan": ("autobot-backend", "autobot_shared", "plugins"),
+    "external-credential-env-reads": ("autobot-backend", "autobot-slm-backend", "autobot_shared", "plugins"),
     "semantic-chunker-fork-scan": ("autobot-backend", "autobot_shared"),
     "migration-gate-test-import-sweep": ("autobot-backend/tests/migrations",),
+    "migration-gate-module-import-sweep": ("autobot-backend/migrations",),
     "paths-filter-workflow-sweep": (".github/workflows",),
     "parse-cache-direct-parse-scan": ("repo_tests",),
     "workflow-visible-name-sweep": (".github/workflows",),
@@ -139,15 +136,60 @@ DECLARED_SCOPES = {
     "unconnected-code-routes": ("autobot-backend", "autobot-slm-backend"),
     "unconnected-code-frontend": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "unconnected-code-stores": ("autobot-backend", "autobot-slm-backend", "autobot_shared", "autobot-infrastructure"),
+    "compose-file-secret-readers": (
+        "autobot-backend",
+        "autobot-browser-worker",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot-tts-worker",
+        "autobot_shared",
+        "docker",
+    ),
     "compose-nodes-restated-default": ("autobot-slm-backend", "autobot-infrastructure", "docker", "docker-compose.yml"),
     "chat-history-async-calls-awaited": ("autobot-backend/api",),
+    "route-dict-without-response-model-17775": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "chat-single-delete-implementation": ("autobot-backend/api",),
     "ai-line-single-policy": ("autobot-backend", "autobot_shared"),
+    "approval-rows-append-only-17043": ("autobot-backend", "autobot_shared"),
+    "hand-rolled-git": (
+        ".claude/",
+        ".github/",
+        "autobot-backend/",
+        "autobot-browser-worker/",
+        "autobot-frontend/",
+        "autobot-infrastructure/",
+        "autobot-npu-worker/",
+        "autobot-slm-backend/",
+        "autobot-slm-frontend/",
+        "autobot-tts-worker/",
+        "autobot_shared/",
+        "data/",
+        "debug/",
+        "docker/",
+        "docs/",
+        "libs/",
+        "main.py",
+        "pipeline-scripts/",
+        "plugins/",
+        "repo_tests/",
+        "scripts/",
+        "site/",
+        "tools/",
+        "verify_causal_extractor.py",
+    ),
     "ollama-urls-single-builder": (
         "autobot-backend",
         "autobot-slm-backend",
         "autobot_shared",
         "autobot-infrastructure",
+    ),
+    "ollama-single-payload-builder-23416-scan": (
+        "autobot-backend",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
     ),
     "ollama-host-reads-ssot-host-21859": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "no-literal-secret-default": ("autobot-slm-backend", "autobot-backend", "autobot_shared"),
@@ -218,8 +260,12 @@ DECLARED_SCOPES = {
         "scripts/",
         "pipeline-scripts/",
     ),
+    "endpoint-getsource-assertion-scan": ("autobot-backend", "autobot-slm-backend"),
+    "exception-text-to-client-scan": ("autobot-backend",),
     "ansible-concept-forks-17856-scan": ("autobot-slm-backend/ansible",),
     "ansible-status-queries-check-mode-sweep": ("autobot-slm-backend/ansible",),
+    "ansible-include-passes-its-tags-20782": ("autobot-slm-backend/ansible",),
+    "ansible-collections-file-lists-used-24034": ("autobot-slm-backend/ansible",),
     "defined-twice-18094-scan": (
         "autobot-backend",
         "autobot-slm-backend",
@@ -265,9 +311,12 @@ DECLARED_SCOPES = {
         "repo_tests",
     ),
     "root-resolver-depth-scan": (
+        ".github",
         "autobot-backend",
+        "autobot-infrastructure",
         "autobot-slm-backend",
         "autobot_shared",
+        "debug",
         "pipeline-scripts",
         "repo_tests",
         "scripts",
@@ -313,6 +362,8 @@ DECLARED_SCOPES = {
     "frontend-local-date-formatter-scan": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "frontend-hand-built-relative-time-scan": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "frontend-hand-rolled-file-save-scan": ("autobot-frontend/src", "autobot-slm-frontend/src"),
+    "frontend-hand-rolled-modal-overlay-scan": ("autobot-frontend/src", "autobot-slm-frontend/src"),
+    "frontend-hook-returns-mock-scan": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "frontend-hand-rolled-spinner-scan": ("autobot-frontend/src", "autobot-slm-frontend/src", "autobot-plugins"),
     "search-mode-copies": ("autobot-backend",),
     "redaction-placeholder-literals": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
@@ -379,6 +430,7 @@ DECLARED_SCOPES = {
     "infra-backend-import-scan": ("autobot-infrastructure",),
     "captcha-type-fork-scan": ("autobot-backend", "autobot_shared"),
     "severity-enum-fork-scan": ("autobot-backend", "autobot_shared", "autobot-infrastructure"),
+    "secret-names-out-of-logs-scan": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "session-ownership-validator-scan": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "knowledge-metadata-parse-canonical": ("autobot-backend/api",),
     "monitoring-version-literals": ("docker-compose.yml", "autobot-infrastructure", "autobot-slm-backend/ansible"),
@@ -446,6 +498,7 @@ DECLARED_SCOPES = {
     ),
     "store-fact-chokepoint": ("autobot-backend/", "autobot_shared/"),
     "ssh-restart-executor-scan": ("autobot-slm-backend",),
+    "config-manager-dotted-get-23767": ("autobot-backend",),
     "ssot-rehardcode-scan-19730": ("autobot-backend", "autobot_shared", "autobot-slm-backend"),
     "browser-service-routes-scan-19490": (
         "autobot-backend",
@@ -465,4 +518,61 @@ DECLARED_SCOPES = {
     "one-after-commit-queue-21107": ("autobot-backend", "autobot_shared"),
     "one-done-path": ("autobot-backend",),
     "scheduled-workflows-derived-for-failure-report-21592": (".github/workflows",),
+    "asyncio-subprocess-kill-through-reap": (
+        "autobot-backend",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+    ),
+    "asyncio-subprocess-timeout-stops-child": (
+        *("autobot-backend", "autobot-slm-backend", "autobot_shared", "autobot-infrastructure", "autobot-npu-worker"),
+    ),
+    "schema-packages-manifests": (
+        "autobot-backend",
+        "autobot-browser-worker",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot-tts-worker",
+        "autobot_shared",
+        "constraints",
+        "pyproject.toml",
+        "requirements",
+    ),
+    "hook-dispatch-sites-23162": ("autobot-backend", "autobot_shared"),
+    "hook-subscriber-sites-23162": ("plugins",),
+    "root-constant-depth-scan": (
+        ".github",
+        "autobot-backend",
+        "autobot-infrastructure",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "debug",
+        "pipeline-scripts",
+        "scripts",
+        "tools",
+    ),
+    "root-unswallowed-handler-scan": (
+        ".github",
+        "autobot-backend",
+        "autobot-infrastructure",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "debug",
+        "pipeline-scripts",
+        "scripts",
+        "tools",
+    ),
+    "bare-interpreter-git-scripts": ("pipeline-scripts",),
+    # #23217: every component that can build a chat request (the guard's _ROOTS, in its order).
+    "no-literal-chat-num-ctx": (
+        "autobot-backend/",
+        "autobot_shared/",
+        "autobot-slm-backend/",
+        "autobot-npu-worker/",
+        "autobot-infrastructure/",
+    ),
 }
+
+DECLARED_SCOPES = _merged_scopes(_HERE_DECLARED_SCOPES, MORE_DECLARED_SCOPES)

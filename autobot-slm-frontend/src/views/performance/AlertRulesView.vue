@@ -95,7 +95,7 @@ function severityBadgeClass(severity: string): string {
     case 'info': return 'bg-autobot-pill-info-bg text-autobot-pill-info-fg'
     case 'warning': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
     case 'critical': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 
@@ -294,7 +294,7 @@ async function handleDelete(): Promise<void> {
                 >
                   <span
                     :class="[
-                      'inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform',
+                      'inline-block h-3.5 w-3.5 rounded-full bg-autobot-bg-secondary transition-transform',
                       rule.enabled ? 'translate-x-4.5' : 'translate-x-0.5'
                     ]"
                   ></span>

@@ -69,3 +69,18 @@ def test_a_per_agent_provider_override_is_supported_and_a_misspelt_suffix_is_not
     assert not unknown.is_agent_provider_override("AUTOBOT_PROVIDER")
     env = {"AUTOBOT_RESEARCH_PROVIDER": "openai", "AUTOBOT_RESEARCH_PROVIDR": "openai"}
     assert det._find_unknown_keys(DECLARED, env) == ["AUTOBOT_RESEARCH_PROVIDR"]
+
+
+def test_a_retired_key_warns_and_is_never_refused_while_an_unknown_key_still_is(tmp_path, monkeypatch) -> None:
+    retired = "AUTOBOT_AUDIT_LOG_FILE"
+    assert unknown.RETIRED_ENV_KEYS[retired] == 18280
+    assert "remove it from .env" in unknown.describe_retired_key(retired)
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"{retired}=/x\nAUTOBOT_SSH_USERR=ops\n", encoding="utf-8")
+    monkeypatch.setattr(det, "resolve_policy", lambda: unknown.POLICY_REFUSE)
+    report = det.check_env_drift(str(env_file))
+    assert report.retired_keys == [retired]
+    assert report.unknown_keys == ["AUTOBOT_SSH_USERR"] and report.refused
+    env_file.write_text(f"{retired}=/x\n", encoding="utf-8")
+    only_retired = det.check_env_drift(str(env_file))
+    assert only_retired.retired_keys == [retired] and not only_retired.refused

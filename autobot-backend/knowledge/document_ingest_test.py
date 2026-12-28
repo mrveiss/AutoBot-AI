@@ -45,7 +45,7 @@ class _FakeKB(DocumentsMixin):
 
     def __init__(self, delay=0.0):
         self.delay, self.redis_client = delay, _FakeRedis()
-        self.stored, self.revectorized, self.deleted = {}, [], []
+        self.stored, self.deleted = {}, []
 
     async def _add_document_internal(self, content, metadata=None, doc_id=None):
         await asyncio.sleep(self.delay)
@@ -53,15 +53,14 @@ class _FakeKB(DocumentsMixin):
         self.redis_client.facts.add("fact:%s" % doc_id)
         return {"status": "success", "fact_id": doc_id}
 
+    async def stored_chunk_count(self, doc_id):
+        return self.stored[doc_id][1].get("chunk_count", 0) if doc_id in self.stored else 0
+
     async def delete_fact(self, fact_id):
         self.stored.pop(fact_id, None)
         self.redis_client.facts.discard("fact:%s" % fact_id)
         self.deleted.append(fact_id)
         return {"status": "success"}
-
-    async def vectorize_existing_fact(self, fact_id):
-        self.revectorized.append(fact_id)
-        return {"status": "success", "fact_id": fact_id}
 
 
 @pytest.fixture(autouse=True)
@@ -103,7 +102,7 @@ async def test_short_document_is_stored_whole_and_unchanged():
     kb = _FakeKB()
     result = await kb.add_document("short note", {"title": "t"}, doc_id="d")
     assert result == {"status": "success", "fact_id": "d"}
-    assert kb.stored["d"] == ("short note", {"title": "t"})
+    assert kb.stored["d"] == ("short note", {"title": "t", "own_copy": True})
 
 
 @pytest.mark.asyncio
@@ -213,3 +212,61 @@ async def test_each_chunk_carries_only_the_pages_it_covers_with_rebased_offsets(
         for span in m["page_spans"]:
             assert 0 <= span["start"] < span["end"] <= len(chunk)
         assert m["page_spans"][-1]["end"] == len(chunk.rstrip())
+
+
+@pytest.mark.asyncio
+async def test_the_outcome_names_the_fact_of_every_chunk_also_of_one_already_stored():
+    kb = _FakeKB()
+    original = kb._add_document_internal
+
+    async def second_is_known(content, metadata=None, doc_id=None):
+        if doc_id == chunk_fact_id("doc-7", 1):
+            return {"status": "duplicate", "fact_id": "earlier"}
+        return await original(content, metadata, doc_id)
+
+    kb._add_document_internal = second_is_known
+    result = await kb.add_document(_transcript(), doc_id="doc-7")
+    expected = [chunk_fact_id("doc-7", i) for i in range(result["chunks_total"])]
+    expected[1] = "earlier"
+    assert result["fact_ids"] == expected and result["duplicate_chunks"] == [(1, "earlier")]
+
+
+@pytest.mark.asyncio
+async def test_a_resumed_ingest_names_the_ids_the_first_attempt_got():
+    kb = _FakeKB(delay=0.03)
+    original = kb._add_document_internal
+
+    async def first_is_known(content, metadata=None, doc_id=None):
+        answer = await original(content, metadata, doc_id)
+        return {"status": "duplicate", "fact_id": "earlier"} if doc_id == "doc-8" else answer
+
+    kb._add_document_internal = first_is_known
+    with _budget(0.1):
+        first = await kb.add_document(_transcript(), doc_id="doc-8")
+    assert first["status"] == "partial"
+    kb.delay = 0.0
+    second = await kb.add_document(_transcript(), doc_id="doc-8")
+    assert second["status"] == "success" and second["fact_ids"][0] == "earlier"
+    assert len(second["fact_ids"]) == second["chunks_total"]
+
+
+@pytest.mark.asyncio
+async def test_a_record_without_fact_ids_is_resumed_under_the_ids_the_chunks_really_have():
+    kb, text = _FakeKB(), _transcript()
+    store = kb._add_document_internal
+
+    async def first_was_there_before(content, metadata=None, doc_id=None):
+        if doc_id == chunk_fact_id("doc-9", 0):
+            return {"status": "duplicate", "fact_id": "earlier"}
+        return await store(content, metadata, doc_id)
+
+    kb._add_document_internal = first_was_there_before
+    old_record = {
+        "content_digest": ingest_module.content_digest(text),
+        "chunks_stored": 1,
+        "first_fact_id": "earlier",
+    }
+    kb.redis_client.hset(ingest_module._record_key("doc-9"), mapping=old_record)
+    result = await kb.add_document(text, doc_id="doc-9")
+    assert result["fact_ids"][:2] == ["earlier", chunk_fact_id("doc-9", 1)]
+    assert result["fact_id"] == "earlier" and len(result["fact_ids"]) == result["chunks_total"]

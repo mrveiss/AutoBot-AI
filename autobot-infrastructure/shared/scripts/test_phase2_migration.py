@@ -12,17 +12,16 @@ Validates that all migrated consumers are pushing to Prometheus.
 import asyncio
 import logging
 import sys
-from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 # A backend tool (#18288, #18289): it puts the backend and the repository root (for `autobot_shared`)
 # on its own path, so it runs from any directory with no PYTHONPATH.
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
-    if str(_root) not in sys.path:
-        sys.path.insert(0, str(_root))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
+repo_root_bootstrap.add_backend_to_path()
+
+from autobot_shared.ssot_config import config
 from monitoring.prometheus_metrics import get_metrics_manager
 from utils.error_boundaries import ErrorCategory
 from utils.error_metrics import get_metrics_collector as get_error_collector
@@ -97,7 +96,7 @@ async def test_phase2_migration():
     logger.info("✅ All Phase 2 migration tests PASSED!")
     logger.info("=" * 70)
     logger.info("\nAll migrated collectors are successfully dual-writing to Prometheus.")
-    logger.info("Metrics endpoint: http://10.0.0.1:8001/api/monitoring/metrics\n")
+    logger.info(f"Metrics endpoint: {config.backend_url}/api/monitoring/metrics\n")
 
     return True
 

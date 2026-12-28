@@ -13,6 +13,7 @@ from typing import Any, Sequence
 
 from fastapi.middleware.cors import CORSMiddleware
 
+from autobot_shared.settings_version import ETAG_HEADER
 from middleware.api_key_allow_list import ApiKeyAllowListMiddleware
 from middleware.api_request_counter import ApiRequestCounterMiddleware
 from middleware.security_headers import SecurityHeadersMiddleware
@@ -41,6 +42,7 @@ def install_middleware(app: Any, *, cors_origins: Sequence[str]) -> None:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=[ETAG_HEADER],
     )
     # Issue #2858 — explicit CSRF mitigation + security headers.
     # Registered after CORSMiddleware so CORS headers are already present.

@@ -178,11 +178,11 @@ def test_the_sweep_still_resolves_a_population_worth_asserting_on() -> None:
 def test_the_extractor_sees_form_in_the_source_it_reads() -> None:
     """The token matched is one the subject actually emits.
 
-    ``voice_create_api`` and ``voice_transcribe_api`` in ``autobot-backend/api/voice.py``
-    each declare one ``Form`` field (``name`` and ``language``) and nothing else form-like, so a
-    matcher that has drifted off the real spelling loses them by name here
-    rather than silently reporting zero mixtures everywhere. (The agent routes that used to
-    be the example lost their ``user_role`` Form field in #22143.)
+    ``voice_create_api`` declares three ``Form`` fields (``name`` and, since #23316, the consent
+    attestation ``consent_self``/``consent_speaker``) and ``voice_transcribe_api`` one
+    (``language``), and nothing else form-like, so a matcher that has drifted off the real
+    spelling loses them by name here rather than silently reporting zero mixtures everywhere.
+    (The agent routes that used to be the example lost their ``user_role`` Form field in #22143.)
     """
     source = (_REPO_ROOT / "autobot-backend" / "api" / "voice.py").read_text(encoding="utf-8")
     tree = parse_cache.parse(source)
@@ -191,7 +191,7 @@ def test_the_extractor_sees_form_in_the_source_it_reads() -> None:
         for node in ast.walk(tree)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _route_paths(node) is not None
     }
-    assert seen.get("voice_create_api") == ["name"], seen.get("voice_create_api")
+    assert seen.get("voice_create_api") == ["name", "consent_self", "consent_speaker"], seen.get("voice_create_api")
     assert seen.get("voice_transcribe_api") == ["language"], seen.get("voice_transcribe_api")
 
 

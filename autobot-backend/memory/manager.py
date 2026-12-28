@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.runtime_data_paths import runtime_data_dir
 from autobot_shared.singleton_factory import lazy_singleton
 
 from .agent_diary import AgentDiaryService
@@ -227,7 +228,7 @@ class MemoryManager:
 
     def __init__(
         self,
-        db_path: str = "data/unified_memory.db",
+        db_path: str | None = None,
         enable_cache: bool = True,
         enable_monitoring: bool = False,
         cache_size: int = 1000,
@@ -241,7 +242,7 @@ class MemoryManager:
         Initialize Memory Manager.
 
         Args:
-            db_path: Path to SQLite database
+            db_path: Path to SQLite database (default: ``data/unified_memory.db`` relative to the cwd)
             enable_cache: Enable LRU caching
             enable_monitoring: Enable memory monitoring (requires psutil)
             cache_size: Maximum cache size
@@ -251,10 +252,9 @@ class MemoryManager:
             cache_manager: Custom cache manager (dependency injection)
             monitor: Custom memory monitor (dependency injection)
         """
-        self.db_path = Path(db_path)
+        self.db_path = Path(db_path or runtime_data_dir(Path("data")) / "unified_memory.db")
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.retention_days = retention_days
-
         # Core components (dependency injection)
         self._task_storage = task_storage or TaskStorage(self.db_path)
         self._general_storage = general_storage or GeneralStorage(self.db_path)

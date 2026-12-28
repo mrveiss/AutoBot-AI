@@ -18,12 +18,10 @@ import { ref, computed, onMounted } from 'vue'
 import { useSlmApi } from '@/composables/useSlmApi'
 import { useFleetStore } from '@/stores/fleet'
 import { formatFleetDateTime } from '@/composables/useTimezone'
-import { useToast } from '@/composables/useToast'
 import { errorText } from '@/utils/errorText'
 import { useI18n } from 'vue-i18n'
 import type { Backup, BackupRequest } from '@/types/slm'
-import { BaseModal, formatBytes } from '@autobot/ui'
-
+import { BaseModal, formatBytes, useToast } from '@autobot/ui'
 const { showToast } = useToast()
 // #13307: confirm/error strings go through i18n like the rest of the view;
 // they were the only hardcoded English left in this file.
@@ -128,7 +126,7 @@ function getBackupStatusClass(state: string): string {
     case 'failed':
       return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     default:
-      return 'bg-autobot-bg-tertiary text-autobot-text-primary'
+      return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 
@@ -221,7 +219,7 @@ function getNodeHostname(nodeId: string): string {
               <button
                 v-if="backup.status !== 'in_progress'"
                 @click="handleDeleteBackup(backup.backup_id)"
-                class="text-autobot-error hover:text-autobot-pill-bad-fg font-medium"
+                class="text-autobot-error hover:underline font-medium"
               >
                 {{ $t('backupsView.delete') }}
               </button>

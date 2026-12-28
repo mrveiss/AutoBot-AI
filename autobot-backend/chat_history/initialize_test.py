@@ -44,7 +44,7 @@ def manager():
     with (
         patch("chat_history.base.get_config_manager", return_value=_make_config_stub()),
         patch("chat_history.base._ssot_config", _make_ssot_stub()),
-        patch("chat_history.base.get_redis_client", return_value=None),
+        patch("chat_history.base.get_chat_redis", return_value=None),
         patch("chat_history.base.is_encryption_enabled", return_value=False),
         patch("chat_history.base.ContextWindowManager", return_value=MagicMock()),
         patch("chat_history.base.AutoBotMemoryGraph"),

@@ -22,6 +22,7 @@ from typing import Any
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.time_utils import now_utc
 from services.mcp_launcher_allowlist import validate_stdio_command
@@ -120,8 +121,7 @@ class MCPExternalServerStore(AsyncRedisClientMixin):
         raw = await redis.get(_KEY_PREFIX + server_id)
         if raw is None:
             return None
-        if isinstance(raw, bytes):
-            raw = raw.decode("utf-8")
+        raw = decode_redis_value(raw)
         return _from_redis_dict(json.loads(raw))
 
     async def list(self) -> list[MCPServerConfig]:
@@ -130,7 +130,7 @@ class MCPExternalServerStore(AsyncRedisClientMixin):
         ids = await redis.smembers(_INDEX_KEY)
         servers: list[MCPServerConfig] = []
         for raw_id in ids:
-            server_id = raw_id.decode("utf-8") if isinstance(raw_id, bytes) else raw_id
+            server_id = decode_redis_value(raw_id)
             cfg = await self.get(server_id)
             if cfg is not None:
                 servers.append(cfg)

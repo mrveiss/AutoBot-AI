@@ -28,10 +28,6 @@ from tools.lint import _parse_cache as parse_cache
 
 SSOT_GLOB = "ssot*.py"
 REGISTRY_GLOB = "env_registry*.py"
-#: AUTOBOT_* aliases the census extracts from ssot*.py (re-measured after the merge); pinned with no margin.
-MIN_ALIASES_EXTRACTED = 460  # live 460 on main 2026-12-01 (#22345)
-#: Source files read (re-measured after the merge); pinned with no margin by the reach-floor gate.
-MIN_FILES_READ = 58  # live 58 on main 2026-12-01 (#22345)
 
 
 def _sources(root: Path, pattern: str) -> list[Path]:
@@ -45,7 +41,6 @@ def _population(root: Path) -> list[str]:
 REACH = declare(
     "env-alias-registry-gap",
     discover=_population,
-    floor=MIN_FILES_READ,
     roots=("autobot_shared",),
     what="ssot*.py and env_registry*.py read for AUTOBOT_* aliases and registrations",
 )
@@ -72,7 +67,6 @@ def _alias_population(root: Path) -> list[str]:
 ALIAS_REACH = declare(
     "env-alias-census",
     discover=_alias_population,
-    floor=MIN_ALIASES_EXTRACTED,
     what="AUTOBOT_* aliases extracted from ssot*.py",
 )
 

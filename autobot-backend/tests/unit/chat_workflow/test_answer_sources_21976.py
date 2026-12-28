@@ -181,6 +181,7 @@ async def test_the_graph_path_streams_the_proof_it_persisted(monkeypatch):
     from unittest.mock import AsyncMock
 
     from chat_workflow import graph as graph_mod
+    from chat_workflow.conversation import ConversationHandlerMixin
 
     proof = WorkflowMessage(type="response", content="a", metadata={"citations": []})
     manager = SimpleNamespace(
@@ -188,6 +189,7 @@ async def test_the_graph_path_streams_the_proof_it_persisted(monkeypatch):
         _persist_conversation=AsyncMock(),
         _persist_workflow_messages=AsyncMock(return_value=proof),
     )
+    manager._persist_turn = ConversationHandlerMixin._persist_turn.__get__(manager)  # the real ordering (#23287)
     sent = []
     config = {"configurable": {"manager": manager, "stream_callback": sent.append}}
     state = {"session_id": "s", "user_message": "weather?", "all_llm_responses": ["a"], "execution_history": _search()}
@@ -317,11 +319,12 @@ def test_the_proof_message_replaces_the_streamed_respond_bubble():
     assert proof_message(stored).to_dict()["id"] == respond.to_dict()["id"] == stored["id"]
 
 
-def test_a_fenced_example_tool_call_in_prose_keeps_its_text():
+def test_a_fenced_tool_call_in_prose_is_removed_with_its_fence():
+    """The parser executes a fenced call, so the stored prose drops it like any other call (#23174)."""
     from chat_workflow.reply_persistence import reply_prose_text
 
     example = 'Write it like this:\n```\n<TOOL_CALL name="web_search" params=\'{"query":"x"}\'>go</TOOL_CALL>\n```'
-    assert "TOOL_CALL" in reply_prose_text(example)
+    assert reply_prose_text(example) == "Write it like this:"
 
 
 def test_the_production_path_keeps_the_streamed_respond_id():

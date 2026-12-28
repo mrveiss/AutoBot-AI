@@ -32,6 +32,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 _SLM_ROOT = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(_SLM_ROOT / "tests"))
+import test_slm_vault_double as _slm_double  # noqa: E402  (#22630: the SLM vault over in-memory rows)
+
 for _p in (str(_SLM_ROOT), str(_SLM_ROOT.parent)):  # slm root + repo root (autobot_shared)
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -65,7 +68,8 @@ def _load_real_module(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
     sys.modules[name] = module
-    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    with _slm_double.import_seams():  # the consumers' ``from services import slm_vault`` style imports resolve
+        spec.loader.exec_module(module)  # type: ignore[union-attr]
     return module
 
 
@@ -98,7 +102,6 @@ try:
     # AUTOBOT_INTERNAL_API_KEY / SLM_SERVICE_KEY set would flip is_configured()
     # and route store/retrieve to live HTTP vault calls.  This mutates only our
     # private real-loaded instance, never the conftest stub other files see.
-    _real_vc._INTERNAL_API_KEY = ""
     _real_vc._SERVICE_KEY = ""
     _real_sso = _load_real_module(
         "user_management.services.sso_secrets",
@@ -134,6 +137,14 @@ def _real_modules_swapped():
 
 
 # Test fixtures
+@pytest.fixture(autouse=True)
+def slm(monkeypatch):
+    """The SLM vault over in-memory rows (#22630); saves write it, reads fall back to legacy rows until then."""
+    monkeypatch.delenv("AUTOBOT_INTERNAL_API_KEY", raising=False)
+    with _real_modules_swapped():
+        yield _slm_double.install(monkeypatch)
+
+
 @pytest.fixture
 async def async_session():
     """Create an async test database session (real modules swapped in)."""

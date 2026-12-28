@@ -21,6 +21,13 @@ from api import chat_session_sharing as _sharing  # #18890, #21898: share routes
 from api.chat_activity_store import _process_activity_batch, _store_single_activity, activity_principal
 from api.chat_session_messages import fetch_session_messages
 from api.chat_session_team_access import require_team_member
+from api.chat_sessions_pagination import (
+    DEFAULT_PER_PAGE,
+    SessionListing,
+    _validate_pagination_params,
+    page_listing,
+    resolve_list_page,
+)
 from api.chat_sessions_update import apply_session_update
 from api.schemas_chat import (
     ActivityAddData,
@@ -200,26 +207,6 @@ def _validate_session_id_or_raise(session_id: str) -> None:
         raise ValidationError("Invalid session ID format", client_message="Invalid session ID format")
 
 
-CHAT_MESSAGES_MAX_PER_PAGE = 100  # largest page a client may request (#21998)
-
-
-def _validate_pagination_params(page: int, per_page: int) -> None:
-    """
-    Validate pagination parameters and raise ValidationError if invalid.
-
-    Issue #620. The boundary answers the error with a 4xx naming the range (#21998).
-
-    Raises:
-        ValidationError: page must be >= 1 and per_page within CHAT_MESSAGES_MAX_PER_PAGE
-    """
-    if page < 1 or not 1 <= per_page <= CHAT_MESSAGES_MAX_PER_PAGE:
-        _, _, _, ValidationError, _ = get_exceptions_lazy()
-        raise ValidationError(
-            "Invalid pagination parameters",
-            client_message=f"page must be >= 1 and per_page 1-{CHAT_MESSAGES_MAX_PER_PAGE}",
-        )
-
-
 def _validate_export_format_or_raise(export_format: str) -> None:
     """
     Validate export format and raise ValidationError if invalid.
@@ -302,7 +289,7 @@ async def get_session_messages(
     request: Request,
     ownership: Dict = Depends(validate_session_ownership),  # SECURITY: Validate ownership
     page: int = 1,
-    per_page: int = 50,
+    per_page: int = DEFAULT_PER_PAGE,
 ):
     """
     Get messages for a specific chat session.
@@ -345,6 +332,8 @@ async def list_sessions(
     current_user: dict = Depends(get_current_user),
     scope: str | None = None,
     team_id: str | None = None,
+    page: int | None = None,
+    per_page: int | None = None,
 ):
     """List chat sessions with optional org/team/shared scope filtering (#684, #689).
 
@@ -353,8 +342,20 @@ async def list_sessions(
     Query params:
         scope: "user" (default) | "org" | "team" | "shared"
         team_id: required when scope=team
+        page, per_page: opt-in (#22100). Absent: the full list. Given: the same bound as
+            ``GET /chat/sessions/{id}``, ``sessions`` sliced, page fields echoed. ``unassigned`` /
+            ``unassigned_count`` are never paged; ``count`` is the scoped total.
     """
+    paging = resolve_list_page(page, per_page)
     request_id = generate_request_id()
+    data, message = await _session_listing(request, current_user, scope, team_id)
+    return create_chat_response(data=page_listing(data, paging), message=message, request_id=request_id)
+
+
+async def _session_listing(
+    request: Request, current_user: dict, scope: str | None, team_id: str | None
+) -> SessionListing:
+    """The full (data, message) listing for ``list_sessions`` (#684, #689)."""
     chat_history_manager = get_chat_history_manager(request)
 
     if chat_history_manager is None:
@@ -373,13 +374,17 @@ async def list_sessions(
     company = await resolve_company_scope(request, current_user)  # #21997: the active company, server side
     # Issue #689: Shared session listing
     if scope == "shared":
-        return await _list_shared_sessions(request, request_id, chat_history_manager, company)
+        return await _list_shared_sessions(request, chat_history_manager, company)
 
     # Issue #684: Scoped session listing
     if scope in ("org", "team"):
-        return await _list_scoped_sessions(request, request_id, chat_history_manager, scope, team_id, company)
+        return await _list_scoped_sessions(request, chat_history_manager, scope, team_id, company)
 
-    # Default: the caller's own ordinary sessions (fast mode)
+    return await _list_own_sessions(chat_history_manager, current_user, company)
+
+
+async def _list_own_sessions(chat_history_manager, current_user: dict, company: ActiveCompany | None) -> SessionListing:
+    """The caller's own ordinary sessions (fast mode)."""
     sessions = await list_user_sessions(chat_history_manager, current_user.get("username"), company)
 
     # Issue #4352: Signal intentional empty to distinguish from API failure.
@@ -389,11 +394,7 @@ async def list_sessions(
     if len(sessions) == 0:
         response_data["intentional_empty"] = True
 
-    return create_chat_response(
-        data=response_data,
-        message="Sessions retrieved successfully",
-        request_id=request_id,
-    )
+    return response_data, "Sessions retrieved successfully"
 
 
 def _is_agent_scoped_session(session: dict) -> bool:
@@ -463,12 +464,11 @@ def _company_listing(sessions: list, company: ActiveCompany | None) -> dict:
 
 async def _list_scoped_sessions(
     request: Request,
-    request_id: str,
     chat_history_manager,
     scope: str,
     team_id: str | None,
     company: ActiveCompany | None = None,
-):
+) -> SessionListing:
     """List sessions scoped to org or team.
 
     Requires admin role for org scope.
@@ -485,22 +485,21 @@ async def _list_scoped_sessions(
     validator = _build_ownership_validator(redis)
 
     if scope == "org":
-        return await _list_org_sessions(user_data, validator, chat_history_manager, request_id, company)
+        return await _list_org_sessions(user_data, validator, chat_history_manager, company)
 
     # scope == "team"
     if not team_id:
         raise ScopeValidationError("team_id required for team scope")
     await require_team_member(user_data, team_id)  # #21667
-    return await _list_team_sessions(team_id, validator, chat_history_manager, request_id, company)
+    return await _list_team_sessions(team_id, validator, chat_history_manager, company)
 
 
 async def _list_org_sessions(
     user_data: dict,
     validator,
     chat_history_manager,
-    request_id: str,
     company: ActiveCompany | None = None,
-):
+) -> SessionListing:
     """List all sessions in the user's organization.
 
     Requires admin or org_admin role.
@@ -510,9 +509,7 @@ async def _list_org_sessions(
     org_id = user_data.get("org_id")
     user_role = user_data.get("role", "")
     if not org_id:
-        return create_chat_response(
-            data={"sessions": [], "count": 0, "scope": "org"}, message="User has no organization", request_id=request_id
-        )
+        return {"sessions": [], "count": 0, "scope": "org"}, "User has no organization"
     if not (is_admin_role(user_role) or user_role == "org_admin"):
         raise AuthorizationError("Admin role required for org-scoped listing")
 
@@ -521,24 +518,15 @@ async def _list_org_sessions(
     filtered = [s for s in all_sessions if s.get("id") in session_ids]
     filtered.sort(key=lambda x: x.get("lastModified", ""), reverse=True)
 
-    return create_chat_response(
-        data={
-            **_company_listing(filtered, company),
-            "scope": "org",
-            "org_id": org_id,
-        },
-        message="Organization sessions retrieved",
-        request_id=request_id,
-    )
+    return {**_company_listing(filtered, company), "scope": "org", "org_id": org_id}, "Organization sessions retrieved"
 
 
 async def _list_team_sessions(
     team_id: str,
     validator,
     chat_history_manager,
-    request_id: str,
     company: ActiveCompany | None = None,
-):
+) -> SessionListing:
     """List all sessions for a specific team.
 
     Helper for _list_scoped_sessions (#684).
@@ -548,34 +536,21 @@ async def _list_team_sessions(
     filtered = [s for s in all_sessions if s.get("id") in session_ids]
     filtered.sort(key=lambda x: x.get("lastModified", ""), reverse=True)
 
-    return create_chat_response(
-        data={
-            **_company_listing(filtered, company),
-            "scope": "team",
-            "team_id": team_id,
-        },
-        message="Team sessions retrieved",
-        request_id=request_id,
-    )
+    return {**_company_listing(filtered, company), "scope": "team", "team_id": team_id}, "Team sessions retrieved"
 
 
 async def _list_shared_sessions(
     request: Request,
-    request_id: str,
     chat_history_manager,
     company: ActiveCompany | None = None,
-):
+) -> SessionListing:
     """List sessions shared with the authenticated user (#689).
 
     Helper for list_sessions.
     """
     user_data = get_auth_middleware().get_user_from_request(request)
     if not user_data:
-        return create_chat_response(
-            data={"sessions": [], "count": 0, "scope": "shared"},
-            message="Authentication required",
-            request_id=request_id,
-        )
+        return {"sessions": [], "count": 0, "scope": "shared"}, "Authentication required"
 
     from autobot_shared.redis_client import get_redis_client as get_redis_mgr
 
@@ -587,21 +562,13 @@ async def _list_shared_sessions(
     session_ids = set(await validator.get_shared_sessions(user_id))
 
     if not session_ids:
-        return create_chat_response(
-            data={"sessions": [], "count": 0, "scope": "shared"},
-            message="No shared sessions",
-            request_id=request_id,
-        )
+        return {"sessions": [], "count": 0, "scope": "shared"}, "No shared sessions"
 
     all_sessions = await chat_history_manager.list_sessions_fast()
     filtered = [s for s in all_sessions if s.get("id") in session_ids]
     filtered.sort(key=lambda x: x.get("lastModified", ""), reverse=True)
 
-    return create_chat_response(
-        data={**_company_listing(filtered, company), "scope": "shared"},
-        message="Shared sessions retrieved",
-        request_id=request_id,
-    )
+    return {**_company_listing(filtered, company), "scope": "shared"}, "Shared sessions retrieved"
 
 
 async def _register_session_ownership(
@@ -903,24 +870,12 @@ def _validate_delete_session_params(session_id: str, file_action: str, file_opti
     """
     # Validate session ID
     if not validate_chat_session_id(session_id):
-        (
-            AutoBotError,
-            InternalError,
-            ResourceNotFoundError,
-            ValidationError,
-            get_error_code,
-        ) = get_exceptions_lazy()
+        ValidationError = get_exceptions_lazy()[3]
         raise ValidationError("Invalid session ID format", client_message="Invalid session ID format")
 
     # Validate file_action (Issue #380: use module-level constant)
     if file_action not in _VALID_FILE_ACTIONS:
-        (
-            AutoBotError,
-            InternalError,
-            ResourceNotFoundError,
-            ValidationError,
-            get_error_code,
-        ) = get_exceptions_lazy()
+        ValidationError = get_exceptions_lazy()[3]
         raise ValidationError(
             f"Invalid file_action. Must be one of: {sorted(_VALID_FILE_ACTIONS)}",
             client_message=f"Invalid file_action. Must be one of: {sorted(_VALID_FILE_ACTIONS)}",
@@ -932,13 +887,7 @@ def _validate_delete_session_params(session_id: str, file_action: str, file_opti
         try:
             parsed_file_options = json.loads(file_options)
         except json.JSONDecodeError:
-            (
-                AutoBotError,
-                InternalError,
-                ResourceNotFoundError,
-                ValidationError,
-                get_error_code,
-            ) = get_exceptions_lazy()
+            ValidationError = get_exceptions_lazy()[3]
             raise ValidationError("Invalid file_options JSON format")
 
     return parsed_file_options
@@ -1042,6 +991,7 @@ async def _cleanup_terminal_sessions(request: Request, session_id: str) -> dict:
 # api/chat_sessions_delete_cleanup.py -- split out, not added here, because
 # this file was already at scripts/check_python_file_size.py's recorded
 # ceiling. See that module's docstring for why.
+from api.chat_memory_cleanup import memory_purged_for_delete, purge_memory_after_delete
 from api.chat_sessions_delete_cleanup import _cleanup_chat_knowledge_context, _cleanup_knowledge_base_facts
 from api.legacy_transcript_disposal import (  # #18293: delete first, owner-verified transcript removal
     delete_session_or_refer,
@@ -1106,6 +1056,7 @@ def _build_delete_session_response(
     kb_cleanup_result: dict,
     transcript_cleanup_result: dict,
     knowledge_context_cleanup_result: dict,
+    memory_cleanup_result: dict | None = None,
 ) -> dict:
     """
     Build response data for delete_session endpoint.
@@ -1120,6 +1071,7 @@ def _build_delete_session_response(
         kb_cleanup_result: Result from KB cleanup
         transcript_cleanup_result: Result from transcript cleanup
         knowledge_context_cleanup_result: Result from chat-knowledge context cleanup (#16490)
+        memory_cleanup_result: Result from the memory stores (#23894)
 
     Returns:
         Success response with deletion details
@@ -1133,6 +1085,7 @@ def _build_delete_session_response(
             "kb_cleanup": kb_cleanup_result,
             "transcript_cleanup": transcript_cleanup_result,
             "knowledge_context_cleanup": knowledge_context_cleanup_result,
+            "memory_cleanup": memory_cleanup_result,
         },
         message="Session deleted successfully",
         request_id=request_id,
@@ -1169,7 +1122,9 @@ async def delete_session(
     message_count = await chat_history_manager.get_session_message_count(session_id)
     # #18293: delete first, then clean up -- a missing session is a 404 with nothing touched.
     requested_by = (ownership.get("user_data") or {}).get("username")
-    await delete_session_or_refer(chat_history_manager, session_id, requested_by)
+    async with memory_purged_for_delete(chat_history_manager, session_id) as memory_before:  # #23894
+        await delete_session_or_refer(chat_history_manager, session_id, requested_by)
+    memory_result = await purge_memory_after_delete(session_id, memory_before)
     file_result, terminal_result, kb_result, transcript_result, knowledge_context_result = (
         await _perform_all_session_cleanup(
             request,
@@ -1219,6 +1174,7 @@ async def delete_session(
         kb_result,
         transcript_result,
         knowledge_context_result,
+        memory_result,
     )
 
 

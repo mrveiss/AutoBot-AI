@@ -82,7 +82,6 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue'
 import Icon from '@/components/ui/Icon.vue'
 import { useCaptchaStatus } from '@/composables/research/useCaptchaStatus'
 
@@ -102,8 +101,6 @@ const {
   loadPendingCaptchas,
 } = useCaptchaStatus()
 
-// A reload must still show a CAPTCHA that was already waiting (#22215).
-onMounted(loadPendingCaptchas)
 </script>
 
 <style scoped>

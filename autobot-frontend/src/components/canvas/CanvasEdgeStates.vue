@@ -7,10 +7,10 @@
     class="flex flex-col items-center justify-center h-full gap-4 text-center p-8"
     data-testid="edge-empty"
   >
-    <svg class="w-16 h-16 text-text-tertiary" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+    <svg class="w-16 h-16 text-autobot-text-tertiary" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
     </svg>
-    <h3 class="text-lg font-medium text-text-secondary">Your canvas is empty</h3>
+    <h3 class="text-lg font-medium text-autobot-text-secondary">Your canvas is empty</h3>
     <button
       class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:opacity-90 flex items-center gap-2"
       aria-label="Add your first cell"
@@ -23,7 +23,7 @@
   <!-- Agent working (pre-stream, non-blocking) -->
   <div
     v-else-if="state === 'agent-working'"
-    class="flex items-center gap-3 px-4 py-2 bg-bg-secondary border-b border-border-default text-sm text-text-secondary"
+    class="flex items-center gap-3 px-4 py-2 bg-autobot-bg-secondary border-b border-autobot-border text-sm text-autobot-text-secondary"
     role="status"
     aria-live="polite"
     data-testid="edge-agent-working"
@@ -40,10 +40,10 @@
     data-testid="edge-stream-error"
   >
     <span class="text-autobot-error" aria-hidden="true">⚠</span>
-    <span class="flex-1 text-text-primary">Stream failed. What would you like to do?</span>
-    <button aria-label="Keep partial cell content" class="px-3 py-1 rounded border border-border-default text-xs hover:bg-bg-hover" @click="$emit('keep')">Keep</button>
-    <button aria-label="Retry stream" class="px-3 py-1 rounded border border-border-default text-xs hover:bg-bg-hover" @click="$emit('retry')">Retry</button>
-    <button aria-label="Discard errored cell" class="px-3 py-1 rounded border border-border-error text-error text-xs hover:bg-error-bg" @click="$emit('discard')">Discard</button>
+    <span class="flex-1 text-autobot-text-primary">Stream failed. What would you like to do?</span>
+    <button aria-label="Keep partial cell content" class="px-3 py-1 rounded border border-autobot-border text-xs hover:bg-autobot-bg-hover" @click="$emit('keep')">Keep</button>
+    <button aria-label="Retry stream" class="px-3 py-1 rounded border border-autobot-border text-xs hover:bg-autobot-bg-hover" @click="$emit('retry')">Retry</button>
+    <button aria-label="Discard errored cell" class="px-3 py-1 rounded border border-autobot-error text-autobot-error text-xs hover:bg-autobot-error-bg" @click="$emit('discard')">Discard</button>
   </div>
 
   <!-- Canvas load error -->

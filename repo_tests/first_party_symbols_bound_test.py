@@ -60,7 +60,7 @@ onto `sys.path`, in that order, each at position 0 -- landing `backend_root` at 
 front on purpose ("Insert shared_root before backend_root so that backend_root ends
 up at position 0 ... This ensures bare `models.*` imports in autobot-backend code
 resolve to autobot-backend/models/, not the similarly-named package in
-autobot_shared/"). `cross_module_symbol_binding.pythonpath_roots()` mirrors that
+autobot_shared/"). `cross_module_symbol_binding.ordered_pythonpath_dirs()` mirrors that
 documented, load-bearing order rather than `pytest.ini`'s line order: `autobot-
 backend` first, `autobot_shared` second, everything else as `pytest.ini` lists it.
 Getting this wrong is not cosmetic -- with the naive `pytest.ini` order, `autobot-

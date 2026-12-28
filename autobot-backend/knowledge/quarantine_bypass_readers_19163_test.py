@@ -21,6 +21,9 @@ from autobot_shared.ssot_config import config
 from knowledge.facts import FactsMixin
 from knowledge.platform_docs import PLATFORM_DOCS_GRANT
 from knowledge.quarantine import without_quarantine
+from knowledge.serving import SUPERSEDED_WHERE
+from knowledge.where_combine import and_where
+from tests.fixtures.paged_collection import PagedCollection
 
 _REPO = Path(__file__).resolve().parents[2]
 _CLAUSE = {"collection": {"$ne": config.research_quarantine_collection}}
@@ -28,13 +31,35 @@ _CLAUSE = {"collection": {"$ne": config.research_quarantine_collection}}
 
 @pytest.mark.asyncio
 async def test_unenriched_scan_excludes_quarantined_chunks():
-    collection = MagicMock()
-    collection.get = AsyncMock(return_value={"ids": []})
+    collection = PagedCollection([], is_async=True)
 
     await knowledge_vectorization._fetch_unenriched_ids(collection, 10)
 
-    assert collection.get.await_args.kwargs["where"] == without_quarantine({"has_context": {"$ne": True}})
-    assert _CLAUSE in collection.get.await_args.kwargs["where"]["$and"]
+    (call,) = collection.calls
+    assert call["where"] == without_quarantine({"has_context": {"$ne": True}})
+    assert _CLAUSE in call["where"]["$and"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("total", [7, 6, 0])
+async def test_unenriched_scan_pages_with_the_caller_batch_size(total):
+    rows = [(f"c{i}", {"has_context": False}, "") for i in range(total)]
+    collection = PagedCollection(rows, is_async=True, filter_where=False)
+
+    ids = await knowledge_vectorization._fetch_unenriched_ids(collection, 3)
+
+    assert ids == [f"c{i}" for i in range(total)]
+    assert collection.offsets() == [3 * k for k in range(total // 3 + 1)]
+    assert all(c["limit"] == 3 and c["include"] == [] for c in collection.calls)
+
+
+@pytest.mark.asyncio
+async def test_unenriched_scan_failure_mid_scan_raises_as_before():
+    collection = PagedCollection(
+        [(f"c{i}", {}, "") for i in range(7)], is_async=True, filter_where=False, fail_at_call=2
+    )
+    with pytest.raises(ConnectionError):
+        await knowledge_vectorization._fetch_unenriched_ids(collection, 3)
 
 
 @pytest.mark.asyncio
@@ -57,7 +82,37 @@ async def test_near_duplicate_check_excludes_quarantined_facts():
     with patch("knowledge.facts._generate_embedding_with_npu_fallback", AsyncMock(return_value=[0.1])):
         await kb._find_duplicate("text")
 
-    assert chroma.query.call_args.kwargs["where"] == without_quarantine()
+    where = chroma.query.call_args.kwargs["where"]
+    assert where == and_where(without_quarantine(), SUPERSEDED_WHERE)
+    assert _CLAUSE in where["$and"] and SUPERSEDED_WHERE in where["$and"]
+
+
+def _matches(where: dict, metadata: dict) -> bool:
+    """The slice of Chroma's where grammar the duplicate check uses: ``$and`` and ``$ne`` on one key."""
+    if "$and" in where:
+        assert len(where["$and"]) >= 2  # Chroma refuses a one-clause $and
+        return all(_matches(clause, metadata) for clause in where["$and"])
+    ((key, cond),) = where.items()
+    return metadata.get(key) != cond["$ne"]
+
+
+@pytest.mark.asyncio
+async def test_a_superseded_fact_is_never_a_duplicate_target_and_a_live_one_still_is():
+    hits = [{"fact_id": "old", "superseded_pending": True}, {"fact_id": "live"}]
+
+    def query(*, where, **_):
+        kept = [m for m in hits if _matches(where, m)]
+        return {"ids": [[m["fact_id"] for m in kept]], "distances": [[0.0] * len(kept)], "metadatas": [kept]}
+
+    chroma = MagicMock()
+    chroma.query.side_effect = query
+    kb = FactsMixin.__new__(FactsMixin)
+    kb.vector_store = MagicMock(_collection=chroma)
+    with patch("knowledge.facts._generate_embedding_with_npu_fallback", AsyncMock(return_value=[0.1])):
+        found = await kb._find_duplicate("text")
+        hits.pop()  # only the superseded copy is left: the new identical fact is not a duplicate of it
+        assert await kb._find_duplicate("text") is None
+    assert found["fact_id"] == "live"
 
 
 def _tree(rel: str) -> ast.Module:

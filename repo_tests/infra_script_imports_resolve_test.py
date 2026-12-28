@@ -54,12 +54,15 @@ _SKIP_PARTS = SKIP_PARTS
 
 # Roots an import may legitimately resolve against: the repo root (installed
 # first-party packages such as autobot_shared), the two backends, and the
-# scripts tree itself. The importing file's own directory is added per file.
+# scripts tree itself, and its parent: validation_dashboard_generator.py puts that parent on sys.path so the
+# sibling `phase_validation_system` has one module name, `scripts.phase_validation_system` (#23026).
+# The importing file's own directory is added per file.
 _ROOTS = (
     _REPO_ROOT,
     _REPO_ROOT / "autobot-backend",
     _REPO_ROOT / "autobot-slm-backend",
     _SCRIPTS,
+    _SCRIPTS.parent,
 )
 
 # Import name -> distribution name, where the two differ. Only entries actually

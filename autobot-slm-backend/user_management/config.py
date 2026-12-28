@@ -14,31 +14,18 @@ Credentials are injected via /etc/autobot/db-credentials.env (Ansible-managed).
 
 import logging
 import os
-from dataclasses import dataclass
 
 from autobot_shared import postgres_identity as pg
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
-from autobot_shared.postgres_dsn import build_postgres_dsn
-from autobot_shared.secret_redaction import redact_value
+from autobot_shared.user_management.config import (  # noqa: F401  # re-exported: callers import these from here
+    DatabaseConfig,
+    RbacDeploymentConfig,
+    get_rbac_deployment_config,
+    resolve_database_config,
+)
 
 logger = get_logger(__name__)
-
-
-@dataclass(repr=False)
-class DatabaseConfig:
-    """Database connection configuration."""
-
-    url: str
-
-    def __repr__(self) -> str:
-        """Mask the DSN password via the shared redactor (``RedactedReprMixin`` is pydantic-only)."""
-        return f"{type(self).__name__}(url={redact_value('url', self.url)!r})"
-
-    @property
-    def sync_url(self) -> str:
-        """Generate sync PostgreSQL connection URL (for Alembic)."""
-        return self.url.replace("postgresql+asyncpg://", "postgresql://")
 
 
 def get_slm_db_config() -> DatabaseConfig:
@@ -47,17 +34,13 @@ def get_slm_db_config() -> DatabaseConfig:
     Reads SLM_USERS_DATABASE_URL (set by Ansible credential template).
     Falls back to component env vars for backward compatibility.
     """
-    url = os.getenv("SLM_USERS_DATABASE_URL")
-    if url:
-        return DatabaseConfig(url=url)
-    return DatabaseConfig(
-        url=_build_url(
-            host=os.getenv("SLM_POSTGRES_HOST", pg.SLM_DB_HOST),
-            port=os.getenv("SLM_POSTGRES_PORT", str(pg.DB_PORT)),
-            database=os.getenv("SLM_POSTGRES_DB", pg.SLM_USERS_DB_NAME),
-            user=os.getenv("SLM_POSTGRES_USER", pg.SLM_DB_ROLE),
-            password=os.getenv("SLM_POSTGRES_PASSWORD", ""),
-        )
+    return resolve_database_config(
+        os.getenv("SLM_USERS_DATABASE_URL"),
+        host=os.getenv("SLM_POSTGRES_HOST", pg.SLM_DB_HOST),
+        port=os.getenv("SLM_POSTGRES_PORT", str(pg.DB_PORT)),
+        database=os.getenv("SLM_POSTGRES_DB", pg.SLM_USERS_DB_NAME),
+        user=os.getenv("SLM_POSTGRES_USER", pg.SLM_DB_ROLE),
+        password=os.getenv("SLM_POSTGRES_PASSWORD", ""),
     )
 
 
@@ -69,16 +52,15 @@ def get_autobot_db_config() -> DatabaseConfig:
     """
     _warn_legacy_compose_names()
     url = os.getenv("AUTOBOT_USERS_DATABASE_URL")
-    if url:
-        return DatabaseConfig(url=url)
-    return DatabaseConfig(
-        url=_build_url(
-            host=os.getenv("AUTOBOT_POSTGRES_HOST", pg.USERS_DB_HOST),
-            port=os.getenv("AUTOBOT_POSTGRES_PORT", str(pg.DB_PORT)),
-            database=os.getenv("AUTOBOT_POSTGRES_DB", pg.USERS_DB_NAME),
-            user=_slm_role_on_users_db(),
-            password=os.getenv("AUTOBOT_POSTGRES_PASSWORD", ""),
-        )
+    # The role is resolved only when the URL is absent: it warns about legacy
+    # variable names, which are irrelevant when a full URL is supplied.
+    return resolve_database_config(
+        url,
+        host=os.getenv("AUTOBOT_POSTGRES_HOST", pg.USERS_DB_HOST),
+        port=os.getenv("AUTOBOT_POSTGRES_PORT", str(pg.DB_PORT)),
+        database=os.getenv("AUTOBOT_POSTGRES_DB", pg.USERS_DB_NAME),
+        user="" if url else _slm_role_on_users_db(),
+        password=os.getenv("AUTOBOT_POSTGRES_PASSWORD", ""),
     )
 
 
@@ -128,20 +110,3 @@ def _warn_legacy_compose_names() -> None:
             f"Deprecated compose variables {', '.join(names)}: use AUTOBOT_POSTGRES_USER, SLM_DB_NAME and "
             "AUTOBOT_POSTGRES_DB. The old names stop working after one release (#19948)",
         )
-
-
-def _build_url(host: str, port: str, database: str, user: str, password: str) -> str:
-    """Build async PostgreSQL connection URL from components."""
-    return build_postgres_dsn("postgresql+asyncpg", user, password, host, port, database)
-
-
-@dataclass
-class RbacDeploymentConfig:
-    """Deployment configuration for RBAC middleware."""
-
-    postgres_enabled: bool = True
-
-
-def get_rbac_deployment_config() -> RbacDeploymentConfig:
-    """Get deployment configuration. SLM always uses PostgreSQL."""
-    return RbacDeploymentConfig(postgres_enabled=True)

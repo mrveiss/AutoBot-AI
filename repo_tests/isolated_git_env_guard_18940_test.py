@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
-from repo_tests._isolated_git_detect import is_skipped, is_test_file, offends
+from repo_tests._isolated_git_detect import is_skipped, is_test_module_or_conftest, offends
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 from repo_tests.isolated_git_env_baseline_18940 import ALLOWLIST, FROZEN_TOTAL, PERMANENT_PREFIX
@@ -38,7 +38,9 @@ def _test_files(root: Path) -> list[str]:
         tracked = tracked_paths(root, "*.py")
     except EmptyEnumeration:
         return []
-    return [rel for rel in tracked if is_test_file(rel) and not is_skipped(rel) and rel not in _NOT_A_TEST]
+    return [
+        rel for rel in tracked if is_test_module_or_conftest(rel) and not is_skipped(rel) and rel not in _NOT_A_TEST
+    ]
 
 
 def _all_python(root: Path) -> int:

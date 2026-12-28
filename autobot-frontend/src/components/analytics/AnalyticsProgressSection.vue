@@ -18,16 +18,8 @@
   >
     <div class="progress-header">
       <div class="progress-title">
-        <i :class="
-          (analyzing || analyzingCodeSmells)
-            ? 'fas fa-spinner fa-spin'
-            : progressStatus.includes('completed') || progressStatus.includes('complete')
-              ? 'check-circle'
-              : progressStatus.includes('failed') || progressStatus.includes('cancelled')
-                ? 'times-circle'
-                : 'info-circle'
-        "></i>
-        {{ analyzing ? $t('analytics.codebase.progress.indexingInProgress') : analyzingCodeSmells ? codeSmellsProgressTitle : $t('analytics.codebase.progress.indexingStatus') }}
+        <Icon :name="analyzing || analyzingCodeSmells ? 'spinner' : stateIcon(progressState)" :spin="analyzing || analyzingCodeSmells" />
+        {{ analyzing ? $t('analytics.codebase.progress.indexingInProgress') : analyzingCodeSmells ? codeSmellsProgressTitle : idleHeading }}
       </div>
       <div v-if="currentJobId && analyzing" class="job-id">{{ $t('analytics.codebase.progress.job') }}: {{ currentJobId.substring(0, 8) }}...</div>
     </div>
@@ -102,7 +94,7 @@
   <div v-if="scanRunner.running.value || scanRunner.results.value.length > 0" class="scan-runner-progress">
     <div class="scan-runner-header">
       <span class="scan-runner-title">
-        <i :class="scanRunner.running.value ? 'fas fa-spinner fa-spin' : 'check-circle'"></i>
+        <Icon :name="scanRunner.running.value ? 'spinner' : 'check-circle'" :spin="scanRunner.running.value" />
         {{ $t('analytics.codebase.scanRunner.title') }}
       </span>
       <span class="scan-runner-count">
@@ -119,13 +111,7 @@
         class="scan-runner-item"
         :class="'scan-' + result.status"
       >
-        <i :class="{
-          'fas fa-spinner fa-spin': result.status === 'running',
-          'check': result.status === 'completed',
-          'times': result.status === 'failed',
-          'forward': result.status === 'skipped',
-          'clock': result.status === 'pending',
-        }"></i>
+        <Icon :name="SCAN_ICONS[result.status]" :spin="result.status === 'running'" />
         <span class="scan-label">{{ result.label }}</span>
         <span v-if="result.durationMs != null" class="scan-duration">{{ result.durationMs }}ms</span>
         <span v-if="result.error" class="scan-error">{{ result.error }}</span>
@@ -147,10 +133,13 @@
  * Issue #1579: Extracted from CodebaseAnalytics.vue
  */
 
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import RunStateNotice from './RunStateNotice.vue'
-import type { ScanRunnerReturn } from '@/composables/useAnalyticsScanRunner'
+import type { AnalyticsProgressState } from '@/composables/analytics/useAnalyticsProgressState'
+import type { ScanRunnerReturn, ScanStatus } from '@/composables/useAnalyticsScanRunner'
 
 interface JobPhase {
   id: string
@@ -175,10 +164,11 @@ interface JobStatsData {
   items_stored: number
 }
 
-defineProps<{
+const props = withDefaults(defineProps<{
   analyzing: boolean
   analyzingCodeSmells: boolean
   progressStatus: string
+  progressState?: AnalyticsProgressState
   progressPercent: number
   currentJobId: string | null
   jobPhases: JobPhasesData | null
@@ -186,11 +176,47 @@ defineProps<{
   jobStats: JobStatsData | null
   scanRunner: ScanRunnerReturn
   codeSmellsProgressTitle: string
-}>()
+}>(), { progressState: 'idle' })
+
+const { t } = useI18n()
 
 defineEmits<{
   stop: []
 }>()
+
+const STATE_ICONS: Partial<Record<AnalyticsProgressState, IconName>> = {
+  panelsLoaded: 'check-circle',
+  indexingCompleted: 'check-circle',
+  scansCompleted: 'check-circle',
+  scansPartial: 'times-circle',
+  panelsPartial: 'times-circle',
+  panelsFailed: 'times-circle',
+  indexingFailed: 'times-circle',
+  indexingCancelled: 'times-circle',
+  exportFailed: 'times-circle',
+}
+
+const SCAN_ICONS: Record<ScanStatus, IconName> = {
+  running: 'spinner',
+  completed: 'check',
+  failed: 'times',
+  skipped: 'forward',
+  pending: 'clock',
+}
+
+const PANEL_STATES: AnalyticsProgressState[] = ['panelsLoaded', 'panelsPartial', 'panelsFailed']
+
+/** The icon comes from the state enum, never from substrings of the translated text (#23115). */
+function stateIcon(state: AnalyticsProgressState): IconName {
+  return STATE_ICONS[state] ?? 'info-circle'
+}
+
+/** The heading says what the line counts: panel loads after a scan, the indexing status otherwise. */
+const idleHeading = computed(() =>
+  PANEL_STATES.includes(props.progressState)
+    ? t('analytics.codebase.progress.panelsStatus')
+    : t('analytics.codebase.progress.indexingStatus'),
+)
 
 /** Get icon class for a job phase based on its status. */
 function getPhaseIcon(status: string): IconName {
@@ -330,8 +356,9 @@ function getPhaseIcon(status: string): IconName {
   border: 1px solid var(--border-default);
 }
 
-.phase-item i {
-  font-size: 0.9em;
+.phase-item .icon {
+  width: 0.9em;
+  height: 0.9em;
 }
 
 /* Batch Progress */
@@ -394,10 +421,10 @@ function getPhaseIcon(status: string): IconName {
   font-size: 0.85em;
 }
 
-.live-stats .stat-item i {
+.live-stats .stat-item .icon {
   color: var(--chart-blue);
   width: 16px;
-  text-align: center;
+  height: 16px;
 }
 
 /* Scan Runner Progress (#1418) */
@@ -452,7 +479,7 @@ function getPhaseIcon(status: string): IconName {
   background: var(--bg-tertiary);
 }
 .scan-runner-item.scan-completed { color: var(--color-success); }
-.scan-runner-item.scan-failed { color: var(--color-error); }
+.scan-runner-item.scan-failed { color: var(--alert-text); }
 .scan-runner-item.scan-running { color: var(--color-info); }
 .scan-runner-item.scan-skipped { color: var(--text-tertiary); }
 .scan-runner-item.scan-pending { color: var(--text-secondary); }
@@ -467,7 +494,7 @@ function getPhaseIcon(status: string): IconName {
   font-size: var(--text-xs);
 }
 .scan-error {
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: var(--text-xs);
   max-width: 200px;
   overflow: hidden;

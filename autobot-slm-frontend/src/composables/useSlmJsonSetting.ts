@@ -22,11 +22,13 @@
  */
 
 import { ref, type Ref } from 'vue'
-import { getSetting, upsertSetting } from '@/utils/slmSettingsApi'
+import { getSetting, StaleSettingError, upsertSetting } from '@/utils/slmSettingsApi'
 
 export interface SlmJsonSetting<T> {
   saving: Ref<boolean>
   saved: Ref<boolean>
+  /** The last save was refused because someone else changed the setting since `load` (#18493); `load` again to resolve. */
+  conflict: Ref<boolean>
   /** GET the setting; returns the parsed JSON value, or null when the key is absent (404); other failures throw. */
   load: () => Promise<T | null>
   /** PUT the setting (falling back to POST on 404); returns whether it succeeded. */
@@ -36,8 +38,10 @@ export interface SlmJsonSetting<T> {
 export function useSlmJsonSetting<T>(key: string): SlmJsonSetting<T> {
   const saving = ref(false)
   const saved = ref(false)
+  const conflict = ref(false)
 
   async function load(): Promise<T | null> {
+    conflict.value = false
     const setting = await getSetting(key)
     if (setting === null) {
       return null
@@ -48,6 +52,7 @@ export function useSlmJsonSetting<T>(key: string): SlmJsonSetting<T> {
   async function save(payload: T, description: string): Promise<boolean> {
     saving.value = true
     saved.value = false
+    conflict.value = false
     try {
       const ok = await upsertSetting(key, {
         value: JSON.stringify(payload),
@@ -55,10 +60,14 @@ export function useSlmJsonSetting<T>(key: string): SlmJsonSetting<T> {
       })
       saved.value = ok
       return ok
+    } catch (e) {
+      if (!(e instanceof StaleSettingError)) throw e
+      conflict.value = true
+      return false
     } finally {
       saving.value = false
     }
   }
 
-  return { saving, saved, load, save }
+  return { saving, saved, conflict, load, save }
 }

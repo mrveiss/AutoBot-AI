@@ -1,0 +1,12 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Loads nothing but this role's defaults/main.yml. A playbook that needs the role's names without running the
+# role includes it with `tasks_from: load_defaults` and `public: true`: the names arrive at role-default
+# precedence, so an inventory override still wins (a play's vars_files would outrank it) (#18395).
+- name: "slm_manager | Defaults loaded (no changes)"
+  ansible.builtin.debug:
+    msg: "slm_manager role defaults loaded"
+    verbosity: 2

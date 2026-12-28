@@ -18,6 +18,7 @@ from agents.development_speedup_agent import (
     analyze_codebase,
     find_duplicates,
 )
+from api.codebase_analytics.endpoints.shared import authorize_source_access
 from api.dev_speedup_analysis import ANALYSIS_TYPE_HANDLERS, VALID_ANALYSIS_TYPES, get_dev_speedup_agent
 from api.dev_speedup_templates import CODE_TEMPLATES
 from api.schemas_code import (
@@ -36,12 +37,13 @@ from api.schemas_code import (
     DevSpeedupTemplatesResponse,
 )
 from api.schemas_common import DataResponse
-from auth_middleware import get_current_user
+from api.source_scope import SourceIdQuery, is_analysis_scope
+from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 
-router = APIRouter(dependencies=[Depends(get_current_user)])
+router = APIRouter(dependencies=[Depends(check_admin_permission)])
 logger = get_logger(__name__)
 
 # Redis list of recent developer-speedup actions, newest first (#10502).
@@ -72,16 +74,15 @@ async def analyze_codebase_endpoint(request: DevelopmentSpeedupAnalysisRequest):
     - refactoring: Refactoring opportunities only
     - quality: Code quality consistency only
     """
+    # Issue #336: Dispatch table lookup replaces elif chain
+    handler = ANALYSIS_TYPE_HANDLERS.get(request.analysis_type)
+    if handler is None:  # validated outside the try: a 400 must not become a 500
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid analysis_type. Must be one of: {VALID_ANALYSIS_TYPES}",
+        )
     try:
         logger.info("Starting %s analysis: %s", request.analysis_type, request.root_path)
-
-        # Issue #336: Dispatch table lookup replaces elif chain
-        handler = ANALYSIS_TYPE_HANDLERS.get(request.analysis_type)
-        if handler is None:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Invalid analysis_type. Must be one of: {VALID_ANALYSIS_TYPES}",
-            )
 
         result = await handler(request.root_path)
 
@@ -346,19 +347,18 @@ async def analyze_quality_endpoint(
     Checks for naming conventions, documentation consistency,
     and other code quality metrics.
     """
+    # Validated outside the try: a 400 must not become a 500 (Issue #380: module-level constant)
+    if severity and severity not in _VALID_SEVERITIES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid severity. Must be one of: {sorted(_VALID_SEVERITIES)}",
+        )
     try:
         logger.info("Analyzing code quality in: %s", path)
 
         result = await get_dev_speedup_agent().analyze_code_quality_consistency(path)
 
-        # Filter by severity if specified (Issue #380: use module-level constant)
         if severity:
-            if severity not in _VALID_SEVERITIES:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Invalid severity. Must be one of: {sorted(_VALID_SEVERITIES)}",
-                )
-
             filtered_issues = [issue for issue in result.get("quality_issues", []) if issue.get("severity") == severity]
             result["quality_issues"] = filtered_issues
             result["total_issues"] = len(filtered_issues)
@@ -449,18 +449,22 @@ async def get_recommendations_endpoint(path: str = Query(..., description="Root 
     operation="get_development_speedup_status",
     error_code_prefix="DEVELOPMENT_SPEEDUP",
 )
-async def get_development_speedup_status():
+async def get_development_speedup_status(source_id: SourceIdQuery, user=Depends(get_current_user)):
     """
-    Get development speedup system status.
+    Get development speedup system status; the search index is ONE scope's (#20402).
+
+    The scope is a registered source (visibility-checked) or the root-derived scope an analysis indexed.
 
     Returns information about NPU availability, Redis connection,
     and analysis capabilities.
     """
+    if not is_analysis_scope(source_id):  # the admin gate covers analysis scopes; a source must be visible
+        await authorize_source_access(source_id, user)  # outside the try: a 404 must stay a 404
     try:
-        from agents.npu_code_search_agent import npu_code_search
+        from agents.npu_code_search_agent import get_npu_code_search
 
         # Get NPU and search status
-        search_status = await npu_code_search.get_index_status()
+        search_status = await get_npu_code_search().get_index_status(source_id)
 
         return JSONResponse(
             status_code=200,
@@ -478,19 +482,8 @@ async def get_development_speedup_status():
                         "refactoring",
                         "quality",
                     ],
-                    "supported_languages": [
-                        "python",
-                        "javascript",
-                        "typescript",
-                        "java",
-                        "cpp",
-                        "c",
-                        "csharp",
-                        "ruby",
-                        "go",
-                        "rust",
-                        "php",
-                    ],
+                    "supported_languages": ["python", "javascript", "typescript", "java", "cpp", "c", "csharp"]
+                    + ["ruby", "go", "rust", "php"],
                 },
                 "search_index": search_status,
                 "thresholds": {

@@ -57,7 +57,7 @@ pytestmark = pytest.mark.skipif(
     os.environ.get(_SMOKE_ENV) != "1" or not _docker_ready(),
     reason=(
         f"code-exec Docker smoke: set {_SMOKE_ENV}=1 and provide a reachable "
-        f"daemon with the {_SANDBOX_IMAGE} image (gate for #11568 before enabling)"
+        f"daemon with the {_SANDBOX_IMAGE} image (on-box gate before AUTOBOT_CODEEXEC_ENABLED is set true)"
     ),
 )
 

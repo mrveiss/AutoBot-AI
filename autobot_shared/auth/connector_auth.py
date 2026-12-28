@@ -44,6 +44,15 @@ class BasicAuth:
 
 
 @dataclass
+class ConnectionStringAuth:
+    """A connection string that embeds its own password (database connector, #22629)."""
+
+    connection_string: str
+
+    __sensitive_fields__: ClassVar[frozenset] = frozenset({"connection_string"})
+
+
+@dataclass
 class OAuthRefreshAuth:
     """OAuth 2.0 client-credentials / refresh-token flow."""
 
@@ -61,6 +70,7 @@ _AUTH_TYPES_BY_NAME: dict = {
     "BearerAuth": BearerAuth,
     "ApiKeyAuth": ApiKeyAuth,
     "BasicAuth": BasicAuth,
+    "ConnectionStringAuth": ConnectionStringAuth,
     "OAuthRefreshAuth": OAuthRefreshAuth,
 }
 

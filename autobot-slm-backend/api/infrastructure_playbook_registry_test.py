@@ -33,15 +33,16 @@ import pytest
 _BACKEND_ROOT = Path(__file__).resolve().parent.parent
 _ANSIBLE_DIR = _BACKEND_ROOT / "ansible"
 _SOURCE = (_BACKEND_ROOT / "api" / "infrastructure.py").read_text(encoding="utf-8")
+_CATALOG_SOURCE = (_BACKEND_ROOT / "api" / "infrastructure_catalog.py").read_text(encoding="utf-8")
 
 
 def _registry_entries() -> list[tuple[str, str]]:
-    """(id, playbook_file) for every PlaybookInfo the module declares.
+    """(id, playbook_file) for every PlaybookInfo the catalogue declares.
 
-    Parsed from source rather than imported: `api/infrastructure.py` pulls in
-    the whole backend, and this rule is about what the file declares.
+    Parsed from source rather than imported: this rule is about what the file
+    declares.
     """
-    tree = ast.parse(_SOURCE)
+    tree = ast.parse(_CATALOG_SOURCE)
     entries = []
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "PlaybookInfo"):
@@ -128,7 +129,10 @@ def test_the_ansible_config_named_is_the_repo_one():
     for node in ast.walk(func):
         if isinstance(node, ast.Dict):
             for key, value in zip(node.keys, node.values):
-                if isinstance(key, ast.Constant) and key.value == "ANSIBLE_CONFIG":
+                named = isinstance(key, ast.Constant) and key.value == "ANSIBLE_CONFIG"
+                # ``**ansible_config_env(<dir>)`` sets it too (#23838); services/ansible_utils owns that name
+                spread = key is None and getattr(getattr(value, "func", None), "id", None) == "ansible_config_env"
+                if named or spread:
                     env_value = value
     assert env_value is not None, "ANSIBLE_CONFIG is no longer set in the environment dict"
     assert any(

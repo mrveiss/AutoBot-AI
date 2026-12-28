@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class SSOProviderCreate(BaseModel):
@@ -58,8 +58,7 @@ class SSOProviderResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class SSOProviderListResponse(BaseModel):
@@ -115,8 +114,7 @@ class SSOProviderHealthResponse(BaseModel):
     health_status: str  # healthy | warning | error | unknown
     secret_staleness: dict[str, Any] | None = None  # from sso_rotation.check_staleness (#10154)
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # ---------------------------------------------------------------------------

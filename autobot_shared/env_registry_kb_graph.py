@@ -1,15 +1,16 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
 """Knowledge-graph bucket-section AUTOBOT_* environment variable registrations (#20945), plus the Chroma
-write-lease ones (#20992) and the category quarantine index rebuild one (#21957).
+write-lease ones (#20992), the category quarantine index rebuild one (#21957) and the category stale-id
+sweep ones (#22223), and the paged-read / IVFPQ-build ones (#23426).
 
-Sibling of ``env_registry_knowledge`` (which sits at the 600-line ceiling), imported by
+Sibling of ``env_registry_knowledge`` (which sat at the 600-line ceiling), imported by
 ``env_registry`` itself like every split module, so registration happens whenever it loads.
 """
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -169,5 +170,160 @@ register_env_var(
         ),
         component="knowledge",
         range=(1, 50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CATEGORY_STALE_IDS_PER_PROPOSAL",
+        type=int,
+        default=200,
+        description=(
+            "Stale category-membership ids carried by one cleanup proposal; a larger sweep is split "
+            "across proposals (services/category_stale_ids_proposals.py, #22223)."
+        ),
+        component="knowledge",
+        range=(1, 5000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CATEGORY_STALE_SWEEP_BATCH",
+        type=int,
+        default=500,
+        description=(
+            "Category-membership ids checked against the durable fact store per query during the "
+            "stale-id sweep (knowledge/category_stale_ids.py, #22223)."
+        ),
+        component="knowledge",
+        range=(1, 10000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHROMA_METADATA_PAGE_SIZE",
+        type=int,
+        default=2000,
+        description=(
+            "Rows per page when a full-collection read asks only for ids or metadata "
+            "(utils/chroma_paging.py, #23426). No read is ever issued without a limit."
+        ),
+        component="knowledge",
+        range=(1, 100000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHROMA_EMBEDDING_PAGE_SIZE",
+        type=int,
+        default=1000,
+        description=(
+            "Rows per page when a full-collection read asks for embeddings (utils/chroma_paging.py, #23426). "
+            "Smaller than the metadata page because each row carries a whole vector."
+        ),
+        component="knowledge",
+        range=(1, 50000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_IVFPQ_TRAIN_SAMPLE",
+        type=int,
+        default=100000,
+        description=(
+            "Most vectors the IVFPQ build trains on (utils/faiss_ivfpq_builder.py, #23426). "
+            "The build reads them from pages and never holds the whole collection."
+        ),
+        component="knowledge",
+        range=(1000, 5000000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_IVFPQ_COUNT_TOLERANCE_PCT",
+        type=int,
+        default=5,
+        description=(
+            "How far, in percent of the live collection size, a persisted IVFPQ index may differ from it "
+            "(utils/faiss_ivfpq_builder.py, #23426). Outside it, or with an ids sidecar that does not match the "
+            "index, the index is rebuilt."
+        ),
+        component="knowledge",
+        range=(0, 100),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_IVFPQ_BUILD_ATTEMPTS",
+        type=int,
+        default=3,
+        description=(
+            "Attempts the startup IVFPQ build task makes when the search engine build fails "
+            "(initialization/ivfpq_warmup.py, #23426). Each failure is logged; after the last one it is raised."
+        ),
+        component="knowledge",
+        range=(1, 10),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_IVFPQ_BUILD_BACKOFF_S",
+        type=int,
+        default=30,
+        description=(
+            "Seconds before the second startup IVFPQ build attempt; it doubles on each further attempt "
+            "(initialization/ivfpq_warmup.py, #23426)."
+        ),
+        component="knowledge",
+        range=(1, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SEMANTIC_CACHE_CLEAR_BATCH",
+        type=int,
+        default=500,
+        description=(
+            "ChromaDB ids deleted per call when the semantic query cache is cleared "
+            "(services/semantic_query_cache.py, #23426)."
+        ),
+        component="knowledge",
+        range=(1, 10000),
+    )
+)
+
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SOURCE_GRAPH_PURGE_TIMEOUT_SECONDS",
+        type=float,
+        default=20.0,
+        description=(
+            "Seconds the code-graph purge of a deleted code source may take before it is abandoned and the "
+            "removal is proposed for approval instead."
+        ),
+        component="backend",
+    )
+)
+
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS",
+        type=float,
+        default=5.0,
+        description=(
+            "Seconds shutdown waits for the cleanup of deleted code sources that is still running. It runs after "
+            "uvicorn's graceful wait and shares what the unit's stop timeout leaves with every other shutdown step."
+        ),
+        component="backend",
     )
 )

@@ -20,9 +20,12 @@ from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX, reserved_fact_id_error
 from autobot_shared.logging_manager import get_logger
-from knowledge.category_quarantine import sync_fact_quarantine, unindex_deleted_fact
+from autobot_shared.redis_utils import decode_redis_value
+from knowledge.category_quarantine import sync_fact_quarantine
 from knowledge.embedding_space_binding import current_space
 from knowledge.fact_aggregate import invalidates_fact_rows
+from knowledge.fact_content_hash import FactContentHashMixin
+from knowledge.fact_delete import FACT_NOT_FOUND, FactDeleteMixin, delete_fact_vector
 from knowledge.fact_projection import FactProjectionMixin
 from knowledge.fact_redis_codec import (  # noqa: F401 -- names stay patchable here
     _apply_usage_fields,
@@ -30,14 +33,20 @@ from knowledge.fact_redis_codec import (  # noqa: F401 -- names stay patchable h
 )
 from knowledge.fact_sharing import FactSharingMixin
 from knowledge.fact_stream import collect_facts, stream_facts
-from knowledge.ingest_sanitize import guard_update, sanitize_fact_content, sanitize_update_metadata
+from knowledge.ingest_sanitize import (
+    guard_update,
+    merge_update_metadata,
+    sanitize_fact_content,
+    sanitize_update_metadata,
+)
 from knowledge.long_fact_embedding import embed_in_windows, window_metadata, with_window_metadata
 from knowledge.ownership_index import index_ownership, ownership_changed, reindex_ownership
 from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
-from knowledge.write_scope import guard_caller_metadata
+from knowledge.serving import SUPERSEDED_WHERE
+from knowledge.where_combine import and_where
+from knowledge.write_scope import guard_caller_metadata, reserved_category_error
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
     from llama_index.core import VectorStoreIndex
     from llama_index.vector_stores.chroma import ChromaVectorStore
@@ -198,15 +207,14 @@ async def _generate_embedding_with_npu_fallback(
             (fast-fail) so inline user-facing paths never stall behind a downed
             backend; the background reconcile path passes a higher count to retry.
 
-    Returns:
-        Embedding vector. Empty list if all backends fail (callers downstream
-        in this module already tolerate empty/None embeddings via try/except).
+    Raises:
+        EmbeddingUnavailableError: all backends failed (#22373); ``embed_in_windows`` turns it into the
+            empty result the write paths record.
     """
     from services.npu_client import generate_embedding_with_fallback
 
     # #19379: callers pass the model of the space the KB is bound to; None means the active model.
-    embedding = await generate_embedding_with_fallback(text, model_name=model_name, max_attempts=max_attempts)
-    return embedding or []
+    return await generate_embedding_with_fallback(text, model_name=model_name, max_attempts=max_attempts)
 
 
 async def _generate_embeddings_batch_with_npu_fallback(
@@ -358,7 +366,7 @@ def _apply_provenance_defaults(metadata: Dict[str, Any]) -> None:
             metadata[field] = default
 
 
-class FactsMixin(FactProjectionMixin, FactSharingMixin):
+class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, FactSharingMixin):
     """
     Facts management mixin for knowledge base.
 
@@ -379,7 +387,6 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
 
     # Type hints for attributes from base class
     redis_client: "redis.Redis"
-    _aioredis_client: "aioredis.Redis"
     vector_store: "ChromaVectorStore"
     vector_index: "VectorStoreIndex"
     initialized: bool
@@ -401,7 +408,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         except Exception as exc:
             logger.warning("BM25 stats refresh scheduling failed: %s", exc)
 
-    async def _find_duplicate(self, content: str, threshold: float = 0.92) -> Dict[str, Any] | None:
+    async def _find_duplicate(self, content: str, threshold: float = 0.92, answers=None) -> Dict[str, Any] | None:
         """Check ChromaDB for near-duplicate content before inserting.
 
         Issue #3788: Semantic similarity guard for individual fact writes.
@@ -413,6 +420,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         Args:
             content: Candidate fact text to check.
             threshold: Minimum similarity score to consider a duplicate (0.5-1.0).
+            answers: Awaitable predicate on a hit's metadata: whether that fact may answer this write (#18122).
 
         Returns:
             Metadata dict of the existing fact if a near-duplicate is found,
@@ -427,8 +435,8 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             results = await asyncio.to_thread(
                 chroma_collection.query,
                 query_embeddings=[embedding],
-                n_results=3,
-                where=without_quarantine(),  # a quarantined fact is not a duplicate, and its id is not returned
+                n_results=3 if answers is None else 10,  # hits this writer may not be answered by are skipped
+                where=and_where(without_quarantine(), SUPERSEDED_WHERE),  # neither quarantined nor superseded (#22617)
                 include=["metadatas", "distances"],
             )
             ids = (results.get("ids") or [[]])[0]
@@ -439,6 +447,8 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
                 if similarity >= threshold:
                     meta = metadatas[i] if i < len(metadatas) else {}
                     meta.setdefault("id", ids[i] if i < len(ids) else "?")
+                    if answers is not None and not await answers(meta):
+                        continue
                     logger.debug(
                         "_find_duplicate: similarity=%.4f >= threshold=%.4f, id=%s",
                         similarity,
@@ -448,64 +458,6 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
                     return meta
         except Exception as exc:
             logger.debug("_find_duplicate: query failed, skipping check: %s", exc)
-        return None
-
-    async def _check_for_duplicates(
-        self, content: str, metadata: Dict[str, Any], *, hash_content: str | None = None
-    ) -> Dict[str, Any] | None:
-        """
-        Check for duplicate facts by unique_key, content hash, or semantic similarity.
-
-        Issue #281: Extracted helper for duplicate detection.
-        Issue #3788: Added semantic similarity check via ChromaDB.
-
-        Args:
-            content: Fact content text (redacted -- what will actually be stored/embedded;
-                used for the semantic-similarity check, which should compare against what
-                stored embeddings actually represent)
-            metadata: Fact metadata dict
-            hash_content: What the exact-hash duplicate check hashes, if different from
-                `content` (#13708 round 4) -- the caller's raw, pre-redaction submission,
-                so two different secrets that both redact to the same placeholder don't
-                collide into a false "duplicate". Defaults to `content` when not given.
-
-        Returns:
-            Duplicate result dict if found, None otherwise
-        """
-        # Check for duplicates using unique_key if provided
-        if "unique_key" in metadata:
-            existing = await self._find_fact_by_unique_key(metadata["unique_key"])
-            if existing:
-                logger.info("Duplicate detected via unique_key: %s", metadata["unique_key"])
-                return {
-                    "status": "duplicate",
-                    "fact_id": existing["fact_id"],
-                    "message": "Fact already exists with this unique key",
-                }
-
-        # Check for content duplicates (exact hash match)
-        existing_id = await self._find_existing_fact(hash_content if hash_content is not None else content, metadata)
-        if existing_id:
-            logger.info("Duplicate content detected: %s", existing_id)
-            return {
-                "status": "duplicate",
-                "fact_id": existing_id,
-                "message": "Fact with identical content already exists",
-            }
-
-        # Issue #3788: Semantic similarity check against ChromaDB
-        from autobot_shared.ssot_config import config as _cfg
-
-        existing_meta = await self._find_duplicate(content, threshold=_cfg.cache.l2.kb_dedup_threshold)
-        if existing_meta:
-            dup_id = existing_meta.get("fact_id") or existing_meta.get("id", "?")
-            logger.info("Near-duplicate fact detected via semantic check: %s", dup_id)
-            return {
-                "status": "duplicate",
-                "fact_id": dup_id,
-                "message": "Near-duplicate fact already exists (semantic similarity)",
-            }
-
         return None
 
     async def _project_fact_to_redis(
@@ -719,7 +671,13 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         return metadata
 
     async def _store_and_vectorize_fact(
-        self, fact_id: str, content: str, metadata: Dict[str, Any], *, hash_content: str | None = None
+        self,
+        fact_id: str,
+        content: str,
+        metadata: Dict[str, Any],
+        *,
+        hash_content: str | None = None,
+        is_new: bool = True,
     ) -> Dict[str, Any]:
         """Record the fact durably, then project it into Redis and ChromaDB.
 
@@ -732,6 +690,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             hash_content: raw, pre-redaction content for the dedup content-hash
                 (#13708 round 4) -- see _check_for_duplicates for why. Defaults
                 to `content` (post-redaction) when not given.
+            is_new: False when *fact_id* had a text before, so that it is not counted twice (#23881).
         """
         # Lazy: fact_store pulls SQLAlchemy, absent from the startup-import smoke env.
         from knowledge import fact_store
@@ -744,10 +703,8 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         await fact_store.persist_fact(fact_id, content, metadata, hash_content=resolved_hash_content)
         await self._project_fact_to_redis(fact_id, content, metadata, hash_content=resolved_hash_content)
         await self._vectorize_fact_in_chromadb(fact_id, content, metadata)
-        await asyncio.gather(
-            self._increment_stat("total_facts"),
-            self._increment_stat("total_vectors"),
-        )
+        if is_new:
+            await asyncio.gather(self._increment_stat("total_facts"), self._increment_stat("total_vectors"))
         self._schedule_bm25_refresh()
         # #13708 round 4: callers that need to do something ELSE with the content
         # after storing it (bulk.py's backup restore is the one that does) must
@@ -756,8 +713,15 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         return {"status": "success", "fact_id": fact_id, "action": "created", "content": content}
 
     @invalidates_fact_rows
-    async def store_fact(self, content: str, metadata: Dict[str, Any] = None, fact_id: str = None) -> Dict[str, Any]:
-        """Store a new fact in Redis and vectorize it (Issue #398: refactored)."""
+    async def store_fact(
+        self, content: str, metadata: Dict[str, Any] = None, fact_id: str = None, *, near_match: bool = False
+    ) -> Dict[str, Any]:
+        """Store a fact and vectorize it (Issue #398: refactored). A *fact_id* that has a text gets this one instead.
+
+        Only identical text, or the same ``unique_key``, is answered ``duplicate``. With *near_match* a similar fact
+        answers too, and these words are then NOT stored: right for a single statement that a second wording adds
+        nothing to (#3788), never for the text of a source (#23881).
+        """
         self.ensure_initialized()
         if error := reserved_fact_id_error(fact_id):  # #17530: the only rejected ids; other colon ids are valid
             return error
@@ -771,14 +735,20 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             return {"status": "error", "message": "Empty content, or nothing left after injection sanitizing"}
 
         try:
+            replaced = await self._fact_to_replace(fact_id) if fact_id else None
             fact_id = fact_id or str(uuid.uuid4())
             metadata = self._prepare_fact_metadata(fact_id, metadata, content)
 
-            duplicate_result = await self._check_for_duplicates(content, metadata, hash_content=raw_content)
+            duplicate_result = await self._check_for_duplicates(
+                content, metadata, hash_content=raw_content, near_match=near_match
+            )
             if duplicate_result:
                 return duplicate_result
 
-            return await self._store_and_vectorize_fact(fact_id, content, metadata, hash_content=raw_content)
+            async with self._replacing(fact_id, replaced, metadata):
+                return await self._store_and_vectorize_fact(
+                    fact_id, content, metadata, hash_content=raw_content, is_new=replaced is None
+                )
 
         except Exception as e:
             logger.error("Failed to store fact: %s", e)
@@ -810,7 +780,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             fact_info = await self._get_fact_for_vectorization(fact_id)
 
             if fact_info is None:
-                return {"status": "error", "message": "Fact not found"}
+                return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
             if "error" in fact_info:
                 return {"status": "error", "message": fact_info["error"]}
 
@@ -849,41 +819,34 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
 
         Returns:
             Dict with fact data or None if not found
+
+        A store error propagates (#22373): it is not "not found".
         """
-        try:
-            fact_key = "fact:%s" % fact_id
-            fact_data = self.redis_client.hgetall(fact_key)
+        fact_key = "fact:%s" % fact_id
+        fact_data = self.redis_client.hgetall(fact_key)
 
-            if not fact_data:
-                return None
-
-            # Decode data
-            decoded = {}
-            for key, value in fact_data.items():
-                k = key.decode("utf-8") if isinstance(key, bytes) else key
-                v = value.decode("utf-8") if isinstance(value, bytes) else value
-                decoded[k] = v
-
-            # Parse metadata
-            metadata = {}
-            if "metadata" in decoded:
-                try:
-                    raw = decoded["metadata"]
-                    metadata = raw if isinstance(raw, dict) else json.loads(raw)
-                except (json.JSONDecodeError, TypeError):
-                    pass
-
-            _apply_usage_fields(decoded, metadata)
-            return {
-                "fact_id": fact_id,
-                "content": decoded.get("content", ""),
-                "metadata": metadata,
-                "timestamp": decoded.get("timestamp", ""),
-            }
-
-        except Exception as e:
-            logger.error("Error retrieving fact %s: %s", fact_id, e)
+        if not fact_data:
             return None
+
+        # Decode data
+        decoded = {decode_redis_value(k): decode_redis_value(v) for k, v in fact_data.items()}
+
+        # Parse metadata
+        metadata = {}
+        if "metadata" in decoded:
+            try:
+                raw = decoded["metadata"]
+                metadata = raw if isinstance(raw, dict) else json.loads(raw)
+            except (json.JSONDecodeError, TypeError):
+                pass
+
+        _apply_usage_fields(decoded, metadata)
+        return {
+            "fact_id": fact_id,
+            "content": decoded.get("content", ""),
+            "metadata": metadata,
+            "timestamp": decoded.get("timestamp", ""),
+        }
 
     async def record_fact_access(self, fact_ids: List[str]) -> None:
         """Schedule a non-blocking usage bump for surfaced facts (A1, #12552).
@@ -949,7 +912,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             return None
 
         # Extract fact_id from key
-        fact_id = key.split(":", 1)[-1] if isinstance(key, str) else key.decode("utf-8").split(":", 1)[-1]
+        fact_id = decode_redis_value(key).split(":", 1)[-1]
 
         # Decode data using helper
         decoded = _decode_redis_hash(fact_data)
@@ -974,6 +937,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         collection: str | None = None,
         include_quarantined: bool = False,
         audit_actor: str | None = None,
+        raise_on_error: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Retrieve facts from Redis with optional pagination and filtering.
@@ -1004,16 +968,13 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             raise  # fail closed: an unaudited privileged read is refused, not turned into []
         except Exception as e:
             logger.error("Error retrieving all facts: %s", e)
+            if raise_on_error:  # #22373: for a caller that must tell a failed read from an empty one
+                raise
             return []
 
     def _decode_fact_data(self, fact_data: Dict) -> Dict[str, str]:
         """Decode Redis fact data from bytes (Issue #398: extracted)."""
-        decoded = {}
-        for key, value in fact_data.items():
-            k = key.decode("utf-8") if isinstance(key, bytes) else key
-            v = value.decode("utf-8") if isinstance(value, bytes) else value
-            decoded[k] = v
-        return decoded
+        return {decode_redis_value(k): decode_redis_value(v) for k, v in fact_data.items()}
 
     async def _revectorize_fact(self, fact_id: str, content: str, current_metadata: Dict) -> None:
         """Re-vectorize fact after content update (Issue #398: extracted).
@@ -1026,7 +987,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         sanitized_metadata = _sanitize(with_window_metadata(current_metadata, content))  # #20076
         sanitized_metadata["fact_id"] = fact_id
         space = await current_space(self)  # #19379: one model and its store for the re-vectorize
-        await asyncio.to_thread(space.vector_store.delete, fact_id)
+        await delete_fact_vector(space.vector_store, fact_id)
         embedding = await embed_in_windows(_generate_embedding_with_npu_fallback, content, model_name=space.model)
 
         # Issue #12312: The stale vector was already deleted above; if embedding
@@ -1066,35 +1027,24 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         except Exception as exc:
             logger.warning("Could not sync metadata-only update to ChromaDB for fact %s: %s", fact_id, exc)
 
-    async def _refresh_content_hash(self, fact_id: str, old_content: str, new_content: str) -> None:
-        """Refresh content_hash dedup key when content changes. Issue #1375.
-
-        #17030: old_content is the fact's *currently stored* content, which is
-        REDACTED for any fact that ever held a credential -- the key that was
-        actually set when the fact was created hashed the raw, pre-redaction
-        submission instead, so old_hash below can miss it and leave the true
-        old key orphaned. Raw old content is never retained anywhere to
-        recompute the real key from; see that issue for why this needs a
-        design decision rather than a fix here.
-        """
-        if old_content:
-            old_hash = fact_dedup_key(old_content)
-            await asyncio.to_thread(self.redis_client.delete, "content_hash:%s" % old_hash)
-        new_hash = fact_dedup_key(new_content)
-        await asyncio.to_thread(self.redis_client.set, "content_hash:%s" % new_hash, fact_id)
-
     @invalidates_fact_rows
-    async def update_fact(self, fact_id: str, content: str = None, metadata: Dict[str, Any] = None) -> Dict[str, Any]:
-        """Update an existing fact (Issue #398: refactored)."""
+    async def update_fact(
+        self, fact_id: str, content: str = None, metadata: Dict[str, Any] = None, *, touch: bool = True
+    ) -> Dict[str, Any]:
+        """Update a fact; *metadata* is merged key by key into the stored metadata, never a replacement (#22348).
+
+        ``touch=False`` leaves ``updated_at`` alone: a machine-owned flag is not a user edit (#22384)."""
         self.ensure_initialized()
 
         try:
             fact_key = "fact:%s" % fact_id
             current = await self._read_fact_for_write(fact_id)
             if current is None:
-                return {"status": "error", "message": "Fact not found"}
+                return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
             decoded, current_metadata = current
             previous = await guard_update(self, fact_id, current_metadata)  # #16663 filed-under now; #19517
+            if refused := reserved_category_error(metadata, current_metadata):  # #22348
+                return refused
             # #13708 round 4 review (BLOCK 2): stays None for a metadata-only update, so
             # _durable_update_or_adopt/fact_store fall back to hashing the (unchanged)
             # stored content instead.
@@ -1112,18 +1062,13 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
 
                 current_metadata["content_fingerprint"] = compute_fingerprint(content)
             if metadata is not None:
-                # #13708 round 4: sanitize_fact_content above ran against current_metadata
-                # (deliberately, to keep the fact's own route -- see that call's comment),
-                # never against this caller's OWN metadata, so a URL-shaped field in it
-                # (e.g. a re-fetch updating "source") would merge in unredacted otherwise.
-                metadata = sanitize_update_metadata(metadata)  # #19517: also drops caller-set ownership
-                current_metadata.update(metadata)
-            current_metadata["updated_at"] = datetime.now(tz=timezone.utc).isoformat()
+                metadata = sanitize_update_metadata(metadata)  # #13708 round 4, #19517: redact URLs, drop ownership
+            merge_update_metadata(current_metadata, metadata, touch=touch)
             # #15663: durable row first, then projection — an update that only reached Redis is one a restart undoes.
             if not await self._durable_update_or_adopt(
                 fact_id, decoded["content"], current_metadata, hash_content=raw_new_content
             ):
-                return {"status": "error", "message": "Fact not found"}
+                return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
             await asyncio.to_thread(
                 self.redis_client.hset,
                 fact_key,
@@ -1140,94 +1085,13 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             if content is not None and self.vector_store:
                 await self._revectorize_fact(fact_id, decoded["content"], current_metadata)
             elif metadata is not None and self.vector_store:
-                # Issue #12623: content unchanged but metadata changed (e.g. the
-                # promotion gate) — still must propagate to ChromaDB or a
-                # metadata-filtered search never observes the change.
+                # #12623: a metadata-only change must reach ChromaDB too, or a filtered search never observes it.
                 await self._sync_fact_metadata_in_chromadb(fact_id, current_metadata)
 
             return {"status": "success", "fact_id": fact_id, "action": "updated"}
 
         except Exception as e:
             logger.error("Failed to update fact %s: %s", fact_id, e)
-            return {"status": "error", "message": "Knowledge operation failed"}
-
-    async def _cleanup_fact_mappings(self, fact_id: str, content: str, metadata: Dict[str, Any]) -> None:
-        """Clean up Redis mappings for a deleted fact. Issue #620 and #688.
-
-        Removes content hash, unique key, session tracking mappings, and
-        ownership indexes to prevent memory leaks.
-
-        Args:
-            fact_id: ID of the fact being deleted
-            content: Fact content for hash cleanup
-            metadata: Fact metadata for unique key cleanup
-        """
-        if content:
-            await asyncio.to_thread(self.redis_client.delete, "content_hash:%s" % fact_dedup_key(content))
-
-        if unique_key := metadata.get("unique_key"):
-            await asyncio.to_thread(self.redis_client.delete, "unique_key:man_page:%s" % unique_key)
-
-        await asyncio.to_thread(self.redis_client.delete, "%s%s" % (FACT_ORIGIN_SESSION_PREFIX, fact_id))
-        # Issue #688: Clean up ownership indexes
-        if getattr(self, "ownership_manager", None):  # #16685: None when not initialised -- skip, never crash
-            await self.ownership_manager.cleanup_ownership_indexes(fact_id, metadata)
-
-    async def _delete_fact_from_vector_store(self, fact_id: str) -> None:
-        """Delete fact from ChromaDB vector store. Issue #620.
-
-        Args:
-            fact_id: ID of the fact to delete from vector store
-        """
-        if self.vector_store:
-            try:
-                await asyncio.to_thread(self.vector_store.delete, fact_id)
-            except Exception as e:
-                logger.warning("Could not delete vector for fact %s: %s", fact_id, e)
-
-    @invalidates_fact_rows
-    async def delete_fact(self, fact_id: str, *, _skip_bm25_refresh: bool = False) -> dict:
-        """Delete a fact from Redis and ChromaDB. Issue #620.
-
-        Args:
-            fact_id: ID of the fact to delete
-            _skip_bm25_refresh: If True, skip per-item BM25 stats
-                refresh. Callers doing bulk deletes should set this
-                and call ``_schedule_bm25_refresh()`` once after the
-                batch completes (#2079).
-
-        Returns:
-            Dict with status
-        """
-        self.ensure_initialized()
-
-        try:
-            current = await self._read_fact_for_write(fact_id)
-            if current is None:
-                return {"status": "error", "message": "Fact not found"}
-
-            decoded, metadata = current
-            content = decoded.get("content", "")
-            # #15663: the row is the fact, so removing it is what makes the delete real; projections after.
-            removed, category_id = await self._durable_delete(fact_id)  # #21984: the category held at the DEL
-            if not removed:
-                return {"status": "error", "message": "Fact not found"}
-            await self._cleanup_fact_mappings(fact_id, content, metadata)
-            await self._delete_fact_from_vector_store(fact_id)
-
-            await asyncio.gather(
-                self._decrement_stat("total_facts"),
-                self._decrement_stat("total_vectors"),
-            )
-            await unindex_deleted_fact(self.redis(), fact_id, category_id)  # #21984: last; logs, never fails the delete
-
-            if not _skip_bm25_refresh:
-                self._schedule_bm25_refresh()
-            logger.info("Deleted fact %s", fact_id)
-            return {"status": "success", "fact_id": fact_id, "action": "deleted"}
-
-        except Exception as e:
-            logger.error("Failed to delete fact %s: %s", fact_id, e)
             return {"status": "error", "message": "Knowledge operation failed"}
 
     # Method references needed from other mixins
@@ -1302,7 +1166,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             fact_ids = await asyncio.to_thread(self.redis_client.smembers, "session:facts:%s" % session_id)
 
             # Decode bytes to strings
-            return [fid.decode("utf-8") if isinstance(fid, bytes) else fid for fid in (fact_ids or [])]
+            return [decode_redis_value(fid) for fid in (fact_ids or [])]
 
         except Exception as e:
             logger.error("Failed to get facts by session %s: %s", session_id, e)
@@ -1324,7 +1188,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             session_id = await asyncio.to_thread(self.redis_client.get, "%s%s" % (FACT_ORIGIN_SESSION_PREFIX, fact_id))
 
             if session_id:
-                return session_id.decode("utf-8") if isinstance(session_id, bytes) else session_id
+                return decode_redis_value(session_id)
             return None
 
         except Exception as e:
@@ -1369,71 +1233,6 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         except Exception as e:
             logger.warning("Failed to batch check important facts: %s", e)
             return set()
-
-    async def _delete_single_fact_for_session(
-        self,
-        fact_id: str,
-        session_id: str,
-        important_ids: set,
-        preserve_important: bool,
-        result: Dict[str, Any],
-    ) -> None:
-        """Delete a single fact during session cleanup (Issue #665: extracted helper).
-
-        Args:
-            fact_id: Fact ID to process
-            session_id: Session ID being cleaned up
-            important_ids: Set of fact IDs to preserve
-            preserve_important: Whether to preserve important facts
-            result: Result dict to update with counts/errors
-        """
-        try:
-            # Check if fact should be preserved
-            if preserve_important and fact_id in important_ids:
-                logger.debug("Preserving important fact %s from session %s", fact_id, session_id)
-                result["preserved_count"] += 1
-                return
-
-            # Delete the fact
-            delete_result = await self.delete_fact(fact_id)
-
-            if delete_result.get("status") == "success":
-                result["deleted_count"] += 1
-            else:
-                result["errors"].append(
-                    {
-                        "fact_id": fact_id,
-                        "error": delete_result.get("message", "Unknown error"),
-                    }
-                )
-
-        except Exception as e:
-            logger.error("Failed to delete fact %s: %s", fact_id, e)
-            result["errors"].append({"fact_id": fact_id, "error": "Fact deletion failed"})
-
-    async def _process_session_facts_deletion(
-        self,
-        session_id: str,
-        fact_ids: List[str],
-        preserve_important: bool,
-        result: Dict[str, Any],
-    ) -> None:
-        """Process deletion of all facts in a session. Issue #620.
-
-        Args:
-            session_id: Session ID being cleaned up
-            fact_ids: List of fact IDs to process
-            preserve_important: Whether to preserve important facts
-            result: Result dict to update with counts
-        """
-        important_ids = set()
-        if preserve_important:
-            important_ids = await self._batch_check_important_facts(fact_ids)
-
-        for fact_id in fact_ids:
-            await self._delete_single_fact_for_session(fact_id, session_id, important_ids, preserve_important, result)
-
-        await self._cleanup_session_tracking(session_id, fact_ids)
 
     def _collect_prune_candidates(
         self, facts: List[Dict[str, Any]], quality_floor: float, cutoff: datetime, epoch: datetime

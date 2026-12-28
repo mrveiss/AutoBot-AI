@@ -73,6 +73,13 @@ def test_in_ci_the_base_is_head_parent_and_reads_its_table(tmp_path, monkeypatch
     assert base_text(repo, "not-there.py") is None
 
 
+def test_a_sha_that_names_no_commit_refuses_rather_than_reading_as_an_absent_file(tmp_path) -> None:
+    repo = _repo(tmp_path, 1)
+    for missing in ("table.py", "not-there.py"):  # git 2.34 words both as "not in '000...0'" (#22742)
+        with pytest.raises(BaseUnavailable, match="not a commit"):
+            base_text(repo, missing, "0" * 40)
+
+
 def test_locally_an_unresolvable_base_ref_refuses(tmp_path, monkeypatch) -> None:
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setenv("AUTOBOT_RATCHET_BASE_REF", "origin/no-such-branch")
@@ -95,6 +102,7 @@ def _history(tmp_path: Path, *tables: str, path: str = "table.py") -> tuple[Path
 def _ci(monkeypatch, *, base_sha: str = "") -> None:
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("GITHUB_EVENT_NAME", "push")  # not a dispatch: that refuses a missing base (#20825)
+    monkeypatch.delenv("AUTOBOT_NIGHTLY", raising=False)  # a nightly's own env never reaches a fixture (#23643)
     # CI itself may export the base (a push, or a PR into release, #19466); this test owns it
     monkeypatch.delenv("AUTOBOT_RATCHET_BASE_SHA", raising=False)
     monkeypatch.setenv("AUTOBOT_RATCHET_BASE_SHA", base_sha)
@@ -148,15 +156,17 @@ def test_an_unfetched_event_base_refuses(tmp_path, monkeypatch) -> None:
         base_commit(repo)
 
 
-def test_no_later_merge_can_cancel_a_push_to_main():
-    """#19283 review: the backstop is main's push run, so it must not share a cancellable
-    group. Per-ref, GitHub's `queue: single` cancelled the pending push when the next merge
-    queued, and the next merge's base already held the raise."""
+def test_no_later_run_can_cancel_a_stack_run():
+    """#19283 review, restated for the landing stack (no CI runs on a push to main, owner rule 2026-12-09).
+
+    The backstop for a raise a pull request's own run missed is the stack run, which diffs from the main commit the stack
+    was cut from. A stack run has no pull request number, so its group is its own `stack/<ts>` ref and is never cancelled.
+    """
     import yaml  # noqa: PLC0415
 
     ci = yaml.safe_load((Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     group = ci["concurrency"]["group"]
-    assert "github.event_name == 'push' && github.sha" in group, f"push runs must key on their commit: {group!r}"
+    assert "github.ref" in group and "push" not in group, f"a stack run keys on its own ref: {group!r}"
     assert ci["concurrency"]["cancel-in-progress"] == "${{ inputs.pr_number != '' }}"
 
 
@@ -254,3 +264,20 @@ def test_a_dispatched_run_without_a_base_refuses_and_with_one_uses_it(tmp_path, 
     monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
     monkeypatch.setenv("AUTOBOT_RATCHET_BASE_SHA", "")
     assert base_commit(repo) == shas[1], "control: the same environment on a push still reads HEAD^1"
+
+
+def test_a_dispatched_nightly_of_main_reads_main_before_its_last_merge(tmp_path, monkeypatch) -> None:
+    """#23643: a nightly tests main's tip, so HEAD^1 is its base; the same dispatch of any other ref still refuses."""
+    repo, shas = _history(tmp_path, "T = {'x.py': 700}\n", "T = {'x.py': 710}\n", "T = {'x.py': 720}\n")
+    _ci(monkeypatch, base_sha="")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    monkeypatch.setenv("AUTOBOT_NIGHTLY", "true")
+    assert base_commit(repo) == shas[1]
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/stack/20261224-2039")
+    with pytest.raises(BaseUnavailable, match="workflow_dispatch"):
+        base_commit(repo)
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    monkeypatch.setenv("AUTOBOT_NIGHTLY", "false")
+    with pytest.raises(BaseUnavailable, match="workflow_dispatch"):
+        base_commit(repo)

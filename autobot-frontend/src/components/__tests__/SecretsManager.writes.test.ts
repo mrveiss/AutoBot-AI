@@ -187,4 +187,13 @@ describe('SecretsManager writes and reloads (#20732, #20734)', () => {
     expect(createSecret).toHaveBeenCalledTimes(2)
     expect(createSecret.mock.calls[1][0]).toMatchObject({ type: 'password', value: 'vnc-pw', metadata: { vnc_host_id: 'h1' } })
   })
+
+  it('the database_url value field shows the whole connection-string placeholder (#23632)', async () => {
+    const { wrapper, vm } = await mountManager()
+    vm.openCreateModal()
+    vm.secretForm.type = 'database_url'
+    await flushPromises()
+    const expected = ['postgresql://user', 'password@host:5432/database'].join(':')
+    expect(wrapper.get('input.secret-input').attributes('placeholder')).toBe(expected)
+  })
 })

@@ -9,6 +9,7 @@
  * Displays logs from all services with real-time updates and filtering.
  */
 
+import { LOG_POLL_INTERVAL_MS } from '@/constants/monitoring'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PollingPausedAlert, createLogger, createDateFormatter } from '@autobot/ui'
@@ -89,12 +90,12 @@ const filteredLogs = computed(() => {
 // Log level styling
 function getLevelClass(level: string): string {
   switch (level) {
-    case 'debug': return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+    case 'debug': return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
     case 'info': return 'bg-autobot-pill-info-bg text-autobot-pill-info-fg'
     case 'warning': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
     case 'error': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     case 'critical': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg font-semibold'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 
@@ -144,7 +145,7 @@ function clearLogs() {
 // #19482: shared dashboard policy (stop on unmount and after repeated failures, paused alert)
 const logsPoller = useDashboardPoller(async () => {
   throwUnlessLoaded(await fetchLogs())
-}, 5000)
+}, LOG_POLL_INTERVAL_MS)
 
 // Refresh restarts the poller (also a paused one); with auto-refresh off it is a one-off read
 function refreshLogs() {
@@ -362,7 +363,7 @@ onMounted(() => {
     <div
       v-if="logLoadError"
       role="alert"
-      class="bg-autobot-error-bg text-autobot-error-hover border border-autobot-error-light rounded-lg px-4 py-2 mb-4 text-sm"
+      class="bg-autobot-error-bg text-autobot-error border border-autobot-error-light rounded-lg px-4 py-2 mb-4 text-sm"
     >
       {{ $t('monitoring.logViewer.loadError', { error: logLoadError }) }}
     </div>
@@ -505,7 +506,7 @@ onMounted(() => {
       <div
         v-if="appLogError"
         role="alert"
-        class="bg-autobot-error-bg text-autobot-error-hover border border-autobot-error-light rounded-lg px-4 py-2 mb-4 text-sm"
+        class="bg-autobot-error-bg text-autobot-error border border-autobot-error-light rounded-lg px-4 py-2 mb-4 text-sm"
       >
         {{ $t('monitoring.logViewer.appLogs.fetchError', { error: appLogError }) }}
       </div>

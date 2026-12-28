@@ -24,13 +24,15 @@ from unittest.mock import MagicMock, patch
 import pytest
 from _slm_module_stub import ModuleStub
 
-_CONFTEST = Path(__file__).resolve().parent.parent / "conftest.py"
+_CONFTEST = (
+    Path(__file__).resolve().parent.parent / "testkit" / "slm_conftest_stubs.py"
+)  # #23141: moved from conftest.py
 _PROBE = "slm_module_stub_probe_19878"
 _ATTR = "attribute_patched_by_a_test_19878"
 
 
 def _stub_factory_constructors() -> set[str]:
-    """Names called inside the conftest's ``_stub`` function, e.g. ``{"ModuleStub", ...}``."""
+    """Names called inside the conftest stub helper's ``_stub`` function, e.g. ``{"ModuleStub", ...}``."""
     tree = ast.parse(_CONFTEST.read_text(encoding="utf-8"))
     factory = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_stub")
     return {c.func.id for c in ast.walk(factory) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}

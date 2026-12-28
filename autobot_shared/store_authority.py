@@ -120,7 +120,8 @@ STORE_AUTHORITY: dict[str, Concept] = {
         ),
         rebuilt_by="FactsMixin.rebuild_fact_projections() replays knowledge_facts rows into the "
         "fact:* hashes and their indexes; the ChromaDB vectors are rebuilt by re-embedding "
-        "the row content (background_vectorization reconciles what is missing).",
+        "the row content (background_vectorization reconciles what is missing). The other direction, "
+        "adopt_legacy_facts() at every start, writes the row of a fact found only on Redis.",
         note="Redis with RDB snapshots was the only durable home a fact had, and #12733 lost 43 of "
         "them. The row is the fact; the hash is a read cache and the vector is an index. The "
         "content_hash:<h> dedup index (and the content_hash column) is derived from "
@@ -254,11 +255,14 @@ STORE_AUTHORITY: dict[str, Concept] = {
     ),
     "code_index": Concept(
         name="code_index",
-        system_of_record=Store.CHROMADB,
-        projections=(Store.DISK,),
+        system_of_record=Store.DISK,
+        projections=(Store.CHROMADB,),
         write_sites=("autobot-backend/services/knowledge/code_indexer.py",),
-        rebuilt_by="The cache file records which files were indexed and at what hash; deleting it "
-        "costs a re-scan, not data, because the embeddings live in the collection.",
+        rebuilt_by="CodeIndexer.index_directory(root_dir, force=True) re-extracts and re-embeds the source tree; "
+        "force also skips the per-file hash cache, which is itself derived from those files.",
+        note="The repository source files are the record; the code-graph collection is derived from them "
+        "(owner decision 2026-12-23, #23514). Pruning records a re-index no longer produces is projection "
+        "maintenance and needs no #17038 approval.",
     ),
     "codebase_analytics": Concept(
         name="codebase_analytics",
@@ -377,6 +381,15 @@ STORE_AUTHORITY: dict[str, Concept] = {
         note="Deliberate exception. The pin is a preference for the last chosen desktop node, shared by "
         "every worker so a viewer and its controls agree; the nodes themselves are the SLM registry's.",
     ),
+    "llm_provider_switch": Concept(
+        name="llm_provider_switch",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/llm_provider_switch.py",),
+        rebuilt_by="Nothing to rebuild: an administrator switches again.",
+        note="Deliberate exception (#23730). One operator override shared by every worker, kept until cleared; "
+        "the configured providers it chooses between live in settings.",
+    ),
     "agent_work_claims": Concept(
         name="agent_work_claims",
         system_of_record=Store.REDIS,
@@ -398,6 +411,17 @@ STORE_AUTHORITY: dict[str, Concept] = {
         note="Deliberate exception (#21045). The in-app store holds only workflow-lifecycle notices, in a "
         "Redis list with a 7-day TTL and no durable copy, so it is not a projection of anything. It never "
         "receives router notices; those are durably recorded in the company activity log.",
+    ),
+    "code_intelligence_analyses": Concept(
+        name="code_intelligence_analyses",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/api/code_intelligence_analysis_store.py",),
+        rebuilt_by="Nothing to rebuild: an analysis is a point-in-time snapshot of the submitted snippet; "
+        "re-running the analysis writes a new one rather than restoring the old.",
+        note="Deliberate exception (#18748). The history, trends and compare routes read a bounded "
+        "window of recent analyses (count cap and retention TTL, both env-backed); the snippet itself "
+        "stays with the caller, so the snapshot is a convenience record, not the only copy of anything.",
     ),
     "terminal_session_state": Concept(
         name="terminal_session_state",
@@ -532,6 +556,20 @@ STORE_AUTHORITY: dict[str, Concept] = {
         "checks and the recent-sessions view. Redis is shared by every worker, so updates are made under "
         "WATCH/MULTI; a local copy read first would go stale and let session end overwrite another "
         "worker's usage.",
+    ),
+    "task_events": Concept(
+        name="task_events",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/events/stream_manager.py", "autobot-backend/events/task_index.py"),
+        rebuilt_by="The record is the Redis streams (global and per-task, trimmed to a bounded history) plus one "
+        "payload hash per event. The per-task id sorted set (task_index_prefix) is a projection of the same "
+        "store and exists only to find payloads whose stream entry was trimmed: delete_task_events unions it "
+        "with the stream, and it is trimmed by age and by cap on every write (events/task_index.py). It is a "
+        "deletion aid, not a second original: losing it leaves payloads to their TTL.",
+        note="Event replay and audit data for agent tasks. Ephemeral by design: every payload hash and its "
+        "index entry expires after AUTOBOT_EVENT_STREAM_DATA_TTL_SECONDS (7 days by default) and the streams are "
+        "trimmed (#23255, #23256). Nothing durable reads these back; the in-memory manager is the test double.",
     ),
 }
 

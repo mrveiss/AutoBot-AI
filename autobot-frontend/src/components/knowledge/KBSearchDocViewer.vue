@@ -4,7 +4,7 @@
 
   KBSearchDocViewer — the read-only document pane of the search results (#3296, split out of
   KBSearchResultPanel in #18244): the selected hit's title and meta, its full text with the
-  query terms marked, and Copy.
+  query terms marked, Copy, and the documents most similar to it (KBSimilarDocuments, #18751).
 -->
 <template>
   <div class="flex min-h-0 min-w-0 flex-col" role="complementary" :aria-label="$t('knowledge.searchPanel.viewerLabel')">
@@ -35,6 +35,13 @@
         <pre class="viewer-content m-0 font-sans text-sm leading-relaxed break-words whitespace-pre-wrap text-[var(--text)]" v-html="highlighted"></pre>
       </div>
 
+      <KBSimilarDocuments
+        v-if="repository && result.document?.id"
+        :document-id="result.document.id"
+        :repository="repository"
+        @open="emit('open-similar', $event)"
+      />
+
       <footer class="viewer-footer flex items-center gap-3 border-t border-[var(--line)] px-4 py-3">
         <BaseButton variant="outline" size="sm" :disabled="!content" @click="copyContent">
           <Icon name="copy" aria-hidden="true" /> {{ $t('knowledge.searchPanel.copy') }}
@@ -50,6 +57,8 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseBadge, BaseButton, BaseSpinner } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
+import KBSimilarDocuments from './KBSimilarDocuments.vue'
+import type { KnowledgeRepository } from '@/models/repositories'
 import type { SearchResult } from '@/stores/useKnowledgeStore'
 import { createLogger } from '@/utils/debugUtils'
 import { createDateFormatter, formatManPageTitle } from '@/utils/formatHelpers'
@@ -63,7 +72,10 @@ const props = defineProps<{
   content: string
   query: string
   loading: boolean
+  /** Without one the pane shows no "Similar documents" list (#18751). */
+  repository?: Pick<KnowledgeRepository, 'getSimilarDocuments'>
 }>()
+const emit = defineEmits<{ (e: 'open-similar', result: SearchResult): void }>()
 
 const logger = createLogger('KBSearchDocViewer')
 const { t } = useI18n()

@@ -36,7 +36,6 @@
 ```yaml
 security_config:
   enable_auth: true  # Line 128
-  audit_log_file: logs/audit.log
   roles:
     admin:
       permissions:

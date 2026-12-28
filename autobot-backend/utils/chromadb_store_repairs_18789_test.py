@@ -74,6 +74,14 @@ def _make_db(path):
     conn.close()
 
 
+def _seq_ids(path):
+    conn = sqlite3.connect(str(path / "chroma.sqlite3"))
+    try:
+        return conn.execute("SELECT seq_id, typeof(seq_id) FROM embeddings ORDER BY id").fetchall()
+    finally:
+        conn.close()
+
+
 def _snapshot(path):
     conn = sqlite3.connect(str(path / "chroma.sqlite3"))
     try:
@@ -92,6 +100,7 @@ def test_rebuild_keeps_rows_index_and_trigger_and_leaves_no_fix_table(tmp_path):
     rows, names, seq_type = _snapshot(tmp_path)
     assert rows == before_rows
     assert seq_type.upper() == "INTEGER"
+    assert _seq_ids(tmp_path) == [(q, "integer") for _, _, _, q, _ in _ROWS]  # #21795: decoded, not copied as BLOB
     assert {"idx_emb_seg", "trg_emb"} <= names
     assert "embeddings_fix" not in names
     conn = sqlite3.connect(str(tmp_path / "chroma.sqlite3"))
@@ -264,3 +273,52 @@ def test_locked_pickle_entry_runs_the_pickle_repair_under_the_lock(tmp_path):
     with patch.object(repairs, "_fix_hnsw_pickle_format", return_value=True) as fix:
         assert repairs.repair_hnsw_pickles_locked(tmp_path) is True
     fix.assert_called_once_with(tmp_path)
+
+
+def test_undecodable_seq_id_is_reported_and_nothing_is_dropped(tmp_path):
+    """#21795: a seq_id no INTEGER can hold fails the repair, leaves the original intact, and loses no row."""
+    _make_db(tmp_path)
+    conn = sqlite3.connect(str(tmp_path / "chroma.sqlite3"))
+    conn.execute(
+        "INSERT INTO embeddings (id, segment_id, embedding_id, seq_id) VALUES (3, 's1', 'c', ?)", (b"\xff" * 8,)
+    )
+    conn.commit()
+    conn.close()
+    before = _seq_ids(tmp_path)
+    assert repairs._fix_seq_id_blob_type(tmp_path) is False
+    assert _seq_ids(tmp_path) == before and _snapshot(tmp_path)[2].upper() == "BLOB"
+
+
+def test_integer_column_holding_blob_seq_ids_is_repaired_and_idempotent(tmp_path):
+    """#21795: stores an earlier (buggy) repair left with BLOB values in an INTEGER column are fixed; a rerun is a no-op."""
+    conn = sqlite3.connect(str(tmp_path / "chroma.sqlite3"))
+    conn.execute(repairs._EMBEDDINGS_FIX_DDL.replace("embeddings_fix", "embeddings"))
+    conn.executemany(
+        "INSERT INTO embeddings (id, segment_id, embedding_id, seq_id) VALUES (?,?,?,?)",
+        [(i, "s1", e, q.to_bytes(8, "big")) for i, e, q in ((1, "a", 5), (2, "b", 6))],
+    )
+    conn.commit()
+    conn.close()
+    assert repairs._fix_seq_id_blob_type(tmp_path) is True
+    assert _seq_ids(tmp_path) == [(5, "integer"), (6, "integer")]
+    assert repairs._fix_seq_id_blob_type(tmp_path) is True
+    assert _seq_ids(tmp_path) == [(5, "integer"), (6, "integer")]
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (b"\x00" * 7 + b"\x05", 5),
+        (b"\x01\x00", 256),
+        (7, 7),
+        (b"", None),
+        (b"\xff" * 8, None),
+        (-1, None),
+        ("x", None),
+        (None, None),
+    ],
+)
+def test_decode_seq_id_rule(value, expected):
+    from utils.chromadb_seq_id import decode_seq_id
+
+    assert decode_seq_id(value) == expected

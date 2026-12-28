@@ -115,5 +115,7 @@ def test_a_malformed_file_does_not_hide_the_other_plans(tmp_path):
 
 def test_the_control_still_fires_when_the_gate_ignores_handoffs(monkeypatch):
     plan = v.load_plan(EXAMPLES[0])
-    monkeypatch.setattr(v, "plan_problems", lambda _p: [])
+    # The control reads the gate's blocker codes (#20396), so a gate that ignores handoffs is a gate
+    # whose report carries no blocker at all.
+    monkeypatch.setattr(v, "evaluate_plan_gate", lambda _p: plan_gate.GateReport(v.WorkflowPlanStatus.DRAFT, None, []))
     assert v.negative_control(plan) is False

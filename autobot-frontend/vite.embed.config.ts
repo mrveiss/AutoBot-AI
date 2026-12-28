@@ -15,15 +15,25 @@
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { autobotUiResolve } from '../libs/autobot-ui/vite-resolve.ts'
+
+const kitResolve = autobotUiResolve()
 
 export default defineConfig({
   plugins: [vue()],
   resolve: {
     preserveSymlinks: true,
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
-      'vue': 'vue/dist/vue.esm-bundler.js',
-    },
+    // #23299: @autobot/ui is resolved through the same shared helper as vite.config.js (#17959),
+    // so one concept has one home. Without it the kit would resolve through node_modules (a
+    // symlink to the main checkout in a worktree) and its bare imports would not dedupe to the
+    // app's single vue. The embed graph does not import the kit today; this keeps it buildable
+    // the day it does. (The alternative, a guard keeping src/embed free of the kit, was rejected.)
+    dedupe: kitResolve.dedupe,
+    alias: [
+      ...kitResolve.alias,
+      { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
+      { find: 'vue', replacement: 'vue/dist/vue.esm-bundler.js' },
+    ],
   },
   define: {
     // Silence Vue feature flags in the bundle

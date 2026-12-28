@@ -240,7 +240,7 @@ Refactor the Chat Terminal and VNC tabs to use user-configured external hosts vi
     "encrypted_value": {
         # Sensitive credentials (encrypted with Fernet)
         "auth_type": "ssh_key",  # or "password"
-        "ssh_key": "-----BEGIN OPENSSH PRIVATE KEY-----\n...",
+        "ssh_key": "<ssh private key from the secrets manager>",
         "ssh_key_passphrase": "optional-passphrase",
         # OR
         "ssh_password": "password-if-not-using-key",

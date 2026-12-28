@@ -17,13 +17,23 @@ import threading
 
 from autobot_memory_graph import AutoBotMemoryGraph
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_redis_client
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config as _ssot_config
+from chat_history.conversation_tombstone import get_chat_redis
 from config import get_config_manager
 from context_window_manager import ContextWindowManager
 from encryption_service import get_encryption_service, is_encryption_enabled
 
 logger = get_logger(__name__)
+
+
+def configured_chats_directory() -> str:
+    """Where chat files are kept: ``data.chats_directory``, else the SSOT setting, else ``data/chats``."""
+    data_config = get_config_manager().get("data", {})
+    return data_config.get(
+        "chats_directory",
+        _ssot_config.misc.chats_directory or "data/chats",
+    )
 
 
 class ChatHistoryBase:
@@ -177,7 +187,7 @@ class ChatHistoryBase:
                 key_info = encryption_service.get_key_info()
                 logger.info("Encryption service initialized: %s", key_info["algorithm"])
             except Exception as e:
-                logger.error("Failed to initialize encryption service: %s", e)
+                logger.error("Failed to initialize encryption service: %s", describe_failure(e))
                 self.encryption_enabled = False
         else:
             logger.info("Chat history encryption is DISABLED")
@@ -185,7 +195,7 @@ class ChatHistoryBase:
     def _init_redis(self):
         """Initialize Redis client for caching."""
         if self.use_redis:
-            self.redis_client = get_redis_client(async_client=False)
+            self.redis_client = get_chat_redis()
             if self.redis_client:
                 logger.info("Redis connection established via centralized utility " "for active memory storage.")
             else:
@@ -200,11 +210,7 @@ class ChatHistoryBase:
 
     def _get_chats_directory(self) -> str:
         """Get the chats directory path from configuration."""
-        data_config = get_config_manager().get("data", {})
-        return data_config.get(
-            "chats_directory",
-            _ssot_config.misc.chats_directory or "data/chats",
-        )
+        return configured_chats_directory()
 
     def _load_history(self):
         """

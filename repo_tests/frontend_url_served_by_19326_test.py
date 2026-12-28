@@ -15,7 +15,8 @@ that cannot (shell, Ansible, j2, ``.env``) is held equal to its home here, which
    ``floor`` sites, so a reworded file cannot pass by matching nothing.
 2. ``FORBIDDEN``: ``AUTOBOT_FRONTEND_PORT`` / ``frontend_port`` assigned 80 or 443 -- the served ports
    under the dev port's name -- anywhere in production sources.
-3. ``frontend_url`` resolves for vite, nginx with TLS, nginx with HTTP, derives unset from the environment, and raises for invalid.
+3. ``frontend_url`` resolves for vite, nginx with TLS, nginx with HTTP, derives unset from the environment, and raises
+   for invalid.
 """
 
 from __future__ import annotations
@@ -66,16 +67,13 @@ PINNED: tuple[Pin, ...] = (
     Pin("dev", ".env.example", r"^AUTOBOT_FRONTEND_PORT=(\d+)$", 1),
     Pin("dev", ".env.base", r"^AUTOBOT_FRONTEND_PORT=(\d+)$", 1),
     Pin("dev", _SHELL_SSOT, r"AUTOBOT_FRONTEND_PORT:=(\d+)", 1),
-    Pin("dev", f"{_ANSIBLE}/deploy-hybrid.sh", r"^AUTOBOT_FRONTEND_PORT=(\d+)$", 1),
     Pin("http", ".env.example", r"^AUTOBOT_FRONTEND_HTTP_PORT=(\d+)$", 1),
     Pin("http", _SHELL_SSOT, r"AUTOBOT_FRONTEND_HTTP_PORT:=(\d+)", 1),
     Pin("http", f"{_ANSIBLE}/roles/backend/defaults/main.yml", r"^frontend_http_port: (\d+)$", 1),
     Pin("http", f"{_ANSIBLE}/roles/frontend/defaults/main.yml", r"^nginx_http_port: (\d+)$", 1),
-    Pin("http", f"{_ANSIBLE}/roles/frontend/vars/main.yml", r"^nginx_port: (\d+)$", 1),
     Pin("http", f"{_ANSIBLE}/setup-user-frontend.yml", r"^    nginx_http_port: (\d+)$", 1),
-    Pin("tls", f"{_ANSIBLE}/roles/frontend/vars/main.yml", r"^nginx_ssl_port: (\d+)$", 1),
-    Pin("http", f"{_ANSIBLE}/inventory/production.yml", r"^\s+nginx_port: (\d+)$", 1),
-    Pin("tls", f"{_ANSIBLE}/inventory/production.yml", r"^\s+nginx_ssl_port: (\d+)$", 1),
+    Pin("http", f"{_ANSIBLE}/inventory/production.yml", r"^\s+nginx_http_port: (\d+)$", 1),
+    Pin("tls", f"{_ANSIBLE}/inventory/production.yml", r"^\s+frontend_tls_port: (\d+)$", 1),
     Pin("tls", _SHELL_SSOT, r"AUTOBOT_FRONTEND_TLS_PORT:=(\d+)", 1),
     Pin("tls", f"{_ANSIBLE}/fix-slm-env-ports.yml", r'^    frontend_tls_port: "(\d+)"$', 1),
     Pin("tls", f"{_ANSIBLE}/setup-user-frontend.yml", r"^    frontend_tls_port: (\d+)$", 1),
@@ -83,7 +81,6 @@ PINNED: tuple[Pin, ...] = (
     Pin("tls", f"{_ANSIBLE}/roles/distributed_setup/defaults/main.yml", r"^frontend_tls_port: (\d+)$", 1),
     Pin("tls", f"{_ANSIBLE}/roles/frontend/defaults/main.yml", r"^frontend_tls_port: (\d+)$", 1),
     Pin("tls", f"{_ANSIBLE}/roles/backend/defaults/main.yml", r"^frontend_tls_port: (\d+)$", 1),
-    Pin("tls", "autobot-slm-backend/api/infrastructure.py", r'"frontend_tls_port": (\d+)', 1),
     Pin("nginx", f"{_ANSIBLE}/deploy-native.sh", r"^AUTOBOT_FRONTEND_SERVED_BY=(\w+)$", 1),
     Pin("nginx", f"{_ANSIBLE}/fix-slm-env-ports.yml", r'line: "AUTOBOT_FRONTEND_SERVED_BY=(\w+)"', 1),
     Pin(

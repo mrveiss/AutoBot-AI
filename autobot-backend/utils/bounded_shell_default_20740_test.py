@@ -10,7 +10,7 @@ These run real processes. A mocked runner cannot show that a child process is go
 import asyncio
 import os
 import signal
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, mock_open, patch
 
 import pytest
 
@@ -45,6 +45,8 @@ def _is_gone(pid: int, start: str) -> bool:
         with open(f"/proc/{pid}/stat", encoding="utf-8") as handle:
             fields = _stat_fields(handle.read())
     except (FileNotFoundError, ProcessLookupError):
+        return True
+    if len(fields) <= _STAT_START:  # a short or malformed read (a task mid-exit): not provably alive, so gone
         return True
     return fields[_STAT_STATE] == "Z" or fields[_STAT_START] != start
 
@@ -208,3 +210,18 @@ async def test_an_eof_terminated_fake_process_completes_without_a_group_kill():
     with patch("asyncio.create_subprocess_shell", return_value=finished_process(b"out\n")):
         result = await asyncio.wait_for(execute_shell_command("echo out"), timeout=5)
     assert result["stdout"] == "out" and result["status"] == "success"
+
+
+@pytest.mark.parametrize("stat", ["", "1 (sleep)", "1 (sleep) S 1 2 3"])
+def test_a_short_stat_read_is_not_proof_the_process_is_alive(stat):
+    """A truncated /proc stat read cannot show the pid running, so `_is_gone` is True instead of IndexError (#21308)."""
+    with patch("builtins.open", mock_open(read_data=stat)):
+        assert _is_gone(1, "77") is True
+
+
+def test_a_complete_stat_read_still_tells_live_from_reused():
+    """Contrast: a full line with the recorded start time is alive; one with another start time is a reused pid."""
+    full = "1 (sleep) " + " ".join(["S"] + ["0"] * 18 + ["77"])
+    with patch("builtins.open", mock_open(read_data=full)):
+        assert _is_gone(1, "77") is False
+        assert _is_gone(1, "78") is True

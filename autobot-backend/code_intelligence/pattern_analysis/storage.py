@@ -14,7 +14,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.content_digest import content_digest
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import chromadb_data_dir
+from autobot_shared.runtime_data_paths import chromadb_data_dir
 from knowledge.backends import get_async_default_client, get_default_client
 
 logger = get_logger(__name__)

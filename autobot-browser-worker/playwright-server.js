@@ -6,10 +6,11 @@ const { chromium } = require('playwright');
 const express = require('express');
 // Default frontend for the /test-frontend* routes; one place, env-overridable.
 const FRONTEND_URL = process.env.AUTOBOT_FRONTEND_URL || 'http://localhost:5173';
-const { SessionStore } = require('./session-store');
+const { SessionStore, SessionViews } = require('./session-store');
 const { ensureActivePage, peekActivePage } = require('./session-page');
-const { collectIndexedElements, resolveElementByIndex, pageExcerpt } = require('./element-index');
+const { collectIndexedElements, resolveLiveIndexTarget, pageExcerpt } = require('./element-index');
 const { extractSnippet } = require('./search-snippet');
+const { EgressGuard, assertNotRefused, guardedGoto } = require('./egress-guard');
 const app = express();
 
 app.use(express.json({ limit: '50mb' }));
@@ -27,6 +28,8 @@ const logger = {
 };
 
 let browser = null;
+// Every connection the browser opens goes through this (#16562).
+const egressGuard = new EgressGuard({ log: (line) => logger.info(line) });
 
 // --- Per-session browser contexts (#11539) ---
 //
@@ -44,16 +47,20 @@ const SESSION_IDLE_TIMEOUT_MS = parseInt(process.env.BROWSER_SESSION_IDLE_TIMEOU
 const SESSION_GC_INTERVAL_MS = parseInt(process.env.BROWSER_SESSION_GC_INTERVAL_MS || String(5 * 60 * 1000), 10);
 
 const sessionStore = new SessionStore({ idleTimeoutMs: SESSION_IDLE_TIMEOUT_MS });
+// Contexts that may reach internal addresses, kept apart so no untrusted request can get one (#16562).
+const internalStore = new SessionStore({ idleTimeoutMs: SESSION_IDLE_TIMEOUT_MS });
+const sessionViews = new SessionViews();
+const storeFor = (internal) => (internal ? internalStore : sessionStore);
 
 function sessionIdFromRequest(req) {
   const raw = (req.body && req.body.session_id) || (req.query && req.query.session_id);
   return SessionStore.resolveSessionId(raw);
 }
 
-async function getSessionEntry(sessionId) {
+async function getSessionEntry(sessionId, internal = false) {
   const b = await initBrowser();
-  const entry = await sessionStore.getOrCreate(sessionId, async () => {
-    const context = await b.newContext();
+  const entry = await storeFor(internal).getOrCreate(sessionId, async () => {
+    const context = await b.newContext(egressGuard.contextOptions(internal));
     logger.info('Created new browser context for session %s', sessionId);
     return { context, page: null };
   });
@@ -72,9 +79,14 @@ async function closeSessionEntry(entry, sessionId) {
 }
 
 async function gcIdleSessions() {
-  const evicted = await sessionStore.gcIdle(closeSessionEntry, (sessionId, err) => {
-    logger.error('Session GC: failed to close context for %s: %s', sessionId, err.message);
-  });
+  const evicted = [];
+  for (const internal of [false, true]) {
+    const close = internal ? sessionViews.forgetting(closeSessionEntry) : closeSessionEntry;
+    const gone = await storeFor(internal).gcIdle(close, (sessionId, err) => {
+      logger.error('Session GC: failed to close context for %s: %s', sessionId, err.message);
+    });
+    evicted.push(...gone);
+  }
   if (evicted.length) {
     logger.info('Session GC: evicted %d idle browser context(s): %s', evicted.length, evicted.join(', '));
   }
@@ -82,14 +94,16 @@ async function gcIdleSessions() {
 }
 
 async function closeAllSessions() {
-  for (const sessionId of sessionStore.ids()) {
-    const entry = sessionStore.peek(sessionId);
-    sessionStore.delete(sessionId);
-    if (entry) {
-      try {
-        await closeSessionEntry(entry, sessionId);
-      } catch (e) {
-        logger.warn('Shutdown: failed to close session %s: %s', sessionId, e.message);
+  for (const store of [sessionStore, internalStore]) {
+    for (const sessionId of store.ids()) {
+      const entry = store.peek(sessionId);
+      store.delete(sessionId);
+      if (entry) {
+        try {
+          await closeSessionEntry(entry, sessionId);
+        } catch (e) {
+          logger.warn('Shutdown: failed to close session %s: %s', sessionId, e.message);
+        }
       }
     }
   }
@@ -104,6 +118,7 @@ if (typeof sessionGcTimer.unref === 'function') sessionGcTimer.unref();
 
 async function initBrowser() {
   try {
+    await egressGuard.ensure(); // no guard, no browser; also restarts a guard that died
     if (!browser || !browser.isConnected()) {
       logger.info('Launching Chromium browser...');
 
@@ -138,7 +153,7 @@ async function initBrowser() {
         launchOptions.slowMo = 500; // 500ms delay between actions
       }
 
-      browser = await chromium.launch(launchOptions);
+      browser = await chromium.launch(egressGuard.launchOptions(launchOptions));
       logger.info('Browser launched successfully');
     }
     return browser;
@@ -151,9 +166,18 @@ async function initBrowser() {
   }
 }
 
-app.get('/health', (req, res) => {
-  res.json({
-    status: 'healthy',
+// Not healthy without the egress guard: a worker that can load no page must not pass a readiness check (#16562).
+app.get('/health', async (req, res) => {
+  let guardError = null;
+  try {
+    await egressGuard.check();
+  } catch (e) {
+    guardError = e.message;
+    logger.error(guardError);
+  }
+  res.status(guardError ? 503 : 200).json({
+    status: guardError ? 'unhealthy' : 'healthy',
+    egress_guard: guardError ? 'unavailable' : 'running',
     timestamp: new Date().toISOString(),
     browser_connected: browser ? browser.isConnected() : false
   });
@@ -161,16 +185,39 @@ app.get('/health', (req, res) => {
 
 // --- Persistent navigation page helpers (#1130, per-session since #11539) ---
 
-async function ensureNavPage(sessionId) {
-  const entry = await getSessionEntry(sessionId);
+async function ensureNavPage(sessionId, internal = false) {
+  const entry = await getSessionEntry(sessionId, internal);
   const page = await ensureActivePage(entry, async (created) => {
     await created.setExtraHTTPHeaders({
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
     });
     logger.info('Created the active page for session %s', sessionId);
   });
-  sessionStore.touch(sessionId);
+  storeFor(internal).touch(sessionId);
   return page;
+}
+
+/** The session page a non-navigating request acts on (#16562). */
+function viewPage(req, sessionId) {
+  return ensureNavPage(sessionId, sessionViews.internalFor(sessionId, req.body && req.body.access));
+}
+
+/** The session page a navigation uses; once it exists, the operator's later requests work in its context. */
+function navigationPage(req, sessionId) {
+  const acquire = (internal) => ensureNavPage(sessionId, internal);
+  return sessionViews.navigateWith(sessionId, req.body && req.body.access, acquire);
+}
+
+/** A throwaway page outside the sessions; `internal` only for the worker's own configured frontend. */
+async function scratchPage(internal = false) {
+  const b = await initBrowser();
+  return b.newPage(egressGuard.contextOptions(internal));
+}
+
+/** The configured frontend goes where the proxy accepts it; a caller-given address only as the backend says. */
+async function frontendPage(givenUrl, access) {
+  const internal = givenUrl ? access === 'internal' : await egressGuard.needsInternal(FRONTEND_URL);
+  return scratchPage(internal);
 }
 
 async function captureNavScreenshot(page) {
@@ -205,7 +252,7 @@ app.get('/status', async (req, res) => {
   try {
     const sessionId = sessionIdFromRequest(req);
     const connected = browser && browser.isConnected();
-    const entry = sessionStore.peek(sessionId);
+    const entry = storeFor(sessionViews.internalFor(sessionId, req.query.access)).peek(sessionId);
     const activePage = peekActivePage(entry);
     const pageOpen = activePage !== null;
     const currentUrl = pageOpen ? activePage.url() : null;
@@ -226,8 +273,8 @@ app.post('/navigate', async (req, res) => {
   const sessionId = sessionIdFromRequest(req);
   if (!url) return res.status(400).json({ success: false, error: 'url required' });
   try {
-    const page = await ensureNavPage(sessionId);
-    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    const page = await navigationPage(req, sessionId);
+    await guardedGoto(page, url, { waitUntil: 'domcontentloaded', timeout: 30000 });
     res.json(await navInteractionResponse(page));
   } catch (e) {
     logger.error('navigate error:', e.message);
@@ -238,7 +285,7 @@ app.post('/navigate', async (req, res) => {
 app.post('/screenshot', async (req, res) => {
   const sessionId = sessionIdFromRequest(req);
   try {
-    const page = await ensureNavPage(sessionId);
+    const page = await viewPage(req, sessionId);
     res.json(await navInteractionResponse(page));
   } catch (e) {
     logger.error('screenshot error:', e.message);
@@ -249,8 +296,8 @@ app.post('/screenshot', async (req, res) => {
 app.post('/back', async (req, res) => {
   const sessionId = sessionIdFromRequest(req);
   try {
-    const page = await ensureNavPage(sessionId);
-    await page.goBack({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    const page = await viewPage(req, sessionId);
+    assertNotRefused(await page.goBack({ waitUntil: 'domcontentloaded', timeout: 15000 }));
     res.json(await navInteractionResponse(page));
   } catch (e) {
     logger.error('back error:', e.message);
@@ -261,8 +308,8 @@ app.post('/back', async (req, res) => {
 app.post('/forward', async (req, res) => {
   const sessionId = sessionIdFromRequest(req);
   try {
-    const page = await ensureNavPage(sessionId);
-    await page.goForward({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    const page = await viewPage(req, sessionId);
+    assertNotRefused(await page.goForward({ waitUntil: 'domcontentloaded', timeout: 15000 }));
     res.json(await navInteractionResponse(page));
   } catch (e) {
     logger.error('forward error:', e.message);
@@ -273,8 +320,8 @@ app.post('/forward', async (req, res) => {
 app.post('/reload', async (req, res) => {
   const sessionId = sessionIdFromRequest(req);
   try {
-    const page = await ensureNavPage(sessionId);
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    const page = await viewPage(req, sessionId);
+    assertNotRefused(await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 }));
     res.json(await navInteractionResponse(page));
   } catch (e) {
     logger.error('reload error:', e.message);
@@ -293,7 +340,7 @@ app.post('/click', async (req, res) => {
     return res.status(400).json({ success: false, error: 'x and y coordinates required' });
   }
   try {
-    const page = await ensureNavPage(sessionId);
+    const page = await viewPage(req, sessionId);
     const jittered = applyJitter(x, y);
     logger.info('Click at:', { original: { x, y }, jittered });
     await page.mouse.click(jittered.x, jittered.y);
@@ -312,7 +359,7 @@ app.post('/scroll', async (req, res) => {
     return res.status(400).json({ success: false, error: 'deltaX and deltaY must be numbers' });
   }
   try {
-    const page = await ensureNavPage(sessionId);
+    const page = await viewPage(req, sessionId);
     logger.info('Scroll:', { deltaX, deltaY });
     await page.mouse.wheel(deltaX, deltaY);
     await page.waitForTimeout(200);
@@ -330,13 +377,13 @@ app.post('/type', async (req, res) => {
     return res.status(400).json({ success: false, error: 'text string required' });
   }
   try {
-    const page = await ensureNavPage(sessionId);
-    logger.info('Type:', text.substring(0, 50));
+    const page = await viewPage(req, sessionId);
+    logger.info('Type, characters:', text.length);
     await page.keyboard.type(text, { delay: 30 + Math.random() * 40 });
     await page.waitForTimeout(200);
     res.json(await navInteractionResponse(page));
   } catch (e) {
-    logger.error('type error:', e.message);
+    logger.error('type error:', e.name);
     res.status(500).json({ success: false, error: e.message });
   }
 });
@@ -348,7 +395,7 @@ app.post('/hover', async (req, res) => {
     return res.status(400).json({ success: false, error: 'x and y coordinates required' });
   }
   try {
-    const page = await ensureNavPage(sessionId);
+    const page = await viewPage(req, sessionId);
     const jittered = applyJitter(x, y);
     logger.info('Hover at:', { original: { x, y }, jittered });
     await page.mouse.move(jittered.x, jittered.y);
@@ -375,11 +422,10 @@ app.post('/search', async (req, res) => {
   }
 
   // Declared outside the try so the finally block can always close it,
-  // even if browser.newPage()/goto() throws before the inner try runs.
+  // even if opening the page or navigating throws before the inner try runs.
   let page = null;
   try {
-    const browser = await initBrowser();
-    page = await browser.newPage();
+    page = await scratchPage();
 
     await page.setExtraHTTPHeaders({
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -392,7 +438,7 @@ app.post('/search', async (req, res) => {
     const searchUrl = searchUrls[search_engine] || searchUrls.duckduckgo;
     logger.info('Navigating to:', searchUrl);
 
-    await page.goto(searchUrl, {
+    await guardedGoto(page, searchUrl, {
       waitUntil: 'domcontentloaded',
       timeout: 15000
     });
@@ -472,15 +518,14 @@ app.post('/search', async (req, res) => {
 
 // Add comprehensive message testing endpoint
 app.post('/send-test-message', async (req, res) => {
-  logger.info('Received message test request:', req.body);
+  logger.info('Received message test request');
   try {
     const { frontend_url = FRONTEND_URL, message = 'what network scanning tools do we have available?' } = req.body;
 
-    const browser = await initBrowser();
-    const page = await browser.newPage();
+    const page = await frontendPage(req.body.frontend_url, req.body.access);
 
     logger.info('Navigating to frontend:', frontend_url);
-    await page.goto(frontend_url, { waitUntil: 'networkidle', timeout: 30000 });
+    await guardedGoto(page, frontend_url, { waitUntil: 'networkidle', timeout: 30000 });
 
     // Wait for Vue.js app to fully load
     await page.waitForTimeout(3000);
@@ -522,7 +567,7 @@ app.post('/send-test-message', async (req, res) => {
         logger.info('Message input found');
 
         // Step 3: Type the test message
-        logger.info(`Typing message: "${message}"`);
+        logger.info('Typing the test message');
         await messageInput.fill(message);
         await page.waitForTimeout(1000);
 
@@ -641,7 +686,7 @@ app.post('/send-test-message', async (req, res) => {
     res.json(results);
 
   } catch (error) {
-    logger.error('Message test error:', error);
+    logger.error('Message test error:', error.name);
     res.status(500).json({
       success: false,
       error: error.message,
@@ -656,11 +701,10 @@ app.post('/test-frontend', async (req, res) => {
   try {
     const { frontend_url = FRONTEND_URL } = req.body;
 
-    const browser = await initBrowser();
-    const page = await browser.newPage();
+    const page = await frontendPage(req.body.frontend_url, req.body.access);
 
     logger.info('Navigating to frontend:', frontend_url);
-    await page.goto(frontend_url, { waitUntil: 'networkidle', timeout: 30000 });
+    await guardedGoto(page, frontend_url, { waitUntil: 'networkidle', timeout: 30000 });
 
     // Wait for Vue.js app to fully load
     await page.waitForTimeout(5000);
@@ -946,7 +990,6 @@ app.post('/test-frontend', async (req, res) => {
 // =============================================================================
 
 // The MCP automation routes act on the same active page as /navigate, /back, /forward and /reload (#22142).
-const ensureMcpPage = ensureNavPage;
 
 // --- Indexed interactive-element state (#11537) ---
 //
@@ -979,7 +1022,7 @@ async function capturePageState(page) {
 app.post('/state', async (req, res) => {
   const sessionId = sessionIdFromRequest(req);
   try {
-    const page = await ensureMcpPage(sessionId);
+    const page = await viewPage(req, sessionId);
     const state = await capturePageState(page);
     res.json({ success: true, session_id: sessionId, ...state, timestamp: new Date().toISOString() });
   } catch (e) {
@@ -998,13 +1041,13 @@ app.post('/automation', async (req, res) => {
   }
   logger.info('Automation action:', action, 'session:', sessionId);
   try {
-    const page = await ensureMcpPage(sessionId);
+    const page = await (action === 'navigate' ? navigationPage : viewPage)(req, sessionId);
     let result = {};
     switch (action) {
       case 'navigate': {
         const timeout = params.timeout || 30000;
         const waitUntil = params.wait_until || 'domcontentloaded';
-        await page.goto(params.url, { waitUntil, timeout });
+        await guardedGoto(page, params.url, { waitUntil, timeout });
         result = { title: await page.title(), url: page.url() };
         // #21772: a bounded visible-text excerpt so the model can read the page it just opened.
         result.text = await pageExcerpt(page);
@@ -1072,43 +1115,55 @@ app.post('/automation', async (req, res) => {
         break;
       }
       case 'click_index': {
-        const elements = await collectIndexedElements(page);
-        const resolved = resolveElementByIndex(elements, params.index, params.expected_element_count);
-        if (resolved.error) {
-          return res.status(400).json({ success: false, error: resolved.error, action });
+        const target = await resolveLiveIndexTarget(page, params);
+        if (target.error) {
+          return res.status(400).json({ success: false, error: target.error, action });
         }
-        await page.click(resolved.element.selector, { timeout: params.timeout || 10000 });
-        result = { success: true, index: params.index, resolved: resolved.element };
+        try {
+          await target.handle.click({ timeout: params.timeout || 10000 });
+        } finally {
+          await target.handle.dispose().catch(() => {});
+        }
+        result = { success: true, index: params.index, resolved: target.element };
         break;
       }
       case 'fill_index': {
-        const elements = await collectIndexedElements(page);
-        const resolved = resolveElementByIndex(elements, params.index, params.expected_element_count);
-        if (resolved.error) {
-          return res.status(400).json({ success: false, error: resolved.error, action });
+        const target = await resolveLiveIndexTarget(page, params);
+        if (target.error) {
+          return res.status(400).json({ success: false, error: target.error, action });
         }
-        await page.fill(resolved.element.selector, params.value, { timeout: params.timeout || 10000 });
-        result = { success: true, index: params.index, resolved: resolved.element };
+        try {
+          await target.handle.fill(params.value, { timeout: params.timeout || 10000 });
+        } finally {
+          await target.handle.dispose().catch(() => {});
+        }
+        result = { success: true, index: params.index, resolved: target.element };
         break;
       }
       case 'select_index': {
-        const elements = await collectIndexedElements(page);
-        const resolved = resolveElementByIndex(elements, params.index, params.expected_element_count);
-        if (resolved.error) {
-          return res.status(400).json({ success: false, error: resolved.error, action });
+        const target = await resolveLiveIndexTarget(page, params);
+        if (target.error) {
+          return res.status(400).json({ success: false, error: target.error, action });
         }
-        await page.selectOption(resolved.element.selector, params.value);
-        result = { success: true, index: params.index, resolved: resolved.element };
+        try {
+          await target.handle.selectOption(params.value);
+        } finally {
+          await target.handle.dispose().catch(() => {});
+        }
+        result = { success: true, index: params.index, resolved: target.element };
         break;
       }
       case 'hover_index': {
-        const elements = await collectIndexedElements(page);
-        const resolved = resolveElementByIndex(elements, params.index, params.expected_element_count);
-        if (resolved.error) {
-          return res.status(400).json({ success: false, error: resolved.error, action });
+        const target = await resolveLiveIndexTarget(page, params);
+        if (target.error) {
+          return res.status(400).json({ success: false, error: target.error, action });
         }
-        await page.hover(resolved.element.selector);
-        result = { success: true, index: params.index, resolved: resolved.element };
+        try {
+          await target.handle.hover();
+        } finally {
+          await target.handle.dispose().catch(() => {});
+        }
+        result = { success: true, index: params.index, resolved: target.element };
         break;
       }
       // --- End indexed interactive-element actions (#11537) ---
@@ -1130,7 +1185,8 @@ app.post('/automation', async (req, res) => {
     }
     res.json({ success: true, action, result, session_id: sessionId, timestamp: new Date().toISOString() });
   } catch (error) {
-    logger.error('Automation error:', action, error);
+    // #24000: a failed fill's message repeats the value, so only the error's name and the target are logged.
+    logger.error('Automation error:', action, error.name, req.body && req.body.params && req.body.params.selector);
     res.status(500).json({ success: false, error: error.message, action });
   }
 });
@@ -1154,7 +1210,7 @@ async function navigateWithRetry(page, url, options = {}) {
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
       logger.info('Navigation attempt %d/%d: %s', attempt, maxRetries, url);
-      return await page.goto(url, { waitUntil, timeout });
+      return await guardedGoto(page, url, { waitUntil, timeout });
     } catch (error) {
       lastError = error;
       logger.warn('Navigation attempt %d failed: %s', attempt, error.message);
@@ -1170,8 +1226,7 @@ app.get('/test-frontend-connectivity', async (req, res) => {
   const frontendUrl = req.query.url || FRONTEND_URL;
   let page = null;
   try {
-    const b = await initBrowser();
-    page = await b.newPage();
+    page = await frontendPage(req.query.url);
     const startTime = Date.now();
     await navigateWithRetry(page, frontendUrl, {
       timeout: NAVIGATION_CONFIG.defaultTimeout,
@@ -1221,6 +1276,7 @@ process.on('SIGTERM', async () => {
     await browser.close();
     logger.info('Browser closed');
   }
+  egressGuard.stop();
   process.exit(0);
 });
 
@@ -1232,5 +1288,6 @@ process.on('SIGINT', async () => {
     await browser.close();
     logger.info('Browser closed');
   }
+  egressGuard.stop();
   process.exit(0);
 });

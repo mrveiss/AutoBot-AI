@@ -176,6 +176,7 @@ def configured_cost_completion(monkeypatch):
             return response, None
         chunks = []
         async for chunk in response.body_iterator:
+            # not-a-redis-reply: a chunk of the HTTP response body iterator.
             chunks.append(chunk.decode() if isinstance(chunk, bytes) else chunk)
         return response, "".join(chunks)
 
@@ -234,3 +235,14 @@ class TestAutoModelRouting:
         assert asyncio.run(resolve_aliases()) == ("fast-model", "quality-model")
         assert forced_router.get_model_for_tier.call_args_list[0].args == ("simple",)
         assert forced_router.get_model_for_tier.call_args_list[1].args == ("complex",)
+
+
+def test_a_client_that_omits_top_p_leaves_it_unset_for_the_provider_default():
+    # #23428: the schema's 1.0 default must not override the configured top_p; only a client's own value is sent.
+    messages = [{"role": "user", "content": "hi"}]
+    omitted = openai_compat._build_llm_request(openai_compat.ChatCompletionRequest(messages=messages))
+    supplied = openai_compat._build_llm_request(openai_compat.ChatCompletionRequest(messages=messages, top_p=0.4))
+    assert omitted.top_p is None
+    assert supplied.top_p == 0.4
+    explicit_default = openai_compat.ChatCompletionRequest(messages=messages, top_p=1.0)
+    assert openai_compat._build_llm_request(explicit_default).top_p == 1.0  # set, so sent even at the schema default

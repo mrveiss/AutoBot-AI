@@ -15,7 +15,7 @@ from typing import List
 
 from autobot_shared.risk_tier import presented_risk_tier_value
 from autobot_shared.status_enums import Severity as CausalSeverity
-from services.root_cause_analyzer import CausalEvent
+from services.root_cause_analyzer import CausalEvent, RootCauseReport
 
 
 class RecommendationType(str, Enum):
@@ -98,18 +98,5 @@ class CausalAnalysisReport:
             "error_message": self.error_message,
         }
 
-    @staticmethod
-    def _event_to_dict(event: CausalEvent | None) -> dict | None:
-        """Convert CausalEvent to dictionary."""
-        if not event:
-            return None
-        return {
-            "event_id": event.event_id,
-            "event_type": event.event_type,
-            "name": event.name,
-            "description": event.description,
-            "timestamp": event.timestamp,
-            "confidence": event.confidence,
-            "depth": event.depth,
-            "participants": event.participants,
-        }
+    # One body, owned by RootCauseReport beside CausalEvent.
+    _event_to_dict = staticmethod(RootCauseReport._event_to_dict)

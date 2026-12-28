@@ -18,6 +18,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from tests.fixtures.paged_collection import PagedCollection
+
+# #23426: lineage_service pages its reads through the real ``utils.chroma_paging``; import it before the
+# ``utils`` stub below so the stub can never shadow it (a stub package has no submodules).
+import utils.chroma_paging  # noqa: E402,F401  isort: skip
+
 # ---------------------------------------------------------------------------
 # Stub heavy dependencies before importing lineage_service
 # ---------------------------------------------------------------------------
@@ -127,10 +133,18 @@ def _make_provenance_log(entries: List[Dict[str, Any]]) -> MagicMock:
     return log
 
 
+def _paged_collection(get_result: Dict | None = None) -> PagedCollection:
+    """A paged-contract collection holding ``get_result``'s rows (limit/offset asserted on every get; #23426)."""
+    result = get_result or {}
+    ids = result.get("ids") or []
+    metas = result.get("metadatas") or [{} for _ in ids]
+    docs = result.get("documents") or ["" for _ in ids]
+    return PagedCollection(list(zip(ids, metas, docs)), is_async=True, filter_where=False)
+
+
 def _make_collection_factory(get_result: Dict | None = None):
     """Return an async collection factory mock."""
-    col = AsyncMock()
-    col.get = AsyncMock(return_value=get_result or {"ids": [], "metadatas": [], "documents": []})
+    col = _paged_collection(get_result)
     col.upsert = AsyncMock()
     col.query = AsyncMock(return_value={"ids": [[]], "metadatas": [[]], "documents": [[]]})
 
@@ -354,8 +368,8 @@ class TestGetEntityHistory:
             raise RuntimeError("ChromaDB unavailable")
 
         svc = LineageService(log, broken_factory)
-        history = await svc.get_entity_history("e1")
-        assert history == []
+        with pytest.raises(RuntimeError, match="ChromaDB unavailable"):
+            await svc.get_entity_history("e1")
 
 
 # ---------------------------------------------------------------------------
@@ -400,8 +414,7 @@ class TestRollbackEntity:
             ],
             "documents": ["v1 content"],
         }
-        history_col = AsyncMock()
-        history_col.get = AsyncMock(return_value=col_result)
+        history_col = _paged_collection(col_result)
         history_col.upsert = AsyncMock()
 
         live_col = AsyncMock()

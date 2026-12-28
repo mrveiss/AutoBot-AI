@@ -15,6 +15,7 @@ from typing import List
 from autobot_shared.error_boundaries.types import PassThroughError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 from .source_models import CodeSource, SourceAccess
 
@@ -72,7 +73,7 @@ async def get_source(source_id: str) -> CodeSource | None:
     data = await redis.get(key)
     if data is None:
         return None
-    return CodeSource.model_validate_json(data.decode("utf-8") if isinstance(data, bytes) else data)
+    return CodeSource.model_validate_json(decode_redis_value(data))
 
 
 async def get_source_or_none_if_unreadable(source_id: str) -> CodeSource | None:
@@ -115,7 +116,7 @@ async def list_sources(owner_id: str | None = None) -> List[CodeSource]:
     raw_ids = await redis.smembers(_SOURCES_INDEX_KEY)
     sources: List[CodeSource] = []
     for raw in raw_ids:
-        sid = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        sid = decode_redis_value(raw)
         source = await get_source(sid)
         if source is not None and _is_visible(source, owner_id):
             sources.append(source)
@@ -135,7 +136,7 @@ async def registered_source_ids() -> set[str]:
     if redis is None:
         raise RegistryUnavailable("source registry (Redis) is unavailable")
     raw_ids = await redis.smembers(_SOURCES_INDEX_KEY)
-    return {raw.decode("utf-8") if isinstance(raw, bytes) else raw for raw in raw_ids}
+    return {decode_redis_value(raw) for raw in raw_ids}
 
 
 async def delete_source(source_id: str) -> bool:

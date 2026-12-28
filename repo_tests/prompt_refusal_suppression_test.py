@@ -172,6 +172,18 @@ def test_the_sweep_reads_the_prompt_tree() -> None:
     )
 
 
+def test_the_sweep_is_not_narrower_than_the_prompt_definition() -> None:
+    """#16121: the population is every tracked file under the tree, so it covers every file a reader accepts."""
+    from autobot_shared.prompt_files import is_prompt_file
+
+    root = repo_root()
+    swept = {p.relative_to(root).as_posix() for p in _prompt_files()}
+    tree = [p for p in (root / PROMPTS).rglob("*") if p.is_file()]
+    accepted = {p.relative_to(root).as_posix() for p in tree if is_prompt_file(p.name)}
+    assert accepted, "the readers accept nothing under the tree; the comparison would be vacuous"
+    assert accepted <= swept, f"prompt files the sweep never reads: {sorted(accepted - swept)}"
+
+
 def test_no_shipped_prompt_suppresses_refusal() -> None:
     """The constraint. Scoped to the tree, not to the six known profiles: the
     population that matters is what the loader serves, and it has no allowlist.

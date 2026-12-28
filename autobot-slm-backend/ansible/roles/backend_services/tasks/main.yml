@@ -56,6 +56,9 @@
 # file is staged onto the node first and read from there.
 - name: "Stage the manifests this node's pip step reads (#17246, #17331)"
   ansible.builtin.include_tasks: ../../_shared/tasks/stage_shared_manifests.yml
+  args:
+    apply:
+      tags: [always]
   when: not (autobot_shared_manifests_staged | default(false))
   # Tagged `always` for the reason update-all-nodes.yml gives at its own
   # staging task: the staged file is a precondition of the pip step below,
@@ -93,12 +96,26 @@
 
 - name: "Backend | Keep the deployed embedding model (#15502)"
   ansible.builtin.include_tasks: ../../../_shared/tasks/read_deployed_embedding_model.yml
+  args:
+    apply:
+      tags: [backend, config]
   vars:
     deployed_embedding_env_files: ["{{ backend_services_env_dest }}"]
   tags: ['backend', 'config']
 
 - name: "Backend | Read the encryption key (#19864)"
   ansible.builtin.include_tasks: ../../backend/tasks/read_encryption_key.yml
+  args:
+    apply:
+      tags: [backend, config]
+  tags: ['backend', 'config']
+
+# #23110: backend.env.j2 renders the master key too; this render must read it first.
+- name: "Backend | Read the Company OS secrets master key (#23110)"
+  ansible.builtin.include_tasks: ../../backend/tasks/read_llc_secret_master_key.yml
+  args:
+    apply:
+      tags: [backend, config]
   tags: ['backend', 'config']
 
 # #20941: backend.env.j2 renders AUTOBOT_SECRETS_ROOT_KEY unconditionally; without this read it is
@@ -112,6 +129,9 @@
 
 - name: "Backend | Resolve the models for this model server (#19731)"
   ansible.builtin.include_tasks: ../../backend/tasks/resolve_models.yml
+  args:
+    apply:
+      tags: [backend, config]
   tags: ['backend', 'config']
 
 # #20750: the internal key is resolved, and each file keeps its own, as on every other render.
@@ -121,6 +141,16 @@
     internal_api_key_current_env_files:
       - "{{ backend_services_env_dest }}"
       - "{{ autobot_backend_env_file }}"
+
+# #23809: rendered only when there is one, so a run without it must read the deployed value first.
+- name: "Backend | Keep the deployed Alertmanager webhook secret (#23809)"
+  ansible.builtin.include_tasks: ../../../_shared/tasks/keep_alertmanager_webhook_credential.yml
+  args:
+    apply:
+      tags: [backend, config]
+  vars:
+    webhook_secret_env_files: ["{{ backend_services_env_dest }}", "{{ autobot_backend_env_file }}"]
+  tags: ['backend', 'config']
 
 - name: Generate environment configuration
   template:

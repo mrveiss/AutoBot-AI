@@ -11,9 +11,9 @@ from typing import Any, Dict, List, Literal
 
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
+from api.schemas_chat_memory import MemoryCleanupResult
 from api.schemas_common import MAX_THOUGHT_COUNT, SuccessMessageResponse
-from autobot_shared.models.service_message import ServiceMessage
-from autobot_shared.time_utils import now_utc
+from autobot_shared.ssot_config import config as _ssot_config
 from constants.path_constants import PATH
 from services.trigger_service import TriggerType
 from type_defs.common import Metadata
@@ -531,18 +531,6 @@ class AdvancedControlEmergencyStopResponse(SuccessMessageResponse):
     takeover_request_id: str
 
 
-class AdvancedControlSystemHealthResponse(BaseModel):
-    """Response for GET /system/health."""
-
-    status: str
-    desktop_streaming_available: bool
-    novnc_available: bool
-    active_streaming_sessions: int
-    pending_takeovers: int
-    active_takeovers: int
-    paused_tasks: int
-
-
 class AdvancedControlInfoResponse(BaseModel):
     """Response for GET /."""
 
@@ -807,15 +795,15 @@ class AdvancedControlTakeoverSystemStatusResponse(BaseModel):
 
 
 class AdvancedControlHealthResponse(BaseModel):
-    """Response for GET /system/health."""
+    """Response for GET /system/health; None fields mean unknown (the probe failed)."""
 
     status: str
-    desktop_streaming_available: bool
-    novnc_available: bool
-    active_streaming_sessions: int
-    pending_takeovers: int
-    active_takeovers: int
-    paused_tasks: int
+    desktop_streaming_available: bool | None = None
+    novnc_available: bool | None = None
+    active_streaming_sessions: int | None = None
+    pending_takeovers: int | None = None
+    active_takeovers: int | None = None
+    paused_tasks: int | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1106,9 +1094,7 @@ class RUMExportResponse(BaseModel):
     data: Any
 
 
-# ---------------------------------------------------------------------------
-# data_storage.py schemas  (Issue #5989)
-# ---------------------------------------------------------------------------
+# --- data_storage.py schemas  (Issue #5989) ---
 
 
 class DataStorageDeleteConversationResponse(BaseModel):
@@ -1118,6 +1104,7 @@ class DataStorageDeleteConversationResponse(BaseModel):
     files_deleted: List[str]
     errors: List[str]
     success: bool
+    memory_cleanup: MemoryCleanupResult | None = None
 
 
 class DataStorageDatabasesResponse(BaseModel):
@@ -1316,7 +1303,7 @@ class PendingApprovalStep(BaseModel):
 
 
 class WorkflowPendingApprovalsResponse(BaseModel):
-    """Response shape for GET /workflow/{workflow_id}/pending_approvals."""
+    """Response shape for GET /workflow-automation/step_approvals/{workflow_id} (#19806)."""
 
     success: bool
     workflow_id: str
@@ -1447,28 +1434,6 @@ class WorkflowSecretMetadata(BaseModel):
     created_at: str | None = None
     updated_at: str | None = None
     description: str | None = None
-
-
-# ---------------------------------------------------------------------------
-# workflow_state.py schemas (#6042)
-# ---------------------------------------------------------------------------
-
-
-class WorkflowState(BaseModel):
-    """Persistent workflow state with explicit routing."""
-
-    workflow_id: str
-    goal: str
-    current_step: str = "planning"
-    active_service: str = "main-backend"
-    steps_completed: List[str] = Field(default_factory=list)
-    steps_remaining: List[Dict] = Field(default_factory=list)
-    mailbox: List[ServiceMessage] = Field(default_factory=list)
-    done: bool = False
-    errors: List[str] = Field(default_factory=list)
-    created_at: str = Field(default_factory=lambda: now_utc().isoformat())
-    updated_at: str = Field(default_factory=lambda: now_utc().isoformat())
-    metadata: Dict = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -2439,13 +2404,11 @@ class ResearchPreferences(BaseModel):
 # http_client_mcp.py schemas
 # ---------------------------------------------------------------------------
 
-from pydantic import field_validator as _http_client_field_validator
-
 from type_defs.common import JSONObject as _HTTPClientJSONObject
 
 _HTTP_CLIENT_VALID_URL_SCHEMES = ("http://", "https://")
-_HTTP_CLIENT_DEFAULT_TIMEOUT = 30  # seconds
-_HTTP_CLIENT_MAX_TIMEOUT = 120  # seconds
+HTTP_CLIENT_MAX_TIMEOUT = 120  # seconds
+HTTP_CLIENT_DEFAULT_TIMEOUT = min(max(int(_ssot_config.timeout.mcp_call), 1), HTTP_CLIENT_MAX_TIMEOUT)  # #19730
 
 
 class HTTPClientMCPTool(BaseModel):
@@ -2463,13 +2426,13 @@ class HTTPRequestBase(BaseModel):
     url: str = Field(..., description="Target URL for the request")
     headers: Dict[str, str] | None = Field(default=None, description="Optional HTTP headers")
     timeout: int | None = Field(
-        default=_HTTP_CLIENT_DEFAULT_TIMEOUT,
+        default=HTTP_CLIENT_DEFAULT_TIMEOUT,
         ge=1,
-        le=_HTTP_CLIENT_MAX_TIMEOUT,
-        description=f"Request timeout in seconds (1-{_HTTP_CLIENT_MAX_TIMEOUT})",
+        le=HTTP_CLIENT_MAX_TIMEOUT,
+        description=f"Request timeout in seconds (1-{HTTP_CLIENT_MAX_TIMEOUT})",
     )
 
-    @_http_client_field_validator("url")
+    @field_validator("url")
     @classmethod
     def validate_url_format(cls, v):
         """Ensure URL is properly formatted."""

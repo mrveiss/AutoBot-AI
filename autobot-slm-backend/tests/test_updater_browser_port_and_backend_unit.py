@@ -60,7 +60,7 @@ def _browser_wait_task() -> dict:
 
 def test_browser_wait_targets_the_port_the_worker_binds() -> None:
     """Waiting on 3000 is why PLAY 2 failed every run (#12912)."""
-    port = str(_browser_wait_task().get("wait_for", {}).get("port", ""))
+    port = str(_browser_wait_task().get("ansible.builtin.uri", {}).get("url", ""))
 
     assert "3000" not in port, (
         "the browser wait still targets 3000 — nothing serves it; on a live host "
@@ -73,9 +73,10 @@ def test_browser_wait_targets_the_port_the_worker_binds() -> None:
 def test_browser_wait_fallback_matches_the_role_default() -> None:
     """The inline fallback must not drift from roles/browser/defaults."""
     defaults = yaml.safe_load(_BROWSER_DEFAULTS.read_text(encoding="utf-8"))
-    declared = str(defaults["playwright_port"])
+    declared = str(defaults["playwright_port"]).strip("{} ")
 
-    assert declared in str(_browser_wait_task()["wait_for"]["port"]), (
+    assert "browser_port" in declared, "the inventory's browser_port is the one setting (#17854)"
+    assert declared in str(_browser_wait_task()["ansible.builtin.uri"]["url"]), (
         f"role default playwright_port={declared} but the playbook falls back to " "a different value — they must agree"
     )
 

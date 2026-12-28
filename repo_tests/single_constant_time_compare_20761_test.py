@@ -43,8 +43,8 @@ _LABEL_SUFFIX = frozenset({"id", "ids", "name", "type", "alg", "algorithm", "enc
 # Reviewed ``==`` / ``!=`` hits that are not a secret compare: ``"path::stripped source line"`` -> one-line reason.
 _COMPARE_ALLOWLIST: dict[str, str] = {
     'autobot-backend/routers/code_completion.py::CodePattern.signature == pattern_data["signature"],': "SQL predicate on a code-pattern fingerprint, not a credential",
-    'autobot-backend/knowledge/document_ingest.py::if record.get("content_digest") != digest:': "content-digest dedupe of documents, not authentication",
-    "autobot-backend/knowledge/fact_store.py::found = await session.execute(select(KnowledgeFact.id).where(KnowledgeFact.content_hash == digest).limit(1))": "SQL dedupe predicate on a content hash",
+    'autobot-backend/knowledge/document_ingest.py::return record.get("content_digest") == digest': "content-digest dedupe of documents, not authentication",
+    "autobot-backend/knowledge/fact_store.py::found = await session.execute(columns.where(KnowledgeFact.content_hash == digest).limit(SAME_CONTENT_LIMIT))": "SQL dedupe predicate on a content hash",
     "autobot-backend/api/auth.py::_owns = (_token_sub and _token_sub == _caller_sub) or (_token_uid and _token_uid == _caller_uid)": "compares decoded identity claims (sub/uid) of a verified JWT, not secret material",
     "autobot-backend/api/chat_shared_links.py::ChatSharedLink.token == token,": "SQL predicate: the share token is looked up through the database index, no in-process secret compare",
     "autobot-backend/services/chunked_upload.py::if expected_sha256 and digest != expected_sha256.lower():": "upload integrity checksum against the client-declared sha256, not an authentication secret",
@@ -65,6 +65,8 @@ _COMPARE_ALLOWLIST: dict[str, str] = {
     "autobot-backend/services/autoresearch/store.py::if old_state is not None and old_state != experiment.state:": "experiment lifecycle state transition, not a credential",
     "autobot-slm-backend/slm/agent/health_collector.py::if prev_state == new_state:": "service state-machine transition check (previous vs new unit state), not a credential",
     "autobot-backend/services/agent_terminal/session_manager.py::if session.state == target:": "terminal session control-state transition, not a credential",
+    "autobot-backend/services/slack_identity.py::if identity is None or identity.secret_version != await slack_token_version(owner_id, secret_id):": "a stored secret's updated_at stamp (metadata, never the value) against the cached one (#23307)",
+    "autobot-backend/services/remote_target_verification.py::and identity.secret_version == target.bound_version": "a verified identity's secret updated_at stamp against the one the target was bound to (metadata, never the value) (#23307)",
 }
 # Allowlist entries are exact: the number of offending lines with this text in the file must equal the count
 # (default 1), so a duplicated line cannot ride on an existing entry. Keys absent here count 1.

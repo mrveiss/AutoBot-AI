@@ -1,0 +1,68 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The one reader for a ``*_FILE`` secret: a path in an env var, the value in the file (#19368).
+
+The hardened compose overlay mounts each secret as a file and sets ``<NAME>_FILE`` to its path.
+Every reader goes through ``read_secret_file`` so the failure mode is one: a path that is set but
+unreadable or empty raises ``SecretFileError`` naming the variable and the path, never the value,
+and the caller never falls back to a weaker default. Deliberately stdlib-only: the SLM reads it
+before logging is configured.
+"""
+
+import os
+import secrets
+from pathlib import Path
+
+
+class SecretFileError(RuntimeError):
+    """A ``*_FILE`` variable is set but cannot supply a secret."""
+
+
+def read_secret_file(var_name: str, path: str) -> str:
+    """The secret in *path*, stripped; raises naming *var_name*, never the value."""
+    try:
+        value = Path(path).read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        reason = exc.strerror or str(exc) or type(exc).__name__  # never the file's contents
+        raise SecretFileError(f"{var_name} ({path}) is unreadable: {reason}") from None
+    except UnicodeDecodeError:
+        raise SecretFileError(f"{var_name} ({path}) is not valid UTF-8 text") from None
+    if not value:
+        raise SecretFileError(f"{var_name} ({path}) is empty")
+    return value
+
+
+def _fsync_dir(directory: Path) -> None:
+    """Make the rename durable: fsync the directory entry (best effort where a directory cannot be opened)."""
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_private_file(path: Path, content: str) -> None:
+    """Write *content* to *path* as mode 0600, atomically and without following a symlink at *path*.
+
+    A temp file in the same directory is created ``O_EXCL`` with mode 0600 (so the content is never
+    world-readable, not even briefly), fsynced, then renamed over *path* (directory fsynced).
+    ``os.replace`` replaces a symlink at *path* instead of writing through it,
+    and a crash before the rename leaves the old file intact.
+    """
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+        _fsync_dir(path.parent)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise

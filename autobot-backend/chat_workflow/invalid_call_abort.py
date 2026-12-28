@@ -16,9 +16,9 @@ from typing import TYPE_CHECKING
 
 from langchain_core.runnables import RunnableConfig
 
+import chat_workflow.limits as limits
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.logging_manager import get_logger
-from chat_workflow import limits
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 

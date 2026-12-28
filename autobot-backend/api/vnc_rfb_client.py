@@ -6,7 +6,7 @@
 
 The chat Desktop controls act on the host the user is shown, so they speak the
 VNC protocol to that host's own endpoint instead of driving a local X display.
-The VncAuth handshake is ``security.vnc_rfb_auth.authenticate_as_client``; this
+The VncAuth handshake is ``autobot_shared.vnc_rfb_auth.authenticate_as_client``; this
 module owns only what follows it: ClientInit/ServerInit, pointer, key and
 clipboard messages, and a Raw-encoded framebuffer read for screenshots.
 """
@@ -19,7 +19,7 @@ import struct
 from dataclasses import dataclass
 
 from autobot_shared.env_utils import env_int, env_int_clamped
-from security.vnc_rfb_auth import VncAuthError, authenticate_as_client
+from autobot_shared.vnc_rfb_auth import VncAuthError, authenticate_as_client
 
 VNC_CONNECT_TIMEOUT_S = env_int("AUTOBOT_VNC_CLIENT_CONNECT_TIMEOUT_S", 10)
 VNC_FRAME_TIMEOUT_S = env_int("AUTOBOT_VNC_CLIENT_FRAME_TIMEOUT_S", 15)

@@ -48,6 +48,7 @@ _EMPTY_WHEN_UNSET = {
     "AUTOBOT_ENCRYPTION_KEY": "empty, EncryptionService raises where encryption is used -- it fails closed",  # pragma: allowlist secret
     "AUTOBOT_CHROMADB_AUTH_TOKEN": "optional ChromaDB token auth (#12513); ChromaDB binds loopback only",  # pragma: allowlist secret
     "AUTOBOT_DOCKER_PROXY_TOKEN": "empty, the proxy refuses every request: it fails closed, and an older stack can still start (#20629)",  # pragma: allowlist secret
+    "LLC_SECRET_MASTER_KEY": "empty, the secrets API answers 503 and stores nothing: it fails closed (#23110); the SLM role writes it",  # pragma: allowlist secret
     "ANTHROPIC_API_KEY": "an optional third-party provider key",  # pragma: allowlist secret
     "GH_TOKEN": "an optional third-party token",  # pragma: allowlist secret
 }

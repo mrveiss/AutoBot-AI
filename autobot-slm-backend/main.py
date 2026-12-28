@@ -8,7 +8,6 @@ SLM Backend - Service Lifecycle Manager
 Main FastAPI application entry point.
 """
 
-import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -52,7 +51,6 @@ from api import (
     secrets_backup_status_router,
     secrets_router,
     security_router,
-    services_router,
     settings_router,
     setup_wizard_router,
     slm_users_router,
@@ -60,21 +58,24 @@ from api import (
     sso_router,
     stateful_router,
     tls_router,
+    tts_worker_config_router,
     updates_router,
     vnc_router,
     websocket_router,
 )
 from api.code_source import router as code_source_router
 from api.memory_lifecycle_proxy import router as memory_lifecycle_router
+from api.node_service_mounts import mount_backend_read_routers
 from api.node_ssh_password_internal import router as node_ssh_password_internal_router
 from api.performance import metrics_router as performance_metrics_router
 from api.performance import router as performance_router
 from api.personality_proxy import router as personality_proxy_router
-from api.roles import router as roles_router
 from api.voice_proxy import router as voice_proxy_router
+from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.fastapi_validation_handlers import register_validation_error_handlers
 from autobot_shared.integrity_manifest import verify_integrity_at_startup
 from autobot_shared.logging_manager import setup_logging
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT, effective_ssh_user
 from autobot_shared.stream_logging import (
     build_stderr_handler,
     build_stdout_handler,
@@ -84,6 +85,7 @@ from config import settings
 from middleware import install_middleware
 from services.a2a_card_fetcher import start_card_refresh_task
 from services.auth import require_service_management, require_service_management_or_internal
+from services.background_tasks import cancel_and_wait
 from services.compose_fleet import (
     _compose_nodes_enabled,
     seed_compose_nodes,
@@ -95,17 +97,20 @@ from services.generated_system_secrets import (
     INTERNAL_API_KEY,
     PROMETHEUS_SCRAPE_TOKEN,
     SCIM_BEARER_TOKEN,
+    ensure_alertmanager_webhook_secret,
     ensure_generated_secret,
 )
 from services.git_tracker import start_version_checker
 from services.local_admin_socket import start_local_admin_socket
 from services.node_seeder import heal_existing_slm_node_roles
+from services.pending_backend_copy_deletes import start_pending_copy_delete_worker
 from services.reconciler import reconciler_service
 from services.schedule_executor import start_schedule_executor, stop_schedule_executor
 from services.security_posture_auditor import (
     start_security_posture_auditor,
     stop_security_posture_auditor,
 )
+from services.startup_reconcile import startup_reconcile
 
 # #12488: split root-logger output by level instead of a single stdout
 # handler — WARNING+ (e.g. migration failures, table-collision errors)
@@ -148,12 +153,11 @@ async def _init_user_management_tables() -> None:
     try:
         # Import all models so they register with the Base metadata
         import user_management.models  # noqa: F401  (registers all UM models)
-        from user_management.database import get_slm_engine
+        from user_management.database import prepare_slm_users_database, verify_autobot_users_database
         from user_management.models.base import Base as UMBase
 
-        engine = get_slm_engine()
-        async with engine.begin() as conn:
-            await conn.run_sync(UMBase.metadata.create_all)
+        await prepare_slm_users_database(UMBase.metadata)
+        fire_and_forget(verify_autobot_users_database(), name="verify-autobot-users-database")
         logger.info("User management tables initialised")
     except Exception as exc:
         logger.error("User management table init failed: %s", exc)
@@ -222,8 +226,13 @@ async def _startup_schema() -> None:
 
 
 async def _seed_generated_secrets() -> None:
-    """Seed each SLM-generated service secret (#10263, #10157, #16375); failures are non-fatal."""
-    for seed in (_ensure_internal_api_key, _ensure_scim_bearer_token, _ensure_prometheus_scrape_token):
+    """Seed each SLM-generated service secret (#10263, #10157, #16375, #23809); failures are non-fatal."""
+    for seed in (
+        _ensure_internal_api_key,
+        _ensure_scim_bearer_token,
+        _ensure_prometheus_scrape_token,
+        ensure_alertmanager_webhook_secret,
+    ):
         try:
             await seed()
         except Exception:
@@ -252,52 +261,6 @@ async def _startup_seed() -> None:
         logger.exception("Compose fleet node seeding failed (non-fatal)")
 
 
-async def _startup_reconcile() -> None:
-    """Lifespan step (#16375 extraction): reconcile jobs a crash or restart interrupted."""
-    # Reconcile stale fleet sync jobs from prior crash (#1729)
-    try:
-        from api.code_sync import reconcile_stale_fleet_sync_jobs
-
-        reconciled = await reconcile_stale_fleet_sync_jobs()
-        if reconciled:
-            logger.warning("Reconciled %d stale fleet sync job(s)", reconciled)
-    except Exception:
-        logger.exception("Failed to reconcile stale fleet sync jobs")
-
-    await _reconcile_component_sync_jobs()
-
-    # Resume any update-all fleet stage interrupted by SLM self-update restart (#9971)
-    try:
-        from api.code_sync import resume_update_all_orchestration
-
-        await resume_update_all_orchestration()
-    except Exception:
-        logger.exception("Failed to resume update-all orchestration")
-
-
-async def _reconcile_component_sync_jobs() -> None:
-    """Reconcile and re-run component sync jobs a restart interrupted; never fatal."""
-    # Reconcile stale component sync jobs from prior crash (#11303).
-    # #11437: jobs interrupted by a racing restart are re-queued (once) and
-    # re-run here so their post-steps (incl. DB migrations) are not skipped.
-    try:
-        from api.code_sync import _run_component_resolve_job, reconcile_stale_component_sync_jobs
-
-        reconciled_comp, requeued_jobs = await reconcile_stale_component_sync_jobs()
-        if reconciled_comp:
-            logger.warning("Reconciled %d stale component sync job(s)", reconciled_comp)
-        import api.code_sync as _code_sync_mod
-
-        for _job_id, _component in requeued_jobs:
-            logger.warning("Re-running interrupted component sync job %s (%s)", _job_id, _component)
-            _task = asyncio.create_task(_run_component_resolve_job(_job_id, _component))
-            # #11460 review: keep a strong reference (GC) + same #1928 task
-            # tracking the endpoint path uses; the runner's finally pops it.
-            _code_sync_mod._running_tasks[_job_id] = _task
-    except Exception:
-        logger.exception("Failed to reconcile stale component sync jobs")
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan manager."""
@@ -321,7 +284,7 @@ async def lifespan(app: FastAPI):
     await _startup_database()
     await _startup_schema()
     await _startup_seed()
-    await _startup_reconcile()
+    await startup_reconcile()
 
     # Initialize manifest loader singleton (Issue #926 Phase 3)
     from services.manifest_loader import init_manifest_loader
@@ -351,6 +314,10 @@ async def lifespan(app: FastAPI):
     a2a_card_task = start_card_refresh_task()
     logger.info("A2A card refresh task started")
 
+    # Retry main-backend key-copy deletes a committed LLM-settings save left pending (#23200)
+    copy_delete_task = start_pending_copy_delete_worker()
+    logger.info("Pending backend-copy delete worker started")
+
     # Credential-free local admin socket for the self-update trigger (#15728).
     # None whenever this process was not started via systemd socket
     # activation (dev checkout, CI, an install predating the socket unit) --
@@ -365,21 +332,12 @@ async def lifespan(app: FastAPI):
     if local_admin_socket is not None:
         await local_admin_socket.stop()
         logger.info("Local self-update admin socket stopped")
-    self_heartbeat_task.cancel()
-    version_checker_task.cancel()
-    a2a_card_task.cancel()
-    try:
-        await self_heartbeat_task
-    except asyncio.CancelledError:
-        logger.info("Self-managed node heartbeat stopped")
-    try:
-        await version_checker_task
-    except asyncio.CancelledError:
-        logger.info("Version checker stopped")
-    try:
-        await a2a_card_task
-    except asyncio.CancelledError:
-        logger.info("A2A card refresh task stopped")
+    await cancel_and_wait(
+        (self_heartbeat_task, "Self-managed node heartbeat stopped"),
+        (version_checker_task, "Version checker stopped"),
+        (a2a_card_task, "A2A card refresh task stopped"),
+        (copy_delete_task, "Pending backend-copy delete worker stopped"),
+    )
     stop_schedule_executor()
     logger.info("Schedule executor stopped")
     stop_security_posture_auditor()
@@ -406,6 +364,7 @@ async def _ensure_local_node() -> None:
     from sqlalchemy import select
 
     from models.database import Node, NodeRole, NodeStatus
+    from services.vnc_proxy_target import forget_node_origins
 
     _SLM_NODE_ID = settings.slm_node_id  # #9956: env-driven, not hardcoded
     _SLM_ROLES = ["slm-backend", "slm-frontend", "slm-database", "slm-monitoring"]
@@ -435,15 +394,14 @@ async def _ensure_local_node() -> None:
         if existing:
             # Heal stale IP — happens when slm-secrets.env has a wrong IP from
             # a previous install (e.g. wrong interface selected) and was corrected.
-            if existing.ip_address != local_ip:
-                logger.info(
-                    "Updating SLM manager IP: %s -> %s (slm-secrets.env changed)",
-                    existing.ip_address,
-                    local_ip,
-                )
+            ip_changed = existing.ip_address != local_ip
+            if ip_changed:
+                logger.info("Updating SLM manager IP: %s -> %s", existing.ip_address, local_ip)
                 existing.ip_address = local_ip
             await heal_existing_slm_node_roles(session, existing, _SLM_NODE_ID, _SLM_ROLES)
             await session.commit()
+            if ip_changed:
+                forget_node_origins()  # #22144: drop the VNC egress origins cached for the old address
             return
 
         node = Node(
@@ -451,8 +409,8 @@ async def _ensure_local_node() -> None:
             ansible_name=_SLM_NODE_ID,
             hostname=hostname,
             ip_address=local_ip,
-            ssh_user="autobot",
-            ssh_port=22,
+            ssh_user=effective_ssh_user(),
+            ssh_port=DEFAULT_SSH_PORT,
             auth_method="key",
             status=NodeStatus.ONLINE.value,
             roles=_SLM_ROLES,
@@ -473,50 +431,49 @@ async def _ensure_local_node() -> None:
 
 
 async def _ensure_admin_user():
-    """Create or sync the admin user.
-
-    When SLM_ADMIN_PASSWORD is set (Ansible-managed), ensures the
-    admin password always matches. SLM_ADMIN_PASSWORD_FILE seeds a fresh
-    install only (#19368); services/admin_seed_password.py resolves both.
-
-    Uses the user_management UserService and slm_users database (Issue #1900).
-    """
-    import secrets
-
-    from autobot_shared.user_management.user_service_errors import DuplicateUserError
-    from services.admin_password_sync import sync_admin_password_at_startup
-    from services.admin_seed_password import RANDOM_ADMIN_NOTICE, password_for_existing_admin, password_for_new_admin
+    """Create or sync the SLM admin (#1900); admin_seed_password.py resolves both password variables (#19368)."""
+    from autobot_shared.ssot_slm_admin import slm_admin_username
+    from services.admin_seed_password import password_for_existing_admin, password_for_new_admin
     from user_management.database import get_slm_session
     from user_management.services import TenantContext, UserService
 
+    username = slm_admin_username()
     async with get_slm_session() as db:
-        context = TenantContext(is_platform_admin=True)
-        user_service = UserService(db, context)
-
-        existing = await user_service.get_user_by_username("admin")
-
+        existing = await UserService(db, TenantContext(is_platform_admin=True)).get_user_by_username(username)
         if existing:
-            env_password = password_for_existing_admin()
-            if env_password:  # rehash + revoke older sessions only on a real change; an epoch outage logs, never aborts
-                await sync_admin_password_at_startup(db, existing, env_password)
-            return
+            await _sync_existing_admin(db, existing, password_for_existing_admin())
+        else:
+            await _create_admin(db, username, password_for_new_admin())
 
-        password = password_for_new_admin()
-        if not password:
-            password = secrets.token_urlsafe(16)
-            logger.critical(RANDOM_ADMIN_NOTICE)
 
-        try:
-            await user_service.create_user(
-                email="admin@slm.local",
-                username="admin",
-                password=password,
-                display_name="SLM Admin",
-                is_platform_admin=True,
-            )
-            logger.warning("Created default admin user (username: admin)")
-        except DuplicateUserError:
-            logger.info("Admin user already exists (race condition avoided)")
+async def _sync_existing_admin(db, existing, env_password) -> None:
+    """Rehash + revoke older sessions only on a real change; an epoch outage logs, never aborts."""
+    from services.admin_password_sync import sync_admin_password_at_startup
+
+    if env_password:
+        await sync_admin_password_at_startup(db, existing, env_password)
+
+
+async def _create_admin(db, username: str, password: str) -> None:
+    """Create the SLM admin; a generated password logs critical, a reserved name is refused like backend seed.py."""
+    import secrets
+
+    from autobot_shared.user_management.user_service_errors import ReservedUsernameError
+    from services.admin_seed_password import random_admin_notice
+    from user_management.services.admin_bootstrap import create_admin_user
+
+    if not password:
+        password = secrets.token_urlsafe(16)
+        logger.critical(random_admin_notice(username))
+    try:
+        created = await create_admin_user(db, password, username)
+    except ReservedUsernameError as exc:
+        logger.error("SLM_ADMIN_USERNAME %r refused, no admin created: %s", username, exc)
+        return
+    if created:
+        logger.warning("Created default admin user (username: %s)", username)
+    else:
+        logger.info("Admin user already exists (race condition avoided)")
 
 
 async def _ensure_internal_api_key() -> None:
@@ -532,21 +489,12 @@ async def _ensure_internal_api_key() -> None:
 
 
 async def _ensure_scim_bearer_token() -> None:
-    """Seed the SCIM bearer token into SystemSecret on first startup (#10157).
-
-    Admins retrieve it from the SLM secrets UI to configure their IdP SCIM
-    provisioning. Idempotent — never overwrites an existing value.
-    """
+    """Seed the SCIM bearer token (#10157); admins read it from the SLM secrets UI for their IdP."""
     await ensure_generated_secret(SCIM_BEARER_TOKEN)
 
 
 async def _ensure_prometheus_scrape_token() -> None:
-    """Seed the Prometheus scrape token into SystemSecret on first startup (#16375).
-
-    Distributed via fetch_deploy_secrets() -> the prometheus_scrape_token
-    extra_var -> backend.env (verified on each scrape) and the monitoring
-    role's bearer_token_file (presented by Prometheus).
-    """
+    """Seed the Prometheus scrape token (#16375); delivery: docs/developer/PROMETHEUS_SCRAPE_TOKEN_ROTATION.md."""
     await ensure_generated_secret(PROMETHEUS_SCRAPE_TOKEN)
 
 
@@ -593,7 +541,7 @@ install_middleware(app, cors_origins=settings.cors_origins)  # the whole stack, 
 #   auth_router     — login, /me, refresh, JWKS consumer; authentication entry points
 #   sso_router      — SSO provider list; accessed before credentials are available
 #   sso_auth_router — OAuth callback; must complete before a token exists
-#   websocket_router — out of scope (#10198); has separate async auth handling
+#   websocket_router — out of scope (#10198); per-handler auth; also carries ws/vnc/{id}, which self-authorizes (#22144)
 #   scim_router     — authenticated per route by _require_scim_bearer (all 11 carry it), not by this gate;
 #       declared here because that is what this list tracks, and it was absent before #14339 added the check below
 #   performance_metrics_router — prometheus scrape surface; a scraper cannot
@@ -611,8 +559,8 @@ install_middleware(app, cors_origins=settings.cors_origins)  # the whole stack, 
 # file keeps that inventory. The same check now also covers routes added
 # directly with `@app.<verb>(...)` or `app.add_api_route(...)` instead of a
 # router (#14363), and resolves a simple module-level alias of `app` before
-# deciding what a mount's receiver is (#14366) — both used to slip past
-# entirely because the check only ever looked for `app.include_router(...)`.
+# deciding what a mount's receiver is (#14366). A sub-application (`app.mount`)
+# is never gated from here, so it always needs a line of its own (#14415).
 
 # Service-management gate (#10198, epic #10193): all other routers require
 # Permission.SERVICE_MANAGEMENT.  #20631: the SLM is admin only, so the operator role, which
@@ -639,7 +587,7 @@ app.include_router(scim_router)
 # --- Service-management–gated routers ---
 app.include_router(browser_router, prefix="/api", dependencies=_SM)
 app.include_router(agents_router, prefix="/api", dependencies=_SM)
-app.include_router(services_router, prefix="/api", dependencies=_SM)
+mount_backend_read_routers(app, _SM, _SM_OR_AGENT)  # services + roles routers, #23533
 app.include_router(nodes_router, prefix="/api", dependencies=_SM_OR_AGENT)
 app.include_router(nodes_execution_router, prefix="/api", dependencies=_SM)  # Issue #3406
 app.include_router(fleet_services_router, prefix="/api", dependencies=_SM)
@@ -669,7 +617,6 @@ app.include_router(tls_router, prefix="/api", dependencies=_SM)
 app.include_router(secrets_router, prefix="/api", dependencies=_SM)
 app.include_router(security_router, prefix="/api", dependencies=_SM)
 app.include_router(code_sync_router, prefix="/api", dependencies=_SM_OR_AGENT)
-app.include_router(roles_router, prefix="/api", dependencies=_SM_OR_AGENT)
 app.include_router(code_source_router, prefix="/api", dependencies=_SM)
 app.include_router(personality_proxy_router, prefix="/api", dependencies=_SM)  # Issue #1145
 app.include_router(voice_proxy_router, prefix="/api", dependencies=_SM)  # Voice proxy for personality voice assignment
@@ -695,6 +642,7 @@ app.include_router(api_keys_router, prefix="/api", dependencies=_SM)
 app.include_router(setup_wizard_router, prefix="/api", dependencies=_SM)
 # LLM Configuration (Issue #2371)
 app.include_router(llm_config_router, prefix="/api", dependencies=_SM)
+app.include_router(tts_worker_config_router, prefix="/api", dependencies=_SM)
 # Redis service lifecycle control (Issue #11340)
 app.include_router(redis_service_router, prefix="/api", dependencies=_SM)
 

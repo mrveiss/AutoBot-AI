@@ -13,7 +13,11 @@ Two header fields carry it:
 
 - ``originator``: set once, on the first send of a chain, and never overwritten by a
   relay.
-- ``chain``: every hop's id in order, originator first, for audit and cycle detection.
+- ``chain``: every hop's id in order, originator first. :func:`stamp` reads it to
+  refuse a request or delegation whose recipient is the sender or already in it, raising
+  :class:`ChainCycleError` to the sender instead of letting A -> B -> A run until a
+  depth cap or timeout ends it (#23254). Replies, acknowledgements, callbacks,
+  notifications and broadcasts go back to chain members by design and are not hops.
 
 Relays are made structural rather than left to each agent's discipline. While an
 agent handles an inbound request it runs inside :func:`acting_for`, and
@@ -34,6 +38,14 @@ import contextlib
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Iterator, Tuple
+
+#: Message types (``MessageType`` values) that hand work to the recipient. Only these
+#: are refused on a cycle; the rest legitimately travel back along the chain.
+_HOP_TYPES = frozenset({"request", "delegate"})
+
+
+class ChainCycleError(ValueError):
+    """A request or delegation whose recipient is already in the message's chain (#23254)."""
 
 
 @dataclass(frozen=True)
@@ -68,14 +80,26 @@ def stamp(header: Any, hop_id: str) -> None:
 
     A header that already names an originator is a relay the caller built
     deliberately, and keeps it. Otherwise the originator comes from the request being
-    handled, if there is one, and failing that this hop starts a new chain.
+    handled, if there is one, and failing that this hop starts a new chain. A request or
+    delegation to oneself or to a recipient already in the chain is refused (:class:`ChainCycleError`).
     """
     if header.originator is None:
         inherited = current_origin()
         header.originator = inherited.originator if inherited else hop_id
         header.chain = list(inherited.chain) if inherited else []
+    _refuse_cycle(header, hop_id)
     if not header.chain or header.chain[-1] != hop_id:
         header.chain = [*header.chain, hop_id]
+
+
+def _refuse_cycle(header: Any, hop_id: str) -> None:
+    """Raise :class:`ChainCycleError` when this hop would hand work back to a chain member."""
+    kind = getattr(header.message_type, "value", header.message_type)
+    if kind in _HOP_TYPES and header.recipient and (header.recipient == hop_id or header.recipient in header.chain):
+        raise ChainCycleError(
+            f"{hop_id!r} may not send {kind} {header.message_id} to {header.recipient!r}: "
+            f"it is the sender or already in the chain {' -> '.join(header.chain)} (originator {header.originator!r})"
+        )
 
 
 def _sender_id(sender: Any) -> str | None:

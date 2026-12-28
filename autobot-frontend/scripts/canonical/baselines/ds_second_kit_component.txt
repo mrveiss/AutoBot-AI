@@ -4,4 +4,3 @@
 autobot-frontend/src/components/llc/ledger/LedgerSectionState.vue
 autobot-frontend/src/components/ui/EmptyState.vue
 autobot-slm-frontend/src/components/common/LanguageSwitcher.vue
-autobot-slm-frontend/src/components/common/SkipLink.vue

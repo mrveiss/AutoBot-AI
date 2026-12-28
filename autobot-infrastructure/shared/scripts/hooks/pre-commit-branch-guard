@@ -18,6 +18,11 @@
 # by `git stash pop` can, under certain conditions with multiple local
 # branches and dirty working trees, restore state onto a different branch.
 #
+# A record is trusted only when it was written by THIS commit (#23128): on a self-hosted
+# runner one .git is reused across jobs, and a record left by an earlier `pre-commit run`
+# was read by the next commit as "the branch it must be on". A record with no scope, or
+# another commit's, is discarded and the commit is not judged against it.
+#
 # Issue: #1670 - pre-commit stash/pop silently switches active branch
 # Related: #1503 - pre-commit stash/restore stages untracked files
 #
@@ -38,6 +43,7 @@ if [ -z "$GIT_DIR_PATH" ]; then
 fi
 
 RECORD_FILE="${GIT_DIR_PATH}/.autobot-pre-commit-branch"
+SCOPE_FILE="${RECORD_FILE}.scope"
 
 if [ ! -f "$RECORD_FILE" ]; then
     # No record file — pre-commit-record-branch didn't run (first install?)
@@ -45,11 +51,19 @@ if [ ! -f "$RECORD_FILE" ]; then
     exit 0
 fi
 
+RECORD_SCOPE=$(cat "$SCOPE_FILE" 2>/dev/null || echo "unscoped")
+if [ "$RECORD_SCOPE" != "$(commit_scope)" ]; then
+    # Written by another commit or by a bare `pre-commit run`: never consumed (#23128).
+    rm -f "$RECORD_FILE" "$SCOPE_FILE"
+    echo "branch-guard: ignoring a branch record from another run (#23128)" >&2
+    exit 0
+fi
+
 EXPECTED_BRANCH=$(cat "$RECORD_FILE" 2>/dev/null)
 ACTUAL_BRANCH=$(git branch --show-current 2>/dev/null)
 
 # Clean up the record file regardless of outcome
-rm -f "$RECORD_FILE"
+rm -f "$RECORD_FILE" "$SCOPE_FILE"
 
 if [ -z "$EXPECTED_BRANCH" ] || [ -z "$ACTUAL_BRANCH" ]; then
     # Detached HEAD or empty — nothing to guard

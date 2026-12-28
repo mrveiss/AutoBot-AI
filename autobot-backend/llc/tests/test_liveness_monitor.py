@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from llc.models.activity import ActorType, LLCActivityLog
-from llc.models.enums import ActivityEventType
+from llc.models.enums import ActivityEventType, LLCRunStatus
 from llc.scheduler.liveness_monitor import LivenessMonitor, run_id_label
 from llc.services.activity_log import LLCActivityLogService
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
@@ -29,19 +29,8 @@ class _Savepoint:
 
 @pytest.fixture(autouse=True)
 def _no_live_publish():  # noqa: ANN202
-    """Stub the two Redis reaches these tests do not exercise.
-
-    The monitor audits through a real log, and its pub/sub fan-out is not under test. ``_recover``
-    also asks ``agent_ref_block_reason`` whether the agent was paused, which reads Redis through
-    ``dispatch_gate``'s own ``get_async_redis_client`` binding (bound at import). Patching only
-    ``liveness_monitor``'s binding leaves that read live, so a raising or "paused" client makes
-    ``_recover`` exit before cancelling and the test fails depending on what ran before it (#22324).
-    ``None`` means "not paused" on this path: ``deliberate_only=True`` passes no company id.
-    """
-    with (
-        patch.object(LLCActivityLogService, "_deliver", AsyncMock()),
-        patch("llc.scheduler.dispatch_gate.get_async_redis_client", new_callable=AsyncMock, return_value=None),
-    ):
+    """Stub the pub/sub fan-out: the monitor audits through a real log, and the delivery is not under test."""
+    with patch.object(LLCActivityLogService, "_deliver", AsyncMock()):
         yield
 
 
@@ -111,7 +100,7 @@ async def test_no_stuck_runs_is_noop() -> None:
 
 @pytest.mark.asyncio
 async def test_stuck_run_marked_timed_out() -> None:
-    """A stuck run gets status=timed_out and finished_at set."""
+    """A stuck run gets status=timeout and finished_at set."""
     run = _make_run(status="running", minutes_ago=35)
     monitor = LivenessMonitor(poll_interval=9999)
 
@@ -132,7 +121,7 @@ async def test_stuck_run_marked_timed_out() -> None:
         with patch("llc.scheduler.liveness_monitor.get_async_session_factory", return_value=factory):
             await monitor._check_once()
 
-    assert run.status == "timed_out"
+    assert run.status == LLCRunStatus.TIMEOUT.value
     assert run.finished_at is not None
 
 
@@ -192,7 +181,7 @@ async def test_adapter_cancel_exception_is_swallowed() -> None:
             await monitor._check_once()
 
     # Status was still updated despite adapter failure
-    assert run.status == "timed_out"
+    assert run.status == LLCRunStatus.TIMEOUT.value
 
 
 def test_run_id_label() -> None:
@@ -321,7 +310,7 @@ async def test_recovery_releases_every_checkout_the_run_made_and_their_fences() 
     ):
         await LivenessMonitor(poll_interval=9999)._check_once()
 
-    assert run.status == "timed_out"
+    assert run.status == LLCRunStatus.TIMEOUT.value
     for item in mine:
         assert item.checkout_run_id is None and item.checkout_locked_at is None
     assert [i.status for i in mine] == ["blocked", "blocked", "in_review"], "only an item still in progress is parked"

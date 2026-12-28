@@ -153,6 +153,11 @@ class SkillRoutingIndex:
 # ---------------------------------------------------------------------------
 
 
+#: Non-secret provider setting: a credential was resolved at registration, though the key itself is
+#: not kept in settings (the provider re-reads the vault on use, #22628).
+CREDENTIAL_PRESENT_KEY = "credential_present"
+
+
 @dataclass(frozen=True)
 class ProviderRuntimeFact:
     """Precomputed per-provider capabilities, built once at registration.
@@ -170,7 +175,12 @@ class ProviderRuntimeFact:
     def build_at_startup(cls, name: str, provider: Any) -> "ProviderRuntimeFact":
         """Build a fact for a provider instance."""
         settings: Dict[str, Any] = getattr(provider, "settings", {}) or {}
-        auth_configured = bool(settings.get("api_key") or settings.get("api_token") or settings.get("base_url"))
+        auth_configured = bool(
+            settings.get("api_key")
+            or settings.get("api_token")
+            or settings.get("base_url")
+            or settings.get(CREDENTIAL_PRESENT_KEY)
+        )
         is_local = name in {"ollama", "vllm"}
         return cls(name=name, auth_configured=auth_configured, is_local=is_local)
 
@@ -183,4 +193,5 @@ __all__ = [
     "SkillTokenFact",
     "SkillRoutingIndex",
     "ProviderRuntimeFact",
+    "CREDENTIAL_PRESENT_KEY",
 ]

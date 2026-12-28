@@ -72,6 +72,13 @@ def test_a_cited_new_entry_passes_by_its_own_line_or_the_block_above():
     assert uncited(on_line, SNAPSHOT) == [] and uncited(above, SNAPSHOT) == []
 
 
+def test_a_citation_that_opens_the_comment_counts():
+    """#21339: the reader keeps what follows the comment's ``#``, so ``#2222`` alone lost the sign it is known by."""
+    tight = _with(BASE, "  - 'z/**'\n", "  - 'y/new.txt' #2222\n")
+    not_a_number = _with(BASE, "  - 'z/**'\n", "  - 'y/new.txt' #later\n")
+    assert uncited(tight, SNAPSHOT) == [] and len(uncited(not_a_number, SNAPSHOT)) == 1
+
+
 def test_a_citation_further_up_does_not_cover_an_entry_after_a_blank_line():
     head = _with(BASE, "  - 'z/**'\n", "  # #2222: a guard reads y\n  - 'y/new.txt'\n\n  - 'y/two.txt'\n")
     assert [("y/two.txt" in f) for f in uncited(head, SNAPSHOT)] == [True]

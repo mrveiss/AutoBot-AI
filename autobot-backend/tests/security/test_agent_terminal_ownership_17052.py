@@ -442,7 +442,7 @@ def test_a_person_gets_through_the_same_resolution(terminal, real_auth_middlewar
 
 
 def test_the_human_decision_check_is_still_exercised():
-    """#17049 took three credential kinds off this gate; four must still reach it.
+    """#17049 took three credential kinds off this gate; some must still reach it.
 
     The three now refused at authentication (or by the device allow-list) are
     refused EARLIER, which is the better posture — but they no longer prove the

@@ -47,13 +47,21 @@ from fastapi import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.knowledge_audio import (
+    AudioIngestRequest,
+    audio_ingest_result,
+    fetch_transcript,
+    form_whisper_model,
+    temp_media_file,
+)
 from api.knowledge_chunked_upload import router as chunked_upload_router
+from api.knowledge_docs_filter import _filter_docs, _paginate_docs, _sort_docs
 from api.knowledge_office_upload import OFFICE_EXTENSIONS, extract_office_upload, verified_upload_extension
 from api.knowledge_upload_limit import router as upload_limit_router
+from api.queued_transcription import QUEUED_RESPONSES, queued_knowledge_link, queued_knowledge_upload
 from api.schemas_knowledge import (
     AddFactsRequest,
     AddUrlRequest,
-    AudioIngestRequest,
     DocsBrowseRequest,
     OrgKnowledgeConfigPayload,
     WatchFolderControlRequest,
@@ -67,13 +75,17 @@ from api.user_management.dependencies import get_db_session
 from auth_middleware import check_admin_permission, get_auth_middleware, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.principal import require_principal_id
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.ssot_constants import SecurityConstants
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from exceptions import InternalError
+from knowledge.entry_access import contradictory_access, default_visibility, entry_write_scope, with_owner
 from knowledge.fact_aggregate import fact_rows
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
-from knowledge.kb_ingest_result import ingest_in_kb, partial_note
+from knowledge.kb_ingest_result import ingest_upload, ingest_whole_in_kb, partial_note, stored_or_refused
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.schemas.documents import (
     DocsBrowseResponse,
@@ -132,6 +144,7 @@ from security.upload_filename_policy import is_safe_file, require_safe_upload
 from services.audit.audit import AuditAction, audit_record  # GH#8290 Phase 2
 from services.kb_wipe_request import request_kb_wipe
 from services.knowledge.stats_service import fetch_kb_core_stats  # Issue #11554 canonical stats
+from utils.kb_validation import KB_READ_ERRORS, raise_kb_unavailable
 from utils.path_validation import contains_path_traversal
 
 # =============================================================================
@@ -185,7 +198,7 @@ def _format_knowledge_entry(fact_id: bytes | str, fact: dict) -> dict:
     """
     metadata = fact.get("metadata", {})
     return {
-        "id": fact_id.decode() if isinstance(fact_id, bytes) else fact_id,
+        "id": decode_redis_value(fact_id),
         "content": fact.get("content", ""),
         "title": metadata.get("title", "Untitled"),
         "source": metadata.get("source", "unknown"),
@@ -451,12 +464,7 @@ async def get_knowledge_categories(
     kb_to_use = await get_or_create_knowledge_base(req.app, force_refresh=False)
 
     if kb_to_use is None:
-        # Issue #5407: KB instance not initialized.
-        logger.warning("get_knowledge_categories: KB uninitialized - returning empty list")
-        from knowledge.metrics import autobot_kb_degradation_total
-
-        autobot_kb_degradation_total.labels(endpoint="categories", reason="kb_uninit").inc()
-        return KnowledgeCategoriesResponse(categories=[], total=0)
+        raise_kb_unavailable("categories")
 
     # Get stats - await async method
     stats = await kb_to_use.get_stats() if hasattr(kb_to_use, "get_stats") else {}
@@ -503,7 +511,7 @@ def _extract_add_text_fields(request: dict) -> tuple:
     """Helper for add_text_to_knowledge. Ref: #1088.
 
     Extracts and validates all request fields for the add_text endpoint.
-    Raises ValueError when the text field is empty.
+    Raises ValueError when the text field is empty, and a 400 when access level and visibility contradict (#24012).
 
     Returns:
         Tuple of (text, title, source, category, access_level,
@@ -516,7 +524,7 @@ def _extract_add_text_fields(request: dict) -> tuple:
     category = request.get("category", CategoryDefaults.GENERAL)
     # Issue #685: hierarchical access fields
     access_level = request.get("access_level", "user")
-    visibility = request.get("visibility", "private")
+    visibility = request.get("visibility") or default_visibility(access_level)
     owner_id = request.get("owner_id")
     organization_id = request.get("organization_id")
     group_ids = request.get("group_ids", [])
@@ -525,6 +533,8 @@ def _extract_add_text_fields(request: dict) -> tuple:
     board_id = request.get("board_id")
     if not text:
         raise ValueError("Text content is required")
+    if refusal := contradictory_access(access_level, visibility):
+        raise HTTPException(status_code=400, detail=refusal)
     logger.info(
         "Adding text to knowledge: title='%s', source='%s', " "access_level='%s', visibility='%s', length=%d",
         title,
@@ -654,18 +664,7 @@ async def add_text_to_knowledge(
         board_id=board_id,
     )
 
-    fact_id = await _store_fact_in_kb(kb_to_use, text, metadata)
-
-    _user = get_auth_middleware().get_user_from_request(req)
-    audit_record(
-        user_id=str((_user or {}).get("user_id", "unknown")),
-        action=AuditAction.KNOWLEDGE_ADD,
-        resource_type="knowledge_doc",
-        resource_id=fact_id,
-        ip_address=req.client.host if req and req.client else "unknown",
-        session_id=None,
-        outcome="success",
-    )
+    fact_id = await _store_entry_of_caller(req, kb_to_use, text, metadata)
 
     return AddTextResponse(
         status="success",
@@ -686,8 +685,27 @@ async def add_text_to_knowledge(
 
 
 async def _store_fact_in_kb(kb, content: str, metadata: dict) -> str:
-    """Store *content* under *metadata* and return the fact id (#549); see :func:`ingest_in_kb`."""
-    return (await ingest_in_kb(kb, content, metadata))["fact_id"]
+    """Store all of *content* under *metadata* and return the fact id (#549); see :func:`ingest_whole_in_kb`."""
+    return (await ingest_whole_in_kb(kb, content, metadata))["fact_id"]
+
+
+async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict, user: dict | None = None) -> str:
+    """Store an entry the signed-in person adds, as theirs unless *metadata* names an owner, and audit it (#24012)."""
+    user = user or get_auth_middleware().get_user_from_request(req)
+    owned = with_owner(metadata, user)
+    with entry_write_scope(owned, user):
+        fact_id, refused = await stored_or_refused(_store_fact_in_kb(kb, content, owned))
+    audit_record(
+        user_id=require_principal_id(user),
+        action=AuditAction.KNOWLEDGE_ADD,
+        resource_type="knowledge_doc",
+        resource_id=fact_id,
+        ip_address=req.client.host if req and req.client else "unknown",
+        outcome="partial" if refused else "success",
+    )
+    if refused:
+        raise refused
+    return fact_id
 
 
 def _fallback_html_strip(html_content: str) -> tuple:
@@ -897,18 +915,7 @@ async def add_facts_to_knowledge(
     if request.board_id and request.board_id != "__global__":
         metadata["board_id"] = request.board_id
 
-    fact_id = await _store_fact_in_kb(kb_to_use, request.content, metadata)
-
-    _user = get_auth_middleware().get_user_from_request(req)
-    audit_record(
-        user_id=str((_user or {}).get("user_id", "unknown")),
-        action=AuditAction.KNOWLEDGE_ADD,
-        resource_type="knowledge_doc",
-        resource_id=fact_id,
-        ip_address=req.client.host if req and req.client else "unknown",
-        session_id=None,
-        outcome="success",
-    )
+    fact_id = await _store_entry_of_caller(req, kb_to_use, request.content, metadata)
 
     return AddFactResponse(
         success=True,
@@ -995,18 +1002,7 @@ async def add_url_to_knowledge(
     if request.board_id and request.board_id != "__global__":
         url_metadata["board_id"] = request.board_id
 
-    fact_id = await _store_fact_in_kb(kb_to_use, content, url_metadata)
-
-    _user = get_auth_middleware().get_user_from_request(req)
-    audit_record(
-        user_id=str((_user or {}).get("user_id", "unknown")),
-        action=AuditAction.KNOWLEDGE_ADD,
-        resource_type="knowledge_doc",
-        resource_id=fact_id,
-        ip_address=req.client.host if req and req.client else "unknown",
-        session_id=None,
-        outcome="success",
-    )
+    fact_id = await _store_entry_of_caller(req, kb_to_use, content, url_metadata)
 
     return AddUrlResponse(
         success=True,
@@ -1216,9 +1212,9 @@ async def upload_file_to_knowledge(
 
 
 async def ingest_uploaded_document(
-    kb_to_use, req: Request, filename: str, file_content: bytes, title: str, category: str, tags: list
+    kb_to_use, req, filename: str, file_content: bytes, title: str, category: str, tags: list, user=None, whole=False
 ) -> UploadFileResponse:
-    """Extract, clean and store a document whose bytes have passed the size gate of the way they arrived."""
+    """Extract, clean and store a document whose bytes have passed the size gate; *whole* as in ``ingest_upload``."""
     content, extracted_doc = await extract_within_deadline(_extract_file_content, filename, file_content)
     if not _has_usable_content(content, extracted_doc):
         # #13884: "could not read it" isn't "it is empty". A scanned PDF parses fine and yields nothing,
@@ -1246,20 +1242,19 @@ async def ingest_uploaded_document(
     }
     fact_metadata.update(page_metadata)
 
-    ingested = await ingest_in_kb(kb_to_use, content, fact_metadata)
+    ingested, refused = await ingest_upload(kb_to_use, content, fact_metadata, whole)
     fact_id = ingested["fact_id"]
-
-    _user = get_auth_middleware().get_user_from_request(req)
+    user = user or get_auth_middleware().get_user_from_request(req)
     audit_record(
-        user_id=str((_user or {}).get("user_id", "unknown")),
+        user_id=str((user or {}).get("user_id", "unknown")),
         action=AuditAction.KNOWLEDGE_ADD,
         resource_type="knowledge_doc",
         resource_id=fact_id,
         ip_address=req.client.host if req and req.client else "unknown",
-        session_id=None,
-        outcome="success",
+        outcome="partial" if ingested["status"] == "partial" else "success",
     )
-
+    if refused:
+        raise refused
     word_count = len(content.split())
     return UploadFileResponse(
         success=True,
@@ -1281,6 +1276,7 @@ _AUDIO_MAX_BYTES = 200 * 1024 * 1024
 
 
 async def _ingest_audio_source(
+    req: Request,
     kb_to_use,
     source: str,
     title: str,
@@ -1288,18 +1284,16 @@ async def _ingest_audio_source(
     tags: list,
     whisper_model: str,
     language: str | None,
+    user: dict | None = None,
 ) -> AudioIngestResponse:
-    """Run transcription and store result in KB. Helper for audio endpoints.
-
-    Issue #3243: shared by both the URL and file-upload audio routes.
-    Returns an :class:`AudioIngestResponse` with success, document_id,
-    word_count, and message (Issue #5317).
-    """
+    """Transcribe *source* and store the text as an entry of the signed-in person, who is checked first (#24013)."""
     import uuid as _uuid
 
     from knowledge.connectors.models import ConnectorConfig
 
-    # Build a transient connector config for a single source
+    # Once, or by the caller: the sign-in may end during the transcription
+    user = user or get_auth_middleware().get_user_from_request(req)
+    require_principal_id(user)
     connector_config = ConnectorConfig(
         connector_id=_uuid.uuid4().hex,
         connector_type="audio",
@@ -1319,7 +1313,7 @@ async def _ingest_audio_source(
         raise HTTPException(status_code=400, detail="Could not locate audio source")
 
     source_info = sources[0]
-    content_result = await connector.fetch_content(source_info.source_id)
+    content_result = await fetch_transcript(connector, source_info.source_id)
     if content_result is None or not content_result.content.strip():
         raise HTTPException(status_code=422, detail="Transcription produced no content")
 
@@ -1332,21 +1326,20 @@ async def _ingest_audio_source(
         "tags": tags,
         "type": "audio_transcript",
         "audio_source": source,
-        **{k: v for k, v in content_result.metadata.items() if k not in {"source", "category", "type"}},
+        **{k: v for k, v in content_result.metadata.items() if k not in {"title", "source", "category", "type"}},
     }
-
-    fact_id = await _store_fact_in_kb(kb_to_use, transcript, metadata)
+    fact_id = await _store_entry_of_caller(req, kb_to_use, transcript, metadata, user)
     word_count = len(transcript.split())
     return AudioIngestResponse(
         success=True,
         document_id=fact_id,
         title=effective_title,
         word_count=word_count,
-        message=f"Audio transcribed and indexed ({word_count} words)",
+        **audio_ingest_result(whisper_model, word_count, content_result.metadata),
     )
 
 
-@router.post("/audio", response_model=AudioIngestResponse)
+@router.post("/audio", response_model=AudioIngestResponse, responses=QUEUED_RESPONSES)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="ingest_audio_url",
@@ -1374,13 +1367,11 @@ async def ingest_audio_url(
         autobot_kb_degradation_total.labels(endpoint="audio", reason="kb_uninit").inc()
         raise InternalError("Knowledge base not initialized")
 
-    logger.info(
-        "Audio URL ingest requested: url=%s model=%s",
-        request.url,
-        request.whisper_model,
-    )
-
+    logger.info("Audio URL ingest requested: url=%s model=%s", request.url, request.whisper_model)
+    if queued := await queued_knowledge_link(req, request):
+        return queued
     return await _ingest_audio_source(
+        req=req,
         kb_to_use=kb_to_use,
         source=request.url,
         title=request.title,
@@ -1391,7 +1382,7 @@ async def ingest_audio_url(
     )
 
 
-@router.post("/audio/upload", response_model=AudioIngestResponse)
+@router.post("/audio/upload", response_model=AudioIngestResponse, responses=QUEUED_RESPONSES)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="upload_audio_file",
@@ -1413,11 +1404,10 @@ async def upload_audio_file(
         title:         Optional display title.
         category:      Knowledge category (default "audio").
         tags:          JSON array of tag strings.
-        whisper_model: Whisper model size (default "base").
+        whisper_model: Whisper model size (default: the pinned pipeline size).
         language:      ISO-639-1 language hint (optional).
     """
     import os as _os
-    import tempfile as _tmp
 
     kb_to_use = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb_to_use is None:
@@ -1442,18 +1432,16 @@ async def upload_audio_file(
 
     title = form.get("title", "") or filename
     category = form.get("category", "audio")
-    whisper_model = form.get("whisper_model", "base")
+    whisper_model = form_whisper_model(form.get("whisper_model"))  # blank: the pinned size (#18477)
     language = form.get("language") or None
     tags = _parse_upload_tags(form.get("tags", "[]"))
 
-    # Write to a temp file so AudioConnector can read it by path
-    with _tmp.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
-        tmp.write(file_bytes)
-        tmp_path = tmp.name
-
-    try:
+    if queued := await queued_knowledge_upload(req, file_bytes, filename, title, category, tags, language):
+        return queued
+    async with temp_media_file(file_bytes, ext) as tmp_path:
         logger.info("Audio file upload: filename=%s size=%d", filename, len(file_bytes))
         return await _ingest_audio_source(
+            req=req,
             kb_to_use=kb_to_use,
             source=tmp_path,
             title=title,
@@ -1462,11 +1450,6 @@ async def upload_audio_file(
             whisper_model=whisper_model,
             language=language,
         )
-    finally:
-        try:
-            _os.unlink(tmp_path)
-        except OSError:
-            pass
 
 
 # NOTE: Search endpoints in knowledge_search.py (Issue #209).
@@ -1509,16 +1492,6 @@ async def probe_knowledge(
         )
 
 
-def _empty_entries_response(message: str = "", error: str = "") -> dict:
-    """Create empty entries response (Issue #398: extracted)."""
-    resp = {"entries": [], "next_cursor": "0", "count": 0, "has_more": False}
-    if message:
-        resp["message"] = message
-    if error:
-        resp["error"] = error
-    return resp
-
-
 def _parse_and_filter_facts(facts: list, category: str | None) -> list:
     """Format and category-filter the facts one scan step yielded (Issue #398: extracted).
 
@@ -1555,18 +1528,12 @@ async def get_knowledge_entries(
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb is None:
-        # Issue #5407: KB instance not initialized.
-        logger.warning("get_knowledge_entries: KB uninitialized - returning empty list")
-        from knowledge.metrics import autobot_kb_degradation_total
-
-        autobot_kb_degradation_total.labels(endpoint="entries", reason="kb_uninit").inc()
-        return _empty_entries_response(message="Knowledge base not initialized")
+        raise_kb_unavailable("entries")
 
     logger.info("Getting knowledge entries: limit=%s, cursor=%s", limit, cursor)
     current_cursor = int(cursor) if cursor else 0
 
     try:
-
         next_cursor, facts = await get_facts_page(kb, current_cursor, limit)
         entries = _parse_and_filter_facts(facts, category)
         entries.sort(key=lambda x: x.get("created_at") or "", reverse=True)
@@ -1576,22 +1543,8 @@ async def get_knowledge_entries(
             "count": len(entries),
             "has_more": next_cursor != 0,
         }
-    except Exception as e:
-        logger.error("Redis error getting facts: %s", e)
-        return _empty_entries_response(error="Redis connection error")
-
-
-def _create_offline_stats_response() -> dict:
-    """Create offline stats response (Issue #398: extracted)."""
-    return {
-        "status": "offline",
-        "message": "Knowledge base not initialized",
-        "basic_stats": {},
-        "category_breakdown": {},
-        "source_breakdown": {},
-        "type_breakdown": {},
-        "size_metrics": {},
-    }
+    except KB_READ_ERRORS as e:
+        raise_kb_unavailable("entries", e)
 
 
 def _analyze_facts_for_stats(facts: list) -> tuple:
@@ -1658,12 +1611,7 @@ async def get_detailed_stats(
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb is None:
-        # Issue #5407: KB instance not initialized.
-        logger.warning("get_detailed_stats: KB uninitialized - returning offline stats")
-        from knowledge.metrics import autobot_kb_degradation_total
-
-        autobot_kb_degradation_total.labels(endpoint="detailed_stats", reason="kb_uninit").inc()
-        return DetailedKnowledgeStats(**_create_offline_stats_response())
+        raise_kb_unavailable("detailed_stats")
 
     basic_stats = await kb.get_stats()
     degraded = False
@@ -1986,7 +1934,7 @@ async def add_document_to_knowledge(
 
     Issue #744: Requires admin authentication.
     """
-    return await add_text_to_knowledge(request, req)
+    return await add_text_to_knowledge(admin_check=admin_check, request=request, req=req)
 
 
 @router.post("/query", response_model=QueryKnowledgeResponse)
@@ -2028,7 +1976,7 @@ async def _check_facts_cache(kb, category: str | None, limit: int, offset: int =
     if cached_result:
         logger.debug(f"Cache HIT for facts_by_category (category={category}, limit={limit}, offset={offset})")
         return (
-            json.loads(cached_result.decode("utf-8") if isinstance(cached_result, bytes) else cached_result),
+            json.loads(decode_redis_value(cached_result)),
             cache_key,
         )
 
@@ -2062,7 +2010,7 @@ async def _fetch_category_fact_ids(kb, categories_to_fetch: list, limit: int, of
         fact_ids = await asyncio.to_thread(kb.redis_client.smembers, index_key)
         if not fact_ids:
             continue
-        decoded_ids = sorted(fid.decode("utf-8") if isinstance(fid, bytes) else fid for fid in fact_ids)
+        decoded_ids = sorted(decode_redis_value(fid) for fid in fact_ids)
         category_totals[cat] = len(decoded_ids)
         page = decoded_ids[offset : offset + limit]
         if page:
@@ -2099,14 +2047,12 @@ def _process_fact_data(fact_data: dict, cat: str, fact_key: str) -> dict | None:
     try:
         # Extract metadata
         metadata_raw = fact_data.get(b"metadata") or fact_data.get("metadata", b"{}")
-        metadata_str = metadata_raw.decode("utf-8") if isinstance(metadata_raw, bytes) else str(metadata_raw)
+        metadata_str = decode_redis_value(metadata_raw)
         metadata = json.loads(metadata_str) if metadata_str else {}
 
         # Extract content
         content_raw = fact_data.get(b"content") or fact_data.get("content", b"")
-        content = (
-            content_raw.decode("utf-8") if isinstance(content_raw, bytes) else str(content_raw) if content_raw else ""
-        )
+        content = decode_redis_value(content_raw or "")
 
         fact_title = metadata.get("title", metadata.get("command", "Untitled"))
         fact_type = metadata.get("type", "unknown")
@@ -2135,19 +2081,6 @@ async def _cache_facts_result(kb, cache_key: str, result: dict) -> None:
         logger.debug("Cached facts_by_category result")
     except Exception as cache_error:
         logger.warning("Failed to cache facts_by_category: %s", cache_error)
-
-
-def _raise_kb_unavailable() -> None:
-    """Raise HTTP 503 for unavailable KB (Issue #398: extracted)."""
-    logger.error("Knowledge base not available for get_facts_by_category")
-    raise HTTPException(
-        status_code=503,
-        detail={
-            "error": "Knowledge base unavailable",
-            "message": "The knowledge base service failed to initialize. Check server logs.",
-            "code": "KB_INIT_FAILED",
-        },
-    )
 
 
 def _build_categories_dict(all_fact_keys: list, fact_results: list) -> dict:
@@ -2183,22 +2116,17 @@ async def get_facts_by_category(
     """
     kb = await get_or_create_knowledge_base(req.app)
     if kb is None:
-        # Issue #5407: KB instance not initialized - emit counter before 503.
-        logger.warning("get_facts_by_category: KB uninitialized - raising 503")
-        from knowledge.metrics import autobot_kb_degradation_total
-
-        autobot_kb_degradation_total.labels(endpoint="facts_by_category", reason="kb_uninit").inc()
-        _raise_kb_unavailable()
-
-    cached_result, cache_key = await _check_facts_cache(kb, category, limit, offset)
-    if cached_result:
-        return cached_result
+        raise_kb_unavailable("facts_by_category")
 
     from autobot_shared.knowledge_categories import KnowledgeCategory
 
     categories_to_fetch = [category] if category else [c.value for c in KnowledgeCategory]
 
     try:
+        cached_result, cache_key = await _check_facts_cache(kb, category, limit, offset)
+        if cached_result:
+            return cached_result
+
         category_fact_ids, category_totals = await _fetch_category_fact_ids(kb, categories_to_fetch, limit, offset)
         if not category_totals:
             # Issue #12394: fall back only when NO category index exists at all. (Previously this checked
@@ -2223,9 +2151,8 @@ async def get_facts_by_category(
             }
 
         categories_dict = _build_categories_dict(all_fact_keys, fact_results)
-    except Exception as e:
-        logger.error("Error in indexed fact retrieval: %s", e)
-        return {"categories": {}, "total_facts": 0, "error": "Internal server error"}
+    except KB_READ_ERRORS as e:
+        raise_kb_unavailable("facts_by_category", e)
 
     result = {
         "categories": categories_dict,
@@ -2266,10 +2193,8 @@ async def _batch_fetch_facts_legacy(kb, fact_keys: list, chunk_size: int = 500) 
 
 
 def _decode_bytes(raw, default: str = "") -> str:
-    """Decode bytes to string (Issue #398: extracted)."""
-    if isinstance(raw, bytes):
-        return raw.decode("utf-8")
-    return str(raw) if raw else default
+    """Decoded text of *raw*; *default* for ``None`` and other empty non-bytes values (#398)."""
+    return str(decode_redis_value(raw)) if raw or raw == b"" else default
 
 
 def _parse_fact_entry(fact_key_bytes, fact_data, get_category_for_source) -> tuple | None:
@@ -2373,7 +2298,7 @@ def _extract_fact_metadata(fact_data: dict) -> dict:
         Parsed metadata dictionary
     """
     metadata_str = fact_data.get("metadata") or fact_data.get(b"metadata", b"{}")
-    return json.loads(metadata_str.decode("utf-8") if isinstance(metadata_str, bytes) else metadata_str)
+    return json.loads(decode_redis_value(metadata_str))
 
 
 def _extract_fact_content(fact_data: dict) -> str:
@@ -2390,7 +2315,7 @@ def _extract_fact_content(fact_data: dict) -> str:
         Content string
     """
     content_raw = fact_data.get("content") or fact_data.get(b"content", b"")
-    return content_raw.decode("utf-8") if isinstance(content_raw, bytes) else str(content_raw) if content_raw else ""
+    return decode_redis_value(content_raw or "")
 
 
 def _extract_fact_created_at(fact_data: dict) -> str:
@@ -2407,11 +2332,7 @@ def _extract_fact_created_at(fact_data: dict) -> str:
         Created at timestamp string
     """
     created_at_raw = fact_data.get("created_at") or fact_data.get(b"created_at", b"")
-    return (
-        created_at_raw.decode("utf-8")
-        if isinstance(created_at_raw, bytes)
-        else str(created_at_raw) if created_at_raw else ""
-    )
+    return decode_redis_value(created_at_raw or "")
 
 
 @router.get("/fact/{fact_key}", response_model=FactByKeyResponse)
@@ -2445,7 +2366,7 @@ async def get_fact_by_key(
     fact_data = await asyncio.to_thread(kb.redis_client.hgetall, fact_key)
 
     if not fact_data:
-        raise HTTPException(status_code=404, detail=f"Fact not found: {fact_key}")
+        raise HTTPException(status_code=404, detail=FACT_NOT_FOUND)
 
     return {
         "key": fact_key,
@@ -2520,65 +2441,6 @@ async def _get_indexed_docs() -> list:
     except RuntimeError as exc:
         logger.warning("documentation browser: %s", exc)
         raise HTTPException(status_code=503, detail="Documentation index unavailable")
-
-
-def _filter_docs(docs: list, request: DocsBrowseRequest) -> list:
-    """
-    Apply filters to document list.
-
-    Issue #165: Filters by category, doc_type, and file_path_pattern.
-    """
-    filtered = docs
-
-    # Filter by category (from file path detection)
-    if request.category:
-        category_lower = request.category.lower()
-        filtered = [
-            d
-            for d in filtered
-            if category_lower in d.get("file_path", "").lower() or d.get("category", "").lower() == category_lower
-        ]
-
-    # Filter by doc_type
-    if request.doc_type:
-        doc_type_lower = request.doc_type.lower()
-        filtered = [
-            d
-            for d in filtered
-            if d.get("doc_type", "").lower() == doc_type_lower
-            or d.get("file_path", "").lower().endswith(f".{doc_type_lower}")
-        ]
-
-    # Filter by file path pattern
-    if request.file_path_pattern:
-        pattern = request.file_path_pattern.lower()
-        filtered = [d for d in filtered if pattern in d.get("file_path", "").lower()]
-
-    # Filter by search query (title match)
-    if request.search_query:
-        query_lower = request.search_query.lower()
-        filtered = [
-            d
-            for d in filtered
-            if query_lower in d.get("title", "").lower() or query_lower in d.get("file_path", "").lower()
-        ]
-
-    return filtered
-
-
-def _sort_docs(docs: list, sort_by: str, sort_order: str) -> list:
-    """Sort documents by specified field and order."""
-    reverse = sort_order == "desc"
-    return sorted(docs, key=lambda d: d.get(sort_by, ""), reverse=reverse)
-
-
-def _paginate_docs(docs: list, page: int, page_size: int) -> tuple:
-    """Paginate document list. Returns (paginated_docs, total_count, total_pages)."""
-    total = len(docs)
-    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
-    start = (page - 1) * page_size
-    end = start + page_size
-    return docs[start:end], total, total_pages
 
 
 @router.post("/docs/browse", response_model=DocsBrowseResponse)

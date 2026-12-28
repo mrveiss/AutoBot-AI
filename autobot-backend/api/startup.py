@@ -134,7 +134,8 @@ async def get_startup_status():
 )
 async def startup_websocket(websocket: WebSocket):
     """WebSocket endpoint for real-time startup messages"""
-    if not await enforce_ws_origin(websocket):
+    # No auth follows, so a same-origin Origin (which a DNS-rebound page also has) must not admit: allowlist only.
+    if not await enforce_ws_origin(websocket, same_origin=False):
         return
     await websocket.accept()
 

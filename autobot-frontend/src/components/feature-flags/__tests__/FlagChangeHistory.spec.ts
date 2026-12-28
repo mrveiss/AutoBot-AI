@@ -1,9 +1,10 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import FlagChangeHistory from '../FlagChangeHistory.vue'
 import { renderComponent } from '@/test/utils/test-utils'
-import type { EnforcementMode } from '@/utils/FeatureFlagsApiClient'
+import { ICONS } from '@/components/ui/Icon.vue'
+import type { EnforcementMode } from '@/types/featureFlags'
 
 interface HistoryEntry {
   timestamp: string
@@ -11,7 +12,11 @@ interface HistoryEntry {
   changed_by: string
 }
 
+const K = 'featureFlags.changeHistory.'
+
 describe('FlagChangeHistory', () => {
+  afterEach(() => vi.useRealTimers())
+
   const mockHistory: HistoryEntry[] = [
     {
       timestamp: new Date(Date.now() - 3600000).toISOString(),
@@ -86,72 +91,89 @@ describe('FlagChangeHistory', () => {
   })
 
   describe('Timeline Display', () => {
-    it('renders timeline when history is present', () => {
+    it('renders the kit timeline as a named ordered list when history is present', () => {
       renderHistory({ history: mockHistory })
-      const timeline = document.querySelector('.history-timeline')
+      const timeline = document.querySelector('ol.aui-timeline')
       expect(timeline).not.toBeNull()
+      expect(timeline?.getAttribute('aria-label')).toBeTruthy()
     })
 
     it('renders correct number of timeline entries', () => {
       renderHistory({ history: mockHistory })
-      const entries = document.querySelectorAll('.timeline-entry')
+      const entries = document.querySelectorAll('.aui-timeline__item')
       expect(entries.length).toBe(mockHistory.length)
     })
 
-    it('applies correct mode class to entries', () => {
+    it('tints each entry by its mode', () => {
       renderHistory({ history: mockHistory })
-      const entries = document.querySelectorAll('.timeline-entry')
+      const entries = document.querySelectorAll('.aui-timeline__item')
 
-      expect(entries[0]).toHaveClass('enforced')
-      expect(entries[1]).toHaveClass('log_only')
-      expect(entries[2]).toHaveClass('disabled')
+      expect(entries[0]).toHaveClass('aui-timeline__item--success')
+      expect(entries[1]).toHaveClass('aui-timeline__item--warning')
+      expect(entries[2]).toHaveClass('aui-timeline__item--neutral')
     })
 
-    it('renders timeline markers with correct icons', () => {
+    it('draws the marker icon that belongs to each mode', () => {
       renderHistory({ history: mockHistory })
-      const markers = document.querySelectorAll('.marker-dot')
+      const paths = Array.from(document.querySelectorAll('.aui-timeline__marker path')).map((p) => p.getAttribute('d'))
 
-      expect(markers[0]).toHaveClass('enforced')
-      expect(markers[1]).toHaveClass('log_only')
-      expect(markers[2]).toHaveClass('disabled')
+      expect(paths).toEqual([ICONS['shield-alt'], ICONS['clipboard-list'], ICONS.ban])
     })
 
-    it('renders mode badges for each entry', () => {
+    it('shows a badge per entry with the mode variant and mode label', () => {
       renderHistory({ history: mockHistory })
-      const badges = document.querySelectorAll('.mode-badge')
+      const badges = document.querySelectorAll('.aui-timeline__title .aui-badge')
 
       expect(badges.length).toBe(mockHistory.length)
-      expect(badges[0]).toHaveClass('enforced')
-      expect(badges[1]).toHaveClass('log_only')
-      expect(badges[2]).toHaveClass('disabled')
+      expect(badges[0]).toHaveClass('aui-badge--success')
+      expect(badges[0].textContent?.trim()).toBe(`${K}modeEnforced`)
+      expect(badges[1]).toHaveClass('aui-badge--warning')
+      expect(badges[1].textContent?.trim()).toBe(`${K}modeLogOnly`)
+      expect(badges[2]).toHaveClass('aui-badge--neutral')
+      expect(badges[2].textContent?.trim()).toBe(`${K}modeDisabled`)
     })
 
-    it('renders timeline lines between entries but not after last', () => {
+    it('describes the change per mode in the entry body', () => {
       renderHistory({ history: mockHistory })
-      const lines = document.querySelectorAll('.marker-line')
+      const body = document.querySelectorAll('.aui-timeline__body')
 
-      expect(lines.length).toBe(mockHistory.length - 1)
+      expect(body[0].querySelector('p')?.textContent).toBe(`${K}actionEnforced`)
+      expect(body[1].querySelector('p')?.textContent).toBe(`${K}actionLogOnly`)
+      expect(body[2].querySelector('p')?.textContent).toBe(`${K}actionDisabled`)
     })
   })
 
   describe('Entry Details', () => {
     it('renders changed_by information in each entry', () => {
       renderHistory({ history: mockHistory })
-      const changedByElements = document.querySelectorAll('.changed-by')
+      const body = document.querySelectorAll('.aui-timeline__body')
 
-      expect(changedByElements.length).toBe(mockHistory.length)
-      expect(changedByElements[0]).toHaveTextContent('admin@example.com')
-      expect(changedByElements[1]).toHaveTextContent('moderator@example.com')
-      expect(changedByElements[2]).toHaveTextContent('developer@example.com')
+      expect(body.length).toBe(mockHistory.length)
+      expect(body[0]).toHaveTextContent('admin@example.com')
+      expect(body[1]).toHaveTextContent('moderator@example.com')
+      expect(body[2]).toHaveTextContent('developer@example.com')
     })
 
-    it('renders relative time for recent changes', () => {
-      renderHistory({ history: mockHistory })
-      const relativeTimes = document.querySelectorAll('.relative-time')
+    it('renders the exact relative time of each change in the body', () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-01-15T12:00:00Z'))
+      renderHistory({
+        history: [
+          { timestamp: '2026-01-15T11:00:00Z', mode: 'enforced', changed_by: 'a' },
+          { timestamp: '2026-01-08T12:00:00Z', mode: 'disabled', changed_by: 'b' },
+        ],
+      })
+      const body = document.querySelectorAll('.aui-timeline__body')
 
-      expect(relativeTimes.length).toBe(mockHistory.length)
-      // First entry should show "about 1 hour ago" or similar
-      expect(relativeTimes[0].textContent).toBeTruthy()
+      expect(body[0].textContent).toMatch(/1 hour ago/)
+      expect(body[1].textContent).toMatch(/7 days ago/)
+    })
+
+    it('says just now (the justNow key) for a change made this instant', () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-01-15T12:00:00Z'))
+      renderHistory({ history: [{ timestamp: '2026-01-15T12:00:00Z', mode: 'enforced', changed_by: 'a' }] })
+      expect(document.querySelector('.aui-timeline__body')?.textContent).toContain(`${K}justNow`)
     })
 
     it('shows system author when changed_by is empty', () => {
@@ -164,8 +186,8 @@ describe('FlagChangeHistory', () => {
       ]
 
       renderHistory({ history: historyWithoutAuthor })
-      const changedBy = document.querySelector('.changed-by')
-      expect(changedBy?.textContent).toContain('system')
+      const body = document.querySelector('.aui-timeline__body')
+      expect(body?.textContent).toContain(`${K}system`)
     })
   })
 
@@ -182,26 +204,24 @@ describe('FlagChangeHistory', () => {
       expect(legend).toBeNull()
     })
 
-    it('renders all three mode legend items', () => {
+    it('renders one badge per mode in the legend, in mode order, with the mode variant', () => {
       renderHistory({ history: mockHistory })
-      const legendItems = document.querySelectorAll('.legend-item')
-      expect(legendItems.length).toBe(3)
-    })
+      const badges = document.querySelectorAll('.legend .aui-badge')
 
-    it('legend items have correct mode classes', () => {
-      renderHistory({ history: mockHistory })
-      const dots = document.querySelectorAll('.legend-dot')
-
-      expect(dots[0]).toHaveClass('disabled')
-      expect(dots[1]).toHaveClass('log_only')
-      expect(dots[2]).toHaveClass('enforced')
+      expect(badges.length).toBe(3)
+      expect(badges[0]).toHaveClass('aui-badge--neutral')
+      expect(badges[0].textContent?.trim()).toBe(`${K}modeDisabled`)
+      expect(badges[1]).toHaveClass('aui-badge--warning')
+      expect(badges[1].textContent?.trim()).toBe(`${K}modeLogOnly`)
+      expect(badges[2]).toHaveClass('aui-badge--success')
+      expect(badges[2].textContent?.trim()).toBe(`${K}modeEnforced`)
     })
   })
 
   describe('Timestamp Formatting', () => {
     it('renders formatted timestamps for each entry', () => {
       renderHistory({ history: mockHistory })
-      const timestamps = document.querySelectorAll('.timestamp')
+      const timestamps = document.querySelectorAll('.aui-timeline__time')
 
       expect(timestamps.length).toBe(mockHistory.length)
       timestamps.forEach((ts) => {
@@ -209,14 +229,6 @@ describe('FlagChangeHistory', () => {
         // Should contain date/time elements
         expect(ts.textContent).toMatch(/\d+/)
       })
-    })
-  })
-
-  describe('Responsive Behavior', () => {
-    it('renders timeline markers (desktop view)', () => {
-      renderHistory({ history: mockHistory })
-      const markers = document.querySelectorAll('.timeline-marker')
-      expect(markers.length).toBe(mockHistory.length)
     })
   })
 })

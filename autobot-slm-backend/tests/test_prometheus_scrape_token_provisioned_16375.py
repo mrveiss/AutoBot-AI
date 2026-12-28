@@ -55,10 +55,12 @@ def _render_prometheus(**overrides) -> str:
         "hostvars": {},
         "backend_port": 8001,
         "backend_nginx_port": 8443,
-        "backend_host": "backend-node",
+        "monitoring_backend_host": "backend-node",
         "redis_host": "db-node",
         "prometheus_scrape_token": _TOKEN,
         "prometheus_scrape_token_file": "/etc/prometheus/autobot-scrape-token",
+        "prometheus_backend_ca_file": "/etc/prometheus/autobot-ca.pem",
+        "_prometheus_backend_ca": {"stat": {"exists": True}},
     }
     context.update(overrides)
     return _env().from_string((_MON / "templates" / "prometheus.yml.j2").read_text(encoding="utf-8")).render(**context)
@@ -73,6 +75,23 @@ def test_the_backend_job_names_the_token_file_and_never_the_token(loopback: bool
     text = _render_prometheus(_backend_metrics_on_loopback=loopback, _backend_scrape_token_present=True)
     assert _backend_job(text)["bearer_token_file"] == "/etc/prometheus/autobot-scrape-token"
     assert _TOKEN not in text
+
+
+def test_a_backend_elsewhere_is_verified_and_gets_no_token_without_a_ca() -> None:
+    def job(ca: bool) -> dict:
+        present = {"stat": {"exists": ca}}
+        return _backend_job(_render_prometheus(_backend_scrape_token_present=True, _prometheus_backend_ca=present))
+
+    assert job(True)["tls_config"] == {"ca_file": "/etc/prometheus/autobot-ca.pem"}
+    assert "bearer_token_file" in job(True)
+    assert "tls_config" not in job(False) and "bearer_token_file" not in job(False)
+
+
+def test_the_ca_is_in_place_before_the_config_names_it() -> None:
+    names = [t.get("name", "") for t in _config_tasks()]
+    copy = next(i for i, t in enumerate(_config_tasks()) if t.get("ansible.builtin.include_tasks") == "backend_ca.yml")
+    stat = next(i for i, t in enumerate(_config_tasks()) if t.get("register") == "_prometheus_backend_ca")
+    assert copy < stat < names.index("Create Prometheus config")
 
 
 def test_no_token_file_renders_no_bearer_token_file() -> None:
@@ -165,10 +184,7 @@ def test_a_generated_token_is_mirrored_and_never_logged(caplog) -> None:
 
 
 def test_an_existing_token_is_never_replaced(caplog) -> None:
-    import services.generated_system_secrets as gen
-
-    with patch.object(gen, "_backfill_vault_copy", AsyncMock()):
-        mirror, _value = _ensure(False, caplog)
+    mirror, _value = _ensure(False, caplog)
     mirror.assert_not_awaited()
 
 
@@ -185,29 +201,16 @@ def test_compose_provisions_the_same_token_to_both_sides() -> None:
     assert job["bearer_token_file"] == "/run/autobot-secrets/prometheus_scrape_token"
 
 
-def test_an_existing_token_missing_from_the_vault_is_mirrored_on_startup() -> None:
-    """Review: a mirror that failed at first boot is retried on every later startup."""
+def test_an_existing_token_is_never_copied_to_the_vault_on_startup() -> None:
+    """#22630: a stored token moves into the SLM vault only through a human-approved proposal."""
     import services.generated_system_secrets as gen
 
-    backfill = AsyncMock()
+    copy = AsyncMock()
     with (
         patch.object(gen, "_insert_if_absent", AsyncMock(return_value=False)),
-        patch.object(gen, "_backfill_vault_copy", backfill),
+        patch("services.system_secrets_vault.migrate_key_to_vault", copy),
     ):
         asyncio.run(gen.ensure_generated_secret(gen.PROMETHEUS_SCRAPE_TOKEN))
         asyncio.run(gen.ensure_generated_secret(gen.SCIM_BEARER_TOKEN))
-    backfill.assert_awaited_once_with(gen.PROMETHEUS_SCRAPE_TOKEN)
-
-
-def test_a_failing_vault_retry_never_raises_or_logs_a_value(caplog) -> None:
-    import services.generated_system_secrets as gen
-
-    class _Boom(Exception):
-        pass
-
-    with (
-        patch("services.database.db_service.session", side_effect=_Boom("secret-ish")),
-        caplog.at_level(logging.DEBUG),
-    ):
-        asyncio.run(gen._backfill_vault_copy(gen.PROMETHEUS_SCRAPE_TOKEN))
-    assert "secret-ish" not in caplog.text
+    copy.assert_not_awaited()
+    assert not hasattr(gen, "_backfill_vault_copy")

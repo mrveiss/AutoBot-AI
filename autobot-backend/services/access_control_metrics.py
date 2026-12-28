@@ -24,6 +24,7 @@ from typing import List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from type_defs.common import Metadata
 
 logger = get_logger(__name__)
@@ -165,10 +166,8 @@ class AccessControlMetrics(AsyncRedisClientMixin):
             target_dict: Target dictionary to aggregate counts into
         """
         for key, count in source_counts.items():
-            if isinstance(key, bytes):
-                key = key.decode("utf-8")
-            if isinstance(count, bytes):
-                count = count.decode("utf-8")
+            key = decode_redis_value(key)
+            count = decode_redis_value(count)
             target_dict[key] = target_dict.get(key, 0) + int(count)
 
     def _process_daily_results(self, results: list, dates: list, stats: Metadata) -> None:
@@ -278,8 +277,7 @@ class AccessControlMetrics(AsyncRedisClientMixin):
         for violation_data in violation_data_results:
             if not violation_data:
                 continue
-            if isinstance(violation_data, bytes):
-                violation_data = violation_data.decode("utf-8")
+            violation_data = decode_redis_value(violation_data)
             try:
                 violations.append(json.loads(violation_data))
             except (json.JSONDecodeError, ValueError) as e:
@@ -315,8 +313,7 @@ class AccessControlMetrics(AsyncRedisClientMixin):
             all_violation_ids = []
             for vids in timeline_results:
                 for vid in vids:
-                    if isinstance(vid, bytes):
-                        vid = vid.decode("utf-8")
+                    vid = decode_redis_value(vid)
                     all_violation_ids.append(vid)
                     if len(all_violation_ids) >= limit:
                         break
@@ -376,8 +373,7 @@ class AccessControlMetrics(AsyncRedisClientMixin):
             # Process results
             for date, count in zip(dates, results):
                 if count:
-                    if isinstance(count, bytes):
-                        count = count.decode("utf-8")
+                    count = decode_redis_value(count)
 
                     daily_count = int(count)
                     stats["by_day"][date] = daily_count
@@ -428,8 +424,7 @@ class AccessControlMetrics(AsyncRedisClientMixin):
             # Process results
             for date, count in zip(dates, results):
                 if count:
-                    if isinstance(count, bytes):
-                        count = count.decode("utf-8")
+                    count = decode_redis_value(count)
 
                     daily_count = int(count)
                     stats["by_day"][date] = daily_count

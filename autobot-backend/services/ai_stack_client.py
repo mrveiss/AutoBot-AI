@@ -164,10 +164,10 @@ class AIStackClient:
     def __init__(self, base_url: str | None = None, enabled: bool | None = None) -> None:
         """Initialize AI Stack client with base URL and HTTP client configuration.
 
-        When `enabled` is False (env AUTOBOT_AI_STACK_ENABLED=false, default off
-        for deployments with no AI Stack VM), health probes short-circuit
-        to a "disabled" status with no network attempts — stopping the per-boot
-        warning flood (#9782).
+        `enabled` defaults to AUTOBOT_AI_STACK_ENABLED, which is on unless a deployment
+        turns it off; docker-compose.yml does, because it ships no AI Stack (#19826).
+        When it is False, health probes short-circuit to a "disabled" status with
+        no network attempts, stopping the per-boot warning flood (#9782).
         """
         # Connection status: UNKNOWN -> CONNECTED | ERROR | DISABLED (#10008)
         self.connection_status: ConnectionStatus = ConnectionStatus.UNKNOWN

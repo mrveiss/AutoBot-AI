@@ -6,6 +6,11 @@
 # commands, emitting "command not found" noise that hid the real failures below.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/lib/ssot-config.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    exit 1
+}
 # Import roots for the inline Python below, derived from this script's own
 # location: startup_coordinator.py sits next to this script, and the repo root
 # is three levels up (scripts/ -> shared/ -> autobot-infrastructure/ -> root).
@@ -48,7 +53,7 @@ fi
 
 # Test 3: Test backend health endpoint (if running)
 echo -e "\nTest 3: Backend health check..."
-if curl -s http://127.0.0.3:8001/api/system/health >/dev/null 2>&1; then
+if curl -s "http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT}/api/system/health" >/dev/null 2>&1; then
     echo "✅ Backend is already running and responding"
 else
     echo "ℹ️  Backend not currently running (expected for fresh start)"

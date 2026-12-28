@@ -98,14 +98,6 @@ _DECLARED_SCAFFOLDING: Dict[Tuple[str, str], str] = {
         "autobot-slm-backend/tests/api/test_node_update_availability_11964.py",
         "CodeStatus",
     ): "injected into a MagicMock stub of models.database",
-    (
-        "autobot-slm-backend/tests/api/test_apply_secrets.py",
-        "_NodeStatus",
-    ): "injected into a MagicMock stub of models.database",
-    (
-        "autobot-slm-backend/tests/api/test_apply_secrets.py",
-        "_BackupServiceType",
-    ): "injected into a MagicMock stub of models.database",
 }
 
 #: Genuine name collisions: a test enum that shares a production enum's NAME

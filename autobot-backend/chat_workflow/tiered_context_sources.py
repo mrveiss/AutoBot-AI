@@ -23,6 +23,7 @@ import uuid
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
+from module_connections import CHAT_GOAL_SERVICE, CHAT_MEMBERSHIP_SERVICE, CHAT_WORK_ITEM_SERVICE, connections
 
 logger = get_logger(__name__)
 
@@ -49,19 +50,18 @@ async def resolve_memory_graph() -> Any | None:
         return None
 
 
-def resolve_owner_scope(session: Any) -> Any | None:
-    """OwnerScope of the session's authenticated principal, or None (#18825).
+def resolve_owner_scope(principal: Any) -> Any | None:
+    """OwnerScope of the turn's principal, or None (#18825, #23822).
 
     ``None`` makes L2 skip the memory graph rather than read unscoped.
     """
     from autobot_memory_graph.owner_scope import OwnerScope, OwnerScopeRequired
 
-    metadata = getattr(session, "metadata", None) or {}
-    user_id = str(metadata.get("user_id") or "")
+    user_id = str(getattr(principal, "user_id", "") or "")  # SYSTEM_SCOPE has none
     if not user_id:
         return None
     try:
-        return OwnerScope.for_user(user_id, metadata.get("org_id") or None)  # same key graph_owner.py stamps
+        return OwnerScope.for_user(user_id, principal.company_id or None)  # same key graph_owner.py stamps
     except OwnerScopeRequired:
         return None
 
@@ -135,41 +135,32 @@ async def _authorisation_still_holds(company_id: str, user_id: str | None) -> bo
         logger.debug("Goal ancestry: binding predates user recording (#13729); treating as unauthorised")
         return False
 
-    from llc.services.membership_service import MembershipService
+    membership = connections.provider(CHAT_MEMBERSHIP_SERVICE)
+    if membership is None:
+        return False  # nothing can say who is in the company, so not even an admin gets its goal chain
+
     from user_management.database import get_async_session_factory
+    from user_management.platform_admin import is_platform_admin
 
     factory = get_async_session_factory()
     async with factory() as session:
-        if await MembershipService().is_member(session, company_id, user_id):
+        if await membership().is_member(session, company_id, user_id):
             return True
-        if await _is_platform_admin(session, user_id):
+        if await is_platform_admin(session, user_id):
             return True
 
     logger.info("Goal ancestry: user %s is no longer scoped to company %s; chain withheld", user_id, company_id)
     return False
 
 
-async def _is_platform_admin(session, user_id: str) -> bool:
-    """Return the user's *current* platform-admin flag (#13729)."""
-    import uuid as _uuid  # noqa: PLC0415
-
-    from sqlalchemy import select  # noqa: PLC0415
-
-    from user_management.models import User  # noqa: PLC0415
-
-    try:
-        parsed = _uuid.UUID(str(user_id))
-    except (ValueError, TypeError):
-        return False
-    result = await session.execute(select(User.is_platform_admin).where(User.id == parsed))
-    return bool(result.scalar_one_or_none())
-
-
 async def _query_goal_ancestry(work_item_id: str, company_id: str | None) -> list | None:
     """Resolve work item -> goal_id -> ancestry chain, scoped to *company_id*.
 
-    Split out to keep the LLC imports lazy (the stack is optional at import
-    time) and both functions inside the 30-line limit.
+    Split out to keep both functions inside the 30-line limit; the work item and
+    goal services come from whatever module offers them (#23842). ``user_management``
+    (``database`` and ``platform_admin``, which imports it) stays lazy for the
+    same reason: ``database`` pulls in ``config_manager`` and the DB pool settings,
+    and no other import in this module loads them at import time.
     """
     if not _is_uuid(work_item_id):
         # A malformed id is a client-shaped problem, not a system failure —
@@ -178,24 +169,27 @@ async def _query_goal_ancestry(work_item_id: str, company_id: str | None) -> lis
         logger.debug("Ignoring malformed work_item_id for goal ancestry: %r", work_item_id)
         return None
 
-    from llc.services.accessors import get_work_item_service
-    from llc.services.goal import GoalService
+    work_items = connections.provider(CHAT_WORK_ITEM_SERVICE)
+    goals = connections.provider(CHAT_GOAL_SERVICE)
+    if work_items is None or goals is None:
+        return None
+
     from user_management.database import get_async_session_factory
 
     factory = get_async_session_factory()
     async with factory() as session:
-        work_item = await get_work_item_service().get(session, work_item_id, company_id=company_id)
+        work_item = await work_items().get(session, work_item_id, company_id=company_id)
         goal_id = getattr(work_item, "goal_id", None) if work_item else None
         if not goal_id:
             return None
-        chain = await GoalService().get_goal_ancestry_for_work_item(session, goal_id, company_id=company_id)
+        chain = await goals().get_goal_ancestry_for_work_item(session, goal_id, company_id=company_id)
         return chain or None
 
 
 __all__ = ["resolve_goal_ancestry", "resolve_memory_graph"]
 
 
-async def build_tiered_context(session: Any, message: str, model_name: str) -> str:
+async def build_tiered_context(session: Any, message: str, model_name: str, principal: Any) -> str:
     """Render the tiered L0-L4 context for one turn (moved out of ``llm_handler`` in #18825).
 
     #13686: the memory graph was read off an object that never had it, so L2 returned "" on
@@ -211,8 +205,8 @@ async def build_tiered_context(session: Any, message: str, model_name: str) -> s
         model_name=model_name,
         session_id=session.session_id,
         memory_graph=await resolve_memory_graph(),
-        owner=resolve_owner_scope(session),
-        principal=session.kb_principal(),  # #16664: L3 retrieves as the turn's user (SYSTEM_SCOPE if none)
+        owner=resolve_owner_scope(principal),
+        principal=principal,  # #16664: L3 retrieves as the turn's user (SYSTEM_SCOPE if none)
         # #13742: deliberately NOT self.knowledge_service. The RAG path retrieves for every
         # use_knowledge turn via the same conversation_aware_retrieve L3 would call, then applies
         # budget_grounded_context for trimming and citation rebinding (#3770/#10837). Handing L3
@@ -225,15 +219,14 @@ async def build_tiered_context(session: Any, message: str, model_name: str) -> s
     )
 
 
-def _turn_user_principal(session: Any):
+def _turn_user_principal(principal: Any):
     """The turn's user principal, or None when the turn has no user: no ``SYSTEM_SCOPE`` fallback (#16665)."""
     from knowledge.search_filters import SYSTEM_SCOPE
 
-    principal = session.kb_principal()
     return None if principal is SYSTEM_SCOPE else principal
 
 
-async def append_memory_context(system_prompt: str, session: Any, message: str, model_name: str) -> str:
+async def append_memory_context(system_prompt: str, session: Any, message: str, model_name: str, principal: Any) -> str:
     """Append the memory context after the stable system prompt; any failure leaves it unchanged.
 
     The block is re-ranked against the clock every turn, so it goes last: a prefix cache
@@ -247,13 +240,13 @@ async def append_memory_context(system_prompt: str, session: Any, message: str, 
         from chat_history.layers import TIERED_CONTEXT_ENABLED
 
         if TIERED_CONTEXT_ENABLED:
-            prefix = await build_tiered_context(session, message, model_name)
+            prefix = await build_tiered_context(session, message, model_name, principal)
         else:
             # Issue #3787: legacy always-loaded compact memory summary.
             from memory.essential_story import EssentialStoryGenerator
 
             prefix = await EssentialStoryGenerator().generate(
-                model_name=model_name, principal=_turn_user_principal(session)
+                model_name=model_name, principal=_turn_user_principal(principal)
             )
         return system_prompt + "\n\n" + prefix if prefix else system_prompt
     except Exception as ctx_exc:

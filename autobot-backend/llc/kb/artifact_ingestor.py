@@ -23,11 +23,11 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autobot_shared.security.path_validator import validate_path
 from utils.file_types import TEXT_FILE_EXTENSIONS
 
+from ..company_scope import belongs_to_company
 from ..models.work_product import LLCWorkProduct
-from ..storage_root import llc_local_storage_root
+from ..storage_root import company_confined_path, llc_local_storage_root
 from .collections import KbCollectionManager, kb_chroma_client, project_collection
 from .write_guard import assert_not_writing_to_ancestor_kb
 
@@ -51,8 +51,11 @@ def _is_text_path(path: str) -> bool:
     return ext in TEXT_FILE_EXTENSIONS
 
 
-def _contained_storage_path(raw: str, product_id: object) -> Optional[str]:
-    """*raw* resolved inside the LLC storage root, or None if it escapes (#17302).
+def _contained_storage_path(raw: str, product_id: object, company_id: object) -> Optional[str]:
+    """*raw* resolved inside the product's own company tree, or None if it escapes (#17302, #17416).
+
+    Scoped to `<root>/<company_id>/`, not the shared root: another company's attachments are inside
+    the root too. A row in-root but not in-company-tree is refused and logged, never ingested.
 
     `storage_path` is a free-form string on the agent request model
     (`llc/api/agent_api.py`), stored unvalidated and opened later. Nothing in
@@ -66,16 +69,14 @@ def _contained_storage_path(raw: str, product_id: object) -> Optional[str]:
     validating one path and opening something rebuilt from the original input
     is the bypass this shape invites (THREAT_MODEL.md section 1).
 
-    Fails closed. A path that cannot be proven inside the root is skipped with
-    a warning rather than read, because "we could not establish this is ours"
-    and "this is ours" must not produce the same outcome.
+    Fails closed. A path that cannot be proven inside the root is skipped with a warning rather than
+    read, because "we could not establish this is ours" and "this is ours" must not match.
     """
-    root = llc_local_storage_root()
     try:
-        return str(validate_path(raw, allowed_roots=(str(root.resolve()),)))
+        return str(company_confined_path(raw, company_id, llc_local_storage_root()))
     except (ValueError, OSError) as exc:
         logger.warning(
-            "ArtifactIngestor: refusing storage_path outside the LLC storage root " "for product %s: %s (#17302)",
+            "ArtifactIngestor: refusing storage_path outside the product's company tree " "for product %s: %s (#17302)",
             product_id,
             exc,
         )
@@ -118,7 +119,7 @@ class ArtifactIngestor:
         work_product_id: str,
         project_id: Optional[str],
         work_item_identifier: str,
-        company_id: Optional[str] = None,
+        company_id: str,
         completed_at: Optional[Any] = None,
     ) -> bool:
         """Read a work product row, chunk its text, index into project KB.
@@ -132,7 +133,7 @@ class ArtifactIngestor:
             completed_at: When the work item was completed (used as metadata).
 
         Returns:
-            True if indexed successfully; False if skipped (binary/no project).
+            True if indexed successfully; False if skipped (binary/no project/not this company's).
 
         Raises:
             HTTPException: If requester's company is a child of the project's company (GH#8598).
@@ -143,7 +144,7 @@ class ArtifactIngestor:
 
         result = await session.execute(select(LLCWorkProduct).where(LLCWorkProduct.id == uuid.UUID(work_product_id)))
         product = result.scalar_one_or_none()
-        if product is None:
+        if not belongs_to_company(product, company_id):  # nor for a caller without a company (#15989)
             logger.warning("ArtifactIngestor: work product %s not found", work_product_id)
             return False
 
@@ -156,21 +157,20 @@ class ArtifactIngestor:
 
         # Guard: verify requester's company does not write to ancestor company's project (GH#8598).
         # Deny-by-default: a missing project is not a bypass — it is a hard stop.
-        if company_id:
-            project_result = await session.execute(select(LLCProject).where(LLCProject.id == uuid.UUID(project_id)))
-            project = project_result.scalar_one_or_none()
-            if not project:
-                logger.warning(
-                    "ArtifactIngestor: project %s not found — denying KB write for company %s",
-                    project_id,
-                    company_id,
-                )
-                return False
-            await assert_not_writing_to_ancestor_kb(
-                requester_org_id=company_id,
-                target_org_id=str(project.company_id),
-                session=session,
+        project_result = await session.execute(select(LLCProject).where(LLCProject.id == uuid.UUID(project_id)))
+        project = project_result.scalar_one_or_none()
+        if not project:
+            logger.warning(
+                "ArtifactIngestor: project %s not found — denying KB write for company %s",
+                project_id,
+                company_id,
             )
+            return False
+        await assert_not_writing_to_ancestor_kb(
+            requester_org_id=company_id,
+            target_org_id=str(project.company_id),
+            session=session,
+        )
 
         text = await self._resolve_text(product)
         if text is None:
@@ -216,7 +216,7 @@ class ArtifactIngestor:
         work_item_id: str,
         project_id: Optional[str],
         work_item_identifier: str,
-        company_id: Optional[str] = None,
+        company_id: str,
         completed_at: Optional[Any] = None,
     ) -> int:
         """Ingest all non-indexed products for a work item (called on done transition).
@@ -286,7 +286,7 @@ class ArtifactIngestor:
                     product.id,
                 )
                 return None
-            contained = _contained_storage_path(product.storage_path, product.id)
+            contained = _contained_storage_path(product.storage_path, product.id, product.company_id)
             if contained is None:
                 return None
             try:

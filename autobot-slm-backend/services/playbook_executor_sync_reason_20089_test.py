@@ -86,11 +86,11 @@ async def test_a_transient_fetch_failure_is_retried_and_the_sync_succeeds(tmp_pa
     executor = _executor(tmp_path)
     calls = _scripted_git(executor, monkeypatch, [_LOCK])
     assert await executor._update_code_source() is None
-    assert calls == ["checkout", "fetch", "fetch", "reset"]
+    assert calls == ["checkout", "fetch", "fetch", "checkout"]
 
 
 @pytest.mark.asyncio
-async def test_a_fetch_that_fails_twice_returns_the_last_reason_and_does_not_reset(tmp_path, monkeypatch) -> None:
+async def test_a_fetch_that_fails_twice_returns_the_last_reason_and_moves_nothing(tmp_path, monkeypatch) -> None:
     executor = _executor(tmp_path)
     calls = _scripted_git(executor, monkeypatch, [_LOCK, _HANGUP])
     assert await executor._update_code_source() == _HANGUP
@@ -210,3 +210,17 @@ def test_a_long_failure_with_no_marker_stays_not_transient() -> None:
 def test_a_long_first_message_leaves_room_for_the_next() -> None:
     detail = gf.failure_detail(f"fatal: {'x' * 1000}\nerror: the second reason\n".encode())
     assert "error: the second" in detail and len(detail) <= gf.GIT_FAILURE_DETAIL_CHARS
+
+
+def test_a_long_first_message_keeps_the_room_a_short_one_leaves() -> None:
+    detail = gf.failure_detail(f"fatal: {'x' * 1000}\nerror: short reason\n".encode())
+    first, second = detail.split("; ")
+    assert second == "error: short reason", "a message under its share is kept whole"
+    assert len(first) > (gf.GIT_FAILURE_DETAIL_CHARS - 2) // 2, "the first gets the room the second leaves"
+    assert len(detail) <= gf.GIT_FAILURE_DETAIL_CHARS
+
+
+def test_messages_that_all_exceed_their_share_still_split_evenly() -> None:
+    detail = gf.failure_detail(f"fatal: {'a' * 500}\nerror: {'b' * 500}\n".encode())
+    first, second = detail.split("; ")
+    assert abs(len(first) - len(second)) <= 1 and len(detail) <= gf.GIT_FAILURE_DETAIL_CHARS

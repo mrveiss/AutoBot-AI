@@ -12,7 +12,9 @@ import asyncio
 from typing import Any, Dict, List
 
 from agents.scope_enforcement import require_held, scope_segment
+from autobot_shared.embedding_model import SearchFailedError, failed_search_note
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.partial_search import SEARCH_FAILED_MESSAGE, PartialSearch
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import (
     get_agent_endpoint_explicit,
@@ -30,6 +32,7 @@ from constants.path_constants import PATH
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.search_filters import filter_for_user_id
 from knowledge_factory import get_knowledge_base_async
+from llm_shared.response_failure import response_failed
 from services.llm_service import get_llm_service
 
 from .base_agent import AgentDeploymentMode
@@ -60,13 +63,13 @@ class KBLibrarianAgent(StandardizedAgent):
         self.llm_endpoint = get_agent_endpoint_explicit(self.AGENT_ID)
         self.model_name = get_agent_model_explicit(self.AGENT_ID)
 
-        self.auto_learning_enabled = config_manager.get("agents.kb_librarian.auto_learning_enabled", True)
+        self.auto_learning_enabled = config_manager.get_nested("agents.kb_librarian.auto_learning_enabled", True)
 
         # Runtime-configurable parameters (used by api/kb_librarian.py overrides)
         self.enabled: bool = True
-        self.max_results: int = config_manager.get("agents.kb_librarian.max_results", 5)
-        self.similarity_threshold: float = config_manager.get("agents.kb_librarian.similarity_threshold", 0.6)
-        self.auto_summarize: bool = config_manager.get("agents.kb_librarian.auto_summarize", False)
+        self.max_results: int = config_manager.get_nested("agents.kb_librarian.max_results", 5)
+        self.similarity_threshold: float = config_manager.get_nested("agents.kb_librarian.similarity_threshold", 0.6)
+        self.auto_summarize: bool = config_manager.get_nested("agents.kb_librarian.auto_summarize", False)
 
         # Register action handlers for StandardizedAgent routing
         self.register_actions(
@@ -170,12 +173,14 @@ class KBLibrarianAgent(StandardizedAgent):
         return kb
 
     async def search_knowledge(self, query: str, limit: int = 5, user_id: str | None = None) -> List[Dict[str, Any]]:
-        """Search the knowledge base for relevant information ([] on any error).
+        """Search the knowledge base; a failed search raises, any other error is [] (#22373).
 
         #16665: only facts *user_id* may read; with no user id the search returns nothing.
         """
         try:
             return await self._search_formatted(query, limit, user_id)
+        except SearchFailedError:
+            raise  # #22373: not "no results"
         except Exception as e:
             logger.error("KB-LIBRARIAN: Search error for '%s': %s", query, e)
             return []
@@ -211,7 +216,10 @@ class KBLibrarianAgent(StandardizedAgent):
 
     async def get_context_for_question(self, question: str, user_id: str | None = None) -> str:
         """Get relevant context from knowledge base for a question (#16665: as *user_id*)."""
-        results = await self.search_knowledge(question, limit=3, user_id=user_id)
+        try:
+            results = await self.search_knowledge(question, limit=3, user_id=user_id)
+        except SearchFailedError as e:
+            return failed_search_note(e)
 
         if not results:
             return "No relevant information found in knowledge base."
@@ -246,12 +254,15 @@ class KBLibrarianAgent(StandardizedAgent):
             Dict with keys: enabled, is_question, query, documents_found,
             documents, summary, response, knowledge_base_results, sources.
         """
-        documents = await self.search_knowledge(query, limit=self.max_results, user_id=user_id)
+        partial = PartialSearch()
+        documents = await partial.leg(self.search_knowledge(query, limit=self.max_results, user_id=user_id))
 
         summary: str = ""
-        if self.auto_summarize and documents:
+        if self.auto_summarize and (documents or partial.degraded):
             answer_result = await self.answer_question(query, context_limit=self.max_results, user_id=user_id)
             summary = answer_result.get("answer", "")
+        if partial.degraded:
+            summary = f"{SEARCH_FAILED_MESSAGE}\n\n{summary}".strip()
 
         return {
             "enabled": self.enabled,
@@ -271,12 +282,14 @@ class KBLibrarianAgent(StandardizedAgent):
     ) -> Dict[str, Any]:
         """Answer a question using knowledge base context."""
         # Search for relevant knowledge
-        kb_unavailable = False
+        kb_unavailable, search_failed = False, ""
         try:
             kb_results = await self._search_formatted(question, context_limit, user_id)
         except KnowledgeBaseUnavailable as e:
             logger.warning("KB-LIBRARIAN: %s -- skipping auto-learning", e)
             kb_results, kb_unavailable = [], True
+        except SearchFailedError as e:
+            kb_results, kb_unavailable, search_failed = [], True, failed_search_note(e)  # #22373: no auto-learning
         except Exception as e:
             logger.error("KB-LIBRARIAN: Search error for '%s': %s", question, e)
             kb_results = []
@@ -295,10 +308,14 @@ class KBLibrarianAgent(StandardizedAgent):
                 f"Question: {question}\n\nNote: No specific information was found in the knowledge base"
                 f"for this question.\n\nAnswer:"
             )
+            if search_failed:
+                prompt = f"{search_failed}\n\nQuestion: {question}\n\nAnswer:"
 
         # Generate response using LLM
         try:
             llm_response = await self.llm.chat([{"role": "user", "content": prompt}])
+            if response_failed(llm_response, what="KB-LIBRARIAN answer"):
+                return self._llm_failure_result(kb_results)
             return {
                 "answer": llm_response.content,
                 "knowledge_base_results": kb_results,
@@ -306,12 +323,17 @@ class KBLibrarianAgent(StandardizedAgent):
             }
         except Exception as e:
             logger.error("KB-LIBRARIAN: LLM error: %s", e)
-            return {
-                "answer": ("I'm sorry, I encountered an error while generating a response."),
-                "knowledge_base_results": kb_results,
-                "sources": [result["source"] for result in kb_results],
-                "error": "LLM response generation failed",
-            }
+            return self._llm_failure_result(kb_results)
+
+    @staticmethod
+    def _llm_failure_result(kb_results: list) -> Dict[str, Any]:
+        """The answer payload for a failed LLM call, raised or returned (#22602)."""
+        return {
+            "answer": ("I'm sorry, I encountered an error while generating a response."),
+            "knowledge_base_results": kb_results,
+            "sources": [result["source"] for result in kb_results],
+            "error": "LLM response generation failed",
+        }
 
     def _get_learning_extensions(self) -> tuple:
         """Get file extensions for auto-learning (Issue #334 - extracted helper)."""

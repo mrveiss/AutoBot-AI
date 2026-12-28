@@ -25,6 +25,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+from autobot_shared.testfile_names import is_test_filename
+
 _slm_root = Path(__file__).parent.parent.parent
 if str(_slm_root) not in sys.path:
     sys.path.insert(0, str(_slm_root))
@@ -70,7 +72,7 @@ _SAMPLE_IP = "203.0.113.26"
 
 
 class TestAnsibleTargetFallback:
-    """Node.ansible_target must resolve to a name the registry inventory has."""
+    """Node.ansible_target is the node's name in the setup wizard's inventory."""
 
     def test_falls_back_to_node_id_when_ansible_name_is_none(self):
         """Auto-registered node (ansible_name NULL) targets node_id, not ip_address.
@@ -95,3 +97,18 @@ class TestAnsibleTargetFallback:
             ansible_name="00-SLM-Manager",
         )
         assert node.ansible_target == "00-SLM-Manager"
+
+
+#: They write or read the wizard's own inventory; every other run lists the nodes by ID.
+_WIZARD = {"api/setup_wizard.py", "services/pending_role_provisioning.py"}
+
+
+def test_only_the_wizard_uses_it():
+    """#23972: a run limited to this name found no host, so automatic restarts did nothing."""
+    users = {
+        str(path.relative_to(_slm_root))
+        for folder in ("api", "services")
+        for path in (_slm_root / folder).rglob("*.py")
+        if not is_test_filename(path.name) and ".ansible_target" in path.read_text(encoding="utf-8")
+    }
+    assert users == _WIZARD

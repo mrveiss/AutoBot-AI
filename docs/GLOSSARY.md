@@ -75,6 +75,9 @@ A numerical vector representation of text or code. Used for similarity search, R
 ### Enhanced Search
 Advanced search functionality with filtering, reranking, clustering, and query expansion. See `src/knowledge/search.py`.
 
+### Extension
+A smaller module that belongs to exactly one parent package, for example the Transcriber under Knowledge. The in-process classes in `autobot-backend/middleware/` are [hook middleware](#hook-middleware), not extensions. See [The AutoBot Platform Model](architecture/PLATFORM_MODEL.md).
+
 ---
 
 ## F
@@ -112,7 +115,10 @@ The ability to continue operating at reduced functionality when components fail.
 Vite's ability to update modules in the browser without full page reload during development.
 
 ### Hooks
-The platform's extension points — places where modules and plugins attach behavior to core events and workflows. Part of how a [module](#module) is built on the platform's bones.
+Named points in the request lifecycle where modules, plugins and [hook middleware](#hook-middleware) attach behaviour to core events and workflows. Part of how a [module](#module) is built on the platform's bones.
+
+### Hook Middleware
+An in-process class that runs at [hooks](#hooks) (a subclass of `Extension` in `autobot-backend/middleware/`). Its manifest carries the stored value `"kind": "extension"`; it is not an [extension](#extension) in the platform sense.
 
 ### Horizontal Scaling
 Adding more instances of a service to handle increased load. Contrast with vertical scaling.
@@ -145,13 +151,13 @@ The agent responsible for maintaining the knowledge base, indexing documents, an
 The RAG (Retrieval-Augmented Generation) framework used for knowledge base queries and document indexing.
 
 ### Company OS
-AutoBot's flagship [module](#module): an autonomous *agent-company* you install on the platform. It adds companies, org charts, goals, backlogs, sprints, heartbeat scheduling, and board governance, while its agents inherit [institutional memory](#institutional-memory), local inference, [hooks](#hooks), and [governance](#governance) from the core. Its code package, API paths and file names keep the historical name `llc`. See [Company OS](llc/_index.md).
+AutoBot's flagship [module](#module): an autonomous *agent-company* you install on the platform. It adds companies, org charts, goals, backlogs, sprints, heartbeat scheduling, and board governance, while its agents inherit [institutional memory](#institutional-memory), model access, [hooks](#hooks), and [governance](#governance) from the core. Its code package, API paths and file names keep the historical name `llc`. See [Company OS](llc/_index.md).
 
 ### LLM (Large Language Model)
 AI models that generate text responses (run locally or via a provider). AutoBot routes all of them through one LLM gateway with provider fallback. **Note:** an LLM is *not* the SLM — see [Service Lifecycle Manager (SLM)](#service-lifecycle-manager-slm).
 
 ### Local Inference
-Running model inference on hardware you own (CPU, GPU, or NPU) instead of a remote API. A platform-core capability that gives modules and agents inference at **zero marginal cost per request**.
+Running model inference on hardware you own (CPU, GPU, or NPU) instead of a remote API, at **zero marginal cost per request**. Optional: a cloud-only install needs no local model.
 
 ### Long-Running Operations
 Tasks that exceed normal request timeouts. Managed by the async task framework with progress tracking.
@@ -164,7 +170,7 @@ Tasks that exceed normal request timeouts. Managed by the async task framework w
 The system for storing and retrieving context, decisions, and findings across sessions.
 
 ### Module
-An installable capability built on the AutoBot [platform core](#platform-core). A module inherits the core's primitives — [institutional memory](#institutional-memory), [local inference](#local-inference), [hooks](#hooks), and [governance](#governance) — so it stays small relative to what it delivers. [Company OS](#company-os) is the flagship module. See [The AutoBot Platform Model](architecture/PLATFORM_MODEL.md).
+A large installable capability that extends the base ([platform core](#platform-core) and SLM), which never imports it. A module inherits the core's primitives — [institutional memory](#institutional-memory), model access, [hooks](#hooks), and [governance](#governance) — so it stays small relative to what it delivers. [Company OS](#company-os) is the flagship module. See [The AutoBot Platform Model](architecture/PLATFORM_MODEL.md).
 
 ### Multi-Modal
 AI capabilities that span multiple modalities: text, image, voice, and desktop interaction.
@@ -194,7 +200,10 @@ Intel's toolkit for optimizing AI models for Intel hardware including NPUs.
 ## P
 
 ### Platform Core
-AutoBot's small, stable core — chat/streaming, the knowledge base ([RAG](#rag-retrieval-augmented-generation) + memory graph), the LLM gateway, [local inference](#local-inference), [hooks](#hooks), and [governance](#governance). It changes slowly so the [SLM](#service-lifecycle-manager-slm) and [modules](#module) can depend on it. Embodies the platform's promise: your data stays on your machines and the AI stays yours.
+AutoBot's small, stable core — chat/streaming, the knowledge base ([RAG](#rag-retrieval-augmented-generation) + memory graph), the LLM gateway, [hooks](#hooks), and [governance](#governance). It changes slowly so the [SLM](#service-lifecycle-manager-slm) and [modules](#module) can depend on it. Embodies the platform's promise: your data stays on your machines and the AI stays yours.
+
+### Plugin
+A package that adds one function at a defined connection point, for example an image generation provider. See [The AutoBot Platform Model](architecture/PLATFORM_MODEL.md).
 
 ### Playwright
 Browser automation framework running on the browser role. Used for web scraping and UI testing.

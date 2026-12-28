@@ -95,7 +95,9 @@ NAMED_NON_FORKS = {
     "autobot-backend/utils/system_validator.py::ValidationSeverity": "has a `success` rung",
     "autobot_shared/code_review_enums.py::ReviewSeverity": "has a `suggestion` rung",
     "autobot_shared/code_review_enums.py::CheckSeverity": "review-check scale, not the canonical ladder",
-    "autobot-backend/api/schemas_code.py::DiagnosticSeverity": "LSP numeric-style scale (error/warning/information/hint)",
+    "autobot-backend/api/schemas_code.py::DiagnosticSeverity": (
+        "LSP numeric-style scale (error/warning/information/hint)"
+    ),
     "autobot-backend/code_intelligence/merge_conflict_resolver.py::ConflictSeverity": "merge difficulty scale",
 }
 
@@ -544,3 +546,55 @@ def test_the_value_probe_discriminates(label: str) -> None:
     canonical = [(*CANONICAL.split("::")[:1], "Severity", _CANONICAL_PROBE_VALUES)]
     hits = _value_subset_hits(canonical + valued)
     assert bool(hits) is flagged, f"{label}: expected flagged={flagged}, got {sorted(hits)}"
+
+
+#: `*Severity` enums in `autobot-slm-backend/` (outside SCANNED_ROOTS, see the scope test): the
+#: allow-list is shrink-only. The first two are `(str, Enum)` persisted to `String(16)` columns
+#: (ARCHITECTURE_EXCEPTIONS.md, "SLM event severity enums"); a migration, not an alias.
+SLM_SEVERITY_ENUMS = {
+    "autobot-slm-backend/models/database.py::EventSeverity": "persisted String(16) column; stored values unchanged",
+    "autobot-slm-backend/models/database.py::SecurityEventSeverity": "persisted String(16) column; no info rung",
+    "autobot-slm-backend/models/manifest.py::PortConflictSeverity": "conflict kind (hard/soft), not a grade",
+}
+
+
+def _severity_named(tree: ast.Module) -> list[str]:
+    """Names of every enum class in `tree` whose name ends in `Severity`."""
+    return [node.name for node in _enum_nodes(tree) if node.name.endswith("Severity")]
+
+
+@functools.lru_cache(maxsize=1)
+def _slm_severity_enums() -> frozenset[str]:
+    """Read once per session, like `_scan`: five tests consult it."""
+    root = repo_root()
+    found: set[str] = set()
+    for rel in tracked_paths(root, "*.py"):
+        if not rel.startswith("autobot-slm-backend/"):
+            continue
+        text = (root / rel).read_text(encoding="utf-8")
+        if "Severity" in text:
+            found.update(f"{rel}::{name}" for name in _severity_named(parse_cache.parse(text)))
+    return frozenset(found)
+
+
+def test_no_new_severity_named_enum_exists_outside_the_allow_list() -> None:
+    """By NAME as well as by member set: a new `*Severity` enum needs a ruling and a reason."""
+    named = {f"{rel}::{name}" for rel, name, _ in _declared_enums() if name.endswith("Severity")}
+    unexpected = (named - {CANONICAL} - set(NAMED_NON_FORKS)) | (_slm_severity_enums() - set(SLM_SEVERITY_ENUMS))
+    assert not unexpected, (
+        f"#18098: a new `*Severity` enum was declared: {sorted(unexpected)}. Use "
+        "`autobot_shared.status_enums.Severity`; if it is a different vocabulary, add it to "
+        "NAMED_NON_FORKS or SLM_SEVERITY_ENUMS with the reason. These lists only shrink."
+    )
+
+
+@pytest.mark.parametrize("entry", sorted(SLM_SEVERITY_ENUMS))
+def test_every_slm_allow_list_entry_still_exists(entry: str) -> None:
+    assert entry in _slm_severity_enums(), f"#18098: {entry} is gone; drop the stale allow-list entry"
+
+
+def test_the_name_probe_flags_a_known_bad_severity_enum() -> None:
+    """Control: a fresh `*Severity` enum with unrelated members is seen by name; an alias is not."""
+    bad = parse_cache.parse(_PROBE_HEADER + "class DocsSeverity(Enum):\n    A = 'a'\n    B = 'b'\n")
+    assert _severity_named(bad) == ["DocsSeverity"]
+    assert not _severity_named(parse_cache.parse("from x import Severity\nDocsSeverity = Severity\n"))

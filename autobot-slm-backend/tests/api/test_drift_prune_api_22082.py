@@ -14,11 +14,12 @@ from __future__ import annotations
 
 import importlib.util
 import sys
-import types
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _service_stubs import stub_module
 
 pytest.importorskip("fastapi")
 
@@ -31,12 +32,7 @@ _BACKEND = Path(__file__).resolve().parents[2]
 _PATHS = ["a.py", "b.py"]
 
 
-def _module(monkeypatch, name: str, **attrs) -> types.ModuleType:
-    mod = types.ModuleType(name)
-    for key, value in attrs.items():
-        setattr(mod, key, value)
-    monkeypatch.setitem(sys.modules, name, mod)
-    return mod
+_module = partial(stub_module, package=False)  # these stubs are plain modules, never package parents
 
 
 class _Db(FakeAsyncSession):

@@ -16,74 +16,119 @@ These tests fail against the pre-#6695 code (``existing`` is a coroutine →
 attribute 'get'`` and the bug branch logs a warning instead of deleting).
 """
 
+import ast
 import json
-from unittest.mock import AsyncMock
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from api.codebase_analytics import chromadb_storage
 from api.codebase_analytics.chromadb_storage import (
     _delete_source_documents,
     _prepare_batch_data,
     _prepare_import_document,
     _prepare_imports_batch,
+    _prepare_stats_document,
 )
+from autobot_shared.testfile_names import is_test_filename
+from tests.fixtures.paged_collection import PagedCollection
+from utils import chroma_paging
+
+
+def _source_collection(ids, source_id="source-X", **kwargs):
+    """Paged-contract collection holding ``ids`` for ``source_id`` (limit/offset asserted on every get; #23426)."""
+    rows = [(i, {"source_id": source_id}, "") for i in ids]
+    collection = PagedCollection(rows, is_async=True, **kwargs)
+    collection.delete = AsyncMock(return_value=None)
+    return collection
 
 
 class TestDeleteSourceDocuments:
-    """Issue #6695: async-in-to_thread bug for AsyncChromaDBCollection."""
+    """Issue #6695: async-in-to_thread bug for AsyncChromaDBCollection; #23426: the scan is paged."""
 
     @pytest.mark.asyncio
     async def test_awaits_get_directly_and_deletes_returned_ids(self):
         """``collection.get`` and ``.delete`` must be awaited (not to_thread'd)."""
-        collection = AsyncMock()
-        collection.get = AsyncMock(return_value={"ids": ["a", "b", "c"]})
-        collection.delete = AsyncMock(return_value=None)
+        collection = _source_collection(["a", "b", "c"])
 
         await _delete_source_documents(collection, "task-1", "source-X")
 
-        collection.get.assert_awaited_once_with(where={"source_id": "source-X"}, include=[])
+        assert [(c["where"], c["include"]) for c in collection.calls] == [({"source_id": "source-X"}, [])]
         collection.delete.assert_awaited_once_with(ids=["a", "b", "c"])
 
     @pytest.mark.asyncio
     async def test_no_op_when_no_existing_documents(self):
         """Empty result must not call delete."""
-        collection = AsyncMock()
-        collection.get = AsyncMock(return_value={"ids": []})
-        collection.delete = AsyncMock(return_value=None)
+        collection = _source_collection([])
 
         await _delete_source_documents(collection, "task-2", "source-Y")
 
-        collection.get.assert_awaited_once()
+        assert len(collection.calls) == 1
         collection.delete.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_batches_delete_for_large_id_sets(self):
-        """``delete`` must be called once per 5000-id batch."""
-        ids = [f"id-{i}" for i in range(12_345)]  # 3 batches: 5000 + 5000 + 2345
-        collection = AsyncMock()
-        collection.get = AsyncMock(return_value={"ids": ids})
-        collection.delete = AsyncMock(return_value=None)
+    async def test_batches_delete_for_large_id_sets(self, monkeypatch):
+        """The scan pages the whole source first, then ``delete`` runs once per 5000-id batch."""
+        monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 3000)
+        ids = [f"id-{i}" for i in range(12_345)]  # 3 batches: 5000 + 5000 + 2345; 5 scan pages
+        collection = _source_collection(ids, source_id="source-Z")
 
         await _delete_source_documents(collection, "task-3", "source-Z")
 
+        assert collection.offsets() == [0, 3000, 6000, 9000, 12000]
         assert collection.delete.await_count == 3
         called_batches = [c.kwargs["ids"] for c in collection.delete.await_args_list]
-        assert len(called_batches[0]) == 5000
-        assert len(called_batches[1]) == 5000
-        assert len(called_batches[2]) == 2345
+        assert [len(b) for b in called_batches] == [5000, 5000, 2345]
+        assert [i for b in called_batches for i in b] == ids
 
     @pytest.mark.asyncio
-    async def test_swallows_exceptions_with_warning(self, caplog):
-        """Errors must not propagate but must be logged."""
-        import logging
+    async def test_exact_multiple_of_the_page_has_no_duplicate_ids(self, monkeypatch):
+        monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 4)
+        ids = [f"id-{i}" for i in range(8)]
+        collection = _source_collection(ids)
 
-        collection = AsyncMock()
-        collection.get = AsyncMock(side_effect=RuntimeError("chroma down"))
+        await _delete_source_documents(collection, "task-5", "source-X")
 
-        with caplog.at_level(logging.WARNING):
-            await _delete_source_documents(collection, "task-4", "source-W")
+        assert collection.offsets() == [0, 4, 8]
+        assert [i for c in collection.delete.await_args_list for i in c.kwargs["ids"]] == ids
 
-        assert any("Could not delete source" in r.message for r in caplog.records)
+    @pytest.mark.asyncio
+    async def test_other_sources_rows_are_never_deleted(self):
+        collection = _source_collection(["a", "b"], source_id="source-OTHER")
+
+        await _delete_source_documents(collection, "task-6", "source-X")
+
+        collection.delete.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_failure_raises_and_a_failed_scan_deletes_nothing(self, monkeypatch):
+        """#22642: a failed purge must reach the caller, never be swallowed."""
+        monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 4)
+        collection = _source_collection([f"id-{i}" for i in range(8)], fail_at_call=2)
+
+        with pytest.raises(Exception):
+            await _delete_source_documents(collection, "task-4", "source-X")
+
+        collection.delete.assert_not_awaited()
+
+
+class TestReindexAfterAFailedDelete:
+    """#22642: a run must not write over old documents that could not be deleted."""
+
+    @pytest.mark.asyncio
+    async def test_no_collection_is_handed_to_the_run(self, monkeypatch):
+        collection = MagicMock()
+        collection.get = AsyncMock(side_effect=ConnectionError("index down"))
+        client = MagicMock()
+        client.get_or_create_collection = AsyncMock(return_value=collection)
+        fallback = AsyncMock(return_value=collection)
+        monkeypatch.setattr(chromadb_storage, "INCREMENTAL_INDEXING_ENABLED", False)
+        monkeypatch.setattr(chromadb_storage, "get_code_collection_async", fallback)
+        monkeypatch.setattr("knowledge.backends.get_async_default_client", AsyncMock(return_value=client))
+
+        assert await chromadb_storage._open_collection("task-7", AsyncMock(), "source-X") is None
+        fallback.assert_not_awaited()
 
 
 class TestPrepareImportDocument:
@@ -188,3 +233,77 @@ class TestPrepareImportsBatch:
         assert import_metas[0]["file_path"] == "mod.py"
         assert json.loads(import_metas[0]["imports"]) == ["os", "sys"]
         assert batch_ids and batch_documents
+
+
+_STATS_RESULTS = {
+    "stats": {
+        "total_files": 1,
+        "total_lines": 2,
+        "python_files": 1,
+        "javascript_files": 0,
+        "vue_files": 0,
+        "total_functions": 0,
+        "total_classes": 0,
+        "last_indexed": "2026-01-01",
+        "lines_by_category": {"code": 2},
+    }
+}
+
+
+class TestPrepareStatsDocument:
+    """#17665: the stats preparer shares the other preparers' refusal boundary."""
+
+    def test_scoped_carries_source_id_and_per_source_id(self):
+        stats_id, _doc, metadata = _prepare_stats_document(_STATS_RESULTS, source_id="src-A")
+
+        assert metadata["source_id"] == "src-A"
+        assert metadata["type"] == "stats"
+        assert stats_id == "codebase_stats_src-A"
+
+    @pytest.mark.parametrize("missing", [None, ""])
+    def test_unscoped_is_refused(self, missing):
+        with pytest.raises(ValueError, match="source_id"):
+            _prepare_stats_document(_STATS_RESULTS, source_id=missing)
+
+
+_PACKAGE = Path(__file__).parent
+
+
+def _unrouted_preparers(source: str) -> list[str]:
+    """Names of `_prepare_*_document` functions that never call `require_source_id`."""
+    unrouted = []
+    for node in ast.walk(ast.parse(source)):
+        is_fn = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        if not (is_fn and node.name.startswith("_prepare_") and node.name.endswith("_document")):
+            continue
+        calls = {c.func.id for c in ast.walk(node) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+        if "require_source_id" not in calls:
+            unrouted.append(node.name)
+    return unrouted
+
+
+class TestEveryPreparerRoutesSourceIdThroughRequireSourceId:
+    """#17665: the preparer set is derived (AST), not named, so a sixth one cannot slip by."""
+
+    def test_derived_preparers_all_call_require_source_id(self):
+        found, unrouted = [], []
+        for path in sorted(_PACKAGE.glob("*.py")):
+            if is_test_filename(path.name):
+                continue
+            source = path.read_text(encoding="utf-8")
+            found += [
+                n.name
+                for n in ast.walk(ast.parse(source))
+                if isinstance(n, ast.FunctionDef) and n.name.startswith("_prepare_") and n.name.endswith("_document")
+            ]
+            unrouted += [f"{path.name}:{n}" for n in _unrouted_preparers(source)]
+
+        assert len(found) >= 5, f"discovery found only {found}; re-derive, do not pass vacuously"
+        assert not unrouted, f"preparers that do not call require_source_id: {unrouted}"
+
+    def test_contrast_a_preparer_without_it_is_detected(self):
+        bad = "def _prepare_x_document(d, source_id=None):\n    m = {}\n    if source_id:\n        m['source_id'] = source_id\n"
+        good = "def _prepare_y_document(d, source_id=None):\n    return require_source_id(source_id, 'y')\n"
+
+        assert _unrouted_preparers(bad) == ["_prepare_x_document"]
+        assert _unrouted_preparers(good) == []

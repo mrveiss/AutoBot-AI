@@ -19,7 +19,6 @@ import psutil
 from autobot_shared.gpu_telemetry import parse_nvidia_value, query_nvidia_gpus, run_vendor_tool
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
-from config import config_manager
 
 logger = get_logger(__name__)
 
@@ -538,8 +537,7 @@ class HardwareAccelerationManager:
                 }
             )
 
-            # Store environment variables in config and apply them
-            config_manager.set("runtime.environment_overrides", env_vars)
+            # Applied to this process only; nothing is saved (#23728)
             for key, value in env_vars.items():
                 os.environ[key] = value  # ssot-config-exempt: runtime env mutation for hardware optimization
                 logger.debug("Set %s=%s", key, value)

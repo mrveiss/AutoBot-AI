@@ -27,6 +27,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from llm_shared.types import LLMType
 from tests.fixtures import make_llm_response as _make_llm_response_factory
 
 
@@ -54,7 +55,12 @@ async def test_generate_ai_response_returns_model_content_on_success(make_llm_re
     )
 
     # #9043: helper returns (dict, LLMResponse) for token tracking.
-    assert ai_response == {"content": "Hello, world!", "role": "assistant"}
+    # #22123: the stored reply carries its message type and model; no usage key when the provider reported none.
+    assert ai_response == {
+        "content": "Hello, world!",
+        "role": "assistant",
+        "metadata": {"message_type": "llm_response", "model": "mock"},
+    }
     assert llm_response is not None
     # Pin the call shape — confirms migrated args reach LLMService.chat correctly.
     # #11585: model_name/provider_name default to None (no per-request override).
@@ -64,6 +70,7 @@ async def test_generate_ai_response_returns_model_content_on_success(make_llm_re
         provider_name=None,
         model_name=None,
         request_id="r-abc",
+        llm_type=LLMType.CHAT,  # #23428: the CHAT tier, as the GUI workflow path asks
     )
 
 

@@ -31,7 +31,8 @@ from auth_middleware import get_current_user
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.models.pagination import PaginationParams
+from autobot_shared.models.pagination import PaginationParams, apply_pagination
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge.acl_epoch import bump_acl_epoch
 from knowledge.ownership import VisibilityLevel
 from knowledge.search_filters import (
@@ -59,16 +60,11 @@ router = APIRouter(prefix="/knowledge/collaboration", tags=["knowledge-collabora
 # =============================================================================
 
 
-async def _filter_fact_ids_by_scope(fact_ids: List[str], scope: VisibilityLevel, redis) -> List[str]:
-    """Helper for get_knowledge_by_scope. Ref: #1088."""
-    filtered = []
-    for fact_id in fact_ids:
-        fact_data = await redis.hget(f"fact:{fact_id}", "metadata")
-        if fact_data:
-            metadata = parse_fact_metadata(fact_id, fact_data)
-            if metadata.get("visibility") == scope:
-                filtered.append(fact_id)
-    return filtered
+async def _readable_facts(manager, fact_ids: List[str], current_user: Dict) -> List[str]:
+    """The ids in *fact_ids* the caller may read, by the rule the search follows; an admin reads any (#16654)."""
+    if is_admin_role(current_user.get("role")):
+        return fact_ids
+    return await manager.filter_accessible_facts(fact_ids, *extract_user_context_from_request(current_user))
 
 
 async def _fetch_facts_from_redis(fact_ids: List[str], redis, include_title_only: bool = False) -> List[Dict]:
@@ -80,10 +76,8 @@ async def _fetch_facts_from_redis(fact_ids: List[str], redis, include_title_only
             content = fact_data.get(b"content") or fact_data.get("content")
             metadata_raw = fact_data.get(b"metadata") or fact_data.get("metadata")
 
-            if isinstance(content, bytes):
-                content = content.decode("utf-8")
-            if isinstance(metadata_raw, bytes):
-                metadata_raw = metadata_raw.decode("utf-8")
+            content = decode_redis_value(content)
+            metadata_raw = decode_redis_value(metadata_raw)
 
             metadata = parse_fact_metadata(fact_id, metadata_raw) if metadata_raw else {}
 
@@ -147,8 +141,7 @@ async def _fetch_fact_metadata(fact_id: str, redis) -> Dict:
     fact_data = await redis.hget(f"fact:{fact_id}", "metadata")
     if not fact_data:
         raise fact_not_found()
-    if isinstance(fact_data, bytes):
-        fact_data = fact_data.decode("utf-8")
+    fact_data = decode_redis_value(fact_data)
     return parse_fact_metadata(fact_id, fact_data)  # #18220: non-object or malformed reads as unreadable
 
 
@@ -221,24 +214,16 @@ async def get_knowledge_by_scope(
         raise HTTPException(status_code=503, detail="Knowledge base not available")
 
     try:
-        # Get user's organization and group memberships
-        user_id, user_org_id, user_group_ids = extract_user_context_from_request(current_user)
-
-        # Get all accessible facts
-        fact_ids = await kb.ownership_manager.get_all_accessible_facts(
-            user_id=user_id,
-            user_org_id=user_org_id,
-            user_group_ids=user_group_ids,
-            limit=pagination.limit,
-            offset=pagination.offset,
-        )
-
-        # If scope filter provided, filter results
+        manager = kb.ownership_manager
+        list_facts = manager.get_all_accessible_facts
+        if is_admin_role(current_user.get("role")):  # an admin reads any fact filed under these scopes
+            list_facts = manager.get_indexed_facts
+        fact_ids = await list_facts(*extract_user_context_from_request(current_user))
         if scope:
-            fact_ids = await _filter_fact_ids_by_scope(fact_ids, scope, kb.redis())
+            fact_ids = await manager.filter_facts_by_visibility(fact_ids, scope)
 
-        # Fetch full fact data
-        facts = await _fetch_facts_from_redis(fact_ids, kb.redis(), include_title_only=False)
+        page = apply_pagination(fact_ids, pagination)
+        facts = await _fetch_facts_from_redis(page, kb.redis(), include_title_only=False)
 
         return {"facts": facts, "count": len(facts), "total": len(fact_ids)}
 
@@ -283,12 +268,9 @@ async def get_organization_knowledge(
         raise HTTPException(status_code=403, detail="Not authorized to access this organization's knowledge")
 
     try:
-        fact_ids = await kb.ownership_manager.get_organization_facts(
-            organization_id=organization_id,
-            limit=pagination.limit,
-            offset=pagination.offset,
-        )
-        facts = await _fetch_facts_from_redis(fact_ids, kb.redis(), include_title_only=True)
+        indexed = await kb.ownership_manager.get_organization_facts(organization_id=organization_id)
+        page = apply_pagination(await _readable_facts(kb.ownership_manager, indexed, current_user), pagination)
+        facts = await _fetch_facts_from_redis(page, kb.redis(), include_title_only=True)
         return {"facts": facts, "count": len(facts)}
 
     except Exception as e:
@@ -332,10 +314,9 @@ async def get_group_knowledge(
         raise HTTPException(status_code=403, detail="Not authorized to access this group's knowledge")
 
     try:
-        fact_ids = await kb.ownership_manager.get_group_facts(
-            group_id=group_id, limit=pagination.limit, offset=pagination.offset
-        )
-        facts = await _fetch_facts_from_redis(fact_ids, kb.redis(), include_title_only=True)
+        indexed = await kb.ownership_manager.get_group_facts(group_id=group_id)
+        page = apply_pagination(await _readable_facts(kb.ownership_manager, indexed, current_user), pagination)
+        facts = await _fetch_facts_from_redis(page, kb.redis(), include_title_only=True)
         return {"facts": facts, "count": len(facts)}
 
     except Exception as e:

@@ -16,7 +16,7 @@ import type {
   ConnectorType
 } from '@/types/knowledgeBase'
 import { knowledgeRepository } from '@/models/repositories/KnowledgeRepository'
-import { BaseModal, BaseButton } from '@autobot/ui'
+import { BaseModal, BaseButton, BaseSegmented, type SegmentedOption } from '@autobot/ui'
 import ConnectorOAuthButton from '@/components/knowledge/connectors/ConnectorOAuthButton.vue'
 import { createLogger } from '@/utils/debugUtils'
 import { useI18n } from 'vue-i18n'
@@ -49,6 +49,10 @@ const saveError = ref<string | null>(null)
 const connectorType = ref<ConnectorType>('file_server')
 const connectorName = ref('')
 const verificationMode = ref<'autonomous' | 'collaborative'>('autonomous')
+const verificationModes = computed<SegmentedOption<'autonomous' | 'collaborative'>[]>(() => [
+  { value: 'autonomous', label: t('knowledge.connectors.config.autonomous') },
+  { value: 'collaborative', label: t('knowledge.connectors.config.collaborative') },
+])
 const scheduleCron = ref<string | null>(null)
 const scheduleOption = ref('manual')
 const enabled = ref(true)
@@ -73,6 +77,10 @@ const dbTimestampColumn = ref('')
 
 // Google Drive config (Issue #9003)
 const gdSourceType = ref<'mydrive' | 'shared'>('mydrive')
+const gdSourceTypes = computed<SegmentedOption<'mydrive' | 'shared'>[]>(() => [
+  { value: 'mydrive', label: t('knowledge.connectors.config.gdriveMyDrive') },
+  { value: 'shared', label: t('knowledge.connectors.config.gdriveShared') },
+])
 const gdDriveId = ref('')
 const gdFolderId = ref('')
 const gdSyncSubfolders = ref(true)
@@ -85,6 +93,10 @@ const GDRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.readonly']
 
 // OneDrive / SharePoint config (Issue #9004)
 const odSourceType = ref<'onedrive' | 'sharepoint'>('onedrive')
+const odSourceTypes = computed<SegmentedOption<'onedrive' | 'sharepoint'>[]>(() => [
+  { value: 'onedrive', label: t('knowledge.connectors.config.onedriveOneDrive') },
+  { value: 'sharepoint', label: t('knowledge.connectors.config.onedriveSharePoint') },
+])
 const odSiteId = ref('')
 const odDriveId = ref('')
 const odFolderPath = ref('')
@@ -209,7 +221,7 @@ function populateFromConfig(cfg: ConnectorConfig) {
       wcMaxDepth.value = c.max_depth ?? 3
       break
     case 'database':
-      dbConnectionString.value = c.connection_string || ''
+      dbConnectionString.value = '' // a credential is never served back; blank keeps the stored one
       dbQuery.value = c.query || ''
       dbIdColumn.value = c.id_column || 'id'
       dbContentColumns.value = (c.content_columns || []).join(', ')
@@ -232,7 +244,7 @@ function populateFromConfig(cfg: ConnectorConfig) {
       break
     case 'gitlab':
       glUrl.value = c.gitlab_url || 'https://gitlab.com'
-      glToken.value = c.token || ''
+      glToken.value = '' // a credential is never served back; blank keeps the stored one
       glProjectIds.value = (c.project_ids || []).join(', ')
       glSyncIssues.value = c.sync_issues ?? true
       glSyncMergeRequests.value = c.sync_merge_requests ?? true
@@ -241,7 +253,7 @@ function populateFromConfig(cfg: ConnectorConfig) {
     case 'gitea':
     case 'forgejo':
       gtUrl.value = c.gitea_url || ''
-      gtToken.value = c.token || ''
+      gtToken.value = ''
       gtRepos.value = (c.repos || []).join(', ')
       gtSyncIssues.value = c.sync_issues ?? true
       gtSyncMergeRequests.value = c.sync_merge_requests ?? true
@@ -341,7 +353,7 @@ function buildPayload(): Partial<ConnectorConfig> & { sync_now?: boolean; secret
       break
     case 'database':
       base.config = {
-        connection_string: dbConnectionString.value,
+        ...(dbConnectionString.value ? { connection_string: dbConnectionString.value } : {}), // blank = keep (#22629)
         query: dbQuery.value,
         id_column: dbIdColumn.value,
         content_columns: splitTags(dbContentColumns.value),
@@ -372,11 +384,11 @@ function buildPayload(): Partial<ConnectorConfig> & { sync_now?: boolean; secret
       if (odSecretId.value) base.secret_id = odSecretId.value
       break
     case 'gitlab':
-      // Self-hosted token connectors send the PAT in config; the backend create
-      // path persists it via the credential store (no secret_id / OAuth flow).
+      // Self-hosted token connectors send the PAT as the auth schema's `key`; the backend
+      // persists it via the credential store (no secret_id / OAuth flow).
       base.config = {
         gitlab_url: glUrl.value.trim() || 'https://gitlab.com',
-        token: glToken.value,
+        ...(glToken.value ? { key: glToken.value } : {}),
         project_ids: splitTags(glProjectIds.value),
         sync_issues: glSyncIssues.value,
         sync_merge_requests: glSyncMergeRequests.value,
@@ -387,7 +399,7 @@ function buildPayload(): Partial<ConnectorConfig> & { sync_now?: boolean; secret
     case 'forgejo':
       base.config = {
         gitea_url: gtUrl.value.trim(),
-        token: gtToken.value,
+        ...(gtToken.value ? { key: gtToken.value } : {}),
         repos: splitTags(gtRepos.value),
         sync_issues: gtSyncIssues.value,
         sync_merge_requests: gtSyncMergeRequests.value,
@@ -433,7 +445,7 @@ const isConfigValid = computed(() => {
       return wcUrls.value.trim().length > 0
     case 'database':
       return (
-        dbConnectionString.value.trim().length > 0 &&
+        (isEditing.value || dbConnectionString.value.trim().length > 0) &&
         dbQuery.value.trim().length > 0
       )
     case 'gdrive':
@@ -450,11 +462,11 @@ const isConfigValid = computed(() => {
       )
     case 'gitlab':
       // GitLab has a default URL, so only the token is strictly required.
-      return glToken.value.trim().length > 0 && glUrl.value.trim().length > 0
+      return (isEditing.value || glToken.value.trim().length > 0) && glUrl.value.trim().length > 0
     case 'gitea':
     case 'forgejo':
       // Gitea/Forgejo have no default host — require both URL and token.
-      return gtToken.value.trim().length > 0 && gtUrl.value.trim().length > 0
+      return (isEditing.value || gtToken.value.trim().length > 0) && gtUrl.value.trim().length > 0
     default:
       return false
   }
@@ -703,9 +715,7 @@ function closeModal() {
             class="form-input"
             placeholder="*.pdf, *.md, *.txt"
           />
-          <span class="form-hint">
-            {{ $t('knowledge.connectors.config.commaSeparatedGlob') }}
-          </span>
+          <span id="fs-include-hint" class="form-hint">{{ $t('knowledge.connectors.config.includePatternsHint') }}</span>
         </div>
         <div class="form-group">
           <label class="form-label" for="fs-exclude">
@@ -718,9 +728,7 @@ function closeModal() {
             class="form-input"
             placeholder="*.tmp, .git/*"
           />
-          <span class="form-hint">
-            {{ $t('knowledge.connectors.config.commaSeparatedGlob') }}
-          </span>
+          <span id="fs-exclude-hint" class="form-hint">{{ $t('knowledge.connectors.config.excludePatternsHint') }}</span>
         </div>
         <div class="form-group">
           <label class="form-label" for="fs-max-size">
@@ -776,9 +784,9 @@ function closeModal() {
           <input
             id="db-conn"
             v-model="dbConnectionString"
-            type="password"
-            class="form-input"
-            placeholder="postgresql://user:pass@host:5432/db"
+            type="password" class="form-input"
+            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint')
+              : $t('knowledge.connectors.config.dbConnectionStringPlaceholder')"
           />
         </div>
         <div class="form-group">
@@ -857,25 +865,8 @@ function closeModal() {
           </span>
         </div>
         <div class="form-group">
-          <label class="form-label">{{ $t('knowledge.connectors.config.gdriveSourceType') }}</label>
-          <div class="mode-toggle">
-            <button
-              class="mode-btn"
-              :class="{ active: gdSourceType === 'mydrive' }"
-              type="button"
-              @click="gdSourceType = 'mydrive'"
-            >
-              {{ $t('knowledge.connectors.config.gdriveMyDrive') }}
-            </button>
-            <button
-              class="mode-btn"
-              :class="{ active: gdSourceType === 'shared' }"
-              type="button"
-              @click="gdSourceType = 'shared'"
-            >
-              {{ $t('knowledge.connectors.config.gdriveShared') }}
-            </button>
-          </div>
+          <span id="gd-source-type" class="form-label">{{ $t('knowledge.connectors.config.gdriveSourceType') }}</span>
+          <BaseSegmented v-model="gdSourceType" :options="gdSourceTypes" aria-labelledby="gd-source-type" />
         </div>
         <div v-if="gdSourceType === 'shared'" class="form-group">
           <label class="form-label" for="gd-drive-id">
@@ -950,25 +941,8 @@ function closeModal() {
           </span>
         </div>
         <div class="form-group">
-          <label class="form-label">{{ $t('knowledge.connectors.config.onedriveSourceType') }}</label>
-          <div class="mode-toggle">
-            <button
-              class="mode-btn"
-              :class="{ active: odSourceType === 'onedrive' }"
-              type="button"
-              @click="odSourceType = 'onedrive'"
-            >
-              {{ $t('knowledge.connectors.config.onedriveOneDrive') }}
-            </button>
-            <button
-              class="mode-btn"
-              :class="{ active: odSourceType === 'sharepoint' }"
-              type="button"
-              @click="odSourceType = 'sharepoint'"
-            >
-              {{ $t('knowledge.connectors.config.onedriveSharePoint') }}
-            </button>
-          </div>
+          <span id="od-source-type" class="form-label">{{ $t('knowledge.connectors.config.onedriveSourceType') }}</span>
+          <BaseSegmented v-model="odSourceType" :options="odSourceTypes" aria-labelledby="od-source-type" />
         </div>
         <div v-if="odSourceType === 'sharepoint'" class="form-group">
           <label class="form-label" for="od-site-id">
@@ -1059,9 +1033,9 @@ function closeModal() {
             id="gl-token"
             v-model="glToken"
             type="password"
-            class="form-input"
-            autocomplete="off"
-            placeholder="glpat-xxxxxxxxxxxxxxxxxxxx"
+            class="form-input" autocomplete="off"
+            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint')
+              : $t('knowledge.connectors.config.tokenPlaceholder')"
           />
           <span class="form-hint">{{ $t('knowledge.connectors.config.gitTokenHint') }}</span>
         </div>
@@ -1120,9 +1094,9 @@ function closeModal() {
             id="gt-token"
             v-model="gtToken"
             type="password"
-            class="form-input"
-            autocomplete="off"
-            placeholder="xxxxxxxxxxxxxxxxxxxx"
+            class="form-input" autocomplete="off"
+            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint')
+              : $t('knowledge.connectors.config.tokenPlaceholder')"
           />
           <span class="form-hint">{{ $t('knowledge.connectors.config.gitTokenHint') }}</span>
         </div>
@@ -1188,25 +1162,8 @@ function closeModal() {
       </div>
 
       <div class="form-group">
-        <label class="form-label">{{ $t('knowledge.connectors.config.verificationMode') }}</label>
-        <div class="mode-toggle">
-          <button
-            class="mode-btn"
-            :class="{ active: verificationMode === 'autonomous' }"
-            @click="verificationMode = 'autonomous'"
-            type="button"
-          >
-            {{ $t('knowledge.connectors.config.autonomous') }}
-          </button>
-          <button
-            class="mode-btn"
-            :class="{ active: verificationMode === 'collaborative' }"
-            @click="verificationMode = 'collaborative'"
-            type="button"
-          >
-            {{ $t('knowledge.connectors.config.collaborative') }}
-          </button>
-        </div>
+        <span id="connector-verification-mode" class="form-label">{{ $t('knowledge.connectors.config.verificationMode') }}</span>
+        <BaseSegmented v-model="verificationMode" :options="verificationModes" aria-labelledby="connector-verification-mode" />
         <span class="form-hint">
           {{ $t('knowledge.connectors.config.verificationHint') }}
         </span>
@@ -1464,7 +1421,7 @@ function closeModal() {
 
 .gdrive-error,
 .onedrive-error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .form-row {
@@ -1514,37 +1471,6 @@ function closeModal() {
   border: 0;
 }
 
-/* Mode Toggle */
-.mode-toggle {
-  display: flex;
-  gap: var(--spacing-2);
-  margin-bottom: var(--spacing-1);
-}
-
-.mode-btn {
-  padding: var(--spacing-2) var(--spacing-3);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-xs);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  font-family: var(--font-sans);
-  cursor: pointer;
-  transition: all var(--duration-150) var(--ease-out);
-}
-
-.mode-btn:hover {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-}
-
-.mode-btn.active {
-  background: var(--color-info-bg);
-  color: var(--color-info);
-  border-color: var(--color-info);
-}
-
 /* Toggle Row */
 .toggle-row {
   display: flex;
@@ -1587,7 +1513,7 @@ function closeModal() {
 }
 
 .test-fail {
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   background: var(--color-error-bg);
 }
 
@@ -1596,7 +1522,7 @@ function closeModal() {
   margin-top: var(--spacing-3);
   padding: var(--spacing-2) var(--spacing-3);
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   border-radius: var(--radius-xs);
   font-size: var(--text-sm);
   font-family: var(--font-sans);

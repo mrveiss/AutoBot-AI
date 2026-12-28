@@ -34,6 +34,8 @@ from llc.services.work_item_service import InvalidTransition, WorkItemService
 # Helpers
 # ---------------------------------------------------------------------------
 
+_QUIET_LOG = MagicMock(record=AsyncMock())  # a mocked session has no audit table (#20101)
+
 
 def _make_policy(
     *,
@@ -103,7 +105,7 @@ class TestReviewGatePolicyServiceCreate:
     @pytest.mark.asyncio
     async def test_review_gate_create_policy(self) -> None:
         """create_policy adds and flushes a new policy."""
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
         session = _make_session()
         company_id = str(uuid.uuid4())
 
@@ -125,7 +127,7 @@ class TestReviewGatePolicyServiceCreate:
         """create_policy raises ReviewGatePolicyConflictError on IntegrityError."""
         from sqlalchemy.exc import IntegrityError
 
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
         session = _make_session()
         session.flush = AsyncMock(side_effect=IntegrityError("dup", None, None))
         company_id = str(uuid.uuid4())
@@ -139,7 +141,7 @@ class TestReviewGatePolicyServiceGet:
     async def test_review_gate_get_policy_found(self) -> None:
         policy = _make_policy(item_type=WorkItemType.BUG)
         session = _make_session(scalar_result=policy)
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
 
         result = await svc.get_policy(session, str(policy.company_id), WorkItemType.BUG)
 
@@ -148,7 +150,7 @@ class TestReviewGatePolicyServiceGet:
     @pytest.mark.asyncio
     async def test_review_gate_get_policy_not_found(self) -> None:
         session = _make_session(scalar_result=None)
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
 
         result = await svc.get_policy(session, str(uuid.uuid4()), WorkItemType.TASK)
 
@@ -158,7 +160,7 @@ class TestReviewGatePolicyServiceGet:
     async def test_review_gate_list_policies(self) -> None:
         policies = [_make_policy(), _make_policy(item_type=WorkItemType.TASK, requires_human_review=False)]
         session = _make_session(scalars_result=policies)
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
 
         result = await svc.list_policies(session, str(uuid.uuid4()))
 
@@ -170,7 +172,7 @@ class TestReviewGatePolicyServiceUpdate:
     async def test_review_gate_update_policy(self) -> None:
         policy = _make_policy(requires_human_review=False)
         session = _make_session(scalar_result=policy)
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
 
         updated = await svc.update_policy(session, str(policy.id), requires_human_review=True)
 
@@ -180,7 +182,7 @@ class TestReviewGatePolicyServiceUpdate:
     @pytest.mark.asyncio
     async def test_review_gate_update_not_found_raises(self) -> None:
         session = _make_session(scalar_result=None)
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
 
         with pytest.raises(ReviewGatePolicyNotFoundError):
             await svc.update_policy(session, str(uuid.uuid4()), requires_human_review=True)
@@ -191,11 +193,10 @@ class TestReviewGatePolicyServiceDelete:
     async def test_review_gate_delete_policy_found(self) -> None:
         policy_id = uuid.uuid4()
         execute_result = MagicMock()
-        execute_result.scalar_one_or_none.return_value = policy_id
+        execute_result.scalar_one_or_none.return_value = _make_policy(policy_id=policy_id)
         session = AsyncMock()
         session.execute = AsyncMock(return_value=execute_result)
-        session.flush = AsyncMock()
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
 
         deleted = await svc.delete_policy(session, str(policy_id))
 
@@ -207,8 +208,7 @@ class TestReviewGatePolicyServiceDelete:
         execute_result.scalar_one_or_none.return_value = None
         session = AsyncMock()
         session.execute = AsyncMock(return_value=execute_result)
-        session.flush = AsyncMock()
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
 
         deleted = await svc.delete_policy(session, str(uuid.uuid4()))
 
@@ -224,7 +224,7 @@ class TestReviewGateSeedDefaults:
     @pytest.mark.asyncio
     async def test_review_gate_seed_defaults_creates_all_types(self) -> None:
         """seed_defaults creates one policy per WorkItemType."""
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
         session = AsyncMock()
         session.flush = AsyncMock()
         session.add = MagicMock()
@@ -241,7 +241,7 @@ class TestReviewGateSeedDefaults:
     @pytest.mark.asyncio
     async def test_review_gate_seed_defaults_bug_requires_review(self) -> None:
         """seed_defaults sets requires_human_review=True for bug type."""
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
         session = AsyncMock()
         session.flush = AsyncMock()
         session.add = MagicMock()
@@ -260,7 +260,7 @@ class TestReviewGateSeedDefaults:
     @pytest.mark.asyncio
     async def test_review_gate_seed_defaults_idempotent(self) -> None:
         """seed_defaults skips types that already have a policy."""
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
         existing = _make_policy()
         session = AsyncMock()
         session.flush = AsyncMock()
@@ -285,7 +285,7 @@ class TestReviewGateRequiresReview:
     async def test_review_gate_requires_review_true(self) -> None:
         policy = _make_policy(requires_human_review=True, reviewer_role="admin")
         session = _make_session(scalar_result=policy)
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
 
         req, role = await svc.requires_review(session, str(uuid.uuid4()), WorkItemType.BUG)
 
@@ -295,7 +295,7 @@ class TestReviewGateRequiresReview:
     @pytest.mark.asyncio
     async def test_review_gate_requires_review_false_no_policy(self) -> None:
         session = _make_session(scalar_result=None)
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
 
         req, role = await svc.requires_review(session, str(uuid.uuid4()), WorkItemType.TASK)
 
@@ -518,7 +518,7 @@ class TestReviewGateEdgeCases:
         """Policy with requires_human_review=False returns (False, None)."""
         policy = _make_policy(requires_human_review=False, reviewer_role=None)
         session = _make_session(scalar_result=policy)
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
 
         req, role = await svc.requires_review(session, str(uuid.uuid4()), WorkItemType.TASK)
 
@@ -529,7 +529,7 @@ class TestReviewGateEdgeCases:
     async def test_review_gate_update_reviewer_role(self) -> None:
         policy = _make_policy(reviewer_role=None)
         session = _make_session(scalar_result=policy)
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
 
         updated = await svc.update_policy(session, str(policy.id), reviewer_role="owner")
 
@@ -568,7 +568,7 @@ class TestReviewGateEdgeCases:
 class TestReviewGateCrossVendorPolicy:
     @pytest.mark.asyncio
     async def test_create_policy_persists_cross_vendor_flag(self) -> None:
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
         session = _make_session()
 
         result = await svc.create_policy(
@@ -579,7 +579,7 @@ class TestReviewGateCrossVendorPolicy:
 
     @pytest.mark.asyncio
     async def test_create_policy_cross_vendor_defaults_off(self) -> None:
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
         session = _make_session()
 
         result = await svc.create_policy(session, str(uuid.uuid4()), WorkItemType.TASK)
@@ -590,7 +590,7 @@ class TestReviewGateCrossVendorPolicy:
     async def test_update_policy_toggles_cross_vendor_flag(self) -> None:
         policy = _make_policy(requires_cross_vendor_review=False)
         session = _make_session(scalar_result=policy)
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
 
         updated = await svc.update_policy(session, str(policy.id), requires_cross_vendor_review=True)
 
@@ -599,7 +599,7 @@ class TestReviewGateCrossVendorPolicy:
     @pytest.mark.asyncio
     async def test_seed_defaults_seeds_cross_vendor_off_for_every_type(self) -> None:
         """Design: requires_cross_vendor_review seeds OFF for every item type, including bug."""
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
         session = AsyncMock()
         session.flush = AsyncMock()
         session.add = MagicMock()
@@ -615,7 +615,7 @@ class TestReviewGateCrossVendorPolicy:
     async def test_requires_cross_vendor_review_true(self) -> None:
         policy = _make_policy(requires_cross_vendor_review=True)
         session = _make_session(scalar_result=policy)
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
 
         result = await svc.requires_cross_vendor_review(session, str(uuid.uuid4()), WorkItemType.BUG)
 
@@ -624,7 +624,7 @@ class TestReviewGateCrossVendorPolicy:
     @pytest.mark.asyncio
     async def test_requires_cross_vendor_review_false_no_policy(self) -> None:
         session = _make_session(scalar_result=None)
-        svc = ReviewGatePolicyService()
+        svc = ReviewGatePolicyService(activity_log=_QUIET_LOG)
 
         result = await svc.requires_cross_vendor_review(session, str(uuid.uuid4()), WorkItemType.TASK)
 

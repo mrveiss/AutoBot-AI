@@ -21,13 +21,21 @@ from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.logging_manager import get_logger
 from config import get_config_section
-from llm_shared.torch_loader import lazy_torch
-from media.audio.decode import decode_audio_bytes, decode_audio_bytes_async
-from media.audio.pipeline import get_whisper_pipeline, transcribe_array, whisper_device, whisper_loadable
+from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available
+from media.audio.chunked_transcription import transcribe_long_recording
+from media.audio.decode import UndecodableAudioError, decode_audio_bytes, decoded_audio
+from media.audio.disk_reserve import MediaLimitError
+from media.audio.pipeline import (
+    get_whisper_pipeline,
+    run_inference,
+    transcribe_array,
+    whisper_device,
+    whisper_loadable,
+)
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 
 from ..base import BaseModalProcessor
-from ..models import MultiModalInput, MultimodalResult
+from ..models import USER_ERROR_KEY, MultiModalInput, MultimodalResult
 from ..types import (
     CLOSE_COMMAND_WORDS,
     INTERACTION_COMMAND_WORDS,
@@ -49,19 +57,13 @@ def _get_torch():
     return lazy_torch()
 
 
-# Import models for audio processing
-try:
-    import librosa
-    from transformers import (
-        Wav2Vec2ForCTC,
-        Wav2Vec2Processor,
-    )
-
-    AUDIO_MODELS_AVAILABLE = True
-except ImportError:
-    AUDIO_MODELS_AVAILABLE = False
-    logger = get_logger(__name__)
-    logger.warning("Audio models not available. Install with: pip install transformers librosa")
+# Audio models, resolved on first use: importing transformers here pulled torch in at module import time (#22946).
+librosa = LazyAttr("librosa")
+Wav2Vec2ForCTC = LazyAttr("transformers", "Wav2Vec2ForCTC")
+Wav2Vec2Processor = LazyAttr("transformers", "Wav2Vec2Processor")
+AUDIO_MODELS_AVAILABLE = modules_available("transformers", "librosa")
+if not AUDIO_MODELS_AVAILABLE:
+    get_logger(__name__).warning("Audio models not available. Install with: pip install transformers librosa")
 
 logger = get_logger(__name__)
 
@@ -113,7 +115,7 @@ class VoiceProcessor(BaseModalProcessor):
             self._load_models()
 
     def _load_models(self):
-        """Load the Wav2Vec2 model for audio embeddings and command classification.
+        """Load the Wav2Vec2 model for audio embeddings; its text is never used (#23689).
 
         #13034: pinned to an exact, integrity-verified revision instead of the
         mutable default branch -- see autobot_shared/pinned_model_registry.py.
@@ -243,10 +245,7 @@ class VoiceProcessor(BaseModalProcessor):
             )
 
         try:
-            result = await asyncio.wait_for(
-                self._process_audio(input_data),
-                timeout=self.processing_timeout,
-            )
+            result = await self._process_input(input_data)
             return self._threshold_checked_result(input_data, result, time.time() - start_time)
 
         except asyncio.TimeoutError:
@@ -257,9 +256,49 @@ class VoiceProcessor(BaseModalProcessor):
                 f"Voice processing exceeded the configured {self.processing_timeout}s timeout",
             )
 
+        except MediaLimitError as e:  # answered in its own words, not only logged
+            self.logger.error("Voice processing stopped: %s", e)
+            result = self._failure_result(input_data, time.time() - start_time, str(e))
+            result.metadata[USER_ERROR_KEY] = {"status": e.status_code, "detail": e.user_message}
+            return result
+
         except Exception as e:
             self.logger.error("Voice processing failed: %s", e)
             return self._failure_result(input_data, time.time() - start_time, str(e))
+
+    async def _process_input(self, input_data: MultiModalInput) -> Dict[str, Any]:
+        """A short clip runs under ``processing_timeout``; a longer recording takes as long as it needs (#23731).
+
+        An upload's bytes are a FILE (WAV/webm/ogg/...), so they are decoded first (#17778).
+        """
+        if not (isinstance(input_data.data, bytes) and input_data.data):
+            return await asyncio.wait_for(self._process_audio(input_data), timeout=self.processing_timeout)
+        try:
+            async with decoded_audio(input_data.data) as audio:
+                if isinstance(audio, str):
+                    return await self._process_recording(audio)
+                clip = dataclasses.replace(input_data, data=audio)
+                return await asyncio.wait_for(self._process_audio(clip), timeout=self.processing_timeout)
+        except UndecodableAudioError:
+            # Without the models no other format would help either, so that is what the user is told (#466).
+            self._validate_audio_models_available()
+            raise
+
+    async def _process_recording(self, wav_path: str) -> Dict[str, Any]:
+        """The transcript of a long recording on disk, piece by piece: no command, no embedding of the whole."""
+        try:
+            transcript, seconds = await transcribe_long_recording(wav_path, language="")
+        except asyncio.TimeoutError as exc:  # one piece, or the wait for the model: not processing_timeout
+            raise RuntimeError(f"Transcription of the recording stalled: {exc or 'the speech model'}") from exc
+        return {
+            "type": "voice_command",
+            "transcribed_text": transcript.text,
+            "command_type": "unknown",  # a recording is not a command, whatever words it holds
+            "confidence": 0.9 if transcript.text else 0.0,
+            "processing_device": whisper_device(),
+            "audio_duration_seconds": seconds,
+            "no_speech": transcript.no_speech_text(),
+        }
 
     def calculate_confidence(self, processing_data: Any) -> float:
         """Return the confidence the audio pipeline actually reported. Issue #13207.
@@ -314,12 +353,12 @@ class VoiceProcessor(BaseModalProcessor):
             raise RuntimeError("Voice processing unavailable: the Whisper pipeline could not be loaded.")
         return transcribe_array(pipe, audio_array, sampling_rate, generate_kwargs=WHISPER_GENERATE_KWARGS).text
 
-    def _process_wav2vec_embeddings(self, audio_array: np.ndarray, sampling_rate: int) -> Tuple[Any, str]:
+    def _process_wav2vec_embeddings(self, audio_array: np.ndarray, sampling_rate: int) -> Any:
         """Process audio with Wav2Vec2 for embeddings (Issue #315 - extracted method)"""
         torch = _get_torch()
 
         if not self.wav2vec_model or not self.wav2vec_processor:
-            return None, ""
+            return None
 
         with torch.no_grad():
             wav2vec_inputs = self.wav2vec_processor(
@@ -335,13 +374,10 @@ class VoiceProcessor(BaseModalProcessor):
                 wav2vec_inputs = {k: v.to(self.device) for k, v in wav2vec_inputs.items()}
 
             with torch.autocast(device_type="cuda", dtype=torch.float16, enabled=use_cuda):
-                logits = self.wav2vec_model(**wav2vec_inputs).logits
                 hidden_states = self.wav2vec_model.wav2vec2(**wav2vec_inputs).last_hidden_state
                 audio_embedding = torch.mean(hidden_states, dim=1).cpu().numpy()
-                predicted_ids = torch.argmax(logits, dim=-1)
-                wav2vec_transcription = self.wav2vec_processor.batch_decode(predicted_ids)[0]
 
-            return audio_embedding, wav2vec_transcription
+            return audio_embedding
 
     async def _process_audio(self, input_data: MultiModalInput) -> Dict[str, Any]:
         """Process audio input with GPU-accelerated Whisper and Wav2Vec2 models. Issue #620."""
@@ -350,21 +386,18 @@ class VoiceProcessor(BaseModalProcessor):
         self._validate_audio_models_available()
 
         try:
-            # Prepare audio data (Issue #315 - extracted method). #17778: an upload's
-            # bytes are a FILE (WAV/webm/ogg/...): decode it first, off the loop.
-            if isinstance(input_data.data, bytes):
-                input_data = dataclasses.replace(input_data, data=await decode_audio_bytes_async(input_data.data))
+            # Prepare audio data (Issue #315 - extracted method)
             audio_array, sampling_rate = self._prepare_audio_data(input_data)
 
             # Process with Whisper for transcription (Issue #315 - extracted method)
-            transcribed_text = await asyncio.to_thread(self._transcribe_with_whisper, audio_array, sampling_rate)
+            transcribed_text = await run_inference(self._transcribe_with_whisper, audio_array, sampling_rate)
 
             # Issue #13104: Whisper answers silence with a confident phantom
             # phrase; drop it here so it never becomes a user turn downstream.
             transcribed_text = self._reject_silence_hallucination(transcribed_text, audio_array, sampling_rate)
 
             # Process with Wav2Vec2 for embeddings (Issue #315 - extracted method)
-            audio_embedding, wav2vec_transcription = self._process_wav2vec_embeddings(audio_array, sampling_rate)
+            audio_embedding = self._process_wav2vec_embeddings(audio_array, sampling_rate)
 
             # Determine command type from transcription
             command_type = self._classify_command(transcribed_text)
@@ -376,7 +409,6 @@ class VoiceProcessor(BaseModalProcessor):
             # Build and return result (Issue #620 - extracted method)
             return self._build_voice_result(
                 transcribed_text,
-                wav2vec_transcription,
                 command_type,
                 audio_array,
                 sampling_rate,
@@ -434,7 +466,6 @@ class VoiceProcessor(BaseModalProcessor):
     def _build_voice_result(
         self,
         transcribed_text: str,
-        wav2vec_transcription: str,
         command_type: str,
         audio_array: np.ndarray,
         sampling_rate: int,
@@ -446,7 +477,6 @@ class VoiceProcessor(BaseModalProcessor):
         result = {
             "type": "voice_command",
             "transcribed_text": transcribed_text,
-            "wav2vec_transcription": wav2vec_transcription,
             "command_type": command_type,
             "confidence": 0.9 if transcribed_text else 0.0,
             "processing_device": whisper_device(),

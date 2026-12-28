@@ -15,10 +15,13 @@ import { describe, it, expect, vi } from 'vitest'
 import { ref } from 'vue'
 
 const loadImpl = vi.fn()
+const createImpl = vi.fn()
+const setOptions = vi.fn()
 
 vi.mock('wavesurfer.js', () => ({
   default: {
-    create: () => ({
+    create: (options: unknown) => createImpl(options) ?? ({
+      setOptions,
       on: vi.fn(),
       load: loadImpl,
       destroy: vi.fn(),
@@ -60,5 +63,38 @@ describe('useWaveform load supersession (wavesurfer v8)', () => {
     const { init } = useWaveform(ref(document.createElement('div')))
 
     await expect(init('/audio/ok.wav')).resolves.toBeUndefined()
+  })
+})
+
+describe('useWaveform colours', () => {
+  const root = document.documentElement
+
+  it('gives the canvas the token values and follows a theme change', async () => {
+    root.style.setProperty('--color-primary', 'rgb(1, 2, 3)')
+    root.style.setProperty('--color-primary-light', 'rgb(4, 5, 6)')
+    const element = document.body.appendChild(document.createElement('div'))
+    const { init } = useWaveform(ref(element))
+    await init('/audio/ok.wav')
+
+    expect(createImpl).toHaveBeenLastCalledWith(
+      expect.objectContaining({ progressColor: 'rgb(1, 2, 3)', waveColor: 'rgb(4, 5, 6)' }),
+    )
+    root.style.setProperty('--color-primary', 'rgb(7, 8, 9)')
+    root.setAttribute('data-theme', 'contrast-dark')
+    await vi.waitFor(() =>
+      expect(setOptions).toHaveBeenLastCalledWith(expect.objectContaining({ progressColor: 'rgb(7, 8, 9)' })),
+    )
+    root.removeAttribute('data-theme')
+    root.removeAttribute('style')
+    element.remove()
+  })
+
+  it('names no colour of its own when the theme sets none', async () => {
+    const { init } = useWaveform(ref(document.createElement('div')))
+    await init('/audio/ok.wav')
+
+    const options = createImpl.mock.lastCall![0]
+    expect(options).not.toHaveProperty('waveColor')
+    expect(options).not.toHaveProperty('progressColor')
   })
 })

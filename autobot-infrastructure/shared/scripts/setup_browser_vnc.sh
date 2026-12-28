@@ -16,7 +16,14 @@ source "${SCRIPT_DIR}/lib/ssot-config.sh" || {
     return 1 2>/dev/null || exit 1
 }
 
-BROWSER_VM_IP="${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}"
+# #16562: this script copies the worker files into a home directory, with no worker venv and no
+# autobot_shared, and the worker now loads no page without both. Stop before touching the node.
+echo "ERROR: this script can no longer deploy the browser worker: it installs neither the worker venv nor" >&2
+echo "       autobot_shared, and the worker loads no page without them. Deploy it with the Ansible browser" >&2
+echo "       role (autobot-slm-backend/ansible/setup-browser-worker.yml), or through the SLM updater." >&2
+exit 1
+
+BROWSER_VM_IP="${AUTOBOT_BROWSER_SERVICE_HOST}"
 SSH_KEY="${AUTOBOT_SSH_KEY:-$HOME/.ssh/autobot_key}"
 BROWSER_USER="${AUTOBOT_SSH_USER:-autobot}"
 
@@ -52,6 +59,9 @@ else
     run_on_browser_vm "mkdir -p /home/autobot/.vnc && vncpasswd /home/autobot/.vnc/passwd"
 fi
 
+# Before the cleanup: a wrong list must not stop a desktop that runs.
+VNC_SECURITY_TYPES="$(ssot_vnc_security_types)" || exit 1  # #13148
+
 # Step 3: Kill any existing VNC servers
 echo "[3/7] Cleaning up existing VNC sessions..."
 run_on_browser_vm "vncserver -kill :1 2>/dev/null || true"
@@ -62,11 +72,11 @@ echo "  Cleanup complete"
 echo "[4/7] Starting VNC server on display :1 (VncAuth)..."
 run_on_browser_vm "/usr/bin/vncserver :1 \
     -localhost no \
-    -SecurityTypes VncAuth,TLSVnc \
-    -rfbport 5901 \
+    -SecurityTypes ${VNC_SECURITY_TYPES} \
+    -rfbport ${AUTOBOT_VNC_SERVER_PORT} \
     -geometry 1920x1080 \
     -depth 24"
-echo "  VNC server started on :1 (port 5901, password-protected)"
+echo "  VNC server started on :1 (port ${AUTOBOT_VNC_SERVER_PORT}, password-protected)"
 
 # Step 5: Start websockify for noVNC access
 # #13076: web root is /opt/novnc, matching autobot-slm-backend/ansible/roles/
@@ -82,11 +92,11 @@ run_on_browser_vm "nohup /usr/bin/websockify \
     --cert=${TLS_REMOTE_CERT_DIR}/server-cert.pem \
     --key=${TLS_REMOTE_CERT_DIR}/server-key.pem \
     --ssl-only \
-    localhost:6080 \
-    localhost:5901 \
+    localhost:${AUTOBOT_VNC_PORT} \
+    localhost:${AUTOBOT_VNC_SERVER_PORT} \
     > /tmp/websockify.log 2>&1 &"
 sleep 2
-echo "  websockify started on port 6080"
+echo "  websockify started on port ${AUTOBOT_VNC_PORT}"
 
 # Step 6: Configure Playwright for headed mode
 echo "[6/7] Configuring Playwright for headed mode..."
@@ -122,8 +132,8 @@ echo "  Browser VM VNC Setup Complete!"
 echo "========================================="
 echo ""
 echo "VNC Access (password-protected):"
-echo "  - VNC Server: $BROWSER_VM_IP:5901"
-echo "  - noVNC Web:  http://$BROWSER_VM_IP:6080/vnc.html"
+echo "  - VNC Server: $BROWSER_VM_IP:${AUTOBOT_VNC_SERVER_PORT}"
+echo "  - noVNC Web:  http://$BROWSER_VM_IP:${AUTOBOT_VNC_PORT}/vnc.html"
 echo ""
 echo "Playwright:"
 echo "  - API Server: http://$BROWSER_VM_IP:${AUTOBOT_BROWSER_SERVICE_PORT}"

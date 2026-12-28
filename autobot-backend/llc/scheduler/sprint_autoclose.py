@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Optional
 
 from celery import shared_task
 
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.worker_loop import run_in_worker_loop
 from user_management.database import get_async_session_factory
@@ -36,6 +37,10 @@ if TYPE_CHECKING:  # import cost paid only by type checkers
 
 logger = get_logger(__name__)
 
+# #20209: how far back and how many closed sprints one scan re-checks for a missing summary.
+SUMMARY_RERUN_LOOKBACK_DAYS = env_int_clamped("AUTOBOT_LLC_SPRINT_SUMMARY_RERUN_LOOKBACK_DAYS", 30, min_v=1, max_v=365)
+SUMMARY_RERUN_BATCH_SIZE = env_int_clamped("AUTOBOT_LLC_SPRINT_SUMMARY_RERUN_BATCH_SIZE", 20, min_v=1, max_v=500)
+
 # #13332: this module is imported EAGERLY by llc/scheduler/__init__.py, because
 # that is the only way Celery's autodiscovery reaches the @shared_task below
 # (GH#12318).  It therefore pays its import cost on every worker, beat process
@@ -47,7 +52,7 @@ logger = get_logger(__name__)
 #                                 "PyTorch not available or CUDA libraries missing")
 #       -> llc.kb.collections    (ChromaDB / knowledge stack)
 #
-# So merely touching `llc.scheduler.base` — three stdlib imports — booted the
+# So merely touching `autobot_shared.poll_loop_scheduler` — three stdlib imports — booted the
 # vector/LLM stack, which is the chain #13332 measured.  Deferring the service to
 # first call keeps registration eager (the decorator still runs at import) while
 # the expensive tail is paid only when the task actually executes, once a day.
@@ -103,4 +108,28 @@ async def _async_check() -> int:
     return len(sprints)
 
 
-__all__ = ["run_daily_check", "_async_check"]
+# #20209: a summary that failed after the close committed leaves the sprint closed with its KB collection intact;
+# this scan is the re-run path. Same retry/dead-letter policy as the daily check above.
+@shared_task(
+    name="llc.scheduler.sprint_autoclose.run_summary_rerun",
+    bind=True,
+    base=DeadLetterTask,
+    autoretry_for=CELERY_TRANSIENT_ERRORS,
+    retry_backoff=True,
+    retry_jitter=True,
+    retry_backoff_max=CELERY_RETRY_BACKOFF_MAX,
+    max_retries=CELERY_MAX_RETRIES,
+)
+def run_summary_rerun(self: object) -> dict:  # type: ignore[type-arg]
+    """Celery task — re-runs the KB summary for closed sprints that have none and still hold their collection."""
+    return run_in_worker_loop(_async_summary_rerun())
+
+
+async def _async_summary_rerun() -> dict:
+    """Inner async body — separate function so it's unit-testable."""
+    return await _service().rerun_unsummarized_closed_sprints(
+        lookback_days=SUMMARY_RERUN_LOOKBACK_DAYS, batch_size=SUMMARY_RERUN_BATCH_SIZE
+    )
+
+
+__all__ = ["run_daily_check", "run_summary_rerun", "_async_check", "_async_summary_rerun"]

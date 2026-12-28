@@ -31,7 +31,8 @@ import pytest
 import yaml
 from repo_tests._paths import repo_root
 
-from autobot_shared.regex_whitespace import NOT_WS, WS
+from autobot_shared.cli_option_regex import GIT_VALUED_FLAGS, option_run
+from autobot_shared.regex_whitespace import WS
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._comment_syntax import code_text
 
@@ -44,7 +45,7 @@ _RETIRED = (
 )
 
 # `git rebase` as a command, not the substring.
-_REBASE = re.compile(rf"\bgit{WS}+(?:-{NOT_WS}+{WS}+)*rebase\b")
+_REBASE = re.compile(rf"\bgit{WS}+{option_run(GIT_VALUED_FLAGS)}rebase\b")
 _FORCE_PUSH = re.compile(r"\bgit\s+push\b[^\n]*?(?:--force\b|--force-with-lease\b|\s-f\b|\s\+)")
 _EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
 _SECRET = re.compile(r"\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)")
@@ -185,8 +186,8 @@ def test_permissions_are_exactly_what_the_sync_needs() -> None:
     assert spec.get("permissions") == {}, "workflow-level permissions must be empty; the job declares its own"
     (job,) = spec["jobs"].values()
     # contents: read -- the PAT pushes; GITHUB_TOKEN only reads the clone, lists PRs, labels and comments.
-    # No actions scope: the start_ci_for_pr request that listed a head's workflow runs is gone (#20825).
-    assert job["permissions"] == {"contents": "read", "pull-requests": "write", "issues": "write"}
+    # actions: read -- the skip rule lists a head's ci.yml runs (#22884); no write scope on actions.
+    assert job["permissions"] == {"contents": "read", "pull-requests": "write", "issues": "write", "actions": "read"}
     assert job.get("timeout-minutes"), "a sync over ~150 branches needs an explicit timeout"
     assert job["runs-on"] == "ubuntu-latest", "never the singleton self-hosted runner (#13401)"
 
@@ -244,3 +245,8 @@ def test_control_the_leftover_check_sees_the_old_mechanism(word: str) -> None:
     """Known-bad: the REAL detector, fed a text that still holds the mechanism, reports it; a clean text reports nothing."""
     assert leftover_mechanism({"x.yml": f"run: gh workflow run sync.yml -f {word}=1"}) == {"x.yml": [word]}
     assert leftover_mechanism({"x.yml": "run: gh workflow run sync.yml"}) == {"x.yml": []}
+
+
+def test_the_header_states_the_green_or_running_skip_rule() -> None:
+    header = _WORKFLOW.read_text(encoding="utf-8").split("\nname:", 1)[0]
+    assert "#22884" in header and "2026-12-07" in header and "ci-green-or-running" in header

@@ -89,10 +89,6 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
     ) -> None:
         """
         Initialize RAG service.
-
-        Args:
-            knowledge_base: KnowledgeBase or KnowledgeBaseV2 instance
-            config: Optional RAG configuration (uses defaults if not provided)
         """
         self.kb_adapter = KnowledgeBaseAdapter(knowledge_base)
         self.config = config or get_rag_config()
@@ -391,6 +387,7 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
             principal,
             plan,
         )
+        results = await self._settle_degraded(query, results, metrics, categories, max_results, principal, plan)
         return finalize_hits(results, metrics, plan)
 
     async def _search_under_plan(
@@ -420,6 +417,7 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
         results, metrics, pattern_hash = await self._optimizer_leg(
             query, max_results, enable_reranking, timeout, categories, user_id, session_id, principal, scope
         )
+        scope = None if metrics.degraded else scope  # #22373: a degraded answer is not cached
         results = await self._finish_search(query, results, categories, max_results, principal, scope, plan)
         await self._record_search_feedback(query, results, pattern_hash, user_id, session_id)
         return results, metrics
@@ -550,7 +548,7 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
 
             return context, metrics
 
-        except Exception as e:
+        except Exception as e:  # safe fallback (#20384): error string, no fact leaks
             logger.error("Failed to get optimized context: %s", e)
             return "Error: RAG context retrieval failed", RAGMetrics()
 
@@ -588,7 +586,7 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
             try:
                 collection = await client.get_or_create_collection(name=col_name)
                 all_docs.extend(await self._visible_synthesis_docs(collection, query, principal))
-            except Exception as exc:
+            except Exception as exc:  # safe fallback (#20384): drops the collection, no leak
                 logger.debug("KB synthesis fetch from '%s' failed (non-fatal): %s", col_name, exc)
 
         if not all_docs:

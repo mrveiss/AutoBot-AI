@@ -86,7 +86,9 @@ FILE_ACTION_BY_SUFFIX: Dict[str, str] = {
 
 # The platform's own agent acting inside a user's turn (#18844): the AI-line gate reports each tool call it
 # lets run. It is not a request to the API, so it must not count toward `api_abuse` rate or endpoint rules.
-AGENT_ACTION_PREFIXES = ("ai_line.",)
+# Exactly the gate's outcome actions (`ai_line.<Outcome value>`, pinned by a test): an admin's `ai_line.change` is
+# not the agent acting and falls through to the default category (#21853).
+AGENT_ACTIONS = frozenset({"ai_line.run", "ai_line.hold", "ai_line.refuse"})
 ENGINE_AGENT_ACTION = "agent_action"
 
 # Everything the engine should still see, behaviourally, without pretending to
@@ -115,7 +117,7 @@ def engine_action(audit_action: str) -> str:
         return DEFAULT_ENGINE_ACTION
     if action in ENGINE_ACTION_BY_CANONICAL:
         return ENGINE_ACTION_BY_CANONICAL[action]
-    if action.startswith(AGENT_ACTION_PREFIXES):
+    if action in AGENT_ACTIONS:
         return ENGINE_AGENT_ACTION
     if any(action.startswith(prefix) for prefix in AUTHENTICATION_PREFIXES):
         return "authentication"

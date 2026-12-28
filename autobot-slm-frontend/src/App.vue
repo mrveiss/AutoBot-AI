@@ -13,24 +13,28 @@
 import { onMounted, watch, computed } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import Sidebar from '@/components/common/Sidebar.vue'
-import SkipLink from '@/components/common/SkipLink.vue'
-import { ToastContainer } from '@autobot/ui'
+import { SkipLink, ToastContainer, provideToast } from '@autobot/ui'
+import { useI18n } from 'vue-i18n'
 import UpdateNotification from '@/components/UpdateNotification.vue'
 import { useFleetStore } from '@/stores/fleet'
 import { useAuthStore } from '@/stores/auth'
 import { useSlmWebSocket } from '@/composables/useSlmWebSocket'
+import { useSlmDensity } from '@/composables/useSlmDensity'
 import { useSlmTheme } from '@/composables/useSlmTheme'
+import { lastSyncActions } from '@/composables/syncActions'
 import { ensureTimezone } from '@/composables/useTimezone'
-import { provideToast } from '@/composables/useToast'
 import FleetIncompleteNotice from '@/components/FleetIncompleteNotice.vue'
+import OptionalStepWarnings from '@/components/OptionalStepWarnings.vue'
 
 provideToast()
 
+const { t } = useI18n()
 const route = useRoute()
 const fleetStore = useFleetStore()
 const authStore = useAuthStore()
 const ws = useSlmWebSocket()
 const theme = useSlmTheme()
+const density = useSlmDensity()
 
 const isLoginPage = computed(() => route.name === 'login')
 
@@ -42,6 +46,7 @@ watch(
       await initializeApp()
     } else {
       ws.disconnect()
+      lastSyncActions.value = [] // they name nodes: nothing of them outlives the session
     }
   }
 )
@@ -70,6 +75,8 @@ async function initializeApp(): Promise<void> {
 onMounted(async () => {
   // #18239: restore the saved theme (light / dark / contrast / mono) from localStorage
   theme.init()
+  // #22008: and the saved layout density
+  density.init()
 
   if (authStore.isAuthenticated) {
     await initializeApp()
@@ -79,7 +86,7 @@ onMounted(async () => {
 
 <template>
   <!-- Issue #754: Skip link for keyboard navigation -->
-  <SkipLink />
+  <SkipLink :label="t('common.skipLink.mainContent')" />
   <FleetIncompleteNotice />
   <!-- Canonical toast notification container (GH#7449) -->
   <ToastContainer
@@ -94,18 +101,23 @@ onMounted(async () => {
 
   <!-- Authenticated pages - with sidebar -->
   <template v-else>
-    <div class="flex min-h-screen bg-autobot-bg-tertiary">
-      <Sidebar />
-      <div class="flex-1 flex flex-col overflow-hidden">
-        <!-- Issue #741: Top-bar notification for code updates -->
-        <UpdateNotification />
-        <main
-          id="main-content"
-          class="flex-1 overflow-auto"
-          :aria-label="$t('common.app.mainContentAria')"
-        >
-          <RouterView />
-        </main>
+    <div class="flex flex-col min-h-screen bg-autobot-bg-tertiary">
+      <!-- #24116: the stripe that sets the SLM apart from the main app at first sight -->
+      <div class="h-1 shrink-0 bg-(--slm-stripe)" aria-hidden="true"></div>
+      <div class="flex flex-1">
+        <Sidebar />
+        <div class="flex-1 flex flex-col overflow-hidden">
+          <!-- Issue #741: Top-bar notification for code updates -->
+          <UpdateNotification />
+          <OptionalStepWarnings />
+          <main
+            id="main-content"
+            class="flex-1 overflow-auto"
+            :aria-label="$t('common.app.mainContentAria')"
+          >
+            <RouterView />
+          </main>
+        </div>
       </div>
     </div>
   </template>

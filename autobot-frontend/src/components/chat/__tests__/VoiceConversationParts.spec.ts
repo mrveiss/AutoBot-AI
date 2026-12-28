@@ -3,12 +3,20 @@
 // #22349: the presentational parts the voice panel and the voice overlay share -- state ring, mic button, notices,
 // hands-free controls and the mode controls.
 import { describe, it, expect, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { BaseSelectMenu } from '@autobot/ui'
 vi.mock('vue-i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('vue-i18n')>()),
   useI18n: () => ({ t: (k: string) => k, locale: { value: 'en' } }),
 }))
+
+const providers = vi.hoisted(() => ({ body: { selected: '', providers: [] as unknown[] }, down: false }))
+vi.mock('@/utils/ApiClient', () => ({ default: {
+  call: async () => {
+    if (providers.down) throw new Error('offline')
+    return providers.body
+  },
+} }))
 
 import VoiceStateRing from '../VoiceStateRing.vue'
 import VoiceMicButton from '../VoiceMicButton.vue'
@@ -76,6 +84,32 @@ describe('VoiceConversationNotices (#22349)', () => {
   })
 })
 
+describe('VoiceConversationNotices: background transcription (#23731)', () => {
+  const RouterLink = { name: 'RouterLink', props: ['to'], template: '<a><slot /></a>' }
+  const mountNotice = (notice: { tone: 'info' | 'error'; messageKey: string; recordingId: number | null }) =>
+    mount(VoiceConversationNotices, {
+      props: { error: null, showInsecureContext: false, origin: 'o', notices: [notice] },
+      global: { ...global, components: { RouterLink } },
+    })
+
+  it('links to the queued recording and reports the follow and the dismissal', async () => {
+    const wrapper = mountNotice({ tone: 'info', messageKey: 'transcriber.queued.background', recordingId: 41 })
+    expect(wrapper.text()).toContain('transcriber.queued.background')
+    const link = wrapper.findComponent(RouterLink)
+    expect(link.props('to')).toEqual({ name: 'transcriber-recording', params: { recordingId: '41' } })
+    await wrapper.get('[data-testid="voice-recording-link"]').trigger('click')
+    expect(wrapper.emitted('open-recording')).toHaveLength(1)
+    await wrapper.get('[data-testid="voice-transcription"] button').trigger('click')
+    expect(wrapper.emitted('dismiss-notice')).toHaveLength(1)
+  })
+
+  it('shows a refusal without a link when no recording was saved', () => {
+    const wrapper = mountNotice({ tone: 'error', messageKey: 'transcriber.queued.noSpace', recordingId: null })
+    expect(wrapper.get('[data-testid="voice-transcription"]').attributes('role')).toBe('alert')
+    expect(wrapper.find('[data-testid="voice-recording-link"]').exists()).toBe(false)
+  })
+})
+
 describe('VoiceHandsFreeControls (#22349)', () => {
   const mountControls = (silenceMs = 1500) =>
     mount(VoiceHandsFreeControls, { props: { level: 0.5, silenceMs, label: 'Silence' }, global })
@@ -120,6 +154,39 @@ describe('VoiceModeControls (#22349)', () => {
     expect(wrapper.emitted('update:mode')?.[0]).toEqual(['full-duplex'])
   })
 
+  it.each([
+    ['nothing is selected', '', true, 'webrtc'],
+    ['the chosen provider has no key', 'openai', false, 'webrtc'],
+    ['the chosen provider cannot take a WebRTC call', 'openai', true, 'websocket'],
+    ['the provider is chosen and configured', 'openai', true, 'webrtc'],
+  ])('offers realtime by provider name, or disabled: %s', async (label, selected, configured, transport) => {
+    providers.body = { selected, providers: [{ id: 'openai', name: 'OpenAI Realtime', configured, transport }] }
+    const wrapper = mountModes()
+    await flushPromises()
+
+    const options = wrapper.findComponent(BaseSelectMenu).props('options') as { label: string; disabled?: boolean }[]
+    const usable = label === 'the provider is chosen and configured'
+    expect(options[3].label.includes('OpenAI Realtime')).toBe(usable)
+    expect(Boolean(options[3].disabled)).toBe(!usable)
+  })
+
+  it('says that the provider lookup failed, and offers realtime after a retry', async () => {
+    providers.body = { selected: 'openai', providers: [{ id: 'openai', name: 'OpenAI Realtime', configured: true, transport: 'webrtc' }] }
+    providers.down = true
+    const wrapper = mountModes()
+    await flushPromises()
+    const notice = wrapper.get('[data-testid="voice-provider-failed"]')
+    expect(notice.text()).toContain('common.errorBoundary.fetchError')
+
+    providers.down = false
+    await notice.get('button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="voice-provider-failed"]').exists()).toBe(false)
+    const options = wrapper.findComponent(BaseSelectMenu).props('options') as { label: string }[]
+    expect(options[3].label).toContain('OpenAI Realtime')
+  })
+
   it('shows the language upper-cased', () => {
     expect(mountModes().get('[data-testid="voice-language"]').text()).toBe('EN')
   })
@@ -130,5 +197,22 @@ describe('VoiceModeControls (#22349)', () => {
     expect(dot.attributes('role')).toBe('img')
     expect(dot.attributes('aria-label')).toBe('chat.voice.connectionLabel')
     expect(dot.classes()).toContain('bg-[var(--aui-color-success)]')
+  })
+})
+
+describe('VoiceConversationNotices: several notices (#22861)', () => {
+  it('shows each with its own link and says which one was dismissed', async () => {
+    const notices = [41, 42].map((recordingId) => ({
+      tone: 'info' as const, messageKey: 'transcriber.queued.background', recordingId,
+    }))
+    const wrapper = mount(VoiceConversationNotices, {
+      props: { error: null, showInsecureContext: false, origin: 'o', notices },
+      global: { mocks: { $t: (key: string) => key }, stubs: { RouterLink: true } },
+    })
+    const shown = wrapper.findAll('[data-testid="voice-transcription"]')
+
+    expect(shown).toHaveLength(2)
+    await shown[1].get('button').trigger('click')
+    expect(wrapper.emitted('dismiss-notice')).toEqual([[notices[1]]])
   })
 })

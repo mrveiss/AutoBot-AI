@@ -5,6 +5,7 @@
 
 import { ref, onMounted } from 'vue'
 import { BaseAlert } from '@autobot/ui'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { useI18n } from 'vue-i18n'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
@@ -95,7 +96,7 @@ async function selectGoal(goal: Goal) {
 const itemStatusColor = (status: string) => {
   if (status === 'done') return 'text-green-600'
   if (status === 'in_progress') return 'text-blue-600'
-  if (status === 'blocked') return 'text-red-500'
+  if (status === 'blocked') return 'text-autobot-error'
   return 'text-autobot-text-muted'
 }
 
@@ -114,7 +115,7 @@ onMounted(fetchGoals)
 
     <div v-if="isLoading" class="text-center py-12 text-autobot-text-muted">{{ t('llc.goals.loading') }}</div>
 
-    <div v-else-if="goals.length === 0 && !error" class="text-center py-12 text-autobot-text-muted">{{ t('llc.goals.empty') }}</div>
+    <ListEmptyState v-else-if="goals.length === 0 && !error" icon="bullseye" :title="t('llc.goals.empty')" :message="t('llc.goals.emptyHint')" data-testid="goals-empty" />
 
     <div v-else class="space-y-1">
       <GoalTreeNode
@@ -132,7 +133,7 @@ onMounted(fetchGoals)
     <transition name="fade">
       <div
         v-if="selectedGoal"
-        class="mt-6 bg-autobot-bg-card rounded-lg border border-autobot-border p-4"
+        class="mt-6 bg-autobot-bg-elevated rounded-lg border border-autobot-border p-4"
       >
         <div class="flex items-center justify-between mb-3">
           <h2 class="text-base font-semibold text-autobot-text-primary">

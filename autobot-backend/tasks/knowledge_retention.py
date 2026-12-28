@@ -17,12 +17,15 @@ from datetime import datetime, timezone
 from typing import Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import is_fact_key, is_retention_exempt, retention_exemption_rules
 from services.audit.audit import AuditCategory
 from tasks.retention_audit import emit_deletion_audit
+from tasks.retention_failure import fail_on_errors
 
 logger = get_logger(__name__)
 
@@ -42,7 +45,7 @@ def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[s
     while True:
         cursor, keys = redis_client.scan(cursor, match=_FACT_PATTERN, count=200)
         for key in keys:
-            key_str = key.decode("utf-8") if isinstance(key, bytes) else key
+            key_str = decode_redis_value(key)
             if not is_fact_key(key_str):  # only fact hashes, not the other fact: key families
                 continue
             fact_id = key_str.split(":", 1)[1]
@@ -51,7 +54,7 @@ def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[s
                 if not raw_ts:
                     skipped += 1
                     continue
-                ts_str = raw_ts.decode("utf-8") if isinstance(raw_ts, bytes) else raw_ts
+                ts_str = decode_redis_value(raw_ts)
                 fact_ts = datetime.fromisoformat(ts_str)
                 if fact_ts.tzinfo is None:
                     fact_ts = fact_ts.replace(tzinfo=timezone.utc)
@@ -67,6 +70,24 @@ def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[s
         if cursor == 0:
             break
     return candidates, skipped
+
+
+async def _delete_expired_fact(kb, fact_id: str, age_days: int, retention_days: int) -> str:
+    """``deleted``, ``skipped`` (already gone: idempotent) or ``error``.
+
+    ``error`` keeps the fact, e.g. when its vector delete failed (#21261).
+    """
+    result = await kb.delete_fact(fact_id, _skip_bm25_refresh=True)
+    if result.get("status") == "success":
+        emit_deletion_audit(
+            fact_id, "kb_entry", {"age_days": age_days, "retention_days": retention_days}, AuditCategory.KNOWLEDGE
+        )
+        logger.debug("Deleted KB fact %s (age=%dd)", fact_id, age_days)
+        return "deleted"
+    if result.get("message") == FACT_NOT_FOUND:
+        return "skipped"
+    logger.warning("KB retention could not delete fact %s: %s", fact_id, result.get("message"))
+    return "error"
 
 
 async def _async_cleanup_expired_kb_entries(retention_days: int, dry_run: bool = False) -> Dict[str, int]:
@@ -115,19 +136,10 @@ async def _async_cleanup_expired_kb_entries(retention_days: int, dry_run: bool =
                 logger.info("[DRY RUN] Would delete KB fact %s (age=%dd)", fact_id, age_days)
                 deleted_entries += 1
             else:
-                result = await kb.delete_fact(fact_id, _skip_bm25_refresh=True)
-                if result.get("status") == "success":
-                    emit_deletion_audit(
-                        fact_id,
-                        "kb_entry",
-                        {"age_days": age_days, "retention_days": retention_days},
-                        AuditCategory.KNOWLEDGE,
-                    )
-                    deleted_entries += 1
-                    logger.debug("Deleted KB fact %s (age=%dd)", fact_id, age_days)
-                else:
-                    # Already deleted or not found — idempotent
-                    skipped += 1
+                outcome = await _delete_expired_fact(kb, fact_id, age_days, retention_days)
+                deleted_entries += outcome == "deleted"
+                skipped += outcome == "skipped"
+                errors += outcome == "error"
         except Exception as exc:
             errors += 1
             logger.error("Error deleting KB fact %s: %s", fact_id, exc)
@@ -159,4 +171,4 @@ def cleanup_expired_kb_entries(self, retention_days: int = None, dry_run: bool =
     """
     if retention_days is None:
         retention_days = _KB_RETENTION_DAYS
-    return run_in_worker_loop(_async_cleanup_expired_kb_entries(retention_days, dry_run))
+    return fail_on_errors(run_in_worker_loop(_async_cleanup_expired_kb_entries(retention_days, dry_run)))

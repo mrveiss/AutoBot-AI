@@ -40,6 +40,7 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 _THIS_FILE = "repo_tests/autobot_has_no_pro_edition_19982_test.py"
 _CHANGELOG_GLOBS = ("*CHANGELOG*", "*Changelog*", "*changelog*")
 _FRONTEND_SRC = ("autobot-frontend/src", "autobot-slm-frontend/src")
+_GENERATED_LOCALES = "autobot-slm-frontend/src/locales"
 _LOCALE_DIRS = ("autobot-frontend/src/i18n/locales/", "autobot-slm-frontend/src/locales/")
 
 #: The product name followed by Pro, with any of the separators it is written with.
@@ -70,8 +71,12 @@ def _name_population(root: Path) -> list[str]:
 
 
 def _user_text_population(root: Path) -> list[str]:
-    found = _tracked(root, *_FRONTEND_SRC)
-    return [p for p in found if p.endswith(".vue") or (p.endswith(".json") and p.startswith(_LOCALE_DIRS))]
+    # Tracked files plus the generated SLM locales (#22744), which are untracked build output on disk.
+    found = set(_tracked(root, *_FRONTEND_SRC))
+    generated = root / _GENERATED_LOCALES
+    if generated.is_dir():
+        found.update(p.relative_to(root).as_posix() for p in generated.iterdir() if p.suffix == ".json")
+    return sorted(p for p in found if p.endswith(".vue") or (p.endswith(".json") and p.startswith(_LOCALE_DIRS)))
 
 
 #: Measured 2026-10-30: ~12.7k tracked files; the floor is computed from the base commit (#19676).

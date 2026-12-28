@@ -64,3 +64,19 @@ def test_exactly_one_seam_call_with_no_bare_config_retry_after(resolved) -> None
     provider = OpenAIProvider(settings={})
     provider._resolve_api_key()
     assert asked == ["OPENAI_API_KEY"], "a second lookup means a reintroduced dead tier"
+
+
+def test_a_vault_rotation_reaches_the_next_call_with_a_rebuilt_client(monkeypatch) -> None:
+    """#22628: the key is never memoized, and the SDK client built with the old key is replaced."""
+    import services.provider_key_vault as vault_mod
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "OPENAI_API_KEY", "old-key")
+    provider = OpenAIProvider(settings={})
+    built: list[str | None] = []
+    monkeypatch.setattr(provider, "_create_client", lambda: built.append(provider._resolve_api_key()) or object())
+    first = provider._ensure_client()
+    assert provider._ensure_client() is first
+    monkeypatch.setitem(vault_mod._hydrated_keys, "OPENAI_API_KEY", "rotated-key")
+    assert provider._resolve_api_key() == "rotated-key"
+    assert provider._ensure_client() is not first
+    assert built == ["old-key", "rotated-key"]

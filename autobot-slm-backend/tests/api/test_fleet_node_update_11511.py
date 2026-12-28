@@ -45,7 +45,7 @@ from fastapi import HTTPException
 # #11794: snapshot the models entries — restored right after api.code_sync
 # loads (see below) so the pydantic stand-ins don't leak across directories.
 _MODELS_SNAPSHOT = {_k: sys.modules.get(_k) for _k in ("models", "models.schemas")}
-if "models" not in sys.modules or isinstance(sys.modules.get("models"), MagicMock):
+if "models" not in sys.modules or any(isinstance(sys.modules.get(m), MagicMock) for m in ("models", "models.schemas")):
     from pydantic import BaseModel as _BM
 
     def _pydantic_stub(name: str, **fields) -> type:

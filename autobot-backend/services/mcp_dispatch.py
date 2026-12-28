@@ -25,6 +25,7 @@ Cache TTL and RBAC filtering added in #2598.
 
 import time
 import uuid
+from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
 
@@ -33,6 +34,8 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from services.mcp_approval_grant import grant_headers, grant_refusal
+from services.mcp_bridge_body import bridge_body
 
 logger = get_logger(__name__)
 
@@ -293,6 +296,7 @@ class MCPDispatcher:
         role: str = "user",
         session_id: str | None = None,
         user_id: str | None = None,
+        person_approved: bool = False,
     ) -> dict:
         """Dispatch a tool call to its registered MCP bridge.
 
@@ -309,16 +313,18 @@ class MCPDispatcher:
             role: Caller role — "admin" or "user" (default).
             user_id: VERIFIED caller identity from the authenticated context (#20709); never
                 taken from ``arguments``. None means a system call (audited as such).
+            person_approved: A person approved exactly this call (the AI line's grant, set by the chat dispatcher
+                only, #23347). The bridge request then carries a server-signed grant; never read from ``arguments``.
 
         Returns:
             Dict with keys: success (bool), result (str | dict), bridge (str | None).
         """
         from chat_workflow.cot_events import emit_tool_call, emit_tool_result
+        from chat_workflow.typed_values import scrub_result
 
         await self._ensure_cache_fresh()
 
-        # #14523: _would_deny now decides, replacing the retired _ADMIN_ONLY_TOOLS
-        # substring blocklist — see the class docstring for the coverage proof.
+        # #14523: _would_deny decides; see the class docstring for the coverage proof.
         verdict = self._would_deny(tool_name, role)
         self._log_rbac_shadow(tool_name, role, verdict)
         if verdict is not None:
@@ -335,9 +341,18 @@ class MCPDispatcher:
         bridge = tool.get("bridge", "unknown")
         endpoint = tool.get("endpoint", "")
 
-        # Issue #3232: emit CoT events around bridge call.
         _cot_start = emit_tool_call(tool_name, arguments, session_id=session_id)
-        result = await self._call_bridge(tool_name, bridge, endpoint, arguments, role, user_id, session_id)
+        result = await self._call_bridge(
+            tool_name,
+            bridge,
+            endpoint,
+            arguments,
+            role,
+            user_id=user_id,
+            session_id=session_id,
+            person_approved=person_approved,
+        )
+        result = scrub_result(tool_name, arguments, result)  # #24000: a result may repeat a typed password
         emit_tool_result(
             tool_name,
             result.get("result", ""),
@@ -349,8 +364,10 @@ class MCPDispatcher:
         return result
 
     @staticmethod
-    def _mint_bridge_jwt(bridge: str, tool_name: str) -> str | None:
-        """Mint a short-lived run JWT scoped to *bridge* (#13265).
+    def _mint_bridge_jwt(
+        bridge: str, tool_name: str, user_id: str | None = None, user_role: str | None = None
+    ) -> str | None:
+        """Mint a short-lived run JWT scoped to *bridge* (#13265), bound to the verified caller when given (#23347).
 
         Returns None when no signing secret is configured. That is not silent:
         it is logged, and the worker then rejects the call itself with a
@@ -367,6 +384,8 @@ class MCPDispatcher:
                 agent_id=f"mcp_dispatch:{bridge}",
                 tenant_id="default",
                 scope=scopes,
+                user_id=user_id,
+                user_role=user_role,
             )
         except (RuntimeError, ValueError) as exc:
             logger.warning(
@@ -400,6 +419,45 @@ class MCPDispatcher:
             "bridge": "external",
         }
 
+    @staticmethod
+    def _resolve_bridge_url(endpoint: str) -> str:
+        """Resolve a registry bridge endpoint against the backend origin (#18355).
+
+        Registry entries carry a relative path (``/api/<bridge>/mcp/<tool>``) and the
+        shared HTTP client has no base URL, so the in-process fallback must anchor it
+        here, in this one place. An absolute endpoint is accepted only when it already
+        points at the backend origin; anything else is refused (the registry never
+        emits one, and a foreign origin would turn a tool call into an SSRF primitive).
+        The result is still posted with ``guard_egress=EGRESS_POLICY``.
+        """
+        backend = urlsplit(config.backend_url)
+        target = urlsplit(endpoint)
+        if target.scheme or target.netloc:
+            if (target.scheme, target.netloc) != (backend.scheme, backend.netloc):
+                raise ValueError("bridge endpoint is not on the backend origin")
+            return endpoint
+        path = "/" + endpoint.lstrip("/")
+        return urlunsplit((backend.scheme, backend.netloc, backend.path.rstrip("/") + path, "", ""))
+
+    @classmethod
+    def _bridge_request_kwargs(
+        cls,
+        tool_name: str,
+        bridge: str,
+        arguments: dict,
+        role: str,
+        user_id: str | None,
+        session_id: str | None,
+        ok: bool,
+    ) -> dict:
+        """Body (#18122) and headers (#23347) of the in-process bridge request: the caller's short-lived run JWT,
+        so the bridge's ``get_current_user`` resolves the chat user, plus the signed single-use grant for a
+        person-approved call to a bridge that redeems one."""
+        headers = grant_headers(tool_name, bridge, arguments, user_id, session_id) if ok else {}
+        if jwt := cls._mint_bridge_jwt(bridge, tool_name, user_id, role):
+            headers["Authorization"] = f"Bearer {jwt}"
+        return {"json": bridge_body(bridge, arguments), **({"headers": headers} if headers else {})}
+
     async def _call_bridge(
         self,
         tool_name: str,
@@ -409,12 +467,12 @@ class MCPDispatcher:
         role: str = "user",
         user_id: str | None = None,
         session_id: str | None = None,
+        person_approved: bool = False,
     ) -> dict:
         """Execute a tool call against an MCP bridge.
 
-        Routes through an isolated subprocess worker when the bridge policy
-        requires it (#3229); otherwise falls back to the in-process HTTP path.
-        An admin-configured external MCP server (#11542, bridge == "external")
+        Routes through an isolated subprocess worker when the bridge policy requires it (#3229), else the
+        in-process HTTP path. An admin-configured external MCP server (#11542, bridge == "external")
         routes to MCPExternalBridge instead — it has no bridge endpoint or
         isolated-worker policy of its own, and enforces its own per-server
         allowed_roles check using *role*.
@@ -422,17 +480,20 @@ class MCPDispatcher:
         Args:
             tool_name: Name of the tool being called.
             bridge: Bridge identifier (for logging/result metadata).
-            endpoint: Full URL path of the tool's bridge endpoint.
+            endpoint: Registry path of the tool's bridge endpoint (relative to the backend origin).
             arguments: Arguments to pass to the bridge.
             role: Caller role, forwarded to MCPExternalBridge's allowed_roles check.
             user_id: Verified caller identity, forwarded to MCPExternalBridge's audit row (#20709).
             session_id: Chat session, recorded on that audit row (#20709).
+            person_approved: Stamp the request with the server-signed grant for this exact call, user and session
+                (#23347). Only the in-process HTTP route of a bridge in ``GRANT_BRIDGES`` carries it.
 
-        Returns:
-            Dict with keys: success, result, bridge.
+        Returns: Dict with keys: success, result, bridge.
         """
         if bridge == "external":
             return await self._call_external_bridge(tool_name, arguments, role, user_id, session_id)
+        if person_approved and (refusal := grant_refusal(bridge, user_id)):
+            return {"success": False, "result": refusal, "bridge": bridge}  # #23347: no verified user, no grant
 
         # Issue #3229: isolated-worker routing.
         from services.mcp_isolated_runtime import get_isolated_registry
@@ -446,11 +507,11 @@ class MCPDispatcher:
 
         try:
             http_client = get_http_client()
-            async with await http_client.post(  # see #18355: endpoint is a relative path
-                endpoint,
-                json={"arguments": arguments},
+            async with await http_client.post(  # #18355: registry endpoints are relative; resolved here
+                self._resolve_bridge_url(endpoint),
                 timeout=aiohttp.ClientTimeout(total=30),
                 guard_egress=EGRESS_POLICY,
+                **self._bridge_request_kwargs(tool_name, bridge, arguments, role, user_id, session_id, person_approved),
             ) as response:
                 if response.status == 200:
                     result = await response.json()

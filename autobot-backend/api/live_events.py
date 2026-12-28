@@ -464,7 +464,8 @@ async def _keepalive_loop(ws: WebSocket, stop_event: asyncio.Event) -> None:
 )
 async def live_events_endpoint(websocket: WebSocket):
     """WebSocket endpoint for scoped real-time event streaming (#1408)."""
-    if not await enforce_ws_origin(websocket):
+    # #23205: with auth off an anonymous socket is admitted, so a same-origin match alone must not be enough then
+    if not await enforce_ws_origin(websocket, same_origin=_auth_required()):
         return
     # #9963: use the canonical WS auth (JWT), same as /api/ws — the local
     # raw-JWT check was too strict and rejected valid deployments.

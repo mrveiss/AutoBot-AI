@@ -17,6 +17,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 
 from .config import AutoResearchConfig
 from .models import Experiment, ExperimentState, ExperimentStats
@@ -238,7 +239,7 @@ class ExperimentStore(AsyncRedisClientMixin):
 
         timeline_key = self._redis_key("timeline")
         pipe = redis.pipeline()
-        id_list = [eid if isinstance(eid, str) else eid.decode("utf-8") for eid in state_ids]
+        id_list = [decode_redis_value(eid) for eid in state_ids]
         for eid in id_list:
             pipe.zscore(timeline_key, eid)
         scores = await pipe.execute()
@@ -264,7 +265,7 @@ class ExperimentStore(AsyncRedisClientMixin):
                 offset,
                 offset + limit - 1,
             )
-            experiment_ids = [eid if isinstance(eid, str) else eid.decode("utf-8") for eid in experiment_ids]
+            experiment_ids = [decode_redis_value(eid) for eid in experiment_ids]
 
         return await self._fetch_experiments_by_ids(experiment_ids)
 

@@ -4,12 +4,14 @@
 # Author: mrveiss
 """Rollback restores the live config and never a placeholder over a secret (#18478)."""
 
+import contextlib
 import uuid
 from types import SimpleNamespace
 
 import pytest
 
-from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
+from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, redact_nested
+from config.loader import deep_merge
 from services import config_rollback
 from services.config_revision_service import ConfigRevisionService
 from services.config_rollback import UnsupportedRollbackTarget, apply_snapshot, keep_live_secrets
@@ -26,7 +28,7 @@ class _LiveStore:
     def get_full_config(self):
         return self.config
 
-    def save_full_config(self, data):
+    def save_full_config(self, data, merge=True):
         self.config = data
         return {"status": "success"}
 
@@ -51,6 +53,11 @@ def live(monkeypatch):
         "clear_cache",
     ):
         monkeypatch.setattr(config_rollback.ConfigService, name, getattr(store, name))
+    # No disk in this stub: the store is both the file and the view
+    monkeypatch.setattr(config_rollback, "merge_into_persisted", lambda edits: deep_merge(store.config, edits))
+    monkeypatch.setattr(config_rollback, "full_view", lambda service: store.config)
+    monkeypatch.setattr(config_rollback, "read_fresh", lambda service, read: read())
+    monkeypatch.setattr(config_rollback, "exclusive_file_lock", lambda path: contextlib.nullcontext())
     return store
 
 
@@ -83,6 +90,7 @@ def test_agent_rollback_changes_the_live_agent_config(monkeypatch):
     calls = {}
     fake = SimpleNamespace(
         set_nested=lambda k, v: calls.__setitem__(k, v),
+        settings_write=contextlib.nullcontext,
         save_settings=lambda: calls.__setitem__("saved", True),
     )
     fake.get_nested = lambda k, d=None: d
@@ -162,23 +170,27 @@ def test_keep_live_secrets_recurses_into_lists():
     assert keep_live_secrets(snap, live) == {"hosts": [{"name": "a", "pw": "live-pw"}]}  # pragma: allowlist secret
 
 
-def test_agent_write_failure_restores_prior_values(monkeypatch):
+def test_agent_write_failure_restores_prior_values(monkeypatch, tmp_path):
     import config as config_pkg
     from api.agent_config import DEFAULT_AGENT_CONFIGS
+    from config.manager import ConfigManager
 
     agent = next(iter(DEFAULT_AGENT_CONFIGS))
-    store = {f"agents.{agent}.model": "old-model"}
+    manager = ConfigManager(config_dir=str(tmp_path))
+    manager.set_nested(f"agents.{agent}.model", "old-model")
+    manager.save_settings()
+    set_nested = manager.set_nested
 
     def _set(k, v):
         if k.endswith(".enabled"):
             raise RuntimeError("boom")
-        store[k] = v
+        set_nested(k, v)
 
-    fake = SimpleNamespace(get_nested=lambda k, d=None: store.get(k, d), set_nested=_set, save_settings=lambda: None)
-    monkeypatch.setattr(config_pkg, "config_manager", fake)
+    monkeypatch.setattr(manager, "set_nested", _set)
+    monkeypatch.setattr(config_pkg, "config_manager", manager)
     with pytest.raises(RuntimeError):
         apply_snapshot("agent", agent, {"model": "m2", "enabled": False})
-    assert store == {f"agents.{agent}.model": "old-model"}
+    assert manager.get_nested_loaded(f"agents.{agent}.model") == "old-model"
 
 
 @pytest.mark.asyncio
@@ -203,3 +215,22 @@ async def test_row_before_after_come_from_the_locked_live_read(live):
     await svc.rollback_to_revision(uuid.uuid4(), "tester")
     assert created[0]["before_config"]["llm"]["model"] == "new"
     assert created[0]["after_config"]["llm"]["model"] == "old"
+
+
+_LIVE_SCRUBBABLE = {
+    "db_url": "postgres://svc:hunter2@db.internal:5432/app",  # pragma: allowlist secret
+    "note": "connect with admin:s3cr3tpw@host.internal for the job",  # pragma: allowlist secret
+}
+
+
+def test_keep_live_secrets_round_trips_scrubbed_reads_losslessly_18207():
+    shown = redact_nested(_LIVE_SCRUBBABLE)
+    assert shown != _LIVE_SCRUBBABLE  # the GET really scrubbed both strings
+    assert keep_live_secrets(shown, _LIVE_SCRUBBABLE) == _LIVE_SCRUBBABLE
+
+
+def test_keep_live_secrets_persists_a_real_url_edit_18207():
+    edited = dict(redact_nested(_LIVE_SCRUBBABLE), db_url="postgres://other.internal:5432/app")
+    restored = keep_live_secrets(edited, _LIVE_SCRUBBABLE)
+    assert restored["db_url"] == "postgres://other.internal:5432/app"
+    assert restored["note"] == _LIVE_SCRUBBABLE["note"]

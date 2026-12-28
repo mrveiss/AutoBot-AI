@@ -36,6 +36,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_http import require_contained_relative_path
+from autobot_shared.subprocess_reap import communicate_or_kill, kill_and_reap
 from constants.path_constants import PATH
 from constants.threshold_constants import TimingConstants
 from type_defs.common import Metadata
@@ -242,7 +243,7 @@ async def _get_container_output(container_name: str, service: str) -> bytes | No
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, _ = await asyncio.wait_for(process.communicate(), timeout=10)
+        stdout, _ = await communicate_or_kill(process, timeout=10)
         return stdout if process.returncode == 0 else None
     except asyncio.TimeoutError:
         logger.debug("Timeout getting container logs for %s", service)
@@ -354,7 +355,7 @@ async def _check_container_status(service: str, container_name: str) -> Metadata
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, _ = await asyncio.wait_for(process.communicate(), timeout=5)
+        stdout, _ = await communicate_or_kill(process, timeout=5)
         stdout_str = stdout.decode()
 
         if process.returncode == 0 and container_name in stdout_str:
@@ -588,8 +589,7 @@ async def _execute_docker_logs_command(container_name: str, lines: int, tail: bo
     try:
         stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=30)
     except asyncio.TimeoutError:
-        process.kill()
-        await process.wait()
+        await kill_and_reap(process, bounded=True)
         raise HTTPException(status_code=408, detail="Container log read timed out")
 
     if process.returncode != 0:

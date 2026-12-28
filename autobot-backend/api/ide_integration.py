@@ -60,21 +60,16 @@ from autobot_shared.redis_client import get_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_optional_singleton, lazy_singleton
 from autobot_shared.ssot_constants import TTL_10_SECONDS
+from llm_shared.torch_loader import LazyAttr, build_or_none, modules_available
 from models.completion_context import CompletionContext
 from services.context_analyzer import ContextAnalyzer
 from services.pattern_extractor import PatternExtractor
 
 logger = get_logger(__name__)
 
-# Optional ML dependencies (Issue #906)
-try:
-    from training.completion_trainer import CompletionTrainer
-
-    HAS_ML = True
-except (ImportError, RuntimeError) as e:
-    logger.warning("ML dependencies not available, using pattern-only completions: %s", e)
-    CompletionTrainer = None  # type: ignore
-    HAS_ML = False
+# Optional ML (Issue #906); the trainer imports torch, so it loads on first use (#22946).
+HAS_ML = modules_available("torch")
+CompletionTrainer = LazyAttr("training.completion_trainer", "CompletionTrainer")
 
 # #16375: mounted with no auth dependency. Every route needs a signed-in caller.
 # PUT /config also needs admin: it changes the one engine every client on this
@@ -90,9 +85,9 @@ _NESTING_TYPES = (ast.If, ast.For, ast.While, ast.With, ast.Try)
 _get_redis_client = lazy_singleton(lambda: get_redis_client(async_client=False, database="main"))
 _get_context_analyzer = lazy_singleton(ContextAnalyzer)
 _get_pattern_extractor = lazy_singleton(PatternExtractor)
-_get_trainer = lazy_optional_singleton(
-    lambda: CompletionTrainer() if HAS_ML and CompletionTrainer is not None else None
-)
+
+
+_get_trainer = lazy_optional_singleton(lambda: build_or_none(CompletionTrainer) if HAS_ML else None)
 
 
 # =============================================================================

@@ -40,8 +40,9 @@ export function useNodeConnectionTest() {
 
     return testByAddress({
       ip_address: node.ip_address,
-      ssh_user: node.ssh_user || 'autobot',
-      ssh_port: node.ssh_port || 22,
+      // Left out when the node has none, so the backend's configured default applies (#23436).
+      ssh_user: node.ssh_user || undefined,
+      ssh_port: node.ssh_port || undefined,
       auth_method: node.auth_method || 'key',
     })
   }

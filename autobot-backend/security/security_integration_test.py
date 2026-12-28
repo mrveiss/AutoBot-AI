@@ -6,6 +6,7 @@ Tests how security components work together with the rest of the AutoBot system
 """
 
 import asyncio
+import shlex
 from unittest.mock import patch
 
 import pytest
@@ -266,7 +267,11 @@ class TestDockerSandboxIntegration:
         assert "--read-only" in docker_cmd
         assert "--network none" in docker_cmd
         assert "autobot-sandbox:latest" in docker_cmd
-        assert "echo 'sandbox test'" in docker_cmd
+        assert shlex.quote("echo 'sandbox test'") in docker_cmd
+        assert "--cap-drop ALL" in docker_cmd
+        assert "--security-opt no-new-privileges" in docker_cmd
+        assert "--pids-limit" in docker_cmd
+        assert "--tmpfs" in docker_cmd
 
     @pytest.mark.asyncio
     async def test_docker_sandbox_execution_integration(self):

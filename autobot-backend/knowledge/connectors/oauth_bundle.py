@@ -30,12 +30,17 @@ async def require_public_https_url(url: str) -> None:
     """Refuse a token URL that is not HTTPS to a public host (#22234, THREAT_MODEL).
 
     Uses the guarded-fetch primitives (``ssrf_guard.resolve_safe_ip``) so the
-    create-time check and the refresh-time pin agree. Raises ValueError
+    create-time check and the refresh-time pin agree. A port that is not a number in 0-65535 is refused here too,
+    since ``egress._origin`` would raise on it at refresh time (#22734). Raises ValueError
     (``SSRFError`` is one), which the Secrets route maps to 400.
     """
     parsed = urlparse(url) if isinstance(url, str) else None
     if parsed is None or parsed.scheme != "https" or not parsed.hostname:
         raise SSRFError("token_url must be an https URL")
+    try:
+        parsed.port  # noqa: B018 -- reading it is the check: a non-numeric or out-of-range port raises ValueError
+    except ValueError:
+        raise SSRFError("token_url has an invalid port") from None
     await resolve_safe_ip(parsed.hostname)
 
 

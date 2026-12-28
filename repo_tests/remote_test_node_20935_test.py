@@ -33,6 +33,8 @@ from repo_tests.remote_test_node_20935_support import (
     wait_for,
 )
 
+from autobot_shared.fake_credentials import pem_marker
+
 
 @pytest.fixture()
 def node(tmp_path: Path):
@@ -291,7 +293,7 @@ def _hardcoded_secrets(text: str) -> list[str]:
     return found + (["private key"] if "BEGIN" in text and "PRIVATE KEY" in text else [])
 
 
-@pytest.mark.parametrize("text", ["ssh 10.0.0.5", "-----BEGIN " + "OPENSSH PRIVATE" + " KEY-----"])
+@pytest.mark.parametrize("text", ["ssh 10.0.0.5", pem_marker(kind="OPENSSH")])
 def test_the_detector_trips_on_an_address_and_a_key(text):
     assert _hardcoded_secrets(text)
 

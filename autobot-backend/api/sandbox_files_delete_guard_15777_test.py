@@ -262,7 +262,7 @@ class TestTheSandboxRootBound:
         On a developer machine the sandbox often sits inside a clone, so without
         this bound `_enclosing_work_tree` walks up into it and the dirty-tree
         guard refuses deletes over unrelated uncommitted work. Both other
-        discovery tests run outside `SANDBOX_FILES_ROOT`, so the break was never
+        discovery tests run outside `sandbox_files_root()`, so the break was never
         taken.
         """
         checkout = tmp_path / "checkout"
@@ -270,7 +270,7 @@ class TestTheSandboxRootBound:
         sandbox_root = checkout / "sandbox"
         target = sandbox_root / "scratch"
         target.mkdir(parents=True)
-        monkeypatch.setattr(sandbox_files, "SANDBOX_FILES_ROOT", sandbox_root)
+        monkeypatch.setattr(sandbox_files, "sandbox_files_root", lambda: sandbox_root)
 
         assert sandbox_files._enclosing_work_tree(target) is None
 
@@ -279,7 +279,7 @@ class TestTheSandboxRootBound:
         sandbox_root = tmp_path / "sandbox"
         repo = sandbox_root / "work"
         (repo / ".git").mkdir(parents=True)
-        monkeypatch.setattr(sandbox_files, "SANDBOX_FILES_ROOT", sandbox_root)
+        monkeypatch.setattr(sandbox_files, "sandbox_files_root", lambda: sandbox_root)
 
         assert sandbox_files._enclosing_work_tree(repo) == repo
 

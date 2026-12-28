@@ -222,7 +222,7 @@ class TestBeatScheduleRegistration:
         import importlib
         import sys
 
-        for module in ("tasks", "workers", "llc.scheduler", "services.pricing_refresh"):
+        for module in ("tasks", "workers", "llc.scheduler.celery_tasks", "services.pricing_refresh"):
             importlib.import_module(module)
         celery_app_mod = sys.modules.get("celery_app")
         assert celery_app_mod is not None, "celery_app stub missing — check conftest.py"

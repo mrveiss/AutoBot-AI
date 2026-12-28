@@ -16,7 +16,9 @@ from transcriber.deps import (
     caller_is_admin,
     get_transcriber_db_from_request,
 )
+from transcriber.handover_run import remove_audio
 from transcriber.models import ProjectOut, TranscriberProjectCreate, TranscriberProjectUpdate
+from transcriber.routes.transcripts import present_row
 
 router = APIRouter(tags=["transcriber-projects"], dependencies=[Depends(authenticate)])
 
@@ -68,7 +70,7 @@ async def update_project(
         await db.update_project(project_id, body.name, body.description)
     except KeyError:
         raise HTTPException(404, "Project not found")
-    return ProjectOut(**await db.get_project(project_id))
+    return present_row(ProjectOut, await db.get_project(project_id))
 
 
 @router.delete("/projects/{project_id}", status_code=204)
@@ -77,7 +79,8 @@ async def delete_project(project_id: int, request: Request, db: Database = Depen
     if not project or not caller_can_access(project, request):
         raise HTTPException(404, "Project not found")
     try:
-        await db.delete_project(project_id)
+        files = await db.delete_project(project_id)
     except KeyError:
         raise HTTPException(404, "Project not found")
+    await remove_audio(db, files)  # as for one recording: their audio goes with them (#23906)
     return Response(status_code=204)

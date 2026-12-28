@@ -17,6 +17,7 @@ from inside one of them: the connection factories hand back None, and every
 other attribute is still the genuine module's object rather than a MagicMock.
 """
 
+import inspect
 import sys
 import time
 
@@ -59,6 +60,47 @@ def test_sync_factory_returns_none_not_a_mock():
 
     assert get_redis_client() is None
     assert get_redis_client(database="main") is None
+
+
+async def test_legacy_async_form_is_awaitable():
+    """``await get_redis_client(async_client=True)`` yields None, as the genuine contract allows (#22324)."""
+    from autobot_shared.redis_client import get_redis_client
+
+    assert await get_redis_client(async_client=True, database="main") is None
+    assert await get_redis_client(True) is None
+
+
+def _assert_described_as_genuine(factory, genuine):
+    """*factory* introspects as *genuine*: the signature resolves and ``__wrapped__`` is the real function."""
+    params = inspect.signature(factory).parameters
+    assert params["async_client"].default is False
+    assert params["database"].default == "main"
+    assert factory.__wrapped__ is genuine
+
+
+def test_second_scoped_client_inside_a_window_leaves_the_first_intact():
+    """A conftest re-executed by path builds a second ``ScopedRedisClient`` while a window is open (#22324)."""
+    pytest.importorskip("redis")
+    from testkit.redis_standin import ScopedRedisClient, import_real_redis_client
+
+    installed = sys.modules[_KEY]
+    genuine = installed.__stub_delegate__
+    first = installed.get_redis_client
+
+    second = ScopedRedisClient(import_real_redis_client())
+
+    _assert_described_as_genuine(first, genuine.get_redis_client)
+    assert installed.get_async_redis_client.__wrapped__ is genuine.get_async_redis_client
+    second.enter("re-exec")
+    try:
+        again = sys.modules[_KEY].get_redis_client
+        assert again is not first, "two stand-ins share one function object"
+        _assert_described_as_genuine(again, genuine.get_redis_client)
+        assert again(database="main") is None
+    finally:
+        second.exit("re-exec")
+    assert sys.modules[_KEY] is installed
+    assert first(database="main") is None
 
 
 def test_unrelated_attributes_are_the_genuine_ones():

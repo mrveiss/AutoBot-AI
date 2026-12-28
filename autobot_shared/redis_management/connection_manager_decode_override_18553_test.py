@@ -16,6 +16,8 @@ import pytest
 
 from autobot_shared.redis_management.config import RedisDbConfig
 from autobot_shared.redis_management.connection_manager import RedisConnectionManager
+from autobot_shared.redis_management.loop_pools import LoopPools
+from autobot_shared.single_flight import SingleFlight
 
 
 def _manager(decode: bool = True) -> RedisConnectionManager:
@@ -23,9 +25,8 @@ def _manager(decode: bool = True) -> RedisConnectionManager:
     m = object.__new__(RedisConnectionManager)
     m._configs = {"temp": RedisDbConfig(name="temp", db=9, host="127.0.0.1", decode_responses=decode)}
     m._sync_pools = {}
-    m._async_pools = {}
-    m._async_pool_tasks = {}
-    m._async_lock = asyncio.Lock()
+    m._async_pools = LoopPools()
+    m._async_pool_builds = SingleFlight()
     m._init_lock = threading.Lock()
     m._tcp_keepalive_options = {}
     return m
@@ -82,10 +83,10 @@ def test_the_async_registry_holds_one_pool_per_decode_mode():
         await m._ensure_async_pool_exists("temp", True)
         await m._ensure_async_pool_exists("temp", False)
         await m._ensure_async_pool_exists("temp", False)  # reuses the bytes pool
+        return len(m._async_pools)  # counted while the loop is alive: the store does not keep a finished one
 
-    asyncio.run(_run())
+    assert asyncio.run(_run()) == 2
     assert made == [("temp", True), ("temp", False)]
-    assert len(m._async_pools) == 2
 
 
 def test_pool_statistics_are_grouped_by_database_with_a_decode_field():

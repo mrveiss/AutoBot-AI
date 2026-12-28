@@ -24,7 +24,16 @@ from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import redact_provider_error
-from security.content_firewall import ContentSource, get_content_firewall
+from autobot_shared.ssot_config import config
+from security.content_firewall import (
+    ContentSource,
+    ContentWithheld,
+    TextMode,
+    apply_verdict,
+    get_content_firewall,
+    result_text,
+)
+from security.withheld_notices import UNCHECKED, WITHHELD_STATUS, note_withheld
 from services.mcp_isolation_config import BridgePolicy
 from skills.sync.mcp_transport import MCPTransport, create_transport
 from type_defs.mcp import (
@@ -120,7 +129,7 @@ class MCPClient:
     def __init__(
         self,
         server_uri: str,
-        timeout: float = 30.0,
+        timeout: float = config.timeout.mcp_call,
         guard_egress: bool | None = None,
         extra_headers: dict[str, str] | None = None,
         resource_policy: BridgePolicy | None = None,
@@ -252,13 +261,7 @@ class MCPClient:
         logger.debug("MCPClient: tool %s returned %s", name, type(result).__name__)
         # #10552: inspect MCP tool output through the content firewall
         if result is not None:
-            raw_str = result if isinstance(result, str) else str(result)
-            verdict = await get_content_firewall().inspect(raw_str, source=ContentSource.MCP, context_label=name)
-            if verdict.blocked:
-                raise MCPError(
-                    code=-32603, message=f"MCP tool output blocked by content firewall (risk={verdict.risk.value})"
-                )
-            result = verdict.content if isinstance(result, str) else result
+            result = await _screened(result, label=name, what="tool output")
         return result
 
     # ------------------------------------------------------------------
@@ -311,15 +314,7 @@ class MCPClient:
         logger.debug("MCPClient: read resource %s", uri)
         # #10552: inspect MCP resource content through the content firewall
         if result is not None:
-            raw_str = result if isinstance(result, str) else str(result)
-            verdict = await get_content_firewall().inspect(
-                raw_str, source=ContentSource.MCP, context_label=f"resource:{uri}"
-            )
-            if verdict.blocked:
-                raise MCPError(
-                    code=-32603, message=f"MCP resource blocked by content firewall (risk={verdict.risk.value})"
-                )
-            result = verdict.content if isinstance(result, str) else result
+            result = await _screened(result, label=f"resource:{uri}", what="resource")
         return result
 
     # ------------------------------------------------------------------
@@ -421,6 +416,28 @@ class ResourceSubscription:
 # ---------------------------------------------------------------------------
 
 
+async def _screened(result: Any, *, label: str, what: str) -> Any:
+    """*result* as the content firewall lets it travel on (#10552, #23706); raises when it is withheld."""
+    try:
+        verdict = await get_content_firewall().inspect(
+            result_text(result),
+            source=ContentSource.MCP,
+            context_label=label,
+            mode=TextMode.READ,
+            structured=not isinstance(result, str),
+        )
+        if not (verdict.blocked or verdict.escalated):
+            safe = apply_verdict(verdict, result)
+            if not verdict.unclean:  # withheld is raised: a replaced mapping would count as a successful call
+                return safe
+        detail = ""
+    except Exception as exc:  # noqa: BLE001 -- any failure must withhold, and its message may quote the result
+        logger.warning("MCPClient: inspection of %s failed: %s", label, type(exc).__name__)
+        note_withheld(ContentSource.MCP.value, UNCHECKED)
+        detail = " (inspection failed)"
+    raise MCPContentWithheld(code=-32603, message=f"MCP {what}: {WITHHELD_STATUS}{detail}")
+
+
 class MCPError(Exception):
     """Raised when the MCP server returns a JSON-RPC error object."""
 
@@ -428,3 +445,7 @@ class MCPError(Exception):
         super().__init__(f"MCP error {code}: {message}")
         self.code = code
         self.data = data
+
+
+class MCPContentWithheld(MCPError, ContentWithheld):
+    """The server answered, and the content firewall withheld the answer (#23706)."""

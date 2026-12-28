@@ -16,12 +16,14 @@ from fastapi.testclient import TestClient
 
 from api.manual_mcp import router
 from auth_middleware import get_current_user
+from auth_rbac import check_dispatched_tool_permission
 
 
 def _make_client() -> TestClient:
     app = FastAPI()
     app.include_router(router, prefix="/api/manual-mcp")
     app.dependency_overrides[get_current_user] = lambda: {"user_id": "test-user", "role": "admin"}
+    app.dependency_overrides[check_dispatched_tool_permission] = lambda: None  # the gate has its own tests
     return TestClient(app)
 
 

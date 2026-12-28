@@ -68,7 +68,6 @@
   --color-autobot-bg-tertiary: var(--bg-tertiary);
   --color-autobot-bg-elevated: var(--bg-elevated);
   --color-autobot-bg-surface: var(--bg-surface);
-  --color-autobot-bg-card: var(--bg-card);
   --color-autobot-bg-input: var(--bg-input);
   --color-autobot-bg-hover: var(--bg-hover);
   --color-autobot-bg-active: var(--bg-active);
@@ -154,6 +153,8 @@
   --text-color-secondary: var(--text-secondary);
   --text-color-muted: var(--text-muted);
   --text-color-inverse: var(--text-inverse);
+  /* Error words are --alert-text, which reads on every surface; the status red is for fills and borders (#23967). */
+  --text-color-autobot-error: var(--alert-text);
 
   --border-color-default: var(--border-default);
   --border-color-subtle: var(--border-subtle);
@@ -250,7 +251,7 @@
 }
 
 @utility card {
-  @apply relative flex flex-col min-w-0 wrap-break-word bg-autobot-bg-card rounded-lg shadow-xl-soft;
+  @apply relative flex flex-col min-w-0 wrap-break-word bg-autobot-bg-elevated rounded-lg shadow-xl-soft;
 }
 
 @utility card-header {

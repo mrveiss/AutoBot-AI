@@ -68,6 +68,7 @@ from api.schemas_chat import (
     TerminalCleanupResult,
     TranscriptCleanupResult,
 )
+from api.schemas_chat_memory import MemoryCleanupResult
 from api.schemas_chat_rows import ChatSessionSummary, SessionListData, SessionMessage, SessionMessagesData
 from knowledge.schemas.entries import KnowledgeEntriesResponse
 from knowledge.schemas.entries import KnowledgeEntry as BackendKnowledgeEntry
@@ -121,6 +122,7 @@ CONTRACT: tuple[Pair, ...] = (
         KnowledgeContextCleanupResult,
         "DELETE /chat/sessions/{id}.knowledge_context_cleanup",
     ),
+    Pair(sdk.SessionDeleteMemoryCleanup, MemoryCleanupResult, "DELETE /chat/sessions/{id}.memory_cleanup"),
     Pair(sdk.KnowledgeStats, KnowledgeStatsResponse, "GET /knowledge_base/stats"),
     Pair(sdk.KnowledgeAddResult, AddTextResponse, "POST /knowledge_base/add_text"),
     Pair(sdk.KnowledgeSearchResult, KnowledgeSearchResponse, "POST /knowledge_base/search"),

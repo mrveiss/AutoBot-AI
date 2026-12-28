@@ -27,10 +27,14 @@ from pathlib import Path
 
 import requests
 
-logger = logging.getLogger(__name__)
+# Runs from any directory with no PYTHONPATH: the scripts directory holds the bootstrap that puts the
+# repository root on the path for `autobot_shared` (#22566).
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import repo_root_bootstrap  # noqa: E402,F401
 
-# Add project root to path
-sys.path.insert(0, str(Path(__file__).parent.parent))
+from autobot_shared.ssot_log_viewer import log_viewer_url_for_credentials  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 
 class SeqAnalyticsSetup:
@@ -38,19 +42,19 @@ class SeqAnalyticsSetup:
 
     def __init__(
         self,
-        seq_url: str = "http://localhost:5341",
+        seq_url: str | None = None,
         username: str = "admin",
         password: str = "",
     ):
         """Initialize Seq analytics setup with connection credentials."""
-        self.seq_url = seq_url.rstrip("/")
+        self.seq_url = log_viewer_url_for_credentials(seq_url)
         self.username = username
         self.password = password or os.environ.get("SEQ_PASSWORD", "")
         self.session = requests.Session()
         self.session.auth = (username, self.password)
 
         # Load queries configuration
-        self.config_file = Path(__file__).parent.parent / "config" / "seq-queries.json"
+        self.config_file = Path(__file__).resolve().parents[3] / "config" / "seq-queries.json"
         self.queries_config = self.load_queries_config()
 
     def load_queries_config(self):
@@ -274,15 +278,13 @@ class SeqAnalyticsSetup:
             {
                 "title": "AutoBot WebSocket Disconnections",
                 "expression": (
-                    "Source like 'GlobalWebSocketService' and @l in ['Error', 'Warning'] "
-                    "and @mt like '%disconnect%'"
+                    "Source like 'GlobalWebSocketService' and @l in ['Error', 'Warning'] " "and @mt like '%disconnect%'"
                 ),
             },
             {
                 "title": "AutoBot Backend Service Down",
                 "expression": (
-                    "Source like 'Backend*' and @l = 'Error' "
-                    "and (@mt like '%startup%' or @mt like '%failed%')"
+                    "Source like 'Backend*' and @l = 'Error' " "and (@mt like '%startup%' or @mt like '%failed%')"
                 ),
             },
             {
@@ -449,7 +451,7 @@ def main():
     parser.add_argument("--cleanup", action="store_true", help="Clean up existing AutoBot items")
     parser.add_argument("--test-connection", action="store_true", help="Test Seq connection")
     parser.add_argument("--send-test-logs", action="store_true", help="Send test logs for verification")
-    parser.add_argument("--seq-url", default="http://localhost:5341", help="Seq server URL")
+    parser.add_argument("--seq-url", help="Seq server URL (default: $AUTOBOT_LOG_VIEWER_URL)")
     parser.add_argument("--username", default="admin", help="Seq username")
     parser.add_argument(
         "--password",
@@ -459,7 +461,10 @@ def main():
 
     args = parser.parse_args()
 
-    setup = SeqAnalyticsSetup(args.seq_url, args.username, args.password)
+    try:
+        setup = SeqAnalyticsSetup(args.seq_url, args.username, args.password)
+    except ValueError as e:
+        parser.error(str(e))
 
     if args.cleanup:
         setup.cleanup_autobot_items()

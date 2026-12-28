@@ -1,42 +1,26 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Cross-language SSOT parity guard.
+ * Cross-language SSOT port guard.
  * =================================
  *
- * `autobot_shared/ssot_config.py` is canonical for several vocabularies that
- * the frontend cannot import at runtime, so `src/config/ssot-config.ts`
- * hand-mirrors them.  Both mirrors below measured *zero* drift when their
- * issues were filed — the point of this file is not to fix drift but to make
- * the next divergence fail CI instead of rotting silently, which is exactly
- * how #12662's items drifted.
+ * `PORT_DEFAULTS` in `src/config/ssot-config.ts` spreads the ports generated from
+ * `autobot_shared/ssot_config.py` (`gen_frontend_types.py`, #22750). The generated VALUES cannot
+ * drift: the generator drift gate fails when a Python value changes without regeneration, which
+ * replaced the value-for-value tests for ports (#13074), the permission vocabularies (#13073)
+ * and `CATEGORY_DEFAULTS` (#14047). What the gate cannot see is a NEW Python port nobody
+ * decided about, so this file keeps that decision explicit: every `PortConfig` field is either
+ * mirrored or listed below with the reason it is one-sided.
  *
- * Covered:
- *   #13073 - PermissionMode / PermissionAction value vocabularies.
- *   #13074 - PortConfig literal default values.
- *
- * Mechanism: this reads the *Python source text* and extracts the declarations
- * with anchored regexes.  It deliberately does not execute Python, import
- * `ssot_config.py`, or read a committed generated fixture — a fixture would be
- * a third copy free to drift on its own, and a Python-side test would not run
- * in CI (the backend suite runs only for `tests/migrations/` and the import
- * smoke, #10691).  The frontend unit job already checks out the whole repo, so
- * the canonical file is on disk here.
- *
- * Ports specifically cannot ride the OpenAPI codegen pipeline at all: they are
- * env-driven config defaults and never appear in any API response schema.
+ * Mechanism: this reads the *Python source text* and extracts the declarations with anchored
+ * regexes, without executing Python. The frontend unit job checks out the whole repo.
  */
 
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it, expect } from 'vitest'
 
-import {
-  PERMISSION_MODES,
-  PERMISSION_ACTIONS,
-  PORT_DEFAULTS,
-  CATEGORY_DEFAULTS,
-} from '../ssot-config'
+import { PORT_DEFAULTS } from '../ssot-config'
 
 const PYTHON_SSOT_RELATIVE = join('autobot_shared', 'ssot_config.py')
 
@@ -97,21 +81,6 @@ function pythonClassBody(source: string, className: string): string {
   return body.join('\n')
 }
 
-/** Extract the string values of a `class X(str, Enum)`, in declaration order. */
-function pythonEnumValues(source: string, className: string): string[] {
-  const body = pythonClassBody(source, className)
-  const values: string[] = []
-  const member = /^ {4}([A-Z][A-Z0-9_]*)\s*=\s*"([^"]*)"/gm
-  let match: RegExpExecArray | null
-  while ((match = member.exec(body)) !== null) values.push(match[2])
-  if (values.length === 0) {
-    throw new Error(
-      `Parsed zero members out of Python enum ${className} — the declaration shape changed; fix this parser rather than trusting an empty comparison.`,
-    )
-  }
-  return values
-}
-
 /** Extract `name: int = Field(default=N, ...)` pairs from `class PortConfig`. */
 function pythonPortDefaults(source: string): Record<string, number> {
   const body = pythonClassBody(source, 'PortConfig')
@@ -127,28 +96,6 @@ function pythonPortDefaults(source: string): Record<string, number> {
     )
   }
   return defaults
-}
-
-/**
- * Extract `NAME: str = "value"` typed class-attribute defaults, in
- * declaration order — the shape `class CategoryDefaults` uses (#14047),
- * distinct from `pythonEnumValues`'s untyped `NAME = "value"` shape and
- * `pythonPortDefaults`'s `name: int = Field(default=N)` shape.
- */
-function pythonStringFieldDefaults(source: string, className: string): Record<string, string> {
-  const body = pythonClassBody(source, className)
-  const fields: Record<string, string> = {}
-  const field = /^ {4}([A-Z][A-Z0-9_]*)\s*:\s*str\s*=\s*"([^"]*)"/gm
-  let match: RegExpExecArray | null
-  while ((match = field.exec(body)) !== null) {
-    fields[match[1]] = match[2]
-  }
-  if (Object.keys(fields).length === 0) {
-    throw new Error(
-      `Parsed zero fields out of Python class ${className} — the declaration shape changed; fix this parser rather than trusting an empty comparison.`,
-    )
-  }
-  return fields
 }
 
 /**
@@ -214,86 +161,11 @@ describe('Python source parser (self-check)', () => {
 
   it('extracts a non-empty result from each declaration it parses', () => {
     const source = readPythonSsot()
-    expect(pythonEnumValues(source, 'PermissionMode').length).toBeGreaterThan(0)
-    expect(pythonEnumValues(source, 'PermissionAction').length).toBeGreaterThan(0)
     expect(Object.keys(pythonPortDefaults(source)).length).toBeGreaterThan(0)
   })
 })
 
-// CategoryDefaults lives in its own module since #19335 (ssot_constants re-exports it).
-const PYTHON_SHARED_SSOT_RELATIVE = join('autobot_shared', 'category_defaults.py')
-
-function findPythonSharedSsotPath(): string {
-  let dir = resolve(process.cwd())
-  for (;;) {
-    const candidate = join(dir, PYTHON_SHARED_SSOT_RELATIVE)
-    if (existsSync(candidate)) return candidate
-    const parent = dirname(dir)
-    if (parent === dir) break
-    dir = parent
-  }
-  throw new Error(
-    `Could not locate ${PYTHON_SHARED_SSOT_RELATIVE} above ${process.cwd()} — this parity guard requires a full repo checkout, not a frontend-only one.`,
-  )
-}
-
-const PYTHON_SHARED_SSOT_PATH = findPythonSharedSsotPath()
-
-function readPythonSharedSsot(): string {
-  const source = readFileSync(PYTHON_SHARED_SSOT_PATH, 'utf-8')
-  if (source.length === 0) {
-    throw new Error(`Canonical Python config is empty: ${PYTHON_SHARED_SSOT_PATH}`)
-  }
-  return source
-}
-
-describe('SSOT parity: category/mode defaults (#14047)', () => {
-  it('every mirrored CATEGORY_DEFAULTS value matches the Python CategoryDefaults literal', () => {
-    const pythonFields = pythonStringFieldDefaults(readPythonSharedSsot(), 'CategoryDefaults')
-    const mirrored = Object.entries(CATEGORY_DEFAULTS)
-
-    expect(mirrored.length).toBeGreaterThan(0)
-    for (const [key, value] of mirrored) {
-      expect(pythonFields).toHaveProperty(key)
-      expect(value).toBe(pythonFields[key])
-    }
-  })
-})
-
-describe('SSOT parity: permission vocabulary (#13073)', () => {
-  it('PermissionMode matches autobot_shared/ssot_config.py value for value', () => {
-    expect([...PERMISSION_MODES]).toEqual(
-      pythonEnumValues(readPythonSsot(), 'PermissionMode'),
-    )
-  })
-
-  it('PermissionAction matches autobot_shared/ssot_config.py value for value', () => {
-    expect([...PERMISSION_ACTIONS]).toEqual(
-      pythonEnumValues(readPythonSsot(), 'PermissionAction'),
-    )
-  })
-})
-
 describe('SSOT parity: port defaults (#13074)', () => {
-  it('every overlapping port default matches the Python literal', () => {
-    const pythonPorts = pythonPortDefaults(readPythonSsot())
-    const overlapping = Object.keys(PORT_DEFAULTS).filter(
-      (name) => name in pythonPorts,
-    )
-    expect(overlapping.length).toBeGreaterThan(0)
-
-    const tsSide = Object.fromEntries(
-      overlapping.map((name) => [
-        name,
-        PORT_DEFAULTS[name as keyof typeof PORT_DEFAULTS],
-      ]),
-    )
-    const pythonSide = Object.fromEntries(
-      overlapping.map((name) => [name, pythonPorts[name]]),
-    )
-    expect(tsSide).toEqual(pythonSide)
-  })
-
   it('no new Python-only port appears without being mirrored or allow-listed', () => {
     const pythonPorts = pythonPortDefaults(readPythonSsot())
     const unmirrored = Object.keys(pythonPorts).filter(

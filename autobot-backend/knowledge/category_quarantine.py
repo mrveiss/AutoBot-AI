@@ -45,6 +45,7 @@ from typing import Any, Iterable
 
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge.category_keys import FACTS_KEY, QUARANTINED_KEY, REBUILT_MARKER
 from knowledge.fact_redis_codec import _decode_redis_hash
 from knowledge.quarantine import is_quarantined
@@ -66,6 +67,13 @@ if redis.call('SADD', KEYS[2], ARGV[2]) == 1 then redis.call('HINCRBY', KEYS[4],
 if ARGV[3] == '1' then redis.call('SADD', KEYS[3], ARGV[2]) else redis.call('SREM', KEYS[3], ARGV[2]) end
 return 1
 """
+#: Write ``category_id`` on a fact hash only while that hash exists, so an assign landing after a delete's
+#: hash-take cannot recreate a stub hash (#22239); ``ARGV = category_id``. Same gate as ``_MEMBERSHIP_LUA``.
+_SET_CATEGORY_LUA = """
+if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+redis.call('HSET', KEYS[1], 'category_id', ARGV[1])
+return 1
+"""
 #: Delete a fact hash and return the ``category_id`` it held at that moment, atomically (#21984).
 _TAKE_HASH_LUA = """
 local category = redis.call('HGET', KEYS[1], 'category_id')
@@ -79,10 +87,6 @@ return c
 """
 
 
-def _text(value: Any) -> str:
-    return value.decode("utf-8") if isinstance(value, bytes) else value
-
-
 def _is_held(raw: Any) -> bool:
     """Whether a raw ``metadata`` hash field (JSON string or bytes, or ``None``) marks a quarantined fact."""
     parsed = _decode_redis_hash({"metadata": raw})["_parsed_metadata"] if raw else {}
@@ -94,7 +98,7 @@ async def servable_fact_ids(redis: Any, category_ids: Iterable[str]) -> set:
     ids: set = set()
     for cat_id in category_ids:
         members = await redis.sdiff(FACTS_KEY.format(cat_id), QUARANTINED_KEY.format(cat_id))
-        ids.update(_text(m) for m in members)
+        ids.update(decode_redis_value(m) for m in members)
     return ids
 
 
@@ -111,6 +115,14 @@ async def _write_membership(redis: Any, fact_id: str, category_id: str, held: bo
         fact_id,
         "1" if held else "0",
     )
+
+
+async def set_fact_category(redis: Any, fact_id: str, category_id: str) -> bool:
+    """Write ``category_id`` on ``fact:{id}`` only while the fact exists (#22239).
+
+    Returns False, writing nothing, if the fact is gone.
+    """
+    return bool(await redis.eval(_SET_CATEGORY_LUA, 1, f"fact:{fact_id}", category_id))
 
 
 async def _settle_index(read: Any, write: Any, count: int, what: str) -> bool:
@@ -138,7 +150,7 @@ async def _settle_index(read: Any, write: Any, count: int, what: str) -> bool:
 async def add_to_category(redis: Any, fact_id: str, category_id: str) -> None:
     """Add *fact_id* to the category set and index it by its own marker; re-read until it agrees.
 
-    The caller has already written ``category_id`` on the fact hash (see the module docstring).
+    The caller has already written ``category_id`` on the fact hash, through :func:`set_fact_category`.
     """
 
     async def read() -> list:
@@ -166,7 +178,7 @@ async def _stored_held(redis: Any, fact_id: str) -> bool:
 async def fact_category_id(redis: Any, fact_id: str) -> str | None:
     """The fact's ``category_id`` as text (``None`` if uncategorised); the one reader (#21984)."""
     raw = await redis.hget(f"fact:{fact_id}", "category_id")
-    return _text(raw) if raw else None
+    return decode_redis_value(raw) if raw else None
 
 
 async def take_fact_hash(redis_client: Any, fact_id: str) -> tuple[int, str | None]:
@@ -175,7 +187,7 @@ async def take_fact_hash(redis_client: Any, fact_id: str) -> tuple[int, str | No
     One script, so no assign can move the fact between the category read and the delete (#21984).
     """
     removed, category = await asyncio.to_thread(redis_client.eval, _TAKE_HASH_LUA, 1, f"fact:{fact_id}")
-    return int(removed), (_text(category) if category else None)
+    return int(removed), (decode_redis_value(category) if category else None)
 
 
 async def decrement_category_count(redis: Any, category_id: str) -> None:
@@ -252,8 +264,8 @@ async def _reconcile_batch(redis: Any, category_id: str, fact_ids: list) -> bool
 
 async def _reconcile_category(redis: Any, key: Any) -> tuple[int, bool]:
     """Reconcile one category set in batches of :data:`REBUILD_BATCH`; returns (facts visited, all settled)."""
-    category_id = _text(key).split(":", 2)[2]
-    members = [_text(m) for m in await redis.smembers(_text(key))]
+    category_id = decode_redis_value(key).split(":", 2)[2]
+    members = [decode_redis_value(m) for m in await redis.smembers(decode_redis_value(key))]
     settled = True
     for start in range(0, len(members), REBUILD_BATCH):
         settled &= await _reconcile_batch(redis, category_id, members[start : start + REBUILD_BATCH])
@@ -268,7 +280,7 @@ async def rebuild_category_quarantine_index(redis: Any) -> int:
     Runs once per :data:`INDEX_VERSION` (and again after a wipe); idempotent, never deletes a fact or a set.
     The marker is written only when every batch settled; otherwise the next start retries.
     """
-    if _text(await redis.get(REBUILT_MARKER)) == INDEX_VERSION:
+    if decode_redis_value(await redis.get(REBUILT_MARKER)) == INDEX_VERSION:
         return 0
     visited, settled = 0, True
     async for key in redis.scan_iter(match=FACTS_KEY.format("*"), count=200):
@@ -280,3 +292,11 @@ async def rebuild_category_quarantine_index(redis: Any) -> int:
     await redis.set(REBUILT_MARKER, INDEX_VERSION)
     logger.info("Category quarantine index rebuilt over %d categorised facts", visited)
     return visited
+
+
+async def assign_to_category(redis: Any, fact_id: str, category_id: str) -> bool:
+    """Write the fact's ``category_id`` then join the category; False, writing nothing, if the fact is gone (#22239)."""
+    if not await set_fact_category(redis, fact_id, category_id):
+        return False
+    await add_to_category(redis, fact_id, category_id)
+    return True

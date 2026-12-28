@@ -63,8 +63,8 @@ def _unparseable_files() -> list[str]:
     """Files the scan could not read at all.
 
     Review of #14516: the first version used `yaml.safe_load`, which raises
-    `ComposerError` on a multi-document file -- `deploy-hybrid-docker.yml` has
-    six `---` markers -- and the exception was swallowed, so the whole file was
+    `ComposerError` on a multi-document file -- `deploy-hybrid-docker.yml` had
+    six `---` markers until #19134 -- and the exception was swallowed, so the whole file was
     skipped in silence. A future `systemd: name: redis-server` in such a file
     would have passed this guard while the suite reported green. A guard that
     fails open is worse than no guard, so unreadable files are now surfaced.
@@ -156,7 +156,7 @@ def test_the_role_handler_reads_the_definition():
 def test_every_playbook_is_actually_readable():
     """The scan must not skip files in silence.
 
-    `deploy-hybrid-docker.yml` (six YAML documents) was invisible to the first
+    `deploy-hybrid-docker.yml` (six YAML documents then) was invisible to the first
     version of this rule. If a file genuinely cannot be parsed, that is worth
     knowing rather than quietly narrowing the guard's reach.
     """

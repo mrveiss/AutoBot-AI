@@ -129,7 +129,9 @@ async def delete_as_service(
         return await coordinator.service_describe_dependencies(session, secret_id=secret_id, vault=vault)
 
     try:
-        await audited_delete(request, session, secret_id, dependents=dependents, delete=delete, service=service_id)
+        await audited_delete(
+            request, session, secret_id, dependents=dependents, delete=delete, actor=service_id, service=service_id
+        )  # #23098: the service did this delete; a user token riding the request is never its actor
     except (SecretAccessError, SecretNotFoundError) as exc:
         raise mapped(exc)
     except PermissionError as exc:  # not a SecretAccessError: the status its audit record implies (#21539)

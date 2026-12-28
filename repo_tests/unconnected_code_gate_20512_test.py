@@ -187,14 +187,17 @@ def test_declared_entries_describe_the_live_references() -> None:
     )
 
 
-#: The frozen one-time re-measures, one list per ruling (#20910, #21428, #21651, #21927): the ONLY baseline additions ever allowed
-#: against a base. Adding a list here is a decision a reviewer sees; every list is also held to "never grows".
+#: The frozen one-time re-measures, one list per ruling (#20910, #21428, #21651, #21927, #21366, #23090): the ONLY baseline
+#: additions ever allowed against a base. Adding a list here is a decision a reviewer sees; every list is also held to
+#: "never grows".
 REMEASURE_RELS = (
     "repo_tests/unconnected_code_remeasure_20910.txt",
     "repo_tests/unconnected_code_remeasure_21428.txt",
     "repo_tests/unconnected_code_remeasure_21651.txt",
     "repo_tests/unconnected_code_remeasure_21583.txt",
     "repo_tests/unconnected_code_remeasure_21927.txt",
+    "repo_tests/unconnected_code_remeasure_21366.txt",
+    "repo_tests/unconnected_code_remeasure_transitive_importers.txt",
 )
 
 
@@ -304,6 +307,8 @@ def test_the_baseline_states_what_it_cannot_see() -> None:
 
 
 _MODULE = {"autobot-backend/pkg/planted.py": "VALUE = 1\n"}
+#: A package's own declaration that its module fills a connection point (#23842).
+_DECLARED = {"autobot-backend/pkg/connection_points.json": '{"planted.point": "pkg.planted:VALUE"}\n'}
 _HOOK = {"autobot-backend/api/planted_hook.py": _ROUTER.format(prefix="webhooks", verb="post", path="planted")}
 _QUEUE = {"autobot-backend/services/planted_queue.py": 'async def put(r, x):\n    await r.lpush("planted:work", x)\n'}
 _TABLE = {"autobot-backend/database/schemas/planted.sql": "CREATE TABLE IF NOT EXISTS planted_jobs (id INTEGER);\n"}
@@ -328,7 +333,17 @@ def test_a_planted_unconnected_case_fires(tmp_path: Path, label: str, files: dic
         ("module imported", _MODULE, {"scripts/use.py": "from pkg import planted\n"}),
         ("module imported relatively", _MODULE, {"autobot-backend/pkg/__init__.py": "from .planted import VALUE\n"}),
         ("module named by dotted string", _MODULE, {"scripts/use.py": 'load("pkg.planted")\n'}),
+        (
+            "module imported bare by a script in its own dashed directory",
+            {"autobot-backend/pkg/dash-tools/planted.py": "VALUE = 1\n"},
+            {"autobot-backend/pkg/dash-tools/run.py": 'import planted\n\nif __name__ == "__main__":\n    pass\n'},
+        ),
         ("module launched by a unit file", _MODULE, {"deploy/x.service": "ExecStart=python -m pkg.planted\n"}),
+        (
+            "module declared for a point the code asks for",
+            {**_MODULE, **_DECLARED},
+            {"scripts/use.py": 'P = "planted.point"\n'},
+        ),
         (
             "module is a __main__ script",
             {"autobot-backend/pkg/planted.py": 'if __name__ == "__main__":\n    pass\n'},
@@ -362,6 +377,22 @@ def test_the_connected_twin_of_each_planted_case_is_clean(
             "a test importing the module",
             _MODULE,
             {"autobot-backend/pkg/planted_test.py": "from pkg import planted\n"},
+            "module:",
+        ),
+        ("a declaration for a point nothing asks for", _MODULE, _DECLARED, "module:"),
+        (
+            "a declaration by another package",
+            _MODULE,
+            {
+                "autobot-backend/other/connection_points.json": _DECLARED["autobot-backend/pkg/connection_points.json"],
+                "scripts/use.py": 'P = "planted.point"\n',
+            },
+            "module:",
+        ),
+        (
+            "a bare import from a directory that is a package, not a script directory",
+            {"autobot-backend/pkg/planted.py": "VALUE = 1\n"},
+            {"autobot-backend/pkg/__init__.py": "import planted\n"},
             "module:",
         ),
         (
@@ -440,10 +471,14 @@ def test_the_module_detector_finds_a_real_module_once_its_importers_are_removed(
     """Known positive on real files: `autobot_shared/paths.py` is connected; alone, it is not."""
     root, name = repo_root(), "autobot_shared.paths"
     tree = _state(root)[0]
+    # A live-root importer (not a candidate): a candidate with no caller is dead (#23090), and so is what only it imports.
+    candidates = set(modules.candidates(tree))
     importer = next(
         rel
         for rel in tree.select(".py")
-        if rel != "autobot_shared/paths.py" and name in modules.import_refs(rel, tree.text(rel))
+        if rel != "autobot_shared/paths.py"
+        and rel not in candidates
+        and name in modules.import_refs(rel, tree.text(rel))
     )
     real = {rel: tree.text(rel) for rel in ("autobot_shared/paths.py", importer)}
     assert "autobot_shared/paths.py" not in modules.unconnected(Tree.of_files(real))
@@ -462,3 +497,27 @@ def test_a_parenthesised_import_with_comments_keeps_every_name_20907() -> None:
     )
     refs = modules.import_refs("autobot-backend/x.py", text)
     assert {"autobot_shared.alpha", "autobot_shared.beta", "autobot_shared.gamma"} <= refs, refs
+
+
+_DEAD_LEAF = "autobot-backend/services/dead_leaf.py"
+_DEAD_MID = "autobot-backend/services/dead_mid.py"
+_PACKAGE_INIT = "autobot-backend/services/__init__.py"
+
+
+def _chain(package_init: str) -> list[str]:
+    files = {
+        _DEAD_LEAF: "VALUE = 1\n",
+        _DEAD_MID: "from services import dead_leaf\n",
+        _PACKAGE_INIT: package_init,
+    }
+    return modules.unconnected(Tree.of_files(files))
+
+
+def test_a_module_imported_only_by_an_unconnected_module_is_unconnected_23090() -> None:
+    """leaf <- mid <- nobody: mid is the old one-hop leaf, and leaf (imported only by mid) is now reported too."""
+    assert _chain("") == [_DEAD_LEAF, _DEAD_MID]
+
+
+def test_a_module_imported_by_a_connected_module_stays_connected_23090() -> None:
+    """The contrast: a package ``__init__`` is a live root, so what it imports is connected, and so is mid's import."""
+    assert _chain("from services import dead_mid\n") == []

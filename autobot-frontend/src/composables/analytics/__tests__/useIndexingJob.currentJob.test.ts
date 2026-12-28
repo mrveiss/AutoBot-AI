@@ -36,6 +36,7 @@ function build(
     analyzing: ref(false),
     progressPercent: ref(0),
     progressStatus: ref(''),
+    reportStatus: vi.fn(),
     selectedSource: ref({ id: 'autobot' }),
     withSourceId,
     sourceKey,

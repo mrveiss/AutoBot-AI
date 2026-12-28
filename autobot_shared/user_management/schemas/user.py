@@ -15,6 +15,8 @@ from typing import List
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from autobot_shared.user_management.user_service_errors import ReservedUsernameError
+
 #: Usernames no account may take. ``"default"`` is the owner stamped on every
 #: transcriber row written before #15758. A principal with no ``user_id``
 #: resolves to its username, so an account named ``default`` would own every
@@ -24,6 +26,12 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 RESERVED_USERNAMES = frozenset({"default"})
 
 _USERNAME_PATTERN = re.compile(r"^[a-zA-Z0-9_]+$")
+
+
+def refuse_reserved_username(username: str) -> None:
+    """Refuse a reserved name for every writer, SCIM included (#22420); the pattern is not applied here."""
+    if username.lower() in RESERVED_USERNAMES:
+        raise ReservedUsernameError(f"Username '{username.lower()}' is reserved")
 
 
 def _checked_username(v: str) -> str:

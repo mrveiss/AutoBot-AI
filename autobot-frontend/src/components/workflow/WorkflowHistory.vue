@@ -64,6 +64,9 @@
       <span>{{ $t('workflow.history.pageOf', { current: currentPage, total: totalPages }) }}</span>
       <button :disabled="currentPage === totalPages" @click="currentPage++" :aria-label="$t('common.next')"><Icon name="chevron-right" /></button>
     </div>
+
+    <!-- Issue #20711: saved versions of any listed workflow -->
+    <WorkflowVersionHistory :workflows="versionPickerWorkflows" @restored="emit('restored', $event)" />
   </div>
 </template>
 
@@ -75,14 +78,16 @@ import { ref, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { formatDuration, createDateFormatter } from '@/utils/formatHelpers';
 import type { ActiveWorkflow } from '@/composables/useWorkflowBuilder';
+import WorkflowVersionHistory from '@/components/workflow/WorkflowVersionHistory.vue';
 
 const props = defineProps<{
   workflows: ActiveWorkflow[];
   completedWorkflows?: ActiveWorkflow[];
 }>();
-defineEmits<{
+const emit = defineEmits<{
   (e: 'view-workflow', id: string): void;
   (e: 're-run', id: string): void;
+  (e: 'restored', payload: { workflowId: string; version: number }): void;
 }>();
 
 const searchQuery = ref('');
@@ -103,6 +108,15 @@ const allHistoryWorkflows = computed(() => {
     if (wf.completed_at || wf.is_cancelled) {
       map.set(wf.workflow_id, wf);
     }
+  }
+  return [...map.values()];
+});
+
+/** Every known workflow (active and persisted, unstarted ones included), for the version panel. */
+const versionPickerWorkflows = computed(() => {
+  const map = new Map<string, ActiveWorkflow>();
+  for (const wf of [...(props.completedWorkflows ?? []), ...props.workflows]) {
+    map.set(wf.workflow_id, wf);
   }
   return [...map.values()];
 });
@@ -213,7 +227,7 @@ const formatDate = createDateFormatter({ kind: 'date', emptyText: '-' })
 
 .item-status { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: var(--text-base); flex-shrink: 0; }
 .item-status.success { background: var(--color-success-bg); color: var(--color-success); }
-.item-status.failed { background: var(--color-error-bg); color: var(--color-error); }
+.item-status.failed { background: var(--color-error-bg); color: var(--alert-text); }
 .item-status.cancelled { background: var(--color-warning-bg); color: var(--color-warning); }
 
 .item-info { flex: 1; min-width: 0; }
@@ -226,7 +240,7 @@ const formatDate = createDateFormatter({ kind: 'date', emptyText: '-' })
 .item-stats .stat { font-size: var(--text-xs); padding: var(--spacing-1) var(--spacing-2-5); border-radius: var(--radius-xl); }
 .item-stats .stat span { font-weight: 600; }
 .item-stats .success { background: var(--color-success-bg); color: var(--color-success); }
-.item-stats .failed { background: var(--color-error-bg); color: var(--color-error); }
+.item-stats .failed { background: var(--color-error-bg); color: var(--alert-text); }
 .item-stats .skipped { background: var(--bg-tertiary); color: var(--text-tertiary); }
 
 .item-actions { display: flex; gap: var(--spacing-2); }

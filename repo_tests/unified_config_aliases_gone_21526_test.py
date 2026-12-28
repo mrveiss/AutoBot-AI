@@ -10,8 +10,8 @@ to `ConfigManager` / `get_config_manager` / `ConfigSettings` but left the old na
 repo rule is ONE canonical name, so a variant of it must not return. #21533 did the same for the module-level
 INSTANCE aliases `unified_config_manager` and `global_config_manager`: both resolved to the one `config_manager` object.
 The last, `cfg`, resolved to that same object through the config package's `__getattr__`; importers now use
-`config_manager` and the package no longer answers to it. `config` is NOT an alias: `config/__init__.py` binds it at
-module level to the SSOT proxy (`autobot_shared.ssot_config.config`), a different object, so it stays and is not a hit.
+`config_manager` and the package no longer answers to it. `config` was never an alias: the package re-exported the SSOT
+proxy (`autobot_shared.ssot_config.config`) under that name, which has no manager methods. #21570 removed it too.
 
 Scope, stated so an empty result is read correctly: every git-tracked `.py` file (comment lines
 excluded, via the shared comment helper) and every tracked `.md` file, minus this file, changelogs
@@ -31,7 +31,8 @@ package's attribute or bind the old spelling as a name:
 
 `cfg` is a common name, so it is a hit only where it names the config PACKAGE's attribute: a `from config import cfg`
 (parsed, any depth, with or without `as`), a `config_pkg.cfg` access, and a quoted `"config.cfg"` patch target.
-`from config import config`, `config_pkg.config` and `"config.config"` are NOT hits (the SSOT proxy, see above).
+In a parsed file, `<alias>.cfg` is a hit too when that file binds `<alias>` with `import config` (with or without `as`).
+`config` follows the same rule (#21570), except that `from .config import config` names another package's own module.
 On the Markdown / unparsable-file path a parenthesised multi-line `from config import (` block is read as one statement.
 
 A local variable, a parameter, a `<name>.py` module path, `_fake_<name>` helpers and `TestUnifiedConfigTimeouts` are
@@ -77,19 +78,39 @@ REMOVED_NAME = re.compile(r"\b(?:UnifiedConfigManager|get_unified_config_manager
 
 _INSTANCE_NAMES = ("unified_config_manager", "global_config_manager")
 _INSTANCE_ALT = "|".join(_INSTANCE_NAMES)
-_PKG_ATTRS = ("cfg",)  # removed #21533 (`config` is the SSOT proxy, a real module attribute, so it is not listed)
+_PKG_ATTRS = ("cfg", "config")  # `cfg` removed #21533; `config`, the SSOT proxy taken for the manager, #21570
 _FROM_NAMES = _INSTANCE_NAMES + _PKG_ATTRS
-_PKG_ATTR_USE = re.compile(r"(?<![\w.])config_pkg\.(cfg)\b")
-_PKG_PATCH_TARGET = re.compile(r"[\"']config\.(cfg)(?:\.\w+)*[\"']")
-_PAREN_IMPORT = re.compile(r"\bfrom\s+\.?config\s+import\s*\(\s*\n([^)]*)\)")
+_PKG_ATTR_USE = re.compile(r"(?<![\w.])config_pkg\.(cfg|config)\b")
+_PKG_PATCH_TARGET = re.compile(r"[\"']config\.(cfg|config)(?:\.\w+)*[\"']")
+_PAREN_IMPORT = re.compile(r"\bfrom\s+(\.?)config\s+import\s*\(\s*\n([^)]*)\)")
 _FIRST_WORD = re.compile(r"\s*(\w+)")
 _FROM_IMPORT = re.compile(r"\bfrom config import\s+([^#]*)")
 _ATTR_USE = re.compile(rf"(?<![\w.])(?:config|config_pkg)\.({_INSTANCE_ALT})\b")
 _QUOTED = re.compile(rf"[\"']({_INSTANCE_ALT})[\"']")
 
 
+def _package_bindings(tree: ast.AST) -> set[str]:
+    """The names `import config` binds to the package: `config`, an `as` name, or `config` via `import config.x`."""
+    names = [a for node in ast.walk(tree) if isinstance(node, ast.Import) for a in node.names]
+    plain = {"config" for a in names if a.asname is None and a.name.split(".")[0] == "config"}
+    return plain | {a.asname for a in names if a.asname and a.name == "config"}
+
+
+def _package_attr_hits(tree: ast.AST) -> list[tuple[int, str]]:
+    """(line, name) of every `<package>.cfg` / `<package>.config` read, whatever name the file gave the package."""
+    bound = _package_bindings(tree)
+    return [
+        (node.lineno, node.attr)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and node.attr in _PKG_ATTRS
+        and isinstance(node.value, ast.Name)
+        and node.value.id in bound
+    ]
+
+
 def import_hits(text: str, filename: str) -> list[tuple[int, str]] | None:
-    """(line, name) of every import of a removed name from `config`, or bound under one; None if *text* won't parse."""
+    """(line, name) of each removed name imported from, bound by, or read off `config`; None if *text* won't parse."""
     try:
         tree = parse_cache.parse(text, filename)
     except (SyntaxError, ValueError):
@@ -100,11 +121,12 @@ def import_hits(text: str, filename: str) -> list[tuple[int, str]] | None:
             continue
         from_config = isinstance(node, ast.ImportFrom) and node.module == "config"
         for alias in node.names:
-            if from_config and alias.name in _FROM_NAMES:
+            # `from .config import config` is some other package's own module, not this one.
+            if from_config and alias.name in _FROM_NAMES and not (node.level and alias.name == "config"):
                 found.append((alias.lineno, alias.name))
             if alias.asname in _INSTANCE_NAMES:
                 found.append((alias.lineno, alias.asname))
-    return found
+    return found + _package_attr_hits(tree)
 
 
 def _instance_hits(line: str, imports: bool = True) -> list[str]:
@@ -127,10 +149,12 @@ def paren_import_hits(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
         starts.append(starts[-1] + len(ln) + 1)
     found: list[tuple[int, str]] = []
     for block in _PAREN_IMPORT.finditer(text):
-        for part in re.finditer(r"[^,]+", block.group(1)):
+        # `from .config import config` names another package's own module (see the module docstring)
+        names = _FROM_NAMES if not block.group(1) else tuple(n for n in _FROM_NAMES if n != "config")
+        for part in re.finditer(r"[^,]+", block.group(2)):
             word = _FIRST_WORD.match(part.group(0))
-            if word and word.group(1) in _FROM_NAMES:
-                pos = block.start(1) + part.start() + word.start(1)
+            if word and word.group(1) in names:
+                pos = block.start(2) + part.start() + word.start(1)
                 found.append((lines[bisect.bisect_right(starts, pos) - 1][0], word.group(1)))
     return found
 
@@ -274,9 +298,9 @@ def test_binding_an_old_spelling_by_import_as_is_refused() -> None:
     """Control: the local re-binding class (`import ... as <old name>`), at module level and inside a function."""
     for name in _INSTANCE_NAMES:
         assert hits_in(f"from config import config_manager as {name}\n", "x.py") == [(1, name)]
-        assert hits_in(f"from config import config as {name}  # noqa\n", "x.py") == [(1, name)]
+        assert (1, name) in hits_in(f"from config import config as {name}  # noqa\n", "x.py")
         assert hits_in(f"import config as {name}\n", "x.py") == [(1, name)]
-        assert hits_in(f"def f():\n    from config import config as {name}\n", "x.py") == [(2, name)]
+        assert (2, name) in hits_in(f"def f():\n    from config import config as {name}\n", "x.py")
     assert not hits_in("from config import config_manager as config_instance\n", "x.py")
     assert not hits_in('"""from config import config as global_config_manager"""\n', "x.py")
 
@@ -320,30 +344,34 @@ _CFG_HITS = (
     "patch('config.{n}', fake)",
     'patch("config.{n}.get")',
 )
+_PACKAGE_BINDINGS = (("import config", "config"), ("import config as config", "config"), ("import config as c", "c"))
 _CFG_LOOK_ALIKES = (
     "from config import config_manager",
-    "from config import config",
-    "from config import config as ssot_proxy",
-    "config_pkg.config.redis",
-    "patch('config.config', fake)",
+    "from .config import config",
     "from config import config_manager as config",
     "from config import config_manager as cfg",
     "from autobot_shared.ssot_config import config",
     "from other_pkg import config",
     "import config as config_pkg",
     "cfg = config.config",
+    "import config\nother.config.get('x')",
+    "import other_pkg as config\nconfig.config.get('x')",
     "self.config.config.get('x')",
     "config = Config()",
 )
 
 
 def test_the_cfg_package_alias_is_caught_in_every_form_and_not_look_alikes() -> None:
-    """Control (#21533): each way to reach `config.cfg` is caught; same-spelled locals and the SSOT proxy `config` are not."""
+    """Control (#21533, #21570): the forms listed in the module docstring are caught; same-spelled locals are not."""
     for name in _PKG_ATTRS:
         for hit in _CFG_HITS:
             assert hits_in(hit.format(n=name) + "\n", "x.py"), hit
         assert hits_in(f"run `from config import {name}`\n", "x.md"), name
         assert hits_in(f"from config import {name}\nbroken(:\n", "x.py") == [(1, name)], name
+        for bind, alias in _PACKAGE_BINDINGS:
+            source = f"{bind}\n\n\ndef f():\n    return {alias}.{name}.get_nested('x')\n"
+            assert hits_in(source, "x.py") == [(5, name)], source
+        assert hits_in(f"import config.manager\nconfig.{name}.get('x')\n", "x.py") == [(2, name)], name
     for fine in _CFG_LOOK_ALIKES:
         assert not hits_in(fine + "\n", "x.py"), fine
 
@@ -355,7 +383,11 @@ def test_a_parenthesised_multi_line_import_is_caught_on_the_markdown_and_unparsa
     assert not hits_in(md.replace("cfg", "config_manager as cm"), "x.md")
     assert hits_in("from config import (\n    cfg as c,\n)\nbroken(:\n", "x.py") == [(2, "cfg")]
     assert hits_in("from config import (  # note\n    # why\n    cfg\n)\n", "x.md") == [(3, "cfg")]
-    assert not hits_in("from config import (\n    config,\n)\n", "x.md")
+    assert hits_in("from config import (\n    config,\n)\n", "x.md") == [(2, "config")]  # #21570
+    assert not hits_in("from .config import (\n    config,\n)\n", "x.md")  # another package's own module
+    assert not hits_in("from .config import (\n    config,\n)\nbroken(:\n", "x.py")
+    assert hits_in("from .config import (\n    cfg,\n)\n", "x.md") == [(2, "cfg")]
+    assert not hits_in("from config import (\n    config_manager,\n)\n", "x.md")
 
 
 def test_a_closing_paren_inside_a_comment_does_not_end_the_import_block() -> None:

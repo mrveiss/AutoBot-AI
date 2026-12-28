@@ -75,6 +75,7 @@ async def test_a_global_subscriber_never_sees_an_operators_event(manager, event_
     await manager.subscribe(owner, "agent:u-7")
 
     await manager.publish("agent:u-7", event_type, {"goal": "deploy the staging node"})
+    await manager.drain()
 
     assert owner.messages, "the owner must still receive their own event -- otherwise this proves nothing"
     assert eavesdropper.messages == [], (
@@ -91,6 +92,7 @@ async def test_the_claim_dashboard_still_sees_agent_scoped_claims(manager, event
     await manager.subscribe(dashboard, "global")
 
     await manager.publish("agent:agent-1", event_type, {"scope": "path:a/b.py"})
+    await manager.drain()
 
     assert len(dashboard.messages) == 1, f"the claim dashboard stopped receiving `{event_type}` (#15949)"
     assert dashboard.messages[0]["channel"] == "agent:agent-1", "the origin channel is preserved"
@@ -104,6 +106,7 @@ async def test_a_global_publish_still_reaches_global(manager):
     await manager.subscribe(listener, "global")
 
     await manager.publish("global", "agent_paused", {"message": "Agent operation paused."})
+    await manager.drain()
 
     assert len(listener.messages) == 1
 

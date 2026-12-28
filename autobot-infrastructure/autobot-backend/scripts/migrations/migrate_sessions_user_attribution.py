@@ -24,7 +24,7 @@ from typing import Dict, List, Optional
 
 # Add autobot modules to path
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "autobot-backend"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "autobot_shared"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from _session_redis import SessionDataMixin
 

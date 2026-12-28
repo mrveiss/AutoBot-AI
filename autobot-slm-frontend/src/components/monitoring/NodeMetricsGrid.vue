@@ -8,9 +8,11 @@
  * Issue #896 - SLM Metrics Dashboard
  */
 
+import { usageLevel } from '@/constants/monitoring'
 import { ref, computed } from 'vue'
 import type { NodeMetricsDetailed } from '@/composables/useFleetMetrics'
 import { formatFleetDateTime } from '@/composables/useTimezone'
+import { getStatusBadgeClass } from '@/utils/node-status'
 
 interface Props {
   nodes: NodeMetricsDetailed[]
@@ -61,20 +63,10 @@ function toggleSort(key: SortKey) {
   }
 }
 
-function getStatusColor(status: string): string {
-  switch (status.toLowerCase()) {
-    case 'online':
-    case 'healthy': return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
-    case 'degraded': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
-    case 'offline':
-    case 'unhealthy': return 'bg-autobot-bg-tertiary text-autobot-text-primary'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
-  }
-}
-
 function getMetricColor(value: number): string {
-  if (value >= 90) return 'text-autobot-alert-text font-semibold'
-  if (value >= 70) return 'text-autobot-pill-warn-fg'
+  const level = usageLevel(value)
+  if (level === 'critical') return 'text-autobot-alert-text font-semibold'
+  if (level === 'warn') return 'text-autobot-pill-warn-fg'
   return 'text-autobot-text-primary'
 }
 
@@ -144,7 +136,7 @@ function getSortIcon(key: SortKey): string {
               <div class="text-xs text-autobot-text-tertiary">{{ node.ip_address }}</div>
             </td>
             <td class="px-6 py-4 whitespace-nowrap">
-              <span :class="['px-2 py-1 text-xs font-medium rounded-full', getStatusColor(node.status)]">
+              <span :class="['px-2 py-1 text-xs font-medium rounded-full', getStatusBadgeClass(node.status.toLowerCase())]">
                 {{ node.status }}
               </span>
             </td>

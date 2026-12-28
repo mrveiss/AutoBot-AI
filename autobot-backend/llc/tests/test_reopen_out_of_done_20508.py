@@ -43,7 +43,7 @@ def _done_item() -> MagicMock:
 async def _move(item: MagicMock, new_status: WorkItemStatus, acting_user, log: MagicMock) -> MagicMock:
     session = FakeAsyncSession(results=[[item]])
     moved = await WorkItemService(activity_log=log).transition_status(
-        session, str(item.id), new_status, acting_user=acting_user
+        session, str(item.id), new_status, acting_user=acting_user, company_id=str(item.company_id)
     )
     await asyncio.gather(*after_commit.after_commit_tasks)
     return moved

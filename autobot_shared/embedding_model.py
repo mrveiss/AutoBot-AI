@@ -19,15 +19,18 @@ changing the model without re-indexing strands every stored vector.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 from dataclasses import dataclass
 
 from autobot_shared.env_utils import env_float_clamped
-from autobot_shared.logging_manager import get_logger
+from autobot_shared.pass_through import PassThroughError
+from autobot_shared.redis_utils import decode_redis_value
 
 # Must import under a fully mocked config: autobot_shared/import_under_mocked_config_19288_test.py.
-logger = get_logger(__name__)
+# stdlib logger: config.model_drift imports this module, and get_logger reads config (an import cycle, #23026)
+logger = logging.getLogger(__name__)
 
 EMBEDDING_OVERRIDE_KEY = "autobot:kb:embedding_model"
 EMBEDDING_OVERRIDE_CACHE_S = env_float_clamped("AUTOBOT_EMBEDDING_OVERRIDE_CACHE_SECONDS", 5.0, 0.0, 300.0)
@@ -66,12 +69,39 @@ def is_embedding_model_id(value: str) -> bool:
     return _MODEL_ID_TAIL.fullmatch(name) is not None
 
 
-class EmbeddingUnavailableError(RuntimeError):
+class SearchFailedError(PassThroughError, RuntimeError):
+    """A knowledge search could not run. It is not the same answer as "no matches" (#22373).
+
+    A ``PassThroughError``: error boundaries re-raise it and the app-level handler answers 503.
+    """
+
+
+class EmbeddingUnavailableError(SearchFailedError):
     """The active embedding model could not produce a vector.
 
     Raised instead of embedding with a different model: vectors from another model are not
     comparable with the stored ones (#18185).
     """
+
+
+class TransientEmbeddingError(EmbeddingUnavailableError):
+    """The backend did not answer usably this time (timeout, connection, 408/429/5xx); a retry may work (#22373)."""
+
+
+class PermanentEmbeddingError(EmbeddingUnavailableError):
+    """The backend refused the request (another 4xx, such as an unknown model); a retry cannot help (#22373)."""
+
+
+#: What a model is told in place of knowledge context when the search itself failed (#22373).
+SEARCH_FAILED_NOTE = (
+    "Knowledge base search failed, so nothing could be retrieved. "
+    "Tell the user the search failed; do not say that nothing matched."
+)
+
+
+def failed_search_note(exc: BaseException) -> str:
+    """The note for *exc* when it is a failed search, else an empty context."""
+    return SEARCH_FAILED_NOTE if isinstance(exc, SearchFailedError) else ""
 
 
 def raise_if_embedding_refused(metrics: object) -> None:
@@ -139,7 +169,7 @@ def _read_record_from_store() -> EmbeddingSpace | None:
     if client is None:
         raise RuntimeError("the knowledge Redis database is not available")
     raw = client.get(EMBEDDING_OVERRIDE_KEY)
-    raw = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+    raw = decode_redis_value(raw)
     record = _parse_record(raw) if raw else None
     if record is not None and not is_embedding_model_id(record.model):
         logger.error("embedding-model override %r is not an embedding model; ignored (#19377)", record.model)

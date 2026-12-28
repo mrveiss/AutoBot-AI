@@ -26,6 +26,7 @@ import { createI18n } from 'vue-i18n'
 import { memoizeByLocale } from '@/test/utils/i18n-cache'
 import en from '@/i18n/locales/en.json'
 import ar from '@/i18n/locales/ar.json'
+import { effectiveCatalogue } from '@/test/utils/i18n-overlay'
 
 import WorkflowCanvas from '../WorkflowCanvas.vue'
 import {
@@ -144,16 +145,18 @@ describe('node accessible name identifies the node, not only its type (#14657)',
 
   it('reads and identifies the tool node correctly in an RTL locale (ar)', () => {
     const wrapper = mountCanvas('ar')
-    const displayName = ar.llc.orgChart.toolDisplayName
+    // Fallback contract (#22746): ar omits text equal to English; it renders through fallbackLocale 'en'.
+    const arText = effectiveCatalogue(en, ar)
+    const displayName = arText.llc.orgChart.toolDisplayName
       .replace('{tool}', 'Salesforce')
       .replace('{roles}', 'Head of Ops, Head of Sales')
-    const expected = ar.workflow.canvas.nodeAriaLabel
-      .replace('{kind}', ar.llc.orgChart.toolNodeLabel)
+    const expected = arText.workflow.canvas.nodeAriaLabel
+      .replace('{kind}', arText.llc.orgChart.toolNodeLabel)
       .replace('{name}', displayName)
 
     expect(ariaLabel(wrapper, 'tool:Salesforce')).toBe(expected)
     expect(ariaLabel(wrapper, 'tool:Salesforce')).not.toBe(
-      `${ar.llc.orgChart.toolNodeLabel}: ${ar.llc.orgChart.toolNodeLabel}`,
+      `${arText.llc.orgChart.toolNodeLabel}: ${arText.llc.orgChart.toolNodeLabel}`,
     )
   })
 

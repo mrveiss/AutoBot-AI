@@ -343,3 +343,27 @@ async def test_dollar_mode_budget_preserves_dollar_amounts(app, client, session_
 
     assert node["budget_total"] == 200.0
     assert node["budget_spent"] == 75.5
+
+
+@pytest.mark.asyncio
+async def test_latest_run_is_scoped_to_company_for_shared_agent_slug(session_factory):  # noqa: ANN001
+    """GH#13995: two companies with one agent slug and an identical run timestamp stay apart."""
+    from datetime import datetime, timezone
+
+    from llc.models.heartbeat_run import LLCHeartbeatRun
+    from llc.services.org_chart_rows import latest_runs_by_agent
+
+    company_a, company_b = uuid.uuid4(), uuid.uuid4()
+    slug = "assistant-shared-deadbeef"
+    stamp = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+    async with session_factory() as session:
+        for cid, status in ((company_a, "completed"), (company_b, "failed")):
+            session.add(LLCHeartbeatRun(company_id=cid, agent_id=slug, status=status, created_at=stamp))
+        await session.commit()
+
+    async with session_factory() as session:
+        runs_a = await latest_runs_by_agent(session, company_a)
+        runs_b = await latest_runs_by_agent(session, company_b)
+
+    assert runs_a[slug].company_id == company_a and runs_a[slug].status == "completed"
+    assert runs_b[slug].company_id == company_b and runs_b[slug].status == "failed"

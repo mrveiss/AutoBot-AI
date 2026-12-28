@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from api.vnc_proxy import websocket_proxy
-from security.vnc_rfb_auth import VncAuthError
+from autobot_shared.vnc_rfb_auth import VncAuthError
 
 
 def _fake_websocket() -> MagicMock:
@@ -73,8 +73,8 @@ async def test_a_handshake_failure_closes_the_socket_before_any_relay():
         patch("api.vnc_proxy.get_http_client", return_value=_fake_http_client(vnc_ws)),
         patch("api.vnc_proxy.record_observation", new=AsyncMock()),
         patch("api.vnc_proxy.get_vnc_password", new=AsyncMock(side_effect=VncAuthError("no secret registered"))),
-        patch("api.vnc_proxy._forward_client_to_vnc", new=AsyncMock()) as mock_fwd_in,
-        patch("api.vnc_proxy._forward_vnc_to_client", new=AsyncMock()) as mock_fwd_out,
+        patch("autobot_shared.vnc_relay.forward_client_to_upstream", new=AsyncMock()) as mock_fwd_in,
+        patch("autobot_shared.vnc_relay.forward_upstream_to_client", new=AsyncMock()) as mock_fwd_out,
     ):
         await websocket_proxy(ws, "browser")
 
@@ -105,13 +105,15 @@ async def test_a_successful_handshake_reaches_the_relay():
         patch("api.vnc_proxy.get_http_client", return_value=_fake_http_client(vnc_ws)),
         patch("api.vnc_proxy.record_observation", new=AsyncMock()),
         patch("api.vnc_proxy.get_vnc_password", new=AsyncMock(return_value=b"the-password")),
-        patch("api.vnc_proxy.authenticate_both_legs", new=AsyncMock(return_value=(b"", b""))) as mock_auth,
-        patch("api.vnc_proxy._forward_client_to_vnc", new=AsyncMock()) as mock_fwd_in,
-        patch("api.vnc_proxy._forward_vnc_to_client", new=AsyncMock()) as mock_fwd_out,
+        patch("autobot_shared.vnc_relay.authenticate_both_legs", new=AsyncMock(return_value=(b"", b""))) as mock_auth,
+        patch("autobot_shared.vnc_relay.forward_client_to_upstream", new=AsyncMock()) as mock_fwd_in,
+        patch("autobot_shared.vnc_relay.forward_upstream_to_client", new=AsyncMock()) as mock_fwd_out,
     ):
         await websocket_proxy(ws, "browser")
 
-    mock_auth.assert_awaited_once_with(vnc_ws, ws, b"the-password")
+    mock_auth.assert_awaited_once()
+    upstream, browser, password = mock_auth.await_args.args
+    assert upstream._ws is vnc_ws and browser is ws and password == b"the-password"
     mock_fwd_in.assert_awaited_once()
     mock_fwd_out.assert_awaited_once()
     ws.close.assert_not_awaited()

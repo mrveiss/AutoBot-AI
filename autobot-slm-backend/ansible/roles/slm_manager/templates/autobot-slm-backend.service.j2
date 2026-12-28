@@ -29,7 +29,7 @@ User={{ slm_user }}
 Group={{ slm_group }}
 WorkingDirectory={{ slm_backend_dir }}
 Environment="PATH={{ slm_backend_dir }}/venv/bin:/usr/local/bin:/usr/bin:/bin"
-Environment="PYTHONPATH={{ slm_backend_dir }}:{{ slm_shared_dir }}:{{ slm_base_dir }}"
+Environment="PYTHONPATH={{ slm_backend_dir }}:{{ slm_base_dir }}"
 Environment="PYTHONUNBUFFERED=1"
 # #14544/#14575: neither slm_base_dir nor slm_shared_dir carries a .env or a
 # .git, so autobot_shared.paths.project_root() cannot infer the root by
@@ -54,6 +54,8 @@ Environment="SLM_BACKEND_SERVICE_USER={{ backend_user | default(slm_backend_user
 # explicitly, the same way slm-agent's own unit already does.
 Environment="REDIS_HOST={{ slm_manager_redis_host }}"
 Environment="AUTOBOT_REDIS_HOST={{ slm_manager_redis_host }}"
+# #20750: where a signing key created while this process runs is found, without a restart.
+Environment="SLM_SECRETS_FILE={{ slm_credentials_dir }}/{{ slm_credentials_file }}"
 # #19832: reverse proxies trusted for X-Forwarded-For (see slm_trusted_proxies in defaults).
 Environment="SLM_TRUSTED_PROXIES={{ slm_trusted_proxies }}"
 EnvironmentFile=-{{ postgresql_credentials_dir | default('/etc/autobot') }}/{{ postgresql_credentials_file | default('db-credentials.env') }}

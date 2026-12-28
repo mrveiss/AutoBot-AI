@@ -54,3 +54,10 @@ class TestExponentialBackoffDelay:
         default_cap = RetryConfig.BACKOFF_MAX_DELAY  # 60.0
         # At a large attempt the helper must be capped at BACKOFF_MAX_DELAY
         assert exponential_backoff_delay(100) == default_cap
+
+
+def test_ssot_constants_still_re_exports_the_moved_helper():
+    """A backend deployed before the shared tree still imports it from ssot_constants (#23428)."""
+    from autobot_shared import backoff, ssot_constants
+
+    assert ssot_constants.exponential_backoff_delay is backoff.exponential_backoff_delay

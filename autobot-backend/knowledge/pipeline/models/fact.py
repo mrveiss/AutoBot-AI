@@ -10,13 +10,14 @@ Phase 2 — Atomic Facts Extraction: Extract atomic factual statements from docu
 as discrete retrievable units alongside full chunks.
 """
 
-from datetime import datetime
 from typing import List, Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from autobot_shared.time_utils import now_utc
+
+from ._serialization import IsoDatetime
 
 FactType = Literal[
     "statement",  # Simple declarative fact (e.g., "X is Y")
@@ -42,10 +43,6 @@ class PipelineAtomicFact(BaseModel):
     - "Entity resolution improves retrieval accuracy by 25%"
     """
 
-    model_config = ConfigDict(
-        json_encoders={datetime: lambda v: v.isoformat(), UUID: str},
-    )
-
     id: UUID = Field(default_factory=uuid4, description="Unique fact ID")
     subject: str = Field(..., description="Subject entity or concept (e.g., 'AutoBot')")
     predicate: str = Field(..., description="Relationship or property (e.g., 'is', 'enables', 'has'")
@@ -66,8 +63,8 @@ class PipelineAtomicFact(BaseModel):
         default=1,
         description="Number of chunks supporting this fact (cross-validation)",
     )
-    created_at: datetime = Field(default_factory=now_utc, description="Fact creation timestamp")
-    updated_at: datetime = Field(default_factory=now_utc, description="Last update timestamp")
+    created_at: IsoDatetime = Field(default_factory=now_utc, description="Fact creation timestamp")
+    updated_at: IsoDatetime = Field(default_factory=now_utc, description="Last update timestamp")
 
     def as_triple(self) -> tuple[str, str, str]:
         """Return fact as (subject, predicate, object) triple for graph representation."""

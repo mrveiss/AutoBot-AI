@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import importlib.util
 import types
-from pathlib import Path
 
-_PATH = Path(__file__).resolve().parents[3] / "autobot_shared" / "audit_actions.py"
+from autobot_shared.paths import project_root
+
+_PATH = project_root() / "autobot_shared" / "audit_actions.py"
 NAME = "autobot_shared.audit_actions"
 
 

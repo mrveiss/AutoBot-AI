@@ -146,7 +146,7 @@ readonly KEPT_PACKAGES=(
     docker-compose-plugin duplicity fail2ban nginx ntp ntpdate rkhunter supervisor systemd-timesyncd
     ufw unattended-upgrades xorgxrdp xrdp
     # build toolchain and development headers -- other software on the host builds with them
-    build-essential cmake ninja-build pkg-config portaudio19-dev python3-dev tk-dev zlib1g-dev "lib*-dev"
+    build-essential cmake ninja-build pkg-config pkgconf portaudio19-dev python3-dev tk-dev zlib1g-dev "lib*-dev"
     # language runtimes and their distro libraries
     python3 python3-opencv python3-pip python3-prometheus-client python3-redis
     python3-tk python3-venv

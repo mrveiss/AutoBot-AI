@@ -128,7 +128,7 @@ class TestAnalysisPhasesApplyTheDedupe:
         monkeypatch.setattr(analyzers, "_analyze_ast_nodes", lambda tree: ([], [], [], list(dup)))
         monkeypatch.setattr(analyzers, "_analyze_content_lines", lambda c, f: ([], [], []))
         monkeypatch.setattr(analyzers, "detect_race_conditions", lambda t, c, f: [])
-        monkeypatch.setattr(analyzers, "_run_code_intelligence_analyzers", lambda f: [])
+        monkeypatch.setattr(analyzers, "_run_code_intelligence_analyzers", lambda f, scan_root=None: [])
         monkeypatch.setattr(analyzers, "_count_python_line_types", lambda c, t: {})
         result = await analyzers._run_analysis_phases("m.py", "", ast.parse(""), use_llm=False)
         assert [(p["type"], p["severity"]) for p in result["problems"]] == [("long_function", HIGH)]

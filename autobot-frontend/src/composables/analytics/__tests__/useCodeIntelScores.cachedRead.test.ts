@@ -55,6 +55,7 @@ function jsonResponse(body: unknown): Response {
 function makeScores() {
   const deps = {
     rootPath: { value: '/repo' },
+    sourceIdQuery: { value: { source_id: 'atlas' } },
     withSourceId: (url: string) => `${url}?source_id=atlas`,
   } as unknown as UseCodeIntelAnalysisDeps
   return useCodeIntelScores(deps)
@@ -65,7 +66,7 @@ describe('cached security score read (#20491)', () => {
   beforeAll(async () => {
     await loadLocaleMessages('en')
   })
-  beforeEach(() => mockedFetch.mockReset())
+  beforeEach(() => { mockedFetch.mockReset() })
 
   it('sends the selected source and issues no write', async () => {
     mockedFetch.mockResolvedValueOnce(

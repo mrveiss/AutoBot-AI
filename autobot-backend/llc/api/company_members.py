@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
+from autobot_shared.db_errors import IntegrityKind, classify_integrity_error
 from llc.deps import SESSION_DEP, assert_company_access
 from llc.models.enums import MembershipRole
 from llc.services.authz import NotAuthorisedError, require_company_admin_unless_platform
@@ -55,6 +56,14 @@ async def _refuse(session: AsyncSession, exc: Exception) -> NoReturn:
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
 
 
+async def _refuse_integrity(session: AsyncSession, exc: IntegrityError) -> NoReturn:
+    """Roll back; a duplicate (concurrent first add) is 409, a missing company or user (foreign key) 404 (#19987)."""
+    await session.rollback()
+    if classify_integrity_error(exc) is IntegrityKind.UNIQUE:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Already a member")
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company or user not found")
+
+
 async def _current_role(session: AsyncSession, svc: MembershipService, company_id: uuid.UUID, user_id: uuid.UUID):
     """The member's role, for a change that needs one to exist."""
     existing = await svc.get_member(session, str(company_id), str(user_id))
@@ -90,9 +99,9 @@ async def add_member(
         return _to_member_read(membership)
     except (NotAuthorisedError, MemberAlreadyExistsError) as exc:
         await _refuse(session, exc)
-    except IntegrityError:  # a superadmin passes without a membership, so no earlier read proved the company exists
-        await session.rollback()
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company or user not found")
+    except IntegrityError as exc:
+        # a superadmin passes without a membership, so no earlier read proved the company exists
+        await _refuse_integrity(session, exc)
 
 
 @router.patch("/{company_id}/members/{user_id}")

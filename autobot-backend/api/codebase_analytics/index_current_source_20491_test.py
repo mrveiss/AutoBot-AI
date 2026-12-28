@@ -22,7 +22,7 @@ async def test_the_current_job_names_its_source(monkeypatch, finished):
     task.done.return_value = finished
     monkeypatch.setattr(indexing, "_current_indexing_task_id", "t1")
     monkeypatch.setattr(indexing, "_active_tasks", {"t1": task})
-    monkeypatch.setattr(indexing, "_load_task_from_redis", AsyncMock(return_value={"source_id": "atlas"}))
+    monkeypatch.setattr(indexing, "load_task_from_redis", AsyncMock(return_value={"source_id": "atlas"}))
     body = json.loads((await indexing.get_current_indexing_job(source_id="atlas")).body)
     assert body["source_id"] == "atlas"
     assert body["has_active_job"] is not finished
@@ -38,7 +38,7 @@ async def test_another_sources_job_is_not_reported_for_this_source(monkeypatch, 
     monkeypatch.setattr(indexing, "_active_tasks", {"t1": task})
     monkeypatch.setattr(
         indexing,
-        "_load_task_from_redis",
+        "load_task_from_redis",
         AsyncMock(return_value={"source_id": "atlas", "status": "running", "progress": {"current": 3}}),
     )
     body = json.loads((await indexing.get_current_indexing_job(source_id="borealis")).body)
@@ -62,7 +62,7 @@ async def test_a_job_whose_record_names_no_source_is_not_attributed_to_the_calle
     task.done.return_value = False
     monkeypatch.setattr(indexing, "_current_indexing_task_id", "t1")
     monkeypatch.setattr(indexing, "_active_tasks", {"t1": task})
-    monkeypatch.setattr(indexing, "_load_task_from_redis", AsyncMock(return_value={"status": "running"}))
+    monkeypatch.setattr(indexing, "load_task_from_redis", AsyncMock(return_value={"status": "running"}))
     monkeypatch.setitem(indexing.indexing_tasks, "t1", {"status": "running"})
     body = json.loads((await indexing.get_current_indexing_job(source_id="atlas")).body)
     assert body["has_active_job"] is False
@@ -76,7 +76,7 @@ def _arm_running_job(monkeypatch, running_source, queue):
     monkeypatch.setattr(indexing, "_active_tasks", {"t1": task})
     monkeypatch.setattr(indexing, "_index_queue", deque(queue))
     running = {"source_id": running_source, "status": "running", "progress": {"current": 3}}
-    monkeypatch.setattr(indexing, "_load_task_from_redis", AsyncMock(return_value=running))
+    monkeypatch.setattr(indexing, "load_task_from_redis", AsyncMock(return_value=running))
 
 
 async def _poll(source_id):

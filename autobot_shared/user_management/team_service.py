@@ -154,7 +154,10 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
 
         effective_owner = owner_id or self.context.user_id
         if effective_owner:
-            await self.add_member(team.id, effective_owner, role=self.ROLE_OWNER)
+            # The route let its caller into this organization, wherever their account is (#24089).
+            is_caller = effective_owner == self.context.user_id
+            await self.add_member(team.id, effective_owner, role=self.ROLE_OWNER, person_checked=is_caller)
+        await self.session.refresh(team, ["memberships"])  # read before the owner's was added (#24086)
 
         await self._log_team_creation(team, name, is_default, effective_owner)
         logger.info("Created team: %s (id=%s)", name, team.id)
@@ -365,6 +368,8 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
         team_id: uuid.UUID,
         user_id: uuid.UUID,
         role: str = "member",
+        *,
+        person_checked: bool = False,
     ) -> TeamMembership:
         """
         Add a user to a team.
@@ -373,20 +378,19 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
             team_id: Team ID
             user_id: User ID to add
             role: Membership role (owner, admin, member)
+            person_checked: the caller made sure that the person belongs to the organization (#24089)
 
         Returns:
-            Created TeamMembership instance
+            Created TeamMembership instance, with its user
 
         Raises:
-            TeamNotFoundError: If team not found
+            TeamNotFoundError, PersonNotFoundError: If the team or the person is not found
             MembershipError: If user already a member or invalid role
         """
-        await self._validate_membership_request(team_id, user_id, role)
-
-        membership = self._create_membership_instance(team_id, user_id, role)
-        self.session.add(membership)
-        await self.session.flush()
-
+        team = await self._validate_membership_request(team_id, user_id, role)
+        if not person_checked:
+            await self._require_person_of(team, user_id)
+        membership = await self._insert_membership(team_id, user_id, role)
         await self._audit_log(
             action=IdentityAuditAction.TEAM_MEMBER_ADDED,
             resource_type=AuditResourceType.TEAM,
@@ -394,6 +398,7 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
             details={"user_id": str(user_id), "role": role},
         )
 
+        await self.session.refresh(membership, ["user"])  # the caller answers with it (#24086)
         logger.info("Added user %s to team %s with role %s", user_id, team_id, role)
         return membership
 
@@ -491,26 +496,15 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
         new_role: str,
     ) -> TeamMembership:
         """
-        Change a member's role in a team.
-
-        Args:
-            team_id: Team ID
-            user_id: User ID
-            new_role: New role
-
-        Returns:
-            Updated TeamMembership instance
+        Change a member's role in a team. Returns the membership with its user.
 
         Raises:
-            MembershipError: If invalid role or operation not allowed
+            MembershipError, TeamNotFoundError: If invalid role, no such membership or operation not allowed
         """
         if new_role not in self.VALID_ROLES:
             raise MembershipError(f"Invalid role '{new_role}'. Must be one of: {self.VALID_ROLES}")
 
-        membership = await self._get_membership(team_id, user_id)
-        if not membership:
-            raise MembershipError(f"User {user_id} is not a member of team {team_id}")
-
+        membership = await self._membership_in_live_team(team_id, user_id)
         old_role = membership.role
         await self._validate_role_change(team_id, old_role, new_role)
 
@@ -519,6 +513,7 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
         await self.session.flush()
 
         await self._log_role_change(team_id, user_id, old_role, new_role)
+        await self.session.refresh(membership, ["user"])  # the caller answers with it (#24086)
         return membership
 
     async def get_team_members(
@@ -552,21 +547,24 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
         result = await self.session.execute(query)
         return list(result.scalars().all())
 
-    async def get_user_teams(self, user_id: uuid.UUID) -> List[Team]:
-        """
-        Get all teams a user is a member of.
+    async def get_user_teams(self, user_id: uuid.UUID, *, with_memberships: bool = False) -> List[Team]:
+        """Live teams *user_id* belongs to.
 
-        Args:
-            user_id: User ID
-
-        Returns:
-            List of Team instances
+        None once the user or the team's organisation is inactive or deleted (#20443). ``with_memberships``
+        is for a caller that counts the members (#24086).
         """
         query = (
-            select(Team).join(TeamMembership).where(TeamMembership.user_id == user_id).where(Team.deleted_at.is_(None))
+            select(Team)
+            .join(TeamMembership)
+            .where(TeamMembership.user_id == user_id)
+            .where(Team.deleted_at.is_(None))
+            .where(TeamMembership.user.has(is_active=True, deleted_at=None))
+            .where(Team.organization.has(is_active=True, deleted_at=None))
         )
         query = self.apply_tenant_filter(query, Team)
         query = query.order_by(Team.name)
+        if with_memberships:
+            query = query.options(selectinload(Team.memberships))
 
         result = await self.session.execute(query)
         return list(result.scalars().all())

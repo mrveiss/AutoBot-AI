@@ -41,7 +41,7 @@
           <button
             @click="showTemplatePanel = !showTemplatePanel"
             class="browser-btn"
-            :class="{ 'text-color-primary': showTemplatePanel }"
+            :class="{ 'text-autobot-primary': showTemplatePanel }"
             :title="$t('desktop.popoutBrowser.templates')"
             :aria-label="$t('desktop.popoutBrowser.templates')"
           >
@@ -66,7 +66,7 @@
         </div>
 
         <div class="border-l border-autobot-border pl-2">
-          <button @click="$emit('close')" class="browser-btn text-red-600" :title="$t('desktop.popoutBrowser.close')" :aria-label="$t('desktop.popoutBrowser.close')">
+          <button @click="$emit('close')" class="browser-btn text-autobot-error" :title="$t('desktop.popoutBrowser.close')" :aria-label="$t('desktop.popoutBrowser.close')">
             <Icon name="times" />
           </button>
         </div>
@@ -101,7 +101,7 @@
         @click="toggleRegionMarking"
         :disabled="isSnapshotLoading || !sessionId || sessionId === 'manual-browser'"
         class="nav-btn"
-        :class="{ 'text-color-primary': markRegionsMode }"
+        :class="{ 'text-autobot-primary': markRegionsMode }"
         :title="markRegionsMode ? $t('desktop.popoutBrowser.exitRegionMode') : $t('desktop.popoutBrowser.markRegions')"
         :aria-label="markRegionsMode ? $t('desktop.popoutBrowser.exitRegionMode') : $t('desktop.popoutBrowser.markRegions')"
       >
@@ -113,7 +113,7 @@
         @click="showAiGoalInput = !showAiGoalInput"
         :disabled="isAiProposing"
         class="nav-btn"
-        :class="{ 'text-color-primary': showAiGoalInput }"
+        :class="{ 'text-autobot-primary': showAiGoalInput }"
         title="AI Propose regions"
         aria-label="AI Propose regions"
       >
@@ -955,7 +955,7 @@ export default {
     // Utility functions
     const getLogColor = (level: string): string => {
       switch (level) {
-        case 'error': return 'text-red-400'
+        case 'error': return 'text-red-400' // canonical: ignore ds-error-red-text (the console is black in every theme)
         case 'warn': return 'text-yellow-400'
         case 'info': return 'text-blue-400'
         default: return 'text-green-400'

@@ -32,6 +32,7 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.ast_own_scope import owned_nodes
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -54,16 +55,6 @@ _RESULT_NODES = (ast.Dict, ast.Tuple)
 def _is_source_python(rel: str) -> bool:
     name = rel.rsplit("/", 1)[-1]
     return rel.endswith(".py") and not (name.endswith("_test.py") or name.startswith("test_") or "/tests/" in rel)
-
-
-def _own_nodes(fn: ast.AST):
-    """Nodes of `fn` excluding nested function bodies: each function is judged on its own."""
-    stack = list(ast.iter_child_nodes(fn))
-    while stack:
-        node = stack.pop()
-        yield node
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            stack.extend(ast.iter_child_nodes(node))
 
 
 def _is_subprocess_run(node: ast.AST) -> bool:
@@ -101,7 +92,7 @@ def _mapping_functions(source: str) -> set[str]:
     for fn in ast.walk(parse_cache.parse(source)):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        own = list(_own_nodes(fn))
+        own = list(owned_nodes(fn, enter=(ast.ClassDef,)))
         if not any(_is_subprocess_run(n) for n in own):
             continue
         handlers = [n for n in own if isinstance(n, ast.ExceptHandler)]
@@ -167,6 +158,11 @@ def run(cmd):
     r = subprocess.run(cmd, capture_output=True)
     return r.stdout.decode("utf-8", errors="replace")
 """
+_RUN_IN_DEFAULT = """
+import subprocess
+def run(r=subprocess.run(["x"], capture_output=True)):
+    return r.stdout.decode("utf-8", errors="replace")
+"""
 _PLAIN_PROBE = """
 import subprocess
 def probe(cmd):
@@ -200,6 +196,7 @@ def outer():
         ("a dict mapping around subprocess.run", _DICT_MAPPING, {"run"}),
         ("a tuple mapping around subprocess.run", _TUPLE_MAPPING, {"run"}),
         ("a decode with errors=", _DECODE_MAPPING, {"run"}),
+        ("a run in the def's own default", _RUN_IN_DEFAULT, {"run"}),
         ("a bool probe", _PLAIN_PROBE, set()),
         ("a mapping with no subprocess.run", _MAPPING_WITHOUT_A_RUN, set()),
         ("a run in a nested function, mapping in the outer", _NESTED_RUN_ONLY, set()),

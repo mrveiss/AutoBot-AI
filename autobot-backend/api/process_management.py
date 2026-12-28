@@ -200,7 +200,9 @@ async def stream_process_logs(
     actually made -- the browser would then refuse the handshake it caused.
     ``accept_websocket`` does the exact-match negotiation instead.
     """
-    if not await enforce_ws_origin(websocket):
+    # #23205: no backend auth follows (the SLM nginx auth_request gates it), so a same-origin match alone must not
+    # admit it: a rebound page reaching this port directly would pass. The SLM origin is on the allowlist.
+    if not await enforce_ws_origin(websocket, same_origin=False):
         return
     import asyncio
 

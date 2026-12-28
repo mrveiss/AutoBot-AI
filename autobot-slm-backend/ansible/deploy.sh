@@ -11,11 +11,10 @@ set -euo pipefail
 
 # Script configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_PROJECT_ROOT="$SCRIPT_DIR"
-while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
-    _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
-done
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" 2>/dev/null || true; : "${AUTOBOT_AI_STACK_PORT:?ssot-config.sh not loaded — AUTOBOT_AI_STACK_PORT unset}"
+source "$SCRIPT_DIR/../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $SCRIPT_DIR/../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 ANSIBLE_DIR="$SCRIPT_DIR"
 INVENTORY_FILE="$ANSIBLE_DIR/inventory/production.yml"
 PLAYBOOK_DIR="$ANSIBLE_DIR/playbooks"
@@ -183,41 +182,41 @@ validate_deployment() {
     log "INFO" "Checking individual services..."
 
     # Frontend check
-    if curl -s -f "http://${AUTOBOT_FRONTEND_HOST:-localhost}/health" > /dev/null; then
+    if curl -s -f "http://${AUTOBOT_FRONTEND_HOST}/health" > /dev/null; then
         success "Frontend service is healthy"
     else
         warn "Frontend service health check failed"
     fi
 
     # Backend check
-    if curl -s -f "http://${AUTOBOT_BACKEND_HOST:-localhost}:8001/api/health" > /dev/null; then
+    if curl -s -f "http://${AUTOBOT_BACKEND_HOST}:8001/api/health" > /dev/null; then
         success "Backend service is healthy"
     else
         warn "Backend service health check failed"
     fi
 
     # Database check
-    if redis-cli -h ${AUTOBOT_REDIS_HOST:-localhost} ping | grep -q PONG; then
+    if redis_pong=$(redis-cli -h ${AUTOBOT_REDIS_HOST} -p ${AUTOBOT_REDIS_PORT} ping) && grep -q PONG <<<"${redis_pong}"; then
         success "Database service is healthy"
     else
         warn "Database service health check failed"
     fi
 
     # AI/ML services check
-    if curl -s -f "http://${AUTOBOT_AI_STACK_HOST:-localhost}:${AUTOBOT_AI_STACK_PORT}/health" > /dev/null; then
+    if curl -s -f "http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}/health" > /dev/null; then
         success "AI Stack service is healthy"
     else
         warn "AI Stack service health check failed"
     fi
 
-    if curl -s -f "http://${AUTOBOT_NPU_WORKER_HOST:-localhost}:8081/health" > /dev/null; then
+    if curl -s -f "http://${AUTOBOT_NPU_WORKER_HOST}:8081/health" > /dev/null; then
         success "NPU Worker service is healthy"
     else
         warn "NPU Worker service health check failed"
     fi
 
     # Browser service check
-    if curl -s -f "http://${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}:${AUTOBOT_BROWSER_SERVICE_PORT}/health" > /dev/null; then
+    if curl -s -f "http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT}/health" > /dev/null; then
         success "Browser service is healthy"
     else
         warn "Browser service health check failed"
@@ -230,24 +229,24 @@ show_summary() {
     log "INFO" "=============================="
     log "INFO" ""
     log "INFO" "Service Endpoints:"
-    log "INFO" "  Frontend:    http://${AUTOBOT_FRONTEND_HOST:-localhost}"
-    log "INFO" "  Backend API: http://${AUTOBOT_BACKEND_HOST:-localhost}:8001"
-    log "INFO" "  Redis:       redis://${AUTOBOT_REDIS_HOST:-localhost}:6379"
-    log "INFO" "  RedisInsight: http://${AUTOBOT_REDIS_HOST:-localhost}:8002"
-    log "INFO" "  AI Stack:    http://${AUTOBOT_AI_STACK_HOST:-localhost}:${AUTOBOT_AI_STACK_PORT}"
-    log "INFO" "  NPU Worker:  http://${AUTOBOT_NPU_WORKER_HOST:-localhost}:8081"
-    log "INFO" "  Browser:     http://${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}:${AUTOBOT_BROWSER_SERVICE_PORT}"
-    log "INFO" "  VNC Server:  vnc://${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}:5901"
+    log "INFO" "  Frontend:    http://${AUTOBOT_FRONTEND_HOST}"
+    log "INFO" "  Backend API: http://${AUTOBOT_BACKEND_HOST}:8001"
+    log "INFO" "  Redis:       redis://${AUTOBOT_REDIS_HOST}:${AUTOBOT_REDIS_PORT}"
+    log "INFO" "  RedisInsight: http://${AUTOBOT_REDIS_HOST}:8002"
+    log "INFO" "  AI Stack:    http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}"
+    log "INFO" "  NPU Worker:  http://${AUTOBOT_NPU_WORKER_HOST}:8081"
+    log "INFO" "  Browser:     http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT}"
+    log "INFO" "  VNC Server:  vnc://${AUTOBOT_VNC_SERVER_HOST}:${AUTOBOT_VNC_SERVER_PORT}"
     log "INFO" ""
     log "INFO" "Management:"
-    log "INFO" "  SSH Frontend: ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_FRONTEND_HOST:-localhost}"
-    log "INFO" "  SSH Backend:  ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_BACKEND_HOST:-localhost}"
-    log "INFO" "  SSH Database: ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_REDIS_HOST:-localhost}"
-    log "INFO" "  SSH AI/ML:    ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_AI_STACK_HOST:-localhost}"
-    log "INFO" "  SSH Browser:  ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}"
+    log "INFO" "  SSH Frontend: ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_FRONTEND_HOST}"
+    log "INFO" "  SSH Backend:  ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_BACKEND_HOST}"
+    log "INFO" "  SSH Database: ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_REDIS_HOST}"
+    log "INFO" "  SSH AI/ML:    ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_AI_STACK_HOST}"
+    log "INFO" "  SSH Browser:  ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_BROWSER_SERVICE_HOST}"
     log "INFO" ""
     log "INFO" "Next Steps:"
-    log "INFO" "  1. Access AutoBot at http://${AUTOBOT_FRONTEND_HOST:-localhost}"
+    log "INFO" "  1. Access AutoBot at http://${AUTOBOT_FRONTEND_HOST}"
     log "INFO" "  2. Monitor services with: ./deploy.sh --health-check"
     log "INFO" "  3. View logs: ./utils/view-logs.sh"
     log "INFO" "  4. Create backups: ./utils/backup.sh --full"
@@ -308,7 +307,7 @@ start_services() {
     ansible frontend -i "$INVENTORY_FILE" -m systemd -a "name=autobot-frontend state=started enabled=yes" --become
     sleep 5
 
-    ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-vnc-server state=started enabled=yes" --become
+    run_playbook "vnc-service-control.yml" "Starting the VNC desktop" "-e vnc_service_state=started"
     ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-playwright state=started enabled=yes" --become
 
     success "All services started"
@@ -317,9 +316,9 @@ start_services() {
 stop_services() {
     log "INFO" "🛑 Stopping AutoBot services..."
 
-    # Stop services in reverse order
+    # Stop services in reverse order; run_playbook exits on failure, so it runs in a subshell and the rest still stop
     ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-playwright state=stopped" --become || true
-    ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-vnc-server state=stopped" --become || true
+    (run_playbook "vnc-service-control.yml" "Stopping the VNC desktop" "-e vnc_service_state=stopped") || warn "The VNC desktop was not stopped on every node"
 
     ansible frontend -i "$INVENTORY_FILE" -m systemd -a "name=autobot-frontend state=stopped" --become || true
     ansible frontend -i "$INVENTORY_FILE" -m systemd -a "name=nginx state=stopped" --become || true
@@ -348,30 +347,10 @@ rollback_deployment() {
     error_exit "deploy.sh cannot roll back. Use the SLM updater instead: Maintenance > Updates > Code Sync, 'Roll back to an earlier version' (gated by SLM_ROLLBACK_ENABLED; see docs/runbooks/CODE_UPDATE.md). Fix forward on main."
 }
 
-# Dependency patching - Issue #682
-# oVirt-style rolling updates for Python dependencies
+# Retired (#23870, owner decision 2026-12-26). It installed nothing where a service's virtual environment was not the
+# one the role names, and could leave the backend stopped. The SLM's updater is the one way to update packages.
 patch_dependencies() {
-    local dry_run="${1:-false}"
-    local extra_args=""
-
-    log "INFO" "🔧 Starting dependency patching (rolling updates)..."
-    log "INFO" "Mode: $([ "$dry_run" = "true" ] && echo "DRY RUN" || echo "LIVE UPDATE")"
-
-    if [[ "$dry_run" == "true" ]]; then
-        extra_args="-e dry_run=true --check"
-    else
-        extra_args="-e auto_confirm=true"
-    fi
-
-    run_playbook "patch-dependencies.yml" "Dependency patching (CVE remediation)" "$extra_args"
-
-    if [[ "$dry_run" != "true" ]]; then
-        log "INFO" "Running pip-audit to verify CVE remediation..."
-        # Verify on backend (primary Python service)
-        ansible backend -i "$INVENTORY_FILE" -m shell -a "source {{ autobot.base_dir }}/venv/bin/activate && pip-audit 2>/dev/null | head -20" --become || true
-    fi
-
-    success "Dependency patching completed"
+    error_exit "deploy.sh no longer updates Python packages. Use the SLM updater instead: Maintenance > Updates > Code Sync. It installs the packages of the backend, the SLM backend, the NPU worker and the browser worker, within constraints/shared.txt."
 }
 
 # Rollback dependencies - Issue #682
@@ -482,9 +461,9 @@ OPTIONS:
   --vault-file FILE   Path to vault password file (default: prompt)
 
   Dependency Patching (Issue #682):
-  --patch-dependencies        Update Python dependencies with CVE fixes (rolling update)
-  --patch-dependencies-check  Dry run - preview dependency updates
-  --rollback-dependencies     Rollback dependencies to last backup
+  --patch-dependencies        Refuses; use the SLM updater (Maintenance > Updates > Code Sync)
+  --patch-dependencies-check  Refuses, as above
+  --rollback-dependencies     Rollback dependencies to the last backup an earlier run made
 
   System Package Updates (Issue #682):
   --patch-system              Update all system packages (apt upgrade)
@@ -637,15 +616,8 @@ main() {
                     error_exit "--vault-file requires a file path argument"
                 fi
                 ;;
-            --patch-dependencies)
-                check_prerequisites
-                test_connectivity
-                patch_dependencies false
-                ;;
-            --patch-dependencies-check)
-                check_prerequisites
-                test_connectivity
-                patch_dependencies true
+            --patch-dependencies|--patch-dependencies-check)
+                patch_dependencies
                 ;;
             --rollback-dependencies)
                 check_prerequisites

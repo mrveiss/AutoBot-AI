@@ -39,17 +39,30 @@ DECLARED_EGRESS: tuple[DeclaredEgress, ...] = (
         path="autobot-backend/voice_processing/speech_recognition.py",
         symbol="recognize_google",
         destination="Google Web Speech API (fixed endpoint inside the speech_recognition package)",
-        reason="the Generic provider sends user audio to an external recogniser; no HTTP call is visible in our source",
+        reason="the Generic provider sends user audio out, only when chosen and after assert_egress_policy",
         issue=18229,
     ),
     DeclaredEgress(
-        path="autobot-backend/voice_interface.py",
-        symbol="recognize_google",
-        destination="Google Web Speech API (fixed endpoint inside the speech_recognition package)",
+        path="autobot-backend/services/reserve_speech.py",
+        symbol="gTTS",
+        destination="Google Translate TTS (fixed endpoint inside the gtts package)",
         reason=(
-            "user audio sent to an external recogniser. deferred: file owned by "
-            "issue-17855-shared-authority-callers, so the conversion lands after that branch merges"
+            "text sent to an external synthesiser, only when the user chose preferred_tts=gtts; the caller "
+            "asks assert_egress_policy first"
         ),
-        issue=18229,
+        issue=23678,
+    ),
+    DeclaredEgress(
+        path="autobot-backend/llm_shared/providers/bedrock_credentials.py",
+        symbol="client",
+        destination=(
+            "AWS regional Bedrock control-plane and runtime endpoints, chosen by boto3 from the region "
+            "(build_boto3_client refuses a region that is not AWS-region-shaped); no user-supplied URL"
+        ),
+        reason=(
+            "boto3 makes the request inside the SDK, not through the HTTP-client guard. The same client already serves "
+            "BedrockProvider.is_available() (list_foundation_models); model discovery and invocation reuse it (#22896)"
+        ),
+        issue=22896,
     ),
 )

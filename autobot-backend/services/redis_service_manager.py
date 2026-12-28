@@ -480,7 +480,7 @@ class RedisServiceManager:
         """
         Test Redis connectivity via direct Python redis ping.
 
-        Issue #933: Replaces SSH-based redis-cli PING.
+        Issue #933: Replaces running redis-cli over SSH.
 
         Returns:
             Tuple of (connectivity: bool, response_time_ms: float)

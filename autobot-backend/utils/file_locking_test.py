@@ -18,6 +18,7 @@ These tests verify the acceptance criteria:
 """
 
 import asyncio
+import inspect
 import tempfile
 import threading
 import time
@@ -182,7 +183,7 @@ class TestFilesystemMCPPerFileLocking:
         from api import filesystem_mcp
 
         assert hasattr(filesystem_mcp, "_get_file_lock")
-        assert asyncio.iscoroutinefunction(filesystem_mcp._get_file_lock)
+        assert inspect.iscoroutinefunction(filesystem_mcp._get_file_lock)
 
     @pytest.mark.asyncio
     async def test_get_file_lock_returns_lock(self):
@@ -258,7 +259,7 @@ class TestPromptsPyPerFileLocking:
         from api import prompts
 
         assert hasattr(prompts, "_get_prompt_file_lock")
-        assert asyncio.iscoroutinefunction(prompts._get_prompt_file_lock)
+        assert inspect.iscoroutinefunction(prompts._get_prompt_file_lock)
 
     @pytest.mark.asyncio
     async def test_get_prompt_file_lock_returns_lock(self):
@@ -324,7 +325,7 @@ class TestLogsPyPerFileLocking:
         from api import logs
 
         assert hasattr(logs, "_get_log_file_lock")
-        assert asyncio.iscoroutinefunction(logs._get_log_file_lock)
+        assert inspect.iscoroutinefunction(logs._get_log_file_lock)
 
     @pytest.mark.asyncio
     async def test_get_log_file_lock_returns_lock(self):
@@ -469,7 +470,8 @@ class TestConcurrentFileWriteSafety:
                 f"{writer_count} per-file locks were held at the same time"
             )
             for file_num in range(writer_count):
-                assert (Path(tmpdir) / f"file_{file_num}.txt").read_text(encoding="utf-8") == f"Content {file_num}"
+                content = await asyncio.to_thread((Path(tmpdir) / f"file_{file_num}.txt").read_text, encoding="utf-8")
+                assert content == f"Content {file_num}"
 
 
 class TestLockPatternConsistency:

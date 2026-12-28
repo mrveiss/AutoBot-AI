@@ -178,7 +178,9 @@ describe('useComposerVoice', () => {
     const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(ref(''))
     toggleVoiceInput()
     await vi.waitFor(() => expect(showToast).toHaveBeenCalledWith('chat.input.voiceUnsupported', 'warning'))
-    expect(getUserMedia).toHaveBeenCalledWith({ audio: true })
+    expect(getUserMedia).toHaveBeenCalledWith({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    }) // #23312: the shared capture asks for the browser's processing
     expect(stop).toHaveBeenCalled()
     expect(isVoiceRecording.value).toBe(false)
   })

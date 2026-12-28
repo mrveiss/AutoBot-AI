@@ -36,11 +36,12 @@ from typing import FrozenSet, List, Set
 
 PATH_HEALTH = "/health"
 PATH_API_HEALTH = "/api/health"
-PATH_OLLAMA_GENERATE = "/api/generate"
-PATH_OLLAMA_CHAT = "/api/chat"
-PATH_OLLAMA_TAGS = "/api/tags"
-PATH_OLLAMA_PULL = "/api/pull"
-PATH_OLLAMA_EMBEDDINGS = "/api/embeddings"
+# The Ollama paths live in ``ollama_urls``, a leaf the settings can import while they load (#18357).
+from autobot_shared.ollama_urls import PATH_OLLAMA_CHAT as PATH_OLLAMA_CHAT  # noqa: E402, F401  re-export
+from autobot_shared.ollama_urls import PATH_OLLAMA_EMBEDDINGS as PATH_OLLAMA_EMBEDDINGS  # noqa: E402, F401  re-export
+from autobot_shared.ollama_urls import PATH_OLLAMA_GENERATE as PATH_OLLAMA_GENERATE  # noqa: E402, F401  re-export
+from autobot_shared.ollama_urls import PATH_OLLAMA_PULL as PATH_OLLAMA_PULL  # noqa: E402, F401  re-export
+from autobot_shared.ollama_urls import PATH_OLLAMA_TAGS as PATH_OLLAMA_TAGS  # noqa: E402, F401  re-export
 
 # ============================================================================
 # ERROR CONSTANTS
@@ -65,6 +66,8 @@ ERR_INVALID_TOKEN = "Invalid token"  # nosec B105  # user-facing error message s
 # MODEL CONSTANTS (imported from ssot_config)
 # ============================================================================
 
+from autobot_shared import ssot_llm_sampling  # leaf module: the sampling defaults live there (#23428)
+from autobot_shared.backoff import exponential_backoff_delay  # noqa: F401 -- a not-yet-updated backend imports it here
 from autobot_shared.category_defaults import CategoryDefaults  # noqa: F401 -- split out (#19335)
 from autobot_shared.log_dir import resolve_logs_dir
 from autobot_shared.paths import infrastructure_dir  # #20578
@@ -72,10 +75,10 @@ from autobot_shared.ssot_config import CLASSIFICATION_MODEL as SSOT_CLASSIFICATI
 from autobot_shared.ssot_config import DEFAULT_EMBEDDING_MODEL, DEFAULT_LLM_MODEL
 from autobot_shared.ssot_config import INSTRUCTION_MODEL as SSOT_INSTRUCTION_MODEL
 from autobot_shared.ssot_config import LIGHT_PROCESSING_MODEL as SSOT_LIGHT_PROCESSING_MODEL
-from autobot_shared.ssot_config import PROJECT_ROOT as CANONICAL_PROJECT_ROOT
 from autobot_shared.ssot_config import QUALITY_MODEL as SSOT_QUALITY_MODEL
 from autobot_shared.ssot_config import ROUTING_MODEL as SSOT_ROUTING_MODEL
 from autobot_shared.ssot_config import SYSTEM_MODEL as SSOT_SYSTEM_MODEL
+from autobot_shared.ssot_paths import ssot_project_root
 
 FALLBACK_MODEL = DEFAULT_LLM_MODEL
 
@@ -186,8 +189,8 @@ class ModelConfig:
     MODEL_SIZE_MODERATE_THRESHOLD_MB: int = 3000
 
     # Generation parameters
-    DEFAULT_TEMPERATURE: float = 0.7
-    DEFAULT_TOP_P: float = 0.9
+    DEFAULT_TEMPERATURE: float = ssot_llm_sampling.DEFAULT_TEMPERATURE  # env: config.llm_temperature (#23428)
+    DEFAULT_TOP_P: float = ssot_llm_sampling.DEFAULT_TOP_P  # env: config.llm_top_p (#23428)
     DEFAULT_TOP_K: int = 40
     DEFAULT_REPEAT_PENALTY: float = 1.1
     DEFAULT_MAX_TOKENS: int = 2048
@@ -207,6 +210,7 @@ class ModelConfig:
     DEFAULT_MAX_CONCURRENT_REQUESTS: int = 8
     DEFAULT_CACHE_TTL: int = 300  # TTL_5_MINUTES — hardcoded to avoid forward-ref
     DEFAULT_MAX_CHUNKS: int = 1000
+    DEFAULT_MAX_TOTAL_CHUNKS: int = 16000  # all chunks, thinking too: ~1/token = 1000 answer + ~15k thinking (#23416)
 
     # RAG search settings
     RAG_DEFAULT_MAX_RESULTS: int = 5
@@ -258,12 +262,9 @@ class ModelConstants:
     @staticmethod
     def get_ollama_url() -> str:
         """Get Ollama service URL (lazy import to avoid circular imports)."""
-        from config.registry import ConfigRegistry  # noqa: PLC0415
-        from constants.network_constants import NetworkConstants  # noqa: PLC0415
+        from autobot_shared.ssot_config import config as _cfg  # noqa: PLC0415
 
-        host = ConfigRegistry.get("vm.ollama", NetworkConstants.AI_STACK_VM_IP)
-        port = ConfigRegistry.get("port.ollama", str(NetworkConstants.OLLAMA_PORT))
-        return f"http://{host}:{port}"
+        return _cfg.ollama_url  # the one home, which keeps the scheme and path (#18357)
 
     @staticmethod
     def get_lm_studio_url() -> str:
@@ -283,8 +284,7 @@ class ModelConstants:
 # #15912: `MODEL_PRICING_PER_1K_TOKENS` and `MODEL_COSTS_PER_1M_TOKENS` were two
 # more literal price tables here. Both are now views over
 # `autobot_shared.model_pricing.MODEL_PRICING_PER_1M_TOKENS` and are imported from
-# that module. They are not re-exported here for the same circular-import reason
-# the note above gives for the canonical table.
+# that module, not re-exported here for the circular-import reason noted above.
 #
 # They were kept in step by hand and had stopped being: the per-1K table priced
 # `gpt-4o` at 5.00/15.00 and `gpt-3.5-turbo` at 1.50/2.00 per 1M, against
@@ -328,8 +328,8 @@ def get_model_endpoint(provider: str) -> str:
 class PathConstants:
     """Centralized path constants"""
 
-    PROJECT_ROOT: Path = CANONICAL_PROJECT_ROOT  # #13149: was Path(__file__).parent.parent
-    CONFIG_DIR: Path = infrastructure_dir(fallback_root=CANONICAL_PROJECT_ROOT) / "shared" / "config"  # #20578
+    PROJECT_ROOT: Path = ssot_project_root()  # #13149: was Path(__file__).parent.parent
+    CONFIG_DIR: Path = infrastructure_dir(fallback_root=PROJECT_ROOT) / "shared" / "config"  # #20578
     DATA_DIR: Path = PROJECT_ROOT / "data"
     LOGS_DIR: Path = resolve_logs_dir()  # #20894: never inside the source tree
     DOCS_DIR: Path = PROJECT_ROOT / "docs"
@@ -378,11 +378,10 @@ class RedisKeyConstants:
     CHAT_RECENT: str = "chat:recent"
     CHAT_FOLDERS: str = "chat:folders:{username}"
     LLM_MODELS_CACHE: str = "llm_models"
-    # #13303: single source for the `{user, assistant}` pair-history prefix —
-    # was duplicated inline in chat_workflow/conversation.py, as
-    # tasks/chat_retention.py's own module constant, and again in
-    # chat_history/session_reply_backfill.py.
+    # #13303: single source for the `{user, assistant}` pair-history prefix (was duplicated in
+    # chat_workflow/conversation.py, tasks/chat_retention.py and chat_history/session_reply_backfill.py).
     CHAT_CONVERSATION_PREFIX: str = "chat:conversation:"
+    CHAT_DELETED_PREFIX: str = "chat:deleted:"  # #23333: delete tombstone; the cache writer refuses while it exists
 
 
 REDIS_KEY = RedisKeyConstants()
@@ -597,11 +596,6 @@ class TimingConstants:
     KB_INIT_DELAY = 3.0
 
 
-def exponential_backoff_delay(attempt: int, base: float = 2.0, cap: float = 60.0) -> float:
-    """Return capped exponential backoff delay in seconds."""
-    return min(base**attempt, cap)
-
-
 class RetryConfig:
     """Retry configuration constants."""
 
@@ -629,7 +623,7 @@ class LLMDefaults:
     MINIMAL_MAX_TOKENS = 10
     SHORT_MAX_TOKENS = 50
     COMMAND_MAX_TOKENS = 75
-    DEFAULT_MAX_TOKENS = 100
+    BRIEF_ANSWER_MAX_TOKENS = 100  # one extracted fact, or an NPU request that names no limit (#19730)
     RETRIEVAL_MAX_TOKENS = 150
     ANALYSIS_MAX_TOKENS = 200
     CONCISE_MAX_TOKENS = 256
@@ -642,7 +636,7 @@ class LLMDefaults:
     VERY_LONG_MAX_TOKENS = 4000
     KNOWLEDGE_MAX_TOKENS = 2048
     DEFAULT_TEMPERATURE = ModelConfig.DEFAULT_TEMPERATURE  # one value, two names (#19730)
-    DEFAULT_TOP_P = 0.9
+    DEFAULT_TOP_P = ModelConfig.DEFAULT_TOP_P  # one value, two names (#23428)
     DEFAULT_CONCURRENT_WORKERS = 3
 
 

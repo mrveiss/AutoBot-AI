@@ -18,12 +18,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
 from autobot_shared.async_compat import run_or_schedule
+from autobot_shared.container_hardening import execution_hardening_cli_flags
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.regex_whitespace import NOT_WS, WS, WS_CHARS
 from autobot_shared.status_enums import CommandRisk
 from command_run_policy import CommandRunPolicy
 from constants.network_constants import NetworkConstants
 from secure_command_results import CommandResultBuilders
+from security.argument_risk import DANGEROUS_ENV_VARS as _DANGEROUS_ENV_VARS
+from security.argument_risk import argument_aware_risk as _check_argument_aware_risk
 from security.command_patterns import (
     FORBIDDEN_COMMANDS,
     HIGH_RISK_COMMANDS,
@@ -34,6 +37,7 @@ from security.command_patterns import (
     check_dangerous_patterns,
 )
 from security.command_segments import command_segments, unparsed_segment_reasons
+from security.container_cli_check import piped_shell_findings
 from services.tool_output_filter import get_tool_output_filter
 from utils.command_utils import execute_shell_command
 
@@ -54,149 +58,13 @@ _SQ, _DQ = f"'[^'{WS_CHARS}]*{WS}[^']*'", f'"[^"{WS_CHARS}]*{WS}[^"]*"'
 _ENV_VAR_PREFIX_RE = re.compile(
     rf"^{WS}*(?:[A-Za-z_][A-Za-z0-9_]*=(?:{_SQ}|{_DQ}|(?!{_SQ}{WS})(?!{_DQ}{WS}){NOT_WS}*){WS}+)+"
 )
-_DANGEROUS_ENV_VARS = frozenset(
-    {
-        # Linker / loader hijack
-        "LD_PRELOAD",
-        "LD_LIBRARY_PATH",
-        "LD_AUDIT",
-        "DYLD_INSERT_LIBRARIES",
-        "DYLD_LIBRARY_PATH",
-        # Path / executable resolution
-        "PATH",
-        # Shell parsing / startup
-        "IFS",
-        "BASH_ENV",
-        "ENV",
-        "PROMPT_COMMAND",
-        # #7406: SHELL controls which interpreter `sudo -E` (and other env-
-        # preserving wrappers) invoke — `SHELL=/bin/sh; sudo -E sh` is a
-        # real escalation chain.
-        "SHELL",
-        # Interpreter library paths
-        "PYTHONPATH",
-        "PERL5LIB",
-        "RUBYLIB",
-        "NODE_PATH",
-        "GEM_PATH",
-        # Process tracing
-        "LD_DEBUG",
-    }
-)
 
-
-# #7384: argument-aware risk for tools whose base command is allowlisted
-# but whose flags / arguments elevate them to attack vectors.
-# Same family as #7375 (env-var prefix) — the base command (`docker`,
-# `find`, `dig`) lookup says SAFE/MODERATE, but specific argument shapes
-# turn them into container-escape, SUID-recon, or DNS-tunneling vectors.
-_DOCKER_ESCAPE_FLAGS = (
-    "--privileged",
-    "--net=host",
-    "--network=host",
-    "--pid=host",
-    "--ipc=host",
-    "--uts=host",
-    "--userns=host",
-    "--cap-add",
-    "-v /:",
-    "--volume=/:",
-    "--device=",
-    "--security-opt=seccomp=unconfined",
-    "--security-opt=apparmor=unconfined",
-)
-# `find` argument shapes that signal SUID / setgid recon — used to locate
-# privilege-escalation primitives. The wrapped `find` itself is benign
-# (allowlisted MODERATE); these argument shapes elevate to HIGH.
-_FIND_SUID_RECON_PATTERNS = (
-    "-perm -4000",  # setuid bit (-4000)
-    "-perm -2000",  # setgid bit (-2000)
-    "-perm -u+s",  # setuid (symbolic)
-    "-perm -g+s",  # setgid (symbolic)
-    "-perm /4000",
-    "-perm /2000",
-)
-# DNS-recon / DNS-tunneling vectors. Real attacker techniques for
-# infiltration channels and external host enumeration. Worth at least
-# MODERATE so they're audit-logged.
-_DNS_RECON_COMMANDS = frozenset({"dig", "nslookup", "host", "whois", "drill"})
 
 # #7406: chained-command detection picks the strictest risk across sub-commands.
 # #13845: the ordering now comes from ``CommandRisk.rank``, derived from the
 # enum's own declaration order. The string table this replaces listed five
 # members by hand and so silently rated ``DANGEROUS`` as unknown once the two
 # risk enums were unioned.
-
-
-def _check_argument_aware_risk(command: str) -> Tuple["CommandRisk", List[str]] | None:
-    """#7384: detect attack vectors that base-command lookup misses.
-
-    Returns ``(risk, reasons)`` for argument-shape-elevated commands,
-    or ``None`` if no argument-aware rule fires. The caller short-circuits
-    risk assessment so the more-specific reason wins over the generic
-    base-command classification.
-    """
-    # Tokenise once; we use string membership for flag checks but a
-    # token list for first-token (DNS) detection.
-    try:
-        tokens = shlex.split(command)
-    except ValueError:
-        # Malformed quoting; let the standard path handle it.
-        return None
-    if not tokens:
-        return None
-
-    # 1. Docker escape flags — `docker run --privileged …` etc.
-    if tokens[0] == "docker":
-        flagged_docker: List[str] = []
-        # Cheap substring check for compound flags (`-v /:`, `--cap-add SYS_ADMIN`).
-        for flag in _DOCKER_ESCAPE_FLAGS:
-            if flag in command:
-                flagged_docker.append(flag)
-        # `--cap-add` may appear with `=` or as a separate arg — if any
-        # token equals it AND a sibling token is supplied, count as flag.
-        if "--cap-add" in tokens or any(t.startswith("--cap-add=") for t in tokens):
-            if "--cap-add" not in flagged_docker:
-                flagged_docker.append("--cap-add")
-        if flagged_docker:
-            return (
-                CommandRisk.FORBIDDEN,
-                [f"Docker escape flag: {flag}" for flag in flagged_docker],
-            )
-
-    # 2. `find` SUID / setgid recon.
-    if tokens[0] == "find":
-        for pattern in _FIND_SUID_RECON_PATTERNS:
-            if pattern in command:
-                return (CommandRisk.HIGH, [f"SUID/setgid recon: {pattern}"])
-
-    # 3. DNS recon — first token (no env-var prefix has reached here, so
-    # tokens[0] is the actual base command).
-    if tokens[0] in _DNS_RECON_COMMANDS:
-        return (
-            CommandRisk.MODERATE,
-            [f"DNS-recon command: {tokens[0]} (audit-logged)"],
-        )
-
-    # 4. #7406: `export VAR=value` shell-builtin form. Sibling of the
-    # prefix-form #7375 check — same dangerous-var list, different syntax.
-    # `export PATH=/x; ls` persists the var in the current shell so every
-    # subsequent command runs with the attacker-controlled PATH.
-    if tokens[0] == "export":
-        for token in tokens[1:]:
-            if "=" not in token:
-                continue
-            # Strip trailing shell separators (`;`, `&`, `&&`, etc.) that
-            # shlex.split keeps glued to the value (e.g. `SHELL=/bin/sh;`).
-            value_part = token.split("=", 1)[1].rstrip(";&|")
-            var = token.split("=", 1)[0]
-            if var in _DANGEROUS_ENV_VARS:
-                return (
-                    CommandRisk.FORBIDDEN,
-                    [f"export of dangerous env-var: {var}={value_part!r}"],
-                )
-
-    return None
 
 
 def _check_dangerous_env_var_prefix(command: str) -> List[str] | None:
@@ -382,14 +250,10 @@ class SecureCommandExecutor(CommandResultBuilders):
         if not config.permission.enabled:
             return None
 
-        if self._permission_matcher is None:
-            try:
-                from services.permission_matcher import PermissionMatcher
+        if self._permission_matcher is None:  # an import failure is the caller's to handle: it asks
+            from services.permission_matcher import PermissionMatcher
 
-                self._permission_matcher = PermissionMatcher(is_admin=self.is_admin)
-            except ImportError as e:
-                logger.warning(f"Permission matcher not available: {e}")
-                return None
+            self._permission_matcher = PermissionMatcher(is_admin=self.is_admin)
 
         return self._permission_matcher
 
@@ -498,17 +362,16 @@ class SecureCommandExecutor(CommandResultBuilders):
             - action is "allow", "ask", "deny", or None (for default/risk-based)
             - rule_info contains matched rule details or None
         """
-        matcher = self._get_permission_matcher()
-        if not matcher:
-            return None, None
-
         try:
+            matcher = self._get_permission_matcher()
+            if not matcher:
+                return None, None
             result, rule = matcher.match(tool, command)
             return await self._process_permission_match(result, rule, command, tool)
 
-        except Exception as e:
-            logger.error(f"Permission rule check failed: {e}")
-            return None, None
+        except Exception as e:  # unchecked is not allowed: a person decides
+            logger.error(f"Permission rule check failed, so the command needs approval: {e}")
+            return "ask", self._build_rule_info("ask", None, "Permission rules could not be checked")
 
     async def _check_approval_memory(self, command: str, tool: str = "Bash") -> bool:
         """
@@ -641,10 +504,10 @@ class SecureCommandExecutor(CommandResultBuilders):
     def _assess_chained_risk(self, command: str, segments: List[str]) -> tuple[CommandRisk, List[str]]:
         """The strictest risk across ``segments`` (#7406, #19462).
 
-        Whole-line patterns run first: some (a fork bomb) span the separators
-        the split removes.
+        Whole-line patterns run first: some (a fork bomb) span the separators the split removes.
         """
         dangerous = self._check_dangerous_patterns(command) + unparsed_segment_reasons(segments)
+        dangerous += piped_shell_findings(command)  # a shell fed by a pipe: the segments alone cannot show it (#22929)
         if dangerous:
             return CommandRisk.FORBIDDEN, [f"Dangerous pattern: {p}" for p in dangerous]
         assessed = [(segment, *self.assess_command_risk(segment)) for segment in segments]
@@ -682,16 +545,12 @@ class SecureCommandExecutor(CommandResultBuilders):
         if len(segments) > 1 or (segments and segments[0] != command):
             return self._assess_chained_risk(command, segments)
 
-        # #7384: argument-aware risk for tools whose base command is
-        # allowlisted but whose flags / arguments elevate them to attack
-        # vectors — `docker run --privileged`, `find -perm -4000`, `dig`.
-        # Same family as the env-var check above; runs before base-command
-        # lookup so the more-specific reason wins.
-        arg_aware = _check_argument_aware_risk(command)
-        if arg_aware is not None:
-            return arg_aware
-
+        # #7384: argument-aware risk (`docker run --privileged`, `find -perm -4000`, `dig`) beats the base-command
+        # lookup so the more-specific reason wins; a configured forbidden command is never rated down to HIGH/SAFE.
         base_command = self._extract_command_name(command)
+        arg_aware = _check_argument_aware_risk(command)
+        if arg_aware and (arg_aware[0] is CommandRisk.FORBIDDEN or base_command not in self.policy.forbidden_commands):
+            return arg_aware
 
         if not base_command:
             return CommandRisk.FORBIDDEN, ["Empty or malformed command"]
@@ -710,7 +569,7 @@ class SecureCommandExecutor(CommandResultBuilders):
         # Unknown command - treat as moderate risk
         return CommandRisk.MODERATE, [f"Unknown command: {base_command}"]
 
-    async def _request_approval(self, command: str, risk: CommandRisk, reasons: List[str]) -> bool:
+    async def _request_approval(self, command: str, risk: CommandRisk, reasons: List[str], ask: bool = False) -> bool:
         """Request user approval for command execution"""
         if self.require_approval_callback:
             approval_data = {
@@ -718,10 +577,10 @@ class SecureCommandExecutor(CommandResultBuilders):
                 "risk": risk.value,
                 "reasons": reasons,
                 "timestamp": asyncio.get_running_loop().time(),
+                "permission_ask": ask,  # an ask rule matched: only a person approves (#17852)
             }
             return await self.require_approval_callback(approval_data)
 
-        # If no callback, log and deny by default for safety
         logger.warning("No approval callback set. Denying command: %s", command)
         return False
 
@@ -732,11 +591,7 @@ class SecureCommandExecutor(CommandResultBuilders):
             "docker",
             "run",
             "--rm",  # Remove container after execution
-            "--read-only",  # Read-only root filesystem
-            "--network",
-            "none",  # No network access
-            "--memory",
-            "512m",  # Memory limit
+            *execution_hardening_cli_flags(memory_limit="512m"),  # none-network, read-only, caps dropped
             "--cpus",
             "1.0",  # CPU limit
             "--user",
@@ -750,7 +605,7 @@ class SecureCommandExecutor(CommandResultBuilders):
             "-c",
             command,
         ]
-        return " ".join(docker_cmd)
+        return shlex.join(docker_cmd)
 
     async def _handle_forbidden_command(
         self,
@@ -815,7 +670,7 @@ class SecureCommandExecutor(CommandResultBuilders):
             return self._build_blocked_result(risk, reasons, "Command requires approval and was refused")
 
         if needs_approval:
-            approved = await self._request_approval(command, risk, reasons)
+            approved = await self._request_approval(command, risk, reasons, permission_action == "ask")
             log_entry["approved"] = approved
 
             if not approved:

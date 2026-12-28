@@ -18,6 +18,7 @@ import pytest
 
 from autobot_shared.logging_once import reset_log_once
 from services import provider_key_vault as pkv
+from testkit.fake_async_session import FakeAsyncSession
 
 _IMAGE = ("OPENAI_API_KEY", "FLUX_API_KEY", "STABILITY_API_KEY")
 _ENV_VALUE = "env-value-d41d8cd9"  # pragma: allowlist secret
@@ -200,6 +201,14 @@ def test_a_str_subclass_cannot_spoof_membership() -> None:
         pkv.resolve_image_provider_key(_SpoofStr("SLACK_BOT_TOKEN"))
 
 
+async def _mirror(name: str, value: str) -> bool:
+    """A capture through its real caller, which commits and only then publishes to the cache (#23169)."""
+    with patch(
+        "user_management.database.get_async_session_factory", return_value=MagicMock(return_value=FakeAsyncSession())
+    ):
+        return await pkv.mirror_provider_key_best_effort(name, value, None)
+
+
 @pytest.mark.asyncio
 async def test_a_capture_refreshes_the_cache_when_env_is_unset(caplog) -> None:
     pkv._hydrated_keys["FLUX_API_KEY"] = "old-value"  # pragma: allowlist secret
@@ -209,7 +218,7 @@ async def test_a_capture_refreshes_the_cache_when_env_is_unset(caplog) -> None:
         patch("services.envelope_secrets_service.EnvelopeSecretsService", return_value=service),
         caplog.at_level(logging.DEBUG),
     ):
-        assert await pkv.capture_provider_key(MagicMock(), name="FLUX_API_KEY", plaintext=_VAULT_VALUE, created_by=None)
+        assert await _mirror("FLUX_API_KEY", _VAULT_VALUE)
     assert pkv.resolve_image_provider_key("FLUX_API_KEY") == _VAULT_VALUE
     assert _VAULT_VALUE not in caplog.text
 
@@ -222,5 +231,5 @@ async def test_a_capture_wins_even_when_env_holds_the_name(monkeypatch) -> None:
         patch.object(pkv, "_find_system_secret_id", AsyncMock(return_value="sid")),
         patch("services.envelope_secrets_service.EnvelopeSecretsService", return_value=service),
     ):
-        await pkv.capture_provider_key(MagicMock(), name="FLUX_API_KEY", plaintext=_VAULT_VALUE, created_by=None)
+        await _mirror("FLUX_API_KEY", _VAULT_VALUE)
     assert pkv.resolve_image_provider_key("FLUX_API_KEY") == _VAULT_VALUE

@@ -14,7 +14,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from autobot_shared.api_routing.router_prefixes import resolve_registry_target_prefixes, resolve_registry_targets
+from autobot_shared.api_routing.router_prefixes import (
+    imported_module_file,
+    resolve_registry_target_prefixes,
+    resolve_registry_targets,
+)
 
 _CHILD = "from fastapi import APIRouter\nrouter = APIRouter(prefix='/sessions')\n"
 
@@ -80,3 +84,22 @@ def test_one_alias_included_at_two_prefixes_is_served_at_both(tmp_path):
     prefixes = resolve_registry_target_prefixes(tmp_path, [("api.chat", "/chat")])[child]
     assert prefixes == ["/chat/v1/a", "/chat/v1/b"]
     assert resolve_registry_targets(tmp_path, [("api.chat", "/chat")])[child] == "/chat/v1/a"
+
+
+def test_a_router_included_through_a_relative_import_is_served(tmp_path):
+    """``from .read_routes import router as read_router`` names the sibling file, not one under the backend root."""
+    _write(
+        tmp_path,
+        "services/flow/routes.py",
+        "from fastapi import APIRouter\nfrom .read_routes import router as read_router\n"
+        "router = APIRouter()\nrouter.include_router(read_router)\n",
+    )
+    child = _write(tmp_path, "services/flow/read_routes.py", _CHILD)
+    assert resolve_registry_targets(tmp_path, [("services.flow.routes", "/flow")])[child] == "/flow"
+
+
+def test_a_relative_import_climbs_one_package_per_extra_dot(tmp_path):
+    importer = tmp_path / "services" / "flow" / "routes.py"
+    assert imported_module_file(tmp_path, importer, ".x") == tmp_path / "services" / "flow" / "x.py"
+    assert imported_module_file(tmp_path, importer, "..pkg.x") == tmp_path / "services" / "pkg" / "x.py"
+    assert imported_module_file(tmp_path, importer, "api.x") == tmp_path / "api" / "x.py"

@@ -60,6 +60,15 @@
     scrape_token_env_files: ["{{ backend_env_dest }}", "{{ autobot_backend_env_file }}"]
   tags: ['backend', 'env']
 
+- name: "Backend | Keep the deployed Alertmanager webhook secret (#23809)"
+  ansible.builtin.include_tasks:
+    file: ../../../_shared/tasks/keep_alertmanager_webhook_credential.yml
+    apply:
+      tags: ['backend', 'env']
+  vars:
+    webhook_secret_env_files: ["{{ backend_env_dest }}", "{{ autobot_backend_env_file }}"]
+  tags: ['backend', 'env']
+
 # #19051: without this the updater rendered the role default "" for the root key.
 - name: "Backend | Read the secrets root key from slm-secrets.env (#14758, #19051)"
   ansible.builtin.include_tasks:
@@ -71,6 +80,22 @@
 - name: "Backend | Read the encryption key (#19864)"
   ansible.builtin.include_tasks:
     file: read_encryption_key.yml
+    apply:
+      tags: ['backend', 'config', 'env']
+  tags: ['backend', 'config', 'env']
+
+# #23110: the Company OS secrets master key, from the same slm-secrets.env.
+- name: "Backend | Read the Company OS secrets master key (#23110)"
+  ansible.builtin.include_tasks:
+    file: read_llc_secret_master_key.yml
+    apply:
+      tags: ['backend', 'config', 'env']
+  tags: ['backend', 'config', 'env']
+
+# #23105: the session workspaces root the env points at.
+- name: "Backend | Ensure the session workspaces root (#23105)"
+  ansible.builtin.include_tasks:
+    file: ensure_workspaces_dir.yml
     apply:
       tags: ['backend', 'config', 'env']
   tags: ['backend', 'config', 'env']
@@ -93,6 +118,29 @@
     app_log_dir_group: "{{ backend_group }}"
   tags: ['backend', 'env']
 
+# #23858: the template names the fleet CA only when the file is there. Without this look an update never
+# named it, and took it out of an .env that had it.
+- name: "Backend | Stat the TLS certs (#7272, #23858)"
+  ansible.builtin.include_tasks:
+    file: ../../../_shared/tasks/stat_tls_certs.yml
+    apply:
+      tags: ['backend', 'env']
+  vars:
+    tls_cert_dir: "{{ backend_tls_cert_dir }}"
+  tags: ['backend', 'env']
+
+- name: "Backend | Keep the Redis address in use, or take the fleet's (#24030)"
+  ansible.builtin.include_tasks:
+    file: ../../../_shared/tasks/keep_redis_address.yml
+    apply:
+      tags: ['backend', 'env']
+  vars:
+    redis_address_for: backend
+    redis_address_var: backend_redis_host
+    redis_address_files:
+      - "{{ backend_env_dest }}"
+  tags: ['backend', 'env']
+
 - name: "Backend | Render .env from template (#12871)"
   ansible.builtin.template:
     src: backend.env.j2
@@ -102,6 +150,7 @@
     group: "{{ backend_env_group }}"
   diff: false  # the env carries secrets (#20941)
   become: true
+  when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
   tags: ['backend', 'env']
   vars:
     internal_api_key_render: "{{ (internal_api_key_by_file | default({})).get(backend_env_dest, internal_api_key_resolved | default(autobot_internal_api_key)) }}"  # #20750: the file keeps its key

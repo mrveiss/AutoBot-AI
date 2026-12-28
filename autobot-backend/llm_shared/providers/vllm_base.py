@@ -13,12 +13,14 @@ Moved from llm_providers/ as part of Phase 2 consolidation (MVA-178 / GH#7637).
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
-from llm_shared.models import LLMRequest, LLMResponse
+from llm_shared.models import VLLM_UNSET_TOP_P, LLMRequest, LLMResponse, vllm_top_p
 from llm_shared.structured_output import StructuredOutputMode, guided_json_schema
 from llm_shared.types import ProviderType
+from services.vault_bound_key import SCOPED_CREDENTIALS_KEY
 
 from ..base_provider import BaseProvider
 from .vllm import VLLMProvider
@@ -42,6 +44,7 @@ class VLLMBaseProvider(BaseProvider):
 
     def __init__(self, settings: Dict[str, Any] | None = None) -> None:
         super().__init__(settings)
+        self._refuse_a_run_built_provider()
         if not self.settings or "model" not in self.settings:
             raise ValueError('VLLMBaseProvider requires "model" in settings')
 
@@ -64,6 +67,11 @@ class VLLMBaseProvider(BaseProvider):
             except Exception as exc:
                 logger.error("Failed to initialize vLLM provider: %s", exc)
                 raise
+
+    def _refuse_a_run_built_provider(self) -> None:
+        """The engine runs inside the server, so what it loads is the operator's choice, not a run's (#23885)."""
+        if self.settings.get(SCOPED_CREDENTIALS_KEY):
+            raise ValueError("vLLM cannot be used with a run's own settings: the operator configures its engine")
 
     async def _chat_completion_impl(self, request: LLMRequest) -> LLMResponse:
         """Execute a chat completion request via vLLM."""
@@ -117,6 +125,17 @@ class VLLMBaseProvider(BaseProvider):
         """
         return str(raw["message"]["content"])
 
+    def model_sent_for(self, request: LLMRequest) -> str:
+        """The loaded model: the engine answers with it whatever model the request names (#23834)."""
+        return str(self.settings["model"])
+
+    @classmethod
+    def request_as_sent(cls, request: LLMRequest) -> LLMRequest:
+        """*request* carrying the sampling values the engine really gets, for whoever has to key on them (#23499)."""
+        sent = cls._inference_kwargs(request)
+        names = ("temperature", "max_tokens", "top_p", "frequency_penalty", "presence_penalty", "stop")
+        return dataclasses.replace(request, **{name: sent[name] for name in names})
+
     @staticmethod
     def _inference_kwargs(request: LLMRequest) -> Dict[str, Any]:
         """Assemble the vLLM sampling kwargs for *request*.
@@ -126,15 +145,20 @@ class VLLMBaseProvider(BaseProvider):
         structured-output mode -- the flag used to stop at this boundary.
         """
         # Issue #4524: only apply chat_template when explicitly set
+        # Sampling policy (#23502): ``metadata.api_kwargs`` overrides the request's own fields; the request's
+        # ``temperature`` is the resolved default (#23428); an unset ``top_p`` (None) falls back to VLLM_UNSET_TOP_P.
         api_kwargs = request.metadata.get("api_kwargs", {})
+        request_top_p = request.top_p if request.top_p is not None else VLLM_UNSET_TOP_P
+        # Only a caller's own cap replaces the engine default; a task default is not a cap to send (#23416, #23832).
+        own_cap = request.max_tokens if request.max_tokens_explicit and request.max_tokens else 512
         kwargs: Dict[str, Any] = {
-            "temperature": api_kwargs.get("temperature", 0.7),
-            "max_tokens": api_kwargs.get("max_tokens", 512),
-            "top_p": api_kwargs.get("top_p", 0.95),
+            "temperature": api_kwargs.get("temperature", request.temperature),
+            "max_tokens": api_kwargs.get("max_tokens", own_cap),
+            "top_p": vllm_top_p(api_kwargs.get("top_p", request_top_p)),
             "top_k": api_kwargs.get("top_k", -1),
-            "frequency_penalty": api_kwargs.get("frequency_penalty", 0.0),
-            "presence_penalty": api_kwargs.get("presence_penalty", 0.0),
-            "stop": api_kwargs.get("stop", None),
+            "frequency_penalty": api_kwargs.get("frequency_penalty", request.frequency_penalty),
+            "presence_penalty": api_kwargs.get("presence_penalty", request.presence_penalty),
+            "stop": api_kwargs.get("stop", request.stop),
         }
         chat_template = request.metadata.get("chat_template")
         if chat_template:

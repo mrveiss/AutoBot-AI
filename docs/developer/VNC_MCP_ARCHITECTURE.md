@@ -63,8 +63,30 @@ AutoBot now provides complete VNC observation capabilities through the **Model C
 - `GET  /api/vnc-proxy/{type}/status` - Check VNC availability
 
 **VNC Types**:
-- `desktop` - Main machine desktop VNC (<backend-ip>:6080)
+- `desktop` - The desktop VM: the VNC node registered with the SLM (resolved per connection by
+  `api/vnc_host_target.py`; there is no main-machine fallback since #22191/#22211)
 - `browser` - Browser VM Playwright VNC (<browser-ip>:6080)
+
+**Shared relay core** (`autobot_shared/vnc_relay.py`, `autobot_shared/vnc_rfb_auth.py`, #22144): the RFB
+handshake bridge (the proxy answers the real server's password challenge and offers the browser
+security-type "None"), the byte streams and the two forwarders live once in `autobot_shared`, and both
+this proxy and the SLM's proxy below import them. The backend-specific parts are injected: the upstream
+socket (`UpstreamChannel`: aiohttp here, `websockets` in the SLM) and the password lookup (`get_password`).
+
+**SLM proxy** (`autobot-slm-backend/api/vnc_proxy.py`, #22144): the SLM console reaches a fleet node's VNC
+through its own origin, because its strict CSP (`connect-src 'self'`) blocks a direct `wss://<node>:<port>`.
+
+- `WS  <prefix>/ws/vnc/{credential_id}` (`<prefix>` is `SLM_PUBLIC_API_PREFIX`, `/slm/api` behind nginx, which
+  carries it through the existing `/slm/api/ws/` location) - relays to that credential's node websockify.
+- The client sends only `credential_id`. The node address, websockify port and VNC password come from the SLM's
+  `NodeCredential` and `Node` rows (`services/vnc_proxy_target.py`), never from the request, so it is not an open relay.
+- The socket is authenticated first (`_authenticate_websocket_token`), then must be an admin session holding
+  `service.management`, as the VNC credential routes require. An unknown, inactive or foreign id closes `4404`.
+  The backend service token is refused (`4003`). The JWT is accepted only in the `bearer` subprotocol, never
+  `?token=` (`4001`), so it stays out of the nginx access log.
+- The upstream connect passes `assert_egress_policy` (the credential origins are registered as internal origins)
+  and refuses redirects. TLS to the node is verified unless `SLM_VERIFY_SSL=false`, as every SLM node call.
+- `vnc_credentials` returns this relative path as `websocket_url`, never the node address.
 
 **Observation Recording**:
 ```python

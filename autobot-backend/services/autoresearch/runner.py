@@ -15,13 +15,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import tempfile
 import time
 from pathlib import Path
 from typing import Dict, List, Sequence, Tuple
 
+from autobot_shared.container_hardening import EXECUTION_SCRATCH_PATH, execution_hardening_cli_flags
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.subprocess_reap import kill_and_reap
 
 from .config import AutoResearchConfig
 from .models import Experiment, ExperimentResult, ExperimentState, ExperimentTask, PromptScoreResult
@@ -328,8 +331,7 @@ class ExperimentRunner:
             )
         except asyncio.TimeoutError:
             if self._current_process:
-                self._current_process.kill()
-                await self._current_process.wait()
+                await kill_and_reap(self._current_process, bounded=True)
             wall_time = time.monotonic() - start
             return ExperimentResult(
                 error_message=(f"Training timed out after " f"{self.config.default_training_timeout}s"),
@@ -401,10 +403,8 @@ class ExperimentRunner:
             "--rm",
             "--name",
             container_name,
-            "--network",
-            "none",
-            "--memory",
-            self.config.docker_memory_limit,
+            *execution_hardening_cli_flags(memory_limit=self.config.docker_memory_limit),
+            *self._unprivileged_user_flags(),
             "--cpus",
             str(self.config.docker_cpu_limit),
             "-v",
@@ -415,6 +415,15 @@ class ExperimentRunner:
         cmd.extend(env_flags)
         cmd.append(self.config.docker_image)
         return cmd
+
+    @staticmethod
+    def _unprivileged_user_flags() -> list[str]:
+        """Run as the caller's uid/gid with the scratch tmpfs as HOME.
+
+        ``cap_drop=ALL`` removes DAC_OVERRIDE, so container root could no longer write the
+        host-owned output directory; the same uid/gid can.
+        """
+        return ["--user", f"{os.getuid()}:{os.getgid()}", "--env", f"HOME={EXECUTION_SCRATCH_PATH}"]
 
     @staticmethod
     def _validate_mount_path(path: Path) -> None:
@@ -447,8 +456,7 @@ class ExperimentRunner:
                         "Failed to docker kill container %s after timeout",
                         self._current_container_name,
                     )
-            self._current_process.kill()
-            await self._current_process.wait()
+            await kill_and_reap(self._current_process, bounded=True)
 
         return ExperimentResult(
             error_message=(f"Docker experiment timed out after {self.config.docker_timeout}s"),

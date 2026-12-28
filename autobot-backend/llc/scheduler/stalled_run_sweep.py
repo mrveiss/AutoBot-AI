@@ -58,12 +58,11 @@ removed is a separate question with its own evidence, and it is asked in
 ``llc.services.workspace_disposal``.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from celery import shared_task
-from sqlalchemy import func, select
+from sqlalchemy import select
 
-from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.worker_loop import run_in_worker_loop
 from llc.models.enums import LLCRunStatus, WorkItemStatus
@@ -75,6 +74,7 @@ from llc.services.run_checkouts import (
     drop_released_fences,
     release_checkouts_for_run,
 )
+from llc.services.run_liveness import run_age_anchor, stall_cutoff, stall_timeout_seconds
 from llc.services.workspace_lease import release_for_run
 from user_management.database import get_async_session_factory
 from utils.celery_reliability import (
@@ -85,12 +85,6 @@ from utils.celery_reliability import (
 )
 
 logger = get_logger(__name__)
-
-# Env-var-backed, never a literal at the call site. Six hours is longer than any
-# adapter run observed to date and short enough that an abandoned run is noticed
-# the same working day. Lower it and long legitimate runs get killed; raise it and
-# the failure it exists to catch stays invisible for longer.
-STALL_TIMEOUT_SECONDS = env_int("LLC_RUN_STALL_TIMEOUT_SECONDS", 6 * 60 * 60)
 
 #: Written to ``error`` for the human-readable detail. It is no longer the only
 #: thing distinguishing a stall from an adapter timeout — ``STALLED`` is — so a
@@ -128,23 +122,6 @@ def run_stalled_run_sweep(self: object) -> dict:  # type: ignore[type-arg]
     return run_in_worker_loop(_async_sweep())
 
 
-def stall_cutoff(now: datetime | None = None) -> datetime:
-    """The instant before which a non-terminal run counts as stalled.
-
-    Public because ``run_status`` asks the same question (#19582 review): a run this
-    sweep would close out no longer counts as the agent being busy.
-    """
-    return (now or datetime.now(timezone.utc)) - timedelta(seconds=STALL_TIMEOUT_SECONDS)
-
-
-def run_age_anchor(entity=LLCHeartbeatRun):  # noqa: ANN001,ANN201 - an ORM entity or alias
-    """How old a run is: ``started_at``, else ``created_at`` for one never picked up.
-
-    One definition for this sweep and ``run_status``'s busy check (#19582 review).
-    """
-    return func.coalesce(entity.started_at, entity.created_at)
-
-
 def _stalled_candidates(cutoff: datetime):
     """The rows this sweep may close out, as one statement.
 
@@ -177,7 +154,7 @@ def _stalled_candidates(cutoff: datetime):
 def _mark_stalled(run: LLCHeartbeatRun) -> None:
     run.status = LLCRunStatus.STALLED.value
     run.finished_at = datetime.now(timezone.utc)
-    run.error = STALL_ERROR.format(seconds=STALL_TIMEOUT_SECONDS)
+    run.error = STALL_ERROR.format(seconds=stall_timeout_seconds())
 
 
 async def _release_held(session, run: LLCHeartbeatRun, report: dict, fences: list[ReleasedCheckout]) -> None:
@@ -209,7 +186,7 @@ async def _async_sweep() -> dict:
     logger.info(
         "Stalled-run sweep closed out %d run(s) older than %ds; released %d workspace lease(s) and %d checkout(s)",
         report["stalled"],
-        STALL_TIMEOUT_SECONDS,
+        stall_timeout_seconds(),
         report["workspace_leases"],
         report["checkouts"],
     )
@@ -218,7 +195,7 @@ async def _async_sweep() -> dict:
 
 __all__ = [
     "run_stalled_run_sweep",
-    "STALL_TIMEOUT_SECONDS",
+    "stall_timeout_seconds",
     "STALL_ERROR",
     "STALL_RELEASE_REASON",
     "STALL_CHECKOUT_REASON",

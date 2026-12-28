@@ -53,6 +53,7 @@ from autobot_shared.logging_once import log_once
 logger = get_logger(__name__)
 
 ROOT_KEY_ENV = "AUTOBOT_SECRETS_ROOT_KEY"
+PREVIOUS_ROOT_KEY_ENV = "AUTOBOT_SECRETS_ROOT_KEY_PREVIOUS"  # the key a rotation leaves (#20744)
 
 # On-disk crypto format. Persisted in every blob AND authenticated into the AAD
 # so a future v2 (different AEAD/KDF) cannot be downgraded onto by a store-write
@@ -135,15 +136,27 @@ def load_root_key() -> bytes:
     process (#19051): every caller turns the error into a generic "not configured"
     (a 503, a skipped job), so without this line the cause is invisible on a host.
     """
-    raw = os.environ.get(ROOT_KEY_ENV, "")
+    return _load_key_from_env(ROOT_KEY_ENV, " — the unified secrets root key is required")
+
+
+def load_previous_root_key() -> bytes:
+    """Load the root key being rotated away from, ``AUTOBOT_SECRETS_ROOT_KEY_PREVIOUS`` (#20744).
+
+    Same checks as :func:`load_root_key`. Set only while field-sealed values are re-sealed.
+    """
+    return _load_key_from_env(PREVIOUS_ROOT_KEY_ENV, " — it names the root key a rotation moves away from")
+
+
+def _load_key_from_env(env_name: str, missing_hint: str) -> bytes:
+    raw = os.environ.get(env_name, "")
     if not raw:
-        _root_key_unusable(f"{ROOT_KEY_ENV} is not set — the unified secrets root key is required")
+        _root_key_unusable(f"{env_name} is not set{missing_hint}")
     try:
         key = _b64d(raw)
     except (binascii.Error, ValueError) as exc:
-        _root_key_unusable(f"{ROOT_KEY_ENV} is not valid url-safe base64", exc)
+        _root_key_unusable(f"{env_name} is not valid url-safe base64", exc)
     if len(key) != _KEY_LEN:
-        _root_key_unusable(f"{ROOT_KEY_ENV} must decode to 32 bytes (got {len(key)})")
+        _root_key_unusable(f"{env_name} must decode to 32 bytes (got {len(key)})")
     return key
 
 
@@ -276,24 +289,24 @@ def _field_aad(context: str) -> bytes:
     return _aad(b"field-value", context.encode("utf-8"))
 
 
-def _field_key() -> bytes:
-    return _hkdf(load_root_key(), _FIELD_KEY_INFO)
+def _field_key(root_key: bytes | None = None) -> bytes:
+    return _hkdf(load_root_key() if root_key is None else root_key, _FIELD_KEY_INFO)
 
 
-def seal_field(plaintext: bytes, *, context: str) -> str:
-    """Seal *plaintext* under the root-derived field key, bound to *context*."""
-    nonce, ciphertext = _seal_bytes(_field_key(), plaintext, _field_aad(context))
+def seal_field(plaintext: bytes, *, context: str, root_key: bytes | None = None) -> str:
+    """Seal *plaintext* under the root-derived field key (the loaded root key unless given), bound to *context*."""
+    nonce, ciphertext = _seal_bytes(_field_key(root_key), plaintext, _field_aad(context))
     return FIELD_FORMAT_PREFIX + _b64e(nonce + ciphertext)
 
 
-def open_field(blob: str, *, context: str) -> bytes:
-    """Open a :func:`seal_field` blob; :class:`DecryptionError` if it belongs to another *context*."""
+def open_field(blob: str, *, context: str, root_key: bytes | None = None) -> bytes:
+    """Open a :func:`seal_field` blob; :class:`DecryptionError` if it belongs to another *context* or key."""
     if not blob.startswith(FIELD_FORMAT_PREFIX):
         raise UnsupportedFormatError("not a sealed-field blob")
     raw = _b64d(blob[len(FIELD_FORMAT_PREFIX) :])
     if len(raw) < _NONCE_LEN + 16:
         raise DecryptionError("sealed-field blob is too short")
-    return _open_bytes(_field_key(), raw[:_NONCE_LEN], raw[_NONCE_LEN:], _field_aad(context))
+    return _open_bytes(_field_key(root_key), raw[:_NONCE_LEN], raw[_NONCE_LEN:], _field_aad(context))
 
 
 def open_unbound_legacy(key: bytes, raw: bytes) -> bytes:
@@ -305,3 +318,20 @@ def open_unbound_legacy(key: bytes, raw: bytes) -> bytes:
     if len(raw) < _NONCE_LEN + 16:
         raise DecryptionError("legacy sealed value is too short")
     return _open_bytes(key, raw[:_NONCE_LEN], raw[_NONCE_LEN:], None)
+
+
+def des_ecb_encrypt_protocol(key8: bytes, data: bytes) -> bytes:
+    """Single-DES ECB encrypt for a wire protocol that mandates it (RFB VNC auth, #22144).
+
+    NOT an AEAD seal and never for data at rest: classic VNC authentication
+    (RFC 6143 7.2.2) is a DES-ECB challenge-response, so the primitive is fixed
+    by the protocol. It lives here because this module is the one place ciphers
+    are imported (#17981). ``key8`` is the 8-byte DES key; ``data`` a multiple of 8 bytes.
+    """
+    if len(key8) != 8:
+        raise ValueError(f"DES key must be 8 bytes, got {len(key8)}")
+    from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES  # noqa: PLC0415
+    from cryptography.hazmat.primitives.ciphers import Cipher, modes  # noqa: PLC0415
+
+    encryptor = Cipher(TripleDES(key8 * 3), modes.ECB()).encryptor()  # nosec B305  # protocol-mandated DES-ECB
+    return encryptor.update(data) + encryptor.finalize()

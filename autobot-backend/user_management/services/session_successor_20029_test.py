@@ -293,7 +293,7 @@ class _Service(SharedUserService):
 
 
 def _lifecycle(handover):
-    user = SimpleNamespace(id=uuid.uuid4(), username="alice", is_active=True, deleted_at=None)
+    user = SimpleNamespace(id=uuid.uuid4(), username="alice", is_active=True, deleted_at=None, org_id=None)
     session = MagicMock(flush=AsyncMock(), delete=AsyncMock())
     session.info = {POST_COMMIT_CALLBACKS: []}
     svc = _Service(session, TenantContext())

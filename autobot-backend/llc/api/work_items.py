@@ -41,6 +41,7 @@ from autobot_shared.http_refusal import http_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.singleton_factory import lazy_singleton
+from autobot_shared.ssot_constants import QueryDefaults
 from autobot_shared.user_management.models.user import resolve_display_name
 from llc.deps import SESSION_DEP, assert_company_access, log_unexpected, service_dep
 from models.agent_org import AgentOrgNode
@@ -118,6 +119,14 @@ _get_ac_suggester = lazy_singleton(AcSuggester)
 _service = service_dep(WorkItemService)
 
 
+async def _own_item(session: AsyncSession, ctx: TenantContext, work_item_id: str) -> LLCWorkItem:
+    """The caller's company's item; one that is missing or another company's is the same 404 (GH#9861, #15989)."""
+    item = await _service().get(session, work_item_id, company_id=str(ctx.org_id))
+    if item is None:
+        raise HTTPException(status_code=404, detail="Work item not found")
+    return item
+
+
 def _handoff_service() -> HandoffService:
     return _get_handoff_service()
 
@@ -154,8 +163,7 @@ class WorkItemUpdate(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
     acceptance_criteria: Optional[List[str]] = None
-    # GH#10852: per-criterion completion, booleans parallel-indexed to
-    # acceptance_criteria; persists the WorkItemDetail checkboxes.
+    # GH#10852: per-criterion completion, parallel to acceptance_criteria; persists the WorkItemDetail checkboxes.
     acceptance_criteria_done: Optional[List[bool]] = None
     priority: Optional[WorkItemPriority] = None
     story_points: Optional[int] = None
@@ -297,7 +305,7 @@ async def _relations_to_list(item: Any, session: AsyncSession) -> List[Dict[str,
             LLCWorkItem.identifier,
             LLCWorkItem.title,
             LLCWorkItem.status,
-        ).where(LLCWorkItem.id.in_(target_ids))
+        ).where(LLCWorkItem.id.in_(target_ids), LLCWorkItem.company_id == item.company_id)
     )
     targets = {row.id: row for row in result}
 
@@ -374,8 +382,7 @@ async def create_work_item(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> Dict[str, Any]:
-    # Tenant guard (#14168): reject cross-tenant creation before touching the DB —
-    # body.company_id is client-controlled and must match the caller's authenticated org.
+    # Tenant guard (#14168): the client names body.company_id, so it must match the caller's authenticated org.
     assert_company_access(ctx, body.company_id)
     await require_member_targets(session, body.company_id, body.assignee_user_id, body.assignee_agent_id)
     try:
@@ -411,11 +418,9 @@ async def list_work_items(
     type: Optional[WorkItemType] = Query(None),
     status: Optional[WorkItemStatus] = Query(None),
     assignee: Optional[str] = Query(None),
-    # #14192: distinct from `assignee` (which maps to assignee_agent_id only,
-    # see below) rather than overloading one param for two different id
-    # spaces — a human org-chart node's `node_id` is a user id, never an
-    # agent id, so a caller building this URL must be able to say which
-    # keyspace it belongs to.
+    # #14192: distinct from `assignee` (which maps to assignee_agent_id only, see below) rather than overloading one
+    # param for two different id spaces — a human org-chart node's `node_id` is a user id, never an agent id, so a
+    # caller building this URL must be able to say which keyspace it belongs to.
     assignee_user_id: Optional[str] = Query(None),
     reviewer: Optional[str] = Query(None),
     sprint_id: Optional[str] = Query(None),
@@ -424,7 +429,7 @@ async def list_work_items(
     co_worker_agent_id: Optional[str] = Query(None),
     co_worker_user_id: Optional[str] = Query(None),
     label_ids: Optional[List[str]] = Query(None),
-    limit: int = Query(100, ge=1, le=500),
+    limit: int = Query(QueryDefaults.LARGE_BATCH_LIMIT, ge=1, le=500),
     offset: int = Query(0, ge=0),
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),
@@ -461,9 +466,7 @@ async def get_work_item(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> Dict[str, Any]:
-    item = await _service().get(session, work_item_id)
-    if item is None or str(item.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    item = await _own_item(session, ctx, work_item_id)
     return await _item_to_dict(item, session)
 
 
@@ -476,13 +479,11 @@ async def update_work_item(
     ctx: TenantContext = Depends(require_org_context),
 ) -> Dict[str, Any]:
     # IDOR guard: verify item belongs to caller's org before mutating (GH#9861).
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    existing = await _own_item(session, ctx, work_item_id)
     fields = {k: v for k, v in body.model_dump(exclude_none=True).items()}
     await require_member_targets(session, existing.company_id, body.assignee_user_id, body.assignee_agent_id)
     try:
-        item = await _service().update(session, work_item_id, **fields)
+        item = await _service().update(session, work_item_id, company_id=str(ctx.org_id), **fields)
     except ValueError as exc:  # hierarchy breach -> 422; else 400, e.g. unknown approval category (GH#11206)
         raise write_refusal(exc)
     if item is None:
@@ -498,11 +499,8 @@ async def delete_work_item(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> None:
-    item = await _service().get(session, work_item_id)
-    if item is None or str(item.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
-    await session.delete(item)
-    await session.commit()
+    item = await _own_item(session, ctx, work_item_id)
+    await _attachment_service().delete_work_item(session, item)  # #20160: file removals ride its transaction
     # #13920: drop the KB collection with its entity. Post-commit and
     # non-fatal — the row is gone either way, and a stranded collection is a
     # tidiness problem where a failed delete would be a correctness one.
@@ -528,9 +526,7 @@ async def checkout_work_item(
     ctx: TenantContext = Depends(require_org_context),
 ) -> Dict[str, Any]:
     # IDOR guard (M4/GH#9861): verify ownership before mutating.
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    existing = await _own_item(session, ctx, work_item_id)
     await require_may_act_as(session, ctx, existing, body.agent_id)
     try:
         item = await _service().checkout(
@@ -539,6 +535,7 @@ async def checkout_work_item(
             agent_id=body.agent_id,
             run_id=body.run_id,
             work_intent=body.work_intent,  # GH#9532
+            company_id=str(ctx.org_id),
         )
         await session.commit()
         return await _item_to_dict(item, session)
@@ -561,12 +558,12 @@ async def release_work_item(
     """Enforced: ``agent_id`` is an agent UUID of this company named by its owner or admin (403 otherwise, #20521),
     equal to the stored assignee when there is one; an item held by a person is refused (409)."""
     # IDOR guard (M4/GH#9861).
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    existing = await _own_item(session, ctx, work_item_id)
     await require_may_act_as(session, ctx, existing, body.agent_id)
     try:
-        item = await _service().release(session, work_item_id=work_item_id, agent_id=body.agent_id, run_id=body.run_id)
+        item = await _service().release(
+            session, work_item_id, agent_id=body.agent_id, run_id=body.run_id, company_id=str(ctx.org_id)
+        )
         await session.commit()
         return await _item_to_dict(item, session)
     except CheckoutConflict as exc:
@@ -584,11 +581,11 @@ async def transition_work_item(
     ctx: TenantContext = Depends(require_org_context),
 ) -> Dict[str, Any]:
     # IDOR guard (M4/GH#9861).
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    await _own_item(session, ctx, work_item_id)
     try:
-        item = await _service().transition_status(session, work_item_id, body.status, **moving_as(_current_user))
+        item = await _service().transition_status(
+            session, work_item_id, body.status, company_id=str(ctx.org_id), **moving_as(_current_user)
+        )
         await session.commit()
         if item.status == WorkItemStatus.DONE:
             await _kb_manager.archive_collection(KbCollectionManager.WORK_ITEM_PREFIX, item.id)
@@ -612,9 +609,7 @@ async def link_pr(
     Called by LLC adapters/agents after opening a PR for the work item.
     """
     # IDOR guard: verify item belongs to caller's org before mutating.
-    item = await _service().get(session, work_item_id)
-    if item is None or str(item.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    item = await _own_item(session, ctx, work_item_id)
 
     if not validate_github_pr_url(body.pr_url, body.repo):
         raise HTTPException(status_code=422, detail="Invalid GitHub PR URL")
@@ -645,9 +640,7 @@ async def claim_work_item(
     ctx: TenantContext = Depends(require_org_context),
 ) -> Dict[str, Any]:
     # IDOR guard (M4/GH#9861).
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    await _own_item(session, ctx, work_item_id)
     try:
         item = await _service().claim_human(
             session,
@@ -674,9 +667,7 @@ async def unclaim_work_item(
     ctx: TenantContext = Depends(require_org_context),
 ) -> Dict[str, Any]:
     # IDOR guard (M4/GH#9861).
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    await _own_item(session, ctx, work_item_id)
     try:
         item = await _service().unclaim_human(
             session,
@@ -717,11 +708,8 @@ async def set_coworker(
     actor_id = current_user.get("user_id") or current_user.get("agent_id") or current_user.get("id")
     if not actor_id:
         raise HTTPException(status_code=401, detail="Not authenticated")
-    # IDOR guard (#14168): verify the item belongs to the caller's org before
-    # mutating or resolving a role for it.
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    # IDOR guard (#14168): verify the item belongs to the caller's org before mutating or resolving a role for it.
+    await _own_item(session, ctx, work_item_id)
     company_id = str(ctx.org_id)
     actor_type = "user" if current_user.get("user_id") else "agent"
     try:
@@ -768,9 +756,7 @@ async def add_comment(
     ctx: TenantContext = Depends(require_org_context),
 ) -> Dict[str, Any]:
     # IDOR guard (M4/GH#9861).
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    await _own_item(session, ctx, work_item_id)
     comment = await _service().add_comment(
         session,
         work_item_id=work_item_id,
@@ -794,9 +780,7 @@ async def handoff_to_agent(
 ) -> Dict[str, Any]:
     """Human→Agent handoff: ingest notes into KB, reassign to agent (GH#8232)."""
     # IDOR guard (M4/GH#9861).
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    existing = await _own_item(session, ctx, work_item_id)
     await require_member_targets(session, existing.company_id, None, body.target_agent_id)
     atts = [
         HandoffAttachment(
@@ -845,9 +829,7 @@ async def handoff_to_human(
     ctx: TenantContext = Depends(require_org_context),
 ) -> Dict[str, Any]:
     # IDOR guard (M4/GH#9861).
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    existing = await _own_item(session, ctx, work_item_id)
     try:
         item = await _handoff_service().agent_to_human(
             session,
@@ -874,9 +856,7 @@ async def review_approve(
 ) -> Dict[str, Any]:
     require_interactive_human(_current_user, "work item review")
     # IDOR guard (M4/GH#9861).
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    await _own_item(session, ctx, work_item_id)
     try:
         item = await _handoff_service().approve(
             session,
@@ -904,9 +884,7 @@ async def review_request_changes(
 ) -> Dict[str, Any]:
     require_interactive_human(_current_user, "work item review")
     # IDOR guard (M4/GH#9861).
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    existing = await _own_item(session, ctx, work_item_id)
     await require_member_targets(session, existing.company_id, None, body.return_to_agent_id)
     try:
         item = await _handoff_service().request_changes(
@@ -933,9 +911,7 @@ async def get_handoff_brief(
     ctx: TenantContext = Depends(require_org_context),
 ) -> Dict[str, Any]:
     # IDOR guard (GH#9861): reject cross-tenant access before touching handoff KB.
-    item = await _service().get(session, work_item_id)
-    if item is None or str(item.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    await _own_item(session, ctx, work_item_id)
     try:
         brief = await _handoff_service().get_brief(session, work_item_id)
         return {"work_item_id": work_item_id, "brief": brief}
@@ -946,16 +922,14 @@ async def get_handoff_brief(
 @router.get("/{work_item_id}/products")
 async def list_work_products(
     work_item_id: str,
-    limit: int = Query(100, ge=1, le=200),
+    limit: int = Query(QueryDefaults.LARGE_BATCH_LIMIT, ge=1, le=200),
     offset: int = Query(0, ge=0),
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> Dict[str, Any]:
     """List all work products for a work item (GH#8242)."""
-    item = await _service().get(session, work_item_id)
-    if item is None or str(item.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    await _own_item(session, ctx, work_item_id)
     products = await get_work_product_service().list_by_work_item(
         session,
         work_item_id=work_item_id,
@@ -986,7 +960,7 @@ async def list_work_products(
 async def list_work_item_activity(
     work_item_id: str,
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=200),
+    page_size: int = Query(QueryDefaults.DEFAULT_PAGE_SIZE, ge=1, le=200),
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
@@ -998,9 +972,7 @@ async def list_work_item_activity(
     indistinguishable from "missing"), and the activity query is filtered by
     ctx.org_id. Newest first.
     """
-    item = await _service().get(session, work_item_id)
-    if item is None or str(item.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    await _own_item(session, ctx, work_item_id)
 
     params = ActivityLogQuery(
         entity_type="work_item",
@@ -1082,9 +1054,7 @@ async def suggest_acceptance_criteria(
     project_id = body.project_id or ""
 
     if not title and body.work_item_id:
-        item = await _service().get(session, body.work_item_id)
-        if item is None or str(item.company_id) != company_id:
-            raise HTTPException(status_code=404, detail="Work item not found")
+        item = await _own_item(session, ctx, body.work_item_id)
         title = item.title
         description = item.description or ""
         if not project_id and item.project_id:
@@ -1138,9 +1108,7 @@ async def upload_attachment(
     ctx: TenantContext = Depends(require_org_context),
 ) -> Dict[str, Any]:
     # IDOR guard (M4/GH#9861): verify item ownership before accepting the upload.
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    await _own_item(session, ctx, work_item_id)
     uploader = str(verified_user_id(_current_user))  # the session's, never the query (#20521); before the body is read
     try:
         row = await _attachment_service().upload(
@@ -1167,9 +1135,7 @@ async def list_attachments(
     ctx: TenantContext = Depends(require_org_context),
 ) -> Dict[str, Any]:
     # IDOR guard (M4/GH#9861).
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    await _own_item(session, ctx, work_item_id)
     rows = await _attachment_service().list_attachments(session, work_item_id=work_item_id, company_id=company_id)
     return {"attachments": [_attachment_to_dict(r) for r in rows]}
 
@@ -1184,9 +1150,7 @@ async def download_attachment(
     ctx: TenantContext = Depends(require_org_context),
 ) -> Response:
     # IDOR guard (M4/GH#9861): cross-tenant file read prevented here.
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    await _own_item(session, ctx, work_item_id)
     try:
         row, content = await _attachment_service().download(
             session,
@@ -1213,9 +1177,7 @@ async def get_attachment_text(
     ctx: TenantContext = Depends(require_org_context),
 ) -> Dict[str, Any]:
     # IDOR guard (M4/GH#9861).
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    await _own_item(session, ctx, work_item_id)
     text = await _attachment_service().get_text(
         session,
         attachment_id=attachment_id,
@@ -1239,9 +1201,7 @@ async def delete_attachment(
     ctx: TenantContext = Depends(require_org_context),
 ) -> None:
     # IDOR guard (M4/GH#9861).
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Work item not found")
+    await _own_item(session, ctx, work_item_id)
     try:
         await _attachment_service().delete(
             session,

@@ -14,8 +14,6 @@ Two families:
 
 from __future__ import annotations
 
-import importlib.machinery
-import importlib.util
 import os
 import subprocess
 import sys
@@ -23,18 +21,12 @@ from pathlib import Path
 
 import pytest
 
+from autobot_shared.testkit.module_loader import load_module_from_path
+
 HOOK_PATH = Path(__file__).resolve().parent / "pre-commit-no-cross-gui-duplicate"
 
 
-def _load_module():
-    loader = importlib.machinery.SourceFileLoader("cross_gui_duplicate_guard", str(HOOK_PATH))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
-
-
-guard = _load_module()
+guard = load_module_from_path("cross_gui_duplicate_guard", HOOK_PATH, register=False, source_loader=True)
 
 
 def _make_repo(tmp_path: Path) -> Path:

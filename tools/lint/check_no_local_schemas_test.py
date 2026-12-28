@@ -145,9 +145,8 @@ async def get_status():
     assert hits == []
 
 
-def test_allowlisted_workflow_state_passes(tmp_path: Path) -> None:
-    """workflow_state.py is exempt — WorkflowState tightly coupled with
-    WorkflowStateMachine."""
+def test_a_formerly_allowlisted_name_is_checked_like_any_other_file(tmp_path: Path) -> None:
+    """workflow_state.py left the allowlist with WorkflowStateMachine (#23002): a local model there is a hit."""
     path, repo_root = _write_api(
         tmp_path,
         "workflow_state.py",
@@ -159,7 +158,8 @@ class WorkflowState(BaseModel):
 """,
     )
     hits = hook._check_file(path, repo_root)
-    assert hits == []
+    assert [name for _line, name in hits] == ["WorkflowState"]
+    assert hook.ALLOWLISTED_FILENAMES == frozenset()
 
 
 def test_empty_file_passes(tmp_path: Path) -> None:
@@ -219,9 +219,9 @@ def test_is_target_file_schema_file_excluded(tmp_path: Path) -> None:
     assert hook._is_target_file(path, repo_root) is False
 
 
-def test_is_target_file_allowlisted_excluded(tmp_path: Path) -> None:
+def test_is_target_file_formerly_allowlisted_is_a_target(tmp_path: Path) -> None:
     path, repo_root = _write_api(tmp_path, "workflow_state.py", "")
-    assert hook._is_target_file(path, repo_root) is False
+    assert hook._is_target_file(path, repo_root) is True
 
 
 def test_is_target_file_outside_api_excluded(tmp_path: Path) -> None:

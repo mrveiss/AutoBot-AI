@@ -13,14 +13,12 @@
   <div class="routines-view">
     <div class="routines-header">
       <h2 class="view-title">{{ $t('llc.routines.title') }}</h2>
-      <button class="btn-primary" @click="openCreate">{{ $t('llc.routines.newRoutine') }}</button>
+      <button v-if="isLoading || loadError || routines.length" class="btn-primary" @click="openCreate">{{ $t('llc.routines.newRoutine') }}</button>
     </div>
 
-    <div v-if="isLoading && routines.length === 0" class="state-msg">
-      {{ $t('llc.routines.loading') }}
-    </div>
+    <div v-if="isLoading && routines.length === 0" class="state-msg">{{ $t('llc.routines.loading') }}</div>
     <div v-else-if="loadError" class="state-msg state-error">{{ loadError }}</div>
-    <div v-else-if="routines.length === 0" class="state-msg">{{ $t('llc.routines.empty') }}</div>
+    <ListEmptyState v-else-if="routines.length === 0" icon="clock" :title="$t('llc.routines.empty')" :action-label="$t('llc.routines.newRoutine')" data-testid="routines-empty" @action="openCreate" />
 
     <div v-else class="routines-grid-wrapper">
       <table class="routines-grid">
@@ -78,83 +76,88 @@
     </div>
 
     <!-- Create / edit modal -->
-    <div v-if="editorOpen" class="modal-overlay" @click.self="closeEditor">
-      <div class="modal" role="dialog" aria-modal="true">
-        <div class="modal-header">
-          <h3>{{ editingId ? $t('llc.routines.editTitle') : $t('llc.routines.createTitle') }}</h3>
-          <button class="btn-close" :aria-label="$t('common.close')" @click="closeEditor">✕</button>
+    <BaseModal
+      :model-value="editorOpen"
+      :title="editingId ? $t('llc.routines.editTitle') : $t('llc.routines.createTitle')"
+      width="32rem"
+      scrollable
+      :close-label="$t('common.close')"
+      @update:model-value="closeEditor"
+    >
+      <form class="modal-body" @submit.prevent="submitEditor">
+        <label class="field">
+          <span>{{ $t('llc.routines.fieldName') }}</span>
+          <input v-model="form.name" type="text" required :placeholder="$t('llc.routines.fieldNamePlaceholder')" />
+        </label>
+        <label class="field">
+          <span>{{ $t('llc.routines.fieldDescription') }}</span>
+          <input v-model="form.description" type="text" />
+        </label>
+        <SchedulePickerField v-model="form.schedule" :timezones="ROUTINE_ZONES" @update:valid="scheduleValid = $event" />
+        <label class="field">
+          <span>{{ $t('llc.routines.fieldAssignee') }}</span>
+          <select v-model="form.assignee_agent_id">
+            <option :value="null">{{ $t('llc.routines.assigneeUnset') }}</option>
+            <option v-for="agent in agents" :key="agent.id" :value="agent.id">{{ agentOptionText(agent, agentLabels, t('llc.agent.cannotRun')) }}</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>{{ $t('llc.routines.fieldProduces') }}</span>
+          <select v-model="form.produces">
+            <option value="new_work_item">{{ $t('llc.routines.producesNewWorkItem') }}</option>
+            <option value="updates_recurring">{{ $t('llc.routines.producesUpdatesRecurring') }}</option>
+          </select>
+        </label>
+        <label v-if="form.produces === 'new_work_item'" class="field">
+          <span>{{ $t('llc.routines.fieldWorkItemTitle') }}</span>
+          <input v-model="form.workItemTitle" type="text" :placeholder="$t('llc.routines.fieldWorkItemTitlePlaceholder')" />
+        </label>
+        <p v-if="editorError" class="state-error">{{ editorError }}</p>
+        <div class="modal-actions">
+          <button type="button" class="btn-sm" @click="closeEditor">{{ $t('common.cancel') }}</button>
+          <button type="submit" class="btn-primary" :disabled="saving || !scheduleValid">
+            {{ saving ? $t('llc.routines.saving') : $t('llc.routines.save') }}
+          </button>
         </div>
-        <form class="modal-body" @submit.prevent="submitEditor">
-          <label class="field">
-            <span>{{ $t('llc.routines.fieldName') }}</span>
-            <input v-model="form.name" type="text" required :placeholder="$t('llc.routines.fieldNamePlaceholder')" />
-          </label>
-          <label class="field">
-            <span>{{ $t('llc.routines.fieldDescription') }}</span>
-            <input v-model="form.description" type="text" />
-          </label>
-          <SchedulePickerField v-model="form.schedule" :timezones="ROUTINE_ZONES" @update:valid="scheduleValid = $event" />
-          <label class="field">
-            <span>{{ $t('llc.routines.fieldAssignee') }}</span>
-            <select v-model="form.assignee_agent_id">
-              <option :value="null">{{ $t('llc.routines.assigneeUnset') }}</option>
-              <option v-for="agent in agents" :key="agent.id" :value="agent.id">{{ agent.name }}</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>{{ $t('llc.routines.fieldProduces') }}</span>
-            <select v-model="form.produces">
-              <option value="new_work_item">{{ $t('llc.routines.producesNewWorkItem') }}</option>
-              <option value="updates_recurring">{{ $t('llc.routines.producesUpdatesRecurring') }}</option>
-            </select>
-          </label>
-          <label v-if="form.produces === 'new_work_item'" class="field">
-            <span>{{ $t('llc.routines.fieldWorkItemTitle') }}</span>
-            <input v-model="form.workItemTitle" type="text" :placeholder="$t('llc.routines.fieldWorkItemTitlePlaceholder')" />
-          </label>
-          <p v-if="editorError" class="state-error">{{ editorError }}</p>
-          <div class="modal-actions">
-            <button type="button" class="btn-sm" @click="closeEditor">{{ $t('common.cancel') }}</button>
-            <button type="submit" class="btn-primary" :disabled="saving || !scheduleValid">
-              {{ saving ? $t('llc.routines.saving') : $t('llc.routines.save') }}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+      </form>
+    </BaseModal>
 
     <!-- Run history drawer -->
-    <div v-if="selectedRoutine" class="drawer-overlay" @click.self="selectedRoutine = null">
-      <div class="history-drawer" role="dialog" aria-modal="true">
-        <div class="drawer-header">
-          <h3>{{ $t('llc.routines.runHistoryTitle', { name: selectedRoutine.name }) }}</h3>
-          <button class="btn-close" :aria-label="$t('common.close')" @click="selectedRoutine = null">✕</button>
-        </div>
-        <div v-if="historyLoading" class="state-msg">{{ $t('llc.routines.loadingRuns') }}</div>
-        <div v-else-if="runHistory.length === 0" class="state-msg">{{ $t('llc.routines.noRuns') }}</div>
-        <div v-else class="run-list">
-          <div v-for="run in runHistory" :key="run.id" class="run-item">
-            <span class="status-badge" :class="`status-run-${run.status}`">{{ runStatusLabel(run.status) }}</span>
-            <span class="run-date">{{ displayDate(run.started_at ?? run.created_at) }}</span>
-            <span v-if="run.finished_at" class="run-duration">
-              {{ formatDuration(run.started_at, run.finished_at) }}
-            </span>
-            <span v-if="run.work_item_id" class="run-wi">{{ $t('llc.routines.producedWorkItem') }}</span>
-          </div>
+    <BaseDrawer
+      :model-value="selectedRoutine !== null"
+      :title="$t('llc.routines.runHistoryTitle', { name: selectedRoutine?.name ?? '' })"
+      width="28rem"
+      :close-label="$t('common.close')"
+      @update:model-value="closeHistory"
+    >
+      <div v-if="historyLoading" class="state-msg">{{ $t('llc.routines.loadingRuns') }}</div>
+      <div v-else-if="historyError" class="state-msg state-error">{{ historyError }}</div>
+      <EmptyState v-else-if="runHistory.length === 0" compact :title="$t('llc.routines.noRuns')" data-testid="routine-runs-empty" />
+      <div v-else class="run-list">
+        <div v-for="run in runHistory" :key="run.id" class="run-item">
+          <span class="status-badge" :class="`status-run-${run.status}`">{{ runStatusLabel(run.status) }}</span>
+          <span class="run-date">{{ displayDate(run.started_at ?? run.created_at) }}</span>
+          <span v-if="run.finished_at" class="run-duration">
+            {{ formatDuration(run.started_at, run.finished_at) }}
+          </span>
+          <span v-if="run.work_item_id" class="run-wi">{{ $t('llc.routines.producedWorkItem') }}</span>
         </div>
       </div>
-    </div>
+    </BaseDrawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { formatDateTime, formatDuration } from '@/utils/formatHelpers'
 import { useI18n } from 'vue-i18n'
-import type { ScheduleSpec } from '@autobot/ui'
+import { useLatestRequest } from '@/composables/useLatestRequest'
+import { BaseDrawer, BaseModal, EmptyState, type ScheduleSpec } from '@autobot/ui'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import SchedulePickerField from '@/components/schedule/SchedulePickerField.vue'
+import { agentLabelMap, agentOptionText, type LabelledAgent } from '@/composables/llc/agentLabels'
 import { ROUTINE_ZONES, routineSpec, schedulePayload, useScheduleSummary } from '@/composables/useSchedule'
 
 const props = defineProps<{ companyId?: string }>()
@@ -190,13 +193,12 @@ interface RoutineRun {
   created_at: string
 }
 
-interface Agent {
-  id: string
-  name: string
-}
+// #20507/#22580: `id` is re-keyed to `org_node_id` on load (the assignee keyspace): option value, :key, labels agree.
+type Agent = LabelledAgent
 
 const routines = ref<Routine[]>([])
 const agents = ref<Agent[]>([])
+const agentLabels = computed(() => agentLabelMap(agents.value))
 const isLoading = ref(false)
 const loadError = ref('')
 const triggering = ref<Set<string>>(new Set())
@@ -205,6 +207,9 @@ const mutating = ref<Set<string>>(new Set())
 const selectedRoutine = ref<Routine | null>(null)
 const runHistory = ref<RoutineRun[]>([])
 const historyLoading = ref(false)
+const historyError = ref('')
+// Per-request token: closing and reopening the same routine must also discard the earlier response.
+const historyRequest = useLatestRequest()
 
 const editorOpen = ref(false)
 const editingId = ref<string | null>(null)
@@ -260,7 +265,8 @@ async function loadRoutines() {
 async function loadAgents() {
   if (!props.companyId) return
   try {
-    agents.value = await api.get<Agent[]>(`/api/llc/agents?company_id=${props.companyId}`)
+    const rows = await api.get<(Agent & { org_node_id: string })[]>(`/api/llc/agents?company_id=${props.companyId}`)
+    agents.value = rows.map((a) => ({ ...a, id: a.org_node_id }))
   } catch (err) {
     logger.error('Failed to load agents', err)
   }
@@ -303,8 +309,7 @@ function buildPayload() {
   const payload: Record<string, unknown> = {
     name: f.name,
     description: f.description || null,
-    // Exactly ONE of cron_schedule / schedule_spec (the server refuses both):
-    // a cron spec is today's payload, calendar/once go as schedule_spec alone.
+    // Exactly ONE of cron_schedule / schedule_spec (the server refuses both); cron is today's payload.
     ...schedulePayload(f.schedule),
     assignee_agent_id: f.assignee_agent_id || null,
     produces: f.produces,
@@ -384,16 +389,26 @@ async function removeRoutine(routine: Routine) {
   }
 }
 
+function closeHistory() {
+  historyRequest.invalidate()
+  historyLoading.value = false
+  selectedRoutine.value = null
+}
+
 async function openHistory(routine: Routine) {
+  const token = historyRequest.begin()
   selectedRoutine.value = routine
   historyLoading.value = true
+  historyError.value = ''
   runHistory.value = []
   try {
-    runHistory.value = await api.get<RoutineRun[]>(`/api/llc/routines/${routine.id}/runs`)
+    const runs = await api.get<RoutineRun[]>(`/api/llc/routines/${routine.id}/runs`)
+    if (historyRequest.isCurrent(token)) runHistory.value = runs
   } catch (err) {
     logger.error('Failed to load routine runs', err)
+    if (historyRequest.isCurrent(token)) historyError.value = t('llc.routines.loadRunsFailed')
   } finally {
-    historyLoading.value = false
+    if (historyRequest.isCurrent(token)) historyLoading.value = false
   }
 }
 
@@ -549,48 +564,7 @@ onMounted(() => {
   border-color: var(--color-danger-subtle, var(--routines-danger-border));
 }
 
-.btn-close {
-  border: none;
-  background: none;
-  font-size: var(--text-base);
-  cursor: pointer;
-  color: var(--text-muted);
-}
-
-.modal-overlay,
-.drawer-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.4);
-  display: flex;
-  z-index: var(--z-50);
-}
-
-.modal-overlay {
-  align-items: center;
-  justify-content: center;
-}
-
-.modal {
-  width: min(32rem, 92vw);
-  background: var(--bg-surface);
-  border-radius: var(--radius-lg);
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
-  max-height: 90vh;
-  overflow-y: auto;
-}
-
-.modal-header,
-.drawer-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 1rem 1.25rem;
-  border-bottom: 1px solid var(--border-default);
-}
-
 .modal-body {
-  padding: 1rem 1.25rem;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -627,15 +601,6 @@ onMounted(() => {
   justify-content: flex-end;
   gap: 0.5rem;
   margin-top: 0.5rem;
-}
-
-.history-drawer {
-  margin-left: auto;
-  width: min(28rem, 92vw);
-  height: 100%;
-  background: var(--bg-surface);
-  display: flex;
-  flex-direction: column;
 }
 
 .run-list {

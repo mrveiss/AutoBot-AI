@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -70,7 +71,7 @@ class FactSharingMixin:
         if not raw:
             raise ValueError("Fact %s not found" % fact_id)
 
-        raw_str = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        raw_str = decode_redis_value(raw)
         metadata = json.loads(raw_str) if isinstance(raw_str, str) else raw_str
 
         ownership_manager = getattr(self, "ownership_manager", None)

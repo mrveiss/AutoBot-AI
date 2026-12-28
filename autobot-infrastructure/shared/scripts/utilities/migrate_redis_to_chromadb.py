@@ -40,9 +40,17 @@ import numpy as np
 import yaml
 from chromadb.config import Settings as ChromaSettings
 
-# Add project root to path
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
+# Runs from any directory with no PYTHONPATH: the repository root provides `autobot_shared`, and
+# autobot-backend the backend modules this script imports (the old `shared/` insert provided neither).
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
+    if str(_root) not in sys.path:
+        sys.path.insert(0, str(_root))
+
+from autobot_shared.paths import project_root  # noqa: E402
+from autobot_shared.redis_utils import decode_redis_value  # noqa: E402
+
+_SHARED_DIR = project_root() / "autobot-infrastructure" / "shared"  # config/ and data/ are read from here, as before
 
 from knowledge_factory import get_knowledge_base_async
 
@@ -65,7 +73,7 @@ class RedisToChromaDBMigration:
         self.dry_run = dry_run
 
         # Load ChromaDB config from central location
-        config_path = PROJECT_ROOT / "config" / "config.yaml"
+        config_path = _SHARED_DIR / "config" / "config.yaml"
         with open(config_path, "r", encoding="utf-8") as f:
             config = yaml.safe_load(f)
 
@@ -79,7 +87,7 @@ class RedisToChromaDBMigration:
         # ChromaDB target
         self.chroma_client = None
         self.chroma_collection = None
-        self.chroma_db_path = PROJECT_ROOT / chromadb_path
+        self.chroma_db_path = _SHARED_DIR / chromadb_path
 
         # Migration state
         self.migration_log = []
@@ -163,8 +171,7 @@ class RedisToChromaDBMigration:
 
             # Parse dimension from index info
             for i, item in enumerate(index_info):
-                if isinstance(item, bytes):
-                    item = item.decode()
+                item = decode_redis_value(item)
                 if item == "dim" and i + 1 < len(index_info):
                     return int(index_info[i + 1])
 
@@ -184,8 +191,7 @@ class RedisToChromaDBMigration:
 
             # Parse num_docs from index info
             for i, item in enumerate(index_info):
-                if isinstance(item, bytes):
-                    item = item.decode()
+                item = decode_redis_value(item)
                 if item == "num_docs" and i + 1 < len(index_info):
                     return int(index_info[i + 1])
 
@@ -197,12 +203,11 @@ class RedisToChromaDBMigration:
 
     def _decode_field_value(self, field_name: str, field_value, field_dict: Dict) -> bool:
         """Decode and store field value (Issue #315: extracted helper)."""
-        if isinstance(field_name, bytes):
-            field_name = field_name.decode()
+        field_name = decode_redis_value(field_name)
 
         if isinstance(field_value, bytes) and field_name not in ["vector", "embedding"]:
             try:
-                field_value = field_value.decode("utf-8")
+                field_value = decode_redis_value(field_value)
             except UnicodeDecodeError:
                 logger.debug("Skipping non-UTF8 field: %s", field_name)
                 return False
@@ -240,8 +245,7 @@ class RedisToChromaDBMigration:
 
     def _process_single_document(self, doc_key, doc_fields: Dict) -> Optional[Tuple[str, List[float], str, Dict]]:
         """Process single Redis document (Issue #315: extracted helper)."""
-        if isinstance(doc_key, bytes):
-            doc_key = doc_key.decode()
+        doc_key = decode_redis_value(doc_key)
 
         if not doc_fields:
             logger.warning("No fields found for %s, skipping", doc_key)
@@ -514,7 +518,7 @@ class RedisToChromaDBMigration:
 
     def _save_migration_log(self):
         """Save migration statistics to file"""
-        log_file = PROJECT_ROOT / "data" / "migration_log.json"
+        log_file = _SHARED_DIR / "data" / "migration_log.json"
 
         log_data = {
             "migration_date": datetime.now().isoformat(),

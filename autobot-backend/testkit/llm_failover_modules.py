@@ -22,8 +22,11 @@ _COORDINATOR_AND_DEPS = (
     ("run_credentials", "run_credentials.py"),
     ("rate_limit_backoff", "rate_limit_backoff.py"),
     ("optimization.router", "optimization/router.py"),
+    ("admission", "admission.py"),  # provider_error_category imports the admission timeout check (#21917)
     ("provider_error_category", "provider_error_category.py"),
     ("failover_policy", "failover_policy.py"),
+    ("allowed_providers", "allowed_providers.py"),  # provider_registry selects with it; needs failover_policy (#18229)
+    ("provider_egress", "provider_egress.py"),  # base_provider imports the privacy-switch gate (#19822)
     ("token_budget", "token_budget.py"),  # the request estimator the size check reuses (#21864)
     ("model_fallback_coordinator", "model_fallback_coordinator.py"),
 )

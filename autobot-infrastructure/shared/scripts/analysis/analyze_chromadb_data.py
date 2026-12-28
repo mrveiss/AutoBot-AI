@@ -16,7 +16,7 @@ def analyze_chromadb(db_path):
     print(f"\n=== ANALYZING {db_path} ===")
 
     try:
-        conn = sqlite3.connect(str(db_path))
+        conn = sqlite3.connect(str(db_path))  # sqlite-defaults: ChromaDB's own database
         cursor = conn.cursor()
 
         # Check embeddings table

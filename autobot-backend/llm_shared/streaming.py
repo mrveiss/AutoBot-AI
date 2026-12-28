@@ -12,6 +12,7 @@ import time
 from typing import Dict
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import CircuitBreakerDefaults
 
 logger = get_logger(__name__)
 
@@ -26,7 +27,7 @@ class StreamingManager:
 
     def __init__(
         self,
-        failure_threshold: int = 3,
+        failure_threshold: int = CircuitBreakerDefaults.LLM_FAILURE_THRESHOLD,
         reset_time: float = 300.0,  # 5 minutes
     ):
         """

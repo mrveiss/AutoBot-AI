@@ -19,11 +19,12 @@ import json
 from typing import TYPE_CHECKING, Any, Dict, List
 
 from autobot_shared.fact_key_families import FACT_VERSION_META_PREFIX, FACT_VERSIONS_PREFIX
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import utc_timestamp
+from knowledge.fact_delete import FACT_NOT_FOUND
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
 
 from autobot_shared.logging_manager import get_logger
@@ -50,7 +51,6 @@ class VersioningMixin:
 
     # Type hints for attributes from base class
     redis_client: "redis.Redis"
-    _aioredis_client: "aioredis.Redis"
 
     # Redis key patterns
     VERSION_PREFIX = FACT_VERSIONS_PREFIX
@@ -120,7 +120,7 @@ class VersioningMixin:
         """Find specific version JSON by version number (Issue #398: extracted)."""
         all_versions = await asyncio.to_thread(self.redis_client.lrange, version_list_key, 0, -1)
         for v in all_versions:
-            v_str = v.decode() if isinstance(v, bytes) else v
+            v_str = decode_redis_value(v)
             v_data = json.loads(v_str)
             if v_data.get("version") == version:
                 return v_str
@@ -142,8 +142,7 @@ class VersioningMixin:
                     "message": f"Version {version} not found for fact {fact_id}",
                 }
 
-            if isinstance(version_json, bytes):
-                version_json = version_json.decode()
+            version_json = decode_redis_value(version_json)
 
             return {
                 "status": "success",
@@ -157,7 +156,7 @@ class VersioningMixin:
 
     def _parse_version_summary(self, v_raw: bytes) -> Dict[str, Any]:
         """Parse version data into summary format (Issue #398: extracted)."""
-        v_str = v_raw.decode() if isinstance(v_raw, bytes) else v_raw
+        v_str = decode_redis_value(v_raw)
         v_data = json.loads(v_str)
         return {
             "version": v_data.get("version"),
@@ -174,7 +173,7 @@ class VersioningMixin:
         if meta:
             total_str = meta.get(b"total_versions") or meta.get("total_versions")
             if total_str:
-                return int(total_str.decode() if isinstance(total_str, bytes) else total_str)
+                return int(decode_redis_value(total_str))
         return 0
 
     async def list_versions(self, fact_id: str, limit: int = 10) -> Dict[str, Any]:
@@ -234,7 +233,7 @@ class VersioningMixin:
 
             target_version = result["version"]
             if not await self._apply_version_to_fact(fact_id, target_version):
-                return {"status": "error", "message": "Fact not found"}
+                return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
 
             revert_summary = f"Reverted to version {version}"
             if target_version.get("change_summary"):

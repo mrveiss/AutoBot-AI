@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import httpx
 
-from autobot_shared.chat_model_context import chat_context_options
+from autobot_shared.chat_model_context import chat_context_options, chat_keep_alive_field
 from autobot_shared.ollama_urls import ollama_generate_url
 
 
@@ -53,6 +53,7 @@ async def call_ollama_generate(
     options = {"temperature": temperature, "num_predict": max_tokens}
     options.update(chat_context_options(model))  # the chat model's num_ctx/num_gpu, or Ollama reloads it (#21878)
     payload = {"model": model, "prompt": prompt, "stream": False, "options": options}
+    payload.update(chat_keep_alive_field(model))  # the chat model's idle timeout, top level (#22809)
     timeout = httpx.Timeout(timeout_ms / 1000.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.post(url, json=payload)

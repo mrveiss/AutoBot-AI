@@ -197,6 +197,7 @@ def _independent_population() -> set[str]:
         "scripts",
         "tools",
         "pipeline-scripts",
+        "repo_tests",
     )
     out = [rel for rel in listed if rel.endswith(".py")]
 
@@ -211,6 +212,9 @@ def _independent_population() -> set[str]:
         if banned_dirs & set(parts):
             continue
         if base.endswith("_test.py") or base.startswith("test_") or base == "conftest.py" or "tests" in parts:
+            continue
+        # repo_tests/**/fixtures/ is detector test input that redefines one name on purpose (#18101).
+        if parts[0] == "repo_tests" and "fixtures" in parts:
             continue
         try:
             tree = parse_cache.parse((_REPO_ROOT / rel).read_text(encoding="utf-8"))
@@ -229,7 +233,8 @@ def _independent_population() -> set[str]:
         for stmt in body:
             if not isinstance(stmt, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            if stmt.name.startswith("_") or stmt.name in banned_names:
+            # `pytest_*` is a hook name pytest dictates, repeated by every plugin module (#18101).
+            if stmt.name.startswith(("_", "pytest_")) or stmt.name in banned_names:
                 continue
             decorated = any(
                 isinstance(getattr(d, "func", d), ast.Attribute)
@@ -269,6 +274,34 @@ def test_the_detector_finds_a_planted_fork(tmp_path, monkeypatch) -> None:
     assert parsed == 2, "both fixture files must parse, or the cluster below proves nothing"
     assert "Widget" in clusters, "the detector cannot see a two-file fork it is pointed at"
     assert clusters["Widget"].drifted, "differing bodies should read as drifted"
+
+
+def _plant(tmp_path, monkeypatch, files: dict[str, str]) -> dict:
+    """Write *files* under tmp_path, point the detector at it, and return the clusters it finds."""
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    monkeypatch.setattr(detector, "_REPO_ROOT", tmp_path)
+    return detector.find_clusters([Path(rel) for rel in files])[0]
+
+
+def test_a_pytest_hook_name_is_not_a_fork_in_helpers_but_an_ordinary_duplicate_is(tmp_path, monkeypatch) -> None:
+    """Contrast for `FORK_HOOK_PREFIX`: non-conftest helpers, so the filename filter is not the cause."""
+    hook, plain = "def pytest_configure(config):\n    pass\n", "def shared_name():\n    pass\n"
+    clusters = _plant(tmp_path, monkeypatch, {"a/helpers.py": hook + plain, "b/helpers.py": hook + plain})
+    assert "pytest_configure" not in clusters, "a pytest hook name dictated by pytest is not a fork"
+    assert "shared_name" in clusters, "the same two files must still cluster an ordinary duplicate name"
+
+
+def test_repo_tests_fixtures_are_out_of_the_population_but_a_fixtures_dir_elsewhere_is_counted(
+    tmp_path, monkeypatch
+) -> None:
+    """Contrast for the `repo_tests/**/fixtures/` exclusion: the same duplicate counts outside `repo_tests`."""
+    dup = "def shared_name():\n    pass\n"
+    excluded = _plant(tmp_path, monkeypatch, {"repo_tests/x/fixtures/a.py": dup, "repo_tests/x/fixtures/b.py": dup})
+    assert "shared_name" not in excluded, "repo_tests fixtures redefine a name on purpose and are not counted"
+    counted = _plant(tmp_path, monkeypatch, {"tools/fixtures/a.py": dup, "tools/fixtures/b.py": dup})
+    assert "shared_name" in counted, "a fixtures/ directory outside repo_tests holds real code and stays counted"
 
 
 def test_a_single_definition_is_not_a_cluster(tmp_path, monkeypatch) -> None:

@@ -34,7 +34,7 @@ ANONYMOUS_ACTOR = "anonymous"
 def resolve_principal_id(current_user: Optional[Dict[str, Any]]) -> Optional[str]:
     """Return the principal's owner id, or None when it has no user identity.
 
-    None is returned for internal service keys and dev-header auth, which are
+    None is returned for internal service keys, which are
     authenticated but are not a *user*. Callers decide what that means — a 401
     for a user-facing endpoint, or a system-owned write for background work.
     It is never a valid owner scope.

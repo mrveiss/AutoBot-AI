@@ -12,6 +12,7 @@ recorder. The orchestrator and the database are fakes.
 from __future__ import annotations
 
 import ast
+import asyncio
 import importlib
 import re
 import sys
@@ -256,6 +257,65 @@ def test_get_returns_the_recorded_rows():
     assert body["run_id"] == "run1" and [a["label"] for a in body["actions"]] == ["Restart a", "Restart a"]
 
 
+async def test_a_role_sync_that_outlasts_its_request_answers_running_and_is_told_by_its_run_id_23661(monkeypatch):
+    world = _World(monkeypatch)
+    release = asyncio.Event()
+
+    async def slow_files(node_id, role_name, commit):
+        await release.wait()
+        return True, "OK", _CTX
+
+    world.orch.sync_role_files = slow_files
+    monkeypatch.setattr(node_post_sync, "_slm_host_node_id", AsyncMock(return_value=None))
+    monkeypatch.setattr(node_post_sync, "ROLE_SYNC_RESPONSE_WAIT_S", 0.01)
+    answer = await node_post_sync.sync_role_and_answer([SimpleNamespace(node_id="n1")], "autobot-ai-stack", "c1", True)
+    run_id = answer["run_id"]
+    assert answer["status"] == "running" and "actions" not in answer
+
+    running = await node_post_sync.get_post_sync_run(run_id, _db([[]]), {})
+    assert running.status == "running" and running.success is None
+
+    release.set()
+    await asyncio.wait_for(node_post_sync.run_or_leave_running.__globals__["_runs"][run_id], timeout=30)
+    ended = await node_post_sync.get_post_sync_run(run_id, _db([[]]), {})
+    assert (ended.status, ended.success, ended.nodes_synced) == ("finished", True, 1)
+    assert ended.message == "Synced 1/1 nodes" and ended.results[0].node_id == "n1"
+
+
+async def test_a_role_sync_that_ends_soon_answers_with_its_result_23661(monkeypatch):
+    _World(monkeypatch)
+    monkeypatch.setattr(node_post_sync, "_slm_host_node_id", AsyncMock(return_value=None))
+    monkeypatch.setattr(node_post_sync, "ROLE_SYNC_RESPONSE_WAIT_S", 30)
+    answer = await node_post_sync.sync_role_and_answer([SimpleNamespace(node_id="n1")], "autobot-ai-stack", "c1", True)
+    assert answer["status"] == "finished" and answer["success"] is True and len(answer["actions"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("rows", "success"),
+    [
+        ([("install", True), ("optional", False), ("restart", None)], True),  # it reached its own restart
+        ([("install", True)], None),  # cut off, or a run of another kind
+        ([("install", False), ("restart", None)], False),
+    ],
+)
+def test_after_a_restart_the_rows_say_how_a_run_ended_or_that_it_is_unknown_23661(rows, success):
+    found = [SimpleNamespace(**{**vars(_ROW), "category": category, "success": ok}) for category, ok in rows]
+    body = _client(_db([found])).get("/api/code-sync/post-sync-runs/gone", headers=_SIGNED_IN).json()
+    assert body["status"] == "recorded" and body["success"] is success
+
+
+async def test_a_failed_optional_step_is_not_named_as_the_cause_of_an_abort_23661(monkeypatch):
+    plan = plan_runner.PlanResult(
+        rows=[
+            {"label": "Optional libraries", "category": "optional", "success": False, "error": "exit 1"},
+            {"label": "Migrate", "category": "schema", "success": False, "error": "exit 2"},
+        ],
+        aborted=True,
+    )
+    message = node_post_sync._failure_message(node_post_sync.NodeSyncOutcome("n1", plan=plan))
+    assert message == "post-sync Migrate failed: exit 2"
+
+
 def test_get_gives_404_for_an_unknown_run():
     assert _client(_db([[]])).get("/api/code-sync/post-sync-runs/nope", headers=_SIGNED_IN).status_code == 404
 
@@ -330,3 +390,16 @@ async def test_a_secret_in_post_sync_output_is_redacted_in_the_stored_row_and_th
     assert "migrating" in row.output_tail and "done" in row.output_tail  # only the secret is masked
     response = _client(_db([[row]])).get("/api/code-sync/post-sync-runs/run1", headers=_SIGNED_IN)
     assert response.status_code == 200 and secret not in response.text
+
+
+async def test_a_failed_optional_step_is_recorded_and_changes_nothing_else_23661(monkeypatch):
+    backend = _role("backend", ["autobot-backend"], "pip install -r requirements.txt")
+    actions = node_post_sync.ordered_post_sync_plan(node_post_sync.build_node_actions([backend], True))
+    assert [a.category for a in actions] == ["install", "optional", "restart"]
+    _World(monkeypatch, fail=("optional",))
+    conn = plan_runner.NodeConn("n1", "node.example.test", "svc", 22)
+
+    result = await plan_runner.execute_plan(actions, conn, recorder.RunContext("run1", "n1", ""))
+
+    assert result.aborted is False and result.skipped == []
+    assert [row["success"] for row in result.rows] == [True, False, True]

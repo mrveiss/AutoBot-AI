@@ -5,17 +5,17 @@
 // assignee / reviewer / handoff pickers — AI agents (org chart) and human
 // members. Agents expose `id` = AgentOrgNode UUID PK (the assignment keyspace,
 // #10032), NOT the logical slug.
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useApiClient } from '@/plugins/api'
 import { isMembersEnvelope, type MembersResponse } from '@/composables/llc/useCompanyMembers'
+import { agentLabelMap, agentOptionText, type LabelledAgent } from '@/composables/llc/agentLabels'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('useCompanyPeople')
 
-export interface AgentOption {
-  id: string // AgentOrgNode UUID PK — assignee_agent_id / target_agent_id
-  name: string
-}
+// `id` is the AgentOrgNode UUID PK — assignee_agent_id / target_agent_id. The shape is the one
+// `agentLabelMap` labels, so a picker carries the server's can_run verdict (#20507) to its options.
+export type AgentOption = LabelledAgent
 export interface HumanOption {
   user_id: string
   name: string
@@ -40,13 +40,28 @@ export interface InactiveMember {
 interface OrgNode {
   node_id: string
   name: string
+  title?: string | null
+  adapter_type?: string | null
+  can_run?: boolean | null
+  cannot_run_reason?: string | null
   is_human: boolean
   children?: OrgNode[]
 }
 
+function agentOption(n: OrgNode): AgentOption {
+  return {
+    id: n.node_id,
+    name: n.name,
+    title: n.title,
+    adapter_type: n.adapter_type,
+    can_run: n.can_run,
+    cannot_run_reason: n.cannot_run_reason,
+  }
+}
+
 function flattenAgents(nodes: OrgNode[], out: AgentOption[]): void {
   for (const n of nodes) {
-    if (!n.is_human) out.push({ id: n.node_id, name: n.name })
+    if (!n.is_human) out.push(agentOption(n))
     if (n.children?.length) flattenAgents(n.children, out)
   }
 }
@@ -54,6 +69,9 @@ function flattenAgents(nodes: OrgNode[], out: AgentOption[]): void {
 export function useCompanyPeople(companyId: string) {
   const agents = ref<AgentOption[]>([])
   const humans = ref<HumanOption[]>([])
+  const agentLabels = computed(() => agentLabelMap(agents.value))
+  // #20507: the option text for an agent -- disambiguated among its peers, marked when it cannot run.
+  const optionText = (a: AgentOption, cannotRunText: string) => agentOptionText(a, agentLabels.value, cannotRunText)
   const inactiveHumans = ref<InactiveMember[]>([])
   const isLoading = ref(false)
   // #20542: the server's verdict on the owner/admin writes, read off the members response this load already makes.
@@ -104,5 +122,5 @@ export function useCompanyPeople(companyId: string) {
     }
   }
 
-  return { agents, humans, inactiveHumans, viewerCanManage, isLoading, loadFailed, load }
+  return { agents, optionText, humans, inactiveHumans, viewerCanManage, isLoading, loadFailed, load }
 }

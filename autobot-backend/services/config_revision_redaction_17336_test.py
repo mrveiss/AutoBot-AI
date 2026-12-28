@@ -4,10 +4,11 @@
 # Author: mrveiss
 """Config revision snapshots keep masking everything their retired matcher masked (#17336)."""
 
+from autobot_shared.fake_credentials import jwt_token
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
 from services.config_revision_service import redact_secrets
 
-_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop"  # pragma: allowlist secret
+_JWT = jwt_token()
 
 
 def test_a_real_number_under_a_credential_noun_is_still_masked() -> None:

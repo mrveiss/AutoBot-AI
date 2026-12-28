@@ -11,11 +11,11 @@
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from autobot_shared.paths import project_root
+from autobot_shared.ssot_paths import ssot_env_file
 
 
 class TracingSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=str(project_root() / ".env"), env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
 
     # Trace sampling: AUTOBOT_OTEL_SAMPLE_RATE is the one setting. AUTOBOT_TRACE_SAMPLE_RATE is a deprecated alias,
     # used only when the canonical name is unset (autobot_shared/tracing.py logs the warning). Strings: a bad value

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 
 from knowledge.quarantine import is_quarantined
+from utils.chroma_paging import METADATA_PAGE_SIZE, iter_collection_pages_sync
 
 
 async def _fetch_all_chunks(kb) -> list[dict]:
@@ -23,11 +24,16 @@ async def _fetch_all_chunks(kb) -> list[dict]:
     """
 
     def _load():
-        results = kb.vector_store._collection.get(include=["documents", "metadatas"])
-        docs = results.get("documents") or []
-        metas = results.get("metadatas") or [{}] * len(docs)
-        ids = results.get("ids") or [None] * len(docs)
-        return [_lint_chunk(i, d, m) for i, d, m in zip(ids, docs, metas)]
+        chunks: list[dict] = []
+        pages = iter_collection_pages_sync(
+            kb.vector_store._collection.get, page_size=METADATA_PAGE_SIZE, include=["documents", "metadatas"]
+        )
+        for page in pages:
+            docs = page.get("documents") or []
+            metas = page.get("metadatas") or [{}] * len(docs)
+            ids = page.get("ids") or [None] * len(docs)
+            chunks.extend(_lint_chunk(i, d, m) for i, d, m in zip(ids, docs, metas))
+        return chunks
 
     return await asyncio.to_thread(_load)
 

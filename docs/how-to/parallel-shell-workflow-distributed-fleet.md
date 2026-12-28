@@ -1,6 +1,6 @@
-# Define a visual workflow that executes shell scripts in parallel across a distributed fleet
+# Define a visual workflow that runs one read-only command in parallel across a distributed fleet
 
-AutoBot's `distributed_shell` workflow step type fans a shell script out to multiple fleet nodes simultaneously using `asyncio.gather`.  Every node in the step's `nodes` list executes the script concurrently; the step succeeds when all nodes return exit code 0.
+AutoBot's `distributed_shell` workflow step type sends one read-only command to multiple fleet nodes simultaneously using `asyncio.gather`.  Every node in the step's `nodes` list runs it concurrently; the step succeeds when all nodes return exit code 0.
 
 ## Visual Builder — step-by-step
 
@@ -9,8 +9,7 @@ AutoBot's `distributed_shell` workflow step type fans a shell script out to mult
 3. Click the block to open its configuration panel.
 4. Fill in:
    - **Nodes** — select one or more enrolled fleet nodes (multi-select dropdown).
-   - **Script** — paste or type the shell script body.
-   - **Language** — `bash` (default) or `sh`.
+   - **Script** — one read-only diagnostic command, for example `df -h /`.
    - **Timeout** — maximum seconds per node (1–3600, default 300).
 5. Connect input and output edges to adjacent blocks.
 6. Click **Save** and **Run**.
@@ -26,8 +25,7 @@ AutoBot's `distributed_shell` workflow step type fans a shell script out to mult
       "type": "distributed_shell",
       "data": {
         "nodes":    ["node-001", "node-002", "node-003"],
-        "script":   "hostname && uname -r && df -h /",
-        "language": "bash",
+        "script":   "df -h /",
         "timeout":  30
       }
     },
@@ -37,7 +35,6 @@ AutoBot's `distributed_shell` workflow step type fans a shell script out to mult
       "data": {
         "nodes":    ["node-001", "node-002", "node-003"],
         "script":   "systemctl is-active autobot-agent nginx redis-server",
-        "language": "bash",
         "timeout":  15
       }
     },
@@ -46,8 +43,7 @@ AutoBot's `distributed_shell` workflow step type fans a shell script out to mult
       "type": "distributed_shell",
       "data": {
         "nodes":    ["node-001", "node-002", "node-003"],
-        "script":   "echo \"Fleet health check complete on $HOSTNAME\"",
-        "language": "bash",
+        "script":   "uptime",
         "timeout":  15
       }
     }
@@ -82,7 +78,7 @@ wf = client.post("/workflows", json={
         {
             "id": "collect-facts",
             "type": "distributed_shell",
-            "data": {"nodes": NODES, "script": "hostname && uname -r && df -h /", "timeout": 30},
+            "data": {"nodes": NODES, "script": "df -h /", "timeout": 30},
         },
         {
             "id": "check-services",
@@ -92,7 +88,7 @@ wf = client.post("/workflows", json={
         {
             "id": "report",
             "type": "distributed_shell",
-            "data": {"nodes": NODES, "script": 'echo "Done on $HOSTNAME"', "timeout": 15},
+            "data": {"nodes": NODES, "script": "uptime", "timeout": 15},
         },
     ],
     "edges": [
@@ -129,8 +125,7 @@ for step_id, step_result in result.get("step_results", {}).items():
 | Field      | Type                  | Default  | Description                              |
 |------------|-----------------------|----------|------------------------------------------|
 | `nodes`    | list of node IDs      | required | Fleet nodes to target (must be ONLINE)   |
-| `script`   | string                | required | Shell script body (no `$(...)` patterns) |
-| `language` | `"bash"` or `"sh"`   | `"bash"` | Interpreter used on each node            |
+| `script`   | string                | required | One read-only diagnostic command, run without a shell |
 | `timeout`  | integer (seconds)     | 300      | Per-node execution timeout (1–3600)      |
 
 ## Step output shape
@@ -168,8 +163,7 @@ Each node in the step is contacted via the SLM execute endpoint:
 ```
 POST /nodes/{node_id}/execute
 {
-  "command":  "hostname && uname -r",
-  "language": "bash",
+  "command":  "uptime",
   "timeout":  30
 }
 ```
@@ -177,22 +171,21 @@ POST /nodes/{node_id}/execute
 - **Local nodes** (manager host): subprocess execution.
 - **Remote nodes**: SSH via the SLM key (`SLM_SSH_KEY` env var, default `/home/autobot/.ssh/autobot_key`) using `node.ssh_user` and `node.ssh_port` from the node record.
 
-Commands are validated against a shell-injection denylist before execution.  Forbidden patterns include backtick substitution, `$(...)`, pipe-to-bash, and others.  Use `$HOSTNAME` (env var) instead of `$(hostname)` (command substitution).
+See [Security constraints](#security-constraints) for what a command may contain.
 
 ## Security constraints
 
-The SLM execute endpoint rejects commands containing:
-
-| Pattern | Reason |
-|---------|--------|
-| Backtick `` ` `` | Command substitution |
-| `$(...)` | Command substitution |
-| `<(...)` / `>(...)` | Process substitution |
-| `; rm ` | Destructive chaining |
-| `\| bash` / `\| sh` | Pipe-to-interpreter |
-| `curl ... \| bash` | Remote code execution |
-
-Set `ALLOWED_COMMANDS_PATTERN` on the SLM host to restrict commands to a regex allowlist.
+The SLM runs one command per request, and no shell interprets it. A step whose script needs a shell (operators,
+several lines, variables, patterns) fails with a message naming what needs it, and nothing is sent.
+The route runs read-only diagnostics. Each program it runs has a rule for its subcommands and options,
+and a word without a rule is refused: `systemctl` (status and list verbs), `journalctl`, `service NAME status`,
+`ping`, `ss`, `netstat`, `ip` (show, list, get), `ps`, `top`, `uptime`, `free`, `df`, `du`, `lsof`, `ls`, `cat`,
+`head`, `tail`, `stat`, `file`, `dpkg` and `rpm` (package queries), `autobot-status`, `autobot-health`.
+`curl`, `wget`, `git`, `find`, `apt`, `yum`, `dnf`, `nmap` and `htop` are not run.
+`ping` needs `-c` (at most 100). `ps` takes BSD words (`ps aux`) or dash options (`ps -ef`), not both, and not full format with a column list.
+Only the first 8 MiB of each output stream is kept.
+`cat`, `head` and `tail` take absolute paths; links are followed on the node, and restricted paths and secret
+files are not read. The rules are in `autobot-slm-backend/services/node_command_rules.py`.
 
 ## Prerequisites
 

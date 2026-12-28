@@ -174,7 +174,8 @@ suppressed_in_multiline_call() {
         balance=$((balance + $(_paren_balance "$("$balance_fn" "$candidate")")))
         if [ "$balance" -le 0 ]; then
             LAST_CALL_CLOSE_LINE="$candidate_line"
-            "$noqa_fn" "$candidate" | grep -qE "$noqa_regex" && return 0
+            local noqa_out
+            noqa_out=$("$noqa_fn" "$candidate") && grep -qE "$noqa_regex" <<<"$noqa_out" && return 0
         fi
         j=$((j + 1))
         scanned=$((scanned + 1))
@@ -336,17 +337,34 @@ _scan_file_for_calls() {
     done
 }
 
+# The two calls this hook bans. Each is used twice: by files_with_candidates to pick the files worth reading, and
+# by the scan of those files. One spelling, so the first can never miss what the second would report.
+PY_CALL_REGEX='(^|[^a-zA-Z0-9_.])print\s*\('
+TS_CALL_REGEX='console\.(log|warn|error|debug|info)\s*\('
+
+# The files of a newline-separated list that hold at least one line matching $1, in the order given (#14115).
+# Reading every line in bash took minutes over the whole tree; one grep over the batch leaves only the few files
+# with a candidate for the line-by-line scan, which decides as before. `-a`: an odd byte must not turn a source file
+# into "binary file matches". grep's 1 means "no match in this batch"; 2 is a read failure and stops the hook,
+# because a file that was not read must never count as clean.
+files_with_candidates() {
+    local regex="$1" file
+    while IFS= read -r file; do
+        if [[ -f "$file" ]]; then printf '%s\0' "$file"; fi  # `if`, not `&&`: a missing last file is not a failure
+    done <<< "$2" | xargs -0 -r bash -c 'rc=0; grep -laE -e "$0" -- "$@" || rc=$?; [ "$rc" -le 1 ]' "$regex"
+}
+
 # Check a Python file for print() calls
 check_python_print() {
     _scan_file_for_calls "$1" '^[[:space:]]*#' \
-        '(^|[^a-zA-Z0-9_.])print\s*\(' '# noqa(: print)?($| )' \
+        "$PY_CALL_REGEX" '# noqa(: print)?($| )' \
         _strip_py_for_balance _strip_py_for_noqa
 }
 
 # Check a TypeScript/Vue file for console.* calls
 check_ts_console() {
     _scan_file_for_calls "$1" '^[[:space:]]*(//.*|\*)' \
-        'console\.(log|warn|error|debug|info)\s*\(' 'noqa: console' \
+        "$TS_CALL_REGEX" 'noqa: console' \
         _strip_ts_for_balance _strip_ts_for_noqa
 }
 
@@ -358,7 +376,7 @@ main() {
     echo "================================================"
     echo ""
 
-    local py_files ts_files
+    local py_files ts_files candidates file
     py_files=$(get_staged_python_files "$@")
     ts_files=$(get_staged_ts_files "$@")
 
@@ -384,9 +402,10 @@ main() {
         echo -e "Scanning ${BOLD}${py_count}${NC} Python file(s) for print()..."
         echo ""
 
-        for file in $py_files; do
-            [[ -f "$file" ]] && check_python_print "$file"
-        done
+        candidates="$(files_with_candidates "$PY_CALL_REGEX" "$py_files")" || exit 2
+        while IFS= read -r file; do
+            if [[ -n "$file" ]]; then check_python_print "$file"; fi
+        done <<< "$candidates"
     fi
 
     # Check TypeScript/Vue files
@@ -396,9 +415,10 @@ main() {
         echo -e "Scanning ${BOLD}${ts_count}${NC} TypeScript/Vue file(s) for console.*..."
         echo ""
 
-        for file in $ts_files; do
-            [[ -f "$file" ]] && check_ts_console "$file"
-        done
+        candidates="$(files_with_candidates "$TS_CALL_REGEX" "$ts_files")" || exit 2
+        while IFS= read -r file; do
+            if [[ -n "$file" ]]; then check_ts_console "$file"; fi
+        done <<< "$candidates"
     fi
 
     echo ""

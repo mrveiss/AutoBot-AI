@@ -1,37 +1,42 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Keeps a list honest after a proposed deletion is approved (#21886).
+ * Keeps a list honest after a proposed deletion is approved (#21886, #21946).
  *
- * STOPGAP. The server publishes `approval_approved` on the `global` live-event channel when the approval is decided,
- * BEFORE it runs the approved deletion (`approval_gate_service.py`, `_transition` then `run_post_approval_actions`), and
- * publishes nothing when the deletion finishes or is refused. #21946 adds the proper completion event; this module
- * is replaced by it. Until then, on `approval_approved` for a watched `approval_id` the rows are dropped at once and
- * the list is re-read at each of `RESYNC_DELAYS_MS` until a read shows the deletion settled (`resync` resolves true),
- * so a refused or failed deletion puts its rows back and a slow one is still observed after the first read. A
- * deletion that finishes by the first read costs one read. A rejected, withdrawn or expired approval drops the watch
- * without touching the list. A watch also expires after `WATCH_TTL_MS`, so no entry outlives a page that never
- * receives the event (navigation, a missed WebSocket).
+ * The server publishes `approval_action_completed` on the `global` live-event channel once the approved action has
+ * run (`approval_execution.py`, `run_post_approval_actions`). Its payload is `{ approval_id, outcome, reason }` with
+ * `outcome` one of `done | refused | failed` and `reason` a fixed code. This watcher waits for that event and
+ * nothing else: `done` runs `onDone` (the rows really are gone), `refused` / `failed` run `onNotDone` (the rows
+ * still exist, so the list is re-read). `approval_approved` never completes a watch -- it is published BEFORE the
+ * action runs and says nothing about whether it finished -- but it re-arms the watch's deadline, so an approval at
+ * the edge of the TTL still waits a full TTL for the action to complete. A rejected, withdrawn or expired approval
+ * drops the watch without touching the list. A watch also expires after `WATCH_TTL_MS`, so no entry outlives a
+ * page that never receives the event (navigation, a missed WebSocket). The completion event is not replayed on a
+ * reconnect (`PersistStrategy.NONE`), so expiry runs `onNotDone` ONCE -- a single bounded re-read, never a retry
+ * loop -- before the watch is forgotten.
  */
 import liveEventService, { type LiveEvent } from '@/services/LiveEventService'
 
 const GLOBAL_CHANNEL = 'global'
+const COMPLETION_EVENT = 'approval_action_completed'
+const APPROVED_EVENT = 'approval_approved'
 const DECIDED_EVENTS = new Set([
-  'approval_approved',
   'approval_rejected',
   'approval_revision_requested',
   'approval_withdrawn',
   'approval_expired',
 ])
-/** When, after the approval event, the list is re-read (the server runs the deletion right after publishing it). */
-export const RESYNC_DELAYS_MS = [3000, 10000, 30000]
-/** How long a watch waits for its approval to be decided before it is forgotten. */
+/** How long a watch waits for its approved action to complete before it is forgotten. */
 export const WATCH_TTL_MS = 15 * 60 * 1000
 
 interface Watch {
-  onApproved: () => void
-  resync: () => Promise<boolean>
+  onDone: () => void
+  onNotDone: () => void
   expiry: ReturnType<typeof setTimeout>
+}
+
+function arm(approvalId: string): ReturnType<typeof setTimeout> {
+  return setTimeout(() => forget(approvalId)?.onNotDone(), WATCH_TTL_MS)
 }
 
 const waiting = new Map<string, Watch>()
@@ -49,28 +54,27 @@ function forget(approvalId: string): Watch | undefined {
   return watch
 }
 
-function reconcile(resync: () => Promise<boolean>, attempt = 0): void {
-  if (attempt >= RESYNC_DELAYS_MS.length) return
-  setTimeout(async () => {
-    const settled = await resync().catch(() => false)
-    if (!settled) reconcile(resync, attempt + 1)
-  }, RESYNC_DELAYS_MS[attempt])
-}
-
 function onEvent(event: LiveEvent): void {
   const id = event.payload?.approval_id
-  if (typeof id !== 'string' || !DECIDED_EVENTS.has(event.event_type)) return
-  const watch = forget(id)
-  if (watch && event.event_type === 'approval_approved') {
-    watch.onApproved()
-    reconcile(watch.resync)
+  if (typeof id !== 'string') return
+  if (event.event_type === COMPLETION_EVENT) {
+    const watch = forget(id)
+    if (!watch) return
+    if (event.payload?.outcome === 'done') watch.onDone()
+    else watch.onNotDone()
+  } else if (event.event_type === APPROVED_EVENT) {
+    const watch = waiting.get(id)
+    if (!watch) return
+    clearTimeout(watch.expiry)
+    watch.expiry = arm(id)
+  } else if (DECIDED_EVENTS.has(event.event_type)) {
+    forget(id)
   }
 }
 
-/** Run `onApproved` now, then `resync` until it resolves true, when approval `approvalId` is approved. */
-export function watchApprovedDelete(approvalId: string, onApproved: () => void, resync: () => Promise<boolean>): void {
+/** Run `onDone` when approval `approvalId`'s action completed, `onNotDone` when it was refused or failed. */
+export function watchApprovedDelete(approvalId: string, onDone: () => void, onNotDone: () => void): void {
   forget(approvalId)
-  const expiry = setTimeout(() => forget(approvalId), WATCH_TTL_MS)
-  waiting.set(approvalId, { onApproved, resync, expiry })
+  waiting.set(approvalId, { onDone, onNotDone, expiry: arm(approvalId) })
   if (!unsubscribe) unsubscribe = liveEventService.subscribe(GLOBAL_CHANNEL, onEvent)
 }

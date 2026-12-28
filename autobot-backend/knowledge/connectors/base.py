@@ -25,7 +25,10 @@ from typing import Any, Awaitable, Callable, Dict, List, Set, TypeVar
 
 from autobot_shared.datetime_utils import datetime_now
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.time_utils import parse_utc_iso
+from knowledge.connectors.claim import settle_stored_source, writing_for
 from knowledge.connectors.job_state import job_key
 from knowledge.connectors.models import (
     ChangeInfo,
@@ -36,7 +39,6 @@ from knowledge.connectors.models import (
     SyncResult,
 )
 from knowledge.connectors.sync_lease import ConnectorSyncLeaseLost, raise_if_sync_lease_lost
-from knowledge.ingestion_visibility import stamp_if_document
 
 T = TypeVar("T")
 
@@ -48,9 +50,7 @@ _CHECKPOINT_TTL_SECONDS = 86400
 
 _JOB_TTL_S = 86400  # 24 h
 
-# Issue #12659: TTL for per-source last-modified timestamps written by
-# _store_ts()/read by _load_ts() — shared by connectors doing Redis-backed
-# incremental sync (confluence, gitlab, jira, slack, gdrive, nextcloud, ...).
+# Issue #12659: TTL for per-source last-modified timestamps (_store_ts()/_load_ts()).
 _TS_REDIS_TTL_SECONDS = 86400 * 30  # 30 days
 CONNECTOR_SOURCE_TYPE = "connector"  # metadata.source_type of every connector-synced fact; retention exempts it
 
@@ -86,11 +86,12 @@ class AbstractConnector(ABC):
 
     connector_type: str = ""
     tier: int = 0
+    __plain_config_fields__: frozenset = frozenset()  # credential-looking config names that are plain settings (#22629)
+    __legacy_credential_fields__: frozenset = frozenset()  # aliases old records still hold a credential under (#22629)
     config_version: int = 1
 
-    # Issue #12659: Redis key prefix used by _load_ts()/_store_ts(). Defaults
-    # to "connector:<connector_type>:ts:"; override when a connector's Redis
-    # namespace differs from its connector_type (e.g. GiteaConnector shares
+    # Issue #12659: Redis key prefix used by _load_ts()/_store_ts(). Defaults to "connector:<connector_type>:ts:";
+    # override when a connector's Redis namespace differs from its connector_type (e.g. GiteaConnector shares
     # GitLabConnector's "connector:gitlab:ts:" prefix).
     _ts_redis_prefix: str | None = None
 
@@ -167,7 +168,7 @@ class AbstractConnector(ABC):
         self,
         fetch_fn: Callable[[], Awaitable[T]],
         max_attempts: int = 5,
-        backoff_base: float = 2.0,
+        backoff_base: float = RetryConfig.BACKOFF_BASE,
         retryable_status: tuple = _DEFAULT_RETRYABLE_STATUS,
     ) -> T:
         """Call *fetch_fn* with exponential backoff on transient failures.
@@ -245,8 +246,7 @@ class AbstractConnector(ABC):
             if redis is None:
                 return set()
             key = "connector:%s:checkpoint" % self.config.connector_id
-            members = await redis.smembers(key)
-            return {m.decode("utf-8") if isinstance(m, bytes) else m for m in members}
+            return {decode_redis_value(m) for m in await redis.smembers(key)}
         except Exception as exc:
             self.logger.warning("checkpoint read failed: %s", exc)
             return set()
@@ -286,9 +286,7 @@ class AbstractConnector(ABC):
             value = redis.get(key)
             if hasattr(value, "__await__"):
                 value = await value
-            if isinstance(value, bytes):
-                return value.decode("utf-8")
-            return value
+            return decode_redis_value(value)
         except Exception as exc:
             self.logger.warning("Redis load_ts failed for %s: %s", source_id, exc)
             return None
@@ -573,7 +571,7 @@ class AbstractConnector(ABC):
                 self.logger.warning("Output schema type mismatch: %s", msg)
                 result.errors.append(msg)
 
-    async def _ingest_content(self, content: ContentResult) -> None:
+    async def _ingest_content(self, content: ContentResult) -> str | None:
         """Store fetched content in the knowledge base (Issue #1254: extracted).
 
         Uses the global KB singleton so the connector does not need a direct
@@ -582,26 +580,24 @@ class AbstractConnector(ABC):
         from knowledge import get_knowledge_base
 
         kb = await get_knowledge_base()
-        ingest_metadata = dict(content.metadata)
-        ingest_metadata.update(
-            {
-                "source_type": CONNECTOR_SOURCE_TYPE,
-                "source_connector_id": self.config.connector_id,
-                "connector_type": self.connector_type,
-                "source_id": content.source_id,
-                "content_type": content.content_type,
-                "verification_status": self.config.verification_mode,
-            }
-        )
-        stamp_if_document(ingest_metadata)  # #16693: unclaimed connector content is a document
-
+        ingest_metadata = {
+            **content.metadata,
+            "source_type": CONNECTOR_SOURCE_TYPE,
+            "source_connector_id": self.config.connector_id,
+            "connector_type": self.connector_type,
+            "source_id": content.source_id,
+            "content_type": content.content_type,
+            "verification_status": self.config.verification_mode,
+        }
         if not (text := content.content).strip():
             self.logger.debug("Skipping empty content for source %s", content.source_id)
-            return
+            return "empty"
 
-        if (stored := await kb.store_fact(text, ingest_metadata, fact_id=content.source_id)).get("status") == "error":
-            raise RuntimeError("store_fact failed for source %s: %s" % (content.source_id, stored.get("message")))
+        with writing_for(ingest_metadata, content.source_id) as fact_id:  # #16693 / #18122: owner and id
+            stored = await kb.store_fact(text, ingest_metadata, fact_id=fact_id)
+            await settle_stored_source(kb, fact_id, stored, content.source_id)
         self.logger.debug("Ingested source %s into KB (connector=%s)", content.source_id, self.config.connector_id)
+        return stored.get("status")
 
     # ------------------------------------------------------------------
     # Job state helpers (Issue #8149)

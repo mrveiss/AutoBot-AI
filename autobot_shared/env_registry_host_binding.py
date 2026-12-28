@@ -7,7 +7,7 @@
 Registered by import: ``env_registry_backend_services`` imports this module, as it does its siblings.
 """
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(

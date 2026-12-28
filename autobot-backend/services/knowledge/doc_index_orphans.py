@@ -13,6 +13,7 @@ import asyncio
 import uuid
 from typing import Any, Callable, Iterable, List, Set
 
+from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.logging_manager import get_logger
 from knowledge.chunk_identity import DOC_ID_LENGTH, doc_chunk_id
 from knowledge.retrieval_invalidation import invalidates_retrieval_caches
@@ -25,7 +26,9 @@ chunk_base_id = doc_chunk_id  # the one definition lives in knowledge.chunk_iden
 
 def _ids_for(collection: Any, rel_path: str, run_token: str | None = None) -> Set[str]:
     """Ids of the file's rows; with *run_token*, only the rows that run wrote."""
-    got = collection.get(where={"file_path": rel_path}, include=["metadatas"])
+    from utils.chromadb_client import get_all_paginated
+
+    got = get_all_paginated(collection, where={"file_path": rel_path}, include=["metadatas"])
     ids = got.get("ids") or []
     metas = got.get("metadatas") or [{}] * len(ids)
     return {i for i, m in zip(ids, metas) if run_token is None or (m or {}).get("index_run") == run_token}
@@ -62,29 +65,15 @@ async def resolve_collection(indexer: Any, model_name: str, embed_dim: Any) -> A
     create then failed) and regardless of how many files the forced re-index later finds.
     """
     prior, indexer._needs_reindex = indexer._needs_reindex, False
-    worker = asyncio.ensure_future(asyncio.to_thread(indexer._resolve_collection, model_name, embed_dim))
+    resolve = asyncio.to_thread(indexer._resolve_collection, model_name, embed_dim)
     try:
-        resolved = await asyncio.shield(worker)
-    except asyncio.CancelledError:
-        await _await_worker(worker)  # a thread cannot be interrupted: read the flag only once it has stopped
-        await _bump_if_recreated(indexer, prior, keep_error=True)
-        raise
+        # A thread cannot be interrupted: a cancel waits for it, so the flag is read once it has stopped.
+        resolved = await finish_through_cancel(resolve, name="docs collection resolve")
     except BaseException:
         await _bump_if_recreated(indexer, prior, keep_error=True)
         raise
     await _bump_if_recreated(indexer, prior, keep_error=False)
     return resolved
-
-
-async def _await_worker(worker: "asyncio.Future[Any]") -> None:
-    """Wait for the worker thread to finish, ignoring its outcome and any further cancellation."""
-    while not worker.done():
-        try:
-            await asyncio.wait({worker})
-        except asyncio.CancelledError:
-            continue
-    if not worker.cancelled():
-        worker.exception()  # mark retrieved; the cancelled resolve's own error is not this caller's
 
 
 async def _bump_if_recreated(indexer: Any, prior: bool, *, keep_error: bool) -> None:

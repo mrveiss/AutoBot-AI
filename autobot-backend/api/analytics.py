@@ -26,10 +26,8 @@ from fastapi import (
     WebSocket,
 )
 
-from api.analytics_controller import (
-    analytics_controller,
-    analytics_state,
-)
+from api.analytics_code_cache import cached_source_count
+from api.analytics_controller import analytics_controller, analytics_state
 
 # Import controller class (extracted from this file - Issue #212)
 from api.codebase_analytics.task_routes import add_clear_stuck_route
@@ -62,6 +60,7 @@ from autobot_shared.redis_client import RedisDatabase
 from autobot_shared.ssot_config import config
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import parse_utc_iso
+from autobot_shared.tls import get_internal_tls_context
 from constants.threshold_constants import TimingConstants
 from services.root_cause_analyzer import RootCauseAnalyzer
 from tasks.analytics_tasks import run_dashboard_analysis
@@ -92,8 +91,11 @@ ANALYTICS_REDIS_DATABASES = {
 
 
 def _handle_task_exception(result: Any, name: str) -> Any:
-    """Handle exception from asyncio task (Issue #398: extracted)."""
-    return {"error": str(result)} if isinstance(result, Exception) else result
+    """Handle exception from asyncio task (Issue #398); the cause is logged, never sent (#22947)."""
+    if not isinstance(result, Exception):
+        return result
+    logger.warning("Dashboard section %s failed", name, exc_info=result)
+    return {"error": "unavailable"}
 
 
 async def _get_realtime_metrics() -> Dict[str, Any]:
@@ -117,7 +119,8 @@ async def _get_code_analysis_status() -> Dict[str, Any]:
     tools_available = await analytics_controller.code_tools_available()
     return {
         "last_analysis": analytics_state.get("last_analysis_time"),
-        "cache_available": bool(analytics_state.get("code_analysis_cache")),
+        "cache_available": bool(analytics_state.get("code_analysis_cache")),  # any source
+        "cached_source_count": cached_source_count(analytics_state),
         "tools_available": tools_available,
     }
 
@@ -141,11 +144,10 @@ async def get_dashboard_overview(current_user: Dict = Depends(get_current_user))
         return_exceptions=True,
     )
 
-    system_health = _handle_task_exception(results[0], "system_health")
-    performance_metrics = _handle_task_exception(results[1], "performance")
-    communication_patterns = _handle_task_exception(results[2], "communication")
-    usage_statistics = _handle_task_exception(results[3], "usage")
-    trends = _handle_task_exception(results[4], "trends")
+    names = ("system_health", "performance", "communication", "usage", "trends")
+    system_health, performance_metrics, communication_patterns, usage_statistics, trends = map(
+        _handle_task_exception, results, names
+    )
 
     return AnalyticsOverview(
         timestamp=timestamp,
@@ -177,23 +179,30 @@ async def _check_service(client, service_name: str, service_url: str) -> Tuple[s
         start_time = time.time()
         await assert_egress_policy(f"{service_url}/health")  # SSOT origins; httpx does not follow redirects
         response = await client.get(f"{service_url}/health")
-        response_time = time.time() - start_time
         return service_name, {
             "status": "healthy" if response.status_code == 200 else "unhealthy",
-            "response_time": response_time,
+            "response_time": time.time() - start_time,
             "status_code": response.status_code,
         }
-    except Exception:
-        return service_name, {"status": "unreachable", "error": "Internal server error"}
+    except Exception as exc:
+        logger.warning("Detailed health: %s did not answer: %s: %s", service_name, type(exc).__name__, exc)
+        return service_name, {"status": "unreachable", "error": type(exc).__name__}  # never str(exc) (#22947)
+
+
+async def _reach_service(service_name: str, service_url: str) -> Tuple[str, Dict[str, Any]]:
+    """:func:`_check_service` over a client that trusts the installation's own CA for an https URL (#23691)."""
+    try:
+        https = service_url.startswith("https:")
+        tls = get_internal_tls_context(service_url, config.misc.tls_ca_path) if https else True
+        async with httpx.AsyncClient(timeout=5.0, verify=tls) as client:
+            return await _check_service(client, service_name, service_url)
+    except Exception as exc:  # an unusable CA file, before there is a request to fail
+        logger.warning("Detailed health: no client for %s: %s: %s", service_name, type(exc).__name__, exc)
+        return service_name, {"status": "unreachable", "error": type(exc).__name__}
 
 
 def _check_resource_alerts(system_resources: Dict) -> List[Dict[str, Any]]:
-    """Generate resource alerts based on thresholds (Issue #398: extracted).
-
-    Issue #596: Fixed key names to match local_hardware_monitor.get_system_resources() output.
-    - CPU key: usage_percent (not percent_overall)
-    - Memory key: usage_percent (not percent)
-    """
+    """Alerts by threshold (#398), on the keys ``local_hardware_monitor.get_system_resources()`` returns (#596)."""
     alerts = []
 
     # Issue #596: Use .get() with defaults to prevent KeyError
@@ -253,18 +262,9 @@ async def get_detailed_system_health(current_user: Dict = Depends(get_current_us
         detailed_health["analytics_health"]["redis_connectivity"][db_name] = status
 
     services = {n: u for n, u in {"ollama": config.ollama_url, "frontend": try_frontend_url(config)}.items() if u}
-
-    async with httpx.AsyncClient(timeout=5.0) as client:
-        service_results = await asyncio.gather(
-            *[_check_service(client, name, url) for name, url in services.items()],
-            return_exceptions=True,
-        )
-        for result in service_results:
-            if isinstance(result, Exception):
-                continue
-            service_name, status = result
-            detailed_health["service_connectivity"][service_name] = status
-        detailed_health["service_connectivity"]["redis"] = "checked_via_redis"
+    reached = await asyncio.gather(*[_reach_service(n, u) for n, u in services.items()], return_exceptions=True)
+    detailed_health["service_connectivity"] = dict(r for r in reached if not isinstance(r, Exception))
+    detailed_health["service_connectivity"]["redis"] = "checked_via_redis"
 
     # Resource alerts using helper (Issue #430: await async)
     system_resources = await local_hardware_monitor.get_system_resources()
@@ -663,7 +663,7 @@ async def _realtime_loop_iteration(websocket: WebSocket) -> tuple[bool, bool]:
         return False, True
     except Exception as e:
         logger.error("Error in analytics WebSocket: %s", e)
-        send_ok = await _send_error_safely(websocket, e)
+        send_ok = await _send_error_safely(websocket)
         return send_ok, False
 
 
@@ -773,7 +773,8 @@ def _build_analytics_status_base(collector) -> Dict[str, Any]:
             "api_patterns_tracked": len(analytics_state["api_call_patterns"]),
             "performance_history_points": len(analytics_state["performance_history"]),
             "communication_chains": len(analytics_controller.communication_chains),
-            "cached_code_analysis": bool(analytics_state.get("code_analysis_cache")),
+            "cached_code_analysis": bool(analytics_state.get("code_analysis_cache")),  # any source
+            "cached_source_count": cached_source_count(analytics_state),
         },
         "integration_status": {"redis_connectivity": {}, "code_analysis_tools": {}},
     }
@@ -790,8 +791,9 @@ async def _check_analytics_redis_connectivity() -> Dict[str, str]:
                 connectivity[db.name] = "connected"
             else:
                 connectivity[db.name] = "failed"
-        except Exception as e:
-            connectivity[db.name] = f"error: {str(e)}"
+        except Exception:
+            logger.warning("Analytics Redis %s unreachable", db.name, exc_info=True)  # #22947: never sent
+            connectivity[db.name] = "error"
     return connectivity
 
 
@@ -890,19 +892,15 @@ def _build_health_message(alerts: list, critical_alerts: list) -> dict:
     }
 
 
-def _build_error_message(error: Exception) -> dict:
-    """Build error WebSocket message."""
-    return {
-        "type": "error",
-        "message": str(error),
-        "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-    }
+def _build_error_message() -> dict:
+    """Build error WebSocket message; the caller logs the cause, the frame never carries it (#22947)."""
+    return {"type": "error", "message": "Analytics error", "timestamp": datetime.now(tz=timezone.utc).isoformat()}
 
 
-async def _send_error_safely(websocket: WebSocket, error: Exception) -> bool:
+async def _send_error_safely(websocket: WebSocket) -> bool:
     """Send error message to WebSocket, return False if send failed (Issue #315)."""
     try:
-        await websocket.send_json(_build_error_message(error))
+        await websocket.send_json(_build_error_message())
         return True
     except Exception:
         return False
@@ -1081,7 +1079,7 @@ async def _live_analytics_loop_iteration(
         return False, last_performance_update, last_api_update, last_health_update
     except Exception as e:
         logger.error("Error in live analytics WebSocket: %s", e)
-        send_ok = await _send_error_safely(websocket, e)
+        send_ok = await _send_error_safely(websocket)
         return send_ok, last_performance_update, last_api_update, last_health_update
 
 

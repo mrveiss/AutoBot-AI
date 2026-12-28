@@ -9,15 +9,15 @@ Builds and configures the FastAPI app, registers all routers, middleware,
 and startup/shutdown lifecycle hooks. Entry point for all HTTP/WebSocket requests.
 """
 
-import os
 import sys
 from pathlib import Path
 from typing import List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 
 # Add the project root to Python path for absolute imports
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, str(project_root()))
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
@@ -45,11 +45,13 @@ from initialization import (
     load_optional_routers,
     register_root_endpoints,
 )
+from initialization.config_file_handlers import register_config_file_handlers
 from initialization.credential_handlers import register_credential_handlers
 from initialization.integrity_handlers import register_integrity_handlers
 from initialization.memory_graph_handlers import register_memory_graph_handlers
 from initialization.registry_handlers import register_registry_handlers
 from initialization.router_registry.route_dependencies import dependencies_for
+from initialization.search_handlers import register_search_handlers
 from initialization.session_lease_handlers import register_session_lease_handlers
 from knowledge.upload_rejections import UploadRejection, upload_rejection_handler
 from utils.error_boundaries import register_backend_hooks
@@ -71,6 +73,8 @@ def _register_exception_handlers(app: FastAPI) -> None:
     # flattened into a 500 (#15775).
     register_integrity_handlers(app)
     register_registry_handlers(app)
+    register_search_handlers(app)  # a failed knowledge search is a 503 (#22373)
+    register_config_file_handlers(app)  # a refused config write names its file (#23738)
     register_credential_handlers(app)
     register_memory_graph_handlers(app)
     register_session_lease_handlers(app)  # a busy chat session is a 409 on every route (#20862)

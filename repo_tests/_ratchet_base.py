@@ -16,7 +16,10 @@ The base is:
   not already on main, so a promotion is not re-judged against the weeks-old release tip), or on a
   dispatched pull request run (#20825) its validated merge base (``inputs.base_sha``) -- else ``HEAD^1``.
   A ``workflow_dispatch`` run with no base REFUSES: it tests a branch head, whose ``HEAD^1`` is the
-  previous commit of the branch and not its base. The checkout needs ``fetch-depth: 2``.
+  previous commit of the branch and not its base. The one exception is a nightly of main (#23643,
+  ``AUTOBOT_NIGHTLY`` on ``refs/heads/main``): it tests main's tip, so ``HEAD^1`` is main before its last
+  merge, the same base a scheduled nightly reads. Workflow code never spells ``HEAD^1`` itself (#20825,
+  ``pr_event_fields_are_gone_test``), so this is the rule's one home. The checkout needs ``fetch-depth: 2``.
 - elsewhere: ``git merge-base HEAD <AUTOBOT_RATCHET_BASE_REF, default origin/main>``.
 
 A PR run that spans a raise can be cancelled, so the backstop is main's own push run: its base
@@ -28,7 +31,7 @@ A table that moved path is read from its first path present at each base, so a r
 the old path after the new one (``base_table(root, ("new.py", "old.py"), NAME)``).
 
 The size ratchets use it as a TIGHT gate, not only a tripwire (#19673): ``growth_over_base`` requires
-``lines(F@HEAD) <= min(KNOWN_LARGE[F], lines(F@base))``, with the base being the real merge base
+``lines(F@HEAD) <= max(MAX_LINES, min(KNOWN_LARGE[F], lines(F@base)))``, with the base being the real merge base
 above. A shrinking PR therefore never edits the shared ceiling table; a ceiling above the measured
 size is harmless, and each checker's ``--repin-ceilings`` is an optional manual tidy.
 
@@ -49,6 +52,7 @@ from autobot_shared.paths import scrubbed_git_env
 
 BASE_REF_ENV = "AUTOBOT_RATCHET_BASE_REF"
 BASE_SHA_ENV = "AUTOBOT_RATCHET_BASE_SHA"
+NIGHTLY_ENV = "AUTOBOT_NIGHTLY"  # ci.yml: `inputs.nightly == true` (#23643)
 
 
 class BaseUnavailable(RuntimeError):
@@ -69,13 +73,18 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _nightly_of_main() -> bool:
+    """A nightly (#23643) tests main's tip, so its ``HEAD^1`` is main before the last merge, whatever started it."""
+    return os.environ.get(NIGHTLY_ENV) == "true" and os.environ.get("GITHUB_REF") == "refs/heads/main"
+
+
 def base_commit(root: Path) -> str:
     """The commit this tree is ratcheted against (see the module docstring)."""
     if os.environ.get("GITHUB_ACTIONS") == "true":
         given = os.environ.get(BASE_SHA_ENV, "").strip()
         if given.strip("0"):  # a new branch's push carries before=000...0, which names no commit
             return _commit(root, given, BASE_SHA_ENV)
-        if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+        if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and not _nightly_of_main():
             # A dispatched run tests a branch head (#20825): HEAD^1 there is the previous commit of the branch, not
             # its base. A complete, plausible, wrong answer, so refuse instead of reading it.
             raise BaseUnavailable(
@@ -113,8 +122,11 @@ def base_text(root: Path, rel: str, sha: str | None = None) -> str | None:
     out = _git(root, "show", f"{sha}:{rel}")
     if out.returncode == 0:
         return out.stdout
-    # git's two phrasings for "this path is not in that commit"; anything else is a read failure.
+    # git's two phrasings for "this path is not in that commit"; anything else is a read failure. Some git
+    # versions use the same phrasing for a sha that names no commit at all (2.34: "path 'x' does not exist in
+    # '000...0'"), so absence only counts once the sha is proven to be a commit here (#22742).
     if "does not exist in" in out.stderr or "exists on disk, but not in" in out.stderr:
+        _commit(root, sha, "the base")
         return None
     raise BaseUnavailable(f"cannot read {rel} at the base {sha[:10]}: {out.stderr.strip()}")
 
@@ -190,6 +202,21 @@ def base_table(root: Path, rels: tuple[str, ...], name: str, *, absent_as_empty:
 def added_entries(current: frozenset[str], base: Any) -> list[str]:
     """Exemption-list members the base does not have; ``{}`` from `base_table` makes them all additions."""
     return sorted(current - set(base))
+
+
+def keys_added_over_base(root: Path, rel: str, name: str, current: Any) -> list[str]:
+    """Keys of *current* that *rel*'s ``name`` table at the base lacks (#18101).
+
+    A base without the file or without the table is that ledger being introduced, so nothing counts as
+    added; a base that has the table, even empty, freezes it: every new key is an addition.
+    """
+    if base_text(root, rel) is None:
+        return []
+    try:
+        base = base_table(root, (rel,), name)
+    except BaseHasNoTable:
+        return []
+    return sorted(set(current) - set(base))
 
 
 def raised_known_entries(now: dict[str, int], base: dict[str, int]) -> dict[str, tuple[int, int]]:
@@ -281,26 +308,57 @@ def base_line_counts(root: Path, rels: list[str], sha: str | None = None) -> dic
     return counts
 
 
-def growth_over_base(root: Path, ceilings: dict[str, int], sha: str | None = None) -> dict[str, str]:
-    """Files breaking ``lines(F@HEAD) <= min(ceiling[F], lines(F@base))``, ``{path: reason}`` (#19673).
+Allowances = dict[str, tuple[int, int, str, str]]  # path -> (max_lines, base_at_approval, reason, approver)
+
+
+def _growth_verdict(rel: str, head: int | None, then: int | None, ceiling: int, limit: int) -> str | None:
+    """Reason file *rel* breaks the growth gate (*limit* = ``max_lines`` or its allowance cap), or None."""
+    if then is None:
+        return "not at the base: a new file is never grandfathered -- split it (renamed? move its entry in the table)"
+    if head is None:
+        return "could not be read at HEAD, so it was never measured"
+    if head > max(limit, min(ceiling, then)):
+        return f"{head} lines at HEAD, over max(limit {limit}, min(ceiling {ceiling}, base {then}))"
+    return None
+
+
+def growth_over_base(
+    root: Path,
+    ceilings: dict[str, int],
+    sha: str | None = None,
+    allowances: Allowances | None = None,
+    *,
+    max_lines: int,
+) -> dict[str, str]:
+    """Files breaking ``lines(F@HEAD) <= max(max_lines, min(ceiling[F], lines(F@base)), allowance[F])`` (#19673).
 
     The committed ceiling is a down-only upper bound; the base blob is the tight gate, so a PR that
     shrinks a grandfathered file needs no edit to the shared table. A file the base did not have is
     blocked outright (a new file never earns an exemption), and an unreadable head file is a finding,
-    not a skip. *root* is the checkout whose working tree is HEAD.
+    not a skip. An entry git no longer tracks (deleted or moved, #22759) is skipped: the bot drops it, and a
+    moved file's new path is not in the table, so it is ruled on as an unlisted file.
+    *root* is the checkout whose working tree is HEAD. *max_lines* is the calling gate's own
+    ``MAX_LINES``: a file at or under it is compliant whatever stale entry remains (#22748). *allowances*
+    (path -> (max_lines, base_at_approval, reason, approver)) is an ABSOLUTE cap for a listed file: the limit
+    is ``max(max_lines, min(ceiling, base), cap)``, so once the base reaches the cap nothing more may grow.
     """
-    from tools.lint._file_size_guard import count_lines  # noqa: PLC0415 - keeps this module import-light
+    from tools.lint._file_size_guard import count_lines, untracked_among  # noqa: PLC0415 - keeps this module light
 
-    base = base_line_counts(root, sorted(ceilings), sha)
-    found: dict[str, str] = {}
-    for rel, ceiling in sorted(ceilings.items()):
-        head, then = count_lines(root / rel), base[rel]
-        if then is None:
-            found[rel] = (
-                "not at the base: a new file is never grandfathered -- split it (renamed? move its entry in the table)"
-            )
-        elif head is None:
-            found[rel] = "could not be read at HEAD, so it was never measured"
-        elif head > min(ceiling, then):
-            found[rel] = f"{head} lines at HEAD, over min(ceiling {ceiling}, base {then})"
-    return found
+    names = sorted(ceilings)
+    base, gone = base_line_counts(root, names, sha), untracked_among(root, names)  # gone: bot drops the entry
+    cap = {rel: max(max_lines, (allowances or {}).get(rel, (0,))[0]) for rel in names}
+    live = [r for r in names if r not in gone]
+    verdicts = {r: _growth_verdict(r, count_lines(root / r), base[r], ceilings[r], cap[r]) for r in live}
+    return {rel: why for rel, why in verdicts.items() if why}
+
+
+def stale_allowances(allowances: Allowances, ceilings: dict[str, int], base_counts: dict[str, int | None]) -> list[str]:
+    """Allowance paths nothing needs any more: ``min(ceiling, lines(F@base)) >= cap`` (single-use).
+
+    Growth is bounded by ``min(ceiling, base)`` (#22760), so a ceiling at or above the cap does not
+    cover the entry while the base is still below the cap: deleting it would fail ``growth_over_base``.
+    Pre-commit's ``FileSizeGuard.verdict`` uses ``max(ceiling, cap)``, so the ceiling must reach the cap
+    too. *base_counts* is :func:`base_line_counts` (``None`` = absent at base, never stale). Advisory.
+    """
+    reach = {rel: min(ceilings.get(rel, 0), base_counts.get(rel) or 0) for rel in allowances}
+    return [rel for rel in sorted(allowances) if reach[rel] >= allowances[rel][0]]

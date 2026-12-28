@@ -99,10 +99,22 @@ class TestFallback:
     ],
 )
 def test_both_backends_delegate_rather_than_redefine(rel):
-    """Neither copy may reimplement the fallback table locally again."""
+    """Neither service copy may carry its own fallback table or engine kwargs (#22559)."""
     from pathlib import Path
 
     source = (Path(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
 
-    assert "database_pool_settings()" in source, f"{rel} should delegate to the shared helper"
+    assert "create_pooled_engine(" in source, f"{rel} should build engines through the shared helper"
+    assert "create_async_engine(" not in source, f"{rel} builds its own engine"
     assert '"pool_recycle": 3600' not in source, f"{rel} still carries its own fallback table"
+
+
+def test_the_shared_engine_builder_delegates_to_the_pool_settings_helper():
+    """The one engine builder is where ``database_pool_settings()`` is consumed."""
+    from pathlib import Path
+
+    rel = "autobot_shared/user_management/database.py"
+    source = (Path(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
+
+    assert "database_pool_settings()" in source
+    assert '"pool_recycle": 3600' not in source

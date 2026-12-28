@@ -540,7 +540,7 @@ Search the knowledge base with advanced options.
 
 ### GET /knowledge_base/entries
 
-List knowledge base entries.
+List knowledge base entries. Answers 503 when the knowledge base is not initialised or could not be read, so an empty list never stands in for a failed read. The same holds for `/knowledge_base/facts/by_category`. `/knowledge_base/categories` and `/knowledge_base/detailed_stats` answer 503 when it is not initialised, and set `degraded` when only the counts could not be read.
 
 **Headers:** `Authorization: Bearer <token>`
 
@@ -945,10 +945,6 @@ Approve a pending workflow step (for workflows requiring human approval).
   "comment": "Approved for execution"
 }
 ```
-
-### GET /workflow/workflow/{workflow_id}/pending_approvals
-
-List pending approval requests for a workflow.
 
 ### DELETE /workflow/workflow/{workflow_id}
 

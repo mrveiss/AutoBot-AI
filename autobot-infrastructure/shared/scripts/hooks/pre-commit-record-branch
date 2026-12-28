@@ -12,12 +12,24 @@
 # so the prepare-commit-msg stage branch-guard hook can verify
 # the branch hasn't changed after stash pop.
 #
+# The record is scoped to the commit that wrote it (#23128): the writing git process is
+# stored beside it in $GIT_DIR/.autobot-pre-commit-branch.scope, and the guard ignores a
+# record whose scope is not its own commit's.
+#
 # Issue: #1670 - pre-commit stash/pop silently switches active branch
 # Related: #1503 - pre-commit stash/restore stages untracked files
 #
 # Install: pre-commit install (uses .pre-commit-config.yaml)
 
 set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# commit_scope lives in lib/_common.sh, the one copy the guard shares (#23128).
+# shellcheck source=lib/_common.sh
+source "$SCRIPT_DIR/lib/_common.sh" || {
+    echo "FATAL: cannot load lib/_common.sh — refusing to record an unscoped branch" >&2
+    exit 1
+}
 
 GIT_DIR_PATH=$(git rev-parse --git-dir 2>/dev/null)
 if [ -z "$GIT_DIR_PATH" ]; then
@@ -31,4 +43,5 @@ if [ -z "$BRANCH" ]; then
 fi
 
 echo "$BRANCH" > "${GIT_DIR_PATH}/.autobot-pre-commit-branch"
+commit_scope > "${GIT_DIR_PATH}/.autobot-pre-commit-branch.scope"
 exit 0

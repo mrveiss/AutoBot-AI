@@ -101,6 +101,7 @@ class TestChatRecentZremrangebyrank:
     @pytest.mark.asyncio
     async def test_zremrangebyrank_called_after_zadd_on_chat_recent(self):
         from chat_history.cache import _CHAT_RECENT_MAX_ENTRIES
+        from chat_history.conversation_tombstone import run_unless_deleted_sync
         from chat_history.session import SessionMixin
         from constants.redis_constants import REDIS_KEY
 
@@ -118,7 +119,11 @@ class TestChatRecentZremrangebyrank:
         zremrangebyrank_fn = mgr.redis_client.zremrangebyrank
 
         async def _fake_executor(fn, *args):
-            if fn is zadd_fn:
+            if fn is run_unless_deleted_sync:  # #23333: the chat:recent add runs as a tombstone-guarded transaction op
+                pipe = MagicMock()
+                pipe.zadd.side_effect = lambda *a, **k: call_log.append(("zadd", a))
+                args[2](pipe)
+            elif fn is zadd_fn:
                 call_log.append(("zadd", args))
             elif fn is zremrangebyrank_fn:
                 call_log.append(("zremrangebyrank", args))

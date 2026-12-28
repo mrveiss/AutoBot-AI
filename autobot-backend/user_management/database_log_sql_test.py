@@ -20,6 +20,8 @@ from dataclasses import dataclass
 
 import pytest
 
+from autobot_shared.user_management import database as shared_db
+from autobot_shared.user_management.database import LazyEngine
 from user_management import database as user_db
 from user_management.config import UserManagementMode, UserModeFeatures
 
@@ -52,11 +54,11 @@ class _StubDeploymentConfig:
 @pytest.fixture(autouse=True)
 def _isolate_engine_singleton(monkeypatch):
     """Reset the module-level engine singleton and stub its dependencies."""
-    monkeypatch.setattr(user_db, "_async_engine", None)
+    monkeypatch.setattr(user_db, "_holder", LazyEngine())
     monkeypatch.setattr(user_db, "get_deployment_config", lambda: _StubDeploymentConfig())
     monkeypatch.setattr(
-        user_db,
-        "_get_pool_config",
+        shared_db,
+        "database_pool_settings",
         lambda: {"pool_size": 1, "max_overflow": 0, "pool_recycle": 60, "pool_timeout": 5},
     )
     yield
@@ -76,7 +78,7 @@ def _build_engine_and_capture_echo(monkeypatch, log_sql_value: bool) -> bool:
         captured.update(kwargs)
         return "engine-sentinel"
 
-    monkeypatch.setattr(user_db, "create_async_engine", _fake_create_async_engine)
+    monkeypatch.setattr(shared_db, "create_async_engine", _fake_create_async_engine)
 
     user_db.get_async_engine()
     return captured["echo"]

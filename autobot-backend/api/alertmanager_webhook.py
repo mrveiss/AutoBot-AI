@@ -24,6 +24,7 @@ from api.schemas_system import (
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.constant_time import secure_compare
+from monitoring.prometheus_scrape_auth import presented_bearer_token
 
 logger = get_logger(__name__)
 
@@ -38,6 +39,10 @@ async def verify_alertmanager_secret(request: Request) -> None:
     caller must not be able to probe the payload schema, and a request that
     arrives while ALERTMANAGER_WEBHOOK_SECRET is unset must fail closed with
     503 whatever its body looks like.
+
+    The secret arrives as ``Authorization: Bearer <secret>``, the only form the
+    Alertmanager release we install can send (#23809), or in the
+    ``X-AlertManager-Secret`` header for a sender that can set one.
     """
     webhook_secret = os.environ.get("ALERTMANAGER_WEBHOOK_SECRET")
     if not webhook_secret:
@@ -47,7 +52,9 @@ async def verify_alertmanager_secret(request: Request) -> None:
             detail="Webhook authentication not configured",
         )
 
-    request_secret = request.headers.get("X-AlertManager-Secret")
+    request_secret = request.headers.get("X-AlertManager-Secret") or presented_bearer_token(
+        request.headers.get("Authorization")
+    )
     if not request_secret:
         logger.warning("AlertManager webhook authentication failed - missing secret header")
         raise HTTPException(
@@ -80,7 +87,7 @@ async def receive_alertmanager_webhook(payload: AlertManagerWebhook):
     Phase 3 (Issue #346): AlertManager → WebSocket integration
     Replaces MonitoringAlertsManager's WebSocket notification channel
 
-    Security (GH#9657): Requires X-AlertManager-Secret header authentication,
+    Security (GH#9657): Requires the webhook secret (bearer or X-AlertManager-Secret),
     enforced by the ``verify_alertmanager_secret`` route dependency.
     """
     try:

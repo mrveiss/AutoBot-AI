@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from autobot_shared.db_session import POST_COMMIT_CALLBACKS, PostCommitCallbackError, async_session_scope
+from autobot_shared.membership_epoch import MembershipEpochBump
 from autobot_shared.user_management import password_epoch
 from autobot_shared.user_management.base_service import TenantContext
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
@@ -63,9 +64,9 @@ async def _run_scoped(act, **session_kwargs):
     return org
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def kb_epochs(monkeypatch):
-    """The knowledge-base membership epoch store (#19670): a hard delete bumps it after the commit."""
+    """The knowledge-base membership epoch store (#19670): every deactivation or delete bumps it after the commit."""
     from autobot_shared import membership_epoch  # noqa: PLC0415
 
     store = {}
@@ -99,7 +100,11 @@ async def test_a_members_token_is_refused_and_another_organisations_member_is_un
     }
     await _run_scoped(acts[how])
 
-    assert bool(kb_epochs) is (how == "hard_delete"), "only a hard delete bumps the knowledge-base epoch"
+    from autobot_shared.membership_epoch import membership_epoch_key  # noqa: PLC0415
+
+    assert (
+        membership_epoch_key(ORG) in kb_epochs
+    ), "each way out bumps the knowledge-base epoch: the team lookup hides the organisation (#20443)"
     await assert_refused(get_current_user, alice)
     await assert_refused(get_current_user, bob)
     assert (await get_current_user(carol))["username"] == "carol"
@@ -127,12 +132,14 @@ async def test_the_audit_row_says_how_many_were_queued_not_that_they_are_done(ep
 
 
 @pytest.mark.asyncio
-async def test_an_organisation_with_no_members_queues_nothing(epochs):
+async def test_an_organisation_with_no_members_queues_only_its_epoch_bump(epochs):
     empty = uuid.uuid4()
     service = _service(SimpleNamespace(id=empty, name="E", is_active=True, deleted_at=None, updated_at=None))
     await service.deactivate_organization(empty)
 
-    assert service.session.info == {POST_COMMIT_CALLBACKS: []}
+    # no member tokens to void, but the team lookup hides the organisation: its knowledge-base epoch still bumps
+    assert service.session.info == {POST_COMMIT_CALLBACKS: [MembershipEpochBump(empty)]}
+    assert epochs == {}
 
 
 @pytest.mark.asyncio

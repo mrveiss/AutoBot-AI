@@ -253,16 +253,19 @@ def get_host(self, service: str) -> str:
     if host:
         return host
 
-    # 3. Module-level cached fallback map
-    return _HOST_SERVICE_MAP.get(service, "localhost")
+    # 3. Built-in fallback, resolved on every call
+    resolver = _DYNAMIC_HOST_RESOLVERS.get(service)
+    if resolver is not None:
+        return resolver()
+    return _fallback_host(service)
 ```
 
-For Ollama, the fallback map entry is:
+For Ollama, the fallback is:
 
 ```python
 # config/service_config.py
-_HOST_SERVICE_MAP = {
-    "ollama": ConfigRegistry.get("vm.ollama", "127.0.0.1"),
+_DYNAMIC_HOST_RESOLVERS = {
+    "ollama": lambda: ConfigRegistry.get("vm.ollama", "127.0.0.1"),
     # ... other services
 }
 ```
@@ -308,7 +311,7 @@ first successful result is used.
      |  This triggers the get_host three-tier chain:
      |    (a) AUTOBOT_OLLAMA_HOST env var
      |    (b) infrastructure.hosts.ollama in config.yaml
-     |    (c) _HOST_SERVICE_MAP default (127.0.0.1)
+     |    (c) ConfigRegistry vm.ollama (SSOT default)
      |
      +-- Builds: http://{host}:{port}/api/generate -> DONE
 ```
@@ -1519,8 +1522,11 @@ ls -la autobot-backend/data/conversation_transcripts/ | head -5
 | LLM provider | `backend.llm.active_provider` | `AUTOBOT_LLM_PROVIDER` | `ollama` |
 | LLM timeout | -- | `AUTOBOT_LLM_TIMEOUT` | `30` (seconds) |
 | LLM temperature | -- | `AUTOBOT_LLM_TEMPERATURE` | `0.7` |
+| LLM top_p | -- | `AUTOBOT_LLM_TOP_P` | `0.9` |
 | SLM URL | -- | `SLM_URL` | (none) |
 | Redis host | -- | `AUTOBOT_REDIS_HOST` | `<database-ip>` |
+
+Chat sampling has one home: `AUTOBOT_LLM_TEMPERATURE` and `AUTOBOT_LLM_TOP_P` set the temperature and top_p that both chat paths send (the GUI chat request and the `LLMService` CHAT task default). The legacy names `LLM_TEMPERATURE` and `LLM_TOP_P` are deprecated aliases that still work; when both a legacy name and its `AUTOBOT_*` name are set, the `AUTOBOT_*` value wins. A value that is not a finite number is logged and ignored, and the default is used. The `AUTOBOT_*` name wins across sources too: one set in the process environment or in `.env` beats a legacy name in either. A legacy name that is used logs a one-time deprecation warning, whichever source it came from.
 
 ---
 

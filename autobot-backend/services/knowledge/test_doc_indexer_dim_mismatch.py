@@ -175,12 +175,12 @@ class TestAutoReindexFlag:
             os.environ.pop(AUTO_REINDEX_ON_DIM_MISMATCH_ENV, None)
             assert _auto_reindex_on_dim_mismatch() is False
 
-    @pytest.mark.parametrize("val", ["true", "1", "yes", "TRUE", "Yes"])
+    @pytest.mark.parametrize("val", ["true", "1", "yes", "TRUE", "Yes", "on"])
     def test_truthy_values_enable(self, val: str) -> None:
         with patch.dict("os.environ", {AUTO_REINDEX_ON_DIM_MISMATCH_ENV: val}):
             assert _auto_reindex_on_dim_mismatch() is True
 
-    @pytest.mark.parametrize("val", ["false", "0", "no", "", "off"])
+    @pytest.mark.parametrize("val", ["false", "0", "no", "", "  ", "off", "ture", "enabled"])
     def test_falsy_values_disable(self, val: str) -> None:
         with patch.dict("os.environ", {AUTO_REINDEX_ON_DIM_MISMATCH_ENV: val}):
             assert _auto_reindex_on_dim_mismatch() is False

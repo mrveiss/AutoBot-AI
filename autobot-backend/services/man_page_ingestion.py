@@ -8,10 +8,13 @@ Man pages used to reach the knowledge base through four writers that disagreed o
 metadata and on which host a fact belongs to. This is the canonical one: every fact it
 writes carries the host that owns the page (``utils.system_context.get_machine_id``) and a
 ``unique_key`` from ``generate_unique_key``, so the same command on two hosts is two facts
-and a re-run on one host overwrites its own.
+and a re-run on one host overwrites its own. It also records the self-model ``command`` entity the fact
+describes (``services/man_page_self_model.py``), so the model's view of that command on that host (absent,
+stale) can mark the fact stale (#22299).
 
 Callers: ``index_all_man_pages()`` below (the CLI script and the Celery refresh), and the
-``/populate_man_pages`` endpoint, which passes its curated command list.
+``/populate_man_pages`` (curated list), ``/scan_man_pages`` (:func:`get_all_available_commands`) and
+``/scan_man_pages_changes`` (:func:`changed_commands`) endpoints.
 """
 
 import asyncio
@@ -19,13 +22,19 @@ import os
 from typing import NamedTuple, Optional, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.subprocess_reap import kill_and_reap
 from knowledge.ingestion_visibility import INGESTED_DOCUMENT_VISIBILITY
+from services.man_page_self_model import MAN_PAGE_TYPE, host_node_id, link_fields
 from utils.system_context import generate_unique_key, get_compatible_os_list, get_system_context
 
 logger = get_logger(__name__)
 
 #: Commands indexed per progress report; man page extraction is subprocess-bound, not memory-bound.
 MAN_PAGE_BATCH_SIZE = 50
+
+#: Sections a full index takes by default: user commands, config files, admin commands.
+INDEXED_SECTIONS = ("1", "5", "8")
+_SECTION_NAMES = {"1": "User Commands", "5": "Configuration Files", "8": "System Administration"}
 
 #: Seconds each ``man`` subprocess may run: the full listing, one description, one page.
 MAN_LIST_TIMEOUT_SECONDS = 30
@@ -45,9 +54,7 @@ async def _communicate(process, timeout: float) -> Tuple[bytes, bytes]:
     try:
         return await asyncio.wait_for(process.communicate(), timeout=timeout)
     except (asyncio.TimeoutError, asyncio.CancelledError):
-        if process.returncode is None:
-            process.kill()
-        await process.wait()
+        await kill_and_reap(process, bounded=True)
         raise
 
 
@@ -56,6 +63,20 @@ class BatchOutcome(NamedTuple):
 
     indexed: int = 0
     storage_failed: int = 0
+
+
+def key_section(section: str) -> str:
+    """The section a page is keyed and recorded under: its digit (``3pm`` -> ``3``, ``1ssl`` -> ``1``), else itself.
+
+    It is the man directory the page lives in, which is what the facts already stored are keyed by (#22272).
+    """
+    return section[0] if section[:1].isdigit() else section
+
+
+def _section_of_path(path: str) -> Optional[str]:
+    """The section of a man page's path (``.../man8/x.8.gz`` gives ``"8"``), or None."""
+    directory = os.path.basename(os.path.dirname(path))
+    return directory[3:] or None if directory.startswith("man") else None
 
 
 async def resolve_man_section(command: str) -> Optional[str]:
@@ -74,12 +95,21 @@ async def resolve_man_section(command: str) -> Optional[str]:
         return None
     if process.returncode != 0:
         return None
-    directory = os.path.basename(os.path.dirname(stdout.decode().strip().split("\n")[0]))
-    return directory[3:] or None if directory.startswith("man") else None
+    return _section_of_path(stdout.decode().strip().split("\n")[0])
 
 
-async def get_all_available_commands():
-    """Get ALL commands with man pages on this system"""
+def changed_commands(scan_result: dict) -> list:
+    """``(command, section)`` for every added or updated page of a ``scan_for_changes`` result.
+
+    The section is the changed file's own; None (``man`` resolves it) only for a change that names no file.
+    """
+    changes = scan_result.get("changes", {})
+    entries = [*changes.get("added", []), *changes.get("updated", [])]
+    return [(e["command"], _section_of_path(e.get("file_path") or "")) for e in entries if e.get("command")]
+
+
+async def get_all_available_commands(sections=INDEXED_SECTIONS):
+    """Every ``(command, section)`` with a man page on this system; ``sections=None`` means all sections."""
     logger.info("Scanning for all available commands with man pages...")
 
     try:
@@ -119,8 +149,7 @@ async def get_all_available_commands():
             command_name = parts[0].strip()
             section_part = parts[1].split(")")[0]
 
-            # Only index sections 1, 5, 8 (user commands, config files, admin commands)
-            if section_part in ["1", "5", "8"]:
+            if sections is None or section_part in sections:
                 commands.append((command_name, section_part))
 
         # Remove duplicates
@@ -168,7 +197,9 @@ async def _get_man_page_description(command: str) -> str:
     return ""
 
 
-def build_man_page_metadata(command: str, section: str, system_ctx: dict, unique_key: str) -> dict:
+def build_man_page_metadata(
+    command: str, section: str, system_ctx: dict, unique_key: str, node_id: str | None = None
+) -> dict:
     """
     Build metadata dict for man page fact.
 
@@ -179,12 +210,18 @@ def build_man_page_metadata(command: str, section: str, system_ctx: dict, unique
         section: Man section
         system_ctx: System context dict
         unique_key: Unique key for deduplication
+        node_id: The SLM node id of the host (links the fact to its self-model ``command`` entity); None when unmanaged
 
     Returns:
         Metadata dictionary
     """
+    return {**_man_page_base_fields(command, section, system_ctx, unique_key), **link_fields(node_id, command)}
+
+
+def _man_page_base_fields(command: str, section: str, system_ctx: dict, unique_key: str) -> dict:
+    """The per-host man page metadata fields, without the self-model link."""
     return {
-        "type": "man_page",
+        "type": MAN_PAGE_TYPE,
         "command": command,
         "section": section,
         "title": f"man {command}({section})",
@@ -258,9 +295,7 @@ def _format_man_content(command: str, section: str, description: str, man_conten
     Returns:
         Formatted content string
     """
-    section_name = (
-        "User Commands" if section == "1" else "Configuration Files" if section == "5" else "System Administration"
-    )
+    section_name = _SECTION_NAMES.get(key_section(section), "Other")
 
     return f"""# {command}({section}) - {description}
 
@@ -276,20 +311,25 @@ def _format_man_content(command: str, section: str, description: str, man_conten
 """
 
 
-async def _store_page(kb_v2, command: str, section: str, system_ctx: dict) -> Optional[bool]:
-    """Store one page. None: no manual to store; True: stored; False: storage failed."""
+async def _store_page(
+    kb_v2, command: str, section: str, system_ctx: dict, node_id: Optional[str] = None
+) -> Optional[bool]:
+    """Store one page. None: nothing to store (no manual, or already held); True: stored; False: storage failed."""
     man_content = await _get_man_content(command, section)
     if not man_content:
         return None
     description = await _get_man_page_description(command)
     content = _format_man_content(command, section, description, man_content, system_ctx)
-    unique_key = generate_unique_key(system_ctx["machine_id"], system_ctx["os_name"], command, section)
-    metadata = build_man_page_metadata(command, section, system_ctx, unique_key)
+    keyed = key_section(section)
+    unique_key = generate_unique_key(system_ctx["machine_id"], system_ctx["os_name"], command, keyed)
+    metadata = build_man_page_metadata(command, keyed, system_ctx, unique_key, node_id)
     try:
         result = await kb_v2.store_fact(content=content, metadata=metadata)
     except Exception as e:
         logger.warning("Storage failed for %s(%s): %s", command, section, e)
         return False
+    if result.get("status") == "duplicate":
+        return None
     return result.get("status") == "success"
 
 
@@ -302,11 +342,12 @@ async def index_command_batch(kb_v2, commands_batch, system_ctx=None) -> BatchOu
     indexed = storage_failed = 0
     if system_ctx is None:
         system_ctx = get_system_context()
+    node_id = await host_node_id(system_ctx["machine_ip"])  # one lookup per batch; None leaves the facts unlinked
 
     for command, section in commands_batch:
         try:
             resolved = section or await resolve_man_section(command)
-            stored = await _store_page(kb_v2, command, resolved, system_ctx) if resolved else None
+            stored = await _store_page(kb_v2, command, resolved, system_ctx, node_id) if resolved else None
         except Exception as e:
             logger.warning("Error indexing %s: %s", command, e)
             continue

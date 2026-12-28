@@ -15,6 +15,7 @@
  * Issue #729 - Integrated monitoring into SLM.
  */
 
+import { MONITORING_POLL_INTERVAL_MS } from '@/constants/monitoring'
 import { ref, onMounted } from 'vue'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
 import { slmApiClient } from '@/utils/ApiClient'
@@ -99,7 +100,7 @@ export type {
 // ===== Composable Implementation =====
 
 export function useFleetMetrics(options: UsePrometheusMetricsOptions = {}) {
-  const { autoFetch = true, pollInterval = 30000 } = options
+  const { autoFetch = true, pollInterval = MONITORING_POLL_INTERVAL_MS } = options
 
   // State
   const dashboard = ref<DashboardViewModel | null>(null)

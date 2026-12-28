@@ -39,11 +39,11 @@ from __future__ import annotations
 
 import ast
 import functools
-import importlib.util
 import re
 from pathlib import Path
 
 import pytest
+from repo_tests._auto_tools_loader import load_auto_tool
 
 from autobot_shared.status_enums import CommandRisk, RiskLevel, SecretType, Severity
 from tools.lint._scan_helpers import TRACKED_PY_FLOOR, tracked_paths
@@ -713,12 +713,8 @@ def test_no_sanitizer_grades_a_finding_with_a_member_name(rel):
 
 
 def _load_tool_base():
-    """Load the auto-tools skeleton without putting its directory on sys.path."""
-    path = REPO_ROOT / "autobot-backend" / "code_analysis" / "auto-tools" / "tool_base.py"
-    spec = importlib.util.spec_from_file_location("autobot_auto_tools_base", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    """Load the auto-tools skeleton by path, its ``_bootstrap`` included, whatever ran before (#23191)."""
+    return load_auto_tool("tool_base", "autobot_auto_tools_base")
 
 
 def test_the_report_vocabulary_lives_in_one_place_and_reads_canonical_values():

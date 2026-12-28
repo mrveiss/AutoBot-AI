@@ -38,6 +38,9 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
         sys.path.insert(0, str(_root))
 
 from autobot_shared.time_utils import parse_utc_iso  # noqa: E402
+from autobot_shared.user_management.email_normalization import normalize_email  # noqa: E402
+from autobot_shared.user_management.schemas.user import refuse_reserved_username  # noqa: E402
+from autobot_shared.user_management.user_service_errors import ReservedUsernameError  # noqa: E402
 
 from config import ConfigManager
 from user_management.config import get_deployment_config
@@ -241,6 +244,32 @@ class ConfigUserMigrator:
 
         return mapping
 
+    def _build_user(self, org: Organization, username: str, user_data: dict, config_role: str) -> User:
+        """The unsaved ``User`` a config entry describes; its email is stored normalised (#18395)."""
+        email = normalize_email(user_data.get("email", f"{username}@autobot.local"))
+        created_at = datetime.now(timezone.utc)
+        if created_at_str := user_data.get("created_at"):
+            try:
+                created_at = parse_utc_iso(created_at_str)
+            except ValueError:
+                pass
+        logger.info("Migrating user: %s (role=%s, email=%s)", username, config_role, email)
+        return User(
+            id=uuid.uuid4(),
+            org_id=org.id,
+            email=email,
+            username=username,
+            password_hash=user_data.get("password_hash"),
+            display_name=username.title(),
+            is_active=True,
+            is_verified=True,  # Existing users are verified
+            mfa_enabled=False,
+            is_platform_admin=config_role.lower() == "admin",
+            preferences={},
+            created_at=created_at,
+            updated_at=datetime.now(timezone.utc),
+        )
+
     async def _migrate_user(
         self,
         session,
@@ -249,40 +278,15 @@ class ConfigUserMigrator:
         user_data: dict,
         role_mapping: dict[str, str],
     ) -> None:
-        """Migrate a single user."""
-        email = user_data.get("email", f"{username}@autobot.local")
+        """Migrate a single user; a reserved name is skipped and logged, like every other writer refuses it (#22420)."""
+        try:
+            refuse_reserved_username(username)
+        except ReservedUsernameError as exc:
+            logger.warning("Skipping config user: %s", exc)
+            self.stats["users_skipped"] += 1
+            return
         config_role = user_data.get("role", "user")
-        password_hash = user_data.get("password_hash")
-        created_at_str = user_data.get("created_at")
-
-        # Parse created_at if available
-        created_at = datetime.now(timezone.utc)
-        if created_at_str:
-            try:
-                created_at = parse_utc_iso(created_at_str)
-            except ValueError:
-                pass
-
-        # Determine if platform admin
-        is_platform_admin = config_role.lower() == "admin"
-
-        logger.info("Migrating user: %s (role=%s, email=%s)", username, config_role, email)
-
-        user = User(
-            id=uuid.uuid4(),
-            org_id=org.id,
-            email=email,
-            username=username,
-            password_hash=password_hash,
-            display_name=username.title(),
-            is_active=True,
-            is_verified=True,  # Existing users are verified
-            mfa_enabled=False,
-            is_platform_admin=is_platform_admin,
-            preferences={},
-            created_at=created_at,
-            updated_at=datetime.now(timezone.utc),
-        )
+        user = self._build_user(org, username, user_data, config_role)
         session.add(user)
         await session.flush()
 

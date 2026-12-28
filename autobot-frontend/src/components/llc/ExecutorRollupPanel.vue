@@ -77,7 +77,7 @@ function cellCount(executorClass: ExecutorClass, status: WorkItemStatus): number
 <template>
   <section
     data-testid="executor-rollup"
-    class="space-y-3 rounded-lg border border-autobot-border bg-autobot-bg-card p-3"
+    class="space-y-3 rounded-lg border border-autobot-border bg-autobot-bg-elevated p-3"
     :aria-label="t('llc.executorRollup.title')"
   >
     <div class="flex items-center justify-between">

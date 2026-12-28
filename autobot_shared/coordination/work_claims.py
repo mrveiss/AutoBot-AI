@@ -55,7 +55,7 @@ import re
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import timedelta
 from enum import Enum
 from types import MappingProxyType
@@ -63,10 +63,16 @@ from typing import Any
 
 from autobot_shared.coordination.claim_company import resolve_company
 from autobot_shared.coordination.ledger_events import cap_text, note_refused_release, record_expired_members
-from autobot_shared.coordination.work_claims_lua import _ACQUIRE_LUA, _RELEASE_LUA, _RENEW_LUA
+from autobot_shared.coordination.work_claims_lua import (
+    _ACQUIRE_LUA,
+    _RELEASE_HOLD_LUA,
+    _RELEASE_LUA,
+    _RENEW_LUA,
+)
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 
 logger = get_logger(__name__)
@@ -242,6 +248,9 @@ class WorkClaim:
     expires_at: str
     #: How many times the holder extended this claim with :func:`renew` (#18391).
     renewals: int = 0
+    #: How many concurrent holds of this holder share the claim: a re-acquire is another hold, and
+    #: :func:`release_hold` frees the claim only when the last one lets go (#23272).
+    holds: int = 1
     #: The authenticated writer's company; None = install-wide or legacy (#18391).
     company_id: str | None = None
 
@@ -288,6 +297,7 @@ def claim_payload(claim: WorkClaim) -> dict[str, Any]:
         "acquired_at": claim.acquired_at,
         "expires_at": claim.expires_at,
         "renewals": claim.renewals,
+        "holds": claim.holds,
         "company_id": claim.company_id,
     }
 
@@ -338,14 +348,10 @@ async def _redis() -> Any:
     return client
 
 
-def _text(raw: bytes | str) -> str:
-    return raw.decode() if isinstance(raw, bytes) else raw
-
-
 def decode_claim(raw: bytes | str) -> WorkClaim:
-    if isinstance(raw, bytes):
-        raw = raw.decode()
-    return WorkClaim(**json.loads(raw))
+    raw = decode_redis_value(raw)
+    known = {f.name for f in fields(WorkClaim)}  # a newer writer's extra key is skipped
+    return WorkClaim(**{k: v for k, v in json.loads(raw).items() if k in known})
 
 
 def build_claim(
@@ -390,9 +396,8 @@ async def _acquire(
 ) -> tuple[str, WorkClaim | ClaimConflict]:
     """Acquire, returning the verdict alongside the result.
 
-    The verdict separates a fresh ``acquired`` from a ``renewed`` re-acquisition;
-    only a fresh acquirer may release, so a nested :func:`work_claim` cannot free
-    the scope its outer block still uses.
+    The verdict separates a fresh ``acquired`` from a ``renewed`` re-acquisition. Either is a
+    hold on the claim; :func:`release_hold` gives it back (#23272).
     """
     parsed = Scope.parse(scope)
     require_holder(agent_id, task_id)
@@ -400,11 +405,13 @@ async def _acquire(
     claim = build_claim(parsed, agent_id, task_id, mode, intent, ttl, company_id)
     client = await _redis()
     outcome = await client.eval(_ACQUIRE_LUA, 1, *acquire_eval_args(parsed, claim, mode, ttl))
-    verdict = outcome[0].decode() if isinstance(outcome[0], bytes) else outcome[0]
+    verdict = decode_redis_value(outcome[0])
     if len(outcome) > 2 and outcome[2]:  # index members whose TTL ran out unreleased (#18391)
-        await record_expired_members(client, parsed.kind, [_text(m) for m in outcome[2]])
+        await record_expired_members(client, parsed.kind, [decode_redis_value(m) for m in outcome[2]])
     if verdict == "conflict":
         return verdict, ClaimConflict(requested=str(parsed), holder=decode_claim(outcome[1]))
+    if verdict == "renewed":  # the stored claim carries its renewal count, so callers can tell (#23253)
+        return verdict, decode_claim(outcome[1])
     return verdict, claim
 
 
@@ -455,6 +462,26 @@ async def release_scope(scope: str | Scope, *, agent_id: str, task_id: str) -> b
     return removed == 1
 
 
+async def release_hold(scope: str | Scope, *, agent_id: str, task_id: str) -> bool:
+    """Give back ONE hold on this holder's claim; the claim goes when the last hold does (#23272).
+
+    Concurrent holds of one ``(agent_id, task_id)`` on a scope (siblings, or nested) share a
+    claim, each re-acquire counted in ``holds``. :func:`release_scope` deletes it outright and
+    stays for a caller that took the claim once; a hold that may overlap another uses this.
+    True when a hold was given back, False when the holder had none. If a claim expires mid-hold and
+    a sibling re-acquires it fresh, the first hold's release can delete the sibling's claim; the renew loop
+    makes that unlikely.
+    """
+    parsed = Scope.parse(scope)
+    require_holder(agent_id, task_id)
+    client = await _redis()
+    args = (INDEX_KEY.format(kind=parsed.kind), CLAIM_PREFIX.format(kind=parsed.kind), parsed.path, agent_id, task_id)
+    given_back = int(await client.eval(_RELEASE_HOLD_LUA, 1, *args))
+    if given_back == 0:
+        await note_refused_release(client, str(parsed), agent_id, task_id, lambda: list_claims(parsed.kind))
+    return given_back > 0
+
+
 async def renew(scope: str | Scope, *, agent_id: str, task_id: str, ttl_s: int | None = None) -> bool:
     """Extend a held claim's TTL **and** its advertised expiry. False once gone."""
     parsed = Scope.parse(scope)
@@ -488,14 +515,14 @@ async def list_claims(kind: str | None = None) -> list[WorkClaim]:
     for k in kinds:
         _require_kind(k)
         index, prefix = INDEX_KEY.format(kind=k), CLAIM_PREFIX.format(kind=k)
-        members = [m.decode() if isinstance(m, bytes) else m for m in await client.smembers(index)]
+        members = [decode_redis_value(m) for m in await client.smembers(index)]
         if not members:
             continue
         payloads = await client.mget([f"{prefix}{m}" for m in members])
         vanished = [m for m, raw in zip(members, payloads) if raw is None]
         if vanished:
             await client.srem(index, *vanished)
-            await record_expired_members(client, k, [_text(m) for m in vanished])
+            await record_expired_members(client, k, [decode_redis_value(m) for m in vanished])
         claims.extend(decode_claim(raw) for raw in payloads if raw is not None)
     return claims
 
@@ -522,7 +549,7 @@ async def work_claim(
             the exception as ``.conflict``.
     """
     tid = task_id or f"adhoc-{uuid.uuid4()}"
-    verdict, outcome = await _acquire(
+    _, outcome = await _acquire(
         scope, agent_id=agent_id, task_id=tid, mode=mode, intent=intent, ttl_s=ttl_s, company_id=company_id
     )
     if isinstance(outcome, ClaimConflict):
@@ -530,7 +557,6 @@ async def work_claim(
     try:
         yield outcome
     finally:
-        # Only the block that acquired fresh releases: a nested block's renew must
-        # not free the scope while the outer block is still writing.
-        if verdict == "acquired":
-            await release_scope(scope, agent_id=agent_id, task_id=tid)
+        # Every block gives back its own hold; the claim goes with the last one, so neither a
+        # nested block nor a sibling frees the scope while another is still writing (#23272).
+        await release_hold(scope, agent_id=agent_id, task_id=tid)

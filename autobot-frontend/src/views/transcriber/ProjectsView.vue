@@ -1,7 +1,9 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2025-2026 mrveiss -->
 <script setup lang="ts">
+import { BaseButton, EmptyState, PageHeader } from '@autobot/ui'
 import { ref, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useTranscriberApi, type Project } from '@/composables/transcriber/useTranscriberApi'
 import { useTranscriberStore } from '@/stores/transcriber/useTranscriberStore'
@@ -13,6 +15,7 @@ const logger = createLogger('TranscriberProjectsView')
 const router = useRouter()
 const api = useTranscriberApi()
 const store = useTranscriberStore()
+const { t } = useI18n()
 
 const projects = ref<Project[]>([])
 const loading = ref(true)
@@ -34,7 +37,7 @@ async function load() {
     store.setProjects(list)
   } catch (err) {
     logger.error('Failed to load projects', err)
-    error.value = 'Failed to load projects.'
+    error.value = t('transcriber.projects.loadFailed')
   } finally {
     loading.value = false
   }
@@ -43,7 +46,7 @@ async function load() {
 async function createProject() {
   const name = newName.value.trim()
   if (!name) {
-    formError.value = 'Project name is required.'
+    formError.value = t('transcriber.projects.nameRequired')
     return
   }
   saving.value = true
@@ -57,20 +60,20 @@ async function createProject() {
     openProject(project.id)
   } catch (err) {
     logger.error('Failed to create project', err)
-    formError.value = 'Failed to create project.'
+    formError.value = t('transcriber.projects.createFailed')
   } finally {
     saving.value = false
   }
 }
 
 async function deleteProject(project: Project) {
-  if (!window.confirm(`Delete project "${project.name}" and all its recordings?`)) return
+  if (!window.confirm(t('transcriber.projects.confirmDelete', { name: project.name }))) return
   try {
     await api.deleteProject(project.id)
     await load()
   } catch (err) {
     logger.error('Failed to delete project', err)
-    error.value = 'Failed to delete project.'
+    error.value = t('transcriber.projects.deleteFailed')
   }
 }
 
@@ -84,198 +87,66 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="projects-view">
-    <header class="projects-header">
-      <h1 class="projects-title">Transcriber projects</h1>
-      <button type="button" class="btn btn-primary" @click="creating = !creating">
-        {{ creating ? 'Cancel' : 'New project' }}
-      </button>
-    </header>
+  <div class="projects-view flex flex-col gap-5 p-4 md:p-6">
+    <PageHeader class="projects-header" :title="t('transcriber.projects.title')" :subtitle="t('transcriber.projects.subtitle')">
+      <template #actions>
+        <BaseButton class="projects-new" :variant="creating ? 'outline' : 'primary'" :aria-expanded="creating" @click="creating = !creating">
+          {{ creating ? t('common.cancel') : t('transcriber.projects.new') }}
+        </BaseButton>
+      </template>
+    </PageHeader>
 
-    <form v-if="creating" class="project-form" @submit.prevent="createProject">
-      <label class="project-form-field">
-        <span>Name</span>
+    <form v-if="creating" class="project-form flex flex-wrap items-end gap-3 rounded-lg border border-autobot-border bg-autobot-bg-elevated p-4" @submit.prevent="createProject">
+      <label class="project-form-field flex min-w-0 flex-1 basis-60 flex-col gap-1 text-sm text-autobot-text-secondary">
+        <span>{{ t('transcriber.projects.name') }}</span>
         <input
           v-model="newName"
           type="text"
           maxlength="120"
-          placeholder="e.g. Q3 customer interviews"
+          class="rounded border border-autobot-border bg-autobot-bg-input p-2 text-autobot-text-primary"
+          :placeholder="t('transcriber.projects.namePlaceholder')"
         />
       </label>
-      <label class="project-form-field">
-        <span>Description <em>(optional)</em></span>
+      <label class="project-form-field flex min-w-0 flex-[2] basis-72 flex-col gap-1 text-sm text-autobot-text-secondary">
+        <span>{{ t('transcriber.projects.description') }}</span>
         <input
           v-model="newDescription"
           type="text"
           maxlength="500"
-          placeholder="Short description"
+          class="rounded border border-autobot-border bg-autobot-bg-input p-2 text-autobot-text-primary"
         />
       </label>
-      <p v-if="formError" class="project-form-error">{{ formError }}</p>
-      <div class="project-form-actions">
-        <button type="submit" class="btn btn-primary" :disabled="saving">
-          {{ saving ? 'Creating…' : 'Create project' }}
-        </button>
-      </div>
+      <BaseButton type="submit" :disabled="saving">
+        {{ saving ? t('transcriber.projects.creating') : t('transcriber.projects.create') }}
+      </BaseButton>
+      <p v-if="formError" class="project-form-error basis-full text-sm text-autobot-error" role="alert">{{ formError }}</p>
     </form>
 
-    <div v-if="loading" class="projects-state">Loading projects…</div>
+    <p v-if="loading" class="p-8 text-center text-autobot-text-secondary" role="status">{{ t('transcriber.projects.loading') }}</p>
 
-    <div v-else-if="error" class="projects-state projects-error">
+    <div v-else-if="error" class="projects-error flex flex-col items-center gap-2 p-8 text-center text-autobot-error" role="alert">
       <p>{{ error }}</p>
-      <button type="button" class="btn btn-sm" @click="load">Retry</button>
+      <BaseButton variant="outline" size="sm" @click="load">{{ t('common.retry') }}</BaseButton>
     </div>
 
-    <div v-else-if="!projects.length" class="projects-state">
-      <p>No projects yet.</p>
-      <p>Create a project to upload audio or video and get a diarized transcript.</p>
-    </div>
+    <EmptyState v-else-if="!projects.length" :title="t('transcriber.projects.empty')" :description="t('transcriber.projects.emptyHint')" />
 
-    <ul v-else class="projects-list">
-      <li v-for="project in projects" :key="project.id" class="project-card">
-        <button type="button" class="project-card-main" @click="openProject(project.id)">
-          <span class="project-card-name">{{ project.name }}</span>
-          <span v-if="project.description" class="project-card-desc">{{ project.description }}</span>
-          <span class="project-card-meta">Created {{ formatDate(project.created_at) }}</span>
+    <ul v-else class="projects-list m-0 flex list-none flex-col overflow-hidden rounded-lg border border-autobot-border bg-autobot-bg-elevated p-0">
+      <li v-for="project in projects" :key="project.id" class="project-card flex items-center gap-2 border-b border-autobot-border pe-3 last:border-b-0">
+        <button type="button" class="project-card-main flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 break-words p-4 text-start hover:bg-autobot-bg-hover" @click="openProject(project.id)">
+          <span class="font-semibold text-autobot-text-primary">{{ project.name }}</span>
+          <span v-if="project.description" class="text-sm text-autobot-text-secondary">{{ project.description }}</span>
+          <span class="text-xs text-autobot-text-secondary">{{ t('transcriber.projects.created', { date: formatDate(project.created_at) }) }}</span>
         </button>
-        <button
-          type="button"
-          class="btn-icon project-card-delete"
-          :aria-label="`Delete project ${project.name}`"
+        <BaseButton
+          variant="ghost"
+          size="sm"
+          :aria-label="t('transcriber.projects.delete', { name: project.name })"
           @click="deleteProject(project)"
         >
-          ✕
-        </button>
+          <span aria-hidden="true">✕</span>
+        </BaseButton>
       </li>
     </ul>
   </div>
 </template>
-
-<style scoped>
-.projects-view {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  padding: 1rem;
-}
-
-.projects-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
-.projects-title {
-  margin: 0;
-  font-size: var(--text-2xl, 1.5rem);
-  font-weight: var(--font-medium, 600);
-  color: var(--text-primary);
-}
-
-.project-form {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  padding: 1rem;
-  border: 1px solid var(--border-color);
-  border-radius: 0.5rem;
-  background: var(--bg-secondary);
-}
-
-.project-form-field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  font-size: var(--text-sm, 0.875rem);
-  color: var(--text-secondary);
-}
-
-.project-form-field input {
-  padding: 0.5rem;
-  border: 1px solid var(--border-color);
-  border-radius: 0.375rem;
-  background: var(--bg-primary);
-  color: var(--text-primary);
-}
-
-.project-form-error {
-  margin: 0;
-  color: var(--color-error);
-  font-size: var(--text-sm, 0.875rem);
-}
-
-.project-form-actions {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.projects-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 2rem;
-  color: var(--text-secondary);
-  text-align: center;
-}
-
-.projects-error {
-  color: var(--color-error);
-}
-
-.projects-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.project-card {
-  display: flex;
-  align-items: stretch;
-  gap: 0.5rem;
-  border: 1px solid var(--border-color);
-  border-radius: 0.5rem;
-  background: var(--bg-primary);
-}
-
-.project-card-main {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-  padding: 0.75rem 1rem;
-  background: transparent;
-  border: none;
-  text-align: left;
-  cursor: pointer;
-  color: inherit;
-}
-
-.project-card-main:hover {
-  background: var(--bg-hover);
-}
-
-.project-card-name {
-  font-weight: var(--font-medium, 600);
-  color: var(--text-primary);
-}
-
-.project-card-desc {
-  font-size: var(--text-sm, 0.875rem);
-  color: var(--text-secondary);
-}
-
-.project-card-meta {
-  font-size: var(--text-xs, 0.75rem);
-  color: var(--text-tertiary);
-}
-
-.project-card-delete {
-  align-self: center;
-  margin-right: 0.5rem;
-}
-</style>

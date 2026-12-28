@@ -17,7 +17,7 @@ import asyncio
 
 import pytest
 
-from utils.async_stream_processor import process_llm_stream
+from utils.async_stream_processor import iter_llm_stream, process_llm_stream
 
 _MIN_MEASURABLE_DELAY_SECONDS = 0.02
 
@@ -90,3 +90,59 @@ class TestTimeToFirstToken:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+_THINKING = b'{"message": {"role": "assistant", "content": "", "thinking": "hmm"}}\n'
+_ANSWER = b'{"message": {"content": "ok"}}\n'
+_DONE = b'{"done": true}\n'
+
+
+class TestThinkingChunksAndChunkCaps:
+    """#23416: ``max_chunks`` bounds content-bearing chunks; ``max_total_chunks`` bounds every chunk."""
+
+    async def test_thinking_only_chunks_do_not_count_toward_max_chunks(self):
+        response = _FakeResponse([_THINKING] * 50 + [_ANSWER, _DONE])
+
+        content, completed, _ = await process_llm_stream(response, provider="ollama", max_chunks=5)
+
+        assert (content, completed) == ("ok", True), "50 thinking chunks must not hit a 5-chunk content cap"
+
+    async def test_content_chunks_still_hit_max_chunks(self):
+        response = _FakeResponse([_ANSWER] * 10 + [_DONE])
+
+        content, completed, _ = await process_llm_stream(response, provider="ollama", max_chunks=3)
+
+        assert completed is False
+        assert content == "ok" * 3
+
+    async def test_thinking_chunks_count_toward_max_total_chunks(self):
+        response = _FakeResponse([_THINKING] * 50 + [_ANSWER, _DONE])
+
+        content, completed, _ = await process_llm_stream(
+            response, provider="ollama", max_chunks=1000, max_total_chunks=10
+        )
+
+        assert (content, completed) == ("", False), "a runaway think loop still ends at the total bound"
+
+    async def test_exactly_max_chunks_content_then_done_completes_with_usage(self):
+        response = _FakeResponse([_ANSWER] * 3 + [_DONE])
+
+        content, completed, _ = await process_llm_stream(response, provider="ollama", max_chunks=3)
+
+        assert (content, completed) == ("ok" * 3, True), "the done chunk after exactly max_chunks pieces is read"
+
+    async def test_one_content_chunk_over_max_chunks_is_cut_at_max_chunks_pieces(self):
+        response = _FakeResponse([_ANSWER] * 4 + [_DONE])
+
+        content, completed, _ = await process_llm_stream(response, provider="ollama", max_chunks=3)
+
+        assert (content, completed) == ("ok" * 3, False)
+
+    async def test_usage_of_a_done_chunk_after_exactly_max_chunks_content_is_recorded(self):
+        done = b'{"done": true, "prompt_eval_count": 7, "eval_count": 3}\n'
+        sink: dict = {}
+
+        texts = [t async for t in iter_llm_stream(_FakeResponse([_ANSWER] * 3 + [done]), max_chunks=3, usage_sink=sink)]
+
+        assert texts == ["ok"] * 3
+        assert sink["prompt_tokens"] == 7 and sink["completion_tokens"] == 3

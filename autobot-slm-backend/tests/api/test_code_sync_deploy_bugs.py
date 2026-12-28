@@ -738,41 +738,9 @@ def test_npm_install_returns_false_on_nonzero_rc(tmp_path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# #11351 — _build_npm_frontend_for_component: skip install → build still runs
+# #11351 — _build_npm_frontend_for_component: npm ci failure aborts (skip-install-then-build: see
+# tests/api/test_slm_frontend_drift_staged_publish.py, #15889)
 # ---------------------------------------------------------------------------
-
-
-def test_build_skips_install_and_runs_build(tmp_path) -> None:
-    """When lockfile is unchanged, npm ci is skipped but npm run build still runs."""
-    import hashlib
-
-    content = b'{"lockfileVersion":3}'
-    (tmp_path / "package-lock.json").write_bytes(content)
-    nm = tmp_path / "node_modules"
-    nm.mkdir()
-    (nm / _NPM_LOCK_HASH_MARKER).write_text(hashlib.sha256(content).hexdigest(), encoding="utf-8")
-
-    steps: list[str] = []
-    build_called: list[bool] = []
-
-    async def _fake_exec(*cmd, **kw):
-        if "run" in cmd:
-            build_called.append(True)
-        proc = MagicMock()
-        proc.returncode = 0
-        proc.communicate = AsyncMock(return_value=(b"", b""))
-        return proc
-
-    with (
-        patch("api.code_sync._COMPONENT_FRONTEND_DIRS", {"autobot-slm-frontend": str(tmp_path)}),
-        patch("asyncio.create_subprocess_exec", side_effect=_fake_exec),
-    ):
-        result = _run(_build_npm_frontend_for_component("autobot-slm-frontend", steps))
-
-    assert result is True
-    assert build_called, "npm run build must still execute even when npm ci is skipped"
-    assert any("skipped" in s for s in steps)
-    assert any("succeeded" in s for s in steps)
 
 
 def test_build_returns_false_on_npm_ci_failure(tmp_path) -> None:
@@ -971,6 +939,10 @@ def test_build_npm_calls_ensure_dist_writable_before_install(tmp_path) -> None:
         return True
 
     async def _fake_exec(*cmd, **kw):
+        if "run" in cmd:  # the staged build writes into its own dist-<id>; publishing refuses one with no index.html
+            out_dir = tmp_path / cmd[cmd.index("--outDir") + 1]
+            out_dir.mkdir()
+            (out_dir / "index.html").write_text("BUILT", encoding="utf-8")  # noqa: async_blocking_io
         proc = MagicMock()
         proc.returncode = 0
         proc.communicate = AsyncMock(return_value=(b"", b""))
@@ -1432,14 +1404,14 @@ def test_wait_component_healthy_returns_true_on_timeout_no_failure() -> None:
     assert any("unit not failed" in s or "did not respond" in s for s in steps)
 
 
-def test_wait_component_healthy_skips_when_no_url() -> None:
-    """Components with no health URL are considered healthy immediately (#11378)."""
-    steps: list[str] = []
-    with patch("api.code_sync._COMPONENT_HEALTH_URLS", {}):
-        result = _run(_wait_component_healthy("autobot-slm-backend", steps))
+def test_wait_component_healthy_watches_the_units_when_no_url() -> None:
+    """A component with no health URL is judged by its units, not passed unseen (#24021)."""
+    watch = AsyncMock(return_value=False)
+    with patch("api.code_sync._COMPONENT_HEALTH_URLS", {}), patch("api.code_sync.watch_units", watch):
+        result = _run(_wait_component_healthy("autobot-slm-backend", []))
 
-    assert result is True
-    assert any("skipped" in s for s in steps)
+    assert result is False
+    assert watch.await_args.args[0] == ["autobot-slm-backend"]
 
 
 def test_run_post_sync_steps_rolls_back_on_unhealthy(tmp_path) -> None:

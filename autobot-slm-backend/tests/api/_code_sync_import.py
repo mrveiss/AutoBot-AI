@@ -46,10 +46,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
+from autobot_shared.paths import project_root
+
 if TYPE_CHECKING:
     import pytest
 
-_BACKEND_ROOT = Path(__file__).resolve().parents[2]
+_BACKEND_ROOT = project_root() / "autobot-slm-backend"
 _CODE_SYNC_SRC = _BACKEND_ROOT / "api" / "code_sync.py"
 _DEPLOYED_DIR_RESOLVER_SRC = _BACKEND_ROOT / "services" / "deployed_dir_resolver.py"
 

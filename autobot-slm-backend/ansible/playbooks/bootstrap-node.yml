@@ -26,6 +26,7 @@
 #     -i "192.0.2.10," \
 #     -e "ansible_user=martins" \
 #     --ask-pass --ask-become-pass
+#   # A VNC desktop also needs: -e '{"node_roles": ["vnc"], "network_subnet": "<subnet>"}'
 #
 # After bootstrap, verify key auth works:
 #   ssh -i /etc/autobot/ssh/autobot_key autobot@<host-ip> whoami
@@ -177,6 +178,13 @@
 
     # #22211: the VNC ports are the vnc role's (display :1 serves 5901, not 5900), opened only on a
     # node that carries it. The RDP rule is gone: the desktop server is VNC only.
+    # A one-off `-i "<address>,"` run has no group_vars, and the role's ports and role_vnc_active are set there.
+    # Loaded only then: include_vars would outrank an inventory's own values.
+    - name: "Load the shared settings when the inventory has none"
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../inventory/group_vars/all.yml"
+      when: vnc_rfb_base_port is not defined
+
     - name: "Allow the VNC ports on a vnc node"
       ansible.builtin.include_role:
         name: vnc

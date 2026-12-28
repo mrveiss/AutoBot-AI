@@ -12,6 +12,11 @@
   become: true
   gather_facts: true
 
+  # The builtin updater renders the unit from this file too, so a repair gives the unit an update gives. Do not
+  # set backend_host or backend_port in this play (#23807).
+  vars_files:
+    - vars/backend-env.yml
+
   vars:
     # #13539/B3: this play renders roles/backend/templates/autobot-backend.service.j2
     # directly (below), which derives the deploy root as
@@ -25,8 +30,6 @@
     backend_log_dir: /var/log/autobot
     backend_user: autobot
     backend_group: autobot
-    backend_host: "0.0.0.0"
-    backend_port: 8443
 
   tasks:
     # ============================================================
@@ -214,6 +217,6 @@
 
           Next steps:
           1. Monitor: journalctl -u autobot-backend -f
-          2. Test: curl http://localhost:8443/api/health
+          2. Test: curl http://127.0.0.1:{{ backend_port }}/api/health
           3. If issues persist, check imports: ansible-playbook diagnose-backend-crash.yml
           ====================================================

@@ -24,7 +24,9 @@ import logging
 
 from fastapi import APIRouter, HTTPException, status
 
+from autobot_shared.subprocess_reap import communicate_or_kill, kill_and_reap
 from autobot_shared.time_utils import utc_timestamp
+from services.redis_cli_auth import redis_cli_auth
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +50,7 @@ async def _run_systemctl(args: list[str], timeout: float = 15.0) -> tuple[int, s
     try:
         raw_out, raw_err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
-        proc.kill()
-        await proc.communicate()
+        await kill_and_reap(proc, bounded=True)
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail=f"systemctl {args[0]} timed out after {timeout}s",
@@ -95,18 +96,16 @@ async def get_redis_status() -> dict:
 
 
 async def _fetch_redis_info() -> tuple[int | None, int | None, int | None, int | None]:
-    """Fetch uptime/memory/clients from redis-cli INFO; return Nones on any failure."""
+    """Fetch uptime/memory/clients with redis-cli; return Nones on any failure."""
     try:
+        argv, env = redis_cli_auth().local("INFO", "server", "memory", "clients")
         proc = await asyncio.create_subprocess_exec(
-            "/usr/bin/redis-cli",
-            "INFO",
-            "server",
-            "memory",
-            "clients",
+            *argv,
+            env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        raw_out, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+        raw_out, _ = await communicate_or_kill(proc, timeout=5.0)
     except Exception:
         return None, None, None, None
 

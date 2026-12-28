@@ -36,6 +36,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from autobot_shared.security.redaction import safe_log_text
+
 if TYPE_CHECKING:  # typing only — avoid a hard cryptography import at module load
     from cryptography.fernet import Fernet, MultiFernet
 
@@ -68,7 +70,7 @@ def _read_sqlite_state(sqlite_path: str, fernet) -> tuple[dict[str, dict], int]:
 
     if not Path(sqlite_path).exists():
         raise FileNotFoundError(sqlite_path)
-    conn = sqlite3.connect(sqlite_path)
+    conn = sqlite3.connect(sqlite_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
     undecryptable = 0
     try:
         conn.row_factory = sqlite3.Row
@@ -152,7 +154,9 @@ async def reconcile_connector_credentials(
     try:
         sqlite_state, report.undecryptable = _read_sqlite_state(sqlite_path, fernet)
     except (FileNotFoundError, sqlite3.OperationalError) as exc:
-        logger.warning("Reconcile aborted — canonical SQLite store unreadable (%s): %s", sqlite_path, exc)
+        logger.warning(
+            "Reconcile aborted — canonical SQLite store unreadable (%s): %s", sqlite_path, safe_log_text(exc)
+        )
         report.aborted = True
         return report
 

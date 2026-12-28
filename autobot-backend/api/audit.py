@@ -44,8 +44,10 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams
 from autobot_shared.time_utils import parse_utc_iso
+from autobot_shared.user_management.user_service_errors import DuplicateUserError
 from security.human_admin import refuse_service_principal
-from services.audit.integrity import current_head, last_report, report_summary, verify_chain
+from services.audit.chain_watch import StartBeyondHead, last_result, verify_now
+from services.audit.integrity import current_head, report_summary
 from services.audit_logger import AuditResult, get_audit_logger
 from user_management.database import db_session_context
 from user_management.services.user_service import UserService
@@ -90,7 +92,8 @@ def _build_query_dict(
 
 
 #: A user-DB blip (driver, connection or OS level) must not turn an audit read into a 500.
-_USER_DB_ERRORS = (SQLAlchemyError, OSError)
+# DuplicateUserError: an ambiguous case-variant pair (#22425) must degrade to the raw filter, not a 500.
+_USER_DB_ERRORS = (SQLAlchemyError, OSError, DuplicateUserError)
 
 
 async def _actor_filter(user_id: str | None) -> list[str] | None:
@@ -442,12 +445,11 @@ async def list_operation_types(request: Request, admin_check: bool = Depends(che
     error_code_prefix="AUDIT",
 )
 async def get_audit_integrity(request: Request, admin_check: bool = Depends(check_admin_permission)):
-    """The last chain verification run by this process and the chain's current head (#17219)."""
+    """The last recorded chain verification of any process and the chain's current head (#17219, #22005)."""
     async with db_session_context() as session:
         head_seq, head_hash = await current_head(session)
-    last = last_report()
     return {
-        "last_result": report_summary(last) if last else None,
+        "last_result": await last_result(),
         "head_seq": head_seq,
         "head_hash": head_hash,
     }
@@ -470,7 +472,9 @@ async def verify_audit_integrity(
         raise HTTPException(status_code=409, detail="An audit chain verification is already running")
     async with _verify_in_flight:
         try:
-            report = await verify_chain(body.from_seq if body else None)
+            report = await verify_now(body.from_seq if body else None)
+        except StartBeyondHead as exc:
+            raise HTTPException(status_code=422, detail="from_seq is past the end of the audit chain") from exc
         except ChainKeyUnavailable as exc:
             logger.error("Audit chain verification cannot run: the chain key is unavailable")
             raise HTTPException(status_code=503, detail="The audit chain key is unavailable") from exc

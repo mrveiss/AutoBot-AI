@@ -8,6 +8,7 @@ The deadline and "today" are injected from the constant, never typed as a date.
 from __future__ import annotations
 
 import logging
+import sys
 from datetime import timedelta
 
 import pytest
@@ -58,7 +59,10 @@ async def test_on_or_after_the_deadline_with_no_unknown_keys_startup_continues(m
 
 
 def test_the_docs_state_the_refuse_date_read_from_the_constant() -> None:
-    docs = (repo_root() / "docs" / "developer" / "ENV_VARS.md").read_text(encoding="utf-8")
+    sys.path.insert(0, str(repo_root() / "pipeline-scripts"))  # not a package
+    from generate_env_docs import render_env_doc
+
+    docs = render_env_doc()  # the table is generated at docs build, not committed (#19674)
 
     assert unknown.refuse_notice() in docs
     assert _DEADLINE.isoformat() in unknown.refuse_notice()

@@ -10,7 +10,7 @@ import json
 import logging
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,11 +18,18 @@ from typing_extensions import Annotated
 
 from api.security import create_audit_log
 from autobot_shared.auth.permissions import Permission
+from autobot_shared.settings_version import (
+    compute_settings_version,
+    publish_version,
+    refuse_versioned_write_to_missing_row,
+    require_current_row_version,
+)
 from models.database import Node, Setting
 from models.schemas import SettingResponse, SettingUpdate
 from services.auth import get_current_user, require_permission
 from services.database import get_db
 from services.playbook_executor import get_playbook_executor
+from services.role_settings import upsert_setting
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/settings", tags=["settings"])
@@ -32,6 +39,20 @@ router = APIRouter(prefix="/settings", tags=["settings"])
 #: values are category names and a flag, never a secret; other keys are deliberately not audited
 #: here because the generic table also holds credential-adjacent values.
 AUDITED_SETTING_KEYS = frozenset({"chat.relaxed_approval_categories", "chat.auto_approve_attachment_turns"})
+
+#: Rows with a route of their own that checks what is written, by key prefix (#23931). The routes below do
+#: not write them: that would go around those checks.
+_ROWS_WITH_OWN_ROUTE = {
+    "llm_": "/api/settings/admin/llm",
+    "npu_": "/api/npu/load-balancing",
+    "time_": "/api/settings/time/config",
+    "tts_watermark_enabled": "/api/settings/admin/tts-worker",
+}
+#: Of those, the rows that are not read here either: ``llm_providers`` holds the references to the stored API
+#: keys, and for a key saved by an earlier version its encrypted value.
+_UNLISTED_PREFIX = "llm_"
+#: Notes a running update leaves for the process that restarts after it; only the update writes them (#23931).
+_UPDATE_STATE_ROWS = frozenset({"slm_update_all_resume", "slm_pending_role_provision_nodes"})
 
 DEFAULT_NTP_SERVERS = [
     "0.pool.ntp.org",
@@ -46,6 +67,12 @@ class TimeConfig(BaseModel):
 
     timezone: str = "UTC"
     ntp_servers: List[str] = DEFAULT_NTP_SERVERS
+
+
+class ListedSetting(SettingResponse):
+    """A setting in the list, with the version a later write sends as ``If-Match`` (#22424)."""
+
+    version: str = ""
 
 
 class TimeSyncRequest(BaseModel):
@@ -88,6 +115,29 @@ async def _audit_setting_change(
     )
 
 
+def _setting_version(setting: Setting) -> str:
+    """The version token of one setting row: a hash of everything a write can change (#18493)."""
+    return compute_settings_version({"key": setting.key, "value": setting.value, "description": setting.description})
+
+
+def _refuse_row_with_own_route(key: str) -> None:
+    """403 for a row that this generic route must not handle, naming the right route if there is one (#23931)."""
+    if key in _UPDATE_STATE_ROWS:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=f"Setting {key!r} is written by the updater only")
+    for prefix, route in _ROWS_WITH_OWN_ROUTE.items():
+        if key.startswith(prefix):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, detail=f"Setting {key!r} is managed through {route}")
+
+
+def _apply_setting_update(setting: Setting, setting_data: SettingUpdate) -> str | None:
+    """Apply an update to the row in place; returns the value it replaced."""
+    old_value = setting.value
+    setting.value = setting_data.value
+    if setting_data.description is not None:
+        setting.description = setting_data.description
+    return old_value
+
+
 @router.get("/time/config", response_model=TimeConfig)
 async def get_time_config(
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -106,19 +156,6 @@ async def get_time_config(
     )
 
 
-async def _upsert_setting(db: AsyncSession, key: str, value: str, desc: str) -> None:
-    """Insert or update a setting row.
-
-    Helper for put_time_config (Issue #955).
-    """
-    result = await db.execute(select(Setting).where(Setting.key == key))
-    row = result.scalar_one_or_none()
-    if row:
-        row.value = value
-    else:
-        db.add(Setting(key=key, value=value, description=desc))
-
-
 @router.put("/time/config", response_model=TimeConfig)
 async def put_time_config(
     config: TimeConfig,
@@ -126,8 +163,8 @@ async def put_time_config(
     _: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_WRITE))],
 ) -> TimeConfig:
     """Save NTP and timezone configuration (admin only)."""
-    await _upsert_setting(db, "time_timezone", config.timezone, "Default system timezone")
-    await _upsert_setting(
+    await upsert_setting(db, "time_timezone", config.timezone, "Default system timezone")
+    await upsert_setting(
         db,
         "time_ntp_servers",
         json.dumps(config.ntp_servers),
@@ -198,15 +235,19 @@ async def sync_time(
         ) from exc
 
 
-@router.get("", response_model=List[SettingResponse])
+@router.get("", response_model=List[ListedSetting])
 async def list_settings(
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(get_current_user)],
-) -> List[SettingResponse]:
-    """List all settings."""
+) -> List[ListedSetting]:
+    """List the settings, each with its version (#22424); rows this route must not read are left out (#23931)."""
     result = await db.execute(select(Setting).order_by(Setting.key))
     settings = result.scalars().all()
-    return [SettingResponse.model_validate(s) for s in settings]
+    return [
+        ListedSetting.model_validate(s).model_copy(update={"version": _setting_version(s)})
+        for s in settings
+        if not s.key.startswith(_UNLISTED_PREFIX)
+    ]
 
 
 @router.get("/{key}", response_model=SettingResponse)
@@ -214,8 +255,11 @@ async def get_setting(
     key: str,
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(get_current_user)],
+    response: Response,
 ) -> SettingResponse:
-    """Get a setting by key."""
+    """Get a setting by key; its version is the ``ETag`` (#18493)."""
+    if key.startswith(_UNLISTED_PREFIX):
+        _refuse_row_with_own_route(key)
     result = await db.execute(select(Setting).where(Setting.key == key))
     setting = result.scalar_one_or_none()
 
@@ -225,6 +269,7 @@ async def get_setting(
             detail="Setting not found",
         )
 
+    publish_version(response, _setting_version(setting))
     return SettingResponse.model_validate(setting)
 
 
@@ -234,27 +279,30 @@ async def update_setting(
     setting_data: SettingUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
     user: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_WRITE))],
+    request: Request,
+    response: Response,
 ) -> SettingResponse:
-    """Update a setting (admin only)."""
+    """Update a setting (admin only); a stale ``If-Match`` is a 409 that changes nothing (#18493)."""
+    _refuse_row_with_own_route(key)
     result = await db.execute(select(Setting).where(Setting.key == key))
     setting = result.scalar_one_or_none()
 
     if not setting:
+        refuse_versioned_write_to_missing_row(request)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Setting not found",
         )
 
-    old_value = setting.value
-    setting.value = setting_data.value
-    if setting_data.description is not None:
-        setting.description = setting_data.description
+    await require_current_row_version(db, setting, request, _setting_version)
+    old_value = _apply_setting_update(setting, setting_data)
 
     await _audit_setting_change(db, key, "setting.update", user, old_value, setting_data.value)
     await db.commit()
     await db.refresh(setting)
 
     logger.info("Setting updated: %s", key)
+    publish_version(response, _setting_version(setting))
     return SettingResponse.model_validate(setting)
 
 
@@ -264,12 +312,14 @@ async def create_setting(
     setting_data: SettingUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
     user: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_WRITE))],
+    response: Response,
 ) -> SettingResponse:
-    """Create a new setting (admin only)."""
+    """Create a new setting (admin only); its version is the ``ETag`` (#18493)."""
+    _refuse_row_with_own_route(key)
     result = await db.execute(select(Setting).where(Setting.key == key))
     if result.scalar_one_or_none():
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=status.HTTP_409_CONFLICT,  # someone created it since the caller found it missing (#22424)
             detail="Setting already exists",
         )
 
@@ -284,6 +334,7 @@ async def create_setting(
     await db.refresh(setting)
 
     logger.info("Setting created: %s", key)
+    publish_version(response, _setting_version(setting))
     return SettingResponse.model_validate(setting)
 
 
@@ -294,6 +345,7 @@ async def delete_setting(
     user: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_WRITE))],
 ) -> None:
     """Delete a setting (admin only)."""
+    _refuse_row_with_own_route(key)
     protected_keys = {
         "initialized",
         "monitoring_location",

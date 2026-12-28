@@ -306,3 +306,47 @@ class TestSerialization:
         legacy = {k: v for k, v in sealed.to_dict().items() if k != "v"}
         with pytest.raises(env.UnsupportedFormatError):
             env.SealedSecret.from_dict(legacy)
+
+
+class TestKnownAnswerVectors:
+    """#20744: pinned HKDF outputs, so a changed info label fails here instead of orphaning stored values.
+
+    Expected bytes were computed with an independent RFC 5869 HKDF-SHA256 (no salt) over the root key
+    ``bytes(range(32))``; they are not read back from the code under test.
+    """
+
+    _ROOT_BYTES = bytes(range(32))
+    _SYSTEM = "12f6323e05a8576f7cb040ca6be1aa738ce83f4d48fce3b2c5986ed27b0e1545"  # pragma: allowlist secret
+    _ALICE = "afc90bf51a2a9c1b2b15a981f445fb43eaab98d6e6f2f89cb25a12ac479f1bd3"  # pragma: allowlist secret
+    _FIELD = "651f2bef6000ee30da376872b01c3616e9c1639db68e3d33911e802a9c19dca5"  # pragma: allowlist secret
+    _AUDIT = "7635d16c6719b27364f54e423dc1c59eeca51dbd2e17c23a04aa1d56ed22aa6f"  # pragma: allowlist secret
+
+    @pytest.mark.parametrize(("vault_id", "expected"), [("system", _SYSTEM), ("user:alice", _ALICE)])
+    def test_vault_key_vector(self, vault_id, expected):
+        assert env.derive_vault_key(self._ROOT_BYTES, vault_id).hex() == expected
+
+    def test_field_key_vector(self):
+        assert env._field_key(self._ROOT_BYTES).hex() == self._FIELD
+
+    def test_audit_chain_key_vector(self):
+        assert env.derive_audit_chain_key(self._ROOT_BYTES).hex() == self._AUDIT
+
+
+class TestFieldSealUnderAnExplicitRootKey:
+    """#20744: a rotation opens a value under the previous root key and seals it under the current one."""
+
+    def test_explicit_key_round_trips_and_other_key_fails(self):
+        old, new = bytes(range(32)), bytes(range(1, 33))
+        blob = env.seal_field(b"v", context="redis:k", root_key=old)
+        assert env.open_field(blob, context="redis:k", root_key=old) == b"v"
+        with pytest.raises(env.DecryptionError):
+            env.open_field(blob, context="redis:k", root_key=new)
+
+    def test_previous_root_key_is_read_from_its_own_variable(self, monkeypatch):
+        monkeypatch.setenv(env.PREVIOUS_ROOT_KEY_ENV, _ROOT)
+        assert env.load_previous_root_key() == bytes(range(32))
+
+    def test_previous_root_key_unset_raises_naming_the_variable(self, monkeypatch):
+        monkeypatch.delenv(env.PREVIOUS_ROOT_KEY_ENV, raising=False)
+        with pytest.raises(RuntimeError, match=env.PREVIOUS_ROOT_KEY_ENV):
+            env.load_previous_root_key()

@@ -28,6 +28,7 @@ function sseResponse(chunks: string[]): Response {
   const encoder = new TextEncoder()
   let i = 0
   return {
+    ok: true,
     body: {
       getReader() {
         return {
@@ -37,6 +38,12 @@ function sseResponse(chunks: string[]): Response {
             }
             return Promise.resolve({ done: true, value: undefined })
           },
+          // A real ReadableStreamDefaultReader always has these; readSseLines cancels on [DONE].
+          cancel() {
+            i = chunks.length
+            return Promise.resolve()
+          },
+          releaseLock() {},
         }
       },
     },
@@ -71,6 +78,40 @@ describe('useAiAnalysis', () => {
     expect(activeAction.value).toBe('summarize')
   })
 
+  it('treats a refused request as a failure, not as an empty answer', async () => {
+    fetchWithAuthMock.mockResolvedValue(
+      new Response(JSON.stringify({ detail: 'No model is selected' }), {
+        status: 409,
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
+
+    const { ask, content, failure } = useAiAnalysis(1)
+    await ask({ action: 'summarize' })
+
+    expect(failure.value).toEqual({ code: null })
+    expect(content.value).toBe('')
+  })
+
+  it.each([
+    ['a stream event', () => sseResponse(['data: {"error":"server words","error_code":"chat_budget_exhausted"}\n'])],
+    [
+      'a refused request',
+      () =>
+        new Response(JSON.stringify({ detail: { error_code: 'chat_budget_exhausted', message: 'server words' } }), {
+          status: 402,
+          headers: { 'content-type': 'application/json' },
+        }),
+    ],
+  ])('keeps the code of %s and none of its text', async (_kind, response) => {
+    fetchWithAuthMock.mockResolvedValue(response())
+
+    const { ask, failure } = useAiAnalysis(1)
+    await ask({ action: 'summarize' })
+
+    expect(failure.value).toEqual({ code: 'chat_budget_exhausted' })
+  })
+
   it('passes the custom question only for the custom action', async () => {
     fetchWithAuthMock.mockResolvedValue(sseResponse(['data: [DONE]\n']))
 
@@ -89,20 +130,32 @@ describe('useAiAnalysis', () => {
       sseResponse(['data: {"error":"boom"}\n']),
     )
 
-    const { ask, content, streaming } = useAiAnalysis(1)
+    const { ask, content, failure, streaming } = useAiAnalysis(1)
     await ask({ action: 'key_facts' })
 
-    expect(content.value).toBe('Error: boom')
+    expect(failure.value).toEqual({ code: null })
+    expect(content.value).toBe('')
     expect(streaming.value).toBe(false)
+  })
+
+  it('reports a stream that ends without its end marker, keeping the part received', async () => {
+    fetchWithAuthMock.mockResolvedValue(sseResponse(['data: {"content":"partial"}\n']))
+
+    const { ask, content, failure } = useAiAnalysis(1)
+    await ask({ action: 'key_facts' })
+
+    expect(failure.value).toEqual({ code: null })
+    expect(content.value).toBe('partial')
   })
 
   it('reports a friendly message when the fetch rejects', async () => {
     fetchWithAuthMock.mockRejectedValue(new Error('network down'))
 
-    const { ask, content, streaming } = useAiAnalysis(1)
+    const { ask, content, failure, streaming } = useAiAnalysis(1)
     await ask({ action: 'protocol' })
 
-    expect(content.value).toBe('Analysis failed. Please try again.')
+    expect(failure.value).toEqual({ code: null })
+    expect(content.value).toBe('')
     expect(streaming.value).toBe(false)
   })
 })

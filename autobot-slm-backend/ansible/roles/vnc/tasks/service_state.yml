@@ -1,0 +1,30 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Start or stop the desktop's two units (#23827). playbooks/vnc-service-control.yml runs this for deploy.sh.
+# websockify requires the VNC unit: stopping that one stops websockify too, and starting it does not start it again.
+
+- name: vnc | Stop websockify
+  ansible.builtin.systemd:
+    name: "{{ websockify_service_name }}"
+    state: stopped
+  when:
+    - vnc_service_state == 'stopped'
+    - websockify_enabled | bool
+
+- name: vnc | Set the VNC server unit's state
+  ansible.builtin.systemd:
+    name: "{{ vnc_service_name }}"
+    state: "{{ vnc_service_state }}"
+    enabled: "{{ true if vnc_service_state == 'started' else omit }}"
+
+- name: vnc | Start websockify
+  ansible.builtin.systemd:
+    name: "{{ websockify_service_name }}"
+    state: started
+    enabled: true
+  when:
+    - vnc_service_state == 'started'
+    - websockify_enabled | bool

@@ -19,6 +19,13 @@
 export const PROVIDER_FALLBACK = 'provider_fallback' as const
 
 /**
+ * `reason` of a PROVIDER_FALLBACK event for a failure on the caller's own credential: the chain was
+ * deliberately not walked, so no model switch happened (#22265). Matches
+ * `REASON_CALLER_CREDENTIAL` in `llm_shared/model_fallback_coordinator.py`.
+ */
+export const REASON_CALLER_CREDENTIAL_NOT_FAILED_OVER = 'caller_credential_not_failed_over' as const
+
+/**
  * Payload shape of a PROVIDER_FALLBACK live event (built by
  * `_build_fallback_payload` in `llm_shared/fallback_events.py`).
  */

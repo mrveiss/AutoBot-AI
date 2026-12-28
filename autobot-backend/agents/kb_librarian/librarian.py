@@ -16,8 +16,10 @@ from typing import Any, Dict, List
 
 from agents.web_researcher import WebResearcher as WebResearchAssistant
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.partial_search import SEARCH_FAILED_MESSAGE, PartialSearch
 from events.bus import PersistStrategy, publish_event
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
+from knowledge.write_scope import internal_write_scope
 from knowledge_base import KnowledgeBase
 
 from .formatters import ToolInfoFormatter
@@ -33,6 +35,24 @@ logger = get_logger(__name__)
 def _was_skipped(result: Any) -> bool:
     """True when an idempotent import found nothing to write (see ``store_or_update_fact``)."""
     return isinstance(result, dict) and result.get("action") == "skipped"
+
+
+def _tool_research_summary(tool_type: str, tools: List[Dict[str, Any]]) -> str:
+    """The summary text stored for one tool-research run."""
+    tool_summaries = [f"""
+{i}. {tool['name']}
+   Purpose: {tool.get('purpose', 'N/A')}
+   Installation: {tool.get('installation', 'N/A')[:200]}...
+""" for i, tool in enumerate(tools, 1)]
+
+    return f"""
+Tool Research Results: {tool_type}
+Date: {datetime.now(tz=timezone.utc).isoformat()}
+
+Found {len(tools)} tools for {tool_type}:
+
+{"".join(tool_summaries)}
+"""
 
 
 _TOOL_CACHE_TTL = 3600  # 1 hour TTL for tool research results
@@ -68,12 +88,12 @@ class KBLibrarian:
             f"{tool_type} software",
         ]
 
-        all_results = []
+        all_results, partial = [], PartialSearch()
         for query in search_queries:
             # Issue #13024: canonical search() has no n_results kwarg -- use top_k.
             # Issue #13009: exclude quarantined research facts (#12622).
-            results = await self.knowledge_base.search(query, top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
-            all_results.extend(results)
+            search = self.knowledge_base.search(query, top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
+            all_results.extend(await partial.leg(search))
 
         unique_results = ResultProcessor.deduplicate_results(all_results)
         tools_found = ResultProcessor.extract_tool_info(unique_results, tool_type)
@@ -83,6 +103,7 @@ class KBLibrarian:
             "tools_found": tools_found,
             "documents_count": len(unique_results),
             "from_cache": False,
+            "search_failed": partial.degraded,  # #22373: the caller still researches the web
         }
 
     def _collect_valid_results(self, extraction_results: List[Any]) -> List[Dict[str, Any]]:
@@ -200,8 +221,9 @@ class KBLibrarian:
         """Get installation and usage instructions for a specific tool."""
         # Issue #13024: canonical search() has no n_results kwarg -- use top_k.
         # Issue #13009: exclude quarantined research facts (#12622).
-        search_results = await self.knowledge_base.search(
-            f"{tool_name} installation usage", top_k=3, filters=RESEARCH_QUARANTINE_FILTER
+        partial = PartialSearch()  # #22373: a failed search still falls back to web research
+        search_results = await partial.leg(
+            self.knowledge_base.search(f"{tool_name} installation usage", top_k=3, filters=RESEARCH_QUARANTINE_FILTER)
         )
 
         if search_results:
@@ -215,9 +237,10 @@ class KBLibrarian:
         if tool_info:
             tool_dict = tool_info.to_dict() if hasattr(tool_info, "to_dict") else tool_info
             await self.store_tool_knowledge(tool_dict)
-            return tool_dict
+            return {**tool_dict, "search_failed": True} if partial.degraded else tool_dict
 
-        return {"name": tool_name, "error": "Could not find instructions for this tool"}
+        missing = SEARCH_FAILED_MESSAGE if partial.degraded else "Could not find instructions for this tool"
+        return {"name": tool_name, "error": missing}
 
     async def _research_specific_tool(self, tool_name: str) -> ToolInfoData | None:
         """Research a specific tool comprehensively."""
@@ -311,20 +334,7 @@ class KBLibrarian:
         if not tools:
             return
 
-        tool_summaries = [f"""
-{i}. {tool['name']}
-   Purpose: {tool.get('purpose', 'N/A')}
-   Installation: {tool.get('installation', 'N/A')[:200]}...
-""" for i, tool in enumerate(tools, 1)]
-
-        summary_content = f"""
-Tool Research Results: {tool_type}
-Date: {datetime.now(tz=timezone.utc).isoformat()}
-
-Found {len(tools)} tools for {tool_type}:
-
-{"".join(tool_summaries)}
-"""
+        summary_content = _tool_research_summary(tool_type, tools)
 
         metadata = {
             "type": "tool_research_summary",
@@ -333,7 +343,9 @@ Found {len(tools)} tools for {tool_type}:
             "timestamp": datetime.now(tz=timezone.utc).isoformat(),
         }
 
-        await self.knowledge_base.store_fact(summary_content, metadata=metadata)
+        with internal_write_scope():
+            # near_match: an agent sums the same tools up again in slightly other words each time (#3788)
+            await self.knowledge_base.store_fact(summary_content, metadata=metadata, near_match=True)
 
         for tool in tools:
             await self.store_tool_knowledge(tool)

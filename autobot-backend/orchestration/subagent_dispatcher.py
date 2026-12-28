@@ -9,12 +9,14 @@ orchestration.subagent_dispatcher (issue #10666 B3).
 """
 
 import asyncio
+import inspect
 import json
 import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
 from orchestration.primitives import bounded_gather
 
@@ -124,7 +126,7 @@ class SubagentDispatcher:
     async def _execute_task(self, task: SubagentDispatchTask) -> Any:
         """Execute a single subagent task, optionally with a reflection pass."""
         try:
-            if asyncio.iscoroutinefunction(task.func):
+            if inspect.iscoroutinefunction(task.func):
                 result = await task.func(*task.args, **task.kwargs)
             else:
                 result = task.func(*task.args, **task.kwargs)
@@ -197,6 +199,8 @@ class SubagentDispatcher:
                 temperature=0.1,
                 max_tokens=256,
             )
+            if response_failed(response, what="Reflection scoring"):
+                return 1.0, []
             payload = json.loads(response.content.strip())
             score = float(payload.get("score", 0.0))
             gaps = [str(g) for g in payload.get("gaps", [])]
@@ -226,6 +230,8 @@ class SubagentDispatcher:
                 temperature=0.3,
                 max_tokens=1024,
             )
+            if response_failed(response, what="Revision"):
+                return result_text
             return response.content.strip()
         except Exception as exc:
             logger.warning("Revision LLM call failed: %s — returning original result", exc)

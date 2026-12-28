@@ -9,9 +9,9 @@ Issue #2511: Provides /api/redis/mcp/tools listing and per-tool POST endpoints.
 Integrates RBAC filtering and routes to the appropriate handler module.
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from api.redis_mcp.data_access import (
@@ -40,6 +40,7 @@ from api.redis_mcp.ops_intelligence import (
     handle_redis_stream_health,
 )
 from api.redis_mcp.rbac import (
+    GRANT_REQUIRED_TOOLS,
     INDEX_ARG,
     ToolAccess,
     check_tool_permission,
@@ -47,6 +48,7 @@ from api.redis_mcp.rbac import (
     is_agent_index,
     is_restricted_database,
     read_keys,
+    requires_grant,
     validate_key_namespace,
     validate_read_scope,
 )
@@ -62,6 +64,9 @@ from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_management.types import DATABASE_MAPPING
+from autobot_shared.ssot_constants import QueryDefaults
+from knowledge.root_read import VERIFIED_AUTH_METHODS
+from services.mcp_approval_grant import GRANT_HEADER, GRANT_SESSION_HEADER, redeem_grant
 from type_defs.common import Metadata
 
 logger = get_logger(__name__)
@@ -112,6 +117,38 @@ async def get_redis_mcp_tools(
     return visible
 
 
+async def _has_server_grant(
+    http_request: Optional[Request], tool_name: str, args: Dict[str, Any], current_user: dict
+) -> bool:
+    """Whether the request carries the dispatcher's single-use grant for exactly this call, user and session (#23347).
+
+    A tool argument never counts: ``approved`` in *args* is the model's to set, so it is not read here. The grant
+    is spent by this check, so a replay of the same header is refused. The caller runs it last, after the
+    namespace and database validation, so a refused call does not burn the grant.
+    """
+    if http_request is None:
+        return False
+    return await redeem_grant(
+        http_request.headers.get(GRANT_HEADER),
+        tool_name,
+        args,
+        user_id=current_user.get("user_id"),
+        session_id=http_request.headers.get(GRANT_SESSION_HEADER),
+    )
+
+
+def _approval_required_result(tool_name: str, args: Dict[str, Any]) -> Metadata:
+    return {
+        "status": "approval_required",
+        "tool": tool_name,
+        "message": (
+            f"Tool '{tool_name}' is a destructive operation that is not available on this route "
+            "unless a person approved this exact call."
+        ),
+        "arguments": args,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Unified dispatch endpoint
 # ---------------------------------------------------------------------------
@@ -126,6 +163,7 @@ async def get_redis_mcp_tools(
 async def call_redis_mcp_tool(
     request: RedisToolCallRequest,
     current_user: dict = Depends(get_current_user),
+    http_request: Request = None,  # injected by FastAPI; None only for a direct call, which then has no grant
 ) -> Metadata:
     """Dispatch a Redis MCP tool call with RBAC enforcement."""
     tool_name = request.tool_name
@@ -138,26 +176,7 @@ async def call_redis_mcp_tool(
         raise HTTPException(status_code=403, detail=error_msg)
 
     access = get_tool_access(tool_name, is_admin)
-
-    # Approval gate for destructive admin ops (Issue #2622)
-    # If the caller provides approved=true (after user confirmation), skip the gate.
-    if access == ToolAccess.APPROVAL_REQUIRED and not args.get("approved"):
-        return {
-            "status": "approval_required",
-            "tool": tool_name,
-            "message": (
-                f"Tool '{tool_name}' requires explicit approval. " "Confirm to proceed with this destructive operation."
-            ),
-            "arguments": args,
-        }
-
-    # Namespace validation for write tools — validate ALL keys (#2511)
-    keys = _extract_keys(args)
-    if keys and access in (ToolAccess.SCOPED_WRITE, ToolAccess.FULL_WRITE):
-        for key in keys:
-            valid, ns_error = validate_key_namespace(key, is_admin, access)
-            if not valid:
-                raise HTTPException(status_code=403, detail=ns_error)
+    scoped = _validate_write_keys(tool_name, args, current_user, is_admin, access)
 
     # Database parameter validation (#2511)
     db = args.get("database")
@@ -168,12 +187,16 @@ async def call_redis_mcp_tool(
         )
 
     # Raw reads: confine non-admins, audit admin reads of user-content databases (#21605)
-    await _enforce_read_scope(tool_name, args, current_user, is_admin, access)
+    await _enforce_read_scope(tool_name, scoped, current_user, is_admin, access)
 
     # Route to handler
     handler = _TOOL_HANDLERS.get(tool_name)
     if handler is None:
         raise HTTPException(status_code=400, detail=f"Unknown Redis MCP tool: {tool_name}")
+
+    # Approval gate (Issue #2622, #23347): a delete by ANY caller passes only with the server-stamped grant.
+    if requires_grant(tool_name, access) and not await _has_server_grant(http_request, tool_name, args, current_user):
+        return _approval_required_result(tool_name, args)
     return await handler(args)
 
 
@@ -192,10 +215,11 @@ async def redis_mcp_tool_endpoint(
     tool_name: str,
     request: RedisToolCallRequest,
     current_user: dict = Depends(get_current_user),
+    http_request: Request = None,  # injected by FastAPI; None only for a direct call, which then has no grant
 ) -> Metadata:
     """Individual tool endpoint for MCP registry compatibility."""
     request.tool_name = tool_name
-    return await call_redis_mcp_tool(request, current_user)
+    return await call_redis_mcp_tool(request, current_user, http_request)
 
 
 # ---------------------------------------------------------------------------
@@ -330,7 +354,7 @@ async def _wrap_vector_search(args: dict) -> Metadata:
         query_vector=args.get("query_vector"),
         query_text=args.get("query_text"),
         index_name=args.get("index_name", "idx:agent_memory"),
-        top_k=args.get("top_k", 10),
+        top_k=args.get("top_k", QueryDefaults.DEFAULT_TOP_K),
         return_fields=args.get("return_fields"),
         database=args.get("database", "memory"),
     )
@@ -342,7 +366,7 @@ async def _wrap_hybrid_search(args: dict) -> Metadata:
         query_text=args.get("query_text"),
         filter_expression=args.get("filter_expression", ""),
         index_name=args.get("index_name", "idx:agent_memory"),
-        top_k=args.get("top_k", 10),
+        top_k=args.get("top_k", QueryDefaults.DEFAULT_TOP_K),
         return_fields=args.get("return_fields"),
         database=args.get("database", "memory"),
     )
@@ -423,15 +447,45 @@ _TOOL_HANDLERS = {
 
 
 def _is_admin(user: dict) -> bool:
-    """The one admin predicate (#16333); the old literal tuple refused "Admin" and Role members."""
-    return is_admin_role(user.get("role"))
+    """Admin reach needs the one admin predicate (#16333) on a verified identity (#18122).
+
+    A verified sign-in (``VERIFIED_AUTH_METHODS``) or the auth-disabled admin. A run token, a device token or a
+    dict that does not say how it authenticated gets the user limits, whatever its role.
+    """
+    verified = user.get("auth_method") in VERIFIED_AUTH_METHODS or user.get("auth_disabled") is True
+    return verified and is_admin_role(user.get("role"))
+
+
+def _awaits_a_person(tool_name: str, user: dict) -> bool:
+    """Whether an admin's run may name any key in this call, because only a person's grant lets it run (#23347)."""
+    return (
+        tool_name in GRANT_REQUIRED_TOOLS and user.get("auth_method") == "run_jwt" and is_admin_role(user.get("role"))
+    )
+
+
+def _validate_write_keys(tool_name: str, args: dict, user: dict, is_admin: bool, access: ToolAccess) -> dict:
+    """403 a write outside the caller's namespace; return the arguments the read check still has to judge.
+
+    For a call that :func:`_awaits_a_person` the named keys are left to the person who approves it: the grant
+    check after this one refuses the call without their grant. The database is judged either way.
+    """
+    keys = _extract_keys(args)  # first: a malformed key is a 400 for every caller
+    if _awaits_a_person(tool_name, user):
+        return {name: value for name, value in args.items() if name not in ("key", "keys")}
+    if access in (ToolAccess.SCOPED_WRITE, ToolAccess.FULL_WRITE):
+        for key in keys:  # ALL keys (#2511)
+            valid, ns_error = validate_key_namespace(key, is_admin, access)
+            if not valid:
+                raise HTTPException(status_code=403, detail=ns_error)
+    return args
 
 
 async def _enforce_read_scope(
     tool_name: str, args: dict, current_user: dict, is_admin: bool, access: ToolAccess
 ) -> None:
     """403 a non-admin raw read outside the agent namespace; audit an admin read of a user-content database."""
-    ok, error = validate_read_scope(args, is_admin)
+    # A scan with no pattern reads every key, so it is judged as the "*" its handler would use (#18122).
+    ok, error = validate_read_scope({"pattern": "*", **args} if tool_name == "redis_scan_keys" else args, is_admin)
     if not ok:
         raise HTTPException(status_code=403, detail=error)
     sensitive = is_restricted_database(args.get("database")) or not is_agent_index(args)
@@ -452,9 +506,19 @@ async def _enforce_read_scope(
 
 
 def _extract_keys(args: dict) -> list[str]:
-    """Extract all keys from tool arguments for namespace validation."""
-    if "key" in args:
-        return [args["key"]]
-    if "keys" in args and args["keys"]:
-        return list(args["keys"])
-    return []
+    """Every key the call names, for namespace validation: the union of ``key`` and ``keys`` (#23347).
+
+    A handler may read either field, so the validator reads both. A value that is not a string (``key``) or
+    a list of strings (``keys``) is a 400, never coerced.
+    """
+    names: list[str] = []
+    if args.get("key") is not None:
+        if not isinstance(args["key"], str):
+            raise HTTPException(status_code=400, detail="'key' must be a string")
+        names.append(args["key"])
+    if args.get("keys") is not None:
+        keys = args["keys"]
+        if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+            raise HTTPException(status_code=400, detail="'keys' must be a list of strings")
+        names.extend(keys)
+    return names

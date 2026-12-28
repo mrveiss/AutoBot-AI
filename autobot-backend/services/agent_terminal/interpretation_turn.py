@@ -23,7 +23,7 @@ import asyncio
 
 from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_utils import delete_if_value
+from autobot_shared.redis_utils import decode_redis_value, delete_if_value
 
 from .redis_usability import usable_redis
 from .session_state import DECISION_TTL_SECONDS, ApprovalStateUnavailableError
@@ -81,7 +81,7 @@ async def _swap(redis, session_id: str, command_id: str | None, expected: str) -
     held = await redis.eval(
         TAKE_LUA, 1, interpretation_key(session_id, command_id), expected, INTERPRETATION_TTL_SECONDS
     )
-    return held.decode("utf-8") if isinstance(held, bytes) else held
+    return decode_redis_value(held)
 
 
 async def register_turn(redis, session_id: str, command_id: str | None, token: str) -> bool:

@@ -22,15 +22,11 @@
   gather_facts: true
 
   vars:
-    redis_port: 6379
-    redis_tls_port: 6380
     redis_user: redis
     redis_group: redis
     redis_data_dir: /var/lib/redis
     redis_log_dir: /var/log/redis
     redis_enable_tls: false
-    redis_max_memory: "4gb"
-    redis_persistence: true
 
   pre_tasks:
     - name: Display provisioning info
@@ -42,7 +38,7 @@
           Target: {{ inventory_hostname }} ({{ ansible_host }})
           Port: {{ redis_port }}
           TLS Port: {{ redis_tls_port }}
-          Max Memory: {{ redis_max_memory }}
+          Max Memory: {{ redis_memory_limit }}
           Persistence: {{ redis_persistence }}
           ═══════════════════════════════════════════════════════════════
 
@@ -63,7 +59,7 @@
       tags: [verify]
 
     - name: Check Redis connectivity
-      command: redis-cli -h {{ ansible_host }} ping
+      command: redis-cli -h {{ ansible_host }} -p {{ redis_port }} ping
       register: redis_ping
       failed_when: false
       changed_when: false

@@ -50,11 +50,19 @@ def test_resume_records_calling_admin_id(client) -> None:
     assert seen == [("a1", "u-42")]
 
 
-def test_resume_falls_back_to_username_when_no_id(client) -> None:
+def test_resume_refuses_a_caller_with_no_principal_id_and_records_nothing(client) -> None:
+    """#21368: a username-only admin is not an identity; no ``or "unknown"`` approver is stored."""
     test_client, identity, seen = client
     identity.user = {"username": "root", "role": "admin"}
+    assert test_client.post(_URL).status_code == 401
+    assert seen == []
+
+
+def test_resume_records_an_admitted_service_by_its_service_name(client) -> None:
+    test_client, identity, seen = client
+    identity.user = {"username": "service:slm", "role": "admin", "service": True}
     assert test_client.post(_URL).status_code == 200
-    assert seen == [("a1", "root")]
+    assert seen == [("a1", "service:slm")]
 
 
 def test_resume_never_records_placeholder(client) -> None:

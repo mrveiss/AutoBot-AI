@@ -32,10 +32,10 @@ from fastapi import WebSocket
 
 # Import models from dedicated module (Issue #185)
 from api.schemas_terminal import SecurityLevel
+from api.terminal_workspace import WORKSPACE_USING_MESSAGES, TerminalWorkspaceMixin, text_submits_line
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import CommandRisk
 from chat_history import ChatHistoryManager
-from constants.path_constants import PATH
 from constants.threshold_constants import TimingConstants
 from services.agent_terminal.utils import security_warning_payload
 from services.simple_pty import simple_pty_manager
@@ -69,7 +69,7 @@ _SIGNAL_MAP = {
 logger = get_logger(__name__)
 
 
-class TerminalWebSocket:
+class TerminalWebSocket(TerminalWorkspaceMixin):
     """
     Enhanced terminal WebSocket handler that combines features
     from all implementations
@@ -82,11 +82,17 @@ class TerminalWebSocket:
         security_level: SecurityLevel = SecurityLevel.STANDARD,
         conversation_id: str | None = None,
         redis_client=None,
+        owner: str | None = None,
+        org_id: str | None = None,
+        principal_id: str | None = None,
     ):
-        """Initialize terminal handler with WebSocket and session config."""
+        """Initialize the handler; ``owner``/``org_id``/``principal_id`` are the authenticated principal's (#23105)."""
         self.websocket = websocket
         self.session_id = session_id
         self.conversation_id = conversation_id  # Link to chat session
+        self.owner = owner
+        self.org_id = org_id
+        self.principal_id = principal_id
         self.security_level = security_level
         self.enable_logging = security_level in LOGGING_SECURITY_LEVELS
         self.enable_workflow_control = True
@@ -119,29 +125,22 @@ class TerminalWebSocket:
         # Tab completion service (Issue #3279)
         self._completion_service = TerminalCompletionService()
 
-        # Initialize PTY process if security level allows
-        if security_level != SecurityLevel.RESTRICTED:
-            self._init_pty_process()
-
-    def _init_pty_process(self):
-        """Initialize PTY process using SimplePTY"""
+    async def _init_pty_process(self):
+        """Initialize the PTY in the chat's company workspace; with none, no shell (never the install root, #23105)."""
+        if self.security_level == SecurityLevel.RESTRICTED:
+            return
         try:
-            from services.simple_pty import simple_pty_manager
-
-            # Create PTY session with SimplePTY manager
-            self.pty_process = simple_pty_manager.create_session(self.session_id, initial_cwd=str(PATH.PROJECT_ROOT))
-
-            if self.pty_process:
-                logger.info(f"PTY initialized successfully for session {self.session_id}")
-                # Output reader will be started when WebSocket is ready
-                self.pty_output_task = None
-            else:
-                logger.error("Failed to create PTY session %s", self.session_id)
-                self.pty_process = None
-
+            self.workspace_dir = await self._lease_workspace()
+            self.pty_process = self._create_shell(simple_pty_manager)
         except Exception as e:
             logger.error("Could not initialize PTY process: %s", e)
             self.pty_process = None
+        if not self.pty_process:  # no shell, so no use of the workspace: let go of it
+            logger.error("No PTY for session %s", self.session_id)
+            await self._release_workspace()
+            return
+        logger.info(f"PTY initialized successfully for session {self.session_id}")
+        self.pty_output_task = None  # the output reader starts when the WebSocket is ready
 
     async def _process_pty_event(self, event_type: str, content: str) -> bool:
         """
@@ -210,25 +209,25 @@ class TerminalWebSocket:
         except Exception as e:
             logger.error("Error sending message: %s", e)
 
-    async def send_to_terminal(self, text: str):
-        """Send text input to terminal process"""
+    async def send_to_terminal(self, text: str) -> bool:
+        """Send text input to terminal process; False (after telling the client) if it was not written."""
         if self.pty_process and self.pty_process.is_alive():
-            # Send to actual PTY process
             try:
                 success = self.pty_process.write_input(text)
                 if not success:
                     await self.send_message({"type": "error", "content": "Failed to write to terminal"})
-                return
+                return bool(success)
             except Exception as e:
                 logger.error("Error writing to PTY: %s", e)
                 await self.send_message({"type": "error", "content": "Terminal error"})
         else:
-            # PTY not available
             await self.send_message({"type": "error", "content": "Terminal not available"})
+        return False
 
     async def start(self):
         """Start the terminal session"""
         self.active = True
+        await self._init_pty_process()
 
         # Phase 3: Start async output sender task for queue-based delivery
         self._output_sender_task = asyncio.create_task(self._async_output_sender())
@@ -312,6 +311,7 @@ class TerminalWebSocket:
         await self._cleanup_cancel_task(sender_task, "Output sender task")
 
         await self._cleanup_pty_session()
+        await self._release_workspace()
 
     def _get_message_handlers(self) -> Dict[str, Callable[[dict], Awaitable[None]]]:
         """Get dispatch table for message type handlers (Issue #336 - extracted helper)."""
@@ -355,7 +355,9 @@ class TerminalWebSocket:
         try:
             text = message.get("text", "")
             cursor_pos = message.get("cursor", len(text))
-            cwd = message.get("cwd") or self._get_session_cwd()
+            cwd = self._get_session_cwd()  # only the session's workspace: a client-named directory is never trusted
+            if not cwd:
+                raise ValueError("no workspace to complete in")
 
             result = await self._completion_service.get_completions(text, cursor_pos, cwd)
 
@@ -379,15 +381,6 @@ class TerminalWebSocket:
                     "error": "Internal server error",
                 }
             )
-
-    def _get_session_cwd(self) -> str:
-        """Return the PTY process current working directory, or project root."""
-        try:
-            if self.pty_process and hasattr(self.pty_process, "cwd"):
-                return self.pty_process.cwd or str(PATH.PROJECT_ROOT)
-        except Exception:
-            pass
-        return str(PATH.PROJECT_ROOT)
 
     def _extract_completion_prefix(self, text: str, cursor_pos: int) -> str:
         """
@@ -494,6 +487,8 @@ class TerminalWebSocket:
         try:
             message_type = message.get("type", "unknown")
             logger.info(f"[HANDLE MSG] Session {self.session_id}, Type: {message_type}, Message: {str(message)[:100]}")
+            if message_type in WORKSPACE_USING_MESSAGES and not await self._renew_for_input(message):
+                return
 
             # Log all messages for security tracking
             if self.enable_logging:
@@ -581,12 +576,11 @@ class TerminalWebSocket:
             await self.send_message({**security_warning_payload(command, risk_level), "timestamp": time.time()})
             return True  # Command was blocked
 
-        # Send to terminal
-        await self.send_to_terminal(text)
-
-        # Log command completion
+        # Last gate before the shell (#23221): a refused or failed write is recorded as refused, not as sent
+        if not await self.send_confirmed_line(text):
+            await self._log_command_to_terminal_logger(command, "refused")
+            return True
         await self._log_command_to_terminal_logger(command, "sent")
-
         return False  # Command was not blocked
 
     def _extract_input_text(self, message: dict) -> str:
@@ -597,7 +591,7 @@ class TerminalWebSocket:
 
     def _extract_command_from_buffer(self, text: str) -> str:
         """Extract complete command from buffer and text. Issue #620."""
-        command = (self._command_buffer + text).split("\r")[0].split("\n")[0].strip()
+        command = self.first_submitted_line(self._command_buffer + text)
         self._command_buffer = ""  # Reset buffer
         return command
 
@@ -617,10 +611,10 @@ class TerminalWebSocket:
         await self._chat.write_to_transcript(text)
 
         # Check if command is complete (Enter pressed)
-        if "\r" in text or "\n" in text:
+        if text_submits_line(text):  # Enter or Ctrl+O: the same security check for both
             command = self._extract_command_from_buffer(text)
             if not command:
-                await self.send_to_terminal(text)
+                await self.send_confirmed_line(text)
                 return
 
             logger.info(f"[COMPLETE COMMAND] Session {self.session_id}: {repr(command)}")
@@ -1059,7 +1053,7 @@ class TerminalManager:
                 terminal = self.active_connections[session_id]
 
         if terminal:
-            await terminal.send_to_terminal(text)
+            await terminal.send_gated_input(text)
             # Re-acquire lock for stats update
             async with self._lock:
                 if session_id in self.session_stats:

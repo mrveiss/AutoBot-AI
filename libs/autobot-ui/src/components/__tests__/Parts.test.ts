@@ -21,6 +21,9 @@ import emptySrc from '../EmptyState.vue?raw'
 import buttonSrc from '../BaseButton.vue?raw'
 import badgeSrc from '../BaseBadge.vue?raw'
 import chipSrc from '../BaseChip.vue?raw'
+import textareaSrc from '../BaseTextarea.vue?raw'
+import checkboxSrc from '../BaseCheckbox.vue?raw'
+import segmentedSrc from '../BaseSegmented.vue?raw'
 
 // The root's own part plus every descendant's, once each (find may or may not include the root).
 const slots = (w: ReturnType<typeof mount>): string[] =>
@@ -80,13 +83,16 @@ const partClassSelector = (prefix: string): RegExp =>
 
 const PARTS: Record<string, { prefix: string; source: string; parts: string[] }> = {
   BaseCard: { prefix: "aui-card", source: cardSrc, parts: ["card", "card-header", "card-heading", "card-title", "card-subtitle", "card-actions", "card-body", "card-footer"] },
-  BaseTable: { prefix: "aui-table", source: tableSrc, parts: ["table", "table-controls", "table-tools", "table-sr", "table-scroll", "table-grid", "table-caption", "table-head-cell", "table-check", "table-checkbox", "table-sort", "table-arrow", "table-row", "table-cell", "table-state", "table-footer"] },
+  BaseTable: { prefix: "aui-table", source: tableSrc, parts: ["table", "table-controls", "table-tools", "table-sr", "table-scroll", "table-grid", "table-caption", "table-head-cell", "table-check", "table-checkbox", "table-sort", "table-arrow", "table-row", "table-toggle", "table-detail", "table-cell", "table-state", "table-footer"] },
   PageHeader: { prefix: "aui-page-header", source: headerSrc, parts: ["page-header", "page-header-breadcrumb", "page-header-row", "page-header-start", "page-header-text", "page-header-eyebrow", "page-header-title", "page-header-title-text", "page-header-subtitle", "page-header-actions", "page-header-toolbar"] },
   BaseInput: { prefix: "aui-input", source: inputSrc, parts: ["input", "input-label", "input-asterisk", "input-control", "input-affix", "input-field", "input-clear", "input-error", "input-helper"] },
   EmptyState: { prefix: "aui-empty", source: emptySrc, parts: ["empty", "empty-icon", "empty-title", "empty-description", "empty-actions"] },
   BaseButton: { prefix: "aui-btn", source: buttonSrc, parts: ["button", "button-label", "button-spinner"] },
   BaseBadge: { prefix: "aui-badge", source: badgeSrc, parts: ["badge", "badge-remove"] },
   BaseChip: { prefix: "aui-chip", source: chipSrc, parts: ["chip", "chip-icon", "chip-label"] },
+  BaseTextarea: { prefix: "aui-textarea", source: textareaSrc, parts: ["textarea"] },
+  BaseCheckbox: { prefix: "aui-checkbox", source: checkboxSrc, parts: ["checkbox", "checkbox-box", "checkbox-input", "checkbox-mark", "checkbox-label"] },
+  BaseSegmented: { prefix: "aui-segmented", source: segmentedSrc, parts: ["segmented", "segmented-item", "segmented-input", "segmented-label"] },
 }
 
 const mountAll = () => ({

@@ -98,6 +98,10 @@ class CapabilityRegistry(CredentialGatedRegistry[list[Any]]):
         return self._entry_names()
 
 
+#: The vault name behind each messaging provider's bot token (#22628).
+_MESSAGING_TOKEN_ENV = {"slack": "SLACK_BOT_TOKEN", "discord": "DISCORD_BOT_TOKEN"}
+
+
 def _register_messaging_if_token(
     registry: CapabilityRegistry,
     provider: str,
@@ -105,14 +109,20 @@ def _register_messaging_if_token(
     integration_cls,
     adapter_cls,
 ) -> None:
-    """Register one messaging adapter when its bot token is configured."""
+    """Register one messaging adapter when its bot token is configured.
+
+    The integration re-resolves its token from the vault on every call (#22628), so a rotation applies
+    without a restart; *token* only gates registration and is the fallback behind the vault.
+    """
     if not token:
         logger.debug("%s bot token not set — messaging capability not registered", provider)
         return
     try:
-        from integrations.base import IntegrationConfig
+        from integrations.vault_bound_config import VaultBoundIntegrationConfig
 
-        cfg = IntegrationConfig(name=provider, provider=provider, token=token)
+        cfg = VaultBoundIntegrationConfig.for_token(
+            _MESSAGING_TOKEN_ENV[provider], token, name=provider, provider=provider
+        )
         registry.register(MESSAGING, adapter_cls(integration_cls(cfg)))
         logger.debug("Registered %s adapter for capability=%s", provider, MESSAGING)
     except Exception as exc:
@@ -165,9 +175,8 @@ def _register_stt_if_available(registry: CapabilityRegistry) -> None:
     load time.  Skips silently when no provider is configured.
 
     Enumerates the speech registry's languages (via its public ``languages()``
-    accessor) and registers a ``SpeechProviderSTTAdapter`` for each language's
-    highest-priority provider, so every configured language is reachable via the
-    STT capability.
+    accessor) and registers a ``SpeechProviderSTTAdapter`` for each language, so
+    every configured language is reachable via the STT capability.
     """
     try:
         from integrations.stt_adapter import SpeechProviderSTTAdapter
@@ -183,25 +192,16 @@ def _register_stt_if_available(registry: CapabilityRegistry) -> None:
             logger.debug("No STT providers registered in speech registry — STT capability skipped")
             return
         for lang in languages:
-            _register_stt_language(registry, speech_registry, lang, SpeechProviderSTTAdapter)
+            _register_stt_language(registry, lang, SpeechProviderSTTAdapter)
     except Exception as exc:
         logger.warning("Failed to register STT capability: %s", exc)
 
 
-def _register_stt_language(registry: CapabilityRegistry, speech_registry, lang: str, adapter_cls) -> None:
-    """Register one STT adapter for *lang* if its highest-priority provider exists."""
+def _register_stt_language(registry: CapabilityRegistry, lang: str, adapter_cls) -> None:
+    """Register one STT adapter for *lang*. No provider is bound: the speech registry chooses at each call."""
     try:
-        provider = speech_registry.get_provider(lang)
-        if provider is None:
-            logger.debug("No STT provider for language '%s' — skipped", lang)
-            return
-        registry.register(STT, adapter_cls(provider))
-        logger.debug(
-            "Registered SpeechProviderSTTAdapter (%s, lang=%s) for capability=%s",
-            provider.provider_name,
-            lang,
-            STT,
-        )
+        registry.register(STT, adapter_cls(lang))
+        logger.debug("Registered SpeechProviderSTTAdapter (lang=%s) for capability=%s", lang, STT)
     except Exception as exc:
         logger.warning("Failed to register STT capability for language '%s': %s", lang, exc)
 

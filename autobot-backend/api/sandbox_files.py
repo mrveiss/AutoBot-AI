@@ -40,6 +40,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.paths import scrubbed_git_env
 from autobot_shared.security.path_validator import SandboxPathError, resolve_within_sandbox
+from autobot_shared.subprocess_reap import kill_and_reap
 from constants.error_constants import ERR_DIRECTORY_NOT_FOUND, ERR_FILE_NOT_FOUND
 from utils.io_executor import run_in_file_executor
 from utils.path_validation import is_invalid_name
@@ -47,11 +48,16 @@ from utils.paths_manager import ensure_data_directory, get_data_path
 
 logger = logging.getLogger(__name__)
 
+
 # Computing the Path is side-effect-free; only directory creation is
 # deferred off import time (#14217) — see api.files.ensure_sandbox_root.
-SANDBOX_FILES_ROOT = get_data_path("sandbox_files_root").resolve()
+# Resolved per call so a redirected data root is honoured (#22259).
+def sandbox_files_root() -> Path:
+    """Return the absolute sandbox-files root under the current data root."""
+    return get_data_path("sandbox_files_root").resolve()
 
-_sandbox_root_ready = False
+
+_sandbox_root_ready: Path | None = None
 
 # Recursive delete is unrecoverable -- no trash, no snapshot, no undo -- and
 # this endpoint is agent-callable, so the guards below are the only thing
@@ -66,10 +72,11 @@ _GIT_STATUS_TIMEOUT_SECONDS = env_int_clamped("AUTOBOT_SANDBOX_GIT_STATUS_TIMEOU
 def ensure_sandbox_files_root() -> None:
     """Create the sandbox root directory on first use, not on import (#14217)."""
     global _sandbox_root_ready
-    if not _sandbox_root_ready:
+    root = sandbox_files_root()
+    if _sandbox_root_ready != root:
         ensure_data_directory()
-        SANDBOX_FILES_ROOT.mkdir(parents=True, exist_ok=True)
-        _sandbox_root_ready = True
+        root.mkdir(parents=True, exist_ok=True)
+        _sandbox_root_ready = root
 
 
 router = APIRouter(dependencies=[Depends(ensure_sandbox_files_root)])
@@ -87,7 +94,7 @@ def _validate_path(path: str) -> Path:
     autobot_shared.security.path_validator.resolve_within_sandbox.
     """
     try:
-        return resolve_within_sandbox(path, SANDBOX_FILES_ROOT)
+        return resolve_within_sandbox(path, sandbox_files_root())
     except SandboxPathError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -108,7 +115,7 @@ async def view_file(request: Request, file_path: str):
     if not await run_in_file_executor(target_file.is_file):
         raise HTTPException(status_code=400, detail="Path is not a file")
 
-    relative_path = str(target_file.relative_to(SANDBOX_FILES_ROOT))
+    relative_path = str(target_file.relative_to(sandbox_files_root()))
     file_info = await run_in_file_executor(get_file_info, target_file, relative_path)
 
     content: str | None = None
@@ -150,7 +157,7 @@ async def rename_file_or_directory(request: Request, path: str = Form(...), new_
 
     await run_in_file_executor(source_path.rename, target_path)
 
-    relative_path = str(target_path.relative_to(SANDBOX_FILES_ROOT))
+    relative_path = str(target_path.relative_to(sandbox_files_root()))
     item_info = await run_in_file_executor(get_file_info, target_path, relative_path)
 
     return {"message": f"Successfully renamed to '{new_name}'", "item_info": item_info}
@@ -172,7 +179,7 @@ async def preview_file(request: Request, path: str):
     if not await run_in_file_executor(target_file.is_file):
         raise HTTPException(status_code=400, detail="Path is not a file")
 
-    relative_path = str(target_file.relative_to(SANDBOX_FILES_ROOT))
+    relative_path = str(target_file.relative_to(sandbox_files_root()))
     file_info = await run_in_file_executor(get_file_info, target_file, relative_path)
 
     mime_type = file_info.mime_type
@@ -224,7 +231,7 @@ def _enclosing_work_tree(target: Path) -> Path | None:
     for candidate in (target, *target.parents):
         if (candidate / ".git").exists():
             return candidate
-        if candidate == SANDBOX_FILES_ROOT:
+        if candidate == sandbox_files_root():
             break
     return None
 
@@ -249,14 +256,8 @@ def _hermetic_git_env() -> dict[str, str]:
 
 async def _terminate(proc: asyncio.subprocess.Process) -> None:
     """Kill and reap a probe that outstayed its timeout."""
-    if proc.returncode is not None:
-        return
-    try:
-        proc.kill()
-    except (ProcessLookupError, OSError):
-        return
-    with contextlib.suppress(Exception):
-        await proc.wait()
+    with contextlib.suppress(OSError):
+        await kill_and_reap(proc, bounded=True)
 
 
 async def _uncommitted_entries(work_tree: Path, target: Path) -> list[str] | None:
@@ -383,7 +384,7 @@ async def create_directory(request: Request, path: str = Form(...), name: str = 
 
     await run_in_file_executor(lambda: new_dir.mkdir(parents=True, exist_ok=False))
 
-    relative_path = str(new_dir.relative_to(SANDBOX_FILES_ROOT))
+    relative_path = str(new_dir.relative_to(sandbox_files_root()))
     dir_info = await run_in_file_executor(get_file_info, new_dir, relative_path)
 
     return {"message": f"Directory '{name}' created successfully", "directory_info": dir_info}
@@ -405,7 +406,7 @@ async def get_directory_tree(request: Request, path: str = ""):
     if not await run_in_file_executor(target_path.is_dir):
         raise HTTPException(status_code=400, detail="Path is not a directory")
 
-    tree_data = await run_in_file_executor(build_directory_tree, target_path, SANDBOX_FILES_ROOT)
+    tree_data = await run_in_file_executor(build_directory_tree, target_path, sandbox_files_root())
     return {"path": path, "tree": tree_data}
 
 
@@ -419,10 +420,11 @@ async def get_file_stats(request: Request):
     """Get file system statistics for the sandbox root."""
     await _check_permission(request, "view")
 
-    total_files, total_directories, total_size = await run_in_file_executor(collect_directory_stats, SANDBOX_FILES_ROOT)
+    root = sandbox_files_root()
+    total_files, total_directories, total_size = await run_in_file_executor(collect_directory_stats, root)
 
     return {
-        "sandbox_root": str(SANDBOX_FILES_ROOT),
+        "sandbox_root": str(root),
         "total_files": total_files,
         "total_directories": total_directories,
         "total_size": total_size,

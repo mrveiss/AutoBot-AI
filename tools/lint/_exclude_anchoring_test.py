@@ -147,3 +147,26 @@ def test_read_flake8_exclude_reads_a_multiline_option() -> None:
     text = "[flake8]\nexclude =\n    .git,\n    build dist,\n\n    node_modules\nmax-line-length = 120\n"
     assert shared.read_flake8_exclude(text) == [".git", "build", "dist", "node_modules"]
     assert shared.read_flake8_exclude("[flake8]\nexclude =\n") == []
+
+
+def test_audit_main_requires_the_flag_and_reports_clean_and_failed(caplog) -> None:
+    """The ``--audit-excludes`` CLI both guards share (#22550): usage error, clean 0, failed 1."""
+    import logging
+
+    import pytest
+
+    log = logging.getLogger("audit_main_probe")
+
+    def run(argv, result):
+        return shared.audit_main(
+            argv, logger=log, description="probe", label=".probe exclude", issue="#1", audit=lambda: result
+        )
+
+    with pytest.raises(SystemExit) as usage:
+        run([], (3, []))
+    assert usage.value.code == 2
+    assert run(["--audit-excludes"], (3, [])) == 0
+    assert ".probe exclude audit clean over 3 entries (#1)." in caplog.text
+    assert run(["--audit-excludes"], (3, ["bare entry foo"])) == 1
+    assert "bare entry foo" in caplog.text
+    assert ".probe exclude audit FAILED over 3 entries (#1)." in caplog.text

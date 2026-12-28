@@ -16,7 +16,7 @@ Closes GH#7081.
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -124,5 +124,20 @@ register_env_var(
         ),
         component="terminal",
         range=(1, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SSH_PORT",
+        type=int,
+        default=22,
+        description=(
+            "Fallback SSH port for every node whose row names none (autobot_shared/ssot_ssh.py "
+            "effective_ssh_port, #22391). A node with its own port keeps it; unset, nodes without one use 22. "
+            "New rows from models/database, main, replication and setup_wizard still store 22 (#22391)."
+        ),
+        component="terminal",
+        range=(1, 65535),
     )
 )

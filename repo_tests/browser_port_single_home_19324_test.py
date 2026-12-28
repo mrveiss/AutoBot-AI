@@ -94,7 +94,10 @@ _PINNED: dict[str, tuple[str, ...]] = {
     "autobot_shared/env_registry_backend_services.py": (
         r'name="AUTOBOT_BROWSER_SERVICE_PORT",\n\s+type=int,\n\s+default=(\d+),',
     ),
-    "autobot-frontend/src/config/ssot-config.ts": (r"^export const PORT_DEFAULTS = \{[^}]*?\n  browser: (\d+),",),
+    # #22750: ssot-config.ts's PORT_DEFAULTS spreads this generated table
+    "autobot-frontend/src/types/_generated/ssotConstants.ts": (
+        r"^export const SSOT_PORT_DEFAULTS = \{[^}]*?\n  browser: (\d+),",
+    ),
     "autobot-frontend/vite.config.js": (r"VITE_BROWSER_PORT \|\| '(\d+)'",),
     "autobot-browser-worker/playwright-server.js": (r"process\.env\.PLAYWRIGHT_PORT \|\| '(\d+)'",),
     "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/src/constants/network.ts": (
@@ -105,14 +108,10 @@ _PINNED: dict[str, tuple[str, ...]] = {
     ),
     "autobot-infrastructure/shared/scripts/lib/ssot-config.sh": (r"AUTOBOT_BROWSER_SERVICE_PORT:=(\d+)\}",),
     "autobot-infrastructure/shared/config/complete.yaml": (r"^    browser_service: (\d+)$",),
-    "autobot-infrastructure/shared/config/ufw-defaults.sh": (r"ufw allow (\d+)/tcp comment 'Browser Worker'",),
     "autobot-infrastructure/shared/scripts/infrastructure/browser-playwright.service": (
         r'Environment="PLAYWRIGHT_PORT=(\d+)"',
     ),
-    "autobot-slm-backend/ansible/inventory/production.yml": (
-        r"^    browser_port: (\d+)\b",
-        r"^        playwright_port: (\d+)\b",
-    ),
+    "autobot-slm-backend/ansible/inventory/production.yml": (r"^    browser_port: (\d+)\b",),
     "autobot-slm-backend/ansible/inventory/group_vars/infrastructure.yml": (r"^  browser: (\d+)\b",),
     "autobot-slm-backend/ansible/inventory/group_vars/browser.yml": (
         r"^      port: (\d+)  # #19324",
@@ -120,14 +119,17 @@ _PINNED: dict[str, tuple[str, ...]] = {
         r'url: "http://127\.0\.0\.1:(\d+)/health"',
     ),
     "autobot-slm-backend/ansible/roles/common/defaults/main.yml": (r"^  browser: (\d+)$",),
-    "autobot-slm-backend/ansible/roles/browser/defaults/main.yml": (r"^playwright_port: (\d+)$",),
-    "autobot-slm-backend/ansible/roles/browser/vars/main.yml": (r"^playwright_port: (\d+)$",),
-    "autobot-slm-backend/ansible/roles/backend/defaults/main.yml": (r"^backend_browser_port: (\d+)\b",),
+    "autobot-slm-backend/ansible/roles/browser/defaults/main.yml": (
+        r"^playwright_port: \"\{\{ browser_port \| default\((\d+)\)",
+    ),
+    "autobot-slm-backend/ansible/roles/backend/defaults/main.yml": (
+        r"^backend_browser_port: \"\{\{ browser_port \| default\((\d+)\)",
+    ),
     "autobot-slm-backend/ansible/roles/backend/templates/backend.env.j2": (r"browser_port \| default\((\d+)\)",),
     "autobot-slm-backend/ansible/roles/distributed_setup/defaults/main.yml": (r"^browser_service_port: (\d+)\b",),
     "autobot-slm-backend/ansible/setup-user-backend.yml": (r"browser_worker_port: (\d+)\b",),
-    "autobot-slm-backend/ansible/setup-browser-worker.yml": (r"playwright_port \| default\((\d+)\)",),
-    "autobot-slm-backend/ansible/playbooks/update-all-nodes.yml": (r"playwright_port \| default\((\d+)\)",),
+    "autobot-slm-backend/ansible/setup-browser-worker.yml": (r"browser_port \| default\((\d+)\)",),
+    "autobot-slm-backend/ansible/playbooks/update-all-nodes.yml": (r"browser_port \| default\((\d+)\)",),
     "autobot-infrastructure/shared/tests/frontend-test-via-playwright-api.js": (
         r"process\.env\.AUTOBOT_BROWSER_SERVICE_PORT \|\| '(\d+)'",
     ),
@@ -146,9 +148,6 @@ _PINNED: dict[str, tuple[str, ...]] = {
     "autobot-infrastructure/shared/tests/screenshots/test-visible-browser.js": (
         r"process\.env\.AUTOBOT_BROWSER_SERVICE_PORT \|\| '(\d+)'",
     ),
-    "autobot-slm-backend/ansible/playbooks/deploy-hybrid-docker.yml": (
-        r"playwright_port \| default\((\d+)\)",
-    ),  # #19418
     "autobot-slm-backend/ansible/playbooks/health-check.yml": (
         r"browser_port \| default\((\d+)\)",
         r"127\.0\.0\.1:\{\{ browser_port \| default\((\d+)\) \}\}/health",  # #19432: the probe task

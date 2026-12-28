@@ -176,6 +176,20 @@ _CONSUMERS: tuple[tuple[str, str | None, frozenset[str], frozenset[str]], ...] =
     ("autobot-backend/security/command_validator.py", "_load_config", frozenset({"load_config_file"}), frozenset({"load"})),
     # row 8: key=value / JSON config reader now delegates, with the format parser from the shared module
     ("autobot-backend/utils/common.py", "load_config", frozenset({"load_config_file"}), frozenset({"open", "yaml.safe_load"})),
+    ("autobot-backend/chat_workflow/session_role.py", "approval_gate_enabled", frozenset({"env_flag"}), frozenset(_ENV_READS)),
+    ("autobot-backend/migrations/schema_bootstrap.py", "create_all_opted_in", frozenset({"env_flag"}), frozenset(_ENV_READS)),
+    ("autobot-backend/services/execution/claude_code_backend.py", "_feature_flag_enabled", frozenset({"env_flag"}), frozenset(_ENV_READS)),
+    ("autobot-backend/services/json_secrets_read.py", "json_envelope_read_enabled", frozenset({"env_flag"}), frozenset(_ENV_READS)),
+    ("autobot-backend/services/knowledge/doc_indexer.py", "_auto_reindex_on_dim_mismatch", frozenset({"env_flag"}), frozenset(_ENV_READS)),
+    ("autobot-backend/services/llc_secrets_read.py", "llc_envelope_read_enabled", frozenset({"env_flag"}), frozenset(_ENV_READS)),
+    ("autobot-slm-backend/api/config.py", "_cast_config_value", frozenset({"truthy"}), frozenset({"lower"})),
+    ("autobot-backend/api/openai_compat.py", "_estimate_tokens", frozenset({"estimate_nonzero"}), frozenset({"split"})),
+    ("autobot-backend/api/analytics_llm_patterns.py", None, frozenset({"estimate_nonzero"}), frozenset()),
+    ("autobot-backend/background_vectorization.py", "_vectorize_single_fact", frozenset({"estimate_nonzero"}), frozenset()),
+    ("autobot-backend/services/execution/docker_backend.py", None, frozenset({"env_flag", "env_int"}), frozenset()),
+    ("autobot-backend/security/content_firewall.py", None, frozenset({"env_flag"}), frozenset()),
+    ("autobot-backend/api/ws_security.py", "authenticate_ws_admin", frozenset({"env_flag"}), frozenset(_ENV_READS)),
+    ("autobot-backend/agent_loop/guard_profile.py", "resolve_guard_config_overrides", frozenset({"env_flag"}), frozenset({"truthy"})),
 )  # fmt: skip
 
 

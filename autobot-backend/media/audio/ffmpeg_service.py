@@ -16,17 +16,20 @@ from pathlib import Path
 from typing import Optional
 
 from autobot_shared.audio_params import STT_CHANNELS, STT_SAMPLE_RATE
-from autobot_shared.env_utils import env_float
+from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_constants import SecurityConstants
 from autobot_shared.subprocess_reap import kill_and_reap
+from media.audio.disk_reserve import require_disk_reserve
 
 logger = get_logger(__name__)
 
-#: Wall-clock cap on one ffmpeg extraction (#17778): a hostile or corrupt upload can
-#: otherwise keep the process, and the request waiting on it, alive forever.
-FFMPEG_TIMEOUT_SECONDS = env_float("AUTOBOT_FFMPEG_TIMEOUT_SECONDS", 300.0)
+#: Longest ffmpeg may go without its output file changing before it is killed (#17778): a hung or hostile file
+#: cannot hold a worker forever, and a long one takes as long as it needs (#23731). ffprobe writes no file, so for
+#: it this is the longest one probe of the headers may take.
+FFMPEG_STALL_SECONDS = env_float_clamped("AUTOBOT_FFMPEG_TIMEOUT_SECONDS", 300.0, positive_finite=True)
+_POLL_SECONDS = 1.0
 
 # Allowed audio extensions. The "must match upload_security.py" comment this
 # replaces was an invariant nothing enforced — it is now the same object (#13512).
@@ -56,24 +59,72 @@ EXTENSION_TO_FORMAT = {
 }
 
 
-async def _communicate_bounded(process: asyncio.subprocess.Process) -> tuple[bytes, bytes]:
-    """``communicate()`` under :data:`FFMPEG_TIMEOUT_SECONDS`; kill and reap on timeout OR cancel.
+class FFmpegTimeoutError(RuntimeError, TimeoutError):
+    """ffmpeg stopped making progress. A ``RuntimeError`` too: callers handle every other ffmpeg failure as one."""
 
-    A caller's own deadline cancels this coroutine long before the 300 s cap -- e.g. the
-    ``asyncio.wait_for`` in ``VoiceProcessor.process`` around the multimodal audio decode.
-    Without the ``CancelledError`` branch ffmpeg would keep running (#17778). The Whisper
+
+def _size_of(path: str) -> int:
+    try:
+        return os.path.getsize(path)
+    except FileNotFoundError:  # not created yet
+        return 0
+
+
+def _remove_output(path: str) -> None:
+    """Remove a decoded file nobody will read; one that is already gone is fine."""
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("Could not remove %s: %s", path, exc)
+
+
+def _reported_seconds(report: str) -> float | None:
+    """The last output time in an ffmpeg ``-progress`` report; None when it holds none."""
+    seconds = None
+    with open(report, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            key, _, value = line.strip().partition("=")
+            if key == "out_time_us" and value.isdigit():
+                seconds = int(value) / 1_000_000
+    return seconds or None
+
+
+async def _watch_progress(work: asyncio.Future, output_path: str | None) -> None:
+    """Return when *work* ends; raise when the output stops changing or the disk reserve is reached."""
+    loop = asyncio.get_running_loop()
+    size, moved_at = _size_of(output_path) if output_path else 0, loop.time()
+    while True:
+        done, _ = await asyncio.wait({work}, timeout=min(_POLL_SECONDS, FFMPEG_STALL_SECONDS / 4))
+        if done:
+            return
+        if output_path:
+            require_disk_reserve(os.path.dirname(output_path) or ".")
+            latest = _size_of(output_path)
+            if latest != size:
+                size, moved_at = latest, loop.time()
+        if loop.time() - moved_at >= FFMPEG_STALL_SECONDS:
+            raise FFmpegTimeoutError(f"FFmpeg made no progress for {FFMPEG_STALL_SECONDS:.0f}s")
+
+
+async def _communicate_bounded(
+    process: asyncio.subprocess.Process, output_path: str | None = None
+) -> tuple[bytes, bytes]:
+    """``communicate()`` while *output_path* grows; kill and reap on a stall, a full disk OR a cancel.
+
+    A caller's own deadline cancels this coroutine -- e.g. the ``asyncio.wait_for`` in
+    ``VoiceProcessor.process`` -- and ffmpeg must not keep running then (#17778). The Whisper
     inference that follows runs in a worker thread (``asyncio.to_thread``); a thread cannot
     be cancelled, so a cancelled request leaves it running to completion while it holds
     ``_whisper_inference_lock``. That is stated, not bounded: stopping it would need
     cooperative cancellation inside the transformers pipeline call.
     """
+    work = asyncio.ensure_future(process.communicate())
     try:
-        return await asyncio.wait_for(process.communicate(), timeout=FFMPEG_TIMEOUT_SECONDS)
-    except asyncio.TimeoutError:
-        await kill_and_reap(process)
-        raise RuntimeError(f"FFmpeg extraction timed out after {FFMPEG_TIMEOUT_SECONDS:.0f}s") from None
-    except asyncio.CancelledError:
-        await kill_and_reap(process)
+        await _watch_progress(work, output_path)
+        return work.result()
+    except BaseException:
+        await kill_and_reap(process, bounded=True)
+        work.cancel()
         raise
 
 
@@ -88,65 +139,20 @@ class FFmpegService:
         """
         self.ffmpeg_path = ffmpeg_path
 
-    async def extract_audio(
-        self,
-        input_path: str,
-        output_path: Optional[str] = None,
-        sample_rate: int = STT_SAMPLE_RATE,
-        channels: int = STT_CHANNELS,
-        max_duration: Optional[float] = None,
-    ) -> str:
-        """Extract and normalize audio to WAV format.
-
-        Security hardening (Issue #9214):
-        - Extension whitelist validation
-        - Protocol whitelist (blocks HLS/HTTP demuxers)
-        - Demuxer pinning with -f flag
-        - Path validation (must be absolute)
-
-        Args:
-            input_path: Path to input audio/video file
-            output_path: Optional output path (creates temp file if not provided)
-            sample_rate: Target sample rate in Hz (default: STT_SAMPLE_RATE)
-            channels: Number of audio channels (default: 1 for mono)
-            max_duration: Optional ``-t`` cap in seconds on the decoded output (bounds a
-                decompression bomb); ``None`` keeps the whole stream
-
-        Returns:
-            Path to normalized WAV file
-
-        Raises:
-            RuntimeError: If FFmpeg extraction fails
-            FileNotFoundError: If input file doesn't exist
-            ValueError: If file extension is not allowed
-        """
-        # Security: Validate extension
-        input_ext = Path(input_path).suffix.lower()
-        if input_ext not in ALLOWED_EXTENSIONS:
-            raise ValueError(f"File extension '{input_ext}' not allowed. Allowed: {', '.join(ALLOWED_EXTENSIONS)}")
-
-        # Security: Reject relative paths
-        if not os.path.isabs(input_path):
-            raise ValueError(f"Only absolute paths allowed: {input_path}")
-
-        if not os.path.exists(input_path):
-            raise FileNotFoundError(f"Input file not found: {input_path}")
-
-        # Security: Reject symlinks
-        if os.path.islink(input_path):
-            raise ValueError(f"Symlinks not allowed: {input_path}")
-
-        # Create output path if not provided
-        if output_path is None:
-            temp_fd, output_path = tempfile.mkstemp(suffix=".wav", prefix="audio_")
-            os.close(temp_fd)
-
+    def _extract_command(
+        self, input_path: str, output_path: str, sample_rate: int, channels: int, max_duration: float | None
+    ) -> list[str]:
+        """The hardened ffmpeg command that decodes *input_path* to PCM WAV (#9214)."""
         # Get format for demuxer pinning
-        input_format = EXTENSION_TO_FORMAT.get(input_ext)
+        input_format = EXTENSION_TO_FORMAT.get(Path(input_path).suffix.lower())
 
         # Build FFmpeg command with security hardening
         cmd = [
             self.ffmpeg_path,
+            # stderr is kept in memory until ffmpeg ends, so it holds errors only: hours of statistics add up.
+            "-nostats",
+            "-loglevel",
+            "error",
             # Security: Protocol whitelist (blocks HLS/HTTP/etc.)
             "-protocol_whitelist",
             "file",
@@ -162,7 +168,7 @@ class FFmpegService:
             # (test_real_audio_extraction) was itself silently skipping in CI for
             # want of the ffmpeg binary (#14550) — a skip masking a failure masking
             # another failure. The actual extension enforcement already happens
-            # above, at the application level, before ffmpeg is ever invoked
+            # in extract_audio, at the application level, before ffmpeg is ever invoked
             # (`if input_ext not in ALLOWED_EXTENSIONS: raise ValueError(...)`,
             # Issue #9214) — that check is sufficient on its own; this flag was
             # attempted defense-in-depth that ffmpeg has no mechanism to honour for
@@ -185,41 +191,162 @@ class FFmpegService:
                 "-ac",
                 str(channels),  # Mono/stereo
                 *(["-t", f"{max_duration:g}"] if max_duration else []),
+                "-rf64",  # plain WAV up to 4 GB, RF64 above: no length limit (#23731)
+                "auto",
                 "-y",  # Overwrite output
                 output_path,
             ]
         )
+        return cmd
 
+    async def extract_audio(
+        self,
+        input_path: str,
+        output_path: Optional[str] = None,
+        sample_rate: int = STT_SAMPLE_RATE,
+        channels: int = STT_CHANNELS,
+        max_duration: Optional[float] = None,
+    ) -> str:
+        """Extract and normalize audio to WAV format.
+
+        Security hardening (Issue #9214):
+        - Extension whitelist validation
+        - Protocol whitelist (blocks HLS/HTTP demuxers)
+        - Demuxer pinning with -f flag
+        - Path validation (must be absolute)
+
+        Args:
+            input_path: Path to input audio/video file
+            output_path: Optional output path (creates temp file if not provided)
+            sample_rate: Target sample rate in Hz (default: STT_SAMPLE_RATE)
+            channels: Number of audio channels (default: 1 for mono)
+            max_duration: Optional ``-t`` cap in seconds on the decoded output (short clips only);
+                ``None`` keeps the whole stream
+
+        Returns:
+            Path to normalized WAV file
+
+        Raises:
+            RuntimeError: If FFmpeg extraction fails
+            FileNotFoundError: If input file doesn't exist
+            ValueError: If file extension is not allowed
+            DiskReserveError: If decoding would use up the reserved disk space
+        """
+        # Security: Validate extension
+        input_ext = Path(input_path).suffix.lower()
+        if input_ext not in ALLOWED_EXTENSIONS:
+            raise ValueError(f"File extension '{input_ext}' not allowed. Allowed: {', '.join(ALLOWED_EXTENSIONS)}")
+
+        # Security: Reject relative paths
+        if not os.path.isabs(input_path):
+            raise ValueError(f"Only absolute paths allowed: {input_path}")
+
+        if not os.path.exists(input_path):
+            raise FileNotFoundError(f"Input file not found: {input_path}")
+
+        # Security: Reject symlinks
+        if os.path.islink(input_path):
+            raise ValueError(f"Symlinks not allowed: {input_path}")
+
+        # Create output path if not provided
+        if output_path is None:
+            temp_fd, output_path = tempfile.mkstemp(suffix=".wav", prefix="audio_")
+            os.close(temp_fd)
+
+        cmd = self._extract_command(input_path, output_path, sample_rate, channels, max_duration)
         logger.info("Extracting audio: %s → %s", input_path, output_path)
         logger.debug("FFmpeg command: %s", " ".join(cmd))
 
         try:
+            require_disk_reserve(os.path.dirname(output_path) or ".")
             process = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, stderr = await _communicate_bounded(process)
+            stdout, stderr = await _communicate_bounded(process, output_path)
 
             if process.returncode != 0:
                 error_msg = stderr.decode("utf-8", errors="replace")
                 logger.error("FFmpeg extraction failed: %s", error_msg)
                 raise RuntimeError(f"FFmpeg extraction failed: {error_msg}")
-
             logger.info("Audio extracted successfully to %s", output_path)
             return output_path
 
+        except asyncio.CancelledError:
+            _remove_output(output_path)  # what is decoded so far can be gigabytes
+            raise
         except FileNotFoundError:
+            _remove_output(output_path)
             raise RuntimeError(f"FFmpeg not found at {self.ffmpeg_path}. Please install FFmpeg: apt-get install ffmpeg")
         except Exception as exc:
             logger.error("Audio extraction error: %s", exc)
-            # Clean up output file on error
-            if os.path.exists(output_path):
-                try:
-                    os.unlink(output_path)
-                except OSError:
-                    pass
+            _remove_output(output_path)
             raise
+
+    async def has_video_stream(self, file_path: str) -> bool | None:
+        """True when the file has a moving picture; embedded cover art does not count (#23668).
+
+        None, never an error, when it cannot be probed: unknown, to be asked again.
+        """
+        if Path(file_path).suffix.lower() not in ALLOWED_EXTENSIONS or os.path.islink(file_path):
+            return None
+        cmd = ["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries"]
+        cmd += ["stream_disposition=attached_pic", "-of", "default=noprint_wrappers=1:nokey=1", file_path]
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            )
+            stdout, _ = await _communicate_bounded(process)
+        except (OSError, asyncio.TimeoutError, RuntimeError) as exc:
+            logger.warning("Could not probe for a video stream: %s", type(exc).__name__)
+            return None
+        if process.returncode != 0:
+            return None
+        return "0" in stdout.decode("utf-8", errors="replace").split()
+
+    async def header_duration(self, file_path: str) -> float | None:
+        """Seconds the container's header states, without decoding; None when it states none.
+
+        Raises ``RuntimeError`` when FFprobe cannot read the file.
+        """
+        cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration"]
+        cmd += ["-of", "default=noprint_wrappers=1:nokey=1", file_path]
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            )
+        except OSError as exc:
+            raise RuntimeError(f"FFprobe could not run: {exc}") from exc
+        stdout, _stderr = await _communicate_bounded(process)
+        if process.returncode != 0:
+            raise RuntimeError("FFprobe could not read the file")
+        try:
+            return float(stdout.decode("utf-8").strip())
+        except ValueError:
+            return None
+
+    async def packet_duration(self, file_path: str) -> float | None:
+        """Seconds the audio packets span, read without decoding; None when they give no time.
+
+        A stream copy to the null muxer. It reports into a file beside the input, which the stall watch follows.
+        Raises ``RuntimeError`` when FFmpeg cannot read the file.
+        """
+        report = f"{file_path}.progress"
+        cmd = [self.ffmpeg_path, "-nostdin", "-nostats", "-loglevel", "error", "-protocol_whitelist", "file"]
+        if input_format := EXTENSION_TO_FORMAT.get(Path(file_path).suffix.lower()):
+            cmd += ["-f", input_format]
+        cmd += ["-i", file_path, "-vn", "-c:a", "copy", "-progress", report, "-f", "null", "-"]
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+            )
+        except OSError as exc:
+            raise RuntimeError(f"FFmpeg could not run: {exc}") from exc
+        await _communicate_bounded(process, report)
+        if process.returncode != 0:
+            raise RuntimeError("FFmpeg could not read the file")
+        return await asyncio.to_thread(_reported_seconds, report)
 
     async def get_audio_duration(self, file_path: str) -> float:
         """Get audio duration in seconds using FFprobe.
@@ -262,7 +389,7 @@ class FFmpegService:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, stderr = await process.communicate()
+            stdout, stderr = await _communicate_bounded(process)
 
             if process.returncode != 0:
                 error_msg = stderr.decode("utf-8", errors="replace")

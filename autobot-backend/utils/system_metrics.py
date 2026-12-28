@@ -60,7 +60,7 @@ class SystemMetricsCollector:
     def __init__(self):
         """Initialize system metrics collector with Prometheus integration."""
         self.logger = get_logger(__name__)
-        self._collection_interval = config.get("monitoring.metrics.collection_interval", 5)
+        self._collection_interval = config.get_nested("monitoring.metrics.collection_interval", 5)
         self._is_collecting = False
         self._kb_counts: Dict[str, tuple] = {}  # pattern -> (last attempt ts, count|None, ts count taken)
 

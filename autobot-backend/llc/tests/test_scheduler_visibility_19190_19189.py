@@ -55,7 +55,8 @@ class _FakeSortedSet:
         top = float("inf") if hi == "+inf" else float(hi)
         return [m.encode() for m, s in sorted(self.scores.items(), key=lambda kv: kv[1]) if s <= top]
 
-    hincrby = hset = expire = AsyncMock()
+    hset = expire = AsyncMock()
+    hincrby = AsyncMock(return_value=1)  # the first idle wake in the TTL window
 
 
 def _agent(**over: Any) -> Dict[str, Any]:
@@ -110,19 +111,64 @@ def _scheduler_modules() -> list[Path]:
     return [p for p in sorted(_SCHEDULER_DIR.glob("*.py")) if "test" not in p.name]
 
 
+def _logging_aliases(tree: ast.AST) -> set[str]:
+    """Names bound to the stdlib ``logging`` module: ``import logging`` / ``import logging as <alias>``."""
+    return {
+        (a.asname or a.name)
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Import)
+        for a in n.names
+        if a.name == "logging"
+    }
+
+
+def _imports_logger_name(node: ast.ImportFrom) -> bool:
+    """True for ``from logging import getLogger`` and ``from logging import *``."""
+    return any(a.name in ("getLogger", "*") for a in node.names)
+
+
+def _bare_stdlib_logger_lines(source: str) -> list[int]:
+    """Lines using the stdlib ``getLogger``: ``<alias>.getLogger(..)``, ``from logging import getLogger`` / ``*``."""
+    tree = ast.parse(source)
+    aliases = _logging_aliases(tree) | {"logging"}
+    bare = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom) and n.module == "logging" and _imports_logger_name(n):
+            bare.append(n.lineno)
+        elif (
+            isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute)
+            and n.func.attr == "getLogger"
+            and isinstance(n.func.value, ast.Name)
+            and n.func.value.id in aliases
+        ):
+            bare.append(n.lineno)
+    return bare
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from logging import getLogger\nlogger = getLogger(__name__)\n",
+        "from logging import getLogger as gl\n",
+        "import logging\nlogger = logging.getLogger(__name__)\n",
+        "import logging as lg\nlogger = lg.getLogger(__name__)\n",
+        "from logging import *\n",
+    ],
+)
+def test_the_bare_logger_guard_flags_every_stdlib_getlogger_form(source: str):
+    """Planted control (#20122): each synthetic source must be flagged, or the guard is blind."""
+    assert _bare_stdlib_logger_lines(source) != []
+
+
+def test_the_bare_logger_guard_passes_the_canonical_form():
+    assert _bare_stdlib_logger_lines("from autobot_shared.logging_manager import get_logger\n") == []
+
+
 @pytest.mark.parametrize("path", _scheduler_modules(), ids=lambda p: p.name)
 def test_no_scheduler_module_uses_the_bare_stdlib_logger(path: Path):
     """A bare ``logging.getLogger`` has no handler under the root, so its INFO is dropped."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    bare = [
-        n.lineno
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Call)
-        and isinstance(n.func, ast.Attribute)
-        and n.func.attr == "getLogger"
-        and isinstance(n.func.value, ast.Name)
-        and n.func.value.id == "logging"
-    ]
+    bare = _bare_stdlib_logger_lines(path.read_text(encoding="utf-8"))
     assert bare == [], f"{path.name} uses logging.getLogger at line(s) {bare}; use get_logger"
 
 
@@ -201,6 +247,19 @@ async def test_an_idle_wake_is_logged_with_its_reason(caplog):
     with caplog.at_level(logging.INFO, logger=_HBS):
         await _poll_once(fake, has_work=False)
     assert f"wake skipped for agent {_AGENT}: no eligible work" in caplog.text
+    assert [r.levelno for r in caplog.records if "wake skipped" in r.getMessage()] == [logging.INFO]
+
+
+@pytest.mark.asyncio
+async def test_a_repeat_idle_wake_in_the_window_logs_at_debug_only(caplog):
+    """#20122: only the first idle wake per TTL window is INFO; the rest are DEBUG."""
+    fake = _FakeSortedSet()
+    fake.scores[_AGENT] = time.time() - 1
+    fake.hincrby = AsyncMock(return_value=2)
+    with caplog.at_level(logging.DEBUG, logger=_HBS):
+        await _poll_once(fake, has_work=False)
+    levels = [r.levelno for r in caplog.records if "wake skipped" in r.getMessage()]
+    assert levels == [logging.DEBUG]
 
 
 @pytest.mark.asyncio

@@ -13,11 +13,12 @@ browser_install_dir: "{{ autobot.base_dir }}/autobot-browser-worker"
 
 # VNC configuration  (#1363: opt-in, not installed by default)
 install_vnc: false
-vnc_port: 5901
 vnc_display: ":1"
+# Display N listens on the base port plus N, the rule of the vnc role (roles/vnc/vars/main.yml) (#23827).
+vnc_rfb_port: "{{ vnc_rfb_base_port | int + (vnc_display | string | replace(':', '') | int) }}"
 
 # Playwright configuration
-playwright_port: 9001
+playwright_port: "{{ browser_port | default(9001) }}"
 playwright_ports_legacy:
   - "3000"
 browser_timeout: 30
@@ -28,3 +29,6 @@ headless_mode: false
 
 # Network
 network_subnet: "{{ (lookup('env', 'NETWORK_SUBNET') | trim) or (lookup('pipe', 'grep -oP \"NETWORK_SUBNET=\\K.*\" /etc/autobot/slm-secrets.env 2>/dev/null || true') | trim) or undef(hint='network_subnet is unset: set NETWORK_SUBNET in the environment or in /etc/autobot/slm-secrets.env. It is a firewall source, so it never falls back to an open range (#17642)') }}"
+
+# Upper bound for the worker venv pip install, so dependency resolution cannot hang a run (#2835).
+browser_pip_install_timeout_s: 300

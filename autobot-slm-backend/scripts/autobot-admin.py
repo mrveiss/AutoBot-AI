@@ -40,8 +40,9 @@ if _INSTALL_ROOT not in sys.path:
 
 try:
     from autobot_shared import postgres_identity as pg  # noqa: E402 -- needs the path entry above
-    from autobot_shared.env_file import parse_env_text  # noqa: E402 -- needs the path entry above
+    from autobot_shared.env_file import EnvFileUnreadable, parse_env_file  # noqa: E402 -- needs the path entry above
     from autobot_shared.postgres_dsn import build_postgres_dsn  # noqa: E402 -- needs the path entry above
+    from autobot_shared.slm_admin_name import resolve_slm_admin_username  # noqa: E402 -- needs the path entry above
 except ImportError as missing:
     # Not a traceback: name where it looked and the two sanctioned ways to put autobot_shared there.
     sys.exit(
@@ -63,20 +64,15 @@ _SECRETS_FILES = (
 def load_env_file(path: str) -> dict:
     """Key=value pairs of *path*; a missing file is ``{}``, an existing file that cannot be read exits.
 
-    The shared ``parse_env_file`` reads an unreadable file as empty, which here would pass for "no
-    credentials" and fall back to defaults; the file is read locally so that failure is loud. Moving
-    that contract into the shared parser is tracked in #19749.
+    Read as empty, an unreadable store would pass for "no credentials" and fall back to defaults.
     """
     try:
-        text = Path(path).read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return {}
-    except OSError as err:
-        reason = "permission denied" if isinstance(err, PermissionError) else err.strerror or type(err).__name__
-        sys.exit(f"autobot-admin: cannot read {path} ({reason}); run it as root or the autobot user.")
-    except UnicodeDecodeError as err:
-        sys.exit(f"autobot-admin: {path} is not UTF-8 (byte {err.start}); the store must be a UTF-8 env file.")
-    return parse_env_text(text)
+        return parse_env_file(Path(path))
+    except EnvFileUnreadable as err:
+        sys.exit(
+            f"autobot-admin: cannot read {path} ({err.reason}); "
+            "it must be a UTF-8 env file, and this command runs as root or the autobot user."
+        )
 
 
 def get_db_url(database: str) -> str:
@@ -168,9 +164,12 @@ def _write_hash(psycopg2, users_dsn: str, username: str, password_hash: str) -> 
         conn.close()
 
 
-def _sync_secrets_file(username: str, password: str, secrets_path: str = "/etc/autobot/slm-secrets.env") -> None:
+def _sync_secrets_file(
+    username: str, password: str, secrets_path: str = "/etc/autobot/slm-secrets.env", env: dict | None = None
+) -> None:
     """Keep SLM_ADMIN_PASSWORD in step so the next SLM restart's seed plays use the new value."""
-    if username != "admin" or not os.path.exists(secrets_path):
+    # The admin's name as the SERVICE sees it: its secrets file wins, since a sudo shell does not carry that file.
+    if username != resolve_slm_admin_username({**os.environ, **(env or {})}) or not os.path.exists(secrets_path):
         return
     with open(secrets_path, encoding="utf-8") as fh:
         content = fh.read()
@@ -209,7 +208,7 @@ def cmd_reset_password(args: argparse.Namespace) -> None:
         bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=12)).decode("utf-8"),
     )
     logger.info("Password for '%s' updated in database; older sessions are revoked.", args.username)
-    _sync_secrets_file(args.username, password)
+    _sync_secrets_file(args.username, password, env=env)
     logger.info("Done.")
 
 

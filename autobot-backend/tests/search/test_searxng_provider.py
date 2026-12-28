@@ -114,3 +114,63 @@ async def test_unconfigured_is_unavailable_and_raises():
 async def test_configured_is_available():
     provider = SearXNGSearchProvider(settings={"instance_url": "https://searx.local"})
     assert await provider.is_available() is True
+
+
+def test_vault_credentials_never_reach_a_caller_supplied_instance(monkeypatch):
+    """#22628: system credentials bind only to the system endpoint; a caller's instance gets its own auth."""
+    import services.provider_key_vault as vault_mod
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SEARXNG_TOKEN", "system-token")
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SEARXNG_BASIC_AUTH_USER", "system-user")
+    bare = SearXNGSearchProvider(settings={"instance_url": "https://other.invalid"})
+    own = SearXNGSearchProvider(settings={"instance_url": "https://other.invalid", "token": "caller-token"})
+
+    assert bare._build_headers() == {}
+    assert bare._build_auth() is None
+    assert own._build_headers() == {"Authorization": "Bearer caller-token"}
+
+
+def test_the_system_endpoint_still_reads_the_vault_every_call(monkeypatch):
+    import services.provider_key_vault as vault_mod
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SEARXNG_INSTANCE_URL", "https://searx.invalid/")
+    system = SearXNGSearchProvider(
+        settings={"instance_url": "https://searx.invalid", "system_endpoint": True, "token": "snapshot"}
+    )
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SEARXNG_TOKEN", "rotated")
+
+    assert system._build_headers() == {"Authorization": "Bearer rotated"}
+
+
+def test_the_flag_alone_never_unlocks_the_vault_for_another_host(monkeypatch):
+    import services.provider_key_vault as vault_mod
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SEARXNG_INSTANCE_URL", "https://searx.invalid")
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SEARXNG_TOKEN", "system-token")
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SEARXNG_BASIC_AUTH_USER", "system-user")
+    spoof = SearXNGSearchProvider(settings={"instance_url": "https://other.invalid", "system_endpoint": True})
+    own = SearXNGSearchProvider(
+        settings={"instance_url": "https://other.invalid", "system_endpoint": True, "token": "caller-token"}
+    )
+
+    assert spoof._build_headers() == {} and spoof._build_auth() is None
+    assert own._build_headers() == {"Authorization": "Bearer caller-token"}
+
+
+def test_a_vault_refusal_reading_the_system_url_sends_only_the_callers_creds(monkeypatch):
+    import services.provider_key_vault as vault_mod
+
+    real = vault_mod.resolve_provider_key
+
+    def _refuse_only_the_url(name, fallback=""):  # the token stays readable, so a leak would show
+        if name == "SEARXNG_INSTANCE_URL":
+            raise vault_mod.VaultKeyUnavailableError(name)
+        return real(name, fallback)
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SEARXNG_TOKEN", "system-token")
+    provider = SearXNGSearchProvider(
+        settings={"instance_url": "https://searx.invalid", "system_endpoint": True, "token": "caller-token"}
+    )
+    monkeypatch.setattr(vault_mod, "resolve_provider_key", _refuse_only_the_url)
+
+    assert provider._build_headers() == {"Authorization": "Bearer caller-token"}

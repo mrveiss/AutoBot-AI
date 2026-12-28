@@ -123,6 +123,7 @@ from dataclasses import dataclass
 
 from autobot_shared.error_boundaries import error_boundary
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.single_flight import SingleFlight
 
 logger = get_logger(__name__)
 
@@ -177,6 +178,7 @@ class AsyncInitializable(ABC):
         self._component_name = component_name
         self._initialized = False
         self._initialization_lock = asyncio.Lock()
+        self._init_flight: SingleFlight[None, bool] = SingleFlight()  # one in-flight build (#23426)
         self._max_retries = max_retries
         self._retry_delay = retry_delay
         self._retry_backoff = retry_backoff
@@ -267,25 +269,28 @@ class AsyncInitializable(ABC):
     @error_boundary(component="async_initializable", function="initialize")
     async def initialize(self) -> bool:
         """
-        Initialize the component with full pattern (Issue #315: depth 7→3):
-        - Idempotency check
-        - Async locking
-        - Double-check pattern
-        - Error handling
-        - Cleanup on failure
-        - Metrics tracking
+        Initialize the component, single-flight and cancellation-safe (#23426).
+
+        The first caller starts ONE loop-owned task that runs the full
+        initialization (idempotency check, async locking, retry, cleanup on
+        failure, metrics); every concurrent caller shares that same task
+        (``SingleFlight``).  A cancelled waiter (a request or probe
+        timeout) therefore leaves the build running instead of abandoning it
+        and letting the next caller start another.  A finished-but-failed
+        task is replaced on the next call, so a retry still happens.
 
         Returns:
             bool: True if initialization successful, False otherwise
         """
-        # Fast path: Already initialized
         if self._initialized:
             logger.debug("%s already initialized", self._component_name)
             return True
+        return await self._init_flight.run(None, self._run_initialization)
 
-        # Acquire lock for initialization
+    async def _run_initialization(self) -> bool:
+        """Locked, retrying initialization body (the single in-flight build)."""
         async with self._initialization_lock:
-            # Double-check: Another coroutine may have initialized while we waited
+            # Double-check: a previous build may have completed while we waited
             if self._initialized:
                 logger.debug("%s was initialized by another coroutine", self._component_name)
                 return True

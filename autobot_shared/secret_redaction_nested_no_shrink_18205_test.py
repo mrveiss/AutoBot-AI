@@ -9,19 +9,20 @@ from pathlib import Path
 
 import pytest
 
+from autobot_shared.fake_credentials import jwt_token, openai_api_key
 from autobot_shared.secret_redaction import redact_nested
 
 _HERE = Path(__file__).parent
 _CORPUS = _HERE / "redaction_corpus_17336.txt"
 _BASE = _HERE / "redact_nested_base_masked_names_c5279ee366.txt"
 _PW = "Zq7" * 6  # pragma: allowlist secret
-_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop"  # pragma: allowlist secret
+_JWT = jwt_token()
 _VALUES = {
     "int": (4821, None),
     "digits": ("4821", None),
     "jwt": (_JWT, "eyJhbGciOiJIUzI1NiJ9"),
     "true": (True, None),
-    "sk": ("sk-" + "Zq7" * 8, "Zq7Zq7"),
+    "sk": (openai_api_key(body="Zq7" * 8), "Zq7Zq7"),
     "urlpath": ("https://hooks.example.com/services/T0/B0/AbCdEfGh", "AbCdEfGh"),
     "userinfo": (f"https://u:{_PW}@ingest.example/1", _PW),
 }

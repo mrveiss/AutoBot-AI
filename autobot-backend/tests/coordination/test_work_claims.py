@@ -22,11 +22,15 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import json
+from dataclasses import asdict
 
 import pytest
 import pytest_asyncio
 
 from autobot_shared.coordination.work_claims import (
+    CLAIM_PREFIX,
+    CLAIM_TTL_S,
     FLAT_KINDS,
     RESERVED_KINDS,
     VALID_KINDS,
@@ -37,7 +41,9 @@ from autobot_shared.coordination.work_claims import (
     Scope,
     ScopeError,
     WorkClaim,
+    decode_claim,
     list_claims,
+    release_hold,
     release_scope,
     renew,
     try_acquire,
@@ -290,6 +296,44 @@ async def test_a_nested_work_claim_does_not_release_the_outer_scope(redis):
         # Inner block has exited; the outer block still holds the scope.
         assert isinstance(await _acquire("path:a/b", "agent-2", "t2"), ClaimConflict)
     assert isinstance(await _acquire("path:a/b", "agent-2", "t2"), WorkClaim)
+
+
+@pytest.mark.asyncio
+async def test_a_sibling_work_claim_exiting_first_does_not_release_the_scope_the_other_uses(redis):
+    """#23272: two sibling blocks of one holder share a claim; the claim goes with the last of them."""
+    first = work_claim("path:a/b", agent_id="agent-1", task_id="t1", intent="first")
+    second = work_claim("path:a/b", agent_id="agent-1", task_id="t1", intent="second")
+    await first.__aenter__()
+    await second.__aenter__()
+    await first.__aexit__(None, None, None)
+    assert isinstance(await _acquire("path:a/b", "agent-2", "t2"), ClaimConflict)
+    await second.__aexit__(None, None, None)
+    assert isinstance(await _acquire("path:a/b", "agent-2", "t2"), WorkClaim)
+
+
+def test_decode_claim_ignores_a_key_a_newer_writer_added():
+    claim = WorkClaim(
+        scope="path:a/b", agent_id="a", task_id="t", mode="exclusive", intent="i", acquired_at="x", expires_at="y"
+    )
+    raw = json.dumps({**asdict(claim), "a_future_field": 7})
+
+    assert decode_claim(raw) == claim
+
+
+@pytest.mark.asyncio
+async def test_release_hold_counts_holds_and_keeps_the_ttl_of_a_shared_claim(redis):
+    await try_acquire("path:a/b", agent_id="agent-1", task_id="t1", intent="one")
+    again = await try_acquire("path:a/b", agent_id="agent-1", task_id="t1", intent="two")
+    assert again.holds == 2
+
+    assert await release_hold("path:a/b", agent_id="agent-1", task_id="t1")
+    [kept] = await list_claims("path")
+    assert kept.holds == 1
+    key = CLAIM_PREFIX.format(kind="path") + "a/b|agent-1|t1"
+    assert 0 < await redis.pttl(key) <= CLAIM_TTL_S * 1000, "the shared claim lost its TTL"
+    assert await release_hold("path:a/b", agent_id="agent-1", task_id="t1")
+    assert await list_claims("path") == []
+    assert not await release_hold("path:a/b", agent_id="agent-1", task_id="t1")
 
 
 @pytest.mark.asyncio

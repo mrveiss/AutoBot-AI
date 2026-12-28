@@ -50,10 +50,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 # reads files instead, so nothing here imports from the SLM.
 # The backend's own modules import `autobot_shared` from the repository root, which was not on the
 # path either, so the root goes on too (#18288): a backend tool runs from any directory.
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
-    if str(_root) not in sys.path:
-        sys.path.insert(0, str(_root))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
+from repo_root_bootstrap import REPO_ROOT as _REPO_ROOT  # noqa: E402
+
+repo_root_bootstrap.add_backend_to_path()
 
 PASSED = "PASSED"
 FAILED = "FAILED"

@@ -14,7 +14,10 @@ vi.mock('@/config/ssot-config', async (importOriginal) => ({
   getApiBase: () => '/api',
   getBackendUrl: () => 'http://backend',
 }))
-vi.mock('@/composables/useToast', () => ({ useToast: () => ({ showToast: vi.fn() }) }))
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
+  useToast: () => ({ showToast: vi.fn() }),
+}))
 
 import { ChatRepository } from '../ChatRepository'
 import { isGraphApproval } from '@/composables/useGraphApproval'

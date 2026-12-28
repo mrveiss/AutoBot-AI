@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root as canonical_project_root
 from utils.file_categorization import (
     JS_EXTENSIONS,
     PYTHON_EXTENSIONS,
@@ -410,8 +411,7 @@ class DuplicateCodeDetector(_BaseClass):
         if project_root:
             self.project_root = Path(project_root)
         else:
-            # Default to AutoBot project root
-            self.project_root = Path(__file__).resolve().parents[3]
+            self.project_root = canonical_project_root()
 
         self.min_similarity = min_similarity
         self._cancel_token = cancel_token

@@ -26,6 +26,7 @@ import psutil
 import redis
 
 from api.schemas_analytics import CodeAnalysisRequest, CommunicationPattern
+from api.source_scope import require_source_id
 from autobot_shared.endpoint_normalization import collapse_dynamic_segments
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.logging_manager import get_logger
@@ -68,6 +69,10 @@ analytics_state = {
     "code_analysis_cache": {},
     "last_analysis_time": None,
 }
+
+
+# A failed section reports this; the cause is logged, never sent to the client (#22947).
+_UNAVAILABLE = "unavailable"
 
 
 class AnalyticsController:
@@ -244,8 +249,15 @@ class AnalyticsController:
         )
         return {"code_analysis_suite": code_analysis_exists, "code_index_mcp": code_index_exists}
 
-    async def perform_code_analysis(self, request: CodeAnalysisRequest) -> Metadata:
-        """Perform code analysis using integrated tools"""
+    async def _cache_analysis(self, source_id: str, analysis_results: Metadata) -> None:
+        """Store ``analysis_results`` under ``source_id`` only (thread-safe)."""
+        async with _analytics_state_lock:
+            analytics_state["code_analysis_cache"][source_id] = analysis_results
+            analytics_state["last_analysis_time"] = datetime.now(tz=timezone.utc).isoformat()
+
+    async def perform_code_analysis(self, request: CodeAnalysisRequest, source_id: str) -> Metadata:
+        """Perform code analysis using integrated tools; the result is cached for ``source_id`` only."""
+        source_id = require_source_id(source_id, "code-analysis cache write")
         analysis_results = {
             "status": "success",
             "timestamp": datetime.now(tz=timezone.utc).isoformat(),
@@ -272,14 +284,12 @@ class AnalyticsController:
                 await self._run_code_indexing(request, analysis_results)
 
             # Store results in cache (thread-safe)
-            async with _analytics_state_lock:
-                analytics_state["code_analysis_cache"] = analysis_results
-                analytics_state["last_analysis_time"] = datetime.now(tz=timezone.utc).isoformat()
+            await self._cache_analysis(source_id, analysis_results)
 
         except Exception as e:
             logger.error("Code analysis failed: %s", e)
             analysis_results["status"] = "error"
-            analysis_results["error"] = str(e)
+            analysis_results["error"] = _UNAVAILABLE
 
         return analysis_results
 
@@ -316,13 +326,15 @@ class AnalyticsController:
                 results["code_analysis"] = analysis_data
                 results["communication_chains"] = analysis_data.get("communication_patterns", {})
             else:
-                results["code_analysis_error"] = stderr.decode()
+                logger.warning("Code analysis exited non-zero: %s", stderr.decode(errors="replace"))
+                results["code_analysis_error"] = _UNAVAILABLE
 
         except asyncio.TimeoutError:
             await kill_and_reap(process)
             results["code_analysis_error"] = f"Analysis timeout ({TimingConstants.VERY_LONG_TIMEOUT:g} seconds)"
-        except Exception as e:
-            results["code_analysis_error"] = str(e)
+        except Exception:
+            logger.exception("Code analysis failed")
+            results["code_analysis_error"] = _UNAVAILABLE
 
     async def _run_code_indexing(self, request: CodeAnalysisRequest, results: Dict):
         """Run code indexing using code-index-mcp"""
@@ -356,13 +368,15 @@ class AnalyticsController:
                     "complexity_score": index_data.get("complexity", 0),
                 }
             else:
-                results["code_index_error"] = stderr.decode()
+                logger.warning("Code indexing exited non-zero: %s", stderr.decode(errors="replace"))
+                results["code_index_error"] = _UNAVAILABLE
 
         except asyncio.TimeoutError:
             await kill_and_reap(process)
             results["code_index_error"] = f"Indexing timeout ({_CODE_INDEX_TIMEOUT_S:g} seconds)"
-        except Exception as e:
-            results["code_index_error"] = str(e)
+        except Exception:
+            logger.exception("Code indexing failed")
+            results["code_index_error"] = _UNAVAILABLE
 
     def _collect_system_performance(self) -> Dict:
         """Helper for collect_performance_metrics. Ref: #1088."""
@@ -433,7 +447,7 @@ class AnalyticsController:
 
         except Exception as e:
             logger.error("Failed to collect performance metrics: %s", e)
-            metrics["error"] = str(e)
+            metrics["error"] = _UNAVAILABLE
 
         return metrics
 
@@ -488,7 +502,7 @@ class AnalyticsController:
 
         except Exception as e:
             logger.error("Failed to get usage statistics: %s", e)
-            stats["error"] = str(e)
+            stats["error"] = _UNAVAILABLE
 
         return stats
 
@@ -536,7 +550,7 @@ class AnalyticsController:
 
         except Exception as e:
             logger.error("Failed to detect trends: %s", e)
-            trends["error"] = str(e)
+            trends["error"] = _UNAVAILABLE
 
         return trends
 

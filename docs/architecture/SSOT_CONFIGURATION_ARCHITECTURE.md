@@ -302,17 +302,17 @@ AUTOBOT_VM_BROWSER_IP=<browser-ip>
 # -----------------------------------------------------------------------------
 # SERVICE PORTS
 # -----------------------------------------------------------------------------
-AUTOBOT_PORT_BACKEND=8001
-AUTOBOT_PORT_FRONTEND=5173
-AUTOBOT_PORT_REDIS=6379
-AUTOBOT_PORT_OLLAMA=11434
-AUTOBOT_PORT_VNC=6080
-AUTOBOT_PORT_BROWSER=3000
-AUTOBOT_PORT_AISTACK=8080
-AUTOBOT_PORT_NPU=8081
+AUTOBOT_BACKEND_PORT=8001
+AUTOBOT_FRONTEND_PORT=5173
+AUTOBOT_REDIS_PORT=6379
+AUTOBOT_OLLAMA_PORT=11434
+AUTOBOT_VNC_PORT=6080
+AUTOBOT_BROWSER_SERVICE_PORT=9001
+AUTOBOT_AI_STACK_PORT=8080
+AUTOBOT_NPU_WORKER_PORT=8081
 AUTOBOT_NPU_WORKER_WINDOWS_PORT=8082
-AUTOBOT_PORT_PROMETHEUS=9090
-AUTOBOT_PORT_GRAFANA=3000
+AUTOBOT_PROMETHEUS_PORT=9090
+AUTOBOT_GRAFANA_PORT=3000
 
 # -----------------------------------------------------------------------------
 # LLM CONFIGURATION
@@ -447,7 +447,7 @@ class AutoBotConfig(BaseSettings):
     timeout: TimeoutConfig = Field(default_factory=TimeoutConfig)
     feature: FeatureConfig = Field(default_factory=FeatureConfig)
 
-    deployment_mode: str = Field(alias="AUTOBOT_DEPLOYMENT_MODE", default="distributed")
+    deployment_mode: str = Field(alias="AUTOBOT_DEPLOYMENT_MODE", default="")  # "" = detect
     environment: str = Field(alias="AUTOBOT_ENVIRONMENT", default="development")
     debug: bool = Field(alias="AUTOBOT_DEBUG", default=False)
 

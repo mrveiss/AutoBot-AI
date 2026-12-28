@@ -49,10 +49,11 @@ If you are about to add a word a person could reasonably say out loud, it goes
 in the outro tier at most — or the gate thresholds want tuning instead.
 """
 
-import math
 import re
 import string
 from typing import Dict, FrozenSet, Optional, Sequence, Set
+
+import numpy as np
 
 from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.logging_manager import get_logger
@@ -166,6 +167,17 @@ _STRUCTURAL_ARTIFACTS = _normalize_table(_RAW_STRUCTURAL_ARTIFACTS)
 _OUTRO_ARTIFACTS = _normalize_table(_RAW_OUTRO_ARTIFACTS)
 
 
+def window_rms(samples: Sequence[float], sample_rate: int, window_ms: int = PEAK_WINDOW_MS) -> np.ndarray:
+    """RMS of each consecutive *window_ms* slice of *samples*; the last one may be shorter."""
+    values = np.asarray(samples, dtype=np.float64)
+    if values.size == 0:
+        return np.zeros(0)
+    window = max(1, int(sample_rate * window_ms / 1000)) if sample_rate > 0 else values.size
+    starts = np.arange(0, values.size, window)
+    counts = np.diff(np.append(starts, values.size))
+    return np.sqrt(np.add.reduceat(values * values, starts) / counts)
+
+
 def peak_window_rms(
     samples: Sequence[float],
     sample_rate: int,
@@ -178,31 +190,23 @@ def peak_window_rms(
     the loudest short window instead answers the question the gate actually
     asks: "was there speech anywhere in here?"
     """
-    total = len(samples)
-    if total == 0:
-        return 0.0
-
-    window = max(1, int(sample_rate * window_ms / 1000)) if sample_rate > 0 else total
-    peak = 0.0
-    for start in range(0, total, window):
-        chunk = samples[start : start + window]
-        if not len(chunk):
-            continue
-        mean_square = sum(float(value) * float(value) for value in chunk) / len(chunk)
-        peak = max(peak, math.sqrt(mean_square))
-    return peak
+    levels = window_rms(samples, sample_rate, window_ms)
+    return float(levels.max()) if levels.size else 0.0
 
 
 def _artifact_tier(transcript: str, language: Optional[str]) -> Optional[str]:
     """Return "structural"/"outro" when *transcript* matches an artifact, else None.
 
-    An unknown or uncurated language never matches — a denylist for a locale we
-    have not reviewed would be guesswork applied to real user speech.
+    With no language, credit strings and URLs of every curated language still
+    match, since nobody dictates them (#23678). Outro phrases then never match,
+    and neither does anything for an uncurated language: that would be guesswork
+    applied to real user speech.
     """
-    if not language:
-        return None
-    key = language.split("-")[0].lower()
     normalized = normalize_transcript(transcript)
+    if not language:
+        known = any(normalized in phrases for phrases in _STRUCTURAL_ARTIFACTS.values())
+        return "structural" if known else None
+    key = language.split("-")[0].lower()
     if normalized in _STRUCTURAL_ARTIFACTS.get(key, frozenset()):
         return "structural"
     if normalized in _OUTRO_ARTIFACTS.get(key, frozenset()):
@@ -242,7 +246,7 @@ def _discard_reason(
 
     tier = _artifact_tier(transcript, language)
     if tier == "structural":
-        return f"known {language} subtitle-credit artifact"
+        return f"known {language or 'unknown-language'} subtitle-credit artifact"
     if tier == "outro" and rms is None:
         # No energy evidence either way; on a live mic this phrase is the
         # classic silence hallucination. With real energy measured it is kept.
@@ -264,7 +268,7 @@ def is_silence_hallucination(
 
     Args:
         transcript: Text returned by the STT backend.
-        language: BCP-47 code for the denylist; None disables the phrase tiers.
+        language: BCP-47 code for the denylist; None leaves only the structural tier.
         rms: Peak short-window energy of the source audio, if measured.
         no_speech_prob: Decoder no-speech probability, if the backend exposes it.
     """

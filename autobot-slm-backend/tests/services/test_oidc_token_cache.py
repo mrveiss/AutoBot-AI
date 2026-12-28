@@ -23,6 +23,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.fake_credentials import jwt_token
+
 # ---------------------------------------------------------------------------
 # Path setup
 # ---------------------------------------------------------------------------
@@ -50,7 +52,7 @@ invalidate_token_cache = _cache_mod.invalidate_token_cache
 _cache_key = _cache_mod._cache_key
 OIDC_TOKEN_CACHE_TTL = _cache_mod.OIDC_TOKEN_CACHE_TTL
 
-_SAMPLE_TOKEN = "eyJhbGciOiJSUzI1NiJ9.test-token-payload.signature"
+_SAMPLE_TOKEN = jwt_token()
 _SAMPLE_CLAIMS = {"sub": "alice", "role": "admin", "authority_token": True}
 
 

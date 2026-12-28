@@ -44,6 +44,9 @@ _RECURSION_CAP = 3
 class _CountingSearchMixin(SearchMixin):
     """A minimal SearchMixin host: real search() chain, no other collaborators."""
 
+    def redis_ready(self) -> bool:
+        return False  # no Redis client on this host
+
     def __init__(self) -> None:
         super().__init__()
         self.vector_store = MagicMock()  # truthy: _validate_search_inputs must not short-circuit

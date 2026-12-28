@@ -20,19 +20,21 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+import initialization.agent_presence_sync as agent_presence_sync
+import initialization.lifespan_shutdown as shutdown_steps
 from autobot_shared.env_drift_detector import raise_if_refused
 from autobot_shared.env_utils import env_raw, truthy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.ssot_constants import STARTUP_ERROR_FILE
 from autobot_shared.tracing import instrument_aiohttp, instrument_redis, shutdown_tracing
 from chat_history import ChatHistoryManager
 from chat_workflow import ChatWorkflowManager
 from config.manager import get_config_manager
-from initialization import agent_presence_sync
-from initialization import lifespan_shutdown as shutdown_steps
 from initialization.background_workers import start_background_workers
 from initialization.mesh_reembed_startup import start_mesh_reembed_consumer
 from initialization.neural_mesh_wiring import wire_neural_mesh_components
+from initialization.speech_startup import register_speech_providers
 from initialization.startup_error_file import persist_startup_error
 from initialization.system_knowledge_import import start_system_knowledge_import
 from knowledge_factory import get_or_create_knowledge_base
@@ -42,6 +44,7 @@ from services.slm_client import init_slm_client, shutdown_slm_client
 from type_defs.common import Metadata
 from user_management.database import init_database
 from utils.background_llm_sync import BackgroundLLMSync
+from utils.hot_reload_manager import restore_hot_reload
 from utils.io_executor import shutdown_executors as shutdown_io_executors
 
 # Bounded thread pool to prevent unbounded thread creation
@@ -348,10 +351,9 @@ async def _init_secrets_store(app: FastAPI) -> None:
         await asyncio.to_thread(secrets_manager.ensure_initialized)
     except _recoverable as store_err:
         logger.critical(
-            "Secrets manager storage could not be initialized and was left "
-            "untouched: %s. Continuing startup; secrets-backed operations "
-            "will fail until the underlying environment issue is resolved.",
-            store_err,
+            "Secrets manager storage could not be initialized and was left untouched: %s. Continuing startup; "
+            "secrets-backed operations will fail until the underlying environment issue is resolved.",
+            safe_log_text(store_err),
         )
 
     # SecretsService shares the same encryption key file SecretsManager just
@@ -363,7 +365,7 @@ async def _init_secrets_store(app: FastAPI) -> None:
             "Secrets service storage could not be initialized and was left "
             "untouched: %s. Continuing startup; secrets-backed operations "
             "will fail until the underlying environment issue is resolved.",
-            store_err,
+            safe_log_text(store_err),
         )
     logger.info("✅ [ 12%] Secrets store: migration check complete")
 
@@ -540,47 +542,19 @@ async def _init_builtin_extensions(app: FastAPI) -> None:
 
 
 async def _init_transcriber_db(app: FastAPI) -> None:
-    """Initialize the transcriber SQLite database and speech providers (GH#9044, #10128).
+    """Initialize the transcriber SQLite database (GH#9044, #10128).
 
     Non-critical: a failure logs a warning but does not block startup.
-    Skipped entirely when TRANSCRIBER_ENABLED != true.
+    Skipped entirely when the transcriber is switched off (``store_startup``).
     Sets ``app.state.transcriber_db``, ``app.state.transcriber_upload_dir``,
     and ``app.state.transcriber_export_dir`` for use by the dependency
     injection layer (``transcriber.deps.get_transcriber_db_from_request``).
     """
-    import os
+    from media.audio.work_dir import prepare_media_processing
+    from transcriber.store_startup import init_transcriber_store
 
-    enabled = os.getenv("TRANSCRIBER_ENABLED", "true").lower() == "true"
-    if not enabled:
-        logger.info("Transcriber DB init skipped (TRANSCRIBER_ENABLED != true)")
-        return
-    try:
-        from transcriber.database import Database
-        from transcriber.upload_security import get_upload_base_dir, transcriber_data_dir
-
-        data_dir = transcriber_data_dir()
-        data_dir.mkdir(parents=True, exist_ok=True)
-        upload_dir = get_upload_base_dir()  # the one the path guard allows (#19823)
-        (data_dir / "processed").mkdir(exist_ok=True)
-        (data_dir / "exports").mkdir(exist_ok=True)
-        db = Database(str(data_dir / "transcriber.db"))
-        await db.connect()
-        app.state.transcriber_db = db
-        app.state.transcriber_upload_dir = str(upload_dir)
-        app.state.transcriber_export_dir = str(data_dir / "exports")
-        logger.info("Transcriber DB initialized")
-    except Exception as _tc_err:
-        logger.warning("Transcriber DB init failed (non-critical): %s", _tc_err)
-
-    # Register speech providers (GH#10128 F3).  Non-critical — a single bad
-    # provider must not abort startup.
-    try:
-        from voice_processing.providers.registry_init import initialize_providers
-
-        initialize_providers()
-        logger.info("Speech provider registry initialized")
-    except Exception as _prov_err:
-        logger.warning("Speech provider registry init failed (non-critical): %s", _prov_err)
+    await asyncio.to_thread(prepare_media_processing)  # leftover decode files, renamed settings
+    await init_transcriber_store(app)  # opens the store, then proposes relocating an old one (#23526)
 
 
 async def initialize_critical_services(app: FastAPI):
@@ -662,6 +636,7 @@ async def initialize_critical_services(app: FastAPI):
             _init_skills(app),
             _init_builtin_extensions(app),
             _init_transcriber_db(app),
+            register_speech_providers(),  # #23678: whatever TRANSCRIBER_ENABLED says
         )
 
         logger.info("✅ [ 60%] PHASE 1 COMPLETE: All critical services operational")
@@ -699,11 +674,11 @@ async def _init_knowledge_base(app: FastAPI):
     """
     logger.info("✅ [ 70%] Knowledge Base: Initializing knowledge base...")
     try:
-        # #18122: the factory publishes both stores; a None write here clobbered a live one.
         knowledge_base = await get_or_create_knowledge_base(app)
-        await update_app_state("knowledge_base", knowledge_base)
-        logger.info("✅ [ 70%] Knowledge Base: Knowledge base ready")
-        start_system_knowledge_import(app)  # #19347: once per startup, after the KB is ready
+        if knowledge_base is not None:  # #18147: None (init failed or cooling down) must not hide a live one
+            await update_app_state("knowledge_base", knowledge_base)
+            logger.info("✅ [ 70%] Knowledge Base: Knowledge base ready")
+            start_system_knowledge_import(app)  # #19347: once per startup, after the KB is ready
 
         # Issue #2309: Wire KB into the already-initialized chat workflow manager.
         # Phase 1 initializes the manager before the KB is ready, leaving
@@ -853,7 +828,7 @@ async def _run_background_doc_indexing():
         )
 
         # Fix HNSW pickle format after indexing (#1390)
-        from autobot_shared.paths import chromadb_data_dir
+        from autobot_shared.runtime_data_paths import chromadb_data_dir
         from utils.chromadb_store_repairs import repair_hnsw_pickles_locked
 
         chroma_path = chromadb_data_dir()
@@ -1366,10 +1341,11 @@ async def _init_llm_adapters() -> None:
             OpenAIAdapter,
         )
         from llm_shared.adapters.registry import get_adapter_registry
+        from services.provider_key_process_init import hydrate_this_process
         from services.provider_key_vault import registration_refusal, resolve_provider_key
 
+        await asyncio.to_thread(hydrate_this_process)  # settle the vault off the loop: skips below are permanent
         registry = get_adapter_registry()
-
         # Ollama — always registered (local provider, no key required)
         try:
             ollama_url = _cfg.ollama_url  # equivalent to get_ollama_url(); avoids a second ssot_config import (#15276)
@@ -1379,7 +1355,6 @@ async def _init_llm_adapters() -> None:
             registry.register(ollama)
         except Exception as exc:
             logger.debug("Ollama adapter registration skipped: %s", exc)
-
         # OpenAI, Anthropic, Groq — registered when the key resolves (vault first; env fallback, #15276);
         # a vault refusal skips that adapter with the reason logged, never the others (#18094).
         for name, field, adapter_cls in (
@@ -1566,7 +1541,7 @@ async def _wire_npu_task_queue() -> None:
 async def _init_voice_interface(app: FastAPI) -> None:
     """Initialize the optional local VoiceInterface and attach it to app.state (#3848).
 
-    NON-CRITICAL and OPTIONAL: this is the legacy local (pyttsx3) interface for
+    NON-CRITICAL and OPTIONAL: this is the server's own microphone and speakers, for
     *server-side* speak + speech-to-text (/voice/listen). Text-to-speech for
     clients is served by the pocket-tts worker (tts_client) regardless, so its
     absence does NOT disable TTS — /voice/synthesize, /voice/speak and
@@ -1913,11 +1888,8 @@ async def _init_plugin_manager(app: FastAPI) -> None:
         # #18094 origin-bound resolvers and #17421 the enable gate are wired in by the builder.
         plugin_manager = build_plugin_manager()
         install_activity_refresher(PluginEnableStore())  # #21944: every worker follows the table within the TTL
-        # #13677: stored BEFORE startup. `completed=False` distinguishes exactly
-        # one thing — a crashed discovery from an empty tree — and on a crash the
-        # manager was discarded before it ever reached app.state, so the only
-        # state that key exists to report was unobservable in production. A
-        # signal nobody can read is the defect this whole issue is about.
+        # #13677: stored BEFORE startup, so a crashed discovery (`completed=False`, the only state that
+        # separates it from an empty tree) is observable on app.state instead of discarded with the manager.
         app.state.plugin_manager = plugin_manager
         await start_plugin_manager(plugin_manager)  # #17421: a gate failure retries in the background
         # #13677: the load tally, not just per-plugin statuses. A status map
@@ -1932,6 +1904,7 @@ async def _init_plugin_manager(app: FastAPI) -> None:
         manager = getattr(app.state, "plugin_manager", None)
         if manager is not None:
             logger.warning("PluginManager load report after failure: %s", manager.get_load_report())
+    await restore_hot_reload()  # #22946: a development restart must not leave the watcher off
 
 
 async def _init_content_reach_registry(app: FastAPI) -> None:
@@ -2120,6 +2093,8 @@ async def _stop_request_and_scheduled_work(app: FastAPI, report: _ShutdownReport
     await shutdown_steps.stop_state_services(app, report)
     await shutdown_steps.stop_connector_and_skill_schedulers(app, report)
     await shutdown_steps.stop_vector_store_workers(app, report)
+    # After the vector flush, which it must not delay (cleanups run meanwhile); stage 3 closes the pool and DB they use.
+    await shutdown_steps.drain_source_delete_cleanups(report)
     await shutdown_steps.stop_documentation_watchers(report)
     await shutdown_steps.stop_doc_sync_queue_worker(app, report)
 
@@ -2131,10 +2106,8 @@ async def _stop_request_and_scheduled_work(app: FastAPI, report: _ShutdownReport
         report.failed("SLM client shutdown", slm_error)
 
     await shutdown_steps.stop_gateway(app, report)
-
-    # Issue #726: Stop SLM reconciler
-    # REMOVED as part of Issue #729 - SLM moved to slm-server
-    # SLM server manages its own reconciler lifecycle
+    await shutdown_steps.stop_event_client_senders(report)
+    # The SLM reconciler (#726) is not stopped here: it moved to slm-server, which manages its lifecycle (#729).
 
 
 async def _drain_background_work(app: FastAPI, report: _ShutdownReport) -> None:
@@ -2241,7 +2214,7 @@ def create_lifespan_manager():
         logger.info("🚀 AutoBot Backend starting up...")
 
         # #13738: the interpreter floor and free-disk gate ran nowhere. The
-        # floor is load-bearing — llc/scheduler/base.py calls
+        # floor is load-bearing — autobot_shared/poll_loop_scheduler.py calls
         # asyncio.Task.cancelling() with no fallback, so below it every LLC
         # poll loop dies after one tick with an AttributeError nothing
         # retrieves (#13727). This is the first thing after logging so the
@@ -2272,13 +2245,13 @@ def create_lifespan_manager():
 
         # Phase 1: Critical initialization (BLOCKING)
         await initialize_critical_services(app)
+        from config.registry import ConfigRegistry
 
-        # Phase 2: Background initialization (NON-BLOCKING)
-        # Issue #11679: track the task on app.state so cleanup_services() can
-        # cancel+await it FIRST on shutdown, before any resource is torn down.
-        # Without this, a fast shutdown during phase-2 init can race resource
-        # creation (e.g. Redis subscriptions, background loops), voiding the
-        # "Redis closed LAST" cleanup ordering for those late-created resources.
+        await ConfigRegistry.start_serving()  # from here config reads never block the event loop (#18998)
+
+        # Phase 2: Background initialization (NON-BLOCKING). Issue #11679: track the task on app.state so
+        # cleanup_services() can cancel+await it FIRST on shutdown. Otherwise a fast shutdown during phase-2
+        # init races resource creation (Redis subscriptions, background loops), voiding "Redis closed LAST".
         logger.info("🔄 Starting background services initialization...")
         app.state.background_init_task = asyncio.create_task(
             initialize_background_services(app), name="phase2_background_init"

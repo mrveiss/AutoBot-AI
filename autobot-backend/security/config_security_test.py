@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from autobot_shared.logging_manager import get_logger
 from config.loader import _convert_env_value, load_yaml_config
 from config.manager import ConfigManager as ConfigManager
@@ -380,15 +381,15 @@ section_b:
         # writes <config_dir>/settings.json (config/sync_ops.py:77-92).
         # Round-trip through an isolated config_dir instead of an arbitrary
         # backup file path.
-        tmp_dir = tempfile.mkdtemp()
-        settings_file = os.path.join(tmp_dir, "settings.json")
-
-        try:
+        # TemporaryDirectory also removes the ``settings.json.lock`` sidecar that
+        # the config write pass leaves beside the file (#18482).
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            settings_file = os.path.join(tmp_dir, "settings.json")
             config_manager = ConfigManager(config_dir=tmp_dir)
 
             # Set some sensitive configuration
-            config_manager.set("sensitive.api_key", "very_secret_key")
-            config_manager.set("sensitive.database_password", "super_secret_db_pass")
+            config_manager.set_nested("sensitive.api_key", "very_secret_key")
+            config_manager.set_nested("sensitive.database_password", "super_secret_db_pass")
 
             # Persist it
             config_manager.save_settings()
@@ -402,13 +403,8 @@ section_b:
             backup_config_manager = ConfigManager(config_dir=tmp_dir)
 
             # Verify sensitive data was preserved
-            assert backup_config_manager.get("sensitive.api_key") == "very_secret_key"
-            assert backup_config_manager.get("sensitive.database_password") == "super_secret_db_pass"
-
-        finally:
-            if os.path.exists(settings_file):
-                os.unlink(settings_file)
-            os.rmdir(tmp_dir)
+            assert backup_config_manager.get_nested("sensitive.api_key") == "very_secret_key"
+            assert backup_config_manager.get_nested("sensitive.database_password") == "super_secret_db_pass"
 
 
 class TestSecretsHandlingInConfig:
@@ -430,14 +426,15 @@ class TestSecretsHandlingInConfig:
 
         try:
             config_manager = ConfigManager()
-            config_manager.set("secret.api_key", "sk-very-secret-key-12345")
-            config_manager.set("secret.password", "super_secret_password")
+            api_key = openai_api_key(body="very-secret-key-12345")
+            config_manager.set_nested("secret.api_key", api_key)
+            config_manager.set_nested("secret.password", "super_secret_password")
 
             # Get the log output
             log_output = log_capture.getvalue()
 
             # Secrets should not appear in logs
-            assert "sk-very-secret-key-12345" not in log_output
+            assert api_key not in log_output
             assert "super_secret_password" not in log_output
 
         finally:

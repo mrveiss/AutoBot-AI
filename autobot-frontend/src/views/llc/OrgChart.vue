@@ -920,7 +920,7 @@ onMounted(() => {
             class="px-3 py-1.5 text-sm transition-colors"
             :class="viewMode === mode
               ? 'bg-autobot-primary text-autobot-text-on-primary'
-              : 'bg-autobot-bg-card text-autobot-text-secondary hover:text-autobot-text-primary'"
+              : 'bg-autobot-bg-elevated text-autobot-text-secondary hover:text-autobot-text-primary'"
             :data-testid="`org-view-${mode}`"
             :aria-pressed="viewMode === mode"
             @click="setViewMode(mode)"
@@ -949,7 +949,7 @@ onMounted(() => {
           <select
             id="org-role-lens"
             v-model="roleLens"
-            class="text-sm rounded-md border border-autobot-border bg-autobot-bg-card px-2 py-1 text-autobot-text-primary"
+            class="text-sm rounded-md border border-autobot-border bg-autobot-bg-input px-2 py-1 text-autobot-text-primary"
             data-testid="role-lens-select"
             :aria-label="t('llc.orgChart.roleLensLabel')"
           >
@@ -976,7 +976,7 @@ onMounted(() => {
           <select
             id="org-team-filter"
             v-model="teamFilter"
-            class="text-sm rounded-md border border-autobot-border bg-autobot-bg-card px-2 py-1 text-autobot-text-primary"
+            class="text-sm rounded-md border border-autobot-border bg-autobot-bg-input px-2 py-1 text-autobot-text-primary"
             data-testid="team-filter-select"
             :aria-label="t('llc.orgChart.teamFilterLabel')"
           >
@@ -1002,7 +1002,7 @@ onMounted(() => {
           <select
             id="org-tool-filter"
             v-model="toolFilter"
-            class="text-sm rounded-md border border-autobot-border bg-autobot-bg-card px-2 py-1 text-autobot-text-primary"
+            class="text-sm rounded-md border border-autobot-border bg-autobot-bg-input px-2 py-1 text-autobot-text-primary"
             data-testid="tool-filter-select"
             :aria-label="t('llc.orgChart.toolFilterLabel')"
           >

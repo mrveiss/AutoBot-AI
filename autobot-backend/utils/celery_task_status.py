@@ -19,6 +19,8 @@ from typing import Any, Dict
 from celery.result import AsyncResult
 from fastapi import HTTPException
 
+from autobot_shared.redis_utils import decode_redis_value
+
 # ---------------------------------------------------------------------------
 # Helpers for latest-task-id tracking (replaces BackgroundTaskManager
 # ``latest_result`` cache; stores only the Celery task ID in Redis)
@@ -54,7 +56,7 @@ async def get_latest_task_result(prefix: str) -> Dict[str, Any] | None:
         raw = await redis.get(f"{prefix}latest_task_id")
         if not raw:
             return None
-        task_id = raw.decode() if isinstance(raw, bytes) else raw
+        task_id = decode_redis_value(raw)
         result = AsyncResult(task_id)
         status = celery_result_to_status(result)
         if status and status["status"] == "completed" and status["result"]:

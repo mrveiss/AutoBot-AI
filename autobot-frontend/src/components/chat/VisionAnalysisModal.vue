@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseButton, httpErrorText, isHttpError, saveTextFile } from '@autobot/ui'
+import { BaseButton, BaseModal, httpErrorText, isHttpError, saveTextFile } from '@autobot/ui'
 /**
  * VisionAnalysisModal — Modal dialog for image analysis from the chat input.
  *
@@ -138,19 +138,14 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="vision-modal-overlay" @click.self="emit('close')">
-    <div class="vision-modal">
-      <!-- Header -->
-      <div class="modal-header">
-        <div class="header-title">
-          <Icon name="eye" />
-          <h3>{{ $t('chat.vision.title') }}</h3>
-        </div>
-        <button @click="emit('close')" class="btn-close">
-          <Icon name="times" />
-        </button>
-      </div>
-
+  <BaseModal
+    :model-value="true"
+    :title="$t('chat.vision.title')"
+    size="sm"
+    :width="640"
+    :close-label="$t('ui.modal.closeDialog')"
+    @close="emit('close')"
+  >
       <!-- Body -->
       <div class="modal-body">
         <!-- Upload Zone -->
@@ -209,7 +204,7 @@ onUnmounted(() => {
           @click="analyzeImage"
           :disabled="!selectedFile || processing"
         >
-          <i :class="processing ? 'fas fa-spinner fa-spin' : 'search'"></i>
+          <Icon :name="processing ? 'spinner' : 'search'" :spin="processing" />
           {{ processing ? $t('chat.vision.analyzing') : $t('chat.vision.analyzeImage') }}
         </BaseButton>
 
@@ -298,7 +293,7 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- Footer -->
+    <template #actions>
       <div class="modal-footer">
         <BaseButton variant="secondary" size="sm" @click="exportResults" :disabled="!analysisResult">
           <Icon name="download" /> {{ $t('chat.vision.exportJson') }}
@@ -313,80 +308,13 @@ onUnmounted(() => {
           </BaseButton>
         </div>
       </div>
-    </div>
-  </div>
+    </template>
+  </BaseModal>
 </template>
 
 <style scoped>
-.vision-modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-modal);
-}
-
-.vision-modal {
-  background: var(--bg-secondary);
-  border-radius: var(--radius-xl);
-  width: 90%;
-  max-width: 640px;
-  max-height: 85vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  box-shadow: var(--shadow-2xl);
-}
-
-/* Header */
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--spacing-4) var(--spacing-5);
-  border-bottom: 1px solid var(--border-default);
-}
-
-.header-title {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-}
-
-.header-title i {
-  color: var(--color-primary);
-  font-size: var(--text-lg);
-}
-
-.header-title h3 {
-  margin: var(--spacing-0);
-  font-size: var(--text-base);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.btn-close {
-  padding: var(--spacing-2);
-  background: none;
-  border: none;
-  color: var(--text-tertiary);
-  cursor: pointer;
-  border-radius: var(--radius-md);
-  transition: all var(--duration-150);
-}
-
-.btn-close:hover {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-}
-
 /* Body */
 .modal-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: var(--spacing-5);
   display: flex;
   flex-direction: column;
   gap: var(--spacing-4);
@@ -425,12 +353,12 @@ onUnmounted(() => {
   flex-direction: column;
   align-items: center;
   gap: var(--spacing-2);
-  color: var(--text-tertiary);
+  color: var(--text-muted);
 }
 
-.drop-placeholder i {
-  font-size: var(--text-4xl);
-  color: var(--text-muted);
+.drop-placeholder .icon {
+  width: var(--text-4xl);
+  height: var(--text-4xl);
 }
 
 .drop-placeholder p {
@@ -490,7 +418,7 @@ onUnmounted(() => {
 
 .btn-clear:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Options */
@@ -543,7 +471,7 @@ onUnmounted(() => {
   background: var(--color-error-bg);
   border: 1px solid var(--color-error-border, var(--color-error));
   border-radius: var(--radius-lg);
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: var(--text-sm);
 }
 
@@ -671,8 +599,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--spacing-3-5) var(--spacing-5);
-  border-top: 1px solid var(--border-default);
+  width: 100%;
 }
 
 .footer-right {

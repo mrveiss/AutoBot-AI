@@ -67,7 +67,11 @@ def _service(deployment):
 
 
 def _expected() -> dict:
-    return {"backend_port": config.port.backend, "backend_nginx_port": config.tls.backend_tls_port}
+    return {
+        "backend_port": config.port.backend,
+        "backend_nginx_port": config.tls.backend_tls_port,
+        "redis_port": config.port.redis,
+    }
 
 
 def test_shared_builder_names_the_host_and_both_ports() -> None:
@@ -77,7 +81,10 @@ def test_shared_builder_names_the_host_and_both_ports() -> None:
 
 
 def test_frontend_role_deploy_command_carries_both_ports_from_the_ssot(deployment) -> None:
-    cmd = _service(deployment)._build_ansible_base_command(Path("deploy.yml"), "node-a", ["frontend"])
+    cmd = _service(deployment)._build_ansible_base_command(
+        Path("deploy.yml"), Path("inventory.yml"), "node-a", ["frontend"]
+    )
+    assert cmd[2:4] == ["-i", "inventory.yml"]
     assert "target_roles=frontend" in cmd
     assert _ports_in(cmd) == _expected()
 

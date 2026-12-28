@@ -148,8 +148,6 @@ from api.schemas_terminal import (
     TerminalSystemStatusResponse,
 )
 from api.system_health import ComponentHealth, register_health_probe
-
-# Import handler classes (extracted from this file - Issue #210)
 from api.terminal_handlers import TerminalWebSocket, session_manager
 
 # SSH terminal support lives in api/terminal_ssh.py (#14959). The stub handler,
@@ -168,6 +166,9 @@ from api.terminal_ssh import (
 # Tool management router, extracted from this file (#185).
 from api.terminal_tools import router as tools_router
 
+# Import handler classes (extracted from this file - Issue #210)
+from api.terminal_workspace import require_terminal_chat_owner, terminal_principal
+
 # Import models from dedicated module (Issue #185 - split oversized files)
 # Response schemas for OpenAPI documentation and response validation
 from api.ws_security import enforce_ws_origin, enforce_ws_terminal_auth
@@ -178,15 +179,15 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import LOG_MASK
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.status_enums import CommandRisk
+from autobot_shared.subprocess_reap import communicate_or_kill
 from autobot_shared.websocket_subprotocol import accept_websocket
 from constants.error_constants import ERR_SESSION_NOT_FOUND
 from constants.terminal_constants import MODERATE_RISK_PATTERNS, RISKY_COMMAND_PATTERNS
 from security.session_ownership import build_owner_metadata
 from services.agent_terminal.utils import command_assessment_payload
 from services.simple_pty import simple_pty_manager
-
-# Import terminal secrets service for SSH key integration (Issue #211)
 from services.terminal_secrets_service import get_terminal_secrets_service
 
 logger = get_logger(__name__)
@@ -214,6 +215,7 @@ admin_router.include_router(tools_router, prefix="/terminal")
 )
 async def create_terminal_session(
     request: TerminalSessionRequest,
+    http_request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     """Create a new terminal session with enhanced security options.
@@ -229,10 +231,13 @@ async def create_terminal_session(
     # which is display metadata only. build_owner_metadata is the one builder
     # every ownership-stamping path uses (security/session_ownership.py).
     owner = build_owner_metadata(current_user).get("owner")
+    await require_terminal_chat_owner(http_request, request.conversation_id, owner)
     session_config = {
         "session_id": session_id,
         "user_id": request.user_id,
         "owner": owner,
+        "org_id": current_user.get("org_id"),  # the authenticated principal's ids, for a terminal with no chat (#23105)
+        "principal_id": build_owner_metadata(current_user).get("user_id"),
         "conversation_id": (request.conversation_id),  # For linking chat to terminal logging
         "chat_id": request.chat_id,  # For chat-scoped SSH keys (Issue #211)
         "security_level": request.security_level,
@@ -262,7 +267,7 @@ async def create_terminal_session(
                 ssh_key_result.get("keys_loaded", 0),
             )
         except Exception as e:
-            logger.warning("Failed to setup SSH keys for session %s: %s", session_id, e)
+            logger.warning("Failed to setup SSH keys for session %s: %s", session_id, describe_failure(e))
             ssh_key_result = {"error": "Internal server error"}
 
     logger.info("Created terminal session: %s", session_id)
@@ -373,7 +378,7 @@ async def delete_terminal_session(
         terminal_secrets = get_terminal_secrets_service()
         await terminal_secrets.cleanup_session_keys(session_id)
     except Exception as e:
-        logger.warning("Failed to cleanup SSH keys for session %s: %s", session_id, e)
+        logger.warning("Failed to cleanup SSH keys for session %s: %s", session_id, describe_failure(e))
 
     # Remove session configuration
     del session_manager.session_configs[session_id]
@@ -425,7 +430,7 @@ async def setup_ssh_keys(
         )
         return result
     except Exception as e:
-        logger.error("Failed to setup SSH keys: %s", e)
+        logger.error("Failed to setup SSH keys: %s", describe_failure(e))
         raise HTTPException(status_code=500, detail="SSH key setup failed")
 
 
@@ -666,7 +671,7 @@ async def get_terminal_command_history(
         }
 
     # Get command history from active terminal
-    history = session_manager.get_command_history(session_id)
+    history = await session_manager.get_command_history(session_id)
 
     return {
         "session_id": session_id,
@@ -748,14 +753,7 @@ async def _init_terminal_handler(
     manager. Callers must resolve `config` via _lookup_terminal_session first
     -- this never defaults a security level for a session that does not
     exist, only for a known field missing on a real config.
-
-    Args:
-        websocket: Active WebSocket connection
-        session_id: Session identifier
-        config: Validated session config (existence + ownership already checked)
-
-    Returns:
-        Started TerminalWebSocket instance
+    Returns the started TerminalWebSocket; ``config`` is already validated (existence + ownership).
     """
     security_level = SecurityLevel(config.get("security_level", SecurityLevel.STANDARD.value))
     conversation_id = config.get("conversation_id")
@@ -769,7 +767,9 @@ async def _init_terminal_handler(
     except Exception as e:
         logger.warning("Could not get Redis client for terminal logging: %s", e)
 
-    terminal = TerminalWebSocket(websocket, session_id, security_level, conversation_id, redis_client)
+    terminal = TerminalWebSocket(
+        websocket, session_id, security_level, conversation_id, redis_client, **terminal_principal(config)
+    )
     session_manager.add_connection(session_id, terminal)
     await terminal.start()
     return terminal
@@ -1252,11 +1252,9 @@ async def admin_execute_command(body: AdminExecuteRequest) -> AdminExecuteRespon
         return _admin_failure(safe_http_detail(exc, "Invalid command syntax"))
     try:
         proc = await asyncio.create_subprocess_exec(
-            *cmd_parts,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            *cmd_parts, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
-        stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=_ADMIN_COMMAND_TIMEOUT_S)
+        stdout_b, stderr_b = await communicate_or_kill(proc, timeout=_ADMIN_COMMAND_TIMEOUT_S)
         return {
             "stdout": stdout_b.decode("utf-8", errors="replace"),
             "stderr": stderr_b.decode("utf-8", errors="replace"),

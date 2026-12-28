@@ -9,31 +9,38 @@ Issue #3243: Ingests audio/video content into the knowledge base by:
   1. Accepting a local audio/video file path, a YouTube URL, or a direct
      audio URL.
   2. Extracting audio via yt-dlp (YouTube/remote) or direct read (local).
-  3. Transcribing via Whisper — NPU-accelerated where available, CPU fallback.
+  3. Transcribing via the canonical pinned Whisper pipeline (media.audio.pipeline),
+     after measuring the recording's energy. No NPU route and no second engine (#20604, #23678).
   4. Feeding the transcription through the standard ECL pipeline so it lands
      in ChromaDB with timestamp-anchored chunk metadata.
 
 Supported source types
   - Local files: mp3, wav, m4a, ogg, flac, mp4, mkv, webm
-  - YouTube URLs: https://www.youtube.com/watch?v=...  or  https://youtu.be/...
+  - YouTube URLs: the full watch address or the short youtu.be form
   - Direct audio URLs: any http/https link with an audio/video extension
 
 Configuration keys (all under ConnectorConfig.config):
   sources (list[str]):        File paths or URLs to ingest.
-  whisper_model (str):        Whisper model size. Default "base".
+  whisper_model (str):        Accepted for compatibility and validated against the known sizes; the pinned
+                              pipeline's size is what transcribes, whatever is requested.
   language (str|None):        ISO-639-1 hint, e.g. "en".  None = auto-detect.
-  npu_timeout (float):        Seconds to wait for NPU transcription. Default 120.
+  npu_timeout (float):        Least seconds allowed for transcribing one piece of a recording (key
+                              name kept for existing configs). Default 120.
 """
 
+import asyncio
 import hashlib
 import os
 import re
 import tempfile
+import threading
 from datetime import datetime, timezone
-from typing import List
+from typing import TYPE_CHECKING, List
 
+from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import SecurityConstants
+from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_SIZE, whisper_size
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import AbstractConnector
 from knowledge.connectors.models import (
@@ -43,7 +50,9 @@ from knowledge.connectors.models import (
     SourceInfo,
 )
 from knowledge.connectors.registry import ConnectorRegistry
-from voice_processing.hallucination_filter import is_silence_hallucination
+
+if TYPE_CHECKING:
+    from media.audio.chunked_transcription import PieceTranscript
 
 logger = get_logger(__name__)
 
@@ -61,6 +70,11 @@ _MEDIA_EXTS = SecurityConstants.ALLOWED_AUDIO_EXTENSIONS  # one set, no connecto
 _YT_PATTERN = re.compile(r"(https?://)?(www\.)?(youtube\.com/watch\?v=|youtu\.be/)[\w\-]+")
 
 
+def _download_stall_seconds() -> float:
+    """Longest a download may go without receiving anything; there is no limit on its total time (#23731)."""
+    return float(env("AUTOBOT_MEDIA_DOWNLOAD_STALL_SECONDS"))
+
+
 def _is_youtube_url(url: str) -> bool:
     return bool(_YT_PATTERN.match(url))
 
@@ -71,127 +85,123 @@ def _source_id_for(path_or_url: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Whisper helpers
+# Transcription
 # ---------------------------------------------------------------------------
 
 
-async def _transcribe_with_npu(
-    audio_path: str,
-    model_name: str,
-    language: str | None,
-    timeout: float,
-) -> str | None:
-    """Attempt transcription via the NPU worker. Returns None on failure."""
-    try:
-        from services.npu_client import get_npu_client
-
-        client = get_npu_client()
-        if not await client.is_available():
-            return None
-        result = await client.transcribe_audio(
-            audio_path=audio_path,
-            model=model_name,
-            language=language,
-            timeout=timeout,
-        )
-        return result
-    except Exception as exc:
-        logger.warning("NPU transcription failed, will fall back to CPU: %s", exc)
-        return None
+class SpeechModelUnavailableError(RuntimeError):
+    """The pinned pipeline could not transcribe; nothing is ingested."""
 
 
-def _transcribe_with_whisper_cpu(
-    audio_path: str,
-    model_name: str,
-    language: str | None,
-) -> str:
-    """Transcribe using the local whisper package (CPU). Raises on failure."""
-    try:
-        import whisper  # type: ignore[import-untyped]
-    except ImportError as exc:
-        raise RuntimeError("whisper package not installed.  Run: pip install openai-whisper") from exc
+async def _transcribe_with_pipeline(audio_path: str, language: str | None, timeout: float) -> "PieceTranscript":
+    """Transcribe on this node with the one pinned pipeline, piece by piece, behind an acoustic silence check.
 
-    # Not revision-pinned, on purpose (#17780, #17778): this is the one backend that
-    # exposes no_speech_prob (see _mean_no_speech_prob), which the transformers
-    # pipeline cannot supply, and openai-whisper downloads weights by model name
-    # from its own CDN -- there is no HuggingFace revision to pin.
-    model = whisper.load_model(model_name)
-    options: dict = {}
-    if language:
-        options["language"] = language
-    result = model.transcribe(audio_path, **options)
-    return _reject_hallucinated_transcript(result, language)
-
-
-def _mean_no_speech_prob(result: dict) -> float | None:
-    """Average no_speech_prob across segments, or None when unavailable.
-
-    openai-whisper is the one STT backend in the tree that reports this; the
-    transformers ASR pipeline used by the live voice route does not, which is
-    why the other call sites gate on audio energy instead (#13104).
+    The pipeline returns text only (no ``no_speech_prob``), so the energy of the recording is measured first.
+    A recording that cannot be measured raises ``UnmeasurableAudioError``: unchecked text is never ingested.
+    *timeout* is the least time allowed for one piece, not counting the wait for the model.
     """
-    segments = result.get("segments") or []
-    probs = [seg["no_speech_prob"] for seg in segments if isinstance(seg, dict) and "no_speech_prob" in seg]
-    if not probs:
-        return None
-    return sum(probs) / len(probs)
+    # Imported here, not at module level: the registry loads this module for every connector-type listing, and the
+    # media.audio and voice_processing package __init__s pull the decode and speech stacks (#17138).
+    from media.audio.chunked_transcription import transcribe_in_pieces
+    from media.audio.pipeline import TranscriptionEngineHung
+    from media.audio.recording_energy import decode_and_measure
+    from media.audio.work_dir import decode_work_dir
+
+    with decode_work_dir() as work_dir:
+        wav_path, energy = await decode_and_measure(audio_path, work_dir)
+        try:
+            transcript = await transcribe_in_pieces(
+                wav_path,
+                energy,
+                language=language or "",
+                piece_timeout=max(timeout, float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS"))),
+                keep=lambda piece, rms: _reject_hallucinated_transcript(piece, language, rms),
+            )
+        except TranscriptionEngineHung as exc:  # #23121
+            raise SpeechModelUnavailableError(str(exc)) from exc
+    if transcript is None:
+        raise SpeechModelUnavailableError("The speech recognition model could not be loaded; see the backend log")
+    return transcript
 
 
-def _reject_hallucinated_transcript(result: dict, language: str | None) -> str:
+def _reject_hallucinated_transcript(text: str, language: str | None, rms: float) -> str:
     """Blank a transcript Whisper hallucinated from silence (#13104).
 
     Ingesting a phantom sentence puts text in the knowledge base that no source
     ever contained, so the same filter applies here as on the live voice route.
     """
-    text = result.get("text", "")
-    detected = result.get("language") or language
-    if is_silence_hallucination(text, detected, no_speech_prob=_mean_no_speech_prob(result)):
+    from voice_processing.hallucination_filter import is_silence_hallucination
+
+    if is_silence_hallucination(text, language, rms=rms):
         logger.info("Discarded hallucinated audio transcript before ingestion: %r", text)
         return ""
     return text
 
 
-async def _download_audio_yt_dlp(url: str, dest_dir: str) -> str:
-    """Download audio track from a YouTube/remote URL via yt-dlp.
+class _DownloadAbandoned(RuntimeError):
+    """Raised inside the yt-dlp thread once nothing waits for the download any more."""
 
-    Returns the path to the downloaded audio file.
-    Raises RuntimeError if yt-dlp is not installed or download fails.
+
+def _refuse_live_stream(info: dict, *, incomplete: bool = False) -> str | None:
+    """A broadcast that is still running may never end, so it is not a recording to transcribe."""
+    if info.get("is_live"):
+        raise RuntimeError("This is a live broadcast; it can be transcribed once it has ended")
+    return None
+
+
+def _run_yt_dlp(url: str, dest_dir: str, stop: threading.Event) -> str:
+    """Download the best audio of *url* into *dest_dir*; returns the file. BLOCKING.
+
+    No postprocessor and no fix-up: the file is decoded afterwards by our own ffmpeg, under its stall limit
+    and the disk reserve.
     """
     try:
         import yt_dlp  # type: ignore[import-untyped]
     except ImportError as exc:
         raise RuntimeError("yt-dlp not installed.  Run: pip install yt-dlp") from exc
 
-    output_template = os.path.join(dest_dir, "%(id)s.%(ext)s")
+    from media.audio.disk_reserve import require_disk_reserve
+
+    def check(_progress: dict) -> None:
+        if stop.is_set():
+            raise _DownloadAbandoned("The download was cancelled")
+        require_disk_reserve(dest_dir)
+
     ydl_opts = {
         "format": "bestaudio/best",
-        "outtmpl": output_template,
+        "outtmpl": os.path.join(dest_dir, "%(id)s.%(ext)s"),
         "quiet": True,
         "no_warnings": True,
-        "postprocessors": [
-            {
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "mp3",
-                "preferredquality": "128",
-            }
-        ],
+        "fixup": "never",
+        "noplaylist": True,  # a link to one video in a playlist means that video
+        "socket_timeout": _download_stall_seconds(),
+        "progress_hooks": [check],
+        "match_filter": _refuse_live_stream,
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        video_id = info.get("id", "audio")
-
-    # yt-dlp renames the file after post-processing
-    expected = os.path.join(dest_dir, f"{video_id}.mp3")
-    if os.path.exists(expected):
-        return expected
-
-    # Fallback: find any audio file in the temp dir
-    for fname in os.listdir(dest_dir):
-        fpath = os.path.join(dest_dir, fname)
-        if os.path.splitext(fname)[1] in _MEDIA_EXTS:
-            return fpath
-
+        ydl.extract_info(url, download=True)
+    for fname in sorted(os.listdir(dest_dir)):
+        if not fname.endswith((".part", ".ytdl")):
+            return os.path.join(dest_dir, fname)
     raise RuntimeError(f"yt-dlp completed but no audio file found in {dest_dir}")
+
+
+async def _download_audio_yt_dlp(url: str, dest_dir: str) -> str:
+    """Download audio track from a YouTube/remote URL via yt-dlp, off the event loop.
+
+    Returns the path to the downloaded audio file.
+    Raises RuntimeError if yt-dlp is not installed or download fails. A cancelled caller stops the download
+    at its next block, and waits for the thread so that *dest_dir* is not removed under it.
+    """
+    stop = threading.Event()
+    work = asyncio.ensure_future(asyncio.to_thread(_run_yt_dlp, url, dest_dir, stop))
+    work.add_done_callback(lambda task: task.cancelled() or task.exception())
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        stop.set()
+        await asyncio.wait({work})
+        raise
 
 
 def _extract_yt_metadata(url: str) -> dict:
@@ -199,7 +209,8 @@ def _extract_yt_metadata(url: str) -> dict:
     try:
         import yt_dlp  # type: ignore[import-untyped]
 
-        ydl_opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+        ydl_opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True}
+        ydl_opts["socket_timeout"] = _download_stall_seconds()
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
             return {
@@ -225,21 +236,21 @@ class AudioConnector(AbstractConnector):
 
     Config keys (all under ConnectorConfig.config):
         sources (list[str]):   File paths or URLs to process.
-        whisper_model (str):   Whisper model size ("tiny", "base", "small", …).
+        whisper_model (str):   Validated, but the pinned size is used.
         language (str|None):   Language hint. None = auto-detect.
-        npu_timeout (float):   Seconds to wait for NPU worker. Default 120.
+        npu_timeout (float):   Least seconds allowed for one piece. Default 120.
     """
 
     connector_type = "audio"
     # Issue #4421: zero-config — local files or public YouTube/media URLs; no
-    # credentials required.  Whisper models run on NPU/CPU.
+    # credentials required.  The pinned Whisper model runs on this node.
     tier = 0
 
     def __init__(self, config: ConnectorConfig) -> None:
         super().__init__(config)
         cfg = config.config
         self._sources: List[str] = cfg.get("sources", [])
-        self._whisper_model: str = cfg.get("whisper_model", "base")
+        self._whisper_model: str = whisper_size(cfg.get("whisper_model"))
         self._language: str | None = cfg.get("language") or None
         self._npu_timeout: float = float(cfg.get("npu_timeout", 120.0))
 
@@ -333,48 +344,56 @@ class AudioConnector(AbstractConnector):
             transcript = await self._run_transcription(audio_path)
 
         metadata = _build_metadata(source, extra_meta)
+        if transcript.no_speech:
+            metadata["no_speech"] = transcript.no_speech_text()
         return ContentResult(
             source_id=source_id,
-            content=transcript,
+            content=transcript.text,
             content_type="text/plain",
             metadata=metadata,
         )
 
     async def _resolve_remote(self, url: str, tmp_dir: str) -> "tuple[str, dict]":
         """Download remote URL to tmp_dir.  Returns (audio_path, extra_metadata)."""
-        if _is_youtube_url(url):
-            extra_meta = _extract_yt_metadata(url)
-            audio_path = await _download_audio_yt_dlp(url, tmp_dir)
-        else:
-            audio_path = await _download_direct_url(url, tmp_dir)
-            extra_meta = {}
-        return audio_path, extra_meta
+        return await download_source(url, tmp_dir)
 
-    async def _run_transcription(self, audio_path: str) -> str:
-        """Try NPU transcription; fall back to CPU Whisper."""
-        transcript = await _transcribe_with_npu(
-            audio_path=audio_path,
-            model_name=self._whisper_model,
-            language=self._language,
-            timeout=self._npu_timeout,
-        )
-        if not transcript:
-            logger.info(
-                "Falling back to CPU Whisper (model=%s) for %s",
+    async def _run_transcription(self, audio_path: str) -> "PieceTranscript":
+        """Transcribe with the pinned pipeline; empty text means the silence check found no speech.
+
+        ``whisper_model`` is still accepted (validated at construction) but selects no other engine: every
+        recording is transcribed with the pinned size.
+        """
+        if self._whisper_model != SPEECH_TO_TEXT_SIZE:
+            logger.warning(
+                "whisper_model=%s was requested; transcribing with the pinned %s model",
                 self._whisper_model,
-                audio_path,
+                SPEECH_TO_TEXT_SIZE,
             )
-            transcript = _transcribe_with_whisper_cpu(
-                audio_path=audio_path,
-                model_name=self._whisper_model,
-                language=self._language,
-            )
-        return transcript.strip()
+        return await _transcribe_with_pipeline(audio_path, self._language, self._npu_timeout)
 
 
 # ---------------------------------------------------------------------------
 # Private helpers
 # ---------------------------------------------------------------------------
+
+
+async def _save_while_progressing(resp, dest_path: str, stall: float) -> None:
+    """Write the body of *resp* to *dest_path*, block by block, while it keeps arriving and the disk has room."""
+    from media.audio.disk_reserve import require_disk_reserve
+
+    directory = os.path.dirname(dest_path)
+    require_disk_reserve(directory, resp.content_length or 0)
+    blocks = resp.content.iter_chunked(65536).__aiter__()
+    with open(dest_path, "wb", encoding=None) as fh:  # type: ignore[call-overload]
+        while True:
+            try:
+                chunk = await asyncio.wait_for(blocks.__anext__(), stall)
+            except StopAsyncIteration:
+                return
+            except asyncio.TimeoutError:
+                raise asyncio.TimeoutError(f"The download sent nothing for {stall:.0f}s") from None
+            require_disk_reserve(directory, len(chunk))
+            fh.write(chunk)
 
 
 async def _download_direct_url(url: str, dest_dir: str) -> str:
@@ -386,18 +405,24 @@ async def _download_direct_url(url: str, dest_dir: str) -> str:
 
     filename = os.path.basename(url.split("?")[0]) or "audio.mp3"
     dest_path = os.path.join(dest_dir, filename)
+    stall = _download_stall_seconds()
+    timeout = aiohttp.ClientTimeout(total=None, sock_connect=stall, sock_read=stall)
 
     # *url* is an arbitrary download target, not operator config — public-only,
     # so the instance-host opt-in can never extend to it (#13625, Rule 8).
-    async with get_http_client().tracked_request(
-        "GET", url, timeout=aiohttp.ClientTimeout(total=300), guard_egress=CONTENT_URL_EGRESS
-    ) as resp:
+    async with get_http_client().tracked_request("GET", url, timeout=timeout, guard_egress=CONTENT_URL_EGRESS) as resp:
         if resp.status != 200:
             raise RuntimeError(f"Failed to download {url}: HTTP {resp.status}")
-        with open(dest_path, "wb", encoding=None) as fh:  # type: ignore[call-overload]
-            async for chunk in resp.content.iter_chunked(65536):
-                fh.write(chunk)
+        await _save_while_progressing(resp, dest_path, stall)
     return dest_path
+
+
+async def download_source(url: str, dest_dir: str) -> "tuple[str, dict]":
+    """The media file of *url* in *dest_dir*, and what is known about it (#23731)."""
+    if _is_youtube_url(url):
+        extra_meta = await asyncio.to_thread(_extract_yt_metadata, url)
+        return await _download_audio_yt_dlp(url, dest_dir), extra_meta
+    return await _download_direct_url(url, dest_dir), {}
 
 
 def _validate_local_path(path: str) -> None:

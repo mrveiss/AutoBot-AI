@@ -72,6 +72,10 @@ _EVENT_TERM = re.compile(r"github\.event_name (!=|==) '([\w-]+)'")
 _OFF_PULL_REQUEST = "inputs.pr_number == ''"
 #: Since #20825 a pull-request run is a dispatch that carries `pr_number`; the term is true off pull requests.
 _PR_MODE_TERM = re.compile(r"inputs\.pr_number (!=|==) ''")
+#: #22975: a stack run (refs/heads/stack/*) is a landing test, so the issue steps skip it; the reader runs evaluated
+#: here are scheduled runs on the default branch, so `github.ref` is main's.
+_REF_PREFIX_TERM = re.compile(r"(!?)startsWith\(github\.ref, '([^']+)'\)")
+_RUN_REF = "refs/heads/main"
 
 
 @dataclass(frozen=True)
@@ -416,6 +420,9 @@ def _evaluate(term: str, step_id: str, rc: str, event: str) -> bool:
     pr_mode = _PR_MODE_TERM.fullmatch(term)
     if pr_mode:  # `event == "pull_request"` stands for a dispatched pull request run
         return (event != "pull_request") is (pr_mode.group(1) == "==")
+    ref_term = _REF_PREFIX_TERM.fullmatch(term)
+    if ref_term:
+        return _RUN_REF.startswith(ref_term.group(2)) is not bool(ref_term.group(1))
     event_term = _EVENT_TERM.fullmatch(term)
     assert event_term, f"cannot evaluate the gate term {term!r}; extend _evaluate rather than guess"
     return (event != event_term.group(2)) is (event_term.group(1) == "!=")

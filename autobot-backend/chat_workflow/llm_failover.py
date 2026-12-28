@@ -61,6 +61,7 @@ from llm_shared.provider_error_category import (
     failure_from_status,
 )
 from llm_shared.types import LLMType
+from services.llm_default_route import switch_allows
 
 from .attachment_context import NOTICE_TYPE, send_point_notices
 from .llm_provider import configured_provider
@@ -112,12 +113,16 @@ def _build_request(call: IterationCall) -> LLMRequest:
         temperature=options["temperature"],
         top_p=options["top_p"],
         max_tokens=options.get("num_predict"),  # the reply cap the budget reserved: also sizes the hop check (#21864)
+        max_tokens_explicit=options.get("num_predict") is not None,  # a real cap: the hop sends it on (#23416)
         metadata={"conversation_id": ctx.session_id},
     )
 
 
 async def _recover(call: IterationCall, failure: ProviderFailure, *, acted: bool, held: bool) -> Optional[LLMResponse]:
     """Ask the coordinator for the answer from the next model; ``None`` = surface the original error."""
+    if not await switch_allows(configured_provider().value):  # #23730: its chains start at the configured one
+        logger.info("failover: the provider was switched away from the configured one, or cannot be read -- no hop")
+        return None
     try:
         response = await get_fallback_coordinator().fail_over(
             _build_request(call), get_provider_registry(), failure, acted=acted, held=held

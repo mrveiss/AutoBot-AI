@@ -22,7 +22,7 @@ from api.redis_mcp.tools import get_all_tools
 router_module = importlib.import_module("api.redis_mcp.router")
 
 USER = {"user_id": "u1", "role": "user"}
-ADMIN = {"user_id": "a1", "role": "admin"}
+ADMIN = {"user_id": "a1", "role": "admin", "auth_method": "jwt"}
 FACT = "fact:abc"
 AGENT_KEY = "autobot:agent:note"
 KEY_TOOLS = {

@@ -7,26 +7,18 @@ script (``fresh_setup``) drives real Redis flush/index-drop calls and a real
 ``KnowledgeBase``, which is out of scope for a fake-client unit test.
 """
 
-import importlib.util
 import pathlib
 import sys
 import types
 
 import pytest
 
+from autobot_shared.testkit.module_loader import load_module_from_path
+
 _MODULE_PATH = pathlib.Path(__file__).with_name("fresh_kb_setup.py")
 
 
-def _load_module():
-    """Import fresh_kb_setup by path — its directory is not a package."""
-    spec = importlib.util.spec_from_file_location("setup_knowledge_fresh_kb_setup", _MODULE_PATH)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["setup_knowledge_fresh_kb_setup"] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-fresh_kb_setup = _load_module()
+fresh_kb_setup = load_module_from_path("setup_knowledge_fresh_kb_setup", _MODULE_PATH)
 
 
 class FakeRedis:

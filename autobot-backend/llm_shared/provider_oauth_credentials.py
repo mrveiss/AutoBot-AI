@@ -24,9 +24,11 @@ single-flight and backed off on failure (``provider_token_refresh``); an
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
+from autobot_shared.http_egress_guard import EgressBlockedError
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.redaction import safe_log_text
 
 from .llm_oauth_registry import (
     LLM_OAUTH_PROVIDER_LABELS,
@@ -47,8 +49,15 @@ from .provider_auth import (
     org_vault_subject,
     user_vault_subject,
 )
-from .provider_token_refresh import RefreshWaitTimeout, is_backed_off, mark_unusable, single_flight_refresh
-from .run_credentials import get_llm_principal
+from .provider_egress import assert_provider_egress_allowed
+from .provider_token_refresh import (
+    RefreshNotSent,
+    RefreshWaitTimeout,
+    is_backed_off,
+    mark_unusable,
+    single_flight_refresh,
+)
+from .run_credentials import get_llm_principal, note_answering_credential
 
 logger = get_logger(__name__)
 
@@ -141,22 +150,45 @@ async def _mark_needs_reauth(session: Any, provider_name: str, subject: str) -> 
         await session.rollback()
 
 
+async def _rollback_quietly(session: Any) -> None:
+    """Roll back; a failure to do so is logged, so it cannot replace the error being reported."""
+    try:
+        await session.rollback()
+    except Exception as exc:  # the connection is gone: the next read on this session reports it
+        logger.warning("sign-in lookup: rollback failed (%s)", type(exc).__name__)
+
+
 def _refresher(session: Any, auth: OAuthAuth, provider_name: str, subject: str):
-    """The (read_fresh, refresh) pair :func:`single_flight_refresh` runs for one subject."""
+    """The (read_fresh, refresh, on_revoked) calls :func:`single_flight_refresh` runs for one subject."""
 
     async def read_fresh() -> str | None:
         data = await _read(session, provider_name, subject)
         return data["access_token"] if _usable(data) and not auth.needs_refresh(data) else None
 
     async def refresh() -> str:
-        data = await _read(session, provider_name, subject)  # the latest pair: it may have rotated
+        try:
+            data = await _read(session, provider_name, subject)  # the latest pair: it may have rotated
+        except Exception as exc:  # nothing has been sent: the sign-in is not at fault
+            await _rollback_quietly(session)
+            raise RefreshNotSent(f"sign-in for {provider_name!r} could not be read ({type(exc).__name__})") from exc
         if not _usable(data) or not data.get("refresh_token"):
             raise TokenExpiredError(f"OAuth token for {provider_name!r} expired and cannot be refreshed")
-        token = await auth._refresh(session, data, data["refresh_token"])
-        await session.commit()  # visible to other workers before the lease is released
+        try:
+            token = await auth._refresh(session, data, data["refresh_token"])
+            await session.commit()  # visible to other workers before the lease is released
+        except ProviderAuthError:
+            raise
+        except Exception as exc:  # as a sign-in failure, the next source is tried
+            await _rollback_quietly(session)  # the next source is read on this session
+            raise ProviderAuthError(
+                f"sign-in for {provider_name!r}: refresh or save failed ({type(exc).__name__})"
+            ) from exc
         return token
 
-    return read_fresh, refresh
+    async def on_revoked() -> None:
+        await _mark_needs_reauth(session, provider_name, subject)
+
+    return read_fresh, refresh, on_revoked
 
 
 async def _token_for_subject(session: Any, provider_name: str, source: str, subject: str) -> str | None:
@@ -177,27 +209,37 @@ async def _token_for_subject(session: Any, provider_name: str, source: str, subj
         return None
     try:
         return await single_flight_refresh(provider_name, subject, *_refresher(session, auth, provider_name, subject))
-    except RefreshWaitTimeout as exc:
-        logger.warning("%s %s sign-in token: %s; trying the next source", provider_name, source, exc)
+    except (RefreshWaitTimeout, RefreshNotSent) as exc:  # nothing failed at the provider: no backoff
+        logger.warning("%s %s sign-in token: %s; trying the next source", provider_name, source, safe_log_text(exc))
         return None
     except TokenRevokedError:
         logger.warning("%s %s sign-in was revoked by the provider; it needs a new sign-in", provider_name, source)
-        await _mark_needs_reauth(session, provider_name, subject)
     except ProviderAuthError as exc:
-        logger.warning("%s %s sign-in token unusable (%s); trying the next source", provider_name, source, exc)
-    mark_unusable(provider_name, subject)
+        logger.warning(
+            "%s %s sign-in token unusable (%s); trying the next source", provider_name, source, safe_log_text(exc)
+        )
     return None
 
 
 async def first_usable_token(session: Any, provider_name: str, user_id: str, org_id: str) -> str | None:
-    """Walk :func:`candidate_subjects` and return the first usable token."""
+    """The token :func:`first_usable_sign_in` finds, or None. It is the one the send uses, so its subject is noted."""
+    found = await first_usable_sign_in(session, provider_name, user_id, org_id)
+    if found is None:
+        return None
+    subject, token = found
+    note_answering_credential(provider_name, subject)
+    return token
+
+
+async def first_usable_sign_in(session: Any, provider_name: str, user_id: str, org_id: str) -> tuple[str, str] | None:
+    """Walk :func:`candidate_subjects`; ``(subject, token)`` of the first usable one, or None."""
     for source, subject in candidate_subjects(user_id, org_id):
         if subject == LEGACY_SUBJECT and await _legacy_fallback_stopped(session, provider_name, org_id):
             break
         token = await _token_for_subject(session, provider_name, source, subject)
         if token:
             logger.debug("%s call uses the %s sign-in token", provider_name, source)
-            return token
+            return subject, token
     return None
 
 
@@ -206,8 +248,39 @@ def sign_in_configured(provider_name: str) -> bool:
     return provider_name in LLM_OAUTH_PROVIDER_LABELS and not missing_settings(build_provider(provider_name))
 
 
+async def sign_in_source(provider_name: str, address: Callable[[], str | None]) -> str | None:
+    """Whose credential a call for this task's principal runs on, for whoever wants to share its reply (#23876).
+
+    ``""`` is the configured API key; otherwise the vault subject of the organisation's (or the legacy system)
+    sign-in, never a token. None means do not share: the user holds a sign-in of their own, or the lookup failed, or
+    the external-API switch refuses a provider at *address*, so no token is looked up or refreshed for it.
+    It walks the same :func:`first_usable_sign_in` the send does, and reads nothing where sign-in is not configured.
+    """
+    user_id, org_id = request_principal()
+    try:
+        if not sign_in_configured(provider_name):
+            return ""
+        await assert_provider_egress_allowed(provider_name, address())
+        from user_management.database import db_session_context  # noqa: PLC0415  # heavy import
+
+        async with db_session_context() as session:
+            if user_id and _usable(await _read(session, provider_name, user_vault_subject(user_id))):
+                return None
+            found = await first_usable_sign_in(session, provider_name, "", org_id)
+    except EgressBlockedError:  # the call itself is refused: nothing to look up, nothing to share
+        return None
+    except Exception as exc:  # unknown source: the reply is then not shared
+        logger.warning("%s: the sign-in in use could not be told (%s)", provider_name, type(exc).__name__)
+        return None
+    return found[0] if found else ""
+
+
 async def resolve_signed_in_token(provider_name: str) -> str | None:
-    """The signed-in token for this call, or None to use the API key (see module docstring)."""
+    """The signed-in token for this call, or None to use the API key (see module docstring).
+
+    Which of the two it is, is noted for whoever wants to share the reply (#23876).
+    """
+    note_answering_credential(provider_name, "")  # the API key, until a sign-in is found
     if not sign_in_configured(provider_name):
         return None
     from user_management.database import db_session_context  # noqa: PLC0415  # heavy import
@@ -218,13 +291,16 @@ async def resolve_signed_in_token(provider_name: str) -> str | None:
             return await first_usable_token(session, provider_name, user_id, org_id)
     except Exception as exc:  # store unreachable: the API key path still works, so say so and use it
         logger.warning("%s sign-in token lookup failed (%s); using the API key", provider_name, type(exc).__name__)
+        note_answering_credential(provider_name, "")
         return None
 
 
 __all__ = [
     "candidate_subjects",
+    "first_usable_sign_in",
     "first_usable_token",
     "request_principal",
     "resolve_signed_in_token",
     "sign_in_configured",
+    "sign_in_source",
 ]

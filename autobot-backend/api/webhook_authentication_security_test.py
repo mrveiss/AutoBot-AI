@@ -330,6 +330,58 @@ class TestAlertManagerWebhookAuthentication:
             assert response.status_code == status.HTTP_200_OK
             assert response.json()["status"] == "success"
 
+    @pytest.mark.parametrize(
+        ("authorization", "expected"),
+        [
+            ("Bearer correct_secret_789", status.HTTP_200_OK),
+            ("bearer correct_secret_789", status.HTTP_200_OK),
+            ("Bearer wrong_secret_000", status.HTTP_403_FORBIDDEN),
+            ("Bearer ", status.HTTP_401_UNAUTHORIZED),
+            ("Basic correct_secret_789", status.HTTP_401_UNAUTHORIZED),
+        ],
+    )
+    def test_alertmanager_webhook_reads_the_bearer_form(
+        self, client, valid_alertmanager_payload, authorization, expected
+    ):
+        """#23809: a bearer credential is the only form the Alertmanager we install can send."""
+        with (
+            patch.dict(os.environ, {"ALERTMANAGER_WEBHOOK_SECRET": "correct_secret_789"}),
+            patch("api.alertmanager_webhook.ws_manager") as mock_ws,
+        ):
+            mock_ws.broadcast_update = AsyncMock()
+            response = client.post(
+                "/api/webhook/alertmanager",
+                json=valid_alertmanager_payload,
+                headers={"Authorization": authorization},
+            )
+        assert response.status_code == expected
+
+    def test_alertmanager_webhook_accepts_the_deploy_check(self, client):
+        """#23809: the monitoring role posts a group with no alerts; it must pass and show users nothing."""
+        payload = {
+            "version": "4",
+            "groupKey": "autobot-deploy-check",
+            "status": "resolved",
+            "receiver": "default",
+            "groupLabels": {},
+            "commonLabels": {},
+            "commonAnnotations": {},
+            "externalURL": "alertmanager",
+            "alerts": [],
+        }
+        with (
+            patch.dict(os.environ, {"ALERTMANAGER_WEBHOOK_SECRET": "correct_secret_789"}),
+            patch("api.alertmanager_webhook.ws_manager") as mock_ws,
+        ):
+            mock_ws.broadcast_update = AsyncMock()
+            response = client.post(
+                "/api/webhook/alertmanager",
+                json=payload,
+                headers={"Authorization": "Bearer correct_secret_789"},
+            )
+        assert response.status_code == status.HTTP_200_OK
+        mock_ws.broadcast_update.assert_not_called()
+
 
 class TestWebhookSecurityDocumentation:
     """Verify security documentation exists for webhook authentication"""

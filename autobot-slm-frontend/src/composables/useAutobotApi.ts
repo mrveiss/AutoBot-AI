@@ -36,10 +36,8 @@ export type { BudgetPoliciesList, BudgetPolicy, LLMActiveFallback, LLMFallbackCh
 
 // Type definitions for AutoBot API responses
 
-export interface SettingsResponse {
-  settings: Record<string, unknown>
-  last_modified: string
-}
+/** `GET /api/settings/` returns the whole (masked) config dict: one top-level key per section. */
+export type SettingsConfig = Record<string, unknown>
 
 export type UserCreate = components['schemas']['UserCreate']
 export type UserUpdate = components['schemas']['UserUpdate']
@@ -578,26 +576,13 @@ export function useAutobotApi() {
   // Settings API
   // =============================================================================
 
-  async function getSettings(): Promise<SettingsResponse> {
-    const response = await client.get<SettingsResponse>('/settings')
+  async function getSettings(): Promise<SettingsConfig> {
+    const response = await client.get<SettingsConfig>('/settings/')
     return response
   }
 
-  async function updateSettings(settings: Record<string, unknown>): Promise<SettingsResponse> {
-    const response = await client.post<SettingsResponse>('/settings/', settings)
-    return response
-  }
-
-  async function getSettingsSection(section: string): Promise<Record<string, unknown>> {
-    const response = await client.get<Record<string, unknown>>(`/settings/${section}`)
-    return response
-  }
-
-  async function updateSettingsSection(
-    section: string,
-    data: Record<string, unknown>
-  ): Promise<Record<string, unknown>> {
-    const response = await client.post<Record<string, unknown>>(`/settings/${section}`, data)
+  async function updateSettings(settings: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const response = await client.post<Record<string, unknown>>('/settings/', settings)
     return response
   }
 
@@ -736,9 +721,9 @@ export function useAutobotApi() {
     return response
   }
 
-  /** The main host contacts the worker at `url`, gives it an id and registers it. */
-  async function pairNPUWorker(data: { url: string; name?: string; enabled?: boolean }): Promise<void> {
-    await client.post('/npu/workers/pair', data)
+  /** The main host contacts the worker at `url` and registers it; answers with the text to show, e.g. an update notice. */
+  async function pairNPUWorker(data: { url: string; name?: string; enabled?: boolean }): Promise<string> {
+    return (await client.post<{ message: string }>('/npu/workers/pair', data)).message
   }
 
   async function testNPUWorker(workerId: string): Promise<NPUWorkerTestResult> {
@@ -754,20 +739,11 @@ export function useAutobotApi() {
   // Permission API
   // =============================================================================
 
-  // Rules are grouped by action and have no id: tool + pattern identify one (api/permissions.py).
+  // Read only (#23919). Rules are grouped by action and have no id (api/permissions.py).
   async function getPermissionRules(): Promise<PermissionRule[]> {
     const response = await client.get<Record<PermissionRule['action'], PermissionRule[]>>('/permissions/rules')
     const { allow = [], ask = [], deny = [] } = response
     return [...allow, ...ask, ...deny]
-  }
-
-  async function createPermissionRule(rule: PermissionRule): Promise<{ status: string; message: string }> {
-    const response = await client.post<{ status: string; message: string }>('/permissions/rules', rule)
-    return response
-  }
-
-  async function deletePermissionRule(rule: Pick<PermissionRule, 'tool' | 'pattern'>): Promise<void> {
-    await client.delete('/permissions/rules', { body: rule })
   }
 
   // =============================================================================
@@ -929,16 +905,6 @@ export function useAutobotApi() {
   // =============================================================================
   // Voice API
   // =============================================================================
-
-  // No route serves voice config (#18736 decides).
-  async function getVoiceConfig(): Promise<Record<string, unknown>> {
-    const response = await client.get<Record<string, unknown>>('/voice/config')
-    return response
-  }
-
-  async function updateVoiceConfig(config: Record<string, unknown>): Promise<void> {
-    await client.put('/voice/config', config)
-  }
 
   // The caller's role comes from the authenticated session; the form carries no role (#22143).
   async function voiceListen(): Promise<Record<string, unknown>> {
@@ -1706,8 +1672,6 @@ export function useAutobotApi() {
     // Settings
     getSettings,
     updateSettings,
-    getSettingsSection,
-    updateSettingsSection,
     // Users
     getUsers,
     createUser,
@@ -1738,8 +1702,6 @@ export function useAutobotApi() {
     restartNPUWorker,
     // Permissions
     getPermissionRules,
-    createPermissionRule,
-    deletePermissionRule,
     // Prompts
     getPromptTemplates,
     updatePromptTemplate,
@@ -1771,8 +1733,6 @@ export function useAutobotApi() {
     getSharedLinksAdmin,
     // Voice (Issue #835)
     voiceListen,
-    getVoiceConfig,
-    updateVoiceConfig,
     voiceSpeak,
     // LLM
     getLLMConfig,

@@ -138,7 +138,7 @@ record_install() {  # record_install <key> <value>, once (#18653)
     mkdir -p "$(dirname "${INSTALL_RECORD}")"
     grep -qxF "$1=$2" "${INSTALL_RECORD}" 2>/dev/null || echo "$1=$2" >> "${INSTALL_RECORD}"
 }
-pkg_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'ok installed'; }
+pkg_installed() { local st; st=$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null) && grep -q 'ok installed' <<<"${st}"; }
 apt_install_recorded() {  # <desc> <pkg>...: install; record only packages absent BEFORE (#18727)
     local desc="$1" p new=(); shift
     for p in "$@"; do pkg_installed "${p}" || new+=("${p}"); done
@@ -219,11 +219,11 @@ detect_local_ip() {
     # garble any curl command that interpolates the result.
     # On reinstall, always clear the cache so the interface prompt re-runs
     # and the user can select the correct interface (#3194).
-    local cache_file="${IP_CACHE_FILE}" cached=""
+    local cache_file="${IP_CACHE_FILE}" cached="" ia
     [[ "${REINSTALL}" == true ]] && rm -f "${cache_file}"
     [[ -f "${cache_file}" ]] && cached="$(head -n1 "${cache_file}")"
     # #19239: reuse a cached address only while it is still assigned to an interface here.
-    if [[ -n "${cached}" ]] && ip -4 -o addr show | awk '{print $4}' | cut -d/ -f1 | grep -qxF "${cached}"; then
+    if [[ $cached ]] && ia=$(ip -4 -o addr show | awk '{print $4}' | cut -d/ -f1) && grep -qxF "$cached" <<<"$ia"; then
         echo "${cached}"; return
     fi
 
@@ -451,7 +451,7 @@ system_setup() {
             ca-certificates gnupg build-essential \
             libpq-dev
 
-    if ! locale -a 2>/dev/null | grep -qi 'en_US\.utf-\?8'; then
+    if ! locales=$(locale -a 2>/dev/null) || ! grep -qi 'en_US\.utf-\?8' <<<"${locales}"; then
         run_ok "Generating en_US.UTF-8 locale" \
             locale-gen en_US.UTF-8
     fi
@@ -552,20 +552,19 @@ report_local_checkout() {
 }
 
 code_deployment() {
-    phase "Code Deployment"
-    report_local_checkout
+    phase "Code Deployment"; report_local_checkout
+    local tree_lock="${CODE_SOURCE%/*}/.${CODE_SOURCE##*/}.lock"
 
     if [[ -d "${CODE_SOURCE}/.git" ]]; then
         info "Updating existing repository..."
+        # #14570: a playbook of a running SLM holds this lock (services/code_tree_lock.py) while it reads the checkout.
+        exec 8>>"${tree_lock}" || fatal "Cannot open ${tree_lock}."; flock --exclusive --wait 900 8 || fatal "A playbook run is still using ${CODE_SOURCE}. Try again when it has ended."
 
         # Remove stale git lock files left by prior crashed processes (exit 128 guard)
         local _lock _lf
         for _lock in index config HEAD; do
             _lf="${CODE_SOURCE}/.git/${_lock}.lock"
-            if [[ -f "${_lf}" ]]; then
-                warn "Removing stale git lock: ${_lf}"
-                rm -f "${_lf}"
-            fi
+            [[ ! -f "${_lf}" ]] || { warn "Removing stale git lock: ${_lf}"; rm -f "${_lf}"; }
         done
 
         run_ok "Fetching latest code" \
@@ -604,6 +603,7 @@ code_deployment() {
         fatal "Required service directories missing from code source: ${missing_dirs[*]}. Cannot proceed with deployment."
     fi
 
+    rm -f "${tree_lock%.lock}.sync.json"; exec 8>&-  # the code is current; the playbooks take the lock themselves
     success "All required service directories distributed successfully"
     success "Codebase ready at ${CODE_SOURCE}"
 }
@@ -656,8 +656,8 @@ INVENTORY
         secret_key=$(openssl rand -hex 32) encryption_key=$(openssl rand -hex 32) hmac_api_key_secret=$(grep -oP '^SLM_HMAC_API_KEY_SECRET=\K.+' "${SECRETS_FILE}" 2>/dev/null | head -1 || true); hmac_api_key_secret=${hmac_api_key_secret:-$(openssl rand -hex 32)}  # #16299, #19120: a reinstall keeps an existing pepper
         autobot_internal_api_key=$(grep -oP '^AUTOBOT_INTERNAL_API_KEY=\K.+' "${SECRETS_FILE}" 2>/dev/null | head -1 || true); autobot_internal_api_key=${autobot_internal_api_key:-$(openssl rand -hex 32)}  # #10200: the SLM's canonical key (#20750); a reinstall keeps it
         # Issue #2758: detect the primary outbound IP so SLM_EXTERNAL_URL is set, not left to the Python fallback.
-        local_ip="$(detect_local_ip)"
-        detect_network
+        local_ip="$(detect_local_ip)"; detect_network
+        local slm_service_key; slm_service_key=$(grep -oP '^(export )?SLM_SERVICE_KEY=\K.+' "${SECRETS_FILE}" 2>/dev/null | tail -1 || true)  # #20750: a reinstall keeps it, Redis holds its pair
         (umask 077; cat > "${SECRETS_FILE}") << EOF  # created 0600, never briefly world-readable under the tree's 022
 SLM_SECRET_KEY=${secret_key}
 SLM_ENCRYPTION_KEY=${encryption_key}
@@ -670,8 +670,8 @@ SLM_HOST=${local_ip}
 NETWORK_SUBNET=${network_subnet}
 NETWORK_GATEWAY=${network_gateway}
 EOF
-        chown "root:${AUTOBOT_USER}" "${SECRETS_FILE}"
-        chmod 640 "${SECRETS_FILE}"
+        [[ -z "${slm_service_key}" ]] || (umask 077; echo "SLM_SERVICE_KEY=${slm_service_key}" >> "${SECRETS_FILE}")
+        chown "root:${AUTOBOT_USER}" "${SECRETS_FILE}"; chmod 640 "${SECRETS_FILE}"
         success "  Secrets written to ${SECRETS_FILE}"
     else
         ADMIN_PASSWORD=$(grep -oP 'SLM_ADMIN_PASSWORD=\K.*' "${SECRETS_FILE}" 2>/dev/null || echo "${ADMIN_PASSWORD}")

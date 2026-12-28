@@ -32,7 +32,7 @@ Canonical redactor (#17336, #17337)
 This is THE module that decides whether a name is a credential (the vocabulary and matcher
 live in its sibling ``secret_redaction_vocabulary``, re-exported here): one shared
 vocabulary (:data:`CREDENTIAL_SUFFIXES` + :data:`AUTHORIZATION_TERMS` +
-:data:`BROAD_ONLY_STEMS`) and two explicitly named matching policies,
+:data:`BROAD_ONLY_STEMS`) and four explicitly named matching policies,
 :class:`MatchPolicy`.  ``PRECISE`` (suffix) keeps diagnostics readable and is for
 config ``__repr__``, URL query params and exported templates; ``BROAD``
 (substring over separator-stripped names) favours recall and is for log lines,
@@ -56,12 +56,14 @@ from dataclasses import dataclass
 from typing import Any, Callable, ClassVar, Dict, FrozenSet, Iterable, Mapping, Optional, Tuple
 from urllib.parse import quote, unquote_plus, urlsplit, urlunsplit
 
+from autobot_shared.jwt_shape import JWT_RE as _JWT_RE
 from autobot_shared.secret_redaction_vocabulary import (
     AUTHORIZATION_TERMS,
     BROAD_FRAGMENTS,
     BROAD_ONLY_STEMS,
     CREDENTIAL_SUFFIXES,
     LOCATION_SUFFIXES,
+    PASSWORD_FIELD_WORDS,
     QUANTITY_PREFIXES,
     QUANTITY_SUFFIXES,
     WHOLE_TOKEN_NOUNS,
@@ -84,6 +86,7 @@ __all__ = [
     "LOCATION_SUFFIXES",
     "LOG_MASK",
     "MatchPolicy",
+    "PASSWORD_FIELD_WORDS",
     "QUANTITY_PREFIXES",
     "QUANTITY_SUFFIXES",
     "REDACTED_PLACEHOLDER",
@@ -149,7 +152,7 @@ def is_credential_entry(
 
     Under a quantity-shaped name (``max_tokens``, ``token_count``) a value that
     is NOT a real int/float -- a JWT, ``sk-...``, a digit string (a PIN), a bool,
-    a list, a dict -- is masked by both policies. Only ``exempt_counts=True`` leaves a
+    a list, a dict -- is masked under every policy. Only ``exempt_counts=True`` leaves a
     real int/float unmasked; exactly two callers pass it: the template export (it must
     round-trip ``max_tokens`` as a number) and ``redact_nested`` for the API config
     readout of GET /config and /current (main returned those unredacted, and the
@@ -447,12 +450,6 @@ _PEM_BLOCK_RE = re.compile(
     rf"[\s\S]{{0,{_PEM_BODY_MAX}}}?-----END [A-Z0-9 ]{{0,{_PEM_HEADER_MAX}}}PRIVATE KEY-----"
 )
 
-# A JWT is three base64url segments joined by dots.  The HEADER always opens ``eyJ`` (``alg`` is
-# mandatory); the PAYLOAD is anchored on the dot structure only, since a serializer emitting
-# ``{ "sub"`` encodes to ``eyAi`` (#16688).  Deliberately a superset of ``a2a/pii_pipeline.py``'s
-# ``jwt_re``, never a narrowing (see docs/developer/REDACTION_BOUNDARY.md).
-_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
-
 # Provider-specific prefixes with a fixed, well-documented shape — the same
 # patterns every mainstream secret scanner (gitleaks, trufflehog, detect-secrets)
 # keys on, so a match here is unambiguous regardless of surrounding context.
@@ -551,8 +548,8 @@ def scan_content_for_credentials(text: str) -> list[ContentMatch]:
         if _claim(m.start(), m.end()):
             matches.append(ContentMatch("pem_private_key", m.start(), m.end(), "high"))
     for m in _JWT_RE.finditer(text):
-        if _claim(m.start(), m.end()):
-            matches.append(ContentMatch("jwt", m.start(), m.end(), "high"))
+        if _claim(m.start("jwt"), m.end()):
+            matches.append(ContentMatch("jwt", m.start("jwt"), m.end(), "high"))
     for m in _KNOWN_PREFIX_RE.finditer(text):
         if _claim(m.start(), m.end()):
             matches.append(ContentMatch("known_key_prefix", m.start(), m.end(), "high"))

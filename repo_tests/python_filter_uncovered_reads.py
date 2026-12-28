@@ -36,24 +36,14 @@ UNCOVERED_READS: frozenset[str] = frozenset(
         ".claude/hooks/block-dangerous-commands_test.sh",
         ".dockerignore",
         ".flake8",
-        ".github/actions/setup-python-ci/action.yml",
-        ".github/filters/code-quality-paths.yml",
-        ".github/workflows/marker-tests.yml",
-        ".github/workflows/ssot-coverage.yml",
-        # #19548: replaces the parked-branch workflow's entry one-for-one (its
-        # reader moved with it). Covering it means adding a filter line, and
-        # python-paths.yml is held by open PRs #19432/#19456 (one file, one PR).
-        ".github/workflows/sync-branches-with-main.yml",
         ".mcp/autobot-mcp-server.js",
         ".pre-commit-config.yaml",
-        "autobot-frontend/scripts/check-ts-delta.sh",
         # #17329: hardcoded_values_scope_agreement_test.py passes these three as
         # PARAMETERS to hv_path_in_scan_dirs, a pure string predicate -- it never
         # opens them, and its verdict cannot change when their content does.
         # Covering them would run twelve shards on every frontend config or
         # component edit, which is the trade the CLAUDE.md entry below refuses.
         "autobot-frontend/vitest.config.ts",
-        "autobot-slm-frontend/openapi.json",
         "autobot-slm-frontend/vitest.config.ts",
         # #17129: doc_index_worktree_contamination_16934_test.py's "CLAUDE.md" is a
         # literal it writes inside a synthetic tmp_path repo fixture, never a read of
@@ -64,19 +54,12 @@ UNCOVERED_READS: frozenset[str] = frozenset(
         # #18653: uninstall_covers_role_components_18653_test.py composes `Path(tmp) / "autobot"`
         # -- a synthetic /opt/autobot inside a tmp dir, never a read of a repo tree.
         "autobot",
-        "docker/secrets-init.sh",
-        "docker/with-secrets.sh",
         "docs/audit/python_314_consistency.md",
         "docs/developer/CLAUDE_GIT.md",
         "docs/developer/THREAT_MODEL.md",
         "docs/developer/WSL2_NETWORKING.md",
         "docs/development/MCP_DEBUG_SCENARIOS.md",
         "docs/runbooks/ROTATE_SSH_KEYS.md",
-        # #17133: "README.md" is a literal pre_push_no_open_pr_cap_19397_test.py
-        # writes inside its own synthetic tmp_path repo fixture (_seed_repo),
-        # never a read of the real root-level file -- same shape as the
-        # CLAUDE.md entry above (#17129).
-        "README.md",
         # #17133: secrets_baseline_reasons.py's SPECIFIC_REASONS dict carries
         # this path as a (filename, type, hash) key, never opens the file --
         # the guard works off the baseline's stored hash, not this doc's
@@ -141,12 +124,20 @@ UNCOVERED_READS: frozenset[str] = frozenset(
 #: LOWERED 34 -> 32 by #21325 (the filter now covers the setup-python-suite action and hardened-smoke-test.yml).
 #: LOWERED 39 -> 38 by #19523: the filter now covers `.github/dependabot.yml`, which the
 #: dependabot coverage guards read; deleting a block's directory touches no .py file.
-#: LOWERED 32 -> 31 by #21359: the filter now covers `pytest.ini`, which the pre-board lane's guard reads.
+#: LOWERED 32 -> 31 by #21359: the filter now covers `pytest.ini`, which guards read.
 #: LOWERED 31 -> 30 by #18060: the filter now covers `constraints/shared.txt`, which several guards read.
 #: LOWERED 30 -> 27 by #18208: the three workflows `code-quality-required-context.yml`, `code-quality.yml` and
 #: `frontend-test.yml` no longer exist (their gates are `_gate-*.yml` bodies the filter now names), so no guard
 #: reads them.
-MAX_UNCOVERED_READS = 27
+#: LOWERED 27 -> 26 by #22745: the SLM `openapi.json` is no longer committed (gitignored) and no guard reads it.
+#: LOWERED 26 -> 24 by #19368: the filter now covers `docker/**/*.sh`, so `docker/secrets-init.sh` and
+#: `docker/with-secrets.sh` are covered rather than recorded.
+#: LOWERED 24 -> 23 by #23520: `autobot-frontend/scripts/check-ts-delta.sh` is retired (vue-tsc has one gate at 0), and
+#: with it the only guard that read it.
+#: LOWERED 23 -> 18 by #23643: the filter now covers `.github/workflows/**`, `.github/actions/**` and
+#: `.github/filters/**`, which the stack run's full-suite list already named.
+#: LOWERED 18 -> 17 by #19187: the filter now covers `README.md`, which the deployment-mode guard reads.
+MAX_UNCOVERED_READS = 17
 
 #: A deliberate raise of ``MAX_UNCOVERED_READS`` is recorded here, as
 #: ``(value, "#issue")``. #17650's criterion is that raising is **justified**, not

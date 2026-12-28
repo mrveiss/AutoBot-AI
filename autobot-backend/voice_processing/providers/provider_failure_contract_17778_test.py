@@ -54,14 +54,14 @@ def _transport_error():
 
 
 @pytest.fixture
-def deepgram(monkeypatch):
-    monkeypatch.setenv("DEEPGRAM_API_KEY", "k")
+def deepgram(speech_vault):
+    speech_vault("DEEPGRAM_API_KEY", "k")
     return DeepgramProvider()
 
 
 @pytest.fixture
-def assemblyai(monkeypatch):
-    monkeypatch.setenv("ASSEMBLYAI_API_KEY", "k")
+def assemblyai(speech_vault):
+    speech_vault("ASSEMBLYAI_API_KEY", "k")
     return AssemblyAIProvider()
 
 
@@ -128,12 +128,40 @@ async def test_assemblyai_poll_http_error_raises_at_once_instead_of_looping(asse
 
 
 @pytest.fixture
-def google(audio, monkeypatch):
+def google(monkeypatch, speech_vault):
     import voice_processing.providers.cloud.google_provider as gmod
 
     monkeypatch.setattr(gmod, "_google_available", True)
-    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", audio)
+    monkeypatch.setenv("TRANSCRIBER_ASR_PROVIDER", "google")
+    monkeypatch.setattr(gmod, "assert_egress_policy", AsyncMock())
+    speech_vault("GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON", '{"type": "service_account"}')  # pragma: allowlist secret
     return GoogleSpeechProvider()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice", [None, "deepgram"])
+async def test_a_stored_google_credential_without_a_choice_makes_no_sdk_call(choice, google, audio, monkeypatch):
+    """owner ruling of 2026-10-30/31 (#18229, #18233): a stored credential is not a choice."""
+    import voice_processing.providers.cloud.google_provider as gmod
+    from voice_processing.providers import selection
+
+    monkeypatch.setattr(selection, "_stored", lambda: choice)
+    monkeypatch.delenv("TRANSCRIBER_ASR_PROVIDER")
+    with patch.object(gmod, "_google_speech") as sdk, pytest.raises(ProviderFailed, match="not the chosen"):
+        sdk.SpeechClient.DEFAULT_ENDPOINT = "speech.googleapis.com"
+        await google.transcribe(audio, "en")
+    assert sdk.mock_calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_chosen_google_provider_the_egress_policy_refuses_makes_no_sdk_call(google, audio, monkeypatch):
+    import voice_processing.providers.cloud.google_provider as gmod
+
+    monkeypatch.setattr(gmod, "assert_egress_policy", AsyncMock(side_effect=RuntimeError("refused")))
+    with patch.object(gmod, "_google_speech") as sdk, pytest.raises(ProviderFailed):
+        sdk.SpeechClient.DEFAULT_ENDPOINT = "speech.googleapis.com"  # formatting a mock would count as a call
+        await google.transcribe(audio, "en")
+    assert sdk.mock_calls == []
 
 
 @pytest.mark.asyncio
@@ -150,14 +178,15 @@ async def test_google_call_error_raises_and_empty_results_are_silence(google, au
 def test_tilde_without_a_key_is_unavailable(audio):
     provider = TildeProvider(api_key="", api_url="https://asr.invalid/v1")
     provider.api_key = None
-    assert provider.is_available() is False
+    with patch("services.provider_key_vault.resolve_provider_key", return_value=""):
+        assert provider.is_available() is False
 
 
 @pytest.mark.asyncio
 async def test_tilde_without_a_key_raises_unavailable(audio):
     provider = TildeProvider(api_key="", api_url="https://asr.invalid/v1")
     provider.api_key = None
-    with pytest.raises(ProviderUnavailable):
+    with patch("services.provider_key_vault.resolve_provider_key", return_value=""), pytest.raises(ProviderUnavailable):
         await provider.transcribe(audio, "lv")
 
 
@@ -284,7 +313,9 @@ def wav_path(tmp_path):
 
 
 @pytest.fixture
-def generic(sr_module):
+def generic(sr_module, monkeypatch):
+    # The egress policy resolves the destination; these tests are about the recogniser's outcomes.
+    monkeypatch.setattr("voice_processing.speech_recognition.assert_egress_policy", AsyncMock())
     return GenericProvider()
 
 
@@ -342,34 +373,39 @@ async def test_generic_unreadable_wav_raises_not_silence(generic, audio):
 # ── the chain, end to end, with the real classes ─────────────────────────────
 
 
-def _latvian_chain(late, tilde, generic):
+def _latvian_chain(late, tilde, generic, *, chosen=()):
     registry = SpeechProviderRegistry()
-    registry.register("lv", late, priority=10)
-    registry.register("lv", tilde, priority=5)
-    registry.register("lv", generic, priority=-10)
-    registry.declare_primary_external("lv", tilde)
+    for provider, priority in ((late, 10), (tilde, 5), (generic, -10)):
+        registry.register("lv", provider, priority=priority)
+        registry.declare_opt_in(provider, lambda picked=provider in chosen: picked)
     return registry
 
 
 @pytest.mark.asyncio
-async def test_latvian_without_the_late_binary_reaches_tilde(tilde, audio):
-    registry = _latvian_chain(LateProvider(late_binary_path="/nonexistent/late-binary"), tilde, GenericProvider())
+async def test_latvian_without_the_late_binary_reaches_tilde_only_when_chosen(tilde, audio):
+    """owner ruling of 2026-10-30/31 (#18229, #18233): audio reaches an external provider only when the user chose it."""
+    late = LateProvider(late_binary_path="/nonexistent/late-binary")
     body = {"transcription": {"segments": [{"text": "sveiki", "start": 0.0, "end": 1.0, "confidence": 0.9}]}}
     with _http(body=body):
-        outcome = await registry.transcribe_with_fallback(audio, "lv")
+        with pytest.raises(TranscriptionUnavailableError) as caught:
+            await _latvian_chain(late, tilde, GenericProvider()).transcribe_with_fallback(audio, "lv")
+        outcome = await _latvian_chain(late, tilde, GenericProvider(), chosen=[tilde]).transcribe_with_fallback(
+            audio, "lv"
+        )
+    assert caught.value.reasons == ["LATE: unavailable"]
     assert outcome.provider is tilde
     assert [s.text for s in outcome.segments] == ["sveiki"]
 
 
 @pytest.mark.asyncio
-async def test_latvian_without_late_and_with_tilde_failing_is_a_failure_not_empty_and_skips_generic(tilde, audio):
+async def test_a_failed_chosen_tilde_is_a_failure_not_empty_and_skips_generic(tilde, audio):
     generic = GenericProvider()
-    registry = _latvian_chain(LateProvider(late_binary_path="/nonexistent/late-binary"), tilde, generic)
+    late = LateProvider(late_binary_path="/nonexistent/late-binary")
+    registry = _latvian_chain(late, tilde, generic, chosen=[tilde])
     with patch.object(generic.engine, "transcribe_audio", AsyncMock()) as run, _http(status=500, text="x"):
         with pytest.raises(TranscriptionUnavailableError) as caught:
             await registry.transcribe_with_fallback(audio, "lv")
     run.assert_not_called()
-    assert "LATE: unavailable" in caught.value.reasons
     assert "Tilde: ProviderFailed" in caught.value.reasons
 
 
@@ -378,17 +414,17 @@ async def test_a_failed_selected_cloud_is_a_failure_and_never_reaches_a_second_c
     registry = SpeechProviderRegistry()
     registry.register("en", deepgram, priority=20)
     registry.register("en", assemblyai, priority=15)
+    registry.declare_opt_in(deepgram, lambda: True)
+    registry.declare_opt_in(assemblyai, lambda: False)
     with patch.object(assemblyai, "_upload", AsyncMock()) as upload, _http(status=500, text="x"):
         with pytest.raises(TranscriptionUnavailableError):
             await registry.transcribe_with_fallback(audio, "en")
     upload.assert_not_called()
 
 
-# ── no second external party without the opt-in ──────────────────────────────
-
-
 @pytest.mark.asyncio
 async def test_english_cloud_failure_then_whisper_missing_never_reaches_generic(deepgram, audio, sr_module):
+    """owner ruling of 2026-10-30/31 (#18229, #18233): audio reaches an external provider only when the user chose it."""
     from voice_processing.providers.whisper_provider import WhisperProvider
 
     whisper, generic = WhisperProvider(), GenericProvider()
@@ -396,6 +432,7 @@ async def test_english_cloud_failure_then_whisper_missing_never_reaches_generic(
     registry.register("en", deepgram, priority=20)
     registry.register("en", whisper, priority=5)
     registry.register("en", generic, priority=0)
+    registry.declare_opt_in(deepgram, lambda: True)
     with (
         patch.object(whisper, "is_available", return_value=False),
         patch.object(generic.engine, "transcribe_audio", AsyncMock()) as run,
@@ -405,43 +442,3 @@ async def test_english_cloud_failure_then_whisper_missing_never_reaches_generic(
             await registry.transcribe_with_fallback(audio, "en")
     run.assert_not_called()
     assert "Deepgram: ProviderFailed" in caught.value.reasons
-    assert "Generic (Google/Sphinx): external fallthrough refused" in caught.value.reasons
-
-
-@pytest.mark.asyncio
-async def test_latvian_cloud_failure_then_late_missing_never_reaches_tilde(tilde, audio, monkeypatch):
-    import voice_processing.providers.cloud.google_provider as gmod
-
-    monkeypatch.setattr(gmod, "_google_available", True)
-    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", audio)
-    google = GoogleSpeechProvider()
-    registry = SpeechProviderRegistry()
-    registry.register("lv", google, priority=20)
-    registry.register("lv", LateProvider(late_binary_path="/nonexistent/late-binary"), priority=10)
-    registry.register("lv", tilde, priority=5)
-    registry.declare_primary_external("lv", tilde)
-    with (
-        patch.object(google, "_sync_transcribe", side_effect=RuntimeError("quota")),
-        patch.object(tilde, "transcribe", AsyncMock()) as run,
-    ):
-        with pytest.raises(TranscriptionUnavailableError) as caught:
-            await registry.transcribe_with_fallback(audio, "lv")
-    run.assert_not_called()
-    assert "Tilde: external fallthrough refused" in caught.value.reasons
-
-
-@pytest.mark.asyncio
-async def test_the_opt_in_lifts_the_one_external_limit(tilde, audio, monkeypatch):
-    import voice_processing.providers.cloud.google_provider as gmod
-
-    monkeypatch.setenv("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH", "true")
-    monkeypatch.setattr(gmod, "_google_available", True)
-    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", audio)
-    google = GoogleSpeechProvider()
-    registry = SpeechProviderRegistry()
-    registry.register("lv", google, priority=20)
-    registry.register("lv", LateProvider(late_binary_path="/nonexistent/late-binary"), priority=10)
-    registry.register("lv", tilde, priority=5)
-    body = {"transcription": {"segments": [{"text": "x", "start": 0, "end": 1, "confidence": 0.9}]}}
-    with patch.object(google, "_sync_transcribe", side_effect=RuntimeError("quota")), _http(body=body):
-        assert (await registry.transcribe_with_fallback(audio, "lv")).provider is tilde

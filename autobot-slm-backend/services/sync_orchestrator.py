@@ -20,12 +20,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
+from autobot_shared.subprocess_reap import communicate_or_kill, kill_and_reap, wait_or_kill
 from models.database import Node, NodeCodeSource, NodeRole, Role, RoleStatus
+from services.code_tree_lock import CodeTreeBusy, record_sync, tree_for_writing
 from services.database import db_service
 from services.deploy_artifacts import RSYNC_NEVER_WORLD_WRITABLE, rsync_artifact_excludes
 from services.pending_role_provisioning import provisioner_holds
 from services.post_sync_timeouts import POST_SYNC_TIMEOUT_S
-from services.process_group import kill_process_group
+from services.process_group import KILL_GRACE_S
+from services.role_shared_sync import sync_sources
 from services.ssh_utils import _ssh_key_usable, ssh_destination_args, ssh_remote_path
 
 logger = logging.getLogger(__name__)
@@ -39,8 +43,8 @@ class SyncNodeContext:
 
     def __init__(self):
         self.node_ip: str = ""
-        self.node_user: str = "autobot"
-        self.node_port: int = 22
+        self.node_user: str = effective_ssh_user()
+        self.node_port: int = effective_ssh_port()
         self.source_paths: list = []
         self.target_path: str = ""
         self.post_sync_cmd: str | None = None
@@ -66,8 +70,7 @@ class SyncOrchestrator:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
     async def _get_node_and_role_info(self, node_id: str, role_name: str) -> Tuple[bool, str, SyncNodeContext | None]:
-        """
-        Get node and role information from database.
+        """Get node and role information from database.
 
         Helper for sync_role_files (Issue #665).
 
@@ -92,8 +95,8 @@ class SyncOrchestrator:
 
             ctx = SyncNodeContext()
             ctx.node_ip = node.ip_address
-            ctx.node_user = node.ssh_user or "autobot"
-            ctx.node_port = node.ssh_port or 22
+            ctx.node_user = effective_ssh_user(node.ssh_user)
+            ctx.node_port = effective_ssh_port(node.ssh_port)
             ctx.source_paths = role.source_paths
             ctx.target_path = role.target_path
             ctx.post_sync_cmd = role.post_sync_cmd
@@ -103,8 +106,7 @@ class SyncOrchestrator:
         return True, "OK", ctx
 
     def _build_ssh_options(self, port: int) -> str:
-        """
-        Build SSH options string for rsync.
+        """Build SSH options string for rsync.
 
         Helper for sync_role_files (Issue #665).
         """
@@ -125,8 +127,7 @@ class SyncOrchestrator:
         ssh_opts: str,
         ctx: SyncNodeContext,
     ) -> Tuple[bool, str]:
-        """
-        Rsync a single source path to the target node.
+        """Rsync a single source path to the target node.
 
         Helper for sync_role_files (Issue #665).
         """
@@ -189,7 +190,7 @@ class SyncOrchestrator:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120)
+            stdout, _ = await communicate_or_kill(proc, timeout=120)
 
             if proc.returncode != 0:
                 output = stdout.decode("utf-8", errors="replace")
@@ -232,8 +233,7 @@ class SyncOrchestrator:
             await db.commit()
 
     async def _get_source_node_info(self, db) -> Tuple[bool, str, dict | None]:
-        """
-        Get active code source and node information from database.
+        """Get active code source and node information from database.
 
         Helper for pull_from_source (Issue #665).
 
@@ -258,7 +258,7 @@ class SyncOrchestrator:
         # Return node info
         node_info = {
             "node_ip": node.ip_address,
-            "node_user": node.ssh_user or "autobot",
+            "node_user": effective_ssh_user(node.ssh_user),
             "repo_path": source.repo_path,
             "branch": source.branch,
             "commit": source.last_known_commit or "latest",
@@ -267,8 +267,7 @@ class SyncOrchestrator:
         return True, "OK", node_info
 
     def _build_rsync_command(self, node_ip: str, node_user: str, repo_path: str, cache_path: Path) -> list:
-        """
-        Build rsync command for pulling code from source node.
+        """Build rsync command for pulling code from source node.
 
         Helper for pull_from_source (Issue #665).
         """
@@ -301,8 +300,7 @@ class SyncOrchestrator:
         ]
 
     async def _get_current_git_commit(self, node_ip: str, node_user: str, repo_path: str) -> str | None:
-        """
-        Get current git commit from source node via SSH.
+        """Get current git commit from source node via SSH.
 
         Helper for pull_from_source.
 
@@ -337,7 +335,7 @@ class SyncOrchestrator:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=15)
+            stdout, stderr = await communicate_or_kill(proc, timeout=15)
 
             if proc.returncode != 0:
                 logger.warning(
@@ -362,8 +360,7 @@ class SyncOrchestrator:
             return None
 
     async def _update_code_source_commit(self, db: "AsyncSession", commit: str) -> None:
-        """
-        Update active code source with new commit hash.
+        """Update active code source with new commit hash.
 
         Helper for pull_from_source.
 
@@ -394,7 +391,7 @@ class SyncOrchestrator:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=POST_SYNC_TIMEOUT_S)
+            stdout, _ = await communicate_or_kill(proc, timeout=POST_SYNC_TIMEOUT_S)
             if proc.returncode != 0:
                 output = stdout.decode("utf-8", errors="replace")
                 logger.error("Pull failed: %s", output[:500])
@@ -427,7 +424,7 @@ class SyncOrchestrator:
         try:
             await self._return_to_branch(repo_path, branch)
             proc = await start_git("-C", repo_path, "pull", "origin", branch, stderr=asyncio.subprocess.STDOUT)
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120)
+            stdout, _ = await communicate_or_kill(proc, timeout=120, process_group=True, terminate_first=True)
             output = stdout.decode("utf-8", errors="replace")
             if proc.returncode != 0:
                 logger.error("git pull failed in %s: %s", repo_path, output[:300])
@@ -445,13 +442,11 @@ class SyncOrchestrator:
         head = await start_git(
             "-C",
             repo_path,
-            "symbolic-ref",
-            "-q",
-            "HEAD",
+            *("symbolic-ref", "-q", "HEAD"),
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
         )
-        if await asyncio.wait_for(head.wait(), timeout=10) == 0:
+        if await wait_or_kill(head, timeout=10) == 0:
             return
         logger.info("code_source HEAD is detached; checking out %s before the pull (#20214)", branch)
         # its own session, so a hung checkout hook that holds the pipe dies with git on a timeout (no orphan)
@@ -461,14 +456,14 @@ class SyncOrchestrator:
         try:
             await asyncio.wait_for(proc.communicate(), timeout=BRANCH_CHECKOUT_TIMEOUT_S)
         except asyncio.TimeoutError:
-            await kill_process_group(proc)
+            await kill_and_reap(proc, process_group=True, terminate_first=True, bounded=True, grace=KILL_GRACE_S)
             raise
 
     async def _get_local_git_commit(self, repo_path: str) -> str | None:
         """Get git HEAD commit from a local repo without SSH. Helper for #1194."""
         try:
             proc = await start_git("-C", repo_path, "rev-parse", "HEAD")
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=10)
+            stdout, _ = await communicate_or_kill(proc, timeout=10)
             commit = stdout.decode("utf-8", errors="replace").strip()
             if len(commit) == 40 and commit.isalnum():
                 return commit
@@ -522,7 +517,7 @@ class SyncOrchestrator:
             node_info["commit"] = current_commit
         return current_commit
 
-    async def pull_from_source(self) -> Tuple[bool, str, str | None]:
+    async def pull_from_source(self, wait_s: float | None = None) -> Tuple[bool, str, str | None]:
         """Pull code from code-source node to SLM cache. Ref: #1088, #1194.
 
         When code source is local, runs git pull first to update from GitHub.
@@ -532,11 +527,20 @@ class SyncOrchestrator:
             success, msg, node_info = await self._get_source_node_info(db)
             if not success:
                 return False, msg, None
+        is_local = self._is_local_source(node_info["node_ip"])
+        try:  # #14570: this host's own checkout must not change under a running playbook
+            async with tree_for_writing(Path(node_info["repo_path"]) if is_local else None, "code pull", wait_s=wait_s):
+                return await self._pull_from(node_info, is_local)
+        except CodeTreeBusy as exc:
+            return False, str(exc), None
 
-            is_local = self._is_local_source(node_info["node_ip"])
+    async def _pull_from(self, node_info: dict, is_local: bool) -> Tuple[bool, str, str | None]:
+        """Update the source, record its commit and copy it to the cache. Helper for pull_from_source."""
+        async with db_service.session() as db:
             if is_local:
                 # Update the git clone first, then read new HEAD (#1194)
                 ok, pull_msg = await self._git_pull_local(node_info["repo_path"], node_info["branch"])
+                record_sync(Path(node_info["repo_path"]), None if ok else pull_msg)  # #14570: later runs report it
                 if not ok:
                     return False, pull_msg, None
 
@@ -558,8 +562,7 @@ class SyncOrchestrator:
     async def sync_role_files(
         self, node_id: str, role_name: str, commit: str
     ) -> Tuple[bool, str, SyncNodeContext | None]:
-        """
-        Rsync a role's source paths to a node (Issue #665); post-sync work is NOT done here.
+        """Rsync a role's source paths to a node (Issue #665); post-sync work is NOT done here.
 
         #17455: post-sync commands and restarts run once per node, as one ordered plan
         (api/node_post_sync.py -> services/post_sync_plan_runner.py), so there is a
@@ -568,14 +571,13 @@ class SyncOrchestrator:
         success, msg, ctx = await self._get_node_and_role_info(node_id, role_name)
         if not success:
             return False, msg, None
-
         cache_path = self.cache_dir / commit
         if not cache_path.exists():
             return False, f"Commit not cached: {commit}", None
 
         ssh_opts = self._build_ssh_options(ctx.node_port)
-        for source_path in ctx.source_paths:
-            success, msg = await self._rsync_source_path(cache_path, source_path, ssh_opts, ctx)
+        for source_path, sent in sync_sources(role_name, ctx):
+            success, msg = await self._rsync_source_path(cache_path, source_path, ssh_opts, sent)
             if not success:
                 return False, msg, None
         return True, "OK", ctx

@@ -16,8 +16,7 @@ script-built save, and is not counted. Where a form carries a receiver, the rece
 non-anchor receiver are not saves, and the shorthand `Object.assign(a, { download })` counts like
 the `download: name` spelling does.
 
-**What the pin holds.** The saves in files that open PRs #21122, #21126, #21132 and #21087 still
-touch; each moves to the kit when its PR lands. The pin goes down as each does, and ends at 0.
+**What the pin holds.** Nothing: the last four saves (knowledge health export, audit export, cost events export) moved to the kit, so the pin is 0 and any new hand-rolled save fails.
 
 **One number, not a per-file table**, as in `frontend_local_date_formatter_ratchet_19905_test.py`. The
 pin is down-only against the base (#19283). The reach floor guards the scan itself, since a moved
@@ -29,6 +28,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from repo_tests._frontend_source_scan import TEST_FILE_PATH
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import base_table
 from repo_tests._reach import declare
@@ -36,7 +36,6 @@ from repo_tests._reach import declare
 from tools.lint._comment_syntax import code_text
 
 _ROOTS = ("autobot-frontend/src", "autobot-slm-frontend/src")
-_EXCLUDED = re.compile(r"(\.test\.|\.spec\.|\.stories\.|/__tests__/)")
 _ASSIGNMENT = re.compile(
     r"\.download\s*=(?!=)"
     r"|\[\s*['\"`]download['\"`]\s*\]\s*=(?!=)"
@@ -65,7 +64,7 @@ _ANCHOR_SOURCE = re.compile(
     re.I,
 )
 
-PIN = 4
+PIN = 0
 
 
 def _is_anchor(receiver: str | None, bindings: dict[str, str] | None = None) -> bool:
@@ -182,7 +181,7 @@ def _sources(root: Path) -> list[Path]:
         src = root / rel
         for path in sorted(src.rglob("*")):
             inner = "/" + path.relative_to(src).as_posix()
-            if path.suffix in (".ts", ".vue") and "node_modules" not in path.parts and not _EXCLUDED.search(inner):
+            if path.suffix in (".ts", ".vue") and "node_modules" not in path.parts and not TEST_FILE_PATH.search(inner):
                 found.append(path)
     return found
 

@@ -12,13 +12,15 @@ Contains utility functions for Redis hash operations and result building.
 import json
 from typing import Any, Dict, Set
 
+from autobot_shared.redis_utils import decode_redis_value
+
 
 def decode_redis_hash(fact_data: Dict) -> Dict[str, str]:
     """Decode Redis hash bytes to strings (Issue #315)."""
     decoded = {}
     for k, v in fact_data.items():
-        dk = k.decode("utf-8") if isinstance(k, bytes) else k
-        dv = v.decode("utf-8") if isinstance(v, bytes) else v
+        dk = decode_redis_value(k)
+        dv = decode_redis_value(v)
         decoded[dk] = dv
     return decoded
 
@@ -52,7 +54,7 @@ def score_fact_by_terms(decoded: Dict[str, str], query_terms: Set[str]) -> float
 
 def build_search_result(decoded: Dict[str, str], key: bytes, score: float) -> Dict[str, Any]:
     """Build search result dict from decoded fact (Issue #315)."""
-    fact_id = key.decode("utf-8").replace("fact:", "") if isinstance(key, bytes) else key.replace("fact:", "")
+    fact_id = decode_redis_value(key).replace("fact:", "")
     metadata = _parse_metadata(decoded.get("metadata", "{}"))
 
     return {

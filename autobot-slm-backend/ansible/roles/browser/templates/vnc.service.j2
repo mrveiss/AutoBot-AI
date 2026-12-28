@@ -31,7 +31,7 @@ ExecStartPre=/bin/sh -c '/usr/bin/vncserver -kill {{ vnc_display }} 2>/dev/null 
 ExecStartPre=/bin/sh -c 'rm -f /tmp/.X{{ vnc_display | replace(":", "") }}-lock /tmp/.X11-unix/X{{ vnc_display | replace(":", "") }} 2>/dev/null || true'
 
 # Start VNC server in foreground mode
-ExecStart=/usr/bin/vncserver {{ vnc_display }} -fg -geometry 1280x720 -depth 24 -localhost no
+ExecStart=/usr/bin/vncserver {{ vnc_display }} -rfbport {{ vnc_rfb_port }} -fg -geometry 1280x720 -depth 24 -localhost no
 
 # Stop VNC server
 ExecStop=/usr/bin/vncserver -kill {{ vnc_display }}

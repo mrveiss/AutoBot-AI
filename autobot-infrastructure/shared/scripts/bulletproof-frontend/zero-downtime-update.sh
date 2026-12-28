@@ -23,7 +23,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../../../scripts/lib/project_root.sh"
 LOCAL_FRONTEND_DIR="${PROJECT_ROOT}/autobot-slm-frontend"
 
 # Remote Configuration
-FRONTEND_VM="${AUTOBOT_FRONTEND_HOST:-localhost}"
+FRONTEND_VM="${AUTOBOT_FRONTEND_HOST}"
 FRONTEND_USER="${AUTOBOT_SSH_USER:-autobot}"
 SSH_KEY="${AUTOBOT_SSH_KEY:-$HOME/.ssh/autobot_key}"
 
@@ -67,7 +67,7 @@ validate_prerequisites() {
 
     # Verify current service is running
     if ! ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" \
-         "curl -s -f http://localhost:5173 >/dev/null"; then
+         "curl -s -f http://localhost:${AUTOBOT_FRONTEND_PORT} >/dev/null"; then
         log_warn "Current service is not responding - zero-downtime not possible"
         read -p "Continue with standard deployment? (y/N): " -n 1 -r
         echo
@@ -110,7 +110,7 @@ setup_blue_green_environment() {
         elif [ -L "/opt/autobot/src/autobot-slm-frontend" ]; then
             # Symbolic link exists, determine target
             current_target=$(readlink /opt/autobot/src/autobot-slm-frontend)
-            if echo "$current_target" | grep -q "staging"; then
+            if grep -q "staging" <<<"$current_target"; then
                 echo "SECONDARY" > /tmp/current-deployment
                 next_dir="/opt/autobot/src/autobot-slm-frontend-primary"
             else
@@ -186,19 +186,19 @@ start_staging_service() {
         set -euo pipefail
 
         next_dir=\$(cat /tmp/next-deployment-dir)
-        staging_port=5174
+        staging_port=$((AUTOBOT_FRONTEND_PORT + 1))
 
         echo "Starting staging service in: \$next_dir"
 
         cd "\$next_dir"
 
         # Kill any existing staging service
-        pkill -f "vite.*5174" || true
+        pkill -f "vite.*$((AUTOBOT_FRONTEND_PORT + 1))" || true
         sleep 2
 
         # Set environment for staging
-        export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST:-localhost}
-        export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT:-8001}
+        export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST}
+        export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT}
         export NODE_ENV=development
 
         # Start staging service
@@ -240,10 +240,10 @@ EOF
 test_staging_service() {
     log_info "Testing staging service thoroughly..."
 
-    ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" << 'EOF'
+    ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" "STAGING_PORT=$((AUTOBOT_FRONTEND_PORT + 1)) bash -s" << 'EOF'
         set -euo pipefail
 
-        staging_port=5174
+        staging_port="${STAGING_PORT}"
         staging_url="http://localhost:$staging_port"
 
         echo "Running comprehensive tests on staging service..."
@@ -257,7 +257,7 @@ test_staging_service() {
 
         # Test 2: Check for critical content
         html_content=$(curl -s "$staging_url")
-        if ! echo "$html_content" | grep -q "AutoBot"; then
+        if ! grep -q "AutoBot" <<<"$html_content"; then
             echo "ERROR: AutoBot branding not found in staging"
             exit 1
         fi
@@ -350,17 +350,17 @@ perform_zero_downtime_swap() {
         if [ -n "\$current_pid" ]; then
             kill "\$current_pid" || true
         fi
-        pkill -f "vite.*5173" || true
+        pkill -f "vite.*${AUTOBOT_FRONTEND_PORT}" || true
 
         sleep 3
 
         # Start new primary service
-        export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST:-localhost}
-        export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT:-8001}
+        export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST}
+        export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT}
         export NODE_ENV=development
 
         mkdir -p logs
-        nohup npm run dev -- --host 0.0.0.0 --port ${AUTOBOT_FRONTEND_PORT:-5173} > logs/frontend.log 2>&1 &
+        nohup npm run dev -- --host 0.0.0.0 --port ${AUTOBOT_FRONTEND_PORT} > logs/frontend.log 2>&1 &
 
         new_pid=\$!
         echo \$new_pid > /tmp/frontend.pid
@@ -373,7 +373,7 @@ perform_zero_downtime_swap() {
         attempt=1
 
         while [ \$attempt -le \$max_attempts ]; do
-            if curl -s -f "http://localhost:${AUTOBOT_FRONTEND_PORT:-5173}" >/dev/null 2>&1; then
+            if curl -s -f "http://localhost:${AUTOBOT_FRONTEND_PORT}" >/dev/null 2>&1; then
                 echo "New primary service is responding"
                 break
             fi
@@ -403,7 +403,7 @@ EOF
 verify_production_service() {
     log_info "Verifying production service after swap..."
 
-    local frontend_url="http://$FRONTEND_VM:5173"
+    local frontend_url="http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}"
     local max_attempts=20
     local attempt=1
 
@@ -425,7 +425,7 @@ verify_production_service() {
     # Additional verification tests
     local html_content=$(curl -s "$frontend_url" 2>/dev/null || echo "")
 
-    if echo "$html_content" | grep -q "AutoBot"; then
+    if grep -q "AutoBot" <<<"$html_content"; then
         log_info "✓ Application branding verified"
     else
         log_warn "⚠ Application branding not found"
@@ -457,7 +457,7 @@ rollback_deployment() {
                 echo "Rolling back to: \$latest_backup"
 
                 # Stop current service
-                pkill -f "vite.*5173" || true
+                pkill -f "vite.*${AUTOBOT_FRONTEND_PORT}" || true
                 sleep 2
 
                 # Remove current symlink/directory
@@ -469,11 +469,11 @@ rollback_deployment() {
 
                 # Restart service
                 cd "/opt/autobot/src/autobot-slm-frontend"
-                export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST:-localhost}
-                export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT:-8001}
+                export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST}
+                export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT}
                 export NODE_ENV=development
 
-                nohup npm run dev -- --host 0.0.0.0 --port ${AUTOBOT_FRONTEND_PORT:-5173} > logs/frontend.log 2>&1 &
+                nohup npm run dev -- --host 0.0.0.0 --port ${AUTOBOT_FRONTEND_PORT} > logs/frontend.log 2>&1 &
                 echo \$! > /tmp/frontend.pid
 
                 echo "Rollback completed"
@@ -494,9 +494,9 @@ EOF
 cleanup_staging() {
     log_info "Cleaning up staging environment..."
 
-    ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" << 'EOF'
+    ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" "STAGING_PORT=$((AUTOBOT_FRONTEND_PORT + 1)) bash -s" << 'EOF'
         # Kill any remaining staging processes
-        pkill -f "vite.*5174" || true
+        pkill -f "vite.*${STAGING_PORT}" || true
 
         # Clean up temporary files
         rm -f /tmp/current-deployment
@@ -523,7 +523,7 @@ generate_deployment_report() {
 **Status:** $status
 **Timestamp:** $timestamp
 **Frontend VM:** $FRONTEND_VM
-**Service URL:** http://$FRONTEND_VM:5173
+**Service URL:** http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}
 
 ## Deployment Timeline
 $(cat "$DEPLOYMENT_STATUS" 2>/dev/null || echo "No status log available")
@@ -535,8 +535,8 @@ $(cat "$DEPLOYMENT_STATUS" 2>/dev/null || echo "No status log available")
 - **Log Location:** /opt/autobot/src/autobot-slm-frontend/logs/frontend.log
 
 ## Verification Results
-- Service responding: $(curl -s -f "http://$FRONTEND_VM:5173" >/dev/null 2>&1 && echo "✓ YES" || echo "✗ NO")
-- API proxy working: $(curl -s -f "http://$FRONTEND_VM:5173/api/health" >/dev/null 2>&1 && echo "✓ YES" || echo "✗ NO")
+- Service responding: $(curl -s -f "http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}" >/dev/null 2>&1 && echo "✓ YES" || echo "✗ NO")
+- API proxy working: $(curl -s -f "http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}/api/health" >/dev/null 2>&1 && echo "✓ YES" || echo "✗ NO")
 
 ---
 Generated by Zero-Downtime Frontend Update System
@@ -593,7 +593,7 @@ main() {
         generate_deployment_report "✅ SUCCESS"
         log_info "========================================"
         log_info "🎉 ZERO-DOWNTIME UPDATE COMPLETED SUCCESSFULLY"
-        log_info "Frontend URL: http://$FRONTEND_VM:5173"
+        log_info "Frontend URL: http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}"
         log_info "Report: /tmp/zero-downtime-deployment-report.md"
         log_info "========================================"
     else

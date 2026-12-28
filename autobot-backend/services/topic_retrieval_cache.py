@@ -33,6 +33,8 @@ import numpy as np
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
+from services.semantic_query_cache import delete_chroma_entry
 from utils.async_initializable import AsyncInitializable
 
 logger = get_logger(__name__)
@@ -45,7 +47,7 @@ _COLLECTION_NAME = "topic_retrieval_cache"
 _REDIS_KEY_PREFIX = "topic_cache:"
 _REDIS_DATABASE = "cache"
 _SCOPE_FIELD = "scope"  # ChromaDB metadata key holding the visibility scope of a topic (#16664)
-_DEFAULT_SIMILARITY_THRESHOLD = 0.70
+_DEFAULT_TOPIC_SIMILARITY = 0.70
 _DEFAULT_MAX_TOPICS = 500
 _DEFAULT_TTL = 1800  # 30 minutes (shorter than LLM cache)
 
@@ -54,7 +56,7 @@ _DEFAULT_TTL = 1800  # 30 minutes (shorter than LLM cache)
 class TopicCacheConfig:
     """Runtime-tunable knobs for the topic retrieval cache."""
 
-    similarity_threshold: float = _DEFAULT_SIMILARITY_THRESHOLD
+    similarity_threshold: float = _DEFAULT_TOPIC_SIMILARITY
     max_topics: int = _DEFAULT_MAX_TOPICS
     ttl: int = _DEFAULT_TTL
     enabled: bool = True
@@ -291,7 +293,7 @@ class TopicRetrievalCache(AsyncInitializable):
             raw = await client.get(key)
             if raw is None:
                 return None
-            data = json.loads(raw if isinstance(raw, str) else raw.decode("utf-8"))
+            data = json.loads(decode_redis_value(raw))
             return [
                 CachedChunk(
                     content=c["content"],
@@ -326,10 +328,7 @@ class TopicRetrievalCache(AsyncInitializable):
 
     async def _delete_entry(self, entry_id: str) -> None:
         """Remove a stale entry from ChromaDB."""
-        try:
-            await self._collection.delete(ids=[entry_id])
-        except Exception as exc:
-            logger.debug("ChromaDB delete failed for %s: %s", entry_id, exc)
+        await delete_chroma_entry(self._collection, entry_id)
 
     async def _maybe_evict(self) -> None:
         """Evict oldest entries when collection exceeds max size."""

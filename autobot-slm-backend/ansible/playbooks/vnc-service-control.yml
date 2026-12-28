@@ -1,0 +1,25 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Start or stop the desktop on every node with the vnc role (#23827). deploy.sh runs this for --start, --stop and
+# --restart: an ad hoc `ansible <group>` command misses a node that declares the role without being in vnc_nodes.
+#
+# Usage: ansible-playbook -i <inventory> playbooks/vnc-service-control.yml -e vnc_service_state=started|stopped
+
+- name: "Control the VNC desktop services"
+  hosts: all
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Check the requested state
+      ansible.builtin.assert:
+        that: vnc_service_state | default('') in ['started', 'stopped']
+        fail_msg: "Set vnc_service_state to started or stopped."
+
+    - name: Start or stop the desktop
+      ansible.builtin.include_role:
+        name: vnc
+        tasks_from: service_state
+      when: role_vnc_active | default(false) | bool

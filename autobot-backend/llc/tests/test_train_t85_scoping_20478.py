@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -25,6 +26,7 @@ from llc.services import project_backfill
 from llc.services.board import BoardService
 from llc.services.portability import PortabilityService
 from llc.services.work_item_hierarchy import move_subtree_to_project
+from llc.services.work_item_own_task import STATUS_TIMES
 from llc.services.work_item_service import WorkItemService
 from llc.tests import _e2e_harness as harness
 
@@ -150,10 +152,11 @@ async def test_a_backfill_keeps_a_project_an_item_got_after_planning(session) ->
 
 @pytest.mark.asyncio
 async def test_exported_seed_items_survive_an_import() -> None:
+    stamp = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
     item = SimpleNamespace(
         id=uuid.uuid4(), parent_id=None, project_id=None, sprint_id=None, goal_id=None, type="epic",
         title="Seed", description=None, status="backlog", priority="medium", assignee_agent_id=None,
-        assignee_user_id=None, created_at=None,
+        assignee_user_id=None, created_at=None, **{n: stamp for n in STATUS_TIMES},
     )  # fmt: skip
     session = AsyncMock()
     session.execute = AsyncMock(return_value=[(item,)])
@@ -164,3 +167,5 @@ async def test_exported_seed_items_survive_an_import() -> None:
     with patch.object(svc, "_import_work_item", AsyncMock(return_value=uuid.uuid4())) as imported:
         await svc._import_seed_items(payload, COMPANY, {"p": "proj"}, created, skipped, [])
     assert imported.await_count == 1 and len(created["work_items"]) == 1 and not skipped["work_items"]
+    assert {n: payload["seed_work_items"][0][n] for n in STATUS_TIMES} == {n: stamp.isoformat() for n in STATUS_TIMES}
+    assert {n: imported.await_args.args[0][n] for n in STATUS_TIMES} == {n: stamp for n in STATUS_TIMES}

@@ -62,10 +62,39 @@ AUTHORIZATION_TERMS: Tuple[str, ...] = ("auth", "authorization", "bearer")
 
 # Stems that only make sense as a substring (``private_key``, ``privatekey``);
 # as a suffix they would mask ``is_private`` style names PRECISE keeps readable.
-BROAD_ONLY_STEMS: Tuple[str, ...] = ("private",)
+# ``jwt``, ``cookie`` and ``pwd`` are the nouns the retired private lists in the audit
+# logger and the config cache filter carried that the shared vocabulary lacked (#18169):
+# a session cookie or bearer JWT is a credential, and no module may keep a list of its own.
+BROAD_ONLY_STEMS: Tuple[str, ...] = ("private", "jwt", "cookie", "pwd")
 
 #: Every noun BROAD matches.  Deduplicated, order-stable.
 BROAD_FRAGMENTS: Tuple[str, ...] = tuple(dict.fromkeys(CREDENTIAL_SUFFIXES + AUTHORIZATION_TERMS + BROAD_ONLY_STEMS))
+
+
+#: Words that name a field a person types a password or one-time code into (#24000). Whole words only, used to judge
+#: the TARGET of a typed value (``chat_workflow/typed_values.py``); not a ``MatchPolicy``, never applied to key names.
+PASSWORD_FIELD_WORDS: FrozenSet[str] = frozenset(
+    {"password", "passwd", "pwd", "pw", "pass", "passphrase", "passcode", "pin", "otp"}
+)
+
+
+# Fragments of the CONFIG_VALUE policy: a SUBSTRING of the separator-stripped name (``api_key`` ->
+# ``apikey``).  The config cache keeps every ordinary setting (``ssl_cert_path``, ``keybindings``, ``seed``)
+# readable on the way back out, so this is a narrower set than ``BROAD_FRAGMENTS`` (#18169).
+CONFIG_VALUE_FRAGMENTS: Tuple[str, ...] = (
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "apikey",
+    "token",
+    "credential",
+    "auth",
+)
+
+# Whole name tokens the AUDIT_DETAIL policy adds to ``PRECISE``: nouns the suffix list lacks that an
+# audit ``details`` mapping must never persist.  Whole tokens, so ``auth_method`` and ``keyword`` stay (#18169).
+AUDIT_DETAIL_TOKENS: Tuple[str, ...] = ("jwt", "cookie", "cookies", "authorization")
 
 
 # A COUNT or LIMIT of a credential noun (``max_tokens``, ``token_count``,
@@ -157,14 +186,35 @@ class MatchPolicy(Enum):
     ``BROAD`` -- a noun appears anywhere in the lowercased name with ``_``/``-``
     stripped; no location exemption.  Over-masking a log line, extra-vars
     mapping, event payload or stored snapshot is free, a leaked secret is not.
+
+    ``CONFIG_VALUE`` -- one of ``CONFIG_VALUE_FRAGMENTS`` appears anywhere in the name with ``_``/``-``
+    stripped (no location exemption).  For a config dict that is cached and READ BACK as the config: it
+    masks by name what the retired config-cache list masked and nothing more, so ``ssl_cert_path``,
+    ``keybindings`` and ``seed`` survive the round trip (#18169). A non-number under a quantity-shaped
+    name is still masked by ``is_credential_entry``, whatever the policy.
+
+    ``AUDIT_DETAIL`` -- ``PRECISE`` plus whole name tokens in ``AUDIT_DETAIL_TOKENS``.  For the keys of
+    an audit ``details`` mapping: drops every key the retired audit list dropped, keeps ``auth_method``,
+    ``keyword`` and ``bypass_reason`` (#18169).
     """
 
     PRECISE = "precise"
     BROAD = "broad"
+    CONFIG_VALUE = "config_value"
+    AUDIT_DETAIL = "audit_detail"
 
 
 def _normalized(name: str) -> str:
     return name.lower().replace("_", "").replace("-", "")
+
+
+def _precise_match(name: str) -> bool:
+    lowered = name.lower()
+    if lowered.endswith(LOCATION_SUFFIXES):
+        return False
+    if _ends_with_whole_token_noun(name):
+        return True
+    return any(lowered == suffix or lowered.endswith(f"_{suffix}") for suffix in CREDENTIAL_SUFFIXES)
 
 
 def matches_vocabulary(name: str, policy: MatchPolicy) -> bool:
@@ -176,12 +226,12 @@ def matches_vocabulary(name: str, policy: MatchPolicy) -> bool:
     if policy is MatchPolicy.BROAD:
         flat = _normalized(name)
         return any(fragment in flat for fragment in BROAD_FRAGMENTS) or _ends_with_whole_token_noun(name)
-    lowered = name.lower()
-    if lowered.endswith(LOCATION_SUFFIXES):
-        return False
-    if _ends_with_whole_token_noun(name):
+    if policy is MatchPolicy.CONFIG_VALUE:
+        flat = _normalized(name)
+        return any(fragment in flat for fragment in CONFIG_VALUE_FRAGMENTS) or _ends_with_whole_token_noun(name)
+    if policy is MatchPolicy.AUDIT_DETAIL and any(t in AUDIT_DETAIL_TOKENS for t in name_tokens(name)):
         return True
-    return any(lowered == suffix or lowered.endswith(f"_{suffix}") for suffix in CREDENTIAL_SUFFIXES)
+    return _precise_match(name)
 
 
 # Name parts of a URL field that merely say WHERE a credential is obtained (``token_url``, ``auth_url``,
@@ -214,6 +264,9 @@ AMBIGUOUS_FILE_NOUNS: Tuple[str, ...] = ("pass", "salt", "dsn", "signature", "pe
 FILE_COMPOUND_NOUNS: Tuple[str, ...] = ("apikey", "apikeys", "privatekey", "privatekeys")
 _KEY_NOUNS: Tuple[str, ...] = ("key", "keys")
 _FILE_WORD_SPLIT_RE = re.compile(r"[-_.\s]+")
+#: The last words of a stem's prefix that decide its ``PRECISE`` match: the longest whole-token noun, or a suffix
+#: noun and the word before it. Only these are judged, so a stem costs time linear in its length (#23675).
+_MARK_WINDOW = max(*(len(seq) for seq in WHOLE_TOKEN_NOUNS), *(noun.count("_") + 2 for noun in CREDENTIAL_SUFFIXES))
 
 
 def is_credential_file_stem(stem: str, *, data_file: bool = False) -> bool:
@@ -229,15 +282,18 @@ def is_credential_file_stem(stem: str, *, data_file: bool = False) -> bool:
     words = [w for w in _FILE_WORD_SPLIT_RE.split(stem.lower()) if w]
     if len(words) == 1 and words[0] in _KEY_NOUNS:
         return data_file
-    joined = (words[: j - 1] + [words[j - 1] + words[j]] for j in range(1, len(words)))  # pass_word -> password
-    return any(_marks_file(words[:j]) for j in range(1, len(words) + 1)) or any(_marks_file(p) for p in joined)
+    ends = (words[max(0, j - _MARK_WINDOW) : j] for j in range(1, len(words) + 1))
+    joined = (  # pass_word -> password
+        words[max(0, j - _MARK_WINDOW) : j - 1] + [words[j - 1] + words[j]] for j in range(1, len(words))
+    )
+    return any(_marks_file(end) for end in ends) or any(_marks_file(end) for end in joined)
 
 
-def _marks_file(prefix: list[str]) -> bool:
-    """Whether the stem words in ``prefix`` end in a credential noun (a lone ``key`` is not enough)."""
-    word = prefix[-1]
+def _marks_file(end: list[str]) -> bool:
+    """Whether a prefix ending in the words *end* ends in a credential noun (a lone ``key`` is not enough)."""
+    word = end[-1]
     if word in FILE_COMPOUND_NOUNS:
         return True
-    if word in AMBIGUOUS_FILE_NOUNS or not matches_vocabulary("_".join(prefix), MatchPolicy.PRECISE):
+    if word in AMBIGUOUS_FILE_NOUNS or not matches_vocabulary("_".join(end), MatchPolicy.PRECISE):
         return False
-    return word not in _KEY_NOUNS or len(prefix) > 1
+    return word not in _KEY_NOUNS or len(end) > 1

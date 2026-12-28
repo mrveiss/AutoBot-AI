@@ -107,13 +107,20 @@ async def test_background_workers_starts_it(monkeypatch):
     ):
         monkeypatch.setattr(bw, name, lambda app: asyncio.sleep(0))
     monkeypatch.setattr(bw, "wire_llm_service", lambda app: None)
+    backfilled = []
+    monkeypatch.setattr("initialization.code_graph_backfill.start_code_graph_backfill", backfilled.append)
+    ivfpq_started = []
+    monkeypatch.setattr("initialization.ivfpq_warmup.start_ivfpq_build", ivfpq_started.append)
 
     async def start(app):
         started.append(app)
 
     monkeypatch.setattr(mod, "start_approval_expiry_scheduler", start)
-    await bw.start_background_workers("app")
-    assert started == ["app"]
+    app = SimpleNamespace(state=SimpleNamespace())
+    await bw.start_background_workers(app)
+    assert started == [app]
+    assert backfilled == [app]  # #21010: the code-graph backfill is wired into startup
+    assert ivfpq_started == [app]  # #23426: the IVFPQ build is wired into startup (and awaited by nothing here)
 
 
 def test_the_interval_is_an_env_backed_registered_constant():

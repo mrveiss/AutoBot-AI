@@ -180,3 +180,14 @@ class TestEntryPoint:
         )
         rc = hook.main(["check_no_hardcoded_ip_fallbacks.py", str(path)])
         assert rc == 0
+
+
+def test_main_reports_a_bad_file_and_passes_a_clean_one(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The shared run-loop's verdicts and output line for this checker (#22550)."""
+    bad = _write(tmp_path, "bad.py", "import os\nh = os.getenv('AUTOBOT_REDIS_HOST', '172.16.168.23')\n")
+    clean = _write(tmp_path, "clean.py", "import os\nh = os.getenv('AUTOBOT_REDIS_HOST')\n")
+    assert hook.main(["prog", str(clean)]) == 0
+    assert caplog.text == ""
+    assert hook.main(["prog", str(bad)]) == 1
+    assert f"[no-hardcoded-ip-fallbacks] {bad}:2: hardcoded fallback '172.16.168.23'" in caplog.text
+    assert "hardcoded-IP fallback(s) found" in caplog.text

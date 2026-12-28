@@ -20,7 +20,7 @@ from protocols.agent_communication import (
     MessageType,
     StandardMessage,
 )
-from protocols.message_origin import Origin, acting_for, current_origin, origin_of, stamp
+from protocols.message_origin import ChainCycleError, Origin, acting_for, current_origin, origin_of, stamp
 
 
 def _header(**kwargs) -> MessageHeader:
@@ -241,3 +241,70 @@ async def test_two_real_round_trips_carry_the_originator_to_the_last_hop():
     assert (agent_c.seen.originator, agent_c.seen.chain) == ("agent_a", ["agent_a", "relay_b"])
     assert agent_c.origin_while_handling == Origin("agent_a", ("agent_a", "relay_b"))
     assert current_origin() is None
+
+
+class TestCycleRefusal:
+    """#23254: a request or delegation to a recipient already in the chain is refused."""
+
+    def test_a_to_b_to_a_is_refused_with_the_chain_in_the_error(self):
+        header = _header(recipient="agent_a", message_type=MessageType.REQUEST)
+        with acting_for(Origin("agent_a", ("agent_a",))):
+            with pytest.raises(ChainCycleError, match="already in the chain agent_a"):
+                stamp(header, "relay_b")
+
+    def test_a_refused_hop_leaves_the_chain_untouched(self):
+        header = _header(recipient="agent_a", originator="agent_a", chain=["agent_a"])
+        with pytest.raises(ChainCycleError):
+            stamp(header, "relay_b")
+
+        assert header.chain == ["agent_a"]
+
+    def test_a_delegation_back_to_the_chain_is_refused_too(self):
+        header = _header(recipient="agent_a", message_type=MessageType.DELEGATE)
+        with acting_for(Origin("agent_a", ("agent_a",))):
+            with pytest.raises(ChainCycleError):
+                stamp(header, "relay_b")
+
+    @pytest.mark.parametrize("kind", [MessageType.REQUEST, MessageType.DELEGATE])
+    def test_a_hop_to_oneself_is_refused_cold_and_inside_a_handled_request(self, kind):
+        """No production agent sends to itself (checked); a self-hop is a one-hop cycle (#23254)."""
+        with pytest.raises(ChainCycleError):
+            stamp(_header(recipient="agent_a", message_type=kind), "agent_a")
+        with acting_for(Origin("agent_a", ("agent_a",))):
+            with pytest.raises(ChainCycleError):
+                stamp(_header(recipient="relay_b", message_type=kind), "relay_b")
+
+    def test_a_self_hop_inside_a_handled_request_is_refused(self):
+        with acting_for(Origin("x", ("a",))):
+            with pytest.raises(ChainCycleError):
+                stamp(_header(recipient="b", message_type=MessageType.REQUEST), "b")
+
+    def test_a_to_b_to_c_is_allowed(self):
+        header = _header(recipient="agent_c", message_type=MessageType.REQUEST)
+        with acting_for(Origin("agent_a", ("agent_a",))):
+            stamp(header, "relay_b")
+
+        assert header.chain == ["agent_a", "relay_b"]
+
+    @pytest.mark.parametrize("kind", [MessageType.RESPONSE, MessageType.ERROR, MessageType.CALLBACK])
+    def test_a_reply_travels_back_along_the_chain(self, kind):
+        header = _header(recipient="agent_a", message_type=kind)
+        with acting_for(Origin("agent_a", ("agent_a",))):
+            stamp(header, "relay_b")
+
+        assert header.chain == ["agent_a", "relay_b"]
+
+
+@pytest.mark.asyncio
+async def test_send_request_raises_the_refusal_to_the_sender_and_sends_nothing():
+    protocol = AgentCommunicationProtocol(AgentIdentity(agent_id="relay_b", agent_type="t"))
+    channel = _Capture()
+    protocol.add_channel("capture", channel)
+    request = StandardMessage(header=_header(recipient="agent_a"), payload=MessagePayload())
+
+    with acting_for(Origin("agent_a", ("agent_a",))):
+        with pytest.raises(ChainCycleError):
+            await protocol.send_request(request, timeout=0.1)
+
+    assert channel.sent == []
+    assert protocol.pending_requests == {}

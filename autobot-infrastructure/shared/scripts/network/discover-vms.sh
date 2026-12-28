@@ -165,7 +165,7 @@ scan_network() {
     echo -e "${CYAN}🔍 Scanning AutoBot internal network: $network${NC}"
     echo -e "${YELLOW}This may take 30-60 seconds...${NC}"
 
-    # Extract network base (e.g., 10.0.1 from 10.0.1.0/24)
+    # Extract network base (the first three numbers of the range)
     local network_base=$(echo $network | cut -d'.' -f1-3)
 
     # Use nmap to quickly find live hosts

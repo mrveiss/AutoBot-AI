@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from autobot_shared.user_management.user_service_errors import DuplicateUserError
+from autobot_shared.user_management.user_service_errors import DuplicateUserError, ReservedUsernameError
 from user_management.services.seed import seed_default_admin
 
 # ---------------------------------------------------------------------------
@@ -219,3 +219,15 @@ async def test_seed_leaves_an_existing_admin_alone_even_with_a_guessable_passwor
             await seed_default_admin(session)
     service.assert_not_called()
     assert "was refused" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_seed_reports_a_reserved_admin_username_and_does_not_raise(caplog):
+    """#22420: the writer refuses a reserved name; seeding logs why and startup carries on."""
+    session = _make_session(existing_admin=None, existing_role=_make_role())
+    with patch("user_management.services.seed.get_config", return_value=_make_config()):
+        with patch("user_management.services.seed.UserService") as service:
+            refusal = ReservedUsernameError("Username 'default' is reserved")
+            service.return_value.create_user = AsyncMock(side_effect=refusal)
+            await seed_default_admin(session)
+    assert "was refused" in caplog.text and "reserved" in caplog.text

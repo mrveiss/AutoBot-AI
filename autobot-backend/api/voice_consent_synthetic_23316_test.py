@@ -1,0 +1,234 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""A cloned voice needs the speaker's consent on record, and every synthesis route marks its audio synthetic (#23316).
+
+The routes run as written; only the TTS provider is faked. The worker side runs out of ``tts-worker.py.j2`` via
+``testkit.tts_worker_template``.
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import io
+import json
+import logging
+import types
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from fastapi import HTTPException, UploadFile
+
+from api.voice_consent import VOICE_CONSENT_REQUIRED_CODE
+from autobot_shared.testfile_names import is_test_filename
+from services.synthetic_audio import SYNTHETIC_AUDIO_HEADER, SYNTHETIC_AUDIO_VALUE
+from testkit.tts_worker_template import load_tts_worker_template
+
+_USER = {"user_id": "u-7", "role": "admin"}
+_API = Path(__file__).resolve().parent
+_SYNTHESIS_CALLS = {"synthesize", "stream_or_synthesize", "clone_voice", "synthesize_stream"}
+
+#: Every function under ``api/`` that calls a synthesis method, and the function that marks what it returns.
+#: ``_framed_audio_chunks`` is only ever the body of ``_synthesized_audio_response``'s streamed response.
+SYNTHESIS_SITES = {
+    ("voice.py", "_framed_audio_chunks"): "_synthesized_audio_response",
+    ("voice.py", "_synthesized_audio_response"): "_synthesized_audio_response",
+    ("voice.py", "voice_clone_api"): "voice_clone_api",
+    ("voice_stream.py", "_stream_chunks_pipelined"): "_stream_chunks_pipelined",
+}
+
+
+def _wav() -> bytes:
+    import wave
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"\x00\x00" * 160)
+    return buf.getvalue()
+
+
+def _upload() -> UploadFile:
+    return UploadFile(file=io.BytesIO(_wav()), filename="ref.wav")
+
+
+def _request():
+    layer = types.SimpleNamespace(check_permission=lambda role, perm: True, audit_log=lambda *a: None)
+    return types.SimpleNamespace(app=types.SimpleNamespace(state=types.SimpleNamespace(security_layer=layer)))
+
+
+# ---------------------------------------------------------------- consent (AC1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "speaker", ["", "   ", "\u200b\u2060", " \u200c "], ids=["empty", "blank", "zero-width", "joiner-only"]
+)
+async def test_creating_a_clone_without_an_attestation_is_refused_with_400(speaker):
+    from api.voice import voice_create_api
+
+    tts = types.SimpleNamespace(create_voice=AsyncMock())
+    decode = AsyncMock()
+    with (
+        patch("api.voice.resolve_tts_provider", return_value=tts),
+        patch("media.audio.reference_wav.to_reference_wav", decode),
+        pytest.raises(HTTPException) as caught,
+    ):
+        await voice_create_api(
+            name="n", audio=_upload(), current_user=_USER, consent_self=False, consent_speaker=speaker
+        )
+    assert caught.value.status_code == 400 and caught.value.detail["code"] == VOICE_CONSENT_REQUIRED_CODE
+    decode.assert_not_called()  # the consent is checked before the reference is decoded
+    tts.create_voice.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_one_off_clone_without_an_attestation_is_refused_with_400():
+    from api.voice import voice_clone_api
+
+    tts = types.SimpleNamespace(clone_voice=AsyncMock())
+    with patch("api.voice.resolve_tts_provider", return_value=tts), pytest.raises(HTTPException) as caught:
+        await voice_clone_api(
+            _request(), text="t", reference_audio=_upload(), current_user=_USER, consent_self=False, consent_speaker=""
+        )
+    assert caught.value.status_code == 400 and caught.value.detail["code"] == VOICE_CONSENT_REQUIRED_CODE
+    tts.clone_voice.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("consent_self", "speaker", "expected"),
+    [
+        (True, "", {"self_clone": True, "speaker": None}),
+        (False, " Anna  Bērziņa ", {"self_clone": False, "speaker": "Anna Bērziņa"}),
+        # ZWNJ joins letters in a Persian name: it is discounted for emptiness, never stripped from the name
+        (False, "مهر\u200cناز", {"self_clone": False, "speaker": "مهر\u200cناز"}),
+    ],
+    ids=["self", "named-speaker", "persian-zwnj"],
+)
+async def test_an_attested_clone_reaches_the_worker_with_its_consent_record(consent_self, speaker, expected):
+    from api.voice import voice_create_api
+
+    tts = types.SimpleNamespace(create_voice=AsyncMock(return_value={"id": "v1", "name": "n"}))
+    with patch("api.voice.resolve_tts_provider", return_value=tts):
+        await voice_create_api(
+            name="n", audio=_upload(), current_user=_USER, consent_self=consent_self, consent_speaker=speaker
+        )
+    consent = tts.create_voice.await_args.kwargs["consent"]
+    assert {k: consent[k] for k in expected} == expected
+    assert consent["attested_by"] == "u-7" and consent["attested_at"]  # from the session and the clock, not the form
+
+
+def _worker(tmp_path, voices: dict, provide: dict | None = None) -> dict:
+    (tmp_path / "metadata.json").write_text(json.dumps({"voices": voices}), encoding="utf-8")
+    return load_tts_worker_template(
+        {"list_voices", "create_voice"},
+        provide={
+            "app": types.SimpleNamespace(get=lambda *_a, **_k: (lambda h: h), post=lambda *_a, **_k: (lambda h: h)),
+            "VOICES_DIR": tmp_path,
+            "BUILTIN_VOICES": [],
+            "_model_loaded": True,
+            "logger": logging.getLogger("tts-worker-test"),
+            **(provide or {}),
+        },
+    )
+
+
+def test_a_voice_that_predates_the_record_is_listed_as_consent_not_recorded_not_deleted(tmp_path):
+    record = {"self_clone": True, "speaker": None, "attested_by": "u-7", "attested_at": "2026-12-19T00:00:00+00:00"}
+    ns = _worker(tmp_path, {"old": {"name": "Old"}, "new": {"name": "New", "consent": record}})
+    listed = {v["id"]: v for v in json.loads(asyncio.run(ns["list_voices"]()).body)}
+    assert listed["old"]["consent"] is None  # shown as "consent not recorded"; the voice is still there
+    assert listed["new"]["consent"] == record
+
+
+def test_the_worker_stores_the_record_it_is_sent_and_refuses_a_malformed_one(tmp_path):
+    stored = []
+
+    def _run_create_voice(name, path, consent=None):
+        stored.append(consent)
+        return "v1"
+
+    ns = _worker(tmp_path, {}, {"_run_create_voice": _run_create_voice})
+    record = {"self_clone": True, "speaker": None, "attested_by": "u-7", "attested_at": "now"}
+    asyncio.run(ns["create_voice"](name="n", audio=_upload(), consent=json.dumps(record)))
+    assert stored == [record]
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(ns["create_voice"](name="n", audio=_upload(), consent="[1]"))
+    assert caught.value.status_code == 400
+
+
+# ---------------------------------------------------------------- synthetic marker (AC2)
+
+
+def _synthesis_sites() -> set[tuple[str, str]]:
+    sites = set()
+    for path in sorted(_API.glob("*.py")):
+        if is_test_filename(path.name):
+            continue
+        for fn in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
+                isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in _SYNTHESIS_CALLS
+                for n in ast.walk(fn)
+            ):
+                sites.add((path.name, fn.name))
+    return sites
+
+
+def test_every_synthesis_route_is_enumerated_and_marks_through_the_one_helper():
+    assert _synthesis_sites() == set(SYNTHESIS_SITES)  # a new synthesis call site must be added here, and marked
+    for (module, _site), marker in SYNTHESIS_SITES.items():
+        tree = ast.parse((_API / module).read_text(encoding="utf-8"))
+        fn = next(
+            n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == marker
+        )
+        calls = {n.func.id for n in ast.walk(fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+        assert "mark_synthetic" in calls, f"{module}:{marker} does not mark its audio"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True], ids=["whole", "streamed"])
+async def test_speak_and_synthesize_mark_their_audio(stream):
+    from api.voice import _synthesized_audio_response
+
+    tts = types.SimpleNamespace(synthesize=AsyncMock(return_value=_wav()))
+    with patch("api.voice.resolve_tts_provider", return_value=tts):
+        response = await _synthesized_audio_response("hi", "alba", "", stream)  # an explicit voice: no profile lookup
+    assert response.headers[SYNTHETIC_AUDIO_HEADER] == SYNTHETIC_AUDIO_VALUE
+
+
+@pytest.mark.asyncio
+async def test_a_one_off_clone_marks_its_audio():
+    from api.voice import voice_clone_api
+
+    tts = types.SimpleNamespace(clone_voice=AsyncMock(return_value=_wav()))
+    with patch("api.voice.resolve_tts_provider", return_value=tts):
+        response = await voice_clone_api(
+            _request(), text="t", reference_audio=_upload(), current_user=_USER, consent_self=True, consent_speaker=""
+        )
+    assert response.headers[SYNTHETIC_AUDIO_HEADER] == SYNTHETIC_AUDIO_VALUE
+
+
+@pytest.mark.asyncio
+async def test_the_voice_websocket_marks_its_speech_at_tts_start():
+    from api.voice_stream import _stream_chunks_pipelined
+
+    sent: list[dict] = []
+    ws = types.SimpleNamespace(client_state=None, send_json=AsyncMock(side_effect=sent.append))
+
+    async def _chunks(*_a, **_k):
+        yield b"wav"
+
+    tts = types.SimpleNamespace(stream_or_synthesize=_chunks)
+    with (
+        patch("api.voice_stream.get_tts_client", return_value=tts),
+        patch("api.voice_stream._send_json", AsyncMock(side_effect=lambda _ws, msg: sent.append(msg) or True)),
+    ):
+        await _stream_chunks_pipelined(ws, "hello", asyncio.Event())
+    start = next(m for m in sent if m["type"] == "tts_start")
+    assert start[SYNTHETIC_AUDIO_HEADER] == SYNTHETIC_AUDIO_VALUE

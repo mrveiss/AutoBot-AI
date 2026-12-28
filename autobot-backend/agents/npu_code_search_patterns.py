@@ -17,7 +17,7 @@ points existing tests and call sites pin by name (``_get_language_patterns``,
 
 import re
 from pathlib import Path
-from typing import Dict, List
+from typing import Any, Dict, List
 
 #: Per-language regex patterns for functions, classes, imports and variables.
 LANGUAGE_PATTERNS: Dict[str, Dict[str, str]] = {
@@ -157,3 +157,13 @@ def extract_element_code(content: str, line_number: int, element_type: str, max_
             break
 
     return "\n".join(lines[start_idx:end_idx])
+
+
+def source_kb_filters(language: str | None, source_id: str) -> Dict[str, Any]:
+    """Knowledge-base ``where`` filter limited to ONE source, and a language when given (#20402).
+
+    The general-KB search tier has no notion of a source, so without this a source-scoped search that
+    degrades to it returns documents of every source.
+    """
+    conditions = [{"source_id": source_id}] + ([{"language": language}] if language else [])
+    return conditions[0] if len(conditions) == 1 else {"$and": conditions}

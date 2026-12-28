@@ -33,6 +33,7 @@ import time
 import uuid
 from typing import Awaitable, Callable
 
+from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import TimingConstants
 from utils.encoding_utils import strip_ansi_codes
 
@@ -53,6 +54,9 @@ READER_GRACE_S = 0.05
 _JOB_NOTICE = re.compile(r"^\[\d+\][+-]?\s+(Done|Exit \d+|Stopped|Killed|Terminated|Running)\b")
 
 
+logger = get_logger(__name__)
+
+
 def new_marker() -> str:
     """A marker no command output can reproduce."""
     return f"__EXIT_CODE_{uuid.uuid4()}__:"
@@ -61,6 +65,15 @@ def new_marker() -> str:
 def typed_input(command: str, marker: str) -> str:
     """What to type: the command, then the marker line the shell runs once it returns."""
     return f"{command}\necho '{marker}'$?\n"
+
+
+def detach_stdin(command: str) -> str:
+    """The command run as a group whose stdin is /dev/null (#17076).
+
+    The marker line is typed ahead into the same shell, so a command reading stdin would consume it as input and
+    never report an exit code. A group, not a subshell: ``cd`` and exports still reach the session's shell.
+    """
+    return f"{{ {command}\n}} </dev/null"
 
 
 def find_exit_code(transcript: str, marker: str) -> int | None:
@@ -145,3 +158,22 @@ def effective_exit_code(command: str, return_code: int) -> int:
     if return_code == SIGPIPE_RETURN_CODE and _has_pipeline(command):
         return 0
     return return_code
+
+
+async def interrupt(pty) -> None:
+    """Ctrl+C the command running in *pty*'s own shell -- nothing else is written (#17078)."""
+    logger.warning("[PTY] Interrupting the running command")
+    pty.write_input("\x03")
+
+
+async def interrupting_on_cancel(pty, waiter: Awaitable):
+    """Await *waiter* (an exit-code wait on *pty*); if it is cancelled, Ctrl+C the command first.
+
+    The shell outlives the cancelled task: without this the command runs on after whoever waited for it has gone, and
+    after the workspace lease it ran under was released.
+    """
+    try:
+        return await waiter
+    except asyncio.CancelledError:
+        await interrupt(pty)
+        raise

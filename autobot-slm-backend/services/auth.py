@@ -33,7 +33,7 @@ from typing import Awaitable, Callable, NoReturn
 
 from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.auth.interactive_principal import is_purpose_bound
@@ -49,6 +49,7 @@ from autobot_shared.user_management.password_epoch import (
     MalformedTokenClaims,
     is_token_revoked_by_password_change,
 )
+from autobot_shared.user_management.schemas.user import refuse_reserved_username
 from config import settings
 from models.schemas import SlmAdminUserCreate, SlmAdminUserResponse, TokenResponse
 from services.api_key_audit import AUDIT_UNAVAILABLE_DETAIL, AuditUnavailable, audit_key_request
@@ -205,8 +206,12 @@ class AuthService:
         return None
 
     async def create_user(self, db: AsyncSession, user_data: SlmAdminUserCreate) -> SlmAdminUserResponse:
-        """Create a new user."""
-        result = await db.execute(select(User).where(User.username == user_data.username))
+        """Create a new user; a reserved name raises ``ReservedUsernameError`` here, whoever the caller (#22420)."""
+        refuse_reserved_username(user_data.username)
+        # Case-insensitive, like the shared service: a legacy mixed-case row must still block (#18715).
+        # limit(1): two legacy variants (``mixed`` and ``Mixed``) must still yield 400, not MultipleResultsFound.
+        stmt = select(User).where(func.lower(User.username) == user_data.username).limit(1)
+        result = await db.execute(stmt)
         if result.scalar_one_or_none():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -370,7 +375,9 @@ async def get_current_user_or_registry_service(
     x_internal_api_key: str | None = Header(None, alias="X-Internal-API-Key"),
     credentials: HTTPAuthorizationCredentials | None = Depends(_optional_security),
 ) -> dict:
-    """Session gate for the few read/redeem routes the main backend's VNC registry client calls (#22144).
+    """Session gate for the few read/redeem routes the main backend's SLM client calls (#22144; #23533).
+
+    Those are the VNC registry routes and the read-only role-owner and node-service listings.
 
     The internal service key authenticates that machine caller; every other caller goes through
     :func:`get_current_user` unchanged (admin session required). The general service JWT is NOT widened.

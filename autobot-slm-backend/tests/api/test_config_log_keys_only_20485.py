@@ -13,12 +13,13 @@ from __future__ import annotations
 import importlib.util
 import logging
 import sys
-import types
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from _service_stubs import stub_module as _module
+from fastapi import Response
 from pydantic import BaseModel, ConfigDict
 
 _BACKEND = Path(__file__).resolve().parents[2]
@@ -33,15 +34,6 @@ class _Response(BaseModel):
 class _Request(BaseModel):
     value: str
     value_type: str = "string"
-
-
-def _module(monkeypatch, name: str, **attrs) -> types.ModuleType:
-    mod = types.ModuleType(name)
-    mod.__path__ = []  # type: ignore[attr-defined]
-    for attr, value in attrs.items():
-        setattr(mod, attr, value)
-    monkeypatch.setitem(sys.modules, name, mod)
-    return mod
 
 
 @pytest.fixture()
@@ -68,6 +60,10 @@ def config_mod(monkeypatch):
     return mod
 
 
+def _http_request():
+    return SimpleNamespace(headers={})  # no If-Match: an unconditional write
+
+
 def _db():
     row = SimpleNamespace(
         id=1,
@@ -91,7 +87,7 @@ def _db():
 async def test_global_default_logs_key_not_value(config_mod, caplog):
     req = _Request(value=VALUE_MARKER)
     with caplog.at_level(logging.DEBUG):
-        await config_mod.set_global_default("some.key", req, _db(), {})
+        await config_mod.set_global_default("some.key", req, _db(), {}, _http_request(), Response())
     assert "some.key" in caplog.text
     assert VALUE_MARKER not in caplog.text
 
@@ -100,6 +96,6 @@ async def test_global_default_logs_key_not_value(config_mod, caplog):
 async def test_node_config_logs_key_not_value(config_mod, caplog):
     req = _Request(value=VALUE_MARKER)
     with caplog.at_level(logging.DEBUG):
-        await config_mod.set_node_config_key("node-1", "some.key", req, _db(), {})
+        await config_mod.set_node_config_key("node-1", "some.key", req, _db(), {}, _http_request(), Response())
     assert "some.key" in caplog.text
     assert VALUE_MARKER not in caplog.text

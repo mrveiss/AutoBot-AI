@@ -12,8 +12,8 @@ from typing import Any, Dict, List
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from chat_history.conversation_tombstone import get_chat_async_redis, run_unless_deleted, set_unless_deleted
 
 logger = get_logger(__name__)
 
@@ -24,6 +24,11 @@ _SUMMARY_MARKER_KEY_PREFIX = "chat:summary_marker:"
 # How long to skip compaction after it fails, so a rate-limited provider costs
 # one attempt per window instead of one per turn (#14065 review).
 _SUMMARY_FAILURE_BACKOFF_SECONDS = env_int("AUTOBOT_SUMMARY_FAILURE_BACKOFF_SECONDS", 300)
+
+
+def token_tracker_key(session_id: str) -> str:
+    """The Redis hash holding a session's token counters."""
+    return f"{_TOKEN_TRACKER_KEY_PREFIX}{session_id}"
 
 
 def _zero_usage() -> Dict[str, int]:
@@ -75,7 +80,7 @@ class SessionTokenTracker:
     async def _ensure_redis(self):
         """Lazy init Redis client."""
         if self.redis is None:
-            self.redis = await get_async_redis_client()
+            self.redis = await get_chat_async_redis()
         if self.redis is None:
             logger.warning("SessionTokenTracker: Redis unavailable, token tracking disabled")
         return self.redis
@@ -97,11 +102,11 @@ class SessionTokenTracker:
         if not redis:
             return
 
-        key = f"{_TOKEN_TRACKER_KEY_PREFIX}{session_id}"
+        key = token_tracker_key(session_id)
         try:
-            pipe = redis.pipeline()
-            self._queue_turn_tokens(pipe, key, prompt_tokens, completion_tokens)
-            await pipe.execute()
+            await run_unless_deleted(  # #23333: a deleted chat's counters are not recreated
+                redis, session_id, lambda pipe: self._queue_turn_tokens(pipe, key, prompt_tokens, completion_tokens)
+            )
         except Exception as e:
             logger.error("Failed to track tokens for session %s: %s", session_id, e)
 
@@ -117,21 +122,27 @@ class SessionTokenTracker:
         pipe.hset(key, "active_tokens", total_tokens)
         pipe.expire(key, self.ttl_seconds)
 
+    def _queue_seed(self, pipe: Any, key: str, held: int, message_count: int) -> None:
+        """Queue a reset session's starting counters on *pipe*."""
+        pipe.hincrby(key, "total_tokens", held)
+        pipe.hincrby(key, "prompt_tokens", held)
+        pipe.hincrby(key, "message_count", message_count)
+        pipe.hset(key, "active_tokens", held)
+        pipe.expire(key, self.ttl_seconds)
+
     async def seed_session(self, session_id: str, token_counts: List[int]) -> None:
         """Start a just-reset session from the sizes of the messages it kept: their sum is the context held (#17802)."""
         redis = await self._ensure_redis()
         if not redis:
             return
-        key = f"{_TOKEN_TRACKER_KEY_PREFIX}{session_id}"
+        key = token_tracker_key(session_id)
         held = sum(token_counts)
         try:
-            pipe = redis.pipeline()
-            pipe.hincrby(key, "total_tokens", held)
-            pipe.hincrby(key, "prompt_tokens", held)
-            pipe.hincrby(key, "message_count", len(token_counts))
-            pipe.hset(key, "active_tokens", held)
-            pipe.expire(key, self.ttl_seconds)
-            await pipe.execute()
+
+            def queue_seed(pipe: Any) -> None:
+                self._queue_seed(pipe, key, held, len(token_counts))
+
+            await run_unless_deleted(redis, session_id, queue_seed)
         except Exception as e:
             logger.error("Failed to seed tokens for session %s: %s", session_id, e)
 
@@ -149,7 +160,7 @@ class SessionTokenTracker:
         if not redis:
             return _zero_usage()
 
-        key = f"{_TOKEN_TRACKER_KEY_PREFIX}{session_id}"
+        key = token_tracker_key(session_id)
         try:
             data = await redis.hgetall(key)
             if not data:
@@ -169,7 +180,7 @@ class SessionTokenTracker:
         if not redis:
             return
 
-        key = f"{_TOKEN_TRACKER_KEY_PREFIX}{session_id}"
+        key = token_tracker_key(session_id)
         try:
             await redis.delete(key)
         except Exception as e:
@@ -194,7 +205,8 @@ class SessionTokenTracker:
             return
 
         try:
-            await redis.setex(f"{_SUMMARY_MARKER_KEY_PREFIX}{session_id}", _SUMMARY_FAILURE_BACKOFF_SECONDS, "failed")
+            marker_key = f"{_SUMMARY_MARKER_KEY_PREFIX}{session_id}"
+            await set_unless_deleted(redis, session_id, marker_key, "failed", _SUMMARY_FAILURE_BACKOFF_SECONDS)
         except Exception as e:
             logger.error("Failed to mark summarization failure for session %s: %s", session_id, e)
 

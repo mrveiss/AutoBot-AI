@@ -138,3 +138,16 @@ class TestSecurityHeaders:
         assert response.status_code == 401
         assert "x-frame-options" in response.headers
         assert "x-content-type-options" in response.headers
+
+
+def test_cross_origin_get_exposes_etag():
+    """CORS exposes the settings ETag to cross-origin frontends (#18482)."""
+    from autobot_shared.settings_version import ETAG_HEADER
+    from middleware import install_middleware
+
+    origin = "https://frontend.example.test"
+    app = Starlette(routes=_routes)
+    install_middleware(app, cors_origins=[origin])
+    resp = TestClient(app).get("/api/nodes", headers={"Origin": origin, "Authorization": "Bearer t"})
+    exposed = resp.headers.get("access-control-expose-headers", "")
+    assert ETAG_HEADER.lower() in exposed.lower()

@@ -20,7 +20,7 @@ SOURCE = "atlas"
 async def test_cached_security_score_starts_no_scan():
     from api import code_intelligence as mod
 
-    stored = {"result": {"security_score": 90}, "completed_at": "2026-11-06T10:00:00+00:00"}
+    stored = {"result": {"security_score": 90, "source_id": SOURCE}, "completed_at": "2026-11-06T10:00:00+00:00"}
     with (
         patch.object(mod, "get_latest_task_result", AsyncMock(return_value=stored)) as read,
         patch.object(mod, "store_latest_task_id", AsyncMock()) as store,
@@ -31,6 +31,7 @@ async def test_cached_security_score_starts_no_scan():
     # control + scoping: the read answered, and it read this source's prefix
     read.assert_awaited_once_with(f"sec_task:source_id:{SOURCE}:")
     assert body["status"] == "success" and body["from_cache"] is True
+    assert body["source_id"] == SOURCE
     assert body["completed_at"] == "2026-11-06T10:00:00+00:00"
     delay.assert_not_called()
     store.assert_not_called()
@@ -57,13 +58,13 @@ async def test_the_explicit_start_route_does_reach_the_scan_entry_point():
 
     task = MagicMock(id="task-1")
     with (
-        patch.object(mod.os.path, "exists", return_value=True),
+        patch.object(mod, "resolve_scan_root", AsyncMock(return_value="/srv/atlas")),
         patch.object(mod, "store_latest_task_id", AsyncMock()),
         patch.object(mod.run_security_analysis, "delay", MagicMock(return_value=task)) as delay,
     ):
-        body = await mod.start_security_analysis(path=".", source_id=SOURCE, admin_check=True)
+        body = await mod.start_security_analysis(source_id=SOURCE, admin_check=True)
 
-    delay.assert_called_once()
+    delay.assert_called_once_with("/srv/atlas", SOURCE)
     assert body["status"] == "pending"
 
 

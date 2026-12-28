@@ -20,18 +20,23 @@ from autobot_shared.chat_model_context import (
     note_chat_turn_model,
     session_thinking,
 )
+from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url
 from autobot_shared.ssot_config import config as _ssot_config
+from autobot_shared.ssot_ollama_host import configured_ollama_url
 from chat_history.rolling_summary import prompt_summary
 from dependencies import provide_config_manager
 from intent_classifier import apply_topic_guidance
 from middleware.base import HookContext
 from middleware.hooks import HookPoint
 from middleware.manager import get_extension_manager
+from module_connections import CHAT_TOOL_PROMPT, connections
 from prompt_manager import get_language_instruction, get_prompt, resolve_language
+from services.llm_default_route import ProviderTurnRefused, ollama_turn_model
 
+from .interpretation_empty import log_interpretation_length, response_text, warn_if_empty
 from .interpretation_guard import INTERPRETATION_TIMEOUT_SECONDS, interpretation_never_fails_the_tool
 from .lifecycle_hooks import (  # noqa: F401 -- re-exported: manager, graph and tool_handler import these from here
     _emit_after_continuation,
@@ -48,6 +53,8 @@ from .prompt_drift import record_session_prefix
 from .reasoning_kwargs import ollama_think_kwargs
 from .system_prompt_hook import _emit_system_prompt_ready
 from .tool_timing import mark_tool_started, take_tool_elapsed, tool_outcome_fields
+from .turn_identity import turn_identity, turn_kb_principal
+from .typed_values import mask_typed
 
 logger = get_logger(__name__)
 
@@ -241,7 +248,6 @@ async def _emit_before_tool_execute(
     user_role: str | None = None,
 ) -> bool:
     """Emit BEFORE_TOOL_EXECUTE (#4181); False means a hook cancelled the call.
-
     ``tool_permission``/``user_role`` feed ``PermissionEnforcementExtension`` (#14420); a caller that omits
     the permission is refused outright (#14523), so every call site must resolve a real one.
     """
@@ -249,7 +255,7 @@ async def _emit_before_tool_execute(
         session_id=session_id,
         data={
             "tool_name": tool_name,
-            "tool_params": tool_params,
+            "tool_params": mask_typed(tool_name, tool_params).params,  # #24000: hooks only log them
             "tool_permission": tool_permission,
             "user_role": user_role,
         },
@@ -312,20 +318,17 @@ async def _emit_tool_error(tool_name: str, error: Exception, session_id: str, co
     await get_extension_manager().invoke_hook(HookPoint.TOOL_ERROR, ctx)
 
 
-async def _retrieve_trajectory_block(session: WorkflowSession, message: str, lightweight_mode: bool) -> str:
+async def _retrieve_trajectory_block(context: Optional[Dict[str, Any]], message: str, lightweight_mode: bool) -> str:
     """#11261: search-before -- similar high-reward past turns as an untrusted reference block.
 
-    User/tenant-scoped by the store; skipped in lightweight mode and fully non-fatal.
+    Scoped to this turn's verified user and company (#23822); skipped in lightweight mode and fully non-fatal.
     """
     if lightweight_mode:
         return ""
     from chat_workflow.trajectory_context import retrieve_trajectory_context
 
-    return await retrieve_trajectory_context(
-        message,
-        user_id=str(session.metadata.get("user_id") or ""),
-        tenant_id=str(session.metadata.get("tenant_id") or ""),
-    )
+    user_id, company_id = turn_identity(context)
+    return await retrieve_trajectory_context(message, user_id=user_id, tenant_id=company_id)
 
 
 async def _emit_prompt_hooks(
@@ -384,20 +387,19 @@ class LLMHandlerMixin:
         return _normalize_outbound_url(ollama_generate_url(_ssot_config.ollama_url))
 
     def _get_ollama_endpoint(self) -> str:
-        """Get Ollama endpoint from config with fallbacks.
+        """The ``/api/generate`` URL of the configured Ollama: a typed ``config.yaml`` endpoint, else the SSOT's.
 
-        Returns the Ollama API endpoint URL including /api/generate path.
-        Config may store just the base URL, so we ensure the path is appended.
+        The loopback default that ``config.yaml`` ships counts as unset (#18357).
         """
         try:
-            endpoint = provide_config_manager().get_nested("backend.llm.ollama.endpoint", None)
-            if endpoint and endpoint.startswith(_VALID_URL_SCHEMES):  # Issue #380
-                return _normalize_outbound_url(ollama_generate_url(endpoint))
-            logger.error("Invalid endpoint URL: %s, using config-based default", endpoint)
-            return self._get_ollama_endpoint_fallback()
+            typed = provide_config_manager().get_nested("backend.llm.ollama.endpoint", None)
+            url = configured_ollama_url(_ssot_config, typed, "backend.llm.ollama.endpoint")
         except Exception as e:
             logger.error("Failed to load Ollama endpoint from config: %s", e)
+            url = None
+        if url is None:
             return self._get_ollama_endpoint_fallback()
+        return _normalize_outbound_url(ollama_generate_url(url))
 
     def _get_ollama_endpoint_for_model(self, model_name: str) -> str:
         """Get Ollama endpoint routed by model name (#1070).
@@ -420,9 +422,9 @@ class LLMHandlerMixin:
         Returns base URL (no /api/generate suffix) or None if unavailable.
         """
         try:
-            from services.slm_client import discover_service
+            from chat_workflow.ollama_egress_origins import discover_ollama_url
 
-            url = await discover_service("ollama")
+            url = await discover_ollama_url()
             if url and url.startswith(_VALID_URL_SCHEMES):
                 logger.info("Ollama endpoint from SLM discovery: %s", url)
                 return url
@@ -487,12 +489,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     @staticmethod
     def _get_llc_tool_prompt() -> str:
         """Board/company tool teaching for the CEO-chat path (#11501 T2)."""
-        try:
-            from llc.agent_tools import LLC_TOOL_PROMPT
-
-            return LLC_TOOL_PROMPT
-        except Exception:  # noqa: BLE001 — LLC optional; never break general chat
-            return ""
+        return connections.provider(CHAT_TOOL_PROMPT) or ""
 
     @staticmethod
     def _get_compose_tool_prompt() -> str:
@@ -520,8 +517,10 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
 
         return render_context(session.conversation_history, rolling_summary)
 
-    async def _retrieve_knowledge_context(self, message: str, session: WorkflowSession) -> tuple:
-        """Retrieve knowledge context for RAG. Returns (context, citations)."""
+    async def _retrieve_knowledge_context(
+        self, message: str, session: WorkflowSession, model_name: str, principal: Any
+    ) -> tuple:
+        """Retrieve knowledge context for RAG, fitted to the model's budget. Returns (context, citations)."""
         try:
             (
                 knowledge_context,
@@ -532,7 +531,9 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
                 query=message,
                 conversation_history=session.conversation_history or [],
                 top_k=5,
-                principal=session.kb_principal(),  # #16664: retrieve as the turn's user
+                principal=principal,  # #16664: retrieve as the turn's user
+                budget=True,  # #3770/#10837, inside retrieval since #23773
+                model_name=model_name,
             )
             if knowledge_context:
                 logger.info(
@@ -556,7 +557,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         except Exception as e:
             logger.warning("[RAG] Knowledge retrieval failed: %s", e)
             session.metadata["used_knowledge"] = False
-            return "", []
+            return failed_search_note(e), []
 
     def _allocate_prompt_sections(
         self,
@@ -569,12 +570,9 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     ) -> tuple[str, str, str]:
         """Fit the prompt's competing sections into the model's window (#13640).
 
-        The user's message is **reserved out of the budget**, not entered into
-        the trimmable set. It is never truncated — truncating what the user
-        actually asked is a worse failure than dropping context — so counting
-        it as trimmable would both wipe every other section to make room for
-        text that is then restored in full, and report a token total the code
-        knows is not what it shipped.
+        The user's message is **reserved out of the budget**, never truncated:
+        cutting what the user asked is worse than dropping context, and counting
+        it as trimmable would wipe every other section to make room for it.
 
         Priorities encode what the turn cannot lose next: conversation history
         outranks retrieved knowledge, which outranks the untrusted trajectory
@@ -629,23 +627,25 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         trajectory_context: str = "",
         model_name: str | None = None,
         system_prompt: str | None = None,
+        session: WorkflowSession | None = None,
     ) -> str:
         """Build full prompt with optional knowledge and trajectory context.
 
-        system_prompt is sent via the Ollama ``system`` field — not embedded here
-        to avoid double-injection and context-window waste. ``trajectory_context``
-        (#11261) is an untrusted reference block of similar past turns, prepended
-        so the model can reuse prior solutions without treating them as commands.
+        system_prompt goes in the Ollama ``system`` field, not here (double injection). ``trajectory_context``
+        (#11261) is an untrusted block of similar past turns, to reuse solutions, not to obey as commands.
 
-        Issue #13640: this is the multi-section assembly point — four pieces
-        competing for one window, previously concatenated with no budget at all.
-        Allocation is priority-ordered so overflow sheds the least valuable
-        content first, and what was shed is logged instead of vanishing.
+        #13640: four pieces share one window; overflow sheds the least valuable
+        first. #23796: ``session``'s citations then list only what is left.
         """
+        from security.withheld_notices import withheld_status_line
+        from services.knowledge.grounding import keep_cited_sources
+
+        retrieved = knowledge_context
         knowledge_context, trajectory_context, conversation_context = self._allocate_prompt_sections(
             knowledge_context, trajectory_context, conversation_context, message, model_name, system_prompt
         )
-        prefix = ""
+        knowledge_context = keep_cited_sources(retrieved, knowledge_context, session and session.metadata)
+        prefix = withheld_status_line()  # #17820: held-back context must not read as nothing found
         if knowledge_context:
             prefix += knowledge_context + "\n"
         if trajectory_context:
@@ -677,6 +677,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         use_knowledge: bool = True,
         language: Optional[str] = None,
         lightweight_mode: bool = False,
+        context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Prepare LLM request parameters including endpoint, model, and prompt.
 
@@ -684,32 +685,32 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         Issue MVA-1992: lightweight_mode bypasses RAG/memory for trivial queries.
         Issue #11585: session.metadata["model_override"] (per-request/per-conversation
         choice) takes priority over the global config default.
-        #13687/#13704: L4's goal ancestry is resolved from the server-side
-        session binding, not from any parameter threaded through here — the
-        request context and session metadata are both client-influenced.
+        #13687/#13704: L4's goal ancestry comes from the server-side session binding, never from this context.
         """
-        selected_model = self._select_turn_model(session)
+        selected_model = await self._select_turn_model(session)
         ollama_endpoint = await self._resolve_ollama_endpoint(selected_model)
         await note_chat_turn_endpoint(ollama_endpoint)  # local or remote decides num_gpu (#22257)
         # Issue #4265: Emit BEFORE_PROMPT_BUILD hook before building prompts
         await _emit_before_prompt_build(
             session.session_id, {"message": message, "use_knowledge": use_knowledge, "language": language}
         )
-        system_prompt = await self._build_system_prompt(session, message, language, selected_model, lightweight_mode)
+        principal = turn_kb_principal(context)  # who this turn reads as; never the shared session's (#23822)
+        system_prompt = await self._build_system_prompt(
+            session, message, language, selected_model, lightweight_mode, principal
+        )
         conversation_context = self._build_conversation_context(session, await prompt_summary(session))
         knowledge_context, citations = await self._retrieve_prompt_knowledge(
-            session, message, selected_model, use_knowledge, lightweight_mode
+            session, message, selected_model, use_knowledge, lightweight_mode, principal
         )
-        trajectory_context = await _retrieve_trajectory_block(session, message, lightweight_mode)
+        trajectory_context = await _retrieve_trajectory_block(context, message, lightweight_mode)
         full_prompt = self._build_full_prompt(
-            knowledge_context, conversation_context, message, trajectory_context, selected_model, system_prompt
+            knowledge_context, conversation_context, message, trajectory_context, selected_model, system_prompt, session
         )
         full_prompt = await _emit_prompt_hooks(
             full_prompt, session, message, use_knowledge, ollama_endpoint, selected_model
         )
 
-        logger.info("[ChatWorkflowManager] Making Ollama request to: %s", ollama_endpoint)
-        logger.info("[ChatWorkflowManager] Using model: %s", selected_model)
+        logger.info("[ChatWorkflowManager] Ollama request to %s, model %s", ollama_endpoint, selected_model)
 
         return {
             "endpoint": ollama_endpoint,
@@ -717,13 +718,13 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
             "prompt": full_prompt,
             "system_prompt": system_prompt,
             "citations": citations,
-            "used_knowledge": bool(knowledge_context),
+            "used_knowledge": bool(knowledge_context) and session.metadata.get("used_knowledge") is not False,
         }
 
-    def _select_turn_model(self, session: WorkflowSession) -> str:
+    async def _select_turn_model(self, session: WorkflowSession) -> str:
         """The turn's model, noted before any budgeting so side calls match this model's context (#22016)."""
         override = session.metadata.get("model_override") if session and session.metadata else None
-        selected_model = self._get_selected_model(override)
+        selected_model = await ollama_turn_model(self._get_selected_model(override), named=bool(override))
         note_chat_turn_model(selected_model)
         return selected_model
 
@@ -741,44 +742,32 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         language: Optional[str],
         selected_model: str,
         lightweight_mode: bool,
+        principal: Any,
     ) -> str:
         """System prompt: the stable hashed text first, then the volatile memory context (#17278)."""
-        company_id = session.metadata.get("company_id") if session and session.metadata else None
+        company_id = getattr(principal, "company_id", None)  # SYSTEM_SCOPE (no verified user) has none
         system_prompt = self._get_system_prompt(language=language, company_id=company_id)
         # #17278: the stable text (hook-rewritten, hashed for drift) leads; volatile memory follows it.
         system_prompt = await _emit_system_prompt_ready(system_prompt, session)
         record_session_prefix(session, language, company_id, bool(self._get_compose_tool_prompt()), system_prompt)
-        # Issue #5066: Tiered L0-L4 context wake-up; #13689 turned it ON, #13866 reverted it to OFF (2026-08-10).
-        # Re-enabling is gated on #13686 + #13867 and an A/B re-run against a live backend. Full record:
-        # docs/research/tiered-context-ab-13689.md. When TIERED_CONTEXT_ENABLED=true the TieredContextBuilder owns
-        # all context prepending; when false the pre-existing unconditional EssentialStory path is used.
-        # Issue MVA-1992: Skip memory graph lookup when lightweight_mode=True.
+        # Issue #5066: tiered L0-L4 context (#13689 on, #13866 off; docs/research/tiered-context-ab-13689.md). Off,
+        # the EssentialStory path is used. Issue MVA-1992: skip memory graph lookup when lightweight_mode=True.
         if not lightweight_mode:
             from chat_workflow import tiered_context_sources as tcs
 
-            system_prompt = await tcs.append_memory_context(system_prompt, session, message, selected_model)
+            system_prompt = await tcs.append_memory_context(system_prompt, session, message, selected_model, principal)
         system_prompt = apply_topic_guidance(system_prompt, message, session)  # volatile: after the stable prefix
         return system_prompt
 
     async def _retrieve_prompt_knowledge(
-        self, session: WorkflowSession, message: str, selected_model: str, use_knowledge: bool, lightweight_mode: bool
+        self, session: WorkflowSession, message: str, model: str, use_knowledge: bool, lightweight: bool, principal: Any
     ) -> tuple[str, list]:
         """RAG context and the citations the model actually saw (Issue MVA-1992: skipped in lightweight mode)."""
-        if not (self.knowledge_service and use_knowledge and not lightweight_mode):
+        session.metadata.pop("last_citations", None)  # #23773: never the previous turn's sources
+        if not (self.knowledge_service and use_knowledge and not lightweight):
             session.metadata["used_knowledge"] = False
             return "", []
-        knowledge_context, citations = await self._retrieve_knowledge_context(message, session)
-        # Issue #3770/#10837: compress KB results when context exceeds model budget.
-        # budget_grounded_context returns (context_str, effective_citations); rebind
-        # citations to the trimmed subset so params["citations"] only lists sources
-        # the model actually saw in the prompt (#10837 regression fix).
-        if knowledge_context and citations:
-            from services.knowledge.service import budget_grounded_context
-
-            knowledge_context, citations = await budget_grounded_context(
-                citations, model_name=selected_model, context_label=message[:80]
-            )
-        return knowledge_context, citations
+        return await self._retrieve_knowledge_context(message, session, model, principal)
 
     def _build_interpretation_prompt(self, command: str, stdout: str, stderr: str, return_code: int) -> str:
         """Build the interpretation prompt for LLM (Issue #332 - extracted helper)."""
@@ -836,8 +825,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
             # interpretation timed out into "length: 0"; the guard's own deadline is the only one.
             timeout=aiohttp.ClientTimeout(total=INTERPRETATION_TIMEOUT_SECONDS),
         )
-        interpretation = response_data.get("response", "")
-
+        interpretation = response_text(response_data, selected_model)
         # Issue #4259: Wire AFTER_LLM_RESPONSE hook
         if interpretation:
             interpretation = await _emit_after_llm_response(interpretation, llm_params, session_id)
@@ -869,7 +857,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
 
         http_client = get_http_client()
         think = await self._interpretation_think(selected_model, ollama_endpoint, session_id)
-        full_response = ""
+        full_response, last, thinking_chars = "", {}, 0
         try:
             async with await http_client.post(
                 ollama_generate_url(ollama_endpoint),
@@ -891,7 +879,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                         data = json.loads(line_str)
                     except json.JSONDecodeError:
                         continue
-
+                    last, thinking_chars = data, thinking_chars + len(data.get("thinking") or "")
                     chunk = data.get("response", "")
                     if chunk:
                         # Issue #4259: Wire DURING_LLM_STREAMING hook
@@ -910,7 +898,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                         break
         finally:
             # Issue #4259: Wire AFTER_LLM_RESPONSE hook after streaming completes
-            if full_response:
+            if warn_if_empty(full_response, selected_model, last, thinking_chars):
                 full_response = await _emit_after_llm_response(full_response, llm_params, session_id)
 
     @interpretation_never_fails_the_tool
@@ -941,6 +929,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         Yields:
             WorkflowMessage chunks
         """
+        await ollama_turn_model(selected_model, named=True)  # nothing is posted under a switch elsewhere (#23730)
         interpretation_prompt = self._build_interpretation_prompt(command, stdout, stderr, return_code)
         llm_options = self._get_interpretation_llm_options(selected_model)
 
@@ -956,7 +945,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         ):
             yield msg
 
-    async def _save_to_chat_history(self, session_id: str, interpretation: str) -> None:
+    async def _save_to_chat_history(self, session_id: str, interpretation: str) -> bool:
         """
         Save interpretation to chat history.
 
@@ -964,8 +953,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
             session_id: Chat session ID
             interpretation: Interpretation text to save
 
-        Raises:
-            Exception: If save fails (logged, not propagated)
+        Returns: True once stored; False if the save failed (logged, not propagated)
         """
         try:
             from chat_history import ChatHistoryManager
@@ -978,8 +966,10 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                 session_id=session_id,
             )
             logger.info(f"[interpret_terminal_command] Saved interpretation " f"to chat session {session_id}")
+            return True
         except Exception as e:
             logger.error(f"[interpret_terminal_command] Failed to save interpretation: {e}")
+            return False
 
     async def _get_last_user_message(self, session_id: str) -> str | None:
         """
@@ -994,13 +984,13 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         Raises:
             asyncio.TimeoutError: If Redis operation times out (logged, returns None)
         """
-        if self.redis_client is None:
+        if (redis := await self._chat_redis()) is None:
             return None
 
         session_key = f"chat:session:{session_id}"
         try:
             session_data_json = await asyncio.wait_for(
-                self.redis_client.get(session_key),
+                redis.get(session_key),
                 timeout=_ssot_config.timeout.redis_op,
             )
             if not session_data_json:
@@ -1081,13 +1071,10 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         session_id: str = "",
     ) -> str:
         """Get LLM interpretation for command results (non-streaming)."""
-        selected_model = provide_config_manager().get_selected_model()
+        selected_model = await ollama_turn_model(provide_config_manager().get_selected_model(), named=False)
         # Issue #1214: Try SLM discovery first, then config-based routing
         slm_base = await self._discover_ollama_from_slm()
-        if slm_base:
-            ollama_endpoint = slm_base
-        else:
-            ollama_endpoint = provide_config_manager().get_ollama_url_for_model(selected_model)
+        ollama_endpoint = slm_base or provide_config_manager().get_ollama_url_for_model(selected_model)
 
         logger.info(f"[interpret_terminal_command] Starting interpretation " f"for command: {command[:50]}...")
 
@@ -1105,7 +1092,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
             if hasattr(msg, "content"):
                 interpretation += msg.content
 
-        logger.info(f"[interpret_terminal_command] Interpretation complete, " f"length: {len(interpretation)}")
+        log_interpretation_length(interpretation)
         return interpretation
 
     async def interpret_terminal_command(
@@ -1125,15 +1112,15 @@ Do NOT conclude the task or provide a final summary - just explain this specific
             if not session_id or not interpretation:
                 return interpretation
 
-            await self._save_to_chat_history(session_id, interpretation)
-            model = provide_config_manager().get_selected_model()  # the rolling-summary refresh folds with it
-            await self._persist_to_conversation_history(session_id, interpretation, model, user_message)
-
+            if await self._save_to_chat_history(session_id, interpretation):  # cache only a committed turn (#23287)
+                model = provide_config_manager().get_selected_model()  # the rolling-summary refresh folds with it
+                await self._persist_to_conversation_history(session_id, interpretation, model, user_message)
             return interpretation
 
+        except ProviderTurnRefused as exc:
+            if session_id:  # the chat history is how an interpretation reaches the user
+                await self._save_to_chat_history(session_id, str(exc))
+            return str(exc)
         except Exception as e:
-            logger.error(
-                f"[interpret_terminal_command] Error interpreting command: {e}",
-                exc_info=True,
-            )
+            logger.error("[interpret_terminal_command] Error interpreting command: %s", e, exc_info=True)
             return "Unable to interpret command results. Please check logs for details."

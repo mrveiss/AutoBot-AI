@@ -23,6 +23,7 @@ from fastapi import HTTPException, Request
 from auth_middleware import get_auth_middleware
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import TTL_30_DAYS
 from security import session_shares
 from security.enforcement_mode import (
@@ -40,6 +41,7 @@ from security.session_posture import (
     validate_strict,
 )
 from security.session_share_audit import share_audited, unshare_audited
+from services.feature_flags import EnforcementMode
 
 logger = get_logger(__name__)
 
@@ -208,7 +210,7 @@ class SessionOwnershipValidator:
             # Handle both bytes and str responses from Redis
             if owner is None:
                 return None
-            return owner.decode() if isinstance(owner, bytes) else owner
+            return decode_redis_value(owner)
         except Exception as e:
             logger.error("Failed to get session owner: %s", e)
             return None
@@ -221,9 +223,8 @@ class SessionOwnershipValidator:
         """The global enforcement mode, with whether it was determined or degraded to.
 
         Issue #281 extracted this helper; #15159 moved its body to
-        ``security/enforcement_mode.py`` and widened the answer from a bare mode
-        string to the mode plus its provenance, so a decision record can say
-        which of the two ``log_only`` states produced it.
+        ``security/enforcement_mode.py`` and widened the answer to the mode plus its
+        provenance, so a decision record can say which ``log_only`` produced it.
         """
         return await resolve_enforcement_mode(self.feature_flags)
 
@@ -237,7 +238,7 @@ class SessionOwnershipValidator:
         session_id: str,
         stored_owner: str,
         request: Request,
-        enforcement_mode: str,
+        enforcement_mode: EnforcementMode,
     ) -> None:
         """
         Audit log an unauthorized access violation.
@@ -255,13 +256,13 @@ class SessionOwnershipValidator:
             get_auth_middleware().security_layer.audit_log(
                 action="unauthorized_conversation_access",
                 user=username,
-                outcome="log_only" if enforcement_mode == "log_only" else "denied",
+                outcome="log_only" if enforcement_mode is EnforcementMode.LOG_ONLY else "denied",
                 details={
                     "session_id": session_id[:16] + "...",
                     "actual_owner": stored_owner,
                     "attempted_by": username,
                     "ip": request.client.host if request.client else "unknown",
-                    "enforcement_mode": enforcement_mode,
+                    "enforcement_mode": enforcement_mode.value,
                 },
             )
         except Exception as e:
@@ -273,7 +274,7 @@ class SessionOwnershipValidator:
         username: str,
         stored_owner: str,
         request: Request,
-        enforcement_mode: str,
+        enforcement_mode: EnforcementMode,
     ) -> None:
         """
         Record violation in metrics service for analysis.
@@ -297,12 +298,12 @@ class SessionOwnershipValidator:
                 actual_owner=stored_owner,
                 endpoint=str(request.url.path),
                 ip_address=request.client.host if request.client else "unknown",
-                enforcement_mode=enforcement_mode,
+                enforcement_mode=enforcement_mode.value,
             )
         except Exception as e:
             logger.error("Failed to record violation metrics: %s", e)
 
-    def _audit_log_success(self, username: str, session_id: str, request: Request, enforcement_mode: str) -> None:
+    def _audit_log_success(self, username: str, session_id: str, request: Request, mode: EnforcementMode) -> None:
         """
         Audit log successful session access.
 
@@ -312,7 +313,7 @@ class SessionOwnershipValidator:
             username: User accessing session
             session_id: Session being accessed
             request: FastAPI request object
-            enforcement_mode: Current enforcement mode
+            mode: Current enforcement mode
         """
         try:
             get_auth_middleware().security_layer.audit_log(
@@ -322,7 +323,7 @@ class SessionOwnershipValidator:
                 details={
                     "session_id": session_id[:16] + "...",
                     "ip": request.client.host if request.client else "unknown",
-                    "enforcement_mode": enforcement_mode,
+                    "enforcement_mode": mode.value,
                 },
             )
         except Exception as e:
@@ -434,7 +435,7 @@ class SessionOwnershipValidator:
         await self._record_violation_metrics(session_id, username, stored_owner, request, enforcement_mode)
 
         # Mode-specific behavior
-        if enforcement_mode == "log_only":
+        if enforcement_mode is EnforcementMode.LOG_ONLY:
             logger.warning(
                 f"[LOG_ONLY MODE] Would block access but allowing due to log-only mode: "
                 f"{username} accessing session owned by {stored_owner}"
@@ -453,7 +454,7 @@ class SessionOwnershipValidator:
                 detail="You do not have permission to access this conversation",
             )
 
-    async def _resolve_fast_paths(self, session_id: str, user_data: Dict, enforcement_mode: str) -> Dict | None:
+    async def _resolve_fast_paths(self, session_id: str, user_data: Dict, mode: EnforcementMode) -> Dict | None:
         """Helper for validate_ownership. Ref: #1088.
 
         Checks the two early-exit conditions that bypass ownership lookup:
@@ -471,7 +472,7 @@ class SessionOwnershipValidator:
                 "reason": "auth_disabled",
             }
 
-        if enforcement_mode == "disabled":
+        if mode is EnforcementMode.DISABLED:
             logger.debug(f"[DISABLED MODE] Skipping ownership validation for session {session_id[:8]}...")
             return {
                 "authorized": True,
@@ -622,7 +623,7 @@ class SessionOwnershipValidator:
         """
         sessions = await self.redis.smembers(self._get_user_sessions_key(username))
         # Handle both bytes and str responses from Redis
-        return [s.decode() if isinstance(s, bytes) else s for s in sessions or ()]
+        return [decode_redis_value(s) for s in sessions or ()]
 
     async def get_org_sessions(self, org_id: str) -> list[str]:
         """Get all sessions for an organization (#684)."""
@@ -631,7 +632,7 @@ class SessionOwnershipValidator:
             sessions = await self.redis.smembers(org_key)
             if not sessions:
                 return []
-            return [s.decode() if isinstance(s, bytes) else s for s in sessions]
+            return [decode_redis_value(s) for s in sessions]
         except Exception as e:
             logger.error("Failed to get org sessions: %s", e)
             return []
@@ -643,7 +644,7 @@ class SessionOwnershipValidator:
             sessions = await self.redis.smembers(team_key)
             if not sessions:
                 return []
-            return [s.decode() if isinstance(s, bytes) else s for s in sessions]
+            return [decode_redis_value(s) for s in sessions]
         except Exception as e:
             logger.error("Failed to get team sessions: %s", e)
             return []
@@ -713,10 +714,7 @@ class SessionOwnershipValidator:
             context = await self.redis.hgetall(ctx_key)
             if not context:
                 return {}
-            return {
-                (k.decode() if isinstance(k, bytes) else k): (v.decode() if isinstance(v, bytes) else v)
-                for k, v in context.items()
-            }
+            return {decode_redis_value(k): decode_redis_value(v) for k, v in context.items()}
         except Exception as e:
             logger.error("Failed to get session context: %s", e)
             return {}
@@ -724,7 +722,7 @@ class SessionOwnershipValidator:
 
 # Dependency function for FastAPI endpoints
 async def validate_session_ownership(
-    session_id: str, request: Request, posture: SessionPosture = SessionPosture.DEFAULT
+    session_id: str, request: Request, posture: SessionPosture = SessionPosture.FLAG_AWARE
 ) -> Dict:
     """
     The ONE endpoint ownership dependency (#14016), with feature flag support.

@@ -25,7 +25,6 @@ not allowed here again; `raw_palette_class_ratchet_14580_test.py` enforces zero 
 from __future__ import annotations
 
 RAW_PALETTE_CLASSES: dict[str, int] = {
-    "accent-blue-500": 2,
     "bg-amber-500": 2,
     "bg-amber-600": 1,
     "bg-blue-100": 8,
@@ -34,8 +33,8 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "bg-blue-500": 7,
     "bg-blue-500/10": 3,
     "bg-blue-500/20": 5,
-    "bg-blue-600": 6,  # #14780 BaseAvatar (10 -> 7); #16253 SystemStatusNotification severities (7 -> 6)
-    "bg-blue-700": 3,  # #16253 SystemStatusNotification severities onto theme tokens (4 -> 3)
+    "bg-blue-600": 5,  # #14780 BaseAvatar (10 -> 7); #16253 severities (7 -> 6); #22851 (6 -> 5)
+    "bg-blue-700": 2,  # #16253 SystemStatusNotification severities onto theme tokens (4 -> 3); #22851 (3 -> 2)
     "bg-blue-900": 3,
     "bg-blue-900/20": 1,
     "bg-cyan-100": 1,
@@ -69,17 +68,15 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "bg-purple-500": 1,
     "bg-purple-500/20": 1,
     "bg-purple-900": 1,
-    "bg-red-100": 9,
+    "bg-red-100": 1,  # #23967 (9 -> 1)
     "bg-red-400/10": 1,
     "bg-red-50": 1,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 3)
     "bg-red-500": 9,
     "bg-red-500/10": 5,
     "bg-red-500/20": 1,
-    "bg-red-500/30": 1,
     "bg-red-600": 3,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4)
     "bg-red-700": 3,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4)
-    "bg-red-900": 2,
-    "bg-red-900/30": 3,
+    "bg-red-900": 1,  # #23967 (2 -> 1)
     "bg-yellow-100": 7,
     "bg-yellow-400": 1,
     "bg-yellow-400/10": 1,
@@ -90,7 +87,7 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "bg-yellow-900/20": 1,
     "bg-yellow-900/30": 1,
     "border-blue-300": 1,
-    "border-blue-500": 4,
+    "border-blue-500": 2,  # #22851 deleted replaced UI (4 -> 2)
     "border-blue-500/20": 2,
     "border-blue-500/30": 4,
     "border-blue-500/50": 1,
@@ -116,10 +113,9 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "border-yellow-300": 1,
     "border-yellow-700": 1,
     "ring-amber-950/50": 1,
-    "ring-blue-500": 4,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4)
+    "ring-blue-500": 3,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4); #22851 (4 -> 3)
     "ring-green-500": 1,  # #16253 SystemStatusNotification severities onto theme tokens (2 -> 1)
     "ring-indigo-500": 1,  # #16253 SystemStatusNotification severities onto theme tokens (2 -> 1)
-    "ring-offset-gray-800": 1,
     "ring-purple-500": 1,
     "ring-red-500": 1,  # #16253 SystemStatusNotification severities onto theme tokens (3 -> 2)
     "text-amber-400": 2,
@@ -128,7 +124,6 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "text-blue-200": 3,
     "text-blue-300": 1,
     "text-blue-400": 13,  # #22179 chat stream restyled onto tokens (15 -> 14)
-    "text-blue-500": 1,  # #22349 chat panels onto tokens (3 -> 1)
     "text-blue-600": 4,  # #22179 chat stream restyled onto tokens (8 -> 4)
     "text-blue-700": 4,  # #22179 chat stream restyled onto tokens (6 -> 4)
     "text-blue-800": 3,
@@ -162,13 +157,10 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "text-purple-600": 4,
     "text-purple-700": 3,
     "text-purple-800": 1,
-    "text-red-200": 2,
-    "text-red-300": 3,
-    "text-red-400": 13,  # #22179 chat stream restyled onto tokens (16 -> 15)
-    "text-red-500": 5,  # #18243: 7 -> 6; #18819: 9 -> 8, hand-rolled notices moved to the kit BaseAlert
-    "text-red-600": 15,  # #18243: 19 -> 18, composer rewrite; #22179 chat stream restyled onto tokens (21 -> 19)
-    "text-red-700": 5,  # #16253 SystemStatusNotification severities onto theme tokens (6 -> 5)
-    "text-red-800": 3,  # #18243: 5 -> 4, composer rewrite
+    "text-red-200": 1,  # #23967 (2 -> 1)
+    "text-red-400": 1,  # #23967 (13 -> 1)
+    # #23714: 5 -> 4, the scrape template delete button onto the error token
+    "text-red-800": 1,  # #23967 (3 -> 1)
     "text-yellow-200": 2,
     "text-yellow-300": 1,
     "text-yellow-400": 6,  # #16253 SystemStatusNotification severities onto theme tokens (7 -> 6)

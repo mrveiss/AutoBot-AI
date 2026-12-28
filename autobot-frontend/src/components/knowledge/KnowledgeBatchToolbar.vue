@@ -5,7 +5,7 @@
   KnowledgeBatchToolbar — the selection bar of the Knowledge Browser (#18244, Refined UI
   "Knowledge · Browser"): "N documents selected", Vectorize Selected, Clear Selection. It is the
   one selection bar for the tree: it replaces the inline copy that lived in KnowledgeBrowser,
-  and carries the eligible-count note of the unmounted BatchSelectionToolbar. Advanced-only.
+  and carries the eligible-count note of the retired BatchSelectionToolbar. Advanced-only.
 -->
 <template>
   <div v-if="hasSelection" class="batch-toolbar adv flex flex-wrap items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface2)] p-3 text-sm text-[var(--text)]" role="toolbar" :aria-label="$t('knowledge.batchToolbar.label')">

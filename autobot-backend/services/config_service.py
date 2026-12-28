@@ -13,18 +13,24 @@ SSOT Migration (Issue #602):
 UPDATED: Now uses config_manager for consistent model selection
 """
 
-import fcntl
-from typing import Dict
+import copy
+from typing import Dict, Iterable, Optional
 
 import yaml
 
+from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.settings_version import compute_settings_version, ensure_version_matches
 
 # SSOT Migration (Issue #602): Import SSOT config as primary source
 from autobot_shared.ssot_config import get_config as get_ssot_config
+from autobot_shared.ssot_constants import RetryConfig
 
 # Legacy import for backward compatibility - these now read from SSOT
 from constants.network_constants import NetworkConstants
+from services.config_merge import changed_values, edited_payload, merge_into_persisted, read_fresh, with_section_edits
+from services.config_repair_check import RepairCheck
+from services.config_save_normalize import normalize_logging_for_save
 from services.config_write_lock import CONFIG_WRITE_LOCK, locked_config_write
 from type_defs.common import Metadata
 
@@ -37,11 +43,32 @@ BACKEND_PORT = _ssot.port.backend if _ssot else NetworkConstants.BACKEND_PORT
 HTTP_PROTOCOL = "http"
 REDIS_HOST_IP = _ssot.vm.redis if _ssot else NetworkConstants.REDIS_VM_IP
 from config import config_manager
+from config.loader import require_loadable
+from config.sync_ops import reload_if_repaired
 
 logger = get_logger(__name__)
 
 # Issue #380: Module-level frozenset for LLM provider keys
 _LLM_PROVIDER_KEYS = frozenset({"ollama", "local", "cloud"})
+
+repair_check = RepairCheck()
+
+
+def _apply_task_transport(current_config: Metadata, config_data: Metadata) -> None:
+    """Put the Redis task transport fields of *config_data* into *current_config*."""
+    transport = current_config.setdefault("task_transport", {})
+    if "type" in config_data:
+        transport["type"] = config_data["type"]
+
+    redis_config = transport.setdefault("redis", {})
+    if "host" in config_data:
+        redis_config["host"] = config_data["host"]
+    if "port" in config_data:
+        redis_config["port"] = int(config_data["port"])
+    if "channels" in config_data:
+        redis_config["channels"] = config_data["channels"]
+    if "priority" in config_data:
+        redis_config["priority"] = int(config_data["priority"])
 
 
 class ConfigService:
@@ -49,6 +76,7 @@ class ConfigService:
 
     _cached_config = None
     _cache_timestamp = None
+    _cache_generation = None  # the manager's load count the cache was built from
     CACHE_DURATION = 30  # Cache for 30 seconds
     _config_write_lock = CONFIG_WRITE_LOCK  # Issue #481, #18478: see services/config_write_lock.py
 
@@ -62,6 +90,9 @@ class ConfigService:
 
         if ConfigService._cache_timestamp is None:
             return True
+
+        if ConfigService._cache_generation != getattr(config_manager, "_load_generation", None):
+            return True  # loaded again since, possibly from a repaired file (#23738)
 
         return (time.time() - ConfigService._cache_timestamp) > ConfigService.CACHE_DURATION
 
@@ -117,10 +148,9 @@ class ConfigService:
             "chat_history_file": get("backend.chat_history_file", "data/chat_history.json"),
             "knowledge_base_db": get("backend.knowledge_base_db", "data/knowledge_base.db"),
             "reliability_stats_file": get("backend.reliability_stats_file", "data/reliability_stats.json"),
-            "audit_log_file": get("backend.audit_log_file", "data/audit.log"),
             "cors_origins": get("backend.cors_origins", []),
             "timeout": get("backend.timeout", 60),
-            "max_retries": get("backend.max_retries", 3),
+            "max_retries": get("backend.max_retries", RetryConfig.DEFAULT_RETRIES),
             "streaming": get("backend.streaming", False),
             "llm": llm_config,
         }
@@ -293,6 +323,26 @@ class ConfigService:
         }
 
     @staticmethod
+    def prepare_yaml_write() -> None:
+        """Refuse a broken file, and load a repaired config.yaml, before content is built from memory (#23738).
+
+        settings.json is checked too: the reload that follows a save raises for it, after the save is written.
+        """
+        with exclusive_file_lock(config_manager.base_config_file):
+            require_loadable(config_manager.base_config_file)
+            settings_file = getattr(config_manager, "settings_file", None)  # test doubles have none
+            if settings_file is not None:
+                require_loadable(settings_file)
+            if reload_if_repaired(config_manager):
+                ConfigService.clear_cache()
+
+    @staticmethod
+    def _load_repaired_config() -> None:
+        """Before a read: load a repaired config.yaml, so what is read and may be saved back is not defaults."""
+        if repair_check.load(config_manager):
+            ConfigService.clear_cache()
+
+    @staticmethod
     def get_full_config() -> Metadata:
         """
         Get complete application configuration.
@@ -306,6 +356,7 @@ class ConfigService:
         """
         import time
 
+        ConfigService._load_repaired_config()
         if not ConfigService._should_refresh_cache():
             logger.debug("Returning cached configuration")
             return ConfigService._cached_config
@@ -313,6 +364,7 @@ class ConfigService:
         logger.debug("Refreshing configuration cache")
 
         try:
+            generation = getattr(config_manager, "_load_generation", None)  # first: a reload in between rebuilds
             full_config = config_manager.to_dict()
             llm_config = config_manager.get_llm_config()
 
@@ -323,6 +375,7 @@ class ConfigService:
 
             ConfigService._cached_config = config_data
             ConfigService._cache_timestamp = time.time()
+            ConfigService._cache_generation = generation
             logger.debug(f"Configuration cached for {ConfigService.CACHE_DURATION} seconds")
 
             return config_data
@@ -384,7 +437,7 @@ class ConfigService:
     def update_llm_config(config_data: Metadata) -> Dict[str, str]:
         """Update LLM configuration using unified config system"""
         try:
-            logger.info(f"UNIFIED CONFIG SERVICE: Updating LLM configuration with: {config_data}")
+            logger.info("UNIFIED CONFIG SERVICE: Updating LLM configuration, keys: %s", sorted(config_data))
 
             # Handle Ollama model updates through unified config
             if "ollama" in config_data and "model" in config_data["ollama"]:
@@ -398,13 +451,15 @@ class ConfigService:
                 logger.info(f"UNIFIED CONFIG SERVICE: Updating local model to: {model_name}")
                 config_manager.update_llm_model(model_name)
 
-            # Handle legacy format updates (Issue #380: use module-level frozenset)
-            for key, value in config_data.items():
-                if key not in _LLM_PROVIDER_KEYS:
-                    config_manager.set_nested(f"llm_config.{key}", value)
+            # Handle legacy format updates (Issue #380: use module-level frozenset).
+            # update_llm_model above stays outside: it takes the YAML file lock, which comes before the sync lock.
+            with config_manager.settings_write():
+                for key, value in config_data.items():
+                    if key not in _LLM_PROVIDER_KEYS:
+                        config_manager.set_nested(("llm_config", key), value)  # a key may hold a dot (#23759)
 
-            # Save all changes
-            config_manager.save_settings()
+                # Save all changes
+                config_manager.save_settings()
 
             # Clear cache to force fresh load on next access
             ConfigService.clear_cache()
@@ -423,39 +478,17 @@ class ConfigService:
     def update_redis_config(config_data: Metadata) -> Dict[str, str]:
         """Update Redis configuration"""
         try:
-            # Load current config
-            current_config = config_manager.to_dict()
-
-            # Update task transport configuration
-            if "task_transport" not in current_config:
-                current_config["task_transport"] = {}
-
-            # Update transport type
-            if "type" in config_data:
-                current_config["task_transport"]["type"] = config_data["type"]
-
-            # Update Redis-specific settings
-            if "redis" not in current_config["task_transport"]:
-                current_config["task_transport"]["redis"] = {}
-
-            redis_config = current_config["task_transport"]["redis"]
-
-            if "host" in config_data:
-                redis_config["host"] = config_data["host"]
-            if "port" in config_data:
-                redis_config["port"] = int(config_data["port"])
-            if "channels" in config_data:
-                redis_config["channels"] = config_data["channels"]
-            if "priority" in config_data:
-                redis_config["priority"] = int(config_data["priority"])
-
-            # Save updated config (the save path strips the prompts section)
-            ConfigService._save_config_to_file(current_config)
+            with exclusive_file_lock(config_manager.base_config_file):
+                view = read_fresh(ConfigService, ConfigService.get_redis_config)  # refuses a broken file first
+                current_config = merge_into_persisted({})  # the file alone: no environment or default values (#23716)
+                _apply_task_transport(current_config, changed_values(config_data, view))
+                # Save updated config (the save path strips the prompts section)
+                ConfigService._save_config_to_file(current_config)
 
             # Reload the global config manager
             config_manager.reload()
 
-            logger.info("Updated Redis configuration: %s", config_data)
+            logger.info("Updated Redis configuration, keys: %s", sorted(config_data))
             return {
                 "status": "success",
                 "message": "Redis configuration updated successfully",
@@ -479,57 +512,39 @@ class ConfigService:
         config_data["backend"] = {**backend, "server_host": stored} if stored is not None else backend
 
     @staticmethod
+    def _ensure_current_version(expected_version: Optional[str], read_current) -> None:
+        """Refuse a write whose ``If-Match`` token is not the config's current version (#18493).
+
+        Called under the write lock, so no other writer in this process interleaves. The config is
+        re-read from disk first: another worker's save changed the file, not this process's cache.
+        """
+        if expected_version is None:
+            return
+        config_manager.reload()
+        ConfigService.clear_cache()
+        ensure_version_matches(expected_version, compute_settings_version(read_current()))
+
+    @staticmethod
     @locked_config_write
-    def save_full_config(config_data: Metadata) -> Dict[str, str]:
-        """Save complete application configuration to config.yaml and reload"""
+    def save_full_config(
+        config_data: Metadata, expected_version: Optional[str] = None, *, merge: bool = True, chosen: Iterable = ()
+    ) -> Dict[str, str]:
+        """Save the config and reload: merged over the file (#19802), or replacing it if ``merge=False`` (rollback)."""
         try:
-            # Create a copy of the config data to avoid modifying the original
-            filtered_config = config_data.copy()
-
-            # Remove prompts section - prompts are managed separately
-            # in prompts/ directory
-            if "prompts" in filtered_config:
-                logger.info("Removing prompts section from config - " "prompts are managed in prompts/ directory")
-                del filtered_config["prompts"]
-
-            ConfigService._keep_persisted_bind_host(filtered_config)
-
-            # Issue #594: Normalize logging field names from frontend to config format
-            if "logging" in filtered_config:
-                logging_cfg = filtered_config["logging"]
-                normalized_logging = {}
-                # Map frontend field names to config.yaml field names
-                field_mapping = {"level": "log_level", "file": "log_to_file"}
-                passthrough = {
-                    "console",
-                    "max_file_size",
-                    "log_requests",
-                    "log_sql",
-                    "log_file_path",
-                }
-                for key, value in logging_cfg.items():
-                    if key == "log_levels":
-                        continue  # Drop - generated at runtime
-                    elif key in field_mapping:
-                        normalized_logging[field_mapping[key]] = value
-                    elif key in passthrough or key not in field_mapping:
-                        normalized_logging[key] = value
-                filtered_config["logging"] = normalized_logging
-
-            # Save filtered configuration to config.yaml
-            ConfigService._save_config_to_file(filtered_config)
-
-            # Reload the global config manager to pick up changes
-            config_manager.reload()
-
-            # Clear cache to force fresh load on next access
+            with exclusive_file_lock(config_manager.base_config_file):
+                ConfigService.prepare_yaml_write()  # before the raw reads below (#23738)
+                ConfigService._ensure_current_version(expected_version, ConfigService.get_full_config)
+                # Copy so the caller's dict is untouched; prompts are managed in prompts/, not here
+                filtered_config = {k: v for k, v in config_data.items() if k != "prompts"}
+                ConfigService._keep_persisted_bind_host(filtered_config)
+                filtered_config = edited_payload(filtered_config, ConfigService, merge, chosen)
+                if "logging" in filtered_config:  # Issue #594: frontend field names -> config format
+                    filtered_config["logging"] = normalize_logging_for_save(filtered_config["logging"])
+                ConfigService._save_config_to_file(merge_into_persisted(filtered_config) if merge else filtered_config)
+            config_manager.reload()  # pick up the saved file
             ConfigService.clear_cache()
-
             logger.info("Full configuration saved and reloaded successfully (prompts excluded)")
-            return {
-                "status": "success",
-                "message": "Configuration saved and reloaded successfully",
-            }
+            return {"status": "success", "message": "Configuration saved and reloaded successfully"}
         except Exception as e:
             logger.error("Error saving full config: %s", str(e))
             raise
@@ -538,6 +553,7 @@ class ConfigService:
     def get_backend_settings() -> Metadata:
         """Get backend-specific settings from config.yaml"""
         try:
+            ConfigService._load_repaired_config()
             return config_manager.get("backend", {})
         except Exception as e:
             logger.error("Error loading backend settings: %s", str(e))
@@ -545,39 +561,30 @@ class ConfigService:
 
     @staticmethod
     @locked_config_write
-    def update_backend_settings(backend_settings: Metadata) -> Dict[str, str]:
-        """Update backend-specific settings in config.yaml"""
+    def update_backend_settings(backend_settings: Metadata, expected_version: Optional[str] = None) -> Dict[str, str]:
+        """Update backend-specific settings in config.yaml (stale ``expected_version`` writes nothing, #18493)"""
         try:
-            # Load current config
-            current_config = config_manager.to_dict()
-
-            # Update backend settings
-            current_config["backend"] = backend_settings
-
-            # Save updated config (the save path strips the prompts section)
-            ConfigService._save_config_to_file(current_config)
-
-            # Reload the global config manager
+            with exclusive_file_lock(config_manager.base_config_file):
+                ConfigService.prepare_yaml_write()  # before the version check and to_dict (#23738)
+                ConfigService._ensure_current_version(expected_version, ConfigService.get_backend_settings)
+                view = read_fresh(ConfigService, ConfigService.get_backend_settings)
+                current_config = with_section_edits("backend", backend_settings, view)  # edits only (#23716)
+                ConfigService._save_config_to_file(current_config)  # the save path strips the prompts section
             config_manager.reload()
-
-            # Clear cache to force fresh load on next access
-            ConfigService.clear_cache()
-
+            ConfigService.clear_cache()  # force fresh load on next access
             logger.info("Updated backend settings in config.yaml")
-            return {
-                "status": "success",
-                "message": "Backend settings updated successfully",
-            }
+            return {"status": "success", "message": "Backend settings updated successfully"}
         except Exception as e:
             logger.error("Error updating backend settings: %s", str(e))
             raise
 
     @staticmethod
     def _save_config_to_file(config: Metadata) -> None:
-        """Save configuration to config.yaml file (thread-safe with file locking)"""
-        # SAFETY NET: Always filter out prompts before saving (prompts are managed separately)
-        import copy
+        """Save configuration to config.yaml: temp file, fsync, atomic replace, under the sidecar lock (#18482).
 
+        A reader in another process sees the old file or the new one, never a truncated one.
+        """
+        # SAFETY NET: Always filter out prompts before saving (prompts are managed separately)
         filtered_config = copy.deepcopy(config)
         if "prompts" in filtered_config:
             logger.info(
@@ -585,16 +592,8 @@ class ConfigService:
             )
             del filtered_config["prompts"]
 
-        # Use the same dynamic path resolution as the config manager
-        config_file_path = config_manager.base_config_file
-        config_file_path.parent.mkdir(parents=True, exist_ok=True)
-
-        # Issue #481: Use thread lock + file lock for safe concurrent writes
-        with ConfigService._config_write_lock:
-            with open(config_file_path, "w", encoding="utf-8") as f:
-                fcntl.flock(f, fcntl.LOCK_EX)
-                try:
-                    yaml.dump(filtered_config, f, default_flow_style=False)
-                    f.flush()
-                finally:
-                    fcntl.flock(f, fcntl.LOCK_UN)
+        config_file_path = config_manager.base_config_file  # same dynamic path resolution as the config manager
+        # Issue #481: thread lock for in-process writers; the sidecar file lock for other processes
+        with ConfigService._config_write_lock, exclusive_file_lock(config_file_path):
+            require_loadable(config_file_path)  # memory must not replace a broken file (#23738)
+            write_atomically(config_file_path, yaml.dump(filtered_config, default_flow_style=False))

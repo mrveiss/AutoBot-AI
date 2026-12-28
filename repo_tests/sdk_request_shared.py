@@ -123,7 +123,12 @@ def _bodies(call, base: str) -> list[tuple[str, str, str, frozenset[str]]]:
 # request the SDK can make. Adding a resource method without a row here fails
 # ``test_every_sdk_request_is_covered`` in ``sdk_request_url_test.py``.
 SDK_REQUESTS = [
-    ("sessions.list", lambda b: b.sessions.list(scope="team", team_id="t1"), "GET", "/api/chat/sessions"),
+    (
+        "sessions.list",
+        lambda b: b.sessions.list(scope="team", team_id="t1", page=2, per_page=10),
+        "GET",
+        "/api/chat/sessions",
+    ),
     ("sessions.get", lambda b: b.sessions.get("s1", page=2, per_page=10), "GET", "/api/chat/sessions/s1"),
     ("sessions.create", lambda b: b.sessions.create(title="t"), "POST", "/api/chat/sessions"),
     ("sessions.update", lambda b: b.sessions.update("s1", title="t"), "PUT", "/api/chat/sessions/s1"),

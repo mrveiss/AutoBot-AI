@@ -46,7 +46,7 @@ class _Manager:
         workflow = self.active_workflows.get(workflow_id)
         return workflow.to_status_dict() if workflow else None
 
-    def get_completed_workflows(self):
+    def get_completed_workflows(self, _user):
         return [w.to_status_dict() for w in self.completed_workflows.values()]
 
 
@@ -177,7 +177,7 @@ def test_a_step_not_awaiting_approval_is_a_409_error_body(client, manager):
 
 
 def test_an_unexpected_failure_is_a_500_error_body(client, manager):
-    def _boom():
+    def _boom(_user):
         raise RuntimeError("store down")
 
     manager.get_completed_workflows = _boom

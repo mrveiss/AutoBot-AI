@@ -20,6 +20,7 @@ import textwrap
 
 import pytest
 
+from autobot_shared.fake_credentials import aws_access_key_id, openai_api_key, pem_private_key
 from code_intelligence.precommit_analyzer import (
     CheckCategory,
     CheckSeverity,
@@ -52,8 +53,8 @@ class TestSecurityChecks:
 
     def test_detect_api_key(self):
         """Test detection of exposed API keys."""
-        code = textwrap.dedent("""
-            API_KEY = "sk-1234567890abcdef1234567890abcdef"
+        code = textwrap.dedent(f"""
+            API_KEY = "{openai_api_key()}"
             SECRET_KEY = "abcdef1234567890abcdef1234567890"
         """)
 
@@ -67,11 +68,7 @@ class TestSecurityChecks:
 
     def test_detect_private_key(self):
         """Test detection of private keys in code."""
-        code = textwrap.dedent("""
-            PRIVATE_KEY = '''-----BEGIN RSA PRIVATE KEY-----
-            MIIEpAIBAAKCAQEA0Z...
-            -----END RSA PRIVATE KEY-----'''
-        """)
+        code = f"PRIVATE_KEY = '''{pem_private_key('MIIEpAIBAAKCAQEA0Z...', 'RSA')}'''\n"
 
         analyzer = PrecommitAnalyzer()
         results = analyzer.analyze_content(code, "keys.py")
@@ -100,8 +97,8 @@ class TestSecurityChecks:
 
     def test_detect_aws_key(self):
         """Test detection of AWS access keys."""
-        code = textwrap.dedent("""
-            AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"
+        code = textwrap.dedent(f"""
+            AWS_ACCESS_KEY_ID = "{aws_access_key_id()}"
         """)
 
         analyzer = PrecommitAnalyzer()
@@ -460,7 +457,7 @@ class TestCommitCheckResult:
     def test_blocking_result(self):
         """Test that BLOCK severity issues block commit."""
         # Use a private key which is definitely BLOCK severity
-        code = "-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBg...\n-----END PRIVATE KEY-----"
+        code = pem_private_key("MIIEvgIBADANBg...")
 
         analyzer = PrecommitAnalyzer()
 

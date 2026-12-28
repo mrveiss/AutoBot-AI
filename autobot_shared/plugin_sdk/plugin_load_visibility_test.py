@@ -729,9 +729,9 @@ class TestRetryDoesNotReinitialiseLivePlugins:
 
         real_load = manager._loader.load_plugin
 
-        async def _slow_load(manifest):
+        async def _slow_load(manifest, config=None):  # startup passes the boot config (#22946)
             await asyncio.sleep(0.05)
-            return await real_load(manifest)
+            return await real_load(manifest, config)
 
         monkeypatch.setattr(manager._loader, "load_plugin", _slow_load)
 

@@ -7,7 +7,8 @@
 Split out of ``import_hermeticity_test.py`` so the workflow can choose a pull
 request's mode before the dependency install: this module needs only the standard
 library. The sweep and the workflow both read the population from :func:`entries`,
-so there is one definition of "a swept module", not a second list in YAML.
+so there is one definition of "a swept module", not a second list in YAML. :func:`probe_all` runs a
+caller's probe over that population, a bounded number at once, and reports the timings (#23614).
 
 :func:`plan` picks the mode from a pull request's changed files:
 
@@ -50,14 +51,19 @@ run sees them: the daily scheduled full run, or a manual dispatch, is the first 
 from __future__ import annotations
 
 import ast
+import math
 import os
 import sys
-from collections.abc import Iterable, Sequence
+import time
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 from repo_tests._paths import repo_root
 
+from autobot_shared.api_routing.mount_graph import module_name
+from autobot_shared.env_utils import env_int
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
@@ -80,6 +86,9 @@ SELF_FILES: frozenset[str] = frozenset(
         "repo_tests/_import_hermeticity_scope.py",
         "repo_tests/import_hermeticity_known_offenders.py",
         "repo_tests/import_hermeticity_test.py",
+        "repo_tests/import_double_load_test.py",
+        "repo_tests/import_double_load_sweep.py",
+        "repo_tests/_import_once_hook.py",
     }
 )
 
@@ -98,6 +107,11 @@ ENVIRONMENT_FILES: frozenset[str] = frozenset(
     }
 )
 ENVIRONMENT_DIRS: tuple[str, ...] = ("requirements-ci/",)
+
+#: Probe interpreters run at once (#23614). Low on purpose: a probe that outlasts its timeout under
+#: contention is recorded as a failure, and the self-hosted hosts run other jobs beside this one.
+PROBE_WORKERS = max(1, env_int("AUTOBOT_IMPORT_HERMETICITY_WORKERS", 3))
+_SLOWEST_SHOWN = 10
 
 
 def reaches_environment(path: str) -> bool:
@@ -130,15 +144,13 @@ class Entry:
         return self.module.rpartition(".")[0]
 
 
-def module_name(package: str, path: Path, package_dir: Path) -> str:
-    """Dotted name for *path*, which lives under *package_dir*."""
-    rel = path.relative_to(package_dir)
-    parts = [package] + list(rel.parts)
-    if parts[-1] == "__init__.py":
-        parts.pop()
-    else:
-        parts[-1] = parts[-1][: -len(".py")]
-    return ".".join(parts)
+def package_module_name(package: str, path: Path, package_dir: Path) -> str:
+    """Dotted name for *path*, which lives under *package_dir*, prefixed by *package*.
+
+    The path-to-name part is `mount_graph.module_name` (``__init__`` stripped); this adds the package prefix.
+    """
+    inner = module_name(path, package_dir)
+    return f"{package}.{inner}" if inner else package
 
 
 def entries(root: Path) -> list[Entry]:
@@ -156,7 +168,9 @@ def entries(root: Path) -> list[Entry]:
         for path in sorted(package_dir.rglob("*.py")):
             if "__pycache__" in path.parts or is_test_filename(path.name, include_js=False, include_conftest=False):
                 continue
-            found.append(Entry(tree, module_name(package, path, package_dir), path.relative_to(root).as_posix()))
+            found.append(
+                Entry(tree, package_module_name(package, path, package_dir), path.relative_to(root).as_posix())
+            )
     return found
 
 
@@ -187,7 +201,7 @@ def _absolute(entry: Entry, module: str | None, level: int) -> str | None:
     return f"{base}.{module}" if module else base
 
 
-def imported_names(entry: Entry, source: str) -> set[str]:
+def ast_imported_names(entry: Entry, source: str) -> set[str]:
     """Every dotted name *source* imports, relative imports resolved.
 
     The whole module is read, function bodies included: a function called at top
@@ -220,7 +234,7 @@ def direct_importers(root: Path, population: Sequence[Entry], targets: Iterable[
     index = {(entry.tree, entry.module): entry for entry in population}
     found: set[Entry] = set()
     for entry in population:
-        for name in imported_names(entry, (root / entry.path).read_text(encoding="utf-8")):
+        for name in ast_imported_names(entry, (root / entry.path).read_text(encoding="utf-8")):
             target = index.get((entry.tree, name)) or index.get((".", name))
             if target in wanted and target != entry:
                 found.add(entry)
@@ -232,6 +246,46 @@ def with_direct_importers(root: Path, population: Sequence[Entry], changed: Sequ
     """*changed* plus every module that imports one of them directly, in probe order."""
     selected = set(changed) | direct_importers(root, population, changed)
     return [entry for entry in population if entry in selected]
+
+
+def _timing_summary(
+    label: str, population: int, entries: Sequence[Entry], seconds: Sequence[float], workers: int
+) -> str:
+    """Population size and per-probe wall time (nearest-rank percentiles), for the sweep's output (#23614)."""
+    head = f"\n{label} probes: population {population}, probed {len(entries)}, workers {workers}\n"
+    if not seconds:
+        return head
+    ordered = sorted(seconds)
+    p50, p95 = (ordered[math.ceil(share * len(ordered)) - 1] for share in (0.50, 0.95))
+    slowest = sorted(zip(seconds, entries, strict=True), key=lambda pair: pair[0], reverse=True)[:_SLOWEST_SHOWN]
+    lines = "".join(f"  {took:.2f}s  {entry.tree}  {entry.module}\n" for took, entry in slowest)
+    stats = f"count {len(ordered)}, p50 {p50:.2f}s, p95 {p95:.2f}s, max {ordered[-1]:.2f}s\n"
+    return f"{head}{stats}slowest {len(slowest)}:\n{lines}"
+
+
+def probe_all(
+    label: str,
+    entries: Sequence[Entry],
+    probe: Callable[[Entry], tuple[bool, str]],
+    *,
+    population: int,
+    workers: int = PROBE_WORKERS,
+) -> tuple[list[tuple[bool, str]], str]:
+    """``(results in the order of *entries*, timing summary)``, at most *workers* probes at once.
+
+    *probe* starts its own interpreter per call, so the threads only wait on subprocesses and each
+    module is still imported alone.
+    """
+
+    def timed(entry: Entry) -> tuple[tuple[bool, str], float]:
+        started = time.monotonic()
+        result = probe(entry)
+        return result, time.monotonic() - started
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        done = list(pool.map(timed, entries))
+    seconds = [took for _, took in done]
+    return [result for result, _ in done], _timing_summary(label, population, entries, seconds, workers)
 
 
 def plan(changed: Iterable[str], population: Sequence[Entry]) -> tuple[str, list[str]]:

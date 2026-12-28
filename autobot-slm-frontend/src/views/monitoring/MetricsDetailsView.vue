@@ -8,6 +8,7 @@
  * Issue #896 - SLM Metrics Dashboard
  */
 
+import { MONITORING_POLL_INTERVAL_MS } from '@/constants/monitoring'
 import { formatFleetTime } from '@/composables/useTimezone'
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -34,7 +35,7 @@ const {
 const { t } = useI18n()
 
 const showNPUMetrics = ref(false)
-const REFRESH_INTERVAL_MS = 30000
+const REFRESH_INTERVAL_MS = MONITORING_POLL_INTERVAL_MS
 
 async function loadMetrics() {
   const loaded = await refreshMetrics()
@@ -119,8 +120,8 @@ onMounted(() => metricsPoller.start(''))
           <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" />
         </svg>
         <div class="flex-1">
-          <h3 class="text-sm font-medium text-autobot-error-hover">{{ $t('monitoring.metricsDetailsView.errorLoadingMetrics') }}</h3>
-          <p class="text-sm text-autobot-error-hover mt-1">{{ error }}</p>
+          <h3 class="text-sm font-medium text-autobot-error">{{ $t('monitoring.metricsDetailsView.errorLoadingMetrics') }}</h3>
+          <p class="text-sm text-autobot-error mt-1">{{ error }}</p>
         </div>
       </div>
     </div>

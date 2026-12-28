@@ -73,7 +73,7 @@ def test_cython_is_held_back_deliberately():
         assert ext not in _EXTRACTORS
 
     cython = b"cdef int add(int a, int b):\n    return a + b\n\ndef normal(y):\n    return add(y, 1)\n"
-    extracted = extract_python("x.pyx", cython)
+    extracted = extract_python("x.pyx", cython, "src-a")
 
     # Checked before the interesting assertion so its message cannot misdiagnose:
     # with no grammar installed, extraction returns zero nodes, which would read as
@@ -214,6 +214,13 @@ def test_hidden_directories_below_root_are_still_skipped(tmp_path):
 # ------------------------------------------- what index_directory actually reports
 
 
+class _NoPruner:
+    """``index_directory``'s prune step with no collection behind it: these tests count files, they store no graph."""
+
+    async def prune_missing_files(self, root_dir, live_paths, result):
+        return None
+
+
 class _StubIndexer(CodeIndexer):
     """Drives ``index_directory``'s counting without ChromaDB or a hash cache."""
 
@@ -221,6 +228,9 @@ class _StubIndexer(CodeIndexer):
         self._cache_file = cache_file
         self._hash_cache = {}
         self._known_ids = set()
+        self._source_id = "src-a"
+        self._collection = self._embed_model = None  # the model check reads both, and finds nothing (#23514)
+        self._pruner = _NoPruner()  # the real one needs the collection this stub never opens (#23514)
 
     def _load_cache(self):
         return {}

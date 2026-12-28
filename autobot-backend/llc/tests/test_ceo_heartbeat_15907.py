@@ -367,6 +367,10 @@ async def _all_nodes(session_factory, company_id: uuid.UUID) -> list[AgentOrgNod
         return list((await session.execute(stmt)).scalars().all())
 
 
+#: What a company delete's CEO retirement records besides the heartbeat rows (#20101).
+_CEO_RETIRE_EVENTS = (ActivityEventType.COMPANY_CEO_CLEARED, ActivityEventType.COMPANY_CEO_RETIRED)
+
+
 def _build_real_entry(kwargs: dict) -> None:
     """Run the real ``LLCActivityLogService`` row build (it parses ``entity_id`` as a UUID)."""
     keys = ("company_id", "actor_type", "actor_id", "event_type", "entity_type", "entity_id", "before", "after")
@@ -398,10 +402,16 @@ async def test_soft_deleting_a_company_leaves_no_dispatchable_heartbeat(session_
     assert node.status == DORMANT_CEO_STATUS
     # One toggle-shaped activity row per switched-off agent of the deleted company, none for the other.
     nodes = {n.agent_id: n.id for n in await _all_nodes(session_factory, company_id)}
-    rows = {c.kwargs["entity_id"]: c.kwargs for c in record.await_args_list}
+    calls = [c.kwargs for c in record.await_args_list]
+    heartbeat = [k for k in calls if k["event_type"] == ActivityEventType.CONTROL_AGENT_HEARTBEAT_SET]
+    rows = {k["entity_id"]: k for k in heartbeat}
     # entity_id is the node's UUID (the log parses it as one), never the agent_id slug.
     assert set(rows) == {str(nodes[ceo.agent_id]), str(nodes["worker-acme"])}
-    assert record.await_count == 2
+    assert len(heartbeat) == 2
+    # The CEO's retirement is audited too (#20101): its designation cleared, its node made dormant, same actor.
+    ceo_rows = [k for k in calls if k not in heartbeat]
+    assert sorted(k["event_type"] for k in ceo_rows) == sorted(_CEO_RETIRE_EVENTS)
+    assert all(k["actor_id"] == str(_ACTOR) and k["company_id"] == str(company_id) for k in ceo_rows)
     for kwargs in rows.values():
         assert kwargs["event_type"] == ActivityEventType.CONTROL_AGENT_HEARTBEAT_SET
         assert kwargs["company_id"] == str(company_id)
@@ -424,11 +434,14 @@ async def test_a_delete_with_no_actor_records_system_rows(session_factory):  # n
             await CompanyService(session).delete(company_id)
         await session.commit()
 
-    assert record.await_count == 1
-    kwargs = record.await_args.kwargs
+    calls = [c.kwargs for c in record.await_args_list]
+    [kwargs] = [k for k in calls if k["event_type"] == ActivityEventType.CONTROL_AGENT_HEARTBEAT_SET]
     assert kwargs["entity_id"] == str(node_id)  # the node UUID, never the slug
-    assert kwargs["actor_type"] == "system"
-    assert kwargs["actor_id"] is None
+    # The CEO's retirement rows (#20101) are the system's act too.
+    assert sorted(k["event_type"] for k in calls if k is not kwargs) == sorted(_CEO_RETIRE_EVENTS)
+    for row in calls:
+        assert row["actor_type"] == "system"
+        assert row["actor_id"] is None
 
 
 @pytest.mark.asyncio

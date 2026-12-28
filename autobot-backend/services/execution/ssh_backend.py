@@ -13,6 +13,7 @@ import asyncio
 from typing import Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
 from autobot_shared.time_utils import now_utc
 
 try:
@@ -39,7 +40,7 @@ class SSHBackend(ExecutionBackend):
     def __init__(
         self,
         hostname: str,
-        port: int = 22,
+        port: int = DEFAULT_SSH_PORT,
         username: str = "autobot",
         password: str | None = None,
         private_key_path: str | None = None,

@@ -87,7 +87,7 @@ async def create_workspace(
     try:
         info = await mgr.create(task_id)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
     except Exception as exc:
         logger.error("workspace: create failed task=%s: %s", task_id, exc)
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Docker unavailable")
@@ -118,7 +118,7 @@ async def exec_command(
     try:
         result = await mgr.exec_command(task_id, request.command)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
     return ExecResponse(
         success=result.success,
         exit_code=result.exit_code,
@@ -141,7 +141,7 @@ async def snapshot_workspace(
     try:
         snap = await mgr.snapshot(task_id, request.checkpoint_name)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
     except Exception as exc:
         logger.error("workspace: snapshot failed task=%s: %s", task_id, exc)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Snapshot failed")
@@ -164,7 +164,7 @@ async def restore_workspace(
     try:
         info = await mgr.restore(task_id, request.checkpoint_name)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
     except Exception as exc:
         logger.error("workspace: restore failed task=%s: %s", task_id, exc)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Restore failed")
@@ -181,7 +181,7 @@ async def destroy_workspace(
     try:
         await mgr.destroy(task_id)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
 
 
 @router.get("/stats")

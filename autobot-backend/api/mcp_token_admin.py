@@ -30,6 +30,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
 
 logger = get_logger(__name__)
@@ -49,11 +50,11 @@ class CreateTokenRequest(BaseModel):
     scopes: List[str] = Field(
         ...,
         description=(
-            "List of scopes: kb, memory, agents, code. The code scope grants "
-            "read access to the code graph across ALL indexed sources "
-            "(equivalent to the admin-gated analytics routes); code.similar "
-            "reads unowned, public and shared sources and refuses another "
-            "owner's private source."
+            "List of scopes: kb, memory, agents, code. The code scope is per "
+            "source: source_id is required, and only sources readable without "
+            "an owner identity (unowned and public) are served, until "
+            "the token records its minting principal (#22437); an owned "
+            "private or shared source is refused."
         ),
     )
     label: str = Field(default="", description="Human-readable label for this token")
@@ -136,10 +137,10 @@ async def create_mcp_token(
     Redis as a lookup key.  Callers must save the token immediately.
 
     Valid scopes: ``kb``, ``memory``, ``agents``, ``code``.  The ``code``
-    scope is admin-equivalent: it reads the code graph (symbols, callers,
-    paths) across all indexed sources, like the admin-gated analytics
-    routes.  ``code.similar`` reads unowned, public and shared sources and
-    refuses another owner's private source.
+    scope is per source: ``source_id`` is required, and only sources
+    readable without an owner identity (unowned and public) are
+    served, until the token records its minting principal (#22437); an
+    owned private or shared source is refused.
     """
     invalid = set(body.scopes) - _VALID_SCOPES
     if invalid:
@@ -210,16 +211,16 @@ async def list_mcp_tokens(
     records: List[TokenRecord] = []
 
     for tid in token_ids:
-        tid_str = tid if isinstance(tid, str) else tid.decode("utf-8")
+        tid_str = decode_redis_value(tid)
         secret_raw = await redis.get(_id_key(tid_str))
         if secret_raw is None:
             # Orphaned index entry — skip silently
             continue
-        secret = secret_raw if isinstance(secret_raw, str) else secret_raw.decode("utf-8")
+        secret = decode_redis_value(secret_raw)
         raw = await redis.get(_record_key(secret))
         if raw is None:
             continue
-        data = json.loads(raw if isinstance(raw, str) else raw.decode("utf-8"))
+        data = json.loads(decode_redis_value(raw))
         records.append(
             TokenRecord(
                 token_id=data["token_id"],
@@ -262,7 +263,7 @@ async def revoke_mcp_token(
     if secret_raw is None:
         raise HTTPException(status_code=404, detail=f"Token not found: {token_id}")
 
-    secret = secret_raw if isinstance(secret_raw, str) else secret_raw.decode("utf-8")
+    secret = decode_redis_value(secret_raw)
 
     pipe = redis.pipeline()
     pipe.delete(_record_key(secret))

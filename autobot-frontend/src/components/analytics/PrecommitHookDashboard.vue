@@ -919,7 +919,7 @@ onMounted(() => {
 
 .severity-indicator.block {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .severity-indicator.warn {
@@ -991,7 +991,7 @@ onMounted(() => {
 
 .stat.failed {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .stat.duration {

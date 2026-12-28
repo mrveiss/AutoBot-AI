@@ -125,7 +125,7 @@ class StartupValidator:
             "agents.librarian_assistant",
             "agents.llm_failsafe_agent",
             "async_chat_workflow",
-            "circuit_breaker",
+            "autobot_shared.circuit_breaker",
         ]
 
         # Services to validate connectivity
@@ -399,7 +399,7 @@ def validate_system_requirements() -> DependencyValidation:
     trips, which belong in a health probe rather than in front of every start;
     this part is pure local inspection and costs nothing.
 
-    The floor is load-bearing rather than advisory: ``llc/scheduler/base.py``
+    The floor is load-bearing rather than advisory: ``autobot_shared/poll_loop_scheduler.py``
     calls ``asyncio.Task.cancelling()`` with no fallback, so on a sub-floor
     interpreter every LLC poll loop dies after one tick with an ``AttributeError``
     nothing ever retrieves (#13727). Failing loudly at boot is the difference

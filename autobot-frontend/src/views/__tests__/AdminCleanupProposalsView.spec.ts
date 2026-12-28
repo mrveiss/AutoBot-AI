@@ -43,11 +43,13 @@ function mountView() {
 describe('AdminCleanupProposalsView.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGet.mockImplementation(async (url: string) =>
-      url.endsWith('org-tier-column')
-        ? { present: false }
-        : { count: 2, detail: 'two things', refused: null },
-    )
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.endsWith('org-tier-column')) return { present: false }
+      if (url.endsWith('log-env-override-purge/scan')) {
+        return { files: [{ name: 'backend.log.1', matches: 3 }], total_matches: 3, skipped: [], out_of_scope: [] }
+      }
+      return { count: 2, detail: 'two things', refused: null }
+    })
   })
 
   it('shows a count per cleanup and disables Propose when there is nothing to do', async () => {
@@ -55,8 +57,19 @@ describe('AdminCleanupProposalsView.vue', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Found: 2.')
     const buttons = wrapper.findAll('button')
-    expect(buttons).toHaveLength(2)
+    expect(buttons).toHaveLength(3)
     expect(buttons[1].attributes('disabled')).toBeDefined()
+  })
+
+  it('the log-purge card counts matched lines and proposes through its own requests route', async () => {
+    mockPost.mockResolvedValue({ approval_id: 'a2', status: 'pending', action: 'log_env_override_purge' })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(mockGet).toHaveBeenCalledWith('/api/admin/log-env-override-purge/scan')
+    expect(wrapper.get('[data-testid="cleanup-logEnvOverrides"]').text()).toContain('Found: 3.')
+    await wrapper.findAll('button')[2].trigger('click')
+    await flushPromises()
+    expect(mockPost).toHaveBeenCalledWith('/api/admin/log-env-override-purge/requests')
   })
 
   it('proposing reports the review queue and calls the requests route', async () => {
@@ -109,7 +122,8 @@ describe('AdminCleanupProposalsView.vue', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Duplicated stored credentials')
     expect(wrapper.text()).toContain('Review them on the Secrets page')
-    expect(wrapper.findAll('button')).toHaveLength(2) // only the two decided cleanups propose here
+    expect(wrapper.get('[data-testid="cleanup-secretDuplicates"]').findAll('button')).toHaveLength(0)
+    expect(wrapper.findAll('button')).toHaveLength(3) // only the three decided cleanups propose here
     expect(mockGet.mock.calls.some(([url]) => String(url).includes('secret-duplicates'))).toBe(false)
   })
 })

@@ -66,14 +66,6 @@ def _app(exc: Exception) -> FastAPI:
     return app
 
 
-@pytest.fixture(autouse=True)
-def _no_log_flood_suppression(monkeypatch):
-    """The flood guard drops a call site's 6th ERROR per window; these tests count ERROR records."""
-    from autobot_shared.logging_manager import LogFloodSuppressionFilter
-
-    monkeypatch.setattr(LogFloodSuppressionFilter, "filter", lambda self, record: True)
-
-
 def _error_records(caplog):
     # Importing app_factory logs unrelated start-up errors; only the code under test counts.
     own = ("app_factory", "autobot_shared.error_boundaries.decorators")

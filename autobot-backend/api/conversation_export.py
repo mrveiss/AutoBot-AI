@@ -256,7 +256,9 @@ async def import_conversation_endpoint(
         # callers that read "no owner" as "legacy, allow" make it readable by
         # anyone. It also gates `replace` against overwriting another user.
         user_data=current_user,
-        company_metadata=await creation_company_metadata(request, None, current_user),  # #21997: a new chat is stamped
+        company_metadata=await creation_company_metadata(
+            request, None, current_user
+        ),  # #23167: names none, so Unassigned
     )
 
     logger.info(

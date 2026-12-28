@@ -31,15 +31,15 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from repo_tests._frontend_source_scan import TEST_FILE_FRAGMENTS, drop_comment_lines
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import base_file_present, base_table, raised_known_entries
 from repo_tests._reach import declare
 
 _ROOTS = ("autobot-frontend/src", "autobot-slm-frontend/src")
-_EXCLUDED = re.compile(r"(\.test\.|\.spec\.|\.stories\.|/__tests__/|/types/generated/|/locales/|/i18n/locales/)")
+_EXCLUDED = re.compile(rf"({TEST_FILE_FRAGMENTS}|/types/generated/|/locales/|/i18n/locales/)")
 _UNIT = r"(?:s|m|h|d|w|mo|y|sec|secs|min|mins|hr|hrs|seconds?|minutes?|hours?|days?|weeks?|months?|years?)"
 _HAND_BUILT = re.compile(rf"`[^`\n]*\$\{{[^}}`\n]*\}}\s*{_UNIT}\s+ago\b[^`\n]*`")
-_COMMENT_LINE = re.compile(r"^[ \t]*(?://|\*|/\*).*$", re.M)
 
 # Measured on origin/main with these detectors; each key only goes down.
 PINS = {"hand_built_ago_strings": 0, "translated_ago_ladders": 0}
@@ -59,7 +59,7 @@ def _sources(src: Path) -> list[Path]:
 
 
 def _code(path: Path) -> str:
-    return _COMMENT_LINE.sub("", path.read_text(encoding="utf-8"))
+    return drop_comment_lines(path.read_text(encoding="utf-8"))
 
 
 def _hand_built(path: Path) -> int:

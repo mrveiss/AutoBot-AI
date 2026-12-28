@@ -42,7 +42,7 @@ Context7에 여러분이 좋아하는 라이브러리를 추가(또는 업데이
 
 ### 요구사항
 
-- Node.js >= v18.0.0
+- Node.js >= v22.19.0
 - Cursor, Windsurf, Claude Desktop 또는 다른 MCP 클라이언트
 
 <details>
@@ -448,7 +448,7 @@ MCP 서버를 Docker 컨테이너에서 실행하려면:
    <summary>Dockerfile 내용 보기</summary>
 
    ```Dockerfile
-   FROM node:18-alpine
+   FROM node:lts-alpine
 
    WORKDIR /app
 
@@ -936,7 +936,7 @@ npx -y @modelcontextprotocol/inspector npx @upstash/context7-mcp
 1. 패키지 이름에 `@latest`를 추가해 보세요.
 2. `npx` 대신 `bunx`를 사용해 보세요.
 3. 또 다른 대안으로 `deno` 사용을 고려해 보세요.
-4. 네이티브 fetch 지원을 위해 Node.js v18 이상을 사용하고 있는지 확인하세요.
+4. 네이티브 fetch 지원을 위해 Node.js v22.19 이상을 사용하고 있는지 확인하세요.
 
 </details>
 

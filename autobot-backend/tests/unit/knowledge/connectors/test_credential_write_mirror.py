@@ -234,3 +234,52 @@ async def test_create_returning_a_reused_row_rotates_it_under_the_lock_before_st
     assert order == ["lock", "rotate"]
     assert svc.rotate_value.await_args.kwargs["secret_id"] == row.id
     assert row.extra_data == {cw._MARKER: "sid-1"}
+
+
+# ---------------------------------------------------------------------------
+# #10337 / #10088 — a failed mirror is counted and never raises; the stale copy is never deleted by the writer
+# ---------------------------------------------------------------------------
+
+
+def _broken_factory(monkeypatch):
+    monkeypatch.setattr(cw, "_root_key_or_none", lambda: _ROOT)
+    monkeypatch.setattr(cw, "mirror_in_session", AsyncMock(side_effect=RuntimeError("mirror down")))
+
+
+async def test_mirror_failure_never_deletes_the_vault_copy(monkeypatch):
+    """No agent deletes a credential on its own (#17038): a stale copy is refused by the read side instead."""
+    _broken_factory(monkeypatch)
+    deleted = AsyncMock()
+    monkeypatch.setattr(cw, "_delete_vault_copy", deleted)
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: MagicMock())
+    await cw.mirror_credential_to_vault("sid-1", str(_OWNER), "v", name="n", secret_type="t")
+    deleted.assert_not_awaited()
+
+
+async def test_mirror_failure_never_raises_and_logs_the_class_only(monkeypatch, caplog):
+    _broken_factory(monkeypatch)
+    monkeypatch.setattr(cw, "_delete_vault_copy", AsyncMock(side_effect=ConnectionError("down")))
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: MagicMock())
+    await cw.mirror_credential_to_vault("sid-1", str(_OWNER), "canary-value", name="n", secret_type="t")
+    assert "RuntimeError" in caplog.text and "mirror down" not in caplog.text and "canary-value" not in caplog.text
+
+
+async def test_delete_failure_is_counted_and_logged_at_error(monkeypatch, caplog):
+    import logging
+
+    recorded = []
+    monkeypatch.setattr(cw, "_delete_vault_copy", AsyncMock(side_effect=RuntimeError("canary-value")))
+    monkeypatch.setattr(cw, "_record_vault_failure", lambda op, exc: recorded.append((op, type(exc).__name__)))
+    with caplog.at_level(logging.ERROR, logger=cw.logger.name):
+        await cw.delete_credential_from_vault("sid-1", str(_OWNER))
+    assert recorded == [("delete", "RuntimeError")]
+    assert any(r.levelno == logging.ERROR for r in caplog.records) and "canary-value" not in caplog.text
+
+
+async def test_mirror_failure_is_counted(monkeypatch):
+    _broken_factory(monkeypatch)
+    recorded = []
+    monkeypatch.setattr(cw, "_record_vault_failure", lambda op, exc: recorded.append(op))
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: MagicMock())
+    await cw.mirror_credential_to_vault("sid-1", str(_OWNER), "v")
+    assert recorded == ["mirror"]

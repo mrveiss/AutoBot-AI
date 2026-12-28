@@ -5,14 +5,14 @@
 """
 Shared Rate Limiter (Issue #4460)
 
-Single sliding-window rate limiter used across the entire AutoBot backend.
-All per-area rate limiters (integrations, user middleware, LLM, gateway,
-conversation) delegate to this class rather than maintaining separate
-implementations.
+Shared sliding-window rate limiter. The integrations, user-middleware, LLM
+optimisation, gateway and conversation limiters use it. Not every limiter does:
+``llm_shared/cross_worker_rate_limiter.py`` is separate and its docstring says why.
 
 Algorithm: dual sliding window (per-minute + per-hour) backed by Redis for
-distributed correctness. Falls back gracefully to an allow-all policy when
-Redis is unavailable so that a Redis outage never hard-blocks requests.
+distributed correctness. A Redis outage allows the request (fail-open) by
+default. Single-window callers (``acquire_window``) can instead choose ``LOCAL``
+or ``FAIL_CLOSED`` through ``window_failure_policy``; both can deny.
 
 Tiered limits
 -------------
@@ -309,7 +309,7 @@ class RateLimiter:
 
             # Lua script for atomic check+record
             # Returns 1 if allowed, 0 if rate limited
-            lua_script = """
+            lua_script = f"""
             local hour_key = KEYS[1]
             local seq_key = KEYS[2]
             local now = tonumber(ARGV[1])
@@ -330,10 +330,10 @@ class RateLimiter:
             -- Record request atomically
             -- Member unique per request: same-tick requests must not collapse (#18617)
             local seq = redis.call('INCR', seq_key)
-            redis.call('EXPIRE', seq_key, 7200)
+            redis.call('EXPIRE', seq_key, {TTL_2_HOURS})
             redis.call('ZADD', hour_key, now, tostring(now) .. ':' .. seq)
             redis.call('ZREMRANGEBYSCORE', hour_key, '-inf', now - 3600)
-            redis.call('EXPIRE', hour_key, 7200)
+            redis.call('EXPIRE', hour_key, {TTL_2_HOURS})
 
             return 1  -- Allowed
             """
@@ -419,19 +419,19 @@ class RateLimiter:
     ) -> bool:
         """Atomic check+record against a single, arbitrary-size window.
 
-        Generalizes the fixed minute/hour windows above to a caller-chosen
-        ``window_seconds`` — folded in from ``agents/web_researcher.py``,
-        ``security/threat_intelligence.py`` and ``api/secrets.py`` (Issue
-        #12646), each of which used one configurable window rather than the
-        dual minute/hour scheme.
+        Generalizes the fixed minute/hour windows above to a caller-chosen ``window_seconds``,
+        folded in from ``agents/web_researcher.py``, ``security/threat_intelligence.py`` and
+        ``api/secrets.py`` (Issue #12646), which each used one configurable window.
 
-        When *wait* is True, blocks (async sleep) and retries until a slot
-        frees up instead of returning False — matches the blocking-retry
-        behavior of the forks above, none of which ever rejected a caller.
+        When *wait* is True, blocks (async sleep) and retries until a slot frees up
+        instead of returning False. A *max_requests* <= 0 with *wait* raises
+        ``ValueError``: no slot would ever free, so it is a config error, not a wait (#22614).
 
         A rejection is logged (label, limit, window; never *key*) only when
         *log_label* or the constructor's ``log_label`` is set (#18087).
         """
+        if wait and max_requests <= 0:
+            raise ValueError(f"rate limit must be greater than 0 to wait for a slot, got {max_requests}")
         while True:
             allowed, retry_after = await self._try_acquire_window(key, max_requests, window_seconds)
             if allowed or not wait:

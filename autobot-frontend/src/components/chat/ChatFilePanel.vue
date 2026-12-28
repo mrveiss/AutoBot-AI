@@ -8,7 +8,7 @@
 -->
 <template>
   <aside
-    class="chat-file-panel w-80 min-w-80 max-w-80 h-full flex flex-col bg-autobot-bg-card border-l border-autobot-border"
+    class="chat-file-panel w-80 min-w-80 max-w-80 h-full flex flex-col bg-autobot-bg-elevated border-l border-autobot-border"
     :aria-label="$t('chat.filePanel.title')"
     tabindex="-1"
     @keydown.escape.self="$emit('close')"

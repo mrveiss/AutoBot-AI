@@ -17,6 +17,7 @@ from typing import List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from services.provider_key_vault import resolve_provider_key
+from services.vault_bound_key import resolve_llm_api_key
 
 from ..models import LLMRequest, LLMResponse
 from .base import (
@@ -46,11 +47,16 @@ class AnthropicAdapter(AdapterBase):
         if self._provider is None:
             from llm_shared.providers.anthropic import AnthropicProvider
 
-            api_key = self.config.settings.get("api_key") or resolve_provider_key(
-                "ANTHROPIC_API_KEY", config.anthropic_api_key
-            )
-            self._provider = AnthropicProvider(settings={"api_key": api_key} if api_key else {})
+            explicit = self._explicit_key()  # explicit wins; else the provider reads the vault
+            self._provider = AnthropicProvider(settings={"api_key": explicit} if explicit else {})
         return self._provider
+
+    def _resolved_api_key(self):
+        """Explicit key, else the vault/config key (single key-resolution path)."""
+        return resolve_llm_api_key(
+            {"api_key": self._explicit_key()},
+            lambda: resolve_provider_key("ANTHROPIC_API_KEY", config.anthropic_api_key),
+        )
 
     async def execute(self, request: LLMRequest) -> LLMResponse:
         """Execute LLM call via AnthropicProvider."""
@@ -62,9 +68,7 @@ class AnthropicAdapter(AdapterBase):
         diagnostics: List[DiagnosticMessage] = []
         start = time.time()
 
-        api_key = self.config.settings.get("api_key") or resolve_provider_key(
-            "ANTHROPIC_API_KEY", config.anthropic_api_key
-        )
+        api_key = self._resolved_api_key()
         if not api_key:
             diagnostics.append(
                 DiagnosticMessage(

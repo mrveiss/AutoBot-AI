@@ -21,7 +21,21 @@ Closes GH#7081.
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_IMPORT_HERMETICITY_WORKERS",
+        type=int,
+        default=3,
+        description=(
+            "Probe interpreters the import-hermeticity sweep runs at once (#23614, "
+            "repo_tests/_import_hermeticity_scope.py). Kept low: a probe that outlasts its "
+            "timeout under contention is recorded as a failure. Values below 1 mean 1."
+        ),
+        component="testing",
+    )
+)
 
 register_env_var(
     EnvVarSpec(
@@ -60,13 +74,27 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_TEST_TOKEN",
+        type=str,
+        default="",
+        description=(
+            "Login token a live test sends as its bearer credential (#23767): the `token` that "
+            "POST /api/auth/login returns. Tests that need it skip while it is unset. Set it for "
+            "one run in the shell; never store it in an env file."
+        ),
+        component="testing",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_PREPUSH_ALLOW_UNRUNNABLE",
         type=bool,
         default=False,
         description=(
             "Set to 1 to let `git push` proceed when any pre-push gate COULD NOT RUN, i.e. cannot "
             "produce a verdict here. Examples: pytest on a sub-floor interpreter "
-            "(llc/scheduler/base.py refuses to import below Python 3.11, taking whole pytest groups "
+            "(autobot_shared/poll_loop_scheduler.py refuses to import below Python 3.11, taking whole pytest groups "
             "down at collect time; the platform floor and CI are 3.14), or vitest handed a file it "
             "does not collect, such as a Playwright spec under tests/ before #18694's root filter "
             "is installed. Distinct from AUTOBOT_PREPUSH_ALLOW_TIMEOUT, which covers a "
@@ -136,6 +164,35 @@ register_env_var(
             "used, since 0, NaN and a negative would mean no timer or an expired one."
         ),
         component="tooling",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_GITHUB_API_TRANSIENT_RETRIES",
+        type=int,
+        default=3,
+        description=(
+            "How many times the one GitHub client for the CI pipeline scripts retries a transient 502, 503 or "
+            "504, or a transport failure with no answer, on an idempotent request before returning the last "
+            "answer (pipeline-scripts/github_api.py, #22800). Clamped to 0..10; 0 disables the retry."
+        ),
+        component="tooling",
+        range=(0, 10),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_GITHUB_API_TRANSIENT_BACKOFF_SECONDS",
+        type=float,
+        default=1.0,
+        description=(
+            "Seconds the GitHub client waits before its first transient-failure retry; each later retry "
+            "doubles the wait, capped at 30 seconds (pipeline-scripts/github_api.py, #22800). Clamped to 0..30."
+        ),
+        component="tooling",
+        range=(0, 30),
     )
 )
 
@@ -411,5 +468,71 @@ register_env_var(
         ),
         component="testing",
         range=(10.0, 7200.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKER_RSS_TOP_N",
+        type=int,
+        default=15,
+        description="How many test modules per pytest worker the worker RSS report keeps, ranked by growth (#23021).",
+        component="testing",
+        range=(1, 200),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKER_RSS_CRASH_TAIL",
+        type=int,
+        default=3,
+        description="How many trailing report lines of a crashed xdist worker the controller prints (#23021).",
+        component="testing",
+        range=(0, 50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PROJECT_ROOT_FIXTURE",
+        type=bool,
+        default=False,
+        description=(
+            "Set to 1 by a test fixture whose AUTOBOT_PROJECT_ROOT names a checkout-shaped throwaway "
+            "tree on purpose (#18101). Without it, an override naming a different checkout than the "
+            "one running raises ProjectRootOverrideMismatch (autobot_shared/paths.py), because every "
+            "guard would otherwise sweep that other checkout and pass without reading this one."
+        ),
+        component="testing",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STUB_TABLE_TIMEOUT",
+        type=int,
+        default=600,
+        description=(
+            "Seconds the stub-vacuity guard waits for its fresh interpreter to import conftest and dump the "
+            "stand-in module table (testkit/stub_table.py, #23531). Raise it on a slow CI host."
+        ),
+        component="testing",
+        range=(10, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PR_BODY_GH_TIMEOUT_SECONDS",
+        type=int,
+        default=120,
+        description=(
+            "Seconds scripts/validate_pr_body.py waits for `gh pr view` before reporting the lookup as failed "
+            "(exit 2, the body not judged) rather than as a bad body (exit 1), so the pre-push hook can tell the "
+            "two apart (#23513). Clamped to at least 1."
+        ),
+        component="tooling",
+        range=(1, None),
     )
 )

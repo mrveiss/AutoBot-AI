@@ -399,7 +399,7 @@ This enables serving more users on the same hardware.
 - **Router**: `autobot-backend/llm_interface_pkg/tiered_routing/tier_router.py`
 - **Config**: `autobot-backend/llm_interface_pkg/tiered_routing/tier_config.py`
 - **Integration**: `autobot-backend/llm_interface_pkg/interface.py:795`
-- **API**: `autobot-backend/api/llm.py:874-1150`
+- **API**: `autobot-backend/api/llm.py:740-1013`
 - **Tests**: `autobot-backend/llm_interface_pkg/tiered_routing_test.py`
 
 ### Usage Example

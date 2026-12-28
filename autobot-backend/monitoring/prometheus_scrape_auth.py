@@ -31,7 +31,7 @@ logger = get_logger(__name__)
 _BEARER_PREFIX = "bearer "
 
 
-def _presented_token(authorization: str | None) -> str:
+def presented_bearer_token(authorization: str | None) -> str:
     """The credential after ``Bearer``, or ``""`` when the header has another shape."""
     if not authorization or not authorization.lower().startswith(_BEARER_PREFIX):
         return ""
@@ -52,7 +52,7 @@ def require_scrape_token(authorization: str | None = Header(default=None)) -> No
     Refusals log that a scrape was refused and why in one word, never the value
     presented -- a wrong token is often a right token for something else.
     """
-    if scrape_token_matches(_presented_token(authorization)):
+    if scrape_token_matches(presented_bearer_token(authorization)):
         return
     logger.warning("Prometheus scrape refused: %s", "missing" if not authorization else "invalid")
     raise HTTPException(

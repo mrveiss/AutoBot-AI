@@ -72,7 +72,7 @@
             <div class="source-info" @click="$emit('select-source', source)" role="button" tabindex="0"
               @keydown.enter="$emit('select-source', source)">
               <div class="source-icon">
-                <i :class="source.source_type === 'github' ? 'github' : 'folder'"></i>
+                <Icon :name="source.source_type === 'github' ? 'code-branch' : 'folder'" />
               </div>
               <div class="source-details">
                 <div class="source-name">
@@ -125,7 +125,7 @@
                 @click="syncSource(source)"
                 :title="source.status === 'syncing' ? $t('analytics.sources.syncing') : $t('analytics.sources.syncNow')"
               >
-                <i :class="syncingId === source.id ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+                <Icon :name="syncingId === source.id ? 'spinner' : 'sync-alt'" :spin="syncingId === source.id" />
               </button>
               <button
                 class="btn-action btn-action--edit"
@@ -147,7 +147,7 @@
                 @click="deleteSource(source)"
                 :title="$t('analytics.sources.deleteTitle')"
               >
-                <i :class="deletingId === source.id ? 'fas fa-spinner fa-spin' : 'trash-alt'"></i>
+                <Icon :name="deletingId === source.id ? 'spinner' : 'trash-alt'" :spin="deletingId === source.id" />
               </button>
             </div>
           </div>
@@ -451,7 +451,7 @@ defineExpose({ loadSources })
   gap: var(--spacing-2-5);
 }
 
-.panel-title i {
+.panel-title .icon {
   color: var(--color-info);
 }
 
@@ -508,19 +508,16 @@ defineExpose({ loadSources })
   flex: 1;
 }
 
-.panel-loading i,
-.panel-error i,
-.panel-empty > i {
-  font-size: 2.5rem;
+.panel-loading .icon,
+.panel-error .icon,
+.panel-empty > .icon {
+  width: 2.5rem;
+  height: 2.5rem;
   margin-bottom: var(--spacing-2);
 }
 
 .panel-error {
-  color: var(--color-error);
-}
-
-.panel-empty > i {
-  color: var(--text-muted);
+  color: var(--alert-text);
 }
 
 .panel-empty p {
@@ -698,7 +695,7 @@ defineExpose({ loadSources })
 
 .status-badge--error {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .access-badge--private {
@@ -719,7 +716,7 @@ defineExpose({ loadSources })
 /* Error message */
 .source-error {
   font-size: var(--text-xs);
-  color: var(--color-error);
+  color: var(--alert-text);
   display: flex;
   align-items: flex-start;
   gap: var(--spacing-1-5);
@@ -782,11 +779,11 @@ defineExpose({ loadSources })
 
 .btn-action--delete {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .btn-action--delete:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.3);
+  background: var(--color-error-bg-hover);
 }
 
 /* Queue Footer */
@@ -813,7 +810,7 @@ defineExpose({ loadSources })
 .btn-dequeue {
   margin-left: auto;
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
   border: none;
   border-radius: var(--radius-md);
   padding: var(--spacing-1) var(--spacing-2);
@@ -825,6 +822,6 @@ defineExpose({ loadSources })
 }
 
 .btn-dequeue:hover {
-  background: rgba(239, 68, 68, 0.3);
+  background: var(--color-error-bg-hover);
 }
 </style>

@@ -20,6 +20,7 @@ from autobot_shared.tool_timeouts import (
     TOOL_CALL_TIMEOUT_MS,
     TOOL_GROUP_TIMEOUT_MS,
     clamp_group_timeout,
+    tool_timeout_message,
 )
 from autobot_shared.tracing import tool_span
 from code_intelligence.code_generation.diff import DiffGenerator
@@ -32,8 +33,10 @@ from events.types import (
     create_action_event,
     create_observation_event,
 )
-from security.content_firewall import ContentSource, get_content_firewall
+from security.content_firewall import ContentWithheld
+from security.withheld_notices import WITHHELD_STATUS
 from tools.parallel.analyzer import DependencyAnalyzer
+from tools.parallel.output_screen import screen_output
 from tools.parallel.types import ExecutionMetrics, ParallelToolCall
 
 logger = get_logger(__name__)
@@ -47,14 +50,7 @@ logger = get_logger(__name__)
 _FILE_MODIFYING_TOOLS: frozenset[str] = tools_with_all(ToolEffect.WRITE | ToolEffect.FILE_TARGET)
 
 # Tools that produce test output
-_TEST_RUNNER_TOOLS: frozenset[str] = frozenset(
-    {
-        "run_tests",
-        "execute_tests",
-        "pytest",
-        "run_pytest",
-    }
-)
+_TEST_RUNNER_TOOLS: frozenset[str] = frozenset({"run_tests", "execute_tests", "pytest", "run_pytest"})
 
 
 @dataclass
@@ -236,7 +232,7 @@ class ParallelToolExecutor:
                 call.error = str(result)
                 results[call.call_id] = {"error": str(result)}
 
-                if self.config.retry_failed:
+                if self.config.retry_failed and not call.output_withheld:
                     retry_result = await self._retry_call(call, task_id)
                     if retry_result is not None:
                         results[call.call_id] = retry_result
@@ -348,9 +344,13 @@ class ParallelToolExecutor:
             )
             return result, True, None
         except asyncio.TimeoutError:
-            error = f"Tool {call.tool_name} timed out after {self.config.per_call_timeout_ms}ms"
+            error = tool_timeout_message(call.tool_name, self.config.per_call_timeout_ms)
             logger.warning(error)
             return None, False, error
+        except ContentWithheld as e:  # the tool ran: another attempt would repeat its side effects
+            call.output_withheld = True
+            logger.warning("Tool %s: %s", call.tool_name, e)
+            return None, False, WITHHELD_STATUS
         except Exception as e:
             logger.error("Tool %s failed: %s", call.tool_name, e)
             return None, False, "Tool execution failed"
@@ -463,6 +463,7 @@ class ParallelToolExecutor:
     ) -> Any:
         """Execute a single tool call with event tracking."""
         call.status = TaskStatus.RUNNING.value
+        call.output_withheld = False
         action_event = await self._publish_action_event(call, task_id)
 
         capture = self._capture_pre_state(call)  # Issue #4094: pre-execution snapshot
@@ -483,16 +484,9 @@ class ParallelToolExecutor:
 
         # #10552: inspect tool output through the content firewall before it reaches the model
         if success and result is not None:
-            raw_str = result if isinstance(result, str) else str(result)
-            verdict = await get_content_firewall().inspect(
-                raw_str, source=ContentSource.STDOUT, task_id=task_id, context_label=call.tool_name
-            )
-            if verdict.blocked:
-                success = False
-                error = f"Tool output blocked by content firewall (risk={verdict.risk.value})"
-                result = None
-            elif isinstance(result, str):
-                result = verdict.content
+            result, withheld = await screen_output(call, result, task_id)
+            if withheld:
+                success, error = False, withheld
 
         # Issue #4094: build artifacts from result (synchronous, no I/O)
         artifacts = self._build_artifacts(call, capture, result)
@@ -545,7 +539,10 @@ class ParallelToolExecutor:
             call.status = TaskStatus.COMPLETED.value
             call.result = result
             return result
-        except Exception:
+        except Exception as exc:
+            if call.output_withheld:  # the tool ran: another attempt would repeat its side effects
+                call.status, call.error = TaskStatus.FAILED.value, str(exc)
+                return {"error": call.error}
             return await self._retry_call(call, task_id, retry_count + 1)
 
 

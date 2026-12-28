@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 const { token } = vi.hoisted(() => ({ token: { value: 'live-jwt' as string | null } }));
 
 vi.mock('@/stores/useUserStore', () => ({ useUserStore: () => ({ logout: vi.fn() }) }));
-vi.mock('@/utils/orgContext', () => ({ getSelectedCompanyId: () => '' }));
+vi.mock('@/utils/orgContext', () => ({ getRequestCompanyId: () => '' }));
 vi.mock('@/utils/authToken', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/authToken')>()),
   readStoredAuthToken: () => token.value,

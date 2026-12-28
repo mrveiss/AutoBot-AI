@@ -6,6 +6,9 @@ The file browser sends a multi-file selection as one request per file, so the ro
 (type, size, content, existing-file refusal) judges each file. These tests drive the real route.
 """
 
+import asyncio
+import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -23,7 +26,7 @@ def client(monkeypatch, tmp_path):
     async def _no_emit(_target):
         return None
 
-    monkeypatch.setattr(files_api, "SANDBOXED_ROOT", tmp_path)
+    monkeypatch.setattr(files_api, "sandbox_root", lambda: tmp_path)
     monkeypatch.setattr(files_api, "get_auth_middleware", lambda: SimpleNamespace(check_file_permissions=_allowed))
     monkeypatch.setattr(files_api, "_emit_document_uploaded", _no_emit)
     app = FastAPI()
@@ -75,3 +78,30 @@ def test_an_existing_file_is_refused_unless_overwrite_is_sent(client, tmp_path):
     assert "already exists" in refused.json()["detail"]
     assert _post(client, "a.txt", b"new\n", overwrite="true").status_code == 200
     assert (tmp_path / "docs" / "a.txt").read_bytes() == b"new\n"
+
+
+def test_the_answer_does_not_wait_for_the_skills_that_read_the_document(client, monkeypatch):
+    """#14490: with a document skill switched on, every upload took as long as the extraction."""
+    started, release, done = threading.Event(), threading.Event(), threading.Event()
+
+    async def _slow_skill(_target):
+        started.set()
+        await asyncio.to_thread(release.wait, 5)  # bounded: a route that waits for it fails below, and does not hang
+        done.set()
+
+    monkeypatch.setattr(files_api, "_emit_document_uploaded", _slow_skill)
+    with client:  # one event loop for the whole block, so the background task outlives the request
+        assert _post(client, "a.txt").status_code == 200
+        assert not done.is_set(), "the answer waited for the skill"
+        assert started.wait(5), "the skill was never started"
+        release.set()
+        assert done.wait(5), "the skill was started but never finished"
+
+
+def test_a_name_taken_during_the_upload_is_refused(client, monkeypatch, tmp_path):
+    """The check for an existing file was apart from the write, so two uploads at once could both store."""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "a.txt").write_bytes(b"first\n")
+    monkeypatch.setattr(Path, "exists", lambda *_a, **_k: False)  # what the slower of the two uploads had seen
+    assert _post(client, "a.txt", b"second\n").status_code == 409
+    assert (tmp_path / "docs" / "a.txt").read_bytes() == b"first\n"

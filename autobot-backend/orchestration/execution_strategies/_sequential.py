@@ -9,10 +9,10 @@ orchestration.execution_strategies._sequential (issue #10666 B3).
 """
 
 import asyncio
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, List
 
 from autobot_shared.logging_manager import get_logger
-from constants.threshold_constants import TimingConstants
+from exceptions import WorkflowValidationError
 
 from ..types import AgentTask, WorkflowPlan
 from ._base import BaseExecutionStrategy
@@ -39,8 +39,9 @@ class SequentialStrategy(BaseExecutionStrategy):
         """Execute tasks sequentially"""
         results = {}
 
-        # Sort tasks by dependencies and priority
+        # Sort tasks by dependencies and priority; refuse an unschedulable plan before any task runs
         sorted_tasks = self._topological_sort_tasks(plan.tasks, plan.dependencies_graph)
+        self._reject_unknown_dependencies(sorted_tasks)
 
         for task in sorted_tasks:
             logger.info("Executing task %s (%s)", task.task_id, task.agent_type)
@@ -64,15 +65,32 @@ class SequentialStrategy(BaseExecutionStrategy):
 
         return results
 
-    async def _wait_for_dependencies(self, task: AgentTask, results: Dict[str, Any]) -> None:
-        """Wait for task dependencies to complete, or raise if a dep is in any terminal non-completed state."""
-        while not self._dependencies_met(task, results):
-            terminal_deps = [
-                dep for dep in task.dependencies if dep in results and results[dep].get("status") != "completed"
-            ]
-            if terminal_deps:
-                status = results[terminal_deps[0]].get("status")
-                raise RuntimeError(
-                    f"Task {task.task_id} cannot run: dependency {terminal_deps[0]}" f" is terminal (status={status})"
+    @staticmethod
+    def _reject_unknown_dependencies(tasks: List[AgentTask]) -> None:
+        """Raise before any task runs when one depends on a task outside the workflow: no result is lost (#23252)."""
+        known = {task.task_id for task in tasks}
+        for task in tasks:
+            missing = [dep for dep in task.dependencies if dep not in known]
+            if missing:
+                raise WorkflowValidationError(
+                    f"Task {task.task_id} depends on {missing[0]}, which is not in the workflow"
                 )
-            await asyncio.sleep(TimingConstants.SHORT_DELAY)
+
+    async def _wait_for_dependencies(self, task: AgentTask, results: Dict[str, Any]) -> None:
+        """Check the task's dependencies, raising instead of waiting on one that can never finish.
+
+        Tasks run in dependency order, so every dependency scheduled earlier already has
+        a result. A dependency that failed raises RuntimeError (the task is recorded as
+        failed); one with no result was never scheduled earlier, or is not in the
+        workflow, and raises WorkflowValidationError (#23252).
+        """
+        if self._dependencies_met(task, results):
+            return
+        failed = [dep for dep in task.dependencies if dep in results and results[dep].get("status") != "completed"]
+        if failed:
+            status = results[failed[0]].get("status")
+            raise RuntimeError(f"Task {task.task_id} cannot run: dependency {failed[0]} is terminal (status={status})")
+        missing = [dep for dep in task.dependencies if dep not in results]
+        raise WorkflowValidationError(
+            f"Task {task.task_id} depends on {missing[0]}, which is not scheduled before it or not in the workflow"
+        )

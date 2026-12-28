@@ -2,9 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
+import { httpErrorFrom } from '@autobot/ui'
 import { useApiClient } from '@/plugins/api'
 import { getBackendUrl } from '@/config/ssot-config'
+import type { components } from '@/types/generated/api'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
+
+/** The generated contract: a response typed from it cannot drift from the server (#18798). */
+type Schemas = components['schemas']
 
 export interface Project {
   id: number
@@ -14,27 +19,7 @@ export interface Project {
   user_id: string
 }
 
-/**
- * Outcome of a KB push. `partial` = stored, but the named collection was not
- * joined (#17533).
- *
- * Declared by hand because the route declares no `response_model`, so the
- * generated contract carries `"application/json": unknown` for it
- * (`kb_push_api_transcriber_recordings__recording_id__kb_push_post`) and there
- * is nothing to import. The fields below are read off the handler's own return
- * in `transcriber/routes/kb.py`; the first draft of this interface invented
- * `added`/`already_present`/`missing`, none of which the route sends. Backend
- * fix tracked separately -- until it lands this is an unverified claim, which
- * is what `frontend_api_contract_ratchet_test` counts and why it may not grow.
- */
-export interface KbPushResult {
-  status: 'ok' | 'partial' | string
-  segments: number
-  indexed: number
-  duplicate: number
-  failed: number
-  collection: string | null
-}
+export type KbPushResult = Schemas['KbPushOutcome']
 
 export type RecordingStatus = 'pending' | 'processing' | 'complete' | 'error'
 
@@ -51,7 +36,25 @@ export interface Recording {
   uploaded_at: string
   failure_stage: string | null
   failure_reason: string | null
+  separation_status?: 'ran' | 'unavailable' | 'failed' | 'provider' | null
+  separation_reason?: string | null
+  expected_speakers?: number | null
+  failed_turns?: number
+  noise_turns?: number
+  speech_model?: string | null
+  speech_model_revision?: string | null
+  speech_model_note?: string | null
+  has_transcript?: boolean
+  has_video?: boolean
 }
+
+export interface RerunOptions {
+  expected_speakers?: number | null
+  language?: string | null
+  confirm?: boolean
+}
+
+export type TranscriptVersion = Schemas['TranscriptVersionOut']
 
 export interface Speaker {
   id: number
@@ -59,6 +62,27 @@ export interface Speaker {
   label: string
   display_name: string
   language: string | null
+  project_speaker_id?: number | null
+}
+
+export type ProjectSpeaker = Schemas['ProjectSpeakerOut']
+
+export type SpeakerSuggestion = Schemas['SpeakerSuggestion']
+
+export interface StoredAnalysis {
+  action: 'summarize' | 'key_facts' | 'protocol'
+  language: string | null
+  content: string
+  /** Time ranges, in seconds, that the analysis could not read. */
+  missing: [number, number][]
+  outdated: boolean
+  created_at: string
+}
+
+export interface Word {
+  word: string
+  start: number
+  end: number
 }
 
 export interface Segment {
@@ -71,6 +95,7 @@ export interface Segment {
   original_text: string
   is_edited: boolean
   is_overlap: boolean
+  words?: Word[] | null
 }
 
 export interface TranscriptResponse {
@@ -133,27 +158,65 @@ export function useTranscriberApi() {
       api.get<Recording[]>(`${base}/projects/${projectId}/recordings`),
     getRecording: (id: number) => api.get<Recording>(`${base}/recordings/${id}`),
     deleteRecording: (id: number) => api.delete(`${base}/recordings/${id}`),
-    uploadRecording: (projectId: number, file: File) => {
+    uploadRecording: (projectId: number, file: File, expectedSpeakers?: number | null) => {
       const form = new FormData()
       form.append('file', file)
+      if (expectedSpeakers) form.append('expected_speakers', String(expectedSpeakers))
       return api.post<Recording>(`${base}/projects/${projectId}/recordings`, form)
     },
+
+    // Runs and versions (#23666)
+    rerunRecording: (id: number, options: RerunOptions) =>
+      api.post<Schemas['RecordingOut']>(`${base}/recordings/${id}/rerun`, options),
+    cancelQueuedRun: (id: number) => api.post<Schemas['RecordingOut']>(`${base}/recordings/${id}/cancel-queued`),
+    listVersions: (id: number) => api.get<TranscriptVersion[]>(`${base}/recordings/${id}/versions`),
+    restoreVersion: (id: number, version: number) =>
+      api.post<Schemas['RecordingOut']>(`${base}/recordings/${id}/versions/${version}/restore`),
 
     // Transcripts
     getTranscript: (recordingId: number) =>
       api.get<TranscriptResponse>(`${base}/recordings/${recordingId}/transcript`),
-    updateSegment: (segmentId: number, text: string) =>
-      api.patch<Segment>(`${base}/segments/${segmentId}`, { text }),
+    // `expectedText` is the text the change was made from: the server refuses (409 `changed`) when it is no longer that.
+    updateSegment: (segmentId: number, text: string, expectedText: string) =>
+      api.patch<Schemas['SegmentOut']>(`${base}/segments/${segmentId}`, { text, expected_text: expectedText }),
     updateSpeaker: (speakerId: number, displayName: string) =>
       api.patch<Speaker>(`${base}/speakers/${speakerId}`, { display_name: displayName }),
+    setSegmentSpeaker: (segmentId: number, speakerId: number) =>
+      api.patch<Schemas['SegmentOut']>(`${base}/segments/${segmentId}/speaker`, { speaker_id: speakerId }),
+    splitSegment: (segmentId: number, position: number, expectedText: string) =>
+      api.post<Schemas['SegmentOut'][]>(`${base}/segments/${segmentId}/split`, { position, expected_text: expectedText }),
+    joinSegments: (firstId: number, secondId: number) =>
+      api.post<Schemas['SegmentOut']>(`${base}/segments/join`, { segment_ids: [firstId, secondId] }),
     createNote: (segmentId: number, content: string) =>
       api.post(`${base}/segments/${segmentId}/notes`, { content }),
     deleteNote: (noteId: number) => api.delete(`${base}/notes/${noteId}`),
 
+    // Project speakers (#23669)
+    listProjectSpeakers: (projectId: number) =>
+      api.get<ProjectSpeaker[]>(`${base}/projects/${projectId}/speakers`),
+    addProjectSpeakers: (projectId: number, names: string[]) =>
+      api.post<ProjectSpeaker[]>(`${base}/projects/${projectId}/speakers`, { names }),
+    renameProjectSpeaker: (id: number, name: string) =>
+      api.patch<ProjectSpeaker>(`${base}/project-speakers/${id}`, { name }),
+    removeProjectSpeaker: (id: number) => api.delete(`${base}/project-speakers/${id}`),
+    linkSpeaker: (speakerId: number, projectSpeakerId: number | null, fromSuggestion = false) =>
+      api.put<Schemas['SpeakerOut']>(`${base}/speakers/${speakerId}/link`, {
+        project_speaker_id: projectSpeakerId,
+        from_suggestion: fromSuggestion,
+      }),
+
+    speakerSuggestions: (recordingId: number) =>
+      api.get<SpeakerSuggestion[]>(`${base}/recordings/${recordingId}/speaker-suggestions`),
+
     // Audio playback (#9466)
-    // Absolute URL streamed directly by the <audio>/wavesurfer element via HTTP Range.
-    audioChunksUrl: (recordingId: number) =>
-      `${getBackendUrl()}${base}/recordings/${recordingId}/audio/chunks`,
+    // A media element sends no Authorization header: it plays mediaUrl with the ticket cookie (#23668).
+    mediaUrl: (recordingId: number) => `${getBackendUrl()}${base}/recordings/${recordingId}/audio/chunks`,
+    issueMediaTicket: async (recordingId: number): Promise<{ expires_in: number }> => {
+      const url = `${getBackendUrl()}${base}/recordings/${recordingId}/media-ticket`
+      const resp = await fetchWithAuth(url, { method: 'POST', credentials: 'include' })
+      if (!resp.ok) throw await httpErrorFrom(resp)
+      return resp.json()
+    },
     getWaveform: (recordingId: number) =>
       api.get<WaveformResponse>(`${base}/recordings/${recordingId}/audio/waveform`),
 
@@ -165,6 +228,7 @@ export function useTranscriberApi() {
       }),
 
     // AI
+    getAnalyses: (recordingId: number) => api.get<StoredAnalysis[]>(`${base}/recordings/${recordingId}/ai/results`),
     // The route is POST (AiAskRequest body), so EventSource (GET-only) cannot call it.
     // Returns the raw streaming Response; fetchWithAuth carries no request timeout so the
     // long-lived stream is not aborted. The live SSE parser is useAiAnalysis.
@@ -187,13 +251,14 @@ export function useTranscriberApi() {
     //
     // Note the ratchet's detector is a regex over raw file text, so writing the
     // call-site form in a comment counts as one. Do not name it here.
-    kbPush: (recordingId: number, collectionId: string): Promise<KbPushResult> =>
-      api.post(`${base}/recordings/${recordingId}/kb/push`, { collection_id: collectionId }),
+    // Without a collection id the transcript joins none.
+    kbPush: (recordingId: number, collectionId?: string): Promise<KbPushResult> =>
+      api.post(`${base}/recordings/${recordingId}/kb/push`, collectionId ? { collection_id: collectionId } : {}),
     kbStatus: (recordingId: number) =>
       api.get<KbPushStatus>(`${base}/recordings/${recordingId}/kb/status`),
 
     // Cloud ASR provider selection (#10147)
     listAsrProviders: () => api.get<AsrProvidersResponse>(`${base}/providers`),
-    setAsrProvider: (id: string) => api.patch(`${base}/providers`, { provider: id }),
+    setAsrProvider: (id: string | null) => api.patch(`${base}/providers`, { provider: id }),
   }
 }

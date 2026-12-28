@@ -1,0 +1,103 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Shared: the fleet CA, on the SLM manager only (#926, #23858). The key never leaves that machine.
+#
+# Every task runs on the SLM manager whichever host includes this file, so a run limited to one node
+# still finds the CA.
+#
+# Inputs:
+#   ca_dir          default autobot_fleet_ca_dir (group_vars)
+#   ca_days         default 3650
+#   ca_subject      default below
+#   fleet_ca_renew  true also renews an existing CA certificate at half its life, with the same key.
+#                   An update leaves an existing CA as it is.
+#
+# Discoverable: grep -rn "ensure_fleet_ca.yml" lists all consumers.
+
+- name: "CA | Create CA directory"
+  ansible.builtin.file:
+    path: "{{ ca_dir | default(autobot_fleet_ca_dir | default('/etc/autobot/ca')) }}"
+    state: directory
+    mode: "0700"
+    owner: root
+    group: root
+  delegate_to: "{{ slm_manager_inventory_host }}"
+  run_once: true
+  become: true
+
+- name: "CA | Check existing CA cert"
+  ansible.builtin.stat:
+    path: "{{ ca_dir | default(autobot_fleet_ca_dir | default('/etc/autobot/ca')) }}/ca-cert.pem"
+  register: _ca_stat
+  delegate_to: "{{ slm_manager_inventory_host }}"
+  run_once: true
+  become: true
+
+- name: "CA | Check CA cert expiry (if exists)"
+  ansible.builtin.command:
+    cmd: >-
+      openssl x509 -noout -checkend
+      {{ (ca_days | default(3650) | int * 86400 / 2) | int }}
+      -in {{ ca_dir | default(autobot_fleet_ca_dir | default('/etc/autobot/ca')) }}/ca-cert.pem
+  register: _ca_valid
+  changed_when: false
+  # (#2872) Intentional: rc=1 means "past half its life", not an error.
+  failed_when: false
+  when:
+    - fleet_ca_renew | default(false) | bool
+    - _ca_stat.stat.exists
+  delegate_to: "{{ slm_manager_inventory_host }}"
+  run_once: true
+  become: true
+
+# Only with no certificate: a new key beside an existing certificate would sign what nothing can verify.
+- name: "CA | Generate CA private key"
+  ansible.builtin.command:
+    cmd: openssl genrsa -out {{ ca_dir | default(autobot_fleet_ca_dir | default('/etc/autobot/ca')) }}/ca-key.pem 4096
+    creates: "{{ ca_dir | default(autobot_fleet_ca_dir | default('/etc/autobot/ca')) }}/ca-key.pem"
+  when: not _ca_stat.stat.exists
+  delegate_to: "{{ slm_manager_inventory_host }}"
+  run_once: true
+  become: true
+
+- name: "CA | Restrict CA key permissions"
+  ansible.builtin.file:
+    path: "{{ ca_dir | default(autobot_fleet_ca_dir | default('/etc/autobot/ca')) }}/ca-key.pem"
+    state: file
+    mode: "0600"
+    owner: root
+    group: root
+  delegate_to: "{{ slm_manager_inventory_host }}"
+  run_once: true
+  become: true
+
+- name: "CA | Generate CA self-signed certificate"
+  ansible.builtin.command:
+    cmd: >-
+      openssl req -x509 -new -nodes
+      -key {{ ca_dir | default(autobot_fleet_ca_dir | default('/etc/autobot/ca')) }}/ca-key.pem
+      -sha256
+      -days {{ ca_days | default(3650) }}
+      -out {{ ca_dir | default(autobot_fleet_ca_dir | default('/etc/autobot/ca')) }}/ca-cert.pem
+      -subj '{{ ca_subject | default('/CN=AutoBot-CA/O=AutoBot/OU=Fleet/C=US') }}'
+      -addext 'keyUsage = critical, keyCertSign, cRLSign'
+  when: >-
+    not _ca_stat.stat.exists
+    or (_ca_valid.rc | default(0)) != 0
+  changed_when: true
+  delegate_to: "{{ slm_manager_inventory_host }}"
+  run_once: true
+  become: true
+
+- name: "CA | Set CA cert permissions"
+  ansible.builtin.file:
+    path: "{{ ca_dir | default(autobot_fleet_ca_dir | default('/etc/autobot/ca')) }}/ca-cert.pem"
+    mode: "0644"
+    owner: root
+    group: root
+  delegate_to: "{{ slm_manager_inventory_host }}"
+  run_once: true
+  become: true

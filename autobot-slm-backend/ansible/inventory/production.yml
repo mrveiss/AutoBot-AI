@@ -18,8 +18,8 @@ all:
     ansible_python_interpreter: /usr/bin/python3
 
     # Global network configuration - set per-install in .env or override vars
-    network_subnet: "{{ (lookup('env', 'NETWORK_SUBNET') | trim) or undef(hint='network_subnet is unset: set NETWORK_SUBNET in the environment or in /etc/autobot/slm-secrets.env. It is a firewall source, so it never falls back to an open range (#17642)') }}"
-    network_gateway: "{{ (lookup('env', 'NETWORK_GATEWAY') | trim) or undef(hint='network_gateway is unset: set NETWORK_GATEWAY in the environment or in /etc/autobot/slm-secrets.env (#17642)') }}"
+    network_subnet: "{{ (lookup('env', 'NETWORK_SUBNET') | trim) or (lookup('pipe', 'grep -oP \"NETWORK_SUBNET=\\K.*\" /etc/autobot/slm-secrets.env 2>/dev/null || true') | trim) or undef(hint='network_subnet is unset: set NETWORK_SUBNET in the environment or in /etc/autobot/slm-secrets.env. It is a firewall source, so it never falls back to an open range (#17642)') }}"
+    network_gateway: "{{ (lookup('env', 'NETWORK_GATEWAY') | trim) or (lookup('pipe', 'grep -oP \"NETWORK_GATEWAY=\\K.*\" /etc/autobot/slm-secrets.env 2>/dev/null || true') | trim) or undef(hint='network_gateway is unset: set NETWORK_GATEWAY in the environment or in /etc/autobot/slm-secrets.env (#17642)') }}"
     dns_servers:
       - "{{ dns_nameservers[0] }}"
       - "{{ dns_nameservers[1] }}"
@@ -28,6 +28,11 @@ all:
     autobot_domain: "autobot.internal"
     autobot_environment: "production"
     autobot_version: "2.0.0"
+
+    # Ports the frontend's nginx serves. For all hosts, because the backend tells clients the same ports.
+    nginx_http_port: 80
+    frontend_tls_port: 443
+    frontend_http_port: "{{ nginx_http_port }}"
 
     # Service discovery endpoints - derived from inventory host definitions (#799)
     # Each host IP is defined ONCE in ansible_host; these vars look it up dynamically.
@@ -43,10 +48,11 @@ all:
     npu_worker_host: "{{ hostvars['autobot-npu']['ansible_host'] }}"
     npu_worker_port: 8081
     redis_host: "{{ hostvars['autobot-database']['ansible_host'] }}"
-    redis_port: 6379
+    # redis_port: group_vars/all.yml, which outranks this block (#23838)
     ai_stack_host: "{{ hostvars['autobot-aiml']['ansible_host'] }}"
     browser_host: "{{ hostvars['autobot-browser']['ansible_host'] }}"
-    browser_port: 9001  # #19324: the browser role binds 9001 (roles/browser/vars); 3000 is Grafana
+    # The one place to change the browser service's port: the role, the backend and the health check read it.
+    browser_port: 9001  # #19324: 3000 is Grafana
 
   children:
     slm:
@@ -79,10 +85,7 @@ all:
       vars:
         # Frontend-specific configuration
         frontend_port: 5173
-        nginx_port: 80
-        nginx_ssl_port: 443
         nodejs_version: "{{ node_major }}"
-        vue_build_mode: "production"
 
     backend:
       hosts:
@@ -110,8 +113,6 @@ all:
         backend_nginx_port: 8443     # nginx external TLS port (LAN-facing)
         backend_protocol: "http"     # uvicorn no longer terminates TLS
         terminal_port: 7681
-        novnc_port: 6080
-        vnc_port: 5900
         python_version: "3.14"
         fastapi_workers: 4
         log_level: "INFO"
@@ -171,8 +172,7 @@ all:
             - model-storage
             - backup-service
       vars:
-        # Database-specific configuration
-        redis_port: 6379
+        # Database-specific configuration (redis_port: group_vars/all.yml)
         redis_insight_port: 8002
         redis_memory_limit: "6gb"
         redis_persistence: true
@@ -225,7 +225,7 @@ all:
             - browser-automation
       vars:
         # Browser-specific configuration
-        playwright_port: 9001  # #19324: roles/browser/vars/main.yml overrides this anyway
+        playwright_port: "{{ browser_port }}"
         browser_timeout: 30
         headless_mode: true
 

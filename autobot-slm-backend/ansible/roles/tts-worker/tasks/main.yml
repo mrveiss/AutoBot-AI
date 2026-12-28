@@ -52,6 +52,19 @@
     group: root
   tags: ['tts', 'config']
 
+- name: "TTS Worker | Keep the Redis address in use, or take the fleet's (#24030)"
+  ansible.builtin.include_tasks:
+    file: ../../../_shared/tasks/keep_redis_address.yml
+    apply:
+      tags: ['tts', 'config']
+  vars:
+    redis_address_for: TTS worker
+    redis_address_var: tts_redis_host
+    redis_address_files:
+      - "{{ tts_install_dir }}/.env"
+      - /etc/autobot/autobot-tts-worker.env
+  tags: ['tts', 'config']
+
 - name: "TTS Worker | Deploy /etc/autobot/autobot-tts-worker.env"
   ansible.builtin.template:
     src: tts-worker.env.j2
@@ -61,6 +74,7 @@
     group: "{{ tts_group }}"
   diff: false  # the file carries secrets (#20941)
   notify: restart tts-worker
+  when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
   tags: ['tts', 'config']
 
 # ============================================================
@@ -167,12 +181,16 @@
   ansible.builtin.include_role:
     name: python_interpreter
     public: true  # #16750: role defaults (python_interpreter_binary) must reach the pip tasks below
+    apply:
+      tags: [tts, venv]
   tags: ['tts', 'venv']
 
 - name: "TTS Worker | Enforce venv target Python version (env-drift fix)"
   ansible.builtin.include_role:
     name: python_interpreter
     tasks_from: ensure_venv_version
+    apply:
+      tags: [tts, venv]
   vars:
     venv_path: "{{ tts_install_dir }}/venv"
     venv_python: "{{ python_interpreter_binary }}"
@@ -206,51 +224,29 @@
     state: latest
   become_user: "{{ tts_user }}"
   environment:
-    PIP_DEFAULT_TIMEOUT: "120"
-  timeout: 120  # Issue #2835: prevent indefinite hang on network issues
+    PIP_DEFAULT_TIMEOUT: "{{ tts_pip_upgrade_timeout }}"
+  timeout: "{{ tts_pip_upgrade_timeout }}"  # Issue #2835: prevent indefinite hang on network issues
   tags: ['tts', 'venv']
 
-# #15598 raised this floor by hand to match `autobot-tts-worker/requirements.txt`,
-# and #18127 is what that hand-editing costs: a dependabot bump moved the manifest and
-# not this file, so `ansible_requirements_parity_test` failed #18105 on a shard. One
-# declaration now -- the manifest -- read here instead of restated.
-#
-# Read from the CONTROLLER via role_path, whose depth is fixed (#20509), the same anchor
-# `_shared/tasks/stage_shared_manifests.yml` uses for `constraints/shared.txt`; the
-# component manifest is not synced to the node, so it cannot be read from there.
-#
-# `[^\s#]*` stops at whitespace, so a trailing comment is excluded and so is an
-# environment marker. A marker on torch would be silently dropped, which is why the
-# assert below also fails if the extracted value is not a torch requirement.
-- name: "TTS Worker | Read the torch requirement from the component manifest (#18127)"
-  ansible.builtin.set_fact:
-    _tts_torch_requirement: >-
-      {{ lookup('file', role_path ~ '/../../../../autobot-tts-worker/requirements.txt')
-         | regex_search('^torch(?![A-Za-z0-9_.-])[^\s#]*', multiline=True) }}
-  tags: ['tts', 'packages']
-
-# Fail closed: an unreadable manifest or a renamed package would otherwise render an
-# empty pip name, and `pip install ""` is not an error pip reports usefully.
-- name: "TTS Worker | The torch requirement must have been found (#18127)"
-  ansible.builtin.assert:
-    that:
-      - _tts_torch_requirement is string
-      - _tts_torch_requirement.startswith('torch')
-    fail_msg: >-
-      Could not read a torch requirement from autobot-tts-worker/requirements.txt
-      (got {{ _tts_torch_requirement | default('<undefined>') }}). This role installs
-      torch from the CPU wheel index and takes its version from that manifest (#18127).
+# The requirements this role installs outside the shared-constraint pip task are READ from
+# the component manifest (#18127, #23316) in manifest_requirements.yml, the one place that
+# does it, shared with watermark_packages.yml so the watermark install reads the same manifest.
+- name: "TTS Worker | Read the manifest requirements this role installs (#18127, #23316)"
+  ansible.builtin.include_tasks: manifest_requirements.yml
+  args:
+    apply:
+      tags: [tts, packages]
   tags: ['tts', 'packages']
 
 - name: "TTS Worker | Install torch CPU-only from the CPU wheel index"
   ansible.builtin.pip:
     name:
-      - "{{ _tts_torch_requirement }}"
+      - "{{ _tts_manifest_requirements['torch'] }}"
     virtualenv: "{{ tts_install_dir }}/venv"
     # #16641: see "TTS Worker | Upgrade pip in venv" above.
     virtualenv_command: "{{ python_interpreter_binary }} -m venv"
     state: present
-    extra_args: "--index-url https://download.pytorch.org/whl/cpu --timeout 300"
+    extra_args: "--index-url {{ tts_torch_cpu_index_url }} --timeout 300"
   become_user: "{{ tts_user }}"
   environment:
     PIP_DEFAULT_TIMEOUT: "300"
@@ -263,6 +259,9 @@
 # file is staged onto the node first and read from there.
 - name: "Stage the manifests this node's pip step reads (#17246, #17331)"
   ansible.builtin.include_tasks: ../../_shared/tasks/stage_shared_manifests.yml
+  args:
+    apply:
+      tags: [always]
   when: not (autobot_shared_manifests_staged | default(false))
   # Tagged `always` for the reason update-all-nodes.yml gives at its own
   # staging task: the staged file is a precondition of the pip step below,
@@ -410,6 +409,15 @@
     - _tts_predownload.rc | default(0) == 2
   tags: ['tts', 'model']
 
+# #23316: the watermark packages, only with the switch on (see watermark_packages.yml).
+- name: "TTS Worker | Install the watermark packages (#23316)"
+  ansible.builtin.include_tasks: watermark_packages.yml
+  args:
+    apply:
+      tags: [tts, packages]
+  when: tts_watermark_enabled | bool
+  tags: ['tts', 'packages']
+
 # ============================================================
 # Deploy service files
 # ============================================================
@@ -418,6 +426,9 @@
 # rather than duplicated, so provisioning and update share one definition.
 - name: "TTS Worker | Deploy service files"
   ansible.builtin.include_tasks: code_only.yml
+  args:
+    apply:
+      tags: [tts, deploy]
   tags: ['tts', 'deploy']
 
 # ============================================================

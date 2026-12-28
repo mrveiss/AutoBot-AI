@@ -18,6 +18,7 @@ import logging
 from typing import Dict, List, Optional
 
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 
 class RedisConnectMixin:
@@ -85,8 +86,7 @@ class SessionDataMixin(SessionListMixin):
             data = await self.redis_client.get(f"chat:session:{session_id}")
             if not data:
                 return None
-            if isinstance(data, bytes):
-                data = data.decode("utf-8")
+            data = decode_redis_value(data)
             return json.loads(data)
         except Exception as e:
             self._log.log(self.SESSION_READ_FAILURE_LEVEL, "Failed to get session %s: %s", session_id, e)

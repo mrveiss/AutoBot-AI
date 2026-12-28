@@ -16,10 +16,20 @@ import AgentRunBadge from '@/components/llc/AgentRunBadge.vue'
 import { agentLabelMap } from '@/composables/llc/agentLabels'
 import { agentStatusColor, type RunDisplayStatus } from '@/composables/llc/llcStatus'
 import type { CompanyWidgetType } from '@/composables/dashboard/companyOsDashboard'
-import type { BudgetInfo, CompanyDashboardData } from '@/views/llc/companyDashboardTypes'
+import { needsDetails } from '@/utils/approvalVersion'
+import type { BudgetInfo, CompanyDashboardData, PendingApproval } from '@/views/llc/companyDashboardTypes'
 
-const props = defineProps<{ type: CompanyWidgetType; data: CompanyDashboardData }>()
-const emit = defineEmits<{ approve: [approvalId: string] }>()
+const props = defineProps<{ type: CompanyWidgetType; data: CompanyDashboardData; changedIds?: string[]; approvingIds?: string[] }>()
+const emit = defineEmits<{ approve: [approvalId: string]; review: [] }>()
+
+// #23882: this card shows a title and a requester only. That is not enough to approve a request that
+// runs something, is destructive, or changed since it was listed: those are decided in the inbox.
+const needsReview = (a: PendingApproval) =>
+  needsDetails(a.type ?? '', a.payload) || (props.changedIds?.includes(a.id) ?? false)
+
+// The id is the verified requester; a label is only what the request called itself.
+const requester = (a: PendingApproval) =>
+  a.requested_label ? t('approvals.requester.named', { id: a.requested_by, name: a.requested_label }) : a.requested_by
 
 const RUN_VARIANT: Record<RunDisplayStatus, BadgeVariant> = { done: 'success', running: 'info', failed: 'error' }
 const RUN_LABEL_KEY: Record<RunDisplayStatus, string> = {
@@ -73,13 +83,19 @@ const runRows = computed(() =>
         <div
           v-for="approval in data.approvals"
           :key="approval.id"
-          class="flex items-center justify-between rounded-lg border border-autobot-border bg-autobot-bg-card p-3"
+          class="flex items-center justify-between rounded-lg border border-autobot-border bg-autobot-bg-elevated p-3"
         >
           <div>
             <p class="text-sm font-medium text-autobot-text-primary">{{ approval.title }}</p>
-            <p class="text-xs text-autobot-text-muted">{{ $t('llc.dashboard.requestedBy', { name: approval.requested_by }) }} · {{ formatTime(approval.created_at) }}</p>
+            <p class="text-xs text-autobot-text-muted">{{ $t('llc.dashboard.requestedBy', { name: requester(approval) }) }} · {{ formatTime(approval.created_at) }}</p>
+            <p v-if="changedIds?.includes(approval.id)" role="status" class="text-xs text-autobot-warning" data-testid="approval-changed">
+              {{ $t('approvals.version.changed') }}
+            </p>
           </div>
-          <BaseButton size="sm" variant="primary" @click="emit('approve', approval.id)">
+          <BaseButton v-if="needsReview(approval)" size="sm" variant="secondary" data-testid="approval-review" @click="emit('review')">
+            {{ $t('approvals.version.reviewInInbox') }}
+          </BaseButton>
+          <BaseButton v-else size="sm" variant="primary" :disabled="approvingIds?.includes(approval.id)" @click="emit('approve', approval.id)">
             {{ $t('llc.dashboard.approve') }}
           </BaseButton>
         </div>
@@ -92,7 +108,7 @@ const runRows = computed(() =>
     <template v-else-if="type === 'company-budget'">
       <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('llc.dashboard.budget') }}</h2>
       <div class="grid min-h-0 flex-1 auto-rows-min grid-cols-1 gap-4 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
-        <div v-for="budget in data.budgets" :key="budget.label" class="rounded-lg border border-autobot-border bg-autobot-bg-card p-4">
+        <div v-for="budget in data.budgets" :key="budget.label" class="rounded-lg border border-autobot-border bg-autobot-bg-elevated p-4">
           <div class="mb-2 flex items-center justify-between">
             <span class="text-sm font-medium text-autobot-text-secondary">{{ budget.label }}</span>
             <span class="text-xs text-autobot-text-muted">{{ budgetPercent(budget) }}%</span>
@@ -111,7 +127,7 @@ const runRows = computed(() =>
         <span class="ml-1 text-sm font-normal text-autobot-text-muted">({{ data.agents.length }})</span>
       </h2>
       <div class="grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-3 overflow-y-auto sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-        <div v-for="agent in data.agents" :key="agent.id" class="flex flex-col gap-1 rounded-lg border border-autobot-border bg-autobot-bg-card p-3">
+        <div v-for="agent in data.agents" :key="agent.id" class="flex flex-col gap-1 rounded-lg border border-autobot-border bg-autobot-bg-elevated p-3">
           <div class="flex items-center gap-2">
             <span class="h-2.5 w-2.5 flex-shrink-0 rounded-full" :class="agentStatusColor(agent.status)" />
             <span class="truncate text-sm font-medium text-autobot-text-primary">{{ agentLabels.get(agent.id) ?? agent.name }}</span>
@@ -136,7 +152,7 @@ const runRows = computed(() =>
 
     <template v-else-if="type === 'company-activity'">
       <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('llc.dashboard.liveActivity') }}</h2>
-      <div class="min-h-0 flex-1 divide-y divide-autobot-border overflow-y-auto rounded-lg border border-autobot-border bg-autobot-bg-card">
+      <div class="min-h-0 flex-1 divide-y divide-autobot-border overflow-y-auto rounded-lg border border-autobot-border bg-autobot-bg-elevated">
         <div v-for="event in data.activity" :key="event.id" class="flex items-start gap-3 px-4 py-2">
           <span class="w-16 flex-shrink-0 pt-0.5 text-xs text-autobot-text-muted">{{ formatTime(event.timestamp) }}</span>
           <div class="min-w-0 flex-1">

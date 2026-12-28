@@ -20,6 +20,7 @@ import autobot_shared.error_boundaries as shared
 import utils.error_boundaries as shim
 from autobot_shared.error_boundaries.boundary_manager import ErrorBoundaryManager
 from autobot_shared.error_boundaries.hooks import get_cancel_scope_provider
+from tests.helpers._fresh_interpreter import interpreter_loader_env
 from utils import cancel_tokens
 
 _REPO = Path(__file__).resolve().parents[3]
@@ -96,7 +97,7 @@ def test_an_unregistered_host_still_times_out_and_drops_metrics():
     done = subprocess.run(
         [sys.executable, "-c", code],
         cwd=str(_REPO),
-        env={"PYTHONPATH": str(_REPO), "PATH": "/usr/bin:/bin"},
+        env={"PYTHONPATH": str(_REPO), "PATH": "/usr/bin:/bin", **interpreter_loader_env()},
         capture_output=True,
         text=True,
         timeout=120,

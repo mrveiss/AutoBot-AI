@@ -31,6 +31,7 @@ from typing import Any, Dict
 
 import aiofiles
 
+from autobot_shared.browser.egress_launch import EgressRefused, guarded_goto, guarded_launch_options, is_guarded_browser
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.url_safety import is_public_url_async
@@ -43,9 +44,11 @@ try:
 except ImportError:
     Browser = BrowserContext = Page = async_playwright = None  # type: ignore[assignment]
     PLAYWRIGHT_AVAILABLE = False
+from agents.browser.captcha_solve_first import cancel_escalation, solve_or_escalate
 from autobot_shared.logging_manager import get_logger
 from constants.security_constants import SecurityConstants
 from constants.threshold_constants import TimingConstants
+from research_browser_interaction import JS_INTERACTION_DETECTION, is_captcha_interaction
 from source_attribution import SourceKind, track_source
 from utils.display_utils import get_playwright_config
 
@@ -89,62 +92,6 @@ _JS_EXTRACT_STRUCTURED = """
 }
 """
 
-# Issue #620: JavaScript snippet for CAPTCHA and interaction detection
-_JS_INTERACTION_DETECTION = """
-// Detect common CAPTCHA patterns
-const captchaSelectors = [
-    'iframe[src*="recaptcha"]',
-    '.g-recaptcha',
-    '[data-testid="captcha"]',
-    '.captcha',
-    '.hcaptcha',
-    '.cf-challenge-form',
-    '[class*="captcha"]'
-];
-
-function checkForInteraction() {
-    const hasCaptcha = captchaSelectors.some(selector =>
-        document.querySelector(selector) !== null
-    );
-
-    if (hasCaptcha) {
-        window.autobot_interaction_required = {
-            type: 'captcha',
-            message: 'CAPTCHA detected - user interaction required',
-            timestamp: Date.now()
-        };
-    }
-
-    // Check for other common interaction patterns
-    const commonInteractionTexts = [
-        'verify you are human',
-        'click to continue',
-        'press and hold',
-        'solve the puzzle',
-        'complete the challenge'
-    ];
-
-    const bodyText = document.body.innerText.toLowerCase();
-    for (const text of commonInteractionTexts) {
-        if (bodyText.includes(text)) {
-            window.autobot_interaction_required = {
-                type: 'verification',
-                message: `Interaction required: ${text}`,
-                timestamp: Date.now()
-            };
-            break;
-        }
-    }
-}
-
-// Check immediately and on DOM changes
-checkForInteraction();
-new MutationObserver(checkForInteraction).observe(document.body, {
-    childList: true,
-    subtree: true
-});
-"""
-
 
 class ResearchBrowserSession:
     """Manages a single research browser session with user interaction capability"""
@@ -169,27 +116,22 @@ class ResearchBrowserSession:
         """
         Connect to existing browser via CDP or launch a new one.
 
-        Tries CDP connection first, falls back to launching new browser. Issue #620.
+        CDP first, only if that browser is behind the egress proxy (#16562); else launch one that is (#620).
         """
         try:
             self.browser = await self.playwright.chromium.connect_over_cdp(f"{ssot_config.chrome_cdp_url}/devtools")
-            logger.info(
-                "Connected to existing browser via CDP for session %s",
-                self.session_id,
-            )
+            if not await is_guarded_browser(self.browser):
+                await self.browser.close()
+                raise RuntimeError("attached browser is not behind the egress proxy")
+            logger.info("Connected to existing browser via CDP for session %s", self.session_id)
         except Exception:
             self.browser = await self.playwright.chromium.launch(
-                headless=headless,
-                args=browser_args,
+                headless=headless, **await guarded_launch_options(browser_args)
             )
             logger.info("Launched new browser for session %s", self.session_id)
 
     async def _create_browser_context(self, viewport: dict) -> None:
-        """
-        Create browser context and page with specified viewport.
-
-        Sets up context with viewport and user agent, creates initial page. Issue #620.
-        """
+        """Create the context and first page with *viewport* and the default user agent (#620)."""
         self.context = await self.browser.new_context(
             viewport=viewport,
             user_agent=SecurityConstants.DEFAULT_USER_AGENT,
@@ -242,7 +184,7 @@ class ResearchBrowserSession:
         if not self.page:
             return
 
-        await self.page.add_init_script(_JS_INTERACTION_DETECTION)
+        await self.page.add_init_script(JS_INTERACTION_DETECTION)
 
     async def _check_interaction_required(self, url: str) -> Dict[str, Any] | None:
         """
@@ -251,6 +193,8 @@ class ResearchBrowserSession:
         Returns response dict if interaction needed, None otherwise. Issue #620.
         """
         interaction_data = await self.page.evaluate("window.autobot_interaction_required")
+        if is_captcha_interaction(interaction_data) and await solve_or_escalate(self, url):
+            return None
         if interaction_data:
             self.interaction_required = True
             self.interaction_message = interaction_data.get("message", "User interaction required")
@@ -321,7 +265,7 @@ class ResearchBrowserSession:
         try:
             self.current_url = url
             self.last_activity = datetime.now(tz=timezone.utc)
-            await self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            await guarded_goto(self.page, url, wait_until="domcontentloaded", timeout=30000)
 
             if wait_for_load:
                 await asyncio.sleep(TimingConstants.STANDARD_DELAY)
@@ -343,6 +287,8 @@ class ResearchBrowserSession:
                 "session_id": self.session_id,
             }
 
+        except EgressRefused as e:
+            return e.failure()
         except Exception as e:
             logger.error("Navigation failed for session %s: %s", self.session_id, e)
             return {"success": False, "error": "Navigation failed"}
@@ -435,6 +381,7 @@ class ResearchBrowserSession:
 
     async def close(self):
         """Close the browser session"""
+        cancel_escalation(self.session_id)
         try:
             if self.page:
                 await self.page.close()
@@ -626,7 +573,7 @@ class ResearchBrowserManager:
 
             # Try to navigate and immediately save MHTML
             try:
-                await session.page.goto(url, timeout=10000)
+                await guarded_goto(session.page, url, timeout=10000)
                 mhtml_path = await session.save_mhtml()
 
                 if mhtml_path:

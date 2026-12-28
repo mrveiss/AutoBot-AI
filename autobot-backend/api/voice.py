@@ -17,6 +17,7 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from api.queued_transcription import QUEUED_RESPONSES, queued_if_long
 from api.schemas_agent import VoiceCreateResponse
 from api.schemas_code import (
     VoiceDeleteResponse,
@@ -24,15 +25,17 @@ from api.schemas_code import (
     VoiceTranscribeResponse,
 )
 from api.voice_bundle_helpers import voice_bundle_user_id
+from api.voice_consent import attested_reference
 from auth_middleware import check_admin_permission, get_current_user
 from auth_service_opt_in import service_opt_in
-from autobot_shared.auth.permissions import is_admin_role, role_value
+from autobot_shared.auth.permissions import Role, is_admin_role, role_value
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from integrations.capability_registry import TTS, get_capability_registry
 from services.personality_service import resolve_voice_id
 from services.realtime_mcp_bridge import get_realtime_bridge
-from services.tts_client import TTSReferenceAudioRejected
+from services.synthetic_audio import mark_synthetic
+from services.tts_client import VOICE_IN_USE_CODE, TTSReferenceAudioRejected, TTSVoiceInUse
 from services.tts_client import get_tts_client as _canonical_tts_client
 
 
@@ -73,7 +76,7 @@ async def voice_realtime_list_tools(
     array for the Realtime session. Tools are filtered by voice bundle and
     the caller's RBAC role.
     """
-    role = current_user.get("role", "user")
+    role = current_user.get("role", Role.USER.value)
     is_admin = is_admin_role(role)  # #12717: superadmin gets the admin realtime bridge
     bridge = await get_realtime_bridge(is_admin=is_admin)
     tools = await bridge.list_realtime_tools(user_id=voice_bundle_user_id(current_user), role=role)
@@ -106,7 +109,11 @@ AUDIO_STREAM_FRAMING = "length-prefixed-wav"
 
 
 async def _framed_audio_chunks(text: str, voice_id: str, language: str) -> AsyncIterator[bytes]:
-    """Yield length-prefixed WAV chunks as the worker produces them."""
+    """Yield length-prefixed WAV chunks as the worker produces them.
+
+    A stream the worker cannot finish raises ``TTSStreamFailed`` (#23372); past the 200 that aborts the chunked
+    body, so the browser's reader rejects instead of taking a cut reply for complete.
+    """
     tts = resolve_tts_provider()
     async with aclosing(tts.stream_or_synthesize(text, voice_id=voice_id, language=language)) as stream:
         async for chunk in stream:
@@ -125,13 +132,13 @@ async def _synthesized_audio_response(text: str, voice_id: str, language: str, s
         return StreamingResponse(
             _framed_audio_chunks(text, resolved_voice, language),
             media_type=AUDIO_STREAM_MEDIA_TYPE,
-            headers={AUDIO_STREAM_FRAMING_HEADER: AUDIO_STREAM_FRAMING},
+            headers=mark_synthetic({AUDIO_STREAM_FRAMING_HEADER: AUDIO_STREAM_FRAMING}),
         )
     wav_bytes = await resolve_tts_provider().synthesize(text, voice_id=resolved_voice, language=language)
     return Response(
         content=wav_bytes,
         media_type="audio/wav",
-        headers={"Content-Disposition": "attachment; filename=speech.wav"},
+        headers=mark_synthetic({"Content-Disposition": "attachment; filename=speech.wav"}),
     )
 
 
@@ -177,20 +184,19 @@ async def voice_listen_api(request: Request, current_user: dict = Depends(get_cu
 SERVER_PLAYBACK_HEADER = "X-Server-Playback"
 
 
-async def _play_on_server(request: Request, text: str) -> str:
-    """Speak *text* on the server's own speakers. Returns the header value.
+async def _play_on_server(request: Request, text: str, audio: bytes) -> str:
+    """Play *audio*, the speech client's rendering of *text*, on the server's speakers. Returns the header value.
 
-    The optional pyttsx3 ``voice_interface`` is the only thing that can do this,
-    and it is absent whenever that import failed at boot. Absence and failure are
-    both *reported*, not raised: the caller still receives the synthesized audio
-    and can play it itself. Raising here would put the boot accident back in
-    charge of the response, which is the whole defect (#17779).
+    ``voice_interface`` falls back to the offline engine when the audio cannot be played, and to nothing
+    else: no playback path sends the text off this host (#23678). Absence and failure are both *reported*,
+    not raised: the caller still receives the synthesized audio and can play it itself. Raising here would
+    put a boot accident back in charge of the response, which is the whole defect (#17779).
     """
     voice_interface = getattr(request.app.state, "voice_interface", None)
     if voice_interface is None:
         logger.warning("#17779: play_locally requested but no local voice interface is loaded")
         return "unavailable"
-    result = await voice_interface.speak_text(text)
+    result = await voice_interface.speak_text(text, audio)
     if result.get("status") == "success":
         return "played"
     logger.warning("#17779: server-side playback failed: %s", result.get("message"))
@@ -255,7 +261,7 @@ async def voice_speak_api(
     # Canonical TTS is the pocket-tts worker, always available and the only
     # synthesizer this route uses. Audit after synthesis — see voice_synthesize_api.
     response = await _synthesized_audio_response(text, voice_id, language, stream)
-    playback = await _play_on_server(request, text) if play_locally else "not-requested"
+    playback = await _play_on_server(request, text, response.body) if play_locally else "not-requested"
     response.headers[SERVER_PLAYBACK_HEADER] = playback
     security_layer.audit_log(
         "voice_speak",
@@ -308,7 +314,22 @@ async def voice_synthesize_api(
     return response
 
 
-@router.post("/clone-voice", response_model=None)  # Returns audio/wav Response — no Pydantic schema
+def _reference_rejected(exc: TTSReferenceAudioRejected) -> HTTPException:
+    """The worker could not decode the reference either: the client's file, a coded 422, never a 500 (#18477)."""
+    # Function-local: the media package import chain is not inert (see _whisper_sync).
+    from media.audio.reference_wav import UNSUPPORTED_AUDIO_CODE  # noqa: PLC0415
+
+    logger.warning("TTS worker rejected the reference audio: %s", exc)
+    return HTTPException(
+        status_code=422, detail={"code": UNSUPPORTED_AUDIO_CODE, "message": "The audio could not be decoded"}
+    )
+
+
+@router.post(  # Returns audio/wav Response — no Pydantic schema
+    "/clone-voice",
+    response_model=None,
+    responses={400: {"description": "No consent attestation (voice.consent_required)"}},
+)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="voice_clone_api",
@@ -319,8 +340,10 @@ async def voice_clone_api(
     text: str = Form(...),
     reference_audio: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
+    consent_self: bool = Form(False),
+    consent_speaker: str = Form(""),
 ):
-    """Zero-shot voice cloning via TTS worker. Returns audio/wav stream."""
+    """Zero-shot voice cloning via TTS worker; the speaker's consent is attested first (#23316). Returns audio/wav."""
     security_layer = request.app.state.security_layer
     user_role = role_value(current_user.get("role"))
     if not security_layer.check_permission(user_role, "allow_voice_speak"):
@@ -329,18 +352,16 @@ async def voice_clone_api(
             status_code=403,
             content={"message": "Permission denied to clone voice."},
         )
-
-    # Function-local: the media package import chain is not inert (see _whisper_sync).
-    from media.audio.upload_limits import read_capped_audio  # noqa: PLC0415
-
-    ref_bytes = await read_capped_audio(reference_audio)
-    tts = resolve_tts_provider()
-    wav_bytes = await tts.clone_voice(text, ref_bytes)
-    security_layer.audit_log("voice_clone", user_role, "success", {"text_preview": text[:50]})
+    ref_bytes, consent = await attested_reference(reference_audio, current_user, consent_self, consent_speaker)
+    try:
+        wav_bytes = await resolve_tts_provider().clone_voice(text, ref_bytes)
+    except TTSReferenceAudioRejected as exc:
+        raise _reference_rejected(exc) from exc
+    security_layer.audit_log("voice_clone", user_role, "success", {"text_preview": text[:50], "consent": consent})
     return Response(
         content=wav_bytes,
         media_type="audio/wav",
-        headers={"Content-Disposition": "attachment; filename=cloned_speech.wav"},
+        headers=mark_synthetic({"Content-Disposition": "attachment; filename=cloned_speech.wav"}),
     )
 
 
@@ -363,7 +384,11 @@ async def voice_list_api():
     return voices
 
 
-@router.post("/voices/create", response_model=VoiceCreateResponse)
+@router.post(
+    "/voices/create",
+    response_model=VoiceCreateResponse,
+    responses={400: {"description": "No consent attestation (voice.consent_required)"}},
+)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="voice_create_api",
@@ -372,23 +397,23 @@ async def voice_list_api():
 async def voice_create_api(
     name: str = Form(...),
     audio: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+    consent_self: bool = Form(False),
+    consent_speaker: str = Form(""),
 ):
-    """Create a voice profile from reference audio."""
-    # Function-local: the media package import chain is not inert (see _whisper_sync).
-    from media.audio.reference_wav import UNSUPPORTED_AUDIO_CODE, to_reference_wav  # noqa: PLC0415
-    from media.audio.upload_limits import read_capped_audio  # noqa: PLC0415
-
-    audio_bytes = await to_reference_wav(await read_capped_audio(audio), audio.filename)  # #18477: WAV for libsndfile
+    """Create a voice profile from reference audio; the speaker's consent is attested and stored with it (#23316)."""
+    audio_bytes, consent = await attested_reference(audio, current_user, consent_self, consent_speaker)
     try:
-        return await resolve_tts_provider().create_voice(name, audio_bytes, "ref.wav")
-    except TTSReferenceAudioRejected as exc:  # the worker could not decode it either: the client's file, not a 500
-        logger.warning("TTS worker rejected the reference audio: %s", exc)
-        raise HTTPException(
-            status_code=422, detail={"code": UNSUPPORTED_AUDIO_CODE, "message": "The audio could not be decoded"}
-        ) from exc
+        return await resolve_tts_provider().create_voice(name, audio_bytes, "ref.wav", consent=consent)
+    except TTSReferenceAudioRejected as exc:
+        raise _reference_rejected(exc) from exc
 
 
-@router.delete("/voices/{voice_id}", response_model=VoiceDeleteResponse)
+@router.delete(
+    "/voices/{voice_id}",
+    response_model=VoiceDeleteResponse,
+    responses={404: {"description": "No such voice"}, 409: {"description": "In use by a synthesis (voice.in_use)"}},
+)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="voice_delete_api",
@@ -397,7 +422,12 @@ async def voice_create_api(
 async def voice_delete_api(voice_id: str):
     """Delete a custom voice profile."""
     tts = resolve_tts_provider()
-    success = await tts.delete_voice(voice_id)
+    try:
+        success = await tts.delete_voice(voice_id)
+    except TTSVoiceInUse:  # #23315: a running synthesis holds it; the client may retry, it is not missing
+        raise HTTPException(
+            status_code=409, detail={"code": VOICE_IN_USE_CODE, "message": "The voice is in use by a synthesis"}
+        ) from None
     if not success:
         return JSONResponse(status_code=404, content={"error": "Voice not found"})
     return {"deleted": voice_id}
@@ -446,16 +476,16 @@ class TranscriptionFailed(RuntimeError):
 
 
 def _whisper_sync(pipe, audio_bytes: bytes, mime: str, language: str = "") -> dict:
-    """Blocking Whisper inference for this route — call via asyncio.to_thread (#1030).
+    """Blocking Whisper inference for this route — call via run_inference (#1030, #23121).
 
     The inference itself is `media.audio.pipeline.transcribe_bytes` (#17780);
     this function is now only what is SPECIFIC to `/voice/transcribe`:
 
     * the silence-hallucination filter (#13104), which the media pipeline does
       not apply and must not start applying by accident;
-    * a confidence floor of 0.0 for empty text, where the media pipeline uses
-      0.5 -- two different promises about what "no words" means;
-    * this route's result field names.
+    * this route's result field names. Its 0.0 confidence floor for empty text
+      is no longer a difference: the media pipeline has used the same 0.0 since
+      #18236 removed its 0.5 (#17780).
 
     Those differences are why the consolidation shares the inference and not the
     result: collapsing them would have changed one feature's contract to match
@@ -468,10 +498,12 @@ def _whisper_sync(pipe, audio_bytes: bytes, mime: str, language: str = "") -> di
     # module level pulls in a chain that writes a temp file during import. The
     # original code had this import function-local too -- that was a hermeticity
     # boundary, not laziness, and #17780 briefly mistook it for one.
-    from media.audio.pipeline import transcribe_bytes  # noqa: PLC0415
+    from media.audio.pipeline import TranscriptionEngineHung, transcribe_bytes  # noqa: PLC0415
 
     try:
         result = transcribe_bytes(pipe, audio_bytes, mime=mime, language=language)
+    except TranscriptionEngineHung:
+        raise
     except Exception as exc:
         logger.warning("Whisper transcription failed: %s", exc)
         raise TranscriptionFailed("Speech transcription failed", 500) from exc
@@ -487,8 +519,9 @@ def _whisper_sync(pipe, audio_bytes: bytes, mime: str, language: str = "") -> di
 def _load_and_transcribe(audio_bytes: bytes, content_type: str, language: str) -> dict:
     """Load Whisper (first use) and transcribe. BLOCKING -- worker thread only (#17778)."""
     from media.audio.pipeline import get_whisper_pipeline  # noqa: PLC0415 -- see _whisper_sync
+    from media.audio.recorded_model import recorded_pipeline  # noqa: PLC0415
 
-    pipe = get_whisper_pipeline()
+    pipe, _choice = recorded_pipeline(get_whisper_pipeline, language)  # the language's own model (#20110)
     if not pipe:
         raise TranscriptionFailed("Speech recognition is unavailable: the Whisper model could not be loaded", 503)
     return _whisper_sync(pipe, audio_bytes, content_type, language)
@@ -498,12 +531,27 @@ async def _transcribe_with_whisper(audio_bytes: bytes, content_type: str, langua
     """Run Whisper load + transcription in a background thread (#1030, #17778).
 
     The first call downloads and loads the model, so the load must not run on the loop.
+    A long upload is transcribed piece by piece (#23731).
     """
+    from media.audio.chunked_transcription import SpeechModelNotLoadedError  # noqa: PLC0415 -- see _whisper_sync
+    from media.audio.disk_reserve import MediaLimitError  # noqa: PLC0415
+    from media.audio.long_upload import transcribe_if_long  # noqa: PLC0415
+    from media.audio.pipeline import TranscriptionEngineHung  # noqa: PLC0415
+    from media.audio.recorded_model import run_live_inference  # noqa: PLC0415
+
     ct = content_type.split(";")[0].strip()
-    return await asyncio.to_thread(_load_and_transcribe, audio_bytes, ct, language)
+    try:
+        pieced = await transcribe_if_long(audio_bytes, language)
+        return pieced or await run_live_inference(language, _load_and_transcribe, audio_bytes, ct, language)
+    except MediaLimitError as exc:
+        raise TranscriptionFailed(str(exc), exc.status_code) from exc
+    except (asyncio.TimeoutError, SpeechModelNotLoadedError) as exc:
+        raise TranscriptionFailed("Speech recognition is not available right now", 503) from exc
+    except TranscriptionEngineHung as exc:  # #23121
+        raise TranscriptionFailed("Speech recognition is not responding; a restart may be needed", 503) from exc
 
 
-@router.post("/transcribe", response_model=VoiceTranscribeResponse)
+@router.post("/transcribe", response_model=VoiceTranscribeResponse, responses=QUEUED_RESPONSES)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="voice_transcribe_api",
@@ -515,11 +563,7 @@ async def voice_transcribe_api(
     language: str = Form(""),
     current_user: dict = Depends(get_current_user),
 ):
-    """Transcribe audio blob to text via Whisper (#1030, #1329).
-
-    Args:
-        language: BCP-47 language hint (e.g. "en", "de"). Empty = auto-detect.
-    """
+    """Transcribe audio to text via Whisper (#1030, #1329); *language* is a BCP-47 hint, empty = auto-detect."""
     security_layer = request.app.state.security_layer
     user_role = role_value(current_user.get("role"))
     if not security_layer.check_permission(user_role, "allow_voice_listen"):
@@ -538,6 +582,8 @@ async def voice_transcribe_api(
             content={"text": "", "error": "Empty audio file."},
         )
 
+    if queued := await queued_if_long(request, current_user, audio_bytes, audio.filename, language):
+        return queued
     try:
         result = await _transcribe_with_whisper(audio_bytes, audio.content_type or "audio/webm", language)
     except TranscriptionFailed as exc:

@@ -10,9 +10,23 @@ typed ahead of a running command waits until it returns; Ctrl+C is not a line;
 and the transcript is addressed by absolute offset like ``SimplePTY``'s.
 """
 
+import asyncio
 import time
 
 PROMPT = "user@host:~$ "
+
+
+#: The longest any test waits on a fake shell or its driving task: a hang must fail the test, never stall CI (#22605).
+WAIT_S = 5.0
+
+
+async def bounded(awaitable):
+    """Await *awaitable* for at most ``WAIT_S`` seconds; a wait that never ends raises ``TimeoutError``."""
+    return await asyncio.wait_for(awaitable, WAIT_S)
+
+
+#: The workspace directory the overseer tests resolve to (#23105).
+WORKSPACE = "/ws/company/session"
 
 
 class FakeShell:
@@ -29,6 +43,7 @@ class FakeShell:
         self.queued = None  # the marker line typed ahead of a running command
         self.writes = []
         self.alive = True
+        self.start_cwd = WORKSPACE  # where the shell was started; the executor reuses it only in the workspace
         self.busy = False
         self.last_code = 0
 
@@ -96,6 +111,7 @@ class FakeManager:
     def create_session(self, session_id, initial_cwd=None, pipefail=False):
         self.created.append(session_id)
         self.shell = FakeShell()
+        self.shell.start_cwd = initial_cwd
         return self.shell
 
     def close_session(self, session_id):

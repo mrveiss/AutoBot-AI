@@ -23,6 +23,7 @@ The database-10 keys are no longer written or read; they expire by the TTL they
 were written with (D2).
 """
 
+import asyncio
 import socket
 import uuid
 from dataclasses import dataclass, field
@@ -31,6 +32,7 @@ from typing import Any, Dict, List, Literal
 
 from autobot_shared.audit_actions import canonical_action
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.secret_redaction import MatchPolicy, is_credential_entry
 from autobot_shared.ssot_config import config
 from constants.network_constants import NetworkConstants
 from services.audit import audit as canonical
@@ -52,9 +54,6 @@ SYSTEM_ACTOR = "system"
 #: Default query window when the caller gives no start time.
 _DEFAULT_QUERY_WINDOW = timedelta(days=1)
 
-_SENSITIVE_KEYS = frozenset(
-    {"password", "token", "secret", "api_key", "private_key", "session_token", "jwt", "authorization", "cookie"}
-)
 _ENTRY_META_KEYS = ("user_role", "vm_name", "vm_source", "performance_ms")
 
 # Audit operation categories (the dashboard's filter vocabulary). Dotted canonical
@@ -123,7 +122,9 @@ class AuditEntry:
     def sanitize(self) -> "AuditEntry":
         """Drop sensitive keys from ``details`` (OWASP: never log secrets)."""
         if self.details:
-            self.details = {k: v for k, v in self.details.items() if k.lower() not in _SENSITIVE_KEYS}
+            self.details = {
+                k: v for k, v in self.details.items() if not is_credential_entry(k, v, MatchPolicy.AUDIT_DETAIL)
+            }
         return self
 
     def to_event(self) -> AuditEvent:
@@ -311,7 +312,8 @@ async def get_audit_logger() -> AuditLogger:
     """The process-wide audit logger."""
     global _audit_logger
     if _audit_logger is None:
-        _audit_logger = AuditLogger()
+        built = await asyncio.to_thread(AuditLogger)  # #18998: its NetworkConstants reads must not block the loop
+        _audit_logger = _audit_logger or built
     return _audit_logger
 
 

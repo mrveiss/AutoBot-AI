@@ -60,6 +60,9 @@ class VerifierDegradation(str, Enum):
 #: one threshold could flip that class silently.
 ON_UNPARSEABLE_BLOCKS: bool = env_str("VERIFIER_ON_UNPARSEABLE", "block").strip().lower() != "pass"
 
+#: Stated when the verifier reply has no text to quote, so a block never shows a blank reason (#21843).
+NO_RATIONALE_TEXT = "the verifier's reply was empty or unreadable, so it gave no reason"
+
 #: When true, a verifier that never ran blocks the action instead of failing
 #: open. Fail-open stays the default: a broken verifier must not brick the
 #: agent (#10547). What #17306 adds is the switch for a deployment that would
@@ -147,7 +150,7 @@ class VerifierObservation:
         probability = parse_probability(raw)
         return cls(
             probability=probability,
-            rationale=parse_rationale(raw),
+            rationale=parse_rationale(raw) or NO_RATIONALE_TEXT,
             degradation=VerifierDegradation.NONE if probability is not None else VerifierDegradation.UNPARSEABLE,
             provider_used=provider_used,
             model_used=model_used,
@@ -171,12 +174,13 @@ def failure_observation(exc: BaseException, deadline_s: float | None = None) -> 
 
 
 __all__ = [
-    "failure_observation",
     "FAIL_CLOSED",
+    "NO_RATIONALE_TEXT",
     "ON_UNPARSEABLE_BLOCKS",
     "VerifierDegradation",
     "VerifierObservation",
     "degraded_response_blocks",
+    "failure_observation",
     "parse_probability",
     "parse_rationale",
 ]

@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
 from autobot_shared.http_refusal import fixed_refusal, http_refusal
+from llc.api._common import acting_user_id
 from llc.deps import SESSION_DEP, assert_company_access
 from llc.models.template import (
     LLCTemplateSearchResponse,
@@ -83,7 +84,7 @@ async def publish_template(
         await svc.session.commit()
         return result
     except ValueError:
-        raise fixed_refusal(status.HTTP_422_UNPROCESSABLE_ENTITY)
+        raise fixed_refusal(status.HTTP_422_UNPROCESSABLE_CONTENT)
 
 
 @router.get("/search", response_model=LLCTemplateSearchResponse)
@@ -201,7 +202,7 @@ async def import_template(
     """
     assert_company_access(ctx, req.target_company_id)
     try:
-        result = await svc.import_template(template_id, req)
+        result = await svc.import_template(template_id, req, actor_user_id=acting_user_id(_current_user))
         await svc.session.commit()
         return result
     except TemplateNotFoundError:
@@ -210,11 +211,11 @@ async def import_template(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
     except TemplateSecretPlaceholderError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"message": "Unresolved secret placeholders", "unresolved": exc.unresolved},
         )
     except TemplateImportError as exc:
-        raise http_refusal(status.HTTP_422_UNPROCESSABLE_ENTITY, exc, scope="templates.import_template") from None
+        raise http_refusal(status.HTTP_422_UNPROCESSABLE_CONTENT, exc, scope="templates.import_template") from None
 
 
 @router.delete("/{template_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)

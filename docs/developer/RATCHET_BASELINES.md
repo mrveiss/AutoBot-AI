@@ -388,6 +388,14 @@ already-findings file produces no diff.
    > tmp && mv tmp .secrets.baseline`, then commit. Re-run this every time
    after step 1, since step 1 re-adds the field to every entry, not only the
    new ones.
+   Then run `python3 pipeline-scripts/normalize_secrets_baseline.py` (#22758):
+   detect-secrets stamps every rewrite with `generated_at`, so two PRs that each
+   touch the baseline conflict on that one line even when their entries do not
+   overlap. The script removes the stamp and keeps files and entries sorted (by
+   hashed secret, then type), so a rewrite produces a minimal diff. The same
+   script runs as the `normalize-secrets-baseline` pre-commit hook right after
+   `detect-secrets`, and `repo_tests/secrets_baseline_is_normalized_22758_test.py`
+   fails when the stamp is back or the entries are unsorted.
 
 **Traced, not run — what happens if `audit` is run directly on the committed,
 already-stripped baseline, with no prior scan.** Every entry in the committed
@@ -432,9 +440,10 @@ one guard.
 
 **Checked against the other two named shrink-only baselines, not assumed
 clean:** the file-size ratchet already has this — `test_an_entry_whose_file_is_
-now_compliant_fails` asserts every `KNOWN_LARGE` entry fails the guard's own
-`verdict()` if the file is at `MAX_LINES`, using the hook's real function
-against a synthetic size, not the live tree. `hardcoded_values_baseline.txt`
+now_compliant_passes_and_is_left_to_the_bot` drives every `KNOWN_LARGE` entry
+through the guard's own `verdict()` at `MAX_LINES`, using the hook's real function
+against a synthetic size, not the live tree (since #22748 the entry passes and the
+post-merge bot drops it; the guard's contrast is a size over the ceiling, which fails). `hardcoded_values_baseline.txt`
 has it too, via a different mechanism: `detect-hardcoded-values.sh
 --audit-baseline` is wired into `.github/workflows/ssot-coverage.yml` and fails
 on a baseline entry that no longer matches anything in a fresh scan. Neither
@@ -539,8 +548,9 @@ The three file-size gates (Python, shell, frontend) and the frontend API-contrac
 demand that a recorded number equal the file's current length, so every PR that shrank a
 grandfathered file edited a shared sorted table, and PRs shrinking neighbouring entries conflicted.
 
-**Rule:** for each grandfathered file F, `lines(F@HEAD) <= min(KNOWN_LARGE[F], lines(F@base))`
-(`_ratchet_base.growth_over_base`). The recorded ceiling is a down-only upper bound; the base blob
+**Rule:** for each grandfathered file F, `lines(F@HEAD) <= max(MAX_LINES, min(KNOWN_LARGE[F], lines(F@base)))`
+(`_ratchet_base.growth_over_base`; a file at or under the limit is compliant, so a stale entry never
+blocks it). The recorded ceiling is a down-only upper bound; the base blob
 is the tight gate, so a shrink needs **no** table edit and the lines it cut cannot be spent back.
 The frontend contract ratchet measures its five counts on the head and on the base tree and
 requires `now <= base`; it keeps no recorded number at all.
@@ -555,6 +565,11 @@ requires `now <= base`; it keeps no recorded number at all.
     base with main (#19466) -- else `HEAD^1`. For a pull request that is `HEAD^1` of the PR merge
     ref (`refs/pull/N/merge`), i.e. the base branch tip; the checkout uses `fetch-depth: 2` so it is
     readable.
+  - *A dispatched run* (`workflow_dispatch`) with no `AUTOBOT_RATCHET_BASE_SHA` refuses (#20825): it
+    tests a branch head, whose `HEAD^1` is the branch's previous commit, not its base. The one
+    exception is a nightly of main (#23643, `AUTOBOT_NIGHTLY=true` on `refs/heads/main`), which tests
+    main's tip, so `HEAD^1` is main before its last merge. Workflow code never spells `HEAD^1`
+    (`repo_tests/pr_event_fields_are_gone_test.py`), so `base_commit` is the rule's one home.
   - *Why those agree:* the merge ref's tree is the base tip plus the PR's changes. A file the PR
     did not touch is identical at `HEAD` and at `HEAD^1` (main's newer content is in both), and a
     file it did touch differs by exactly the PR's edit. Locally `HEAD` is the unmerged branch, so
@@ -565,14 +580,51 @@ requires `now <= base`; it keeps no recorded number at all.
   The message says `renamed? move its entry in the table` for a `git mv`.
 - **Removed:** the "under its recorded ceiling, lower it" failure in `tools/lint/_file_size_guard.py`.
 - **What the repo enforces about the table:** ceilings are down-only upper bounds; a ceiling above
-  the measured size is harmless (the base gates the file); an entry is deleted when its file reaches
-  600 lines or fewer (the guard fails until it is). Nothing repins the ints automatically and the
-  merge train does not run a repin.
-- **Optional tidy:** `python scripts/check_python_file_size.py --repin-ceilings` (likewise the shell
-  and frontend checkers) rewrites the integers of existing entries downward and deletes entries at
-  or under 600; it reports an entry it cannot rewrite, and keeps line endings. It is a manual
-  convenience, not a step anything depends on.
+  the measured size is harmless (the base gates the file), and so is an entry whose file has reached
+  600 lines or fewer (#22748: the hook passes it). A PR that shrinks a grandfathered file, to the
+  limit or past it, does not edit the table.
+- **Shrinks are lowered by the bot, not by hand (#22748):** once a day (a stale ceiling is harmless),
+  `.github/workflows/repin-size-ceilings.yml` runs `--repin-ceilings` of each gate (Python, frontend,
+  shell) and opens ONE pull request that lowers every ceiling above its file's size and drops every
+  entry whose file is at or under 600. While that PR is open the bot leaves its head alone (#22203: a
+  replaced head voids the review) and records anything new in one marker comment; the first run after
+  it lands opens the next. The mechanism is the gates' own `--repin-ceilings`, not a second rewriter.
+  A raise is not a lowering, so it still fails `test_no_ceiling_may_exceed_its_baseline`.
+- **A deleted or moved file needs no table edit either (#22759):** an entry whose path is absent from `git ls-files` is
+  logged by `--audit-ceilings` (not failed), skipped by the base gate, and dropped by the bot; a moved file's new path
+  is not grandfathered and still fails. A tracked file that cannot be read stays a finding and is never dropped, and
+  `--repin-ceilings` drops nothing and exits 1 when the walk fails, is empty or is under the reach floor.
+- **Manual use:** `python scripts/check_python_file_size.py --repin-ceilings` (likewise the shell
+  and frontend checkers) is the same command the bot runs: it rewrites the integers of existing
+  entries downward and deletes entries at or under 600; it reports an entry it cannot rewrite, and
+  keeps line endings. An entry whose file was deleted or moved is informational only (#22759): the
+  base gate skips it and the bot drops it on its next run.
 - **Fail closed:** an unreadable base raises `BaseUnavailable`; it never reads as "nothing grew".
+
+## One-time growth allowances for the size ratchets (#22391)
+
+A grandfathered file may not grow (the section above). The one exception is a reasoned,
+owner-approved allowance in `GROWTH_ALLOWANCE`, in `scripts/python_file_size_known_large.py` beside
+`KNOWN_LARGE`: `path: (max_lines, base_at_approval, reason, approver)`. It exists for a change with no new logic,
+such as one canonical import line that consolidates a second home into the SSOT.
+
+- **Shape:** `path: (max_lines, base_at_approval, reason, approver)`. `max_lines` is an ABSOLUTE cap
+  (`base_at_approval` plus the approved 1 or 2 lines), never a delta, so an entry cannot license growth
+  twice: after the growth lands the base equals `max_lines` and a further line fails.
+- **Effect:** the file's limit becomes `max(min(ceiling, lines(F@base)), max_lines)`
+  (`_ratchet_base.growth_over_base(..., allowances=...)`), and the pre-commit and `--audit-ceilings`
+  verdict reads `max(ceiling, max_lines)`. Only listed files are lifted; an unlisted file still fails on +1.
+  `KNOWN_LARGE` ceilings are never raised, so `test_no_ceiling_may_exceed_its_baseline` is unaffected.
+- **Approval:** an entry needs the owner's approval, named and dated in the entry. An agent never
+  adds one on its own.
+- **Removal:** an entry may be deleted only when `min(KNOWN_LARGE[F], lines(F@base)) >= cap` (growth is
+  bounded by `min(ceiling, base)`, so a ceiling at the cap does not cover it while the base is below;
+  `_ratchet_base.stale_allowances(allowances, ceilings, base_counts)` lists these) or when the file has
+  been split below its ceiling. Pre-commit reads `max(ceiling, cap)`, so the ceiling must reach the cap
+  too, and a ceiling is never raised. The check is advisory: failing on it would turn main red on every
+  push after the growth lands.
+- **Shrink then regrow:** a file that later shrinks may regrow up to `max_lines`, never past it; that
+  is bounded at the approved +1 or +2 over `base_at_approval`.
 
 ## Local date and time formatters (#19905)
 
@@ -611,9 +663,21 @@ folder cannot read as a clean 0.
   the bare ones not yet migrated.
   - The slack and floor-window checks fail only under `AUTOBOT_REACH_AUDIT` (trains, a push to main, a merge group); on an
     ordinary PR they only warn. A real loss below the floor fails everywhere.
-  - Once a floor drifts into its band, later merge-group and train runs stay red until the re-pin PR lands.
-  - An equality pin (`growth=0`) cannot be re-pinned mid-window by the script. The re-pin workflow's failing last step,
-    with an `::error::` line naming the floor, is the signal that it needs a hand re-pin.
+  - Once a floor that can go stale (#23800, below) drifts into its band, later merge-group and train runs stay red
+    until the re-pin PR lands.
+  - An equality pin (`growth=0`, no skips) cannot be re-pinned mid-window by the script. The re-pin workflow's failing
+    last step, with an `::error::` line naming the floor, is the signal that it needs a hand re-pin: set the pinned
+    number to the live population and name in its comment the file that grew it (`env-alias-census` went 459 to 460
+    when `ssot_ssh.py` added `AUTOBOT_SSH_PORT`, #22391).
+  - **A floor named by a constant (#22806).** `declare(..., floor=NAME)` is the documented form when asserts reuse the
+    number. The script resolves `NAME` to its single module-level integer assignment and edits that line: a re-pin
+    rewrites the constant's value (its `# mid-window:` comment is refreshed as for a literal); an unpin removes the
+    `floor=NAME` line, and the constant with its `#:` comment when nothing else reads it (another reference in the
+    file, or another file that imports the module and names it, keeps it). Anything it cannot resolve to one integer
+    (a name bound twice or to a computation, shared as the floor of several declarations, `module.NAME` from another
+    module, a comprehension variable) prints `NOTE` and is left alone.
+  - **What fails the job (#22806).** Only a `STALE <name>: <reason>` line, printed for each floor still stale after the
+    re-pin. `SKIP` and `NOTE` lines are informational, so a green run's notes no longer read as errors.
 - **Re-pinning the floor:** `python scripts/repin_reach_floors.py` after the tree grows or shrinks
   past the window.
 - **A floor computed from the base (#19676):** a `declare()` without `floor=` gets
@@ -625,15 +689,29 @@ folder cannot read as a clean 0.
   measured, a floor of zero or less, or a declaration the base does not have (a new guard) raises
   `BaseUnavailable`: a new guard pins `floor=` until it lands. Such a floor never goes stale and is
   never re-pinned. `PINNED_BY_DESIGN`
-  lists the 9 guards that keep a literal `floor=`, each with its own reason: 8 are fixed-floor
+  lists the 16 guards that keep a `floor=`, each with its own reason: 8 are fixed-floor
   guards #19676 names (comment 6624200387) whose growth >= population at the base, so the computed floor
   is zero or less; the 9th, `browser-worker-one-manifest-21852`, is there because its computed floor is
-  5 - 10 < 0. Three other guards that comment names (`chromadb-bind-launch-sites` 4-2,
+  5 - 10 < 0. Six more (`import-cycle-edges`, `double-load-static-sources` and four CI-workflow guards)
+  are the owner's 2026-12-14 decision to pin rather than compute, at max(current pin, mid-window) (#23154).
+  The 16th, `env-fallback-read-sites-18094`, is explained under #23800 below.
+  Three other guards that comment names (`chromadb-bind-launch-sites` 4-2,
   `chromadb-bind-host-override-candidates` 38-15, `dpkg-ansible-registrations` 6-3) do not meet that
   premise and use computed floors.
-  `scripts/repin_reach_floors.py` now UNPINs every
-  literal floor the base can compute (it removes the `floor=` line), so a pin cannot go stale. A new
-  guard pins `floor=` in its own PR until the next repin workflow run unpins it.
+  `scripts/repin_reach_floors.py` UNPINs a
+  literal floor the base can compute once the computed floor reaches the pin (it removes the `floor=` line; a
+  computed floor below the pin keeps the pin, so no floor is lowered, #23582). A new
+  guard pins `floor=` in its own PR until the base has it and its computed floor reaches the pin.
+- **When a pin goes stale (#23800):** a pin the base can measure is a lower bound. `verify_floor` holds the sweep to
+  the higher of the pin and the computed floor (`effective_floor`), and ordinary growth never makes that pin stale:
+  the script leaves it until it can unpin it. Three kinds are still checked against their window: a guard the base
+  cannot measure (new in the PR, or a computed floor of zero or less), one in `PINNED_BY_DESIGN`, and an equality
+  pin (`growth=0`), where a new item is meant to be a deliberate edit. `env-fallback-read-sites-18094` is in
+  `PINNED_BY_DESIGN` because `check_env_forks` enforces the same constant.
+  A guard's own `examined()` and `completed()` calls read the bare pin, so that an ordinary guard run does not
+  measure the base. `reach_declarations_test` applies the higher bound to the discovered population; `completed()`
+  gets it only once the pin is removed. A hand-lowered pin is therefore not reported as stale: the sweep is still
+  held to the base's floor, and the next re-pin run removes the pin.
 
 ## Path-filter entries are declared in place, not in a table (#21205)
 
@@ -652,6 +730,53 @@ widened a filter edited the same lines. The rules in `repo_tests/_filter_entries
 
 The line reader must agree with `yaml.safe_load` (aliases expanded). Controls and the planted
 pair of non-conflicting PRs are in `repo_tests/filter_equivalence_base_21205_test.py`.
+
+## Module-level import cycles (#17586)
+
+`repo_tests/import_cycle_guard_17586_test.py` (engine: `repo_tests/_import_cycles.py`) fails on any non-trivial
+strongly connected component of the module-level import graph that is not in its `BASELINE`.
+
+- **Resolver.** No second resolver: every edge comes from `ComponentDependencyAnalyzer.extract_module_dependencies`
+  (level-aware, #17583; with `known_modules` so `from pkg import sub` also yields `pkg.sub`), one statement at a time.
+- **Population.** Every `git ls-files '*.py'` file under `autobot-backend`, `autobot-slm-backend`, `autobot_shared`,
+  `tools`, `scripts`, `repo_tests` (8970 files on 2026-12-13; tests included, nothing vendored or excluded). Imports
+  resolve against each runtime's roots (backend: repo root, `autobot-backend`, `autobot_shared`, the pytest extras;
+  SLM: repo root, `autobot-slm-backend`, `autobot_shared`). The two backends share top-level names, so they are two
+  graphs, never one namespace.
+- **Counted.** Imports that run at import time (top level, `if`/`try`/`with`/class bodies). **Not counted:**
+  function-local imports and `if TYPE_CHECKING:` imports. A facade cycle (`pkg/__init__` imports a child that does
+  `from pkg import sub`) counts like any other.
+- **Baseline.** Six facade cycles, 32 modules, each carrying `#23095`: `chat_workflow` (20), `code_intelligence` (3),
+  SLM `api` (3), `redis_management`, `services/audit`, `initialization` (2 each). Keyed by the sorted member set; fails in
+  both directions (new cycle, stale entry). Delete an entry when #23095 fixes it; never add one without an issue.
+- **Reach.** Two declarations. `import-cycle-population`: at least 90% of tracked Python (`declare`, `min_fraction`,
+  `roots=` the six trees). `import-cycle-edges`: module-level file edges, an absolute `floor=` plus `growth=`
+  (`NOT_PATHS` in `_reach_policy_verdicts_mid`; measured 29502 across both graphs). A new guard pins `floor=` until it
+  lands (#19676); drop the pin then.
+- **Recorded, not asserted (2026-12-13).** Function-local and `TYPE_CHECKING` imports still close cycles that the
+  module-level graph does not have: 919 distinct file-pair edges, spread over 1089 modules (one component of 920).
+  These are the lazy-import workarounds; #23096 fixes the 15 that carry a "circular import" comment, and the figure is the place to look when asking whether the guard's scope should widen.
+
+## Backend layer imports and raw environment reads (#22290)
+
+`tools/lint/check_layer_boundaries.py` holds `repo_tests/layer_boundaries_baseline.txt`: one
+`path, rule, count` row per file and rule. The matrix, the rules and what the detector cannot see are
+in its docstring; the baseline's header points there.
+
+- **Boundary:** non-test `.py` files under `autobot-backend/` and `autobot_shared/`. Calls to the
+  typed readers in `env_utils.py` are allowed on purpose and are not counted.
+- **Exact against the tree:** more findings than a row records fails, and so do fewer. A full sweep
+  also refuses a layer prefix that matches no file, and a file count under `SCAN_FLOOR`.
+- **Down-only against the base:** `repo_tests/layer_boundaries_ratchet_22290_test.py` fails a raised
+  count or a new row (#19283). A moved or split file is a new row and is not grandfathered, as for the
+  size ratchets (#22759). A base that has the checker or the baseline but not both at the listed paths
+  fails, so a moved file cannot read as a first landing.
+- **A new or renamed rule** is a widening: its rows are frozen once, as a recorded exception (#19885),
+  by naming the rule and the owner's decision in that test's `FIRST_FREEZE`. A retired rule's rows at
+  the base are ignored.
+- **Second derivation (rule 3), at freeze time, 2026-12-25:** a separate throwaway script, with its own
+  enumeration, matching and layer table, gave the same `(path, rule, count)` set as the baseline for all
+  four rules (symmetric difference empty). A change to what the detector matches needs it again.
 
 ## Checklist for a new ratchet
 

@@ -22,16 +22,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from typing import Dict
 
 import aiohttp
 
 from autobot_shared.http_client_manager import HTTPClientManager
 
-# Re-exported, not defined here: the signature formula lives in a stdlib-only module
-# so callers that only verify signatures do not inherit this module's aiohttp
+# Re-exported, not defined here: signing lives in a stdlib-only module, so callers
+# that only sign or verify do not inherit this module's aiohttp
 # dependency (#12814). Kept importable from here for existing call sites.
-from autobot_shared.service_signing import _service_signature
+from autobot_shared.service_signing import sign_request  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
@@ -90,45 +89,6 @@ def reset_http_client_for_new_loop() -> None:
             # A contended asyncio.Lock binds permanently to the loop that
             # contended it — rebind so the new loop gets a fresh lock.
             HTTPClientManager._lock = asyncio.Lock()
-
-
-def sign_request(
-    service_id: str,
-    service_key: str,
-    method: str,
-    path: str,
-    timestamp: int,
-) -> Dict[str, str]:
-    """
-    Generate HMAC-SHA256 authentication headers for service-to-service requests.
-
-    Produces the three headers that ``ServiceAuthManager.validate_signature``
-    expects on the receiving end:
-
-    * ``X-Service-ID``        — caller's service identifier
-    * ``X-Service-Signature`` — HMAC-SHA256 over ``service_id:method:path:timestamp``
-    * ``X-Service-Timestamp`` — Unix epoch seconds as a decimal string
-
-    This is a pure, synchronous function with no I/O — safe to call from any
-    async or sync context.
-
-    Args:
-        service_id: This service's identifier (e.g. ``'main-backend'``).
-        service_key: 256-bit hex-encoded secret shared with the destination.
-        method: HTTP method in upper-case (e.g. ``'GET'``, ``'POST'``).
-        path: URL path component only (e.g. ``'/api/inference'``).
-        timestamp: Unix timestamp (seconds).  Must be within the receiver's
-            replay-attack window (default ±300 s).
-
-    Returns:
-        Dict mapping header name → value, ready to merge into request headers.
-    """
-    signature = _service_signature(service_id, method, path, timestamp, service_key)
-    return {
-        "X-Service-ID": service_id,
-        "X-Service-Signature": signature,
-        "X-Service-Timestamp": str(timestamp),
-    }
 
 
 # Example usage patterns for migration

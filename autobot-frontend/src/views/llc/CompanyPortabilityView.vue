@@ -199,7 +199,7 @@
 import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { BaseTable, type BaseTableColumn, BaseButton, saveBlob } from '@autobot/ui'
+import { BaseTable, type BaseTableColumn, BaseButton, detailText, saveBlob } from '@autobot/ui'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { getApiBase } from '@/config/ssot-config'
 import { useNotificationBus } from '@/composables/useNotificationBus'
@@ -397,7 +397,7 @@ async function runPreview(): Promise<void> {
     })
     if (!res.ok) {
       const body = await res.json().catch(() => ({})) as Record<string, unknown>
-      throw new Error((body.detail as string) ?? `${res.status} ${res.statusText}`)
+      throw new Error(detailText(body.detail) ?? `${res.status} ${res.statusText}`)
     }
     const preview = await res.json() as ImportPreview
     // Populate placeholder state before showing preview so the guard is ready
@@ -443,7 +443,7 @@ async function executeImport(): Promise<void> {
         ok: false,
         warnings: [],
         droppedReportingLines: [],
-        error: (errBody.detail as string) ?? `${res.status} ${res.statusText}`,
+        error: detailText(errBody.detail) ?? `${res.status} ${res.statusText}`,
       }
       showToast(t('llc.portability.toastImportFailed'), 'error')
       return

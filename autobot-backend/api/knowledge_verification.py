@@ -21,8 +21,9 @@ Related Issues: #1252 (Source Provenance Metadata & Verification Workflow)
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 
+from api.knowledge_error_mapping import raise_fact_error
 from api.schemas_knowledge import (
     KnowledgeVerificationApproveResponse,
     KnowledgeVerificationConfigResponse,
@@ -37,6 +38,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import QueryDefaults
 from knowledge_factory import get_or_create_knowledge_base
+from utils.kb_validation import raise_kb_unavailable
 
 logger = get_logger(__name__)
 
@@ -48,14 +50,6 @@ router = APIRouter(
 # Verification config stored in module state (lightweight, non-persistent).
 # A future iteration may persist this to Redis (Issue #1252).
 _verification_config: VerificationConfig = VerificationConfig()
-
-
-def _raise_kb_unavailable() -> None:
-    """Raise 500 when knowledge base is not initialised."""
-    raise HTTPException(
-        status_code=500,
-        detail="Knowledge base not initialized - please check logs for errors",
-    )
 
 
 def _is_pending_review(metadata: dict) -> bool:
@@ -111,7 +105,7 @@ async def list_pending_verification(
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb is None:
-        _raise_kb_unavailable()
+        raise_kb_unavailable("pending_verification")
 
     all_facts = await kb.get_all_facts()
     pending_facts = [f for f in all_facts if _is_pending_review(f.get("metadata", {}))]
@@ -163,7 +157,7 @@ async def approve_fact(
 
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb is None:
-        _raise_kb_unavailable()
+        raise_kb_unavailable("approve_source")
 
     now = datetime.now(tz=timezone.utc).isoformat()
     update_meta = {
@@ -181,9 +175,7 @@ async def approve_fact(
     result = await kb.update_fact(fact_id=fact_id, metadata=update_meta)
     if result.get("status") != "success":
         msg = result.get("message", "Update failed")
-        if "not found" in msg.lower():
-            raise HTTPException(status_code=404, detail=msg)
-        raise HTTPException(status_code=500, detail=msg)
+        raise_fact_error(msg)
 
     logger.info("Fact '%s' approved by '%s' at %s", fact_id, body.user, now)
     return {
@@ -221,7 +213,7 @@ async def reject_fact(
 
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb is None:
-        _raise_kb_unavailable()
+        raise_kb_unavailable("reject_source")
 
     if body.delete_on_reject:
         del_result = await kb.delete_fact(fact_id)
@@ -234,9 +226,7 @@ async def reject_fact(
                 "message": "Fact rejected and deleted from knowledge base",
             }
         msg = del_result.get("message", "Delete failed")
-        if "not found" in msg.lower():
-            raise HTTPException(status_code=404, detail=msg)
-        raise HTTPException(status_code=500, detail=msg)
+        raise_fact_error(msg)
 
     now = datetime.now(tz=timezone.utc).isoformat()
     update_meta = {
@@ -247,9 +237,7 @@ async def reject_fact(
     result = await kb.update_fact(fact_id=fact_id, metadata=update_meta)
     if result.get("status") != "success":
         msg = result.get("message", "Update failed")
-        if "not found" in msg.lower():
-            raise HTTPException(status_code=404, detail=msg)
-        raise HTTPException(status_code=500, detail=msg)
+        raise_fact_error(msg)
 
     logger.info("Fact '%s' rejected (kept) by '%s'", fact_id, body.user)
     return {

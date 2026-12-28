@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Meta, StoryObj } from '@storybook/vue3';
 import ErrorBoundary from './ErrorBoundary.vue';
-import { useToast } from '@/composables/useToast';
+import { useToast } from '@autobot/ui';
 
 const meta = {
   title: 'Components/Common/ErrorBoundary',

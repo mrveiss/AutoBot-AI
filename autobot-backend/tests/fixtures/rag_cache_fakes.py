@@ -32,6 +32,12 @@ class FakeCollection:
         entry_id, meta = rows[0]
         return {"ids": [[entry_id]], "distances": [[0.0]], "metadatas": [[meta]]}
 
+    async def get(self, include=None, limit=None, offset=None, **_kwargs):
+        """The paged read ``SemanticQueryCache.clear`` makes: limit/offset on every call (#23426)."""
+        assert limit is not None and offset is not None, "unbounded read"
+        page = self.rows[offset : offset + limit]
+        return {"ids": [r[0] for r in page], "metadatas": [r[1] for r in page]}
+
     async def count(self):
         return len(self.rows)
 

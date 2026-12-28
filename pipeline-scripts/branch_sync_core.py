@@ -18,7 +18,7 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from autobot_shared.git_refs import is_safe_ref  # noqa: E402  # the one argv ref validator (#18125)
@@ -66,6 +66,7 @@ OTHER_BASE, POLICY = "other-base", "excluded-by-policy"
 NO_OPEN_PR = "no-open-pr"
 NO_SLOT = "no-ci-slot"
 PUSH_IN_PROGRESS = "push-in-progress"
+CI_HELD = "ci-green-or-running"
 
 #: A pre-push hook marks its branch under here while its gate runs (#20260).
 PUSH_MARKER_PREFIX = "refs/push-gate/"
@@ -155,6 +156,63 @@ def has_next_slot(target: SyncTarget) -> bool:
     only puts a ``[skip ci]`` head on it and invalidates its reviews.
     """
     return LABEL_LAND_NEXT in target.labels
+
+
+#: ci.yml run states that make a sync pointless: the run is still going, or already green (#22884).
+CI_ACTIVE_STATUSES = frozenset({"queued", "in_progress", "waiting", "pending", "requested"})
+CI_WORKFLOW_FILE = "ci.yml"
+
+
+def ci_hold_reason(runs: Any) -> str:
+    """Why a ``land-next`` PR must not be synced: its LATEST ci.yml run at the head is running or green.
+
+    ``runs`` are the workflow runs listed for the PR's current head SHA. No run, a failed run and a
+    cancelled run return "" (the PR is synced as before): merging main there discards nothing worth
+    keeping. Owner decision 2026-12-07 (#22884): the coordinator's stacked run tests main plus each
+    PR, so a sync of a green or in-flight head only throws that run away.
+    """
+    dated = [run for run in runs or [] if isinstance(run, dict)]
+    if not dated:
+        return ""
+    latest = max(dated, key=lambda run: (str(run.get("created_at", "")), int(run.get("id") or 0)))
+    status, conclusion = latest.get("status"), latest.get("conclusion")
+    if status in CI_ACTIVE_STATUSES:
+        return f"ci.yml run {latest.get('id')} is {status} at the head"
+    if status == "completed" and conclusion == "success":
+        return f"ci.yml run {latest.get('id')} succeeded at the head"
+    return ""
+
+
+#: Branches stack-land pushes: main merged with each PR head, tested by one ci.yml run (#23045).
+STACK_BRANCH_PREFIX = "stack/"
+
+
+def _run_key(run: Dict[str, Any]) -> Tuple[str, int]:
+    return str(run.get("created_at", "")), int(run.get("id") or 0)
+
+
+def stack_hold_reason(runs: Any, contains: Callable[[str], bool]) -> str:
+    """Why a PR must not be synced: a ci.yml run on a ``stack/*`` branch that tests its head is running or green.
+
+    A stack run's head SHA is the stack tip, never the PR head, so ``ci_hold_reason`` cannot see it (#23045).
+    ``contains(tip)`` answers whether the PR head is an ancestor of that tip. Syncing such a PR moves its head
+    and stack-land refuses the whole stack (head moved), throwing the run away. A failed or cancelled stack run
+    holds nothing. Only the newest run of each stack branch counts: a later red run is not masked by an older green.
+    """
+    newest: Dict[str, Dict[str, Any]] = {}
+    for run in runs or []:
+        branch = str(run.get("head_branch") or "") if isinstance(run, dict) else ""
+        if branch.startswith(STACK_BRANCH_PREFIX) and (
+            branch not in newest or _run_key(run) > _run_key(newest[branch])
+        ):
+            newest[branch] = run
+    for run in newest.values():
+        status, conclusion, tip = run.get("status"), run.get("conclusion"), str(run.get("head_sha") or "")
+        state = status if status in CI_ACTIVE_STATUSES else ""
+        state = state or ("green" if status == "completed" and conclusion == "success" else "")
+        if state and tip and contains(tip):
+            return f"stack run {run.get('id')} on {run['head_branch']} is {state} with the head"
+    return ""
 
 
 def _policy_bucket(branch: str) -> Optional[str]:

@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2025 mrveiss | Author: mrveiss -->
 <template>
   <div
-    class="flex items-center gap-1 px-3 py-1.5 bg-bg-secondary border-b border-border-default"
+    class="flex items-center gap-1 px-3 py-1.5 bg-autobot-bg-secondary border-b border-autobot-border"
     role="toolbar"
     aria-label="Canvas toolbar"
   >
@@ -10,7 +10,7 @@
       data-testid="canvas-undo-btn"
       aria-label="Undo (⌘Z)"
       :disabled="!canUndo"
-      class="p-1.5 rounded hover:bg-bg-hover disabled:opacity-40 disabled:cursor-not-allowed"
+      class="p-1.5 rounded hover:bg-autobot-bg-hover disabled:opacity-40 disabled:cursor-not-allowed"
       @click="store.undo()"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a4 4 0 010 8H7m-4-8l4-4m-4 4l4 4"/></svg>
@@ -20,18 +20,18 @@
       data-testid="canvas-redo-btn"
       aria-label="Redo (⌘⇧Z)"
       :disabled="!canRedo"
-      class="p-1.5 rounded hover:bg-bg-hover disabled:opacity-40 disabled:cursor-not-allowed"
+      class="p-1.5 rounded hover:bg-autobot-bg-hover disabled:opacity-40 disabled:cursor-not-allowed"
       @click="store.redo()"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 10H11a4 4 0 000 8h6m4-8l-4-4m4 4l-4 4"/></svg>
     </button>
 
-    <div class="w-px h-5 bg-border-default mx-1" role="separator" aria-hidden="true" />
+    <div class="w-px h-5 bg-autobot-border mx-1" role="separator" aria-hidden="true" />
 
     <button
       data-testid="canvas-add-cell-btn"
       aria-label="Add cell"
-      class="p-1.5 rounded hover:bg-bg-hover flex items-center gap-1 text-sm"
+      class="p-1.5 rounded hover:bg-autobot-bg-hover flex items-center gap-1 text-sm"
       @click="store.addCell('user')"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
@@ -59,12 +59,12 @@
       Retry
     </button>
 
-    <div class="w-px h-5 bg-border-default mx-1" role="separator" aria-hidden="true" />
+    <div class="w-px h-5 bg-autobot-border mx-1" role="separator" aria-hidden="true" />
 
     <button
       data-testid="canvas-export-btn"
       aria-label="Export canvas (⌘⇧E)"
-      class="p-1.5 rounded hover:bg-bg-hover flex items-center gap-1 text-sm"
+      class="p-1.5 rounded hover:bg-autobot-bg-hover flex items-center gap-1 text-sm"
       @click="$emit('export')"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
@@ -95,7 +95,7 @@ const saveStatusText = computed(() => {
 })
 
 const saveStatusClass = computed(() => ({
-  'text-text-secondary': props.saveStatus === 'saving' || props.saveStatus === 'idle',
+  'text-autobot-text-secondary': props.saveStatus === 'saving' || props.saveStatus === 'idle',
   'text-autobot-success': props.saveStatus === 'saved',
   'text-autobot-error': props.saveStatus === 'error',
 }))

@@ -9,11 +9,8 @@
 hashing``. ``LLMResponseCache.generate_cache_key`` passed a ``str``, so every
 cache-key generation on the deployed backend raised, on every LLM call.
 
-The whole suite stayed green. Every test that touches xxhash replaces it:
-
-    tests/llm_interface_pkg/test_model_param_registry.py:41  xxh64=MagicMock(...)
-    tests/llm_interface_pkg/test_provider_metadata.py:42     xxh64=MagicMock(...)
-    tests/test_claude_adapter_wiring.py:50                   xh.xxh64 = MagicMock(...)
+The whole suite stayed green. Every test that touched xxhash replaced it when it was imported, for the whole
+session; those stand-ins are gone since #14741.
 
 A ``MagicMock`` accepts a ``str`` happily and hands back a canned digest, so
 those tests proved the caller was well-formed against a stand-in that cannot
@@ -174,3 +171,9 @@ def test_non_ascii_content_is_hashed_rather_than_exploding() -> None:
 
     assert key.startswith("llm_cache:")
     assert key != _key(), "distinct content must produce a distinct key"
+
+
+def test_an_unset_top_p_keys_apart_from_every_explicit_value() -> None:
+    """Unset means the provider resolves it (#23428) — never the old 0.9 stand-in."""
+    assert _key() == _key(top_p=None)
+    assert _key() != _key(top_p=0.9)

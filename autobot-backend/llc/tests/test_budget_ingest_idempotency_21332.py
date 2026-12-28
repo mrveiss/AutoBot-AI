@@ -26,7 +26,7 @@ from llc.adapters.autobot_agent_adapter import AutoBotAgentAdapter
 from llc.exceptions import BudgetExhausted
 from llc.models.budget import LLCAgentBudget
 from llc.models.enums import BudgetMode
-from llc.scheduler.heartbeat_scheduler import _ingest_adapter_usage
+from llc.scheduler.adapter_dispatch import _ingest_adapter_usage
 from llc.scheduler.usage_billing import ingest_run_cost
 from llc.services import budget_idempotency
 from llc.services.budget import BudgetService
@@ -359,10 +359,10 @@ async def test_the_scheduler_passes_the_run_id_as_the_key() -> None:
     session = MagicMock(commit=AsyncMock())
     session.__aenter__ = AsyncMock(return_value=session)
     session.__aexit__ = AsyncMock(return_value=False)
-    hbs = "llc.scheduler.heartbeat_scheduler"
+    dispatch = "llc.scheduler.adapter_dispatch"
     with (
-        patch(f"{hbs}.get_async_session_factory", return_value=lambda: session),
-        patch(f"{hbs}.ingest_run_cost", AsyncMock()) as ingest,
+        patch(f"{dispatch}.get_async_session_factory", return_value=lambda: session),
+        patch(f"{dispatch}.ingest_run_cost", AsyncMock()) as ingest,
     ):
         await _ingest_adapter_usage({"agent_id": "a", "company_id": COMPANY, "model": "m"}, result, "ext-9")
     assert ingest.await_args.args[-1] == "ext-9"

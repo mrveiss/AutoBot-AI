@@ -28,6 +28,7 @@ from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import RedisDatabase, get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -129,7 +130,7 @@ async def _get_user_preferences_from_redis(user_id: str) -> UserPreferences:
             raw = await redis_client.get(f"user:{user_id}:preferences:{field}")
             if raw is None:
                 return None
-            return raw.decode("utf-8") if isinstance(raw, bytes) else raw
+            return decode_redis_value(raw)
 
         defaults = UserPreferences()
         values: Dict[str, str] = {}

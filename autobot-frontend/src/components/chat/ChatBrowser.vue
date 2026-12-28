@@ -129,7 +129,7 @@ const sessionStateText = computed(() => {
 const sessionBadgeClass = computed(() => ({
   'bg-green-100 text-green-700': browserStatus.value === 'connected' && !interactionRequired.value,
   'bg-yellow-100 text-yellow-700': browserStatus.value === 'connecting' || interactionRequired.value,
-  'bg-red-100 text-red-700': browserStatus.value === 'disconnected' || browserStatus.value === 'error'
+  'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg': browserStatus.value === 'disconnected' || browserStatus.value === 'error'
 }))
 
 const sessionIcon = computed(() => {
@@ -278,7 +278,7 @@ onUnmounted(async () => {
 <style scoped>
 @reference "../../assets/tailwind.css";
 .chat-browser-container {
-  @apply flex flex-col h-full bg-autobot-bg-card border border-autobot-border overflow-hidden rounded-lg;
+  @apply flex flex-col h-full bg-autobot-bg-elevated border border-autobot-border overflow-hidden rounded-lg;
 }
 
 .browser-header {

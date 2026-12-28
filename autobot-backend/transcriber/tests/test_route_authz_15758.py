@@ -34,6 +34,7 @@ from transcriber.deps import (
 from transcriber.routes.ai import router as ai_router
 from transcriber.routes.export import router as export_router
 from transcriber.routes.kb import router as kb_router
+from transcriber.routes.media import router as media_router
 from transcriber.routes.projects import router as projects_router
 from transcriber.routes.providers import router as providers_router
 from transcriber.routes.recordings import router as recordings_router
@@ -48,6 +49,7 @@ _ALL_ROUTERS = (
     ai_router,
     export_router,
     kb_router,
+    media_router,
     projects_router,
     providers_router,
     recordings_router,
@@ -144,6 +146,7 @@ _ONE_ROUTE_PER_SUB_ROUTER = [
     ("ai", "POST", "/recordings/1/ai/ask", {"action": "summarize"}),
     ("export", "POST", "/recordings/1/export", {"format": "srt"}),
     ("kb", "GET", "/recordings/1/kb/status", None),
+    ("media", "POST", "/recordings/1/media-ticket", None),
     ("projects", "GET", "/projects", None),
     ("providers", "GET", "/providers", None),
     ("recordings", "GET", "/projects/1/recordings", None),

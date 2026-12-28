@@ -19,13 +19,6 @@
 name: SLM Migration Gate
 
 on:
-  push:
-    branches: [ main ]
-    paths:
-      - 'autobot-slm-backend/migrations/**'
-      - 'autobot-slm-backend/models/database.py'
-      - 'autobot-slm-backend/user_management/models/**'
-      - '.github/workflows/slm-migration-gate.yml'
   workflow_dispatch:
     inputs:
       pr_number:
@@ -45,7 +38,7 @@ on:
         type: string
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.run_id }}
   cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions:
@@ -58,7 +51,16 @@ jobs:
   pr-context:
     name: pr-context
     if: ${{ inputs.pr_number != '' }}
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -67,7 +69,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"   # + scripts/lib: pr-context sources retry_gh (#22828); scripts/ci: setup-gh (#22910)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -78,7 +80,16 @@ jobs:
   slm-migration-matrix:
     # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
     name: SLM migration runner — Postgres 16
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
 
     services:
@@ -97,7 +108,7 @@ jobs:
           # CREATE DATABASE so we bootstrap via the default 'postgres' db.
           POSTGRES_DB: postgres
         ports:
-          - 5432:5432
+          - 5432   # container port only: the runner maps a free host port, read back through job.services.postgres.ports['5432'] (#22910)
         options: >-
           --health-cmd "pg_isready -U slmtest"
           --health-interval 5s
@@ -111,7 +122,7 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version-file: '.python-version'
-          cache: 'pip'
+          cache: ${{ runner.environment != 'self-hosted' && 'pip' || '' }}
           cache-dependency-path: autobot-slm-backend/requirements.txt
 
       - name: Install migration dependencies
@@ -157,6 +168,9 @@ jobs:
         # runner.py targets the 'slm' database (DATABASE_URL).
         # user_management models target 'slm_users' (separate DB).
         # Both must exist before the runner or any model create_all is called.
+        env:
+          # The runner maps a free host port for the service container; psql must read it, not assume 5432 (#22946).
+          PGPORT: ${{ job.services.postgres.ports['5432'] }}
         run: |
           PGPASSWORD=slmtest psql -h 127.0.0.1 -U slmtest -d postgres \
             -c "CREATE DATABASE slm;" \
@@ -181,6 +195,10 @@ jobs:
         # include autobot-slm-backend, so it cannot tell the two apart.
         env:
           DATABASE_URL: postgresql://slmtest:slmtest@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/slm
+          # models/database.py imports autobot_shared.ssot_ssh (#22391); the
+          # package lives at the repo root, above working-directory (same
+          # reason and same setting as the steps below).
+          PYTHONPATH: ${{ github.workspace }}
         working-directory: autobot-slm-backend
         run: |
           python3 - <<'PY'
@@ -438,6 +456,85 @@ jobs:
               failed = True
 
           sys.exit(1 if failed else 0)
+          PY
+
+      - name: Verify the audit_logs guard refuses changes once it is on (#22004)
+        # The same triggers as the backend's revision 141, whose own test covers every hashed column. This shows
+        # that they work on the SLM's tables: off after the migration, on once the guard row is there. Rows go in
+        # through table inserts because the ORM listener that chains a row needs the secrets root key.
+        env:
+          SLM_POSTGRES_HOST: 127.0.0.1
+          SLM_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+          SLM_POSTGRES_DB: slm_users
+          SLM_POSTGRES_USER: slmtest
+          SLM_POSTGRES_PASSWORD: slmtest
+          PYTHONPATH: ${{ github.workspace }}
+        working-directory: autobot-slm-backend
+        run: |
+          python3 - <<'PY'
+          from sqlalchemy import create_engine, func, select, text
+          from sqlalchemy.exc import DBAPIError
+
+          import user_management.models as um_models
+          from user_management.config import get_slm_db_config
+
+          tables = um_models.Base.metadata.tables
+          users, orgs, logs = tables["users"], tables["organizations"], tables["audit_logs"]
+          anchors = tables["audit_chain_anchors"]
+          engine = create_engine(get_slm_db_config().sync_url)
+
+
+          def run(statement):
+              with engine.begin() as conn:
+                  return conn.execute(statement)
+
+
+          def number(statement) -> int:
+              with engine.connect() as conn:
+                  return conn.execute(statement).scalar_one()
+
+
+          def refused(statement) -> bool:
+              try:
+                  run(statement)
+              except DBAPIError as exc:
+                  return "is refused" in str(exc.orig)
+              return False
+
+
+          row = {"action": "gate", "resource_type": "gate"}
+          org_id = run(orgs.insert().values(name="Gate", slug="gate")).inserted_primary_key[0]
+          user_id = run(users.insert().values(email="g@example.test", username="gate")).inserted_primary_key[0]
+          run(logs.insert().values(**row, chain_seq=1, user_id=user_id, org_id=org_id))
+          run(logs.insert().values(**row, chain_seq=2))
+          run(logs.insert().values(**row))
+          run(text("UPDATE audit_logs SET actor = 'before' WHERE chain_seq = 1"))
+          run(text("DELETE FROM audit_logs WHERE chain_seq IS NULL"))
+          for kind, seq in (("genesis", 0), ("guard", 2)):  # a guard without a genesis is refused
+              run(anchors.insert().values(kind=kind, seq=seq, hash="0", mac="0", key_id="0", pre_chain_count=0))
+
+          statements = [
+              text("UPDATE audit_logs SET actor = 'after'"),
+              text("UPDATE audit_logs SET details = jsonb_build_object('n', 1)"),
+              text("DELETE FROM audit_logs"),
+              text("TRUNCATE audit_logs"),
+              logs.insert().values(**row),
+              logs.insert().values(**row, chain_seq=3),
+              text("DELETE FROM audit_chain_anchors"),
+              text("UPDATE audit_chain_anchors SET kind = 'off'"),
+              text("TRUNCATE audit_chain_anchors"),
+          ]
+          allowed = [str(s) for s in statements if not refused(s)]
+          assert not allowed, f"::error::the guard let these through: {allowed}"
+
+          run(logs.insert().values(**row, chain_seq=3, row_hash="0" * 64, row_mac="0" * 64))
+          run(users.delete().where(users.c.id == user_id))
+          run(orgs.delete().where(orgs.c.id == org_id))
+          linked = select(func.count()).where(logs.c.user_id.is_not(None) | logs.c.org_id.is_not(None))
+          assert number(linked) == 0, "::error::a deleted user or organisation is still referenced"
+          assert number(select(func.count()).select_from(logs)) == 3, "::error::audit rows were lost"
+          engine.dispose()
+          print(f"{len(statements)} statements refused; deleting a user and an organisation still works")
           PY
 
       - name: Verify seed_agents actually seeded the canonical agent roster (#14321)

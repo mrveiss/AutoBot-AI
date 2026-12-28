@@ -14,7 +14,7 @@ canonical secrets manager, never a token file.
   with a ``service:issue-claims-api`` dependency edge (``register_dependency``), and returned
   ONCE as ``<secret_id>.<verifier>``: a reference plus a proof, never the password or the JWT.
 * **Use**: the credential travels in its own header, ``X-AutoBot-Claims-Credential``. The generic
-  auth middleware reads only ``Authorization`` / session / dev headers, so it never sees this one:
+  auth middleware reads only ``Authorization`` / session headers, so it never sees this one:
   on any other route the request is anonymous (401), and presented as a ``Bearer`` it is not a JWT
   (401). Only :func:`claims_principal`, the issue-claims routes' dependency, reads it, and it
   refuses outside ``/api/coordination/issue-claims``. Each use is verified against the store

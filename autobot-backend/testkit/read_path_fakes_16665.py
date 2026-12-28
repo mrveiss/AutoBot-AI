@@ -54,7 +54,7 @@ class FakeKB:
     async def search(self, *args, **kwargs):
         return all_facts()
 
-    async def get_all_facts(self, limit=None, offset=0):
+    async def get_all_facts(self, limit=None, offset=0, **_):
         return all_facts()
 
     def get_fact(self, fact_id):
@@ -96,7 +96,7 @@ class QuarantineGatedKB(FakeKB):
         hits = await gate_response(self._held(), include_unservable, include_quarantined, audit_actor)
         return {"results": hits} if self.dict_results else hits
 
-    async def get_all_facts(self, limit=None, offset=0, include_quarantined=False, audit_actor=None):
+    async def get_all_facts(self, limit=None, offset=0, include_quarantined=False, audit_actor=None, **_):
         return await apply_quarantine(self._held(), include_quarantined, audit_actor)
 
 
@@ -147,11 +147,19 @@ class SetRedis:
         for key in [k for k in list(self.sets) if fnmatchcase(k, match)]:
             yield key.encode("utf-8")
 
+    async def exists(self, key):
+        return int(key in self.hashes or key in self.sets or key in self.strings)
+
     async def sadd(self, key, *values):
         self.sets.setdefault(key, set()).update(values)
 
     async def srem(self, key, *values):
         self.sets.get(key, set()).difference_update(values)
+
+    async def sscan_iter(self, name, match=None, count=None):
+        self.reads.append(("sscan_iter", name))
+        for member in sorted(self.sets.get(name, set())):
+            yield member.encode("utf-8")
 
     async def smembers(self, key):
         return {m.encode("utf-8") for m in self.sets.get(key, set())}
@@ -200,12 +208,17 @@ class SetRedis:
         return value
 
     async def eval(self, script, numkeys, *args):
-        """The two scripts the category code runs (#21984), each applied atomically (no await inside)."""
-        from knowledge.category_quarantine import _FLOOR_DECR_LUA, _MEMBERSHIP_LUA
+        """The scripts the category code runs (#21984, #22239), each applied atomically (no await inside)."""
+        from knowledge.category_quarantine import _FLOOR_DECR_LUA, _MEMBERSHIP_LUA, _SET_CATEGORY_LUA
 
         keys, argv = args[:numkeys], args[numkeys:]
         if script == _MEMBERSHIP_LUA:
             return self._membership(keys, argv)
+        if script == _SET_CATEGORY_LUA:  # only while the hash exists (#22239)
+            if keys[0] not in self.hashes:
+                return 0
+            self.hashes[keys[0]][b"category_id"] = self._b(argv[0])
+            return 1
         assert script == _FLOOR_DECR_LUA, "the fake models only the category scripts"
         field = argv[0]
         row = self.hashes.get(keys[0], {})
@@ -234,9 +247,11 @@ class CategoryKB(CategoriesMixin):
     """The real ``CategoriesMixin`` over :class:`SetRedis`; facts enter through the real assign path."""
 
     def __init__(self):
-        self._aioredis_client = True
         self._redis = SetRedis()
         self.ownership_manager = KnowledgeOwnership(None)
+
+    def redis_ready(self):
+        return True
 
     def redis(self):
         return self._redis

@@ -16,6 +16,8 @@ from api.schemas_common import MAX_THOUGHT_COUNT, SuccessDataResponse, SuccessMe
 from api.schemas_desktop_host import DesktopHostRequest
 from api.schemas_secrets import StorableSecretType
 from api.system_health import HealthStatus
+from autobot_shared.browser.index_binding import BrowserIndexBinding
+from autobot_shared.ssot_config import config as _ssot_config
 from constants.threshold_constants import RetryConfig
 from services.audit_logger import AuditResult
 from services.feature_flags import EnforcementMode
@@ -981,13 +983,6 @@ class MultimodalHealthResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class PermissionRuleMutateResponse(BaseModel):
-    """Response for POST/DELETE /permissions/rules."""
-
-    status: str
-    message: str
-
-
 class PermissionClearApprovalsResponse(BaseModel):
     """Response for DELETE /permissions/memory/{project_path}."""
 
@@ -1025,10 +1020,6 @@ class PermissionModeResponse(BaseModel):
     allowed_modes: List[str]
 
 
-class PermissionModeRequest(BaseModel):
-    mode: str = Field(..., description="Permission mode to set")
-
-
 class PermissionRuleResponse(BaseModel):
     tool: str
     pattern: str
@@ -1040,18 +1031,6 @@ class PermissionRulesResponse(BaseModel):
     allow: List[PermissionRuleResponse]
     ask: List[PermissionRuleResponse]
     deny: List[PermissionRuleResponse]
-
-
-class PermissionAddRuleRequest(BaseModel):
-    tool: str = Field(default="Bash", description="Tool name")
-    pattern: str = Field(..., description="Glob pattern")
-    action: str = Field(..., description="allow, ask, or deny")
-    description: str = Field(default="", description="Rule description")
-
-
-class PermissionRemoveRuleRequest(BaseModel):
-    tool: str = Field(default="Bash", description="Tool name")
-    pattern: str = Field(..., description="Pattern to remove")
 
 
 class ApprovalRecordResponse(BaseModel):
@@ -1512,8 +1491,8 @@ class MetricsQuery(BaseModel):
 
 
 class ThresholdUpdate(BaseModel):
-    category: str
-    metric: str
+    category: str = Field(..., max_length=64, pattern=r"^[a-z0-9_]{1,64}\z")
+    metric: str = Field(..., max_length=64, pattern=r"^[a-z0-9_]{1,64}\z")
     threshold: float
     comparison: str = Field(..., pattern=r"^(gt|lt|eq)\z")
 
@@ -1930,56 +1909,29 @@ class BrowserStateRequest(BaseModel):
     )
 
 
-# Stale-index guard (#11538 review MINOR 3): echo a prior browser_state's
-# element_count back so the worker rejects the call if the page changed
-# shape since then, instead of silently acting on the wrong element.
-_EXPECTED_ELEMENT_COUNT_DESCRIPTION = (
-    "Optional: element_count from the browser_state call this index was chosen against"
-)
-
-
-class BrowserClickIndexRequest(BaseModel):
+# Index-addressed requests (#11537) carry the element's role, name and the menu's element count, all required, so the
+# worker can refuse a page that changed since the index was chosen (#23348). Declared once in index_binding.
+class BrowserClickIndexRequest(BrowserIndexBinding):
     """Request for POST /browser/mcp/click_index (#11537)."""
 
-    index: int = Field(..., description="Element index from the numbered element menu")
     timeout: int | None = Field(10000, description="Timeout in milliseconds")
-    expected_element_count: int | None = Field(None, description=_EXPECTED_ELEMENT_COUNT_DESCRIPTION)
-    session_id: str | None = Field(
-        None, description="Conversation/session id for isolated browser-context routing (#11539)"
-    )
 
 
-class BrowserFillIndexRequest(BaseModel):
+class BrowserFillIndexRequest(BrowserIndexBinding):
     """Request for POST /browser/mcp/fill_index (#11537)."""
 
-    index: int = Field(..., description="Element index from the numbered element menu")
     value: str = Field(..., description="Value to fill into the element")
     timeout: int | None = Field(10000, description="Timeout in milliseconds")
-    expected_element_count: int | None = Field(None, description=_EXPECTED_ELEMENT_COUNT_DESCRIPTION)
-    session_id: str | None = Field(
-        None, description="Conversation/session id for isolated browser-context routing (#11539)"
-    )
 
 
-class BrowserSelectIndexRequest(BaseModel):
+class BrowserSelectIndexRequest(BrowserIndexBinding):
     """Request for POST /browser/mcp/select_index (#11537)."""
 
-    index: int = Field(..., description="Element index from the numbered element menu")
     value: str = Field(..., description="Value to select")
-    expected_element_count: int | None = Field(None, description=_EXPECTED_ELEMENT_COUNT_DESCRIPTION)
-    session_id: str | None = Field(
-        None, description="Conversation/session id for isolated browser-context routing (#11539)"
-    )
 
 
-class BrowserHoverIndexRequest(BaseModel):
+class BrowserHoverIndexRequest(BrowserIndexBinding):
     """Request for POST /browser/mcp/hover_index (#11537)."""
-
-    index: int = Field(..., description="Element index from the numbered element menu")
-    expected_element_count: int | None = Field(None, description=_EXPECTED_ELEMENT_COUNT_DESCRIPTION)
-    session_id: str | None = Field(
-        None, description="Conversation/session id for isolated browser-context routing (#11539)"
-    )
 
 
 class BrowserStateResponse(BaseModel):
@@ -2116,7 +2068,7 @@ class UpdateStatusResponse(BaseModel):
 
 class RBACInitRequest(BaseModel):
     create_admin: bool = False
-    admin_username: str = "admin"
+    admin_username: str = _ssot_config.auth.admin_username
 
     @classmethod
     def validate_admin_username(cls, v: str) -> str:
@@ -3857,8 +3809,7 @@ class GPUConfigUpdateResponse(BaseModel):
 
 # ---------------------------------------------------------------------------
 # auth.py / audit.py / hot_reload.py / startup.py / process_management.py /
-# captcha.py / models.py / llm_providers.py / security_assessment.py schemas
-# (GH #6509 Batch E)
+# captcha.py / models.py / llm_providers.py / security_assessment.py schemas (GH #6509 Batch E)
 # ---------------------------------------------------------------------------
 
 
@@ -3937,42 +3888,10 @@ class AgentProcessesData(BaseModel):
     total: int = 0
 
 
-class CaptchaPendingData(BaseModel):
-    """Response data for GET /captcha/pending."""
-
-    success: bool = True
-    pending_captchas: List[Any] = Field(default_factory=list)
-    count: int = 0
-    timestamp: str = ""
-
-
 class ModelsAvailableData(BaseModel):
     """Response data for GET /models/available."""
 
     models: List[Dict[str, Any]] = Field(default_factory=list)
-
-
-class LLMProviderSwitchData(BaseModel):
-    """Response data for POST /llm/switch."""
-
-    success: bool = True
-    provider: str = ""
-    model: str = ""
-
-
-class LLMProviderListData(BaseModel):
-    """Response data for GET /llm/providers."""
-
-    active_provider: str = ""
-    providers: List[Dict[str, Any]] = Field(default_factory=list)
-
-
-class LLMProviderTestData(BaseModel):
-    """Response data for POST /llm/providers/{provider_name}/test."""
-
-    provider: str = ""
-    available: bool = False
-    error: str | None = None
 
 
 class AssessmentMutationData(BaseModel):

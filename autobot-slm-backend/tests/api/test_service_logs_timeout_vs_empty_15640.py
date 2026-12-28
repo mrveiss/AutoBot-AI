@@ -78,7 +78,8 @@ class _FakeProcess:
     def __init__(self, *, stdout: bytes = b"", stderr: bytes = b"", returncode: int = 0, hangs: bool = False):
         self._stdout = stdout
         self._stderr = stderr
-        self.returncode = returncode
+        # A hung child has not exited: its returncode stays None until it is killed and reaped.
+        self.returncode = None if hangs else returncode
         self._hangs = hangs
         self.killed = False
 
@@ -89,6 +90,13 @@ class _FakeProcess:
 
     def kill(self) -> None:
         self.killed = True
+        self.returncode = -9
+
+    async def wait(self) -> int:
+        """The reap kill_and_reap awaits after the kill (#20924)."""
+        if self.returncode is None:
+            self.returncode = 0
+        return self.returncode
 
 
 def _node_returning_session(node) -> FakeAsyncSession:
@@ -217,3 +225,22 @@ class TestServiceLogsDistinguishesCutShortFromEmpty:
         assert isinstance(timeout_type, type)
         assert issubclass(timeout_type, Exception)
         assert _services_api.JournalFetchTimeout is timeout_type
+
+
+@pytest.mark.asyncio
+async def test_the_orphan_kill_uses_the_same_ssh_command_as_the_restart(transport, monkeypatch):
+    """#15633: it built its own copy, which could drift from the one the service actions use."""
+    node = Node(node_id=_NODE_ID, hostname="host-logs", ip_address=_NODE_IP, ssh_user="autobot", ssh_port=22)
+    recorded = transport(_FakeProcess())
+    monkeypatch.setattr(_services_api, "build_service_ssh_cmd", lambda asked, command: ["built-for", asked, command])
+
+    assert (await _services_api._kill_orphan_on_port(node, 8443))[0] is True
+    assert recorded["argv"] == ["built-for", node, "sudo -n fuser -k 8443/tcp 2>/dev/null || true"]
+
+
+@pytest.mark.asyncio
+async def test_a_node_that_cannot_be_reached_is_not_reported_as_an_orphan_killed(transport):
+    node = Node(node_id=_NODE_ID, hostname="host-logs", ip_address=_NODE_IP, ssh_user="autobot", ssh_port=22)
+    transport(_FakeProcess(stderr=b"ssh: connection refused", returncode=255))
+
+    assert (await _services_api._kill_orphan_on_port(node, 8443))[0] is False

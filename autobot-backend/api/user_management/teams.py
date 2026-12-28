@@ -41,6 +41,12 @@ from api.user_management.dependencies import (
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams
+from autobot_shared.user_management.revocation_outcome import (
+    MEMBERSHIP_NOT_REPEATABLE_MESSAGE,
+    MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE,
+    commit_or_503,
+)
+from autobot_shared.user_management.team_membership_requests import PersonNotFoundError
 from user_management.services import TeamService, TenantContext
 from user_management.services.team_service import (
     DuplicateTeamError,
@@ -150,7 +156,7 @@ async def get_my_teams(
             detail="User ID not found in context",
         )
 
-    teams = await team_service.get_user_teams(context.user_id)
+    teams = await team_service.get_user_teams(context.user_id, with_memberships=True)
     return [_team_to_response(team) for team in teams]
 
 
@@ -232,6 +238,8 @@ async def delete_team(
     """Delete team."""
     try:
         await team_service.delete_team(team_id, hard_delete=hard_delete)
+        # A soft-deleted team is no longer found, so neither kind of delete can be repeated (#20443).
+        await commit_or_503(team_service.session, membership_message=MEMBERSHIP_NOT_REPEATABLE_MESSAGE)
         return TeamDeletedResponse(
             message=f"Team {team_id} deleted successfully",
         )
@@ -298,6 +306,8 @@ async def add_team_member(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Team {team_id} not found",
         )
+    except PersonNotFoundError:
+        raise fixed_refusal(status.HTTP_404_NOT_FOUND)
     except MembershipError:
         raise fixed_refusal(status.HTTP_409_CONFLICT)
 
@@ -320,6 +330,8 @@ async def remove_team_member(
     """Remove user from team."""
     try:
         await team_service.remove_member(team_id, user_id)
+        # The membership row is gone, so a repeat answers 400 and cannot re-queue the bump (#20443).
+        await commit_or_503(team_service.session, membership_message=MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE)
         return MemberRemovedResponse(
             message="Member removed from team",
         )
@@ -349,6 +361,8 @@ async def update_member_role(
         membership = await team_service.change_member_role(team_id, user_id, update_data.role)
         return _membership_to_response(membership)
 
+    except TeamNotFoundError:
+        raise fixed_refusal(status.HTTP_404_NOT_FOUND)
     except MembershipError:
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST)
 

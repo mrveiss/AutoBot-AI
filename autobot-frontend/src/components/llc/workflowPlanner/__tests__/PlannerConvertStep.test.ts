@@ -44,7 +44,9 @@ function plan(over: Record<string, unknown> = {}) {
   }
 }
 
-function gate(missing: Array<{ gate: string; message: string; step?: string | null }>) {
+function gate(
+  missing: Array<{ gate: string; message: string; step?: string | null; code?: string; params?: Record<string, unknown> }>,
+) {
   return { status: 'labeled', next_status: 'approved', missing }
 }
 
@@ -168,5 +170,23 @@ describe('PlannerConvertStep open criteria before approval', () => {
     expect(g7.find('[data-testid="approve-blockers"]').exists()).toBe(false)
     const none = mountStep(plan({ conversion: PREVIEW }), null)
     expect(none.find('[data-testid="convert-approve"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('renders a known blocker code translated, with its params, instead of the English message (#20396)', async () => {
+    const w = mountStep(
+      plan({ conversion: PREVIEW }),
+      gate([{ gate: 'G5', message: 'ENGLISH FALLBACK', code: 'g5_ai_sub_step_no_policy', params: { sub_step: 'draft-quote' } }]),
+    )
+    const detail = w.find('[data-testid="approve-blocker-G5-detail"]').text()
+    expect(detail).toContain('AI sub-step "draft-quote" is not covered by a workflow_gate approval policy')
+    expect(detail).not.toContain('ENGLISH FALLBACK')
+  })
+
+  it('shows the readable English message for a code this build has no key for (#20396)', async () => {
+    const w = mountStep(
+      plan({ conversion: PREVIEW }),
+      gate([{ gate: 'G6', message: 'a brand new server rule failed', code: 'g6_from_the_future', params: { x: 1 } }]),
+    )
+    expect(w.find('[data-testid="approve-blocker-G6-detail"]').text()).toContain('a brand new server rule failed')
   })
 })

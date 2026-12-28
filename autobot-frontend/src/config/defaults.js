@@ -18,6 +18,7 @@
  */
 
 import { getConfig } from './ssot-config';
+import { VNC_CLIENT_PATH } from './vnc-client';
 
 // Get the singleton config instance
 const config = getConfig();
@@ -192,7 +193,7 @@ export function buildDefaultVncUrl(vncType, options = {}) {
     compression: options.compression || '9'
   });
 
-  return `${baseUrl}/vnc.html?${params.toString()}`;
+  return `${baseUrl}${VNC_CLIENT_PATH}?${params.toString()}`;
 }
 
 /**

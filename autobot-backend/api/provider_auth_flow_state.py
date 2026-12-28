@@ -36,6 +36,7 @@ from fastapi import HTTPException, status
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.redis_client import client_get, client_getdel, client_setex
+from autobot_shared.redis_utils import decode_redis_value
 
 # OAuth authorize state is single-use and short-lived — a security window, not a
 # cache (#11297). Overridable via env.
@@ -54,7 +55,7 @@ def device_context_key(device_code: str) -> str:
 
 
 def _decode(raw) -> dict:
-    return json.loads(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw)
+    return json.loads(decode_redis_value(raw))
 
 
 def require_redis(redis) -> None:

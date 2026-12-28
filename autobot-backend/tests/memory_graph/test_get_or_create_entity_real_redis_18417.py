@@ -5,10 +5,14 @@
 """The claim-and-write Lua script against a real Redis with RedisJSON (#18417).
 
 The fake-Redis tests mirror the script in Python, so they cannot prove the script
-itself. This runs it on a throwaway server; skipped where no redis-stack binary exists.
+itself. This runs it on a throwaway server: the one named by AUTOBOT_REDIS_STACK_TEST_ENDPOINT
+(``host:port``, a Redis Stack service container in CI, #22996), else a local ``redis-stack-server``
+binary it starts itself. Skipped where neither exists. The endpoint's database 15 must be empty; the
+test empties it again afterwards.
 """
 
 import asyncio
+import os
 import shutil
 import socket
 import subprocess
@@ -19,8 +23,14 @@ import pytest
 from autobot_memory_graph import AutoBotMemoryGraph
 from autobot_memory_graph.owner_scope import OwnerScope
 
+ENDPOINT_ENV = "AUTOBOT_REDIS_STACK_TEST_ENDPOINT"
+ENDPOINT = os.environ.get(ENDPOINT_ENV, "").strip()
 BINARY = shutil.which("redis-stack-server")
-pytestmark = pytest.mark.skipif(BINARY is None, reason="redis-stack-server not installed")
+ENDPOINT_DB = 15  # never database 0, so a stray endpoint cannot be a real keyspace
+pytestmark = pytest.mark.skipif(
+    not ENDPOINT and BINARY is None,
+    reason=f"{ENDPOINT_ENV} unset and redis-stack-server not installed",
+)
 
 
 def _free_port() -> int:
@@ -29,8 +39,31 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
+def _client(address):
+    import redis.asyncio as aioredis
+
+    host, port = address
+    return aioredis.Redis(host=host, port=port, db=ENDPOINT_DB if ENDPOINT else 0, decode_responses=True)
+
+
 @pytest.fixture
 def server(tmp_path):
+    """Yield ``(host, port)`` of a Redis Stack server: the configured endpoint, else a started binary."""
+    if not ENDPOINT:
+        yield from _local_server(tmp_path)
+        return
+    import redis
+
+    host, _, port = ENDPOINT.rpartition(":")
+    with redis.Redis(host=host, port=int(port), db=ENDPOINT_DB) as probe:
+        assert probe.dbsize() == 0, f"{ENDPOINT_ENV} database {ENDPOINT_DB} is not empty"
+        try:
+            yield host, int(port)
+        finally:
+            probe.flushdb()
+
+
+def _local_server(tmp_path):
     port = _free_port()
     proc = subprocess.Popen(  # noqa: S603 - fixed argv, throwaway local server
         [BINARY, "--port", str(port), "--save", "", "--dir", str(tmp_path), "--bind", "127.0.0.1"],
@@ -46,7 +79,7 @@ def server(tmp_path):
                 time.sleep(0.1)
         else:
             pytest.skip("redis-stack-server did not start")
-        yield port
+        yield "127.0.0.1", port
     finally:
         proc.terminate()
         proc.wait(timeout=10)
@@ -54,9 +87,7 @@ def server(tmp_path):
 
 @pytest.mark.asyncio
 async def test_concurrent_upserts_against_real_redis_create_one_entity(server):
-    import redis.asyncio as aioredis
-
-    client = aioredis.Redis(host="127.0.0.1", port=server, decode_responses=True)
+    client = _client(server)
     graph = AutoBotMemoryGraph()
     graph._initialized = True
     graph.redis_client = client
@@ -75,11 +106,9 @@ async def test_concurrent_upserts_against_real_redis_create_one_entity(server):
 
 @pytest.mark.asyncio
 async def test_release_is_compare_and_delete_against_real_redis(server):
-    import redis.asyncio as aioredis
-
     from autobot_memory_graph import entity_upsert
 
-    client = aioredis.Redis(host="127.0.0.1", port=server, decode_responses=True)
+    client = _client(server)
     graph = AutoBotMemoryGraph()
     graph._initialized = True
     graph.redis_client = client

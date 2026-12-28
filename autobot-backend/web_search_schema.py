@@ -9,6 +9,11 @@ The chat system prompts used to name only ``query``, so the model never learned 
 two cannot drift.
 """
 
+from autobot_shared.env_utils import env_int
+
+# How many search results web_search returns by default -- the one home; the schema text and the handler read it.
+WEB_SEARCH_MAX_RESULTS: int = env_int("AUTOBOT_WEB_SEARCH_MAX_RESULTS", default=5)
+
 WEB_SEARCH_SCHEMA: dict = {
     "type": "object",
     "properties": {
@@ -25,7 +30,7 @@ WEB_SEARCH_SCHEMA: dict = {
             "description": (
                 "Maximum number of search results to return. Applies to both "
                 "snippet mode (fetch_full=false) and full-fetch mode "
-                "(fetch_full=true). Default 5."
+                f"(fetch_full=true). Default {WEB_SEARCH_MAX_RESULTS}."
             ),
             "minimum": 1,
             "maximum": 10,

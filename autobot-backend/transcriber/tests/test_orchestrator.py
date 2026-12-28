@@ -23,6 +23,7 @@ from transcriber.models import RecordingStatus
 from transcriber.orchestrator import TranscriberOrchestrator, _assign_speaker
 from transcriber.routes.projects import router as projects_router
 from transcriber.routes.recordings import router as recordings_router
+from voice_processing.language_detection import SOURCE_AUDIO, DetectedLanguage
 from voice_processing.providers import (
     ProviderTranscription,
     SpeechProviderRegistry,
@@ -30,6 +31,9 @@ from voice_processing.providers import (
     TranscriptSegment,
 )
 from voice_processing.providers.whisper_provider import WhisperProvider
+
+#: What the language detector decides for these tests' English audio (#22302: a structured decision, not a code).
+_HEARD_EN = DetectedLanguage("en", SOURCE_AUDIO, "en", 0.9)
 
 # ── fixtures ──────────────────────────────────────────────────────────────────
 
@@ -118,8 +122,10 @@ def test_assign_speaker_picks_max_overlap():
 
 
 @pytest.mark.asyncio
-async def test_process_recording_happy_path(db, tmp_path):
+async def test_process_recording_happy_path(db, tmp_path, monkeypatch):
     from media.audio.diarization_service import SpeakerSegment
+
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_SEGMENTATION", "whole_file")
 
     rid = await _make_recording(db, tmp_path)
 
@@ -134,6 +140,7 @@ async def test_process_recording_happy_path(db, tmp_path):
 
     mock_ffmpeg = MagicMock()
     mock_ffmpeg.extract_audio = AsyncMock(return_value=None)
+    mock_ffmpeg.has_video_stream = AsyncMock(return_value=False)
     mock_ffmpeg.get_audio_duration = AsyncMock(return_value=4.0)
 
     mock_diar = MagicMock()
@@ -153,7 +160,7 @@ async def test_process_recording_happy_path(db, tmp_path):
 
     with (
         patch("transcriber.orchestrator.is_diarization_available", return_value=True),
-        patch("transcriber.orchestrator.detect_audio_language", new=AsyncMock(return_value="en")),
+        patch("transcriber.orchestrator.detect_audio_language", new=AsyncMock(return_value=_HEARD_EN)),
         patch("transcriber.orchestrator._validate_file_path"),
     ):
         result = await orch.process_recording(rid)
@@ -195,6 +202,7 @@ async def test_process_recording_single_speaker_fallback(db, tmp_path):
 
     mock_ffmpeg = MagicMock()
     mock_ffmpeg.extract_audio = AsyncMock(return_value=None)
+    mock_ffmpeg.has_video_stream = AsyncMock(return_value=False)
     mock_ffmpeg.get_audio_duration = AsyncMock(return_value=3.0)
 
     mock_provider = MagicMock()
@@ -210,7 +218,7 @@ async def test_process_recording_single_speaker_fallback(db, tmp_path):
 
     with (
         patch("transcriber.orchestrator.is_diarization_available", return_value=False),
-        patch("transcriber.orchestrator.detect_audio_language", new=AsyncMock(return_value="en")),
+        patch("transcriber.orchestrator.detect_audio_language", new=AsyncMock(return_value=_HEARD_EN)),
         patch("transcriber.orchestrator._validate_file_path"),
     ):
         result = await orch.process_recording(rid)
@@ -233,6 +241,7 @@ async def test_process_recording_failure_sets_error_status(db, tmp_path):
 
     mock_ffmpeg = MagicMock()
     mock_ffmpeg.extract_audio = AsyncMock(side_effect=RuntimeError("ffmpeg not found"))
+    mock_ffmpeg.has_video_stream = AsyncMock(return_value=False)
     mock_ffmpeg.get_audio_duration = AsyncMock(return_value=0.0)
 
     orch = TranscriberOrchestrator(db=db)
@@ -255,6 +264,7 @@ async def _run_with_registry_result(db, tmp_path, *, raises=None, outcome=None, 
     rid = await _make_recording(db, tmp_path)
     mock_ffmpeg = MagicMock()
     mock_ffmpeg.extract_audio = AsyncMock(return_value=None)
+    mock_ffmpeg.has_video_stream = AsyncMock(return_value=False)
     mock_ffmpeg.get_audio_duration = AsyncMock(return_value=3.0)
     if registry is None:
         registry = create_autospec(SpeechProviderRegistry, instance=True, spec_set=True)
@@ -267,7 +277,7 @@ async def _run_with_registry_result(db, tmp_path, *, raises=None, outcome=None, 
     orch.provider_registry = registry
     with (
         patch("transcriber.orchestrator.is_diarization_available", return_value=False),
-        patch("transcriber.orchestrator.detect_audio_language", new=AsyncMock(return_value="en")),
+        patch("transcriber.orchestrator.detect_audio_language", new=AsyncMock(return_value=_HEARD_EN)),
         patch("transcriber.orchestrator._validate_file_path"),
     ):
         try:

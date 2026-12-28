@@ -19,13 +19,60 @@ whole purpose is knowing what happened, silent loss is the worst failure mode it
 has.
 """
 
-from prometheus_client import Counter
+import logging
+from collections.abc import Iterator, Mapping
 
-from autobot_shared.logging_manager import get_logger
+from prometheus_client import Counter
+from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily, Metric
 
 from .base import BaseMetricsRecorder
 
-logger = get_logger(__name__)
+# stdlib logger: get_logger reads config, which reaches backend monitoring and re-enters this package (#23026)
+logger = logging.getLogger(__name__)
+
+
+class _AuditChainCollector:
+    """The audit hash chain's series (#22005), from the state last handed to :func:`set_audit_chain_state`.
+
+    The verification runs in a worker process nothing scrapes, so the values are read from Redis just before
+    a scrape. A value that is not known is left out rather than exported as 0: a restart during a Redis
+    outage would otherwise read as a chain that shrank.
+    """
+
+    def __init__(self) -> None:
+        self.head_seq: int | None = None
+        self.last_ok: Mapping[str, float] = {}
+        self.failures: Mapping[str, int] = {}
+
+    def collect(self) -> Iterator[Metric]:
+        """The families, each with samples only for what is known."""
+        head = GaugeMetricFamily("autobot_audit_chain_head_seq", "Sequence of the last chained audit_logs row")
+        if self.head_seq is not None:
+            head.add_metric([], self.head_seq)
+        last_ok = GaugeMetricFamily(
+            "autobot_audit_chain_last_success_timestamp_seconds",
+            "Unix time of the last clean audit chain verification, of the new rows or of the full chain",
+            labels=["scope"],
+        )
+        for scope, when in self.last_ok.items():
+            last_ok.add_metric([scope], when)
+        failures = CounterMetricFamily(
+            "autobot_audit_chain_verification_failures",
+            "Audit chain verifications that failed, by kind of finding",
+            labels=["kind"],
+        )
+        for kind, count in self.failures.items():
+            failures.add_metric([kind], count)
+        yield from (head, last_ok, failures)
+
+
+_audit_chain = _AuditChainCollector()  # noqa: SRB001 -- one state for every registry of the process
+
+
+def set_audit_chain_state(head_seq: int | None, last_ok: Mapping[str, float], failures: Mapping[str, int]) -> None:
+    """Set what the next scrape exports about the audit chain; None and empty mappings leave the series out."""
+    _audit_chain.head_seq = head_seq
+    _audit_chain.last_ok, _audit_chain.failures = dict(last_ok), dict(failures)
 
 
 class AuditMetricsRecorder(BaseMetricsRecorder):
@@ -39,6 +86,7 @@ class AuditMetricsRecorder(BaseMetricsRecorder):
             ["action", "error_type"],
             registry=self.registry,
         )
+        self.registry.register(_audit_chain)
 
     def record_write_failure(self, action: str, error_type: str) -> None:
         """Count an audit record that was dropped.
@@ -51,7 +99,7 @@ class AuditMetricsRecorder(BaseMetricsRecorder):
         self.audit_write_failures.labels(action=action, error_type=error_type).inc()
 
 
-__all__ = ["AuditMetricsRecorder", "record_audit_write_failure_safely"]
+__all__ = ["AuditMetricsRecorder", "record_audit_write_failure_safely", "set_audit_chain_state"]
 
 
 def record_audit_write_failure_safely(action: object, error_type: str) -> None:

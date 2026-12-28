@@ -12,6 +12,9 @@
 import { ref, reactive } from 'vue'
 import { makeAxiosCompatClient } from '@/utils/slmApiCompat'
 import type { components } from '@/types/generated/api'
+import i18n from '@/i18n'
+import { SYNC_RUN_ERROR_LIMIT, SYNC_RUN_POLL_MS } from '@/constants/api-timeouts'
+import { noteSyncActions, type SyncAction } from './syncActions'
 
 export interface Role {
   name: string
@@ -82,7 +85,13 @@ export interface RoleSyncResult {
     success: boolean
     message: string
   }>
+  /** `running`: the sync goes on after this answer; ask for `run_id`. */
+  status?: 'running' | 'finished'
+  run_id?: string
+  actions?: SyncAction[]
 }
+
+type SyncRun = components['schemas']['PostSyncRunResponse']
 
 export interface FleetHealth {
   health: 'healthy' | 'degraded' | 'critical'
@@ -267,6 +276,36 @@ export function useRoles() {
     }
   }
 
+  /** Wait for a sync that outlasts its request (#23661). There is no time limit; only lost contact ends it,
+   *  or a server that no longer knows the run: it restarted before the first step was recorded. */
+  async function followSyncRun(runId: string): Promise<RoleSyncResult> {
+    let failures = 0
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, SYNC_RUN_POLL_MS))
+      let run: SyncRun
+      try {
+        run = (await client.get<SyncRun>(`/code-sync/post-sync-runs/${runId}`)).data
+        failures = 0
+      } catch (e: unknown) {
+        if ((e as { response?: { status?: number } }).response?.status === 404) {
+          return { success: false, message: i18n.global.t('codeSyncView.syncEndUnknown'), nodes_synced: 0, run_id: runId }
+        }
+        failures += 1
+        if (failures >= SYNC_RUN_ERROR_LIMIT) throw e
+        continue
+      }
+      noteSyncActions(run)
+      if (run.status === 'running') continue
+      return {
+        success: run.success === true,
+        message: run.message ?? '',
+        nodes_synced: run.nodes_synced ?? 0,
+        results: run.results ?? [],
+        run_id: runId,
+      }
+    }
+  }
+
   async function syncRole(
     roleName: string,
     nodeIds?: string[],
@@ -282,7 +321,9 @@ export function useRoles() {
         null,
         { params }
       )
-      return response.data
+      const { status, run_id: runId } = response.data
+      if (status === 'running' && runId) return await followSyncRun(runId)
+      return noteSyncActions(response.data)
     } catch (e: unknown) {
       const err = e as { response?: { data?: { detail?: string } }; message?: string }
       return {

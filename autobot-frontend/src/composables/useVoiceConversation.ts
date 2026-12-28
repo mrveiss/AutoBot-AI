@@ -21,8 +21,18 @@ import { usePreferences } from '@/composables/usePreferences'
 import { getApiBase } from '@/config/ssot-config'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
+import { canOpenMic, openMicStream } from '@/composables/micCapture'
+import {
+  isQueuedAnswer,
+  queuedNotice,
+  refusalNotice,
+  type TranscriptionNotice,
+  linked,
+  withNotice,
+} from '@/composables/transcriber/queuedTranscription'
 import { shapeForSpeech } from '@/utils/ttsSentences'
 import i18n from '@/i18n'
+import { float32ToWav } from '@/utils/float32ToWav'
 import { stripProtocolTagsForSpeech } from '@/utils/llmProtocolTags'
 
 const logger = createLogger('useVoiceConversation')
@@ -50,13 +60,11 @@ const currentTranscript = ref('')
 const bubbles = ref<VoiceBubble[]>([])
 const isActive = ref(false)
 const errorMessage = ref('')
+// #23731: a recording that has no transcript yet, or was refused. A queued one stays until dismissed.
+const transcriptionNotices = ref<TranscriptionNotice[]>([])
 
 // Secure context check — getUserMedia requires HTTPS with a trusted cert (#1059)
-const micAccessAvailable = ref(
-  typeof window !== 'undefined' &&
-  !!window.isSecureContext &&
-  !!navigator.mediaDevices?.getUserMedia,
-)
+const micAccessAvailable = ref(canOpenMic())
 
 // Hands-free mode state (#1030)
 // Silence tolerance is the SINGLE user-facing knob for end-of-turn
@@ -126,23 +134,23 @@ export function _silenceMsToOffsetFrames(ms: number, sampleRate: number): number
   return Math.max(1, Math.round(_silenceMsToRedemptionMs(ms) / frameMs))
 }
 
+/** A message of the voice session in the user's language. */
+function _say(key: string): string {
+  return i18n.global.t(`chat.voice.session.${key}`)
+}
+
 function _generateId(): string {
   return `vb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 }
 
 /** Return a helpful error when mic access is blocked by an untrusted cert (#1059). */
-function _getMicContextError(modeLabel: string): string {
-  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-    const origin = window.location.origin
-    return (
-      `Mic access unavailable for ${modeLabel} mode. ` +
-      `Your browser requires a trusted HTTPS certificate. ` +
-      `Fix: install the AutoBot CA cert as a trusted root, ` +
-      `or in Chrome/Edge open chrome://flags/#unsafely-treat-insecure-origin-as-secure ` +
-      `and add ${origin}.`
-    )
-  }
-  return `Mic access required for ${modeLabel} mode.`
+type MicMode = 'fullDuplex' | 'walkieTalkie' | 'handsFree'
+
+/** #23383: translated mic-access error; the mode name is translated too. */
+export function _getMicContextError(modeKey: MicMode): string {
+  const mode = i18n.global.t(`chat.voice.${modeKey}`)
+  if (canOpenMic()) return i18n.global.t('chat.voice.micRequired', { mode })
+  return i18n.global.t('chat.voice.micUnavailable', { mode, origin: window.location.origin })
 }
 
 /** Strip tool-call markup, shape for speech, and truncate to a TTS-safe length. */
@@ -207,7 +215,7 @@ function _handleWsMessage(msg: any): void {
       break
     case 'error':
       logger.error('Server voice error:', msg.message)
-      errorMessage.value = msg.message
+      errorMessage.value = _say('serverError')
       break
     case 'pong':
       break
@@ -228,12 +236,12 @@ async function _initVad(): Promise<void> {
   if (_vadAudioCtx) return
 
   if (!micAccessAvailable.value) {
-    errorMessage.value = _getMicContextError('full-duplex')
+    errorMessage.value = _getMicContextError('fullDuplex')
     return
   }
 
   try {
-    _micStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    _micStream = await openMicStream()
     _vadAudioCtx = new AudioContext()
     await _vadAudioCtx.audioWorklet.addModule('/audio-vad-processor.js')
 
@@ -264,10 +272,9 @@ async function _initVad(): Promise<void> {
     // #1311: distinguish mic-denied from other init failures
     const err = e instanceof Error ? e : new Error(String(e))
     if (err.name === 'NotAllowedError' || err.name === 'NotFoundError') {
-      errorMessage.value = _getMicContextError('full-duplex')
+      errorMessage.value = _getMicContextError('fullDuplex')
     } else {
-      errorMessage.value =
-        `Full-duplex init failed: ${err.message || 'unknown error'}`
+      errorMessage.value = _say('fullDuplexInitFailed')
     }
   }
 }
@@ -332,12 +339,12 @@ async function _startWhisperFallback(): Promise<void> {
   if (!isActive.value) return
 
   if (!micAccessAvailable.value) {
-    errorMessage.value = _getMicContextError('walkie-talkie')
+    errorMessage.value = _getMicContextError('walkieTalkie')
     return
   }
 
   try {
-    _fallbackStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    _fallbackStream = await openMicStream()
     _fallbackRecorder = new MediaRecorder(_fallbackStream, {
       mimeType: MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus'
@@ -369,7 +376,7 @@ async function _startWhisperFallback(): Promise<void> {
         .catch((err) => {
           if (err instanceof DOMException && err.name === 'AbortError') { state.value = 'idle'; return }
           logger.error('Whisper fallback transcription error:', err)
-          errorMessage.value = 'Transcription failed. Try again.'
+          errorMessage.value = _say('transcriptionFailed')
           state.value = 'idle'
         })
     }
@@ -382,9 +389,9 @@ async function _startWhisperFallback(): Promise<void> {
     const err = e instanceof Error ? e : new Error(String(e))
     logger.error('Whisper fallback mic init failed:', err)
     if (err.name === 'NotAllowedError' || err.name === 'NotFoundError') {
-      errorMessage.value = _getMicContextError('walkie-talkie')
+      errorMessage.value = _getMicContextError('walkieTalkie')
     } else {
-      errorMessage.value = `Mic init failed: ${err.message || 'unknown error'}`
+      errorMessage.value = _say('micInitFailed')
     }
     state.value = 'idle'
   }
@@ -413,7 +420,7 @@ function _startListeningInternal(): void {
   const w = window as any
   const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition
   if (!Ctor) {
-    errorMessage.value = 'Voice input requires Chrome, Edge, or Safari 15+.'
+    errorMessage.value = _say('browserUnsupported')
     return
   }
 
@@ -482,8 +489,7 @@ function _startListeningInternal(): void {
     logger.error('Voice recognition error:', event.error)
     _recognition = null
     if (event.error === 'not-allowed') {
-      errorMessage.value =
-        'Microphone access denied. Allow mic in browser settings.'
+      errorMessage.value = _say('micDenied')
     } else if (event.error === 'network') {
       // #1329: Browser STT needs internet — fall back to local Whisper
       logger.warn('Browser STT network error — switching to Whisper fallback')
@@ -497,7 +503,7 @@ function _startListeningInternal(): void {
         return
       }
     } else if (event.error !== 'aborted') {
-      errorMessage.value = `Speech error: ${event.error}`
+      errorMessage.value = _say('speechError')
     }
     state.value = 'idle'
   }
@@ -603,41 +609,12 @@ function _dispatchTranscript(text: string): void {
     }
   }).catch((err) => {
     logger.error('Failed to send voice transcript:', err)
-    errorMessage.value = 'Failed to send message. Try again.'
+    errorMessage.value = _say('sendFailed')
     _resumeAutoListening()
   })
 }
 
 // ─── Hands-free VAD helpers (#1030) ─────────────────────
-
-function _writeWavStr(view: DataView, off: number, s: string): void {
-  for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i))
-}
-
-/** Convert Float32Array PCM samples to a WAV Blob (16-bit, mono). */
-function _float32ToWav(samples: Float32Array, sr: number): Blob {
-  const len = samples.length
-  const buf = new ArrayBuffer(44 + len * 2)
-  const v = new DataView(buf)
-  _writeWavStr(v, 0, 'RIFF')
-  v.setUint32(4, 36 + len * 2, true)
-  _writeWavStr(v, 8, 'WAVE')
-  _writeWavStr(v, 12, 'fmt ')
-  v.setUint32(16, 16, true)
-  v.setUint16(20, 1, true)
-  v.setUint16(22, 1, true)
-  v.setUint32(24, sr, true)
-  v.setUint32(28, sr * 2, true)
-  v.setUint16(32, 2, true)
-  v.setUint16(34, 16, true)
-  _writeWavStr(v, 36, 'data')
-  v.setUint32(40, len * 2, true)
-  for (let i = 0; i < len; i++) {
-    const s = Math.max(-1, Math.min(1, samples[i]))
-    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true)
-  }
-  return new Blob([buf], { type: 'audio/wav' })
-}
 
 /** POST audio blob to /api/voice/transcribe → { text, confidence } (#1329). */
 async function _transcribeAudioWithLanguage(
@@ -657,9 +634,17 @@ async function _transcribeAudioWithLanguage(
   })
   if (!res.ok) {
     logger.warn('Transcribe failed:', res.status)
+    const refusal = refusalNotice(res.status, await res.json().catch(() => null))
+    transcriptionNotices.value = withNotice(transcriptionNotices.value, refusal)
     return ''
   }
   const data = await res.json()
+  if (isQueuedAnswer(data)) {
+    transcriptionNotices.value = withNotice(transcriptionNotices.value, queuedNotice(data))
+    return ''
+  }
+  // A transcript that came back clears an earlier refusal, not the link to a queued recording.
+  transcriptionNotices.value = linked(transcriptionNotices.value)
   return (data.text ?? '').trim()
 }
 
@@ -673,7 +658,7 @@ async function _startHandsFree(): Promise<void> {
   if (_sileroVad) return
 
   if (!micAccessAvailable.value) {
-    errorMessage.value = _getMicContextError('hands-free')
+    errorMessage.value = _getMicContextError('handsFree')
     state.value = 'idle'
     return
   }
@@ -707,17 +692,14 @@ async function _startHandsFree(): Promise<void> {
     // #1311: distinguish mic-denied from ONNX/WASM init failures
     const err = e instanceof Error ? e : new Error(String(e))
     if (err.name === 'NotAllowedError' || err.name === 'NotFoundError') {
-      errorMessage.value = _getMicContextError('hands-free')
+      errorMessage.value = _getMicContextError('handsFree')
     } else if (
       typeof SharedArrayBuffer === 'undefined' ||
       err.message?.includes('SharedArrayBuffer')
     ) {
-      errorMessage.value =
-        'Hands-free mode requires cross-origin isolation headers ' +
-        '(COOP/COEP). Ask your admin to update the nginx config.'
+      errorMessage.value = _say('isolationRequired')
     } else {
-      errorMessage.value =
-        `Hands-free init failed: ${err.message || 'unknown error'}`
+      errorMessage.value = _say('handsFreeInitFailed')
     }
     state.value = 'idle'
   }
@@ -731,6 +713,11 @@ function _stopHandsFree(): void {
   audioLevel.value = 0
 }
 
+/** A turn that produced nothing to send: hands-free goes on listening, its VAD never stopped. */
+function _awaitNextSpeech(): void {
+  state.value = isActive.value && mode.value === 'hands-free' && _sileroVad ? 'listening' : 'idle'
+}
+
 /** Called by Silero VAD when speech ends: encode, transcribe, dispatch. */
 function _handleVadSpeechEnd(audio: Float32Array): void {
   if (!isActive.value || state.value !== 'listening') return
@@ -739,20 +726,20 @@ function _handleVadSpeechEnd(audio: Float32Array): void {
   // captured audio would be transcribed and sent back to the LLM.
   if (_ttsCooldownTimer) return
   state.value = 'processing'
-  const wavBlob = _float32ToWav(audio, 16000)
+  const wavBlob = float32ToWav(audio, 16000)
   _transcribeAudio(wavBlob)
     .then((text) => {
       if (!text || !isActive.value) {
-        state.value = 'idle'
+        _awaitNextSpeech()
         return
       }
       _dispatchTranscript(text)
     })
     .catch((err) => {
-      if (err instanceof DOMException && err.name === 'AbortError') { state.value = 'idle'; return }
+      if (err instanceof DOMException && err.name === 'AbortError') { _awaitNextSpeech(); return }
       logger.error('Hands-free transcription error:', err)
-      errorMessage.value = 'Transcription failed. Try again.'
-      state.value = 'idle'
+      errorMessage.value = _say('transcriptionFailed')
+      _awaitNextSpeech()
     })
 }
 
@@ -764,6 +751,7 @@ export function _resetForTests(): void {
   bubbles.value = []
   isActive.value = false
   errorMessage.value = ''
+  transcriptionNotices.value = []
   silenceThreshold.value = DEFAULT_SILENCE_THRESHOLD_MS
   audioLevel.value = 0
   currentLanguage.value = 'en'
@@ -794,16 +782,16 @@ export function _resetForTests(): void {
 const { isSpeaking } = useVoiceOutput()
 const { language: prefLanguage } = usePreferences()
 
-// #6823: single source of truth for TTS-completion handling. Routes
-// through `_resumeAutoListening` (not the redundant `_onSpeakingDone`)
-// so the hands-free TTS cooldown timer is set exactly once per burst
-// — was previously fired by both the inner `_dispatchTranscript`
-// watcher AND this outer one.
+// #6823: the one TTS-completion handler; `_resumeAutoListening` sets the
+// hands-free TTS cooldown timer exactly once per burst.
 watch(isSpeaking, (speaking) => {
   if (!speaking && state.value === 'speaking') {
     _resumeAutoListening()
   }
 })
+
+// #23697: show a refused or lost realtime handshake in the voice error state
+watch(_realtimeVoice.connectionState, (rtc) => { if (rtc === 'failed') errorMessage.value = _realtimeVoice.errorMessage.value }, { flush: 'sync' })
 
 // #1334: Update STT language when preference changes mid-conversation
 watch(prefLanguage, (newLang) => {
@@ -826,21 +814,19 @@ export function useVoiceConversation() {
   const stateLabel = computed(() => {
     if (mode.value === 'realtime-webrtc') {
       const rtcState = _realtimeVoice.connectionState.value
-      if (rtcState === 'connecting') return 'Connecting...'
-      if (rtcState === 'connected') return 'Realtime — speak anytime'
-      if (rtcState === 'failed') return 'Connection failed'
-      return 'Realtime WebRTC'
+      if (rtcState === 'connecting') return _say('connecting')
+      if (rtcState === 'connected') return _say('realtimeReady')
+      if (rtcState === 'failed') return _say('connectionFailed')
+      return i18n.global.t('chat.voice.realtimeWebrtc')
     }
     const auto = mode.value === 'full-duplex' || mode.value === 'hands-free'
     switch (state.value) {
       case 'idle':
-        return auto ? 'Ready — speak anytime' : 'Tap to speak'
-      case 'listening': return 'Listening...'
-      case 'processing': return 'Processing...'
+        return auto ? _say('ready') : i18n.global.t('chat.voice.hintTapToSpeak')
+      case 'listening': return _say('listening')
+      case 'processing': return i18n.global.t('chat.voice.hintProcessing')
       case 'speaking':
-        return mode.value === 'full-duplex'
-          ? 'Speaking — interrupt anytime'
-          : 'AutoBot is speaking...'
+        return _say(mode.value === 'full-duplex' ? 'speakingInterrupt' : 'speaking')
       default: return ''
     }
   })
@@ -968,6 +954,10 @@ export function useVoiceConversation() {
     bubbles,
     isActive,
     errorMessage,
+    transcriptionNotices,
+    dismissNotice: (notice: TranscriptionNotice) => {
+      transcriptionNotices.value = transcriptionNotices.value.filter((n) => n !== notice)
+    },
     audioLevel,
     silenceThreshold,
     micAccessAvailable,

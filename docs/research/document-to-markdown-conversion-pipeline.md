@@ -245,7 +245,7 @@ ingestion), #16775 (KB allowlist gap).
   declared manifest/capability set and validates upload paths against
   `PROJECT_ALLOWED_ROOTS` before touching a file. Confirmed by reading
   `skills/builtin/document_analysis.py:1-40` and
-  `autobot-backend/plugin_sdk/manifest_contract.py`.
+  `autobot_shared/plugin_sdk/manifest_contract.py`.
 - **One canonical converter per format, not many ranked by priority.** The
   reference work's priority-sorted chain-of-responsibility dispatch exists
   because *multiple* converters may claim the same format and need tie-breaking.

@@ -35,6 +35,8 @@ import httpx
 import redis
 from sqlalchemy.engine import URL
 
+from autobot_shared.paths import project_root
+from testkit.isolated_child import isolated_child_env, scratch_data_dir
 from testkit.root_key import fresh_root_key
 
 ENV_PREFIX = "AUTOBOT_COMPANY_OS_E2E_"
@@ -46,8 +48,8 @@ SCHEDULER_TIMEOUT_SECONDS = float(os.environ.get(ENV_PREFIX + "SCHEDULER_TIMEOUT
 HTTP_TIMEOUT_SECONDS = float(os.environ.get(ENV_PREFIX + "HTTP_TIMEOUT", "60"))
 STOP_TIMEOUT_SECONDS = float(os.environ.get(ENV_PREFIX + "STOP_TIMEOUT", "60"))
 
-BACKEND_ROOT = Path(__file__).resolve().parents[2]
-REPO_ROOT = BACKEND_ROOT.parent
+BACKEND_ROOT = project_root() / "autobot-backend"
+REPO_ROOT = project_root()
 LOGIN_USERNAME = "e2e-owner"
 LOGIN_PASSWORD = secrets.token_urlsafe(24)
 
@@ -172,9 +174,10 @@ def clean_env(source: dict[str, str] | None = None) -> dict[str, str]:
 
 
 def _python_env(home: Path) -> dict[str, str]:
-    env = clean_env()
+    # ``home`` is ``<scratch>/home``: the data root (``AUTOBOT_DATA_DIR``) goes beside it, by the same rule every
+    # isolated child uses (#22829), so no store of the server or of alembic lands in the checkout.
+    env = isolated_child_env(home.parent, (BACKEND_ROOT, REPO_ROOT), base=clean_env())
     env["HOME"] = str(home)  # none of the developer's ~/.config or ~/.cache is read or written
-    env["PYTHONPATH"] = f"{BACKEND_ROOT}{os.pathsep}{REPO_ROOT}"
     return env
 
 
@@ -384,6 +387,7 @@ def start(admin: Endpoints, workdir: Path) -> Stack:
     try:
         asyncio.run(_execute(run, "postgres", f'CREATE DATABASE "{database}"'))
         (workdir / "home").mkdir(exist_ok=True)
+        scratch_data_dir(workdir).mkdir(exist_ok=True)  # SQLite does not create parent directories
         migrate(run, database, workdir / "home")
         user_id = asyncio.run(_seed_user(run, database))
         process, base_url = _launch(run, database, workdir, logs)

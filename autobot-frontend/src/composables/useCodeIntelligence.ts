@@ -15,6 +15,8 @@ import { useCachedSecurityScore } from '@/composables/analytics/useCachedSecurit
 import type { CachedSecurityScoreRaw } from '@/composables/analytics/codeIntelTypes'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
+import { useLatestRequest } from '@/composables/useLatestRequest'
+import { sourceIdInUrl } from '@/utils/sourceIdInUrl'
 
 const logger = createLogger('useCodeIntelligence')
 
@@ -113,9 +115,23 @@ export interface CodeHealthScore {
     medium: number
     low: number
   }
-  coverage_percent: number
-  technical_debt_hours: number
+  /** Not served today; shown only when present. */
+  coverage_percent?: number
+  technical_debt_hours?: number
   timestamp: string
+}
+
+/** Wire shape of GET /api/code-intelligence/health-score (bare JSON). */
+type CodeHealthScoreResponse = components['schemas']['CodeIntelHealthScoreResultResponse']
+
+function toCodeHealthScore(raw: CodeHealthScoreResponse): CodeHealthScore {
+  const count = (severity: string): number => Number(raw.severity_breakdown?.[severity] ?? 0)
+  return {
+    health_score: raw.health_score,
+    total_files: raw.files_analyzed,
+    issues_count: { critical: count('critical'), high: count('high'), medium: count('medium'), low: count('low') },
+    timestamp: raw.timestamp,
+  }
 }
 
 export interface AnalysisTrend {
@@ -142,7 +158,7 @@ export type SecurityScoreCached = CachedSecurityScoreRaw
 
 export interface UseCodeIntelligenceOptions {
   autoFetch?: boolean
-  /** Scopes `/code-intelligence/security/score/cached`, which requires `source_id` (#20491). */
+  /** Scopes the routes that require `source_id`: cached security score, health score, quality score. */
   withSourceId?: (url: string) => string
 }
 
@@ -221,9 +237,22 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
 
   /** Codebase-wide quality score (admin); the server scores the last analysis, not a snippet. */
   async function getQualityScore(): Promise<QualityScore | null> {
+    // The route requires source_id (#22198); without a scoper the call could only answer 422.
+    if (!withSourceId) {
+      logger.debug('Quality score skipped: no withSourceId supplied')
+      return null
+    }
+    const sourceId = sourceIdInUrl(withSourceId('/'))
+    if (!sourceId) {
+      logger.debug('Quality score skipped: no source selected')
+      return null
+    }
     startLoading()
     try {
-      const raw = await ApiClient.get<CodebaseQualityScoreResponse>(`${getApiBase()}/analytics/code/metrics/quality-score`)
+      // Typed contract call: source_id is a declared query param, not hand-built URL text.
+      const raw = await ApiClient.call('get', '/api/analytics/code/metrics/quality-score', {
+        query: { source_id: sourceId },
+      })
       const data = toQualityScore(raw)
       qualityScore.value = data
       logger.debug('Quality score:', data)
@@ -253,14 +282,18 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
     }
   }
 
-  async function getHealthScore(path?: string): Promise<void> {
+  async function getHealthScore(): Promise<void> {
+    // The route requires source_id (#23164); without one the call could only answer 422.
+    const sourceId = withSourceId ? sourceIdInUrl(withSourceId('/')) : ''
+    if (!sourceId) {
+      logger.debug('Health score skipped: no source selected')
+      return
+    }
     startLoading()
     try {
-      const url = path
-        ? `${getApiBase()}/code-intelligence/health-score?path=${encodeURIComponent(path)}`
-        : `${getApiBase()}/code-intelligence/health-score`
-      const data = await ApiClient.get<CodeHealthScore>(url)
-      healthScore.value = data
+      const raw = await ApiClient.call('get', '/api/code-intelligence/health-score', { query: { source_id: sourceId } })
+      // The generated type promises a DataResponse envelope this route never sends (#18744); drop the cast when fixed.
+      healthScore.value = toCodeHealthScore(raw as unknown as CodeHealthScoreResponse)
       logger.debug('Health score:', healthScore.value)
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to fetch health score'
@@ -301,21 +334,6 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
     }
   }
 
-  async function getTrends(days: number = 30): Promise<void> {
-    startLoading()
-    try {
-      const data = await ApiClient.get<{ trends?: AnalysisTrend[] }>(`${getApiBase()}/code-intelligence/trends?days=${days}`)
-      trends.value = data.trends || []
-      logger.debug('Fetched trends:', trends.value)
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch trends'
-      logger.error('Failed to fetch trends:', err)
-      errors.value = [...errors.value, message]
-    } finally {
-      stopLoading()
-    }
-  }
-
   async function compareCode(file1: string, file2: string): Promise<ComparisonResult | null> {
     startLoading()
     try {
@@ -332,13 +350,40 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
     }
   }
 
+  // Same ownership rule as the history list: the newest request writes, and a delete revokes older ones.
+  const trendsLatest = useLatestRequest()
+
+  async function getTrends(days: number = 30): Promise<void> {
+    startLoading()
+    const token = trendsLatest.begin()
+    try {
+      const data = await ApiClient.call('get', '/api/code-intelligence/trends', { query: { days } })
+      if (!trendsLatest.isCurrent(token)) return
+      trends.value = data.trends || []
+      logger.debug('Fetched trends:', trends.value)
+    } catch (err) {
+      if (!trendsLatest.isCurrent(token)) return // a superseded request's failure is not the current state's
+      const message = err instanceof Error ? err.message : 'Failed to fetch trends'
+      logger.error('Failed to fetch trends:', err)
+      errors.value = [...errors.value, message]
+    } finally {
+      stopLoading()
+    }
+  }
+
+  // Only the newest list request may write the list, and a delete revokes every list request sent before it.
+  const historyLatest = useLatestRequest()
+
   async function getAnalysisHistory(limit: number = 50): Promise<void> {
     startLoading()
+    const token = historyLatest.begin()
     try {
       const data = await ApiClient.get<{ analyses?: CodeAnalysisResult[] }>(`${getApiBase()}/code-intelligence/history?limit=${limit}`)
+      if (!historyLatest.isCurrent(token)) return
       analysisHistory.value = data.analyses || []
       logger.debug('Fetched analysis history:', analysisHistory.value.length)
     } catch (err) {
+      if (!historyLatest.isCurrent(token)) return // a superseded request's failure is not the current state's
       const message = err instanceof Error ? err.message : 'Failed to fetch history'
       logger.error('Failed to fetch history:', err)
       errors.value = [...errors.value, message]
@@ -351,6 +396,8 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
     startLoading()
     try {
       await ApiClient.delete<unknown>(`${getApiBase()}/code-intelligence/analysis/${analysisId}`)
+      historyLatest.invalidate()
+      trendsLatest.invalidate()
       analysisHistory.value = analysisHistory.value.filter(a => a.id !== analysisId)
       logger.debug('Deleted analysis:', analysisId)
       return true

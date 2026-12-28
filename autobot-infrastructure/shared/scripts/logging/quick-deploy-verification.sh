@@ -91,11 +91,11 @@ fi
 log_info "Testing VM connectivity (quick check)..."
 
 declare -A VMS=(
-    ["vm1-frontend"]="${AUTOBOT_FRONTEND_HOST:-localhost}"
-    ["vm2-npu-worker"]="${AUTOBOT_NPU_WORKER_HOST:-localhost}"
-    ["vm3-redis"]="${AUTOBOT_REDIS_HOST:-localhost}"
-    ["vm4-ai-stack"]="${AUTOBOT_AI_STACK_HOST:-localhost}"
-    ["vm5-browser"]="${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}"
+    ["vm1-frontend"]="${AUTOBOT_FRONTEND_HOST}"
+    ["vm2-npu-worker"]="${AUTOBOT_NPU_WORKER_HOST}"
+    ["vm3-redis"]="${AUTOBOT_REDIS_HOST}"
+    ["vm4-ai-stack"]="${AUTOBOT_AI_STACK_HOST}"
+    ["vm5-browser"]="${AUTOBOT_BROWSER_SERVICE_HOST}"
 )
 
 reachable_vms=0
@@ -145,6 +145,7 @@ fi
 # Check ports
 log_info "Checking required ports..."
 
+# 3001 is the logging stack's own Grafana (config/logging/loki/docker-compose-loki.yml); the monitoring one is on 3000.
 required_ports=(3100 3001 514)
 for port in "${required_ports[@]}"; do
     if netstat -tuln 2>/dev/null | grep -q ":$port "; then
@@ -193,8 +194,8 @@ if grep -q "REGRESSION.*GPU" "$PROJECT_ROOT/logs/performance_monitor.log" 2>/dev
 fi
 
 echo -e "${CYAN}Web Interfaces (after deployment):${NC}"
-echo "  Loki API:        http://${AUTOBOT_BACKEND_HOST:-localhost}:3100"
-echo "  Grafana Logs:    http://${AUTOBOT_BACKEND_HOST:-localhost}:3001 (admin/autobot123)"
+echo "  Loki API:        http://${AUTOBOT_BACKEND_HOST}:3100"
+echo "  Grafana Logs:    http://${AUTOBOT_BACKEND_HOST}:3001 (user admin, password GRAFANA_ADMIN_PASSWORD from docker/.env.secrets)"
 echo ""
 
 echo -e "${GREEN}✅ System is ready for enhanced centralized logging deployment!${NC}"

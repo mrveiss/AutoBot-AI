@@ -27,6 +27,7 @@ from agent_loop.search.base import (
     WebSearchProvider,
 )
 from autobot_shared.http_client import get_http_client
+from services.vault_bound_key import resolve_vault_bound
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,9 @@ _CATEGORY_MAP = {
 
 _REQUEST_TIMEOUT_S = 15
 
+#: Settings flag the registry sets on the provider built for the configured system endpoint.
+SYSTEM_ENDPOINT_KEY = "system_endpoint"
+
 
 class SearXNGSearchProvider(WebSearchProvider):
     """Search backend backed by a self-hosted SearXNG instance."""
@@ -47,12 +51,47 @@ class SearXNGSearchProvider(WebSearchProvider):
     provider_name = "searxng"
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None) -> None:
-        """Init from settings: ``instance_url`` (required), optional auth."""
+        """Init from settings: ``instance_url`` (required), optional auth.
+
+        ``system_endpoint`` marks the instance as the configured system one: only then are the
+        credentials re-resolved from the vault on every read (#22628). For a caller-supplied
+        instance the caller's auth is used exactly as given, and absent stays absent.
+        """
         super().__init__(settings)
         self.instance_url: str = str(self._get_setting("instance_url", "")).rstrip("/")
-        self.basic_auth_user: str = str(self._get_setting("basic_auth_user", ""))
-        self.basic_auth_pass: str = str(self._get_setting("basic_auth_pass", ""))
-        self.token: str = str(self._get_setting("token", ""))
+        self._system_endpoint = bool(self._get_setting(SYSTEM_ENDPOINT_KEY, False))
+        self._explicit = {
+            name: str(self._get_setting(name, "")) for name in ("basic_auth_user", "basic_auth_pass", "token")
+        }
+
+    def _credential(self, name: str, env_var: str, config_attr: str) -> str:
+        """The caller's value, or for the system endpoint the vault's current value over it."""
+        explicit = self._explicit[name]
+        if not self._is_system_endpoint():
+            return explicit
+        return resolve_vault_bound(env_var, config_attr, explicit, explicit_wins=False)
+
+    def _is_system_endpoint(self) -> bool:
+        """Flagged AND still the configured system URL (re-read each time, as the registry resolves it).
+
+        A vault refusal reads as "not the system endpoint": the vault credentials are never sent on doubt.
+        """
+        if not (self._system_endpoint and self.instance_url):
+            return False
+        system_url = resolve_vault_bound("SEARXNG_INSTANCE_URL", "searxng_instance_url", explicit_wins=False)
+        return system_url.rstrip("/") == self.instance_url
+
+    @property
+    def basic_auth_user(self) -> str:
+        return self._credential("basic_auth_user", "SEARXNG_BASIC_AUTH_USER", "searxng_basic_auth_user")
+
+    @property
+    def basic_auth_pass(self) -> str:
+        return self._credential("basic_auth_pass", "SEARXNG_BASIC_AUTH_PASS", "searxng_basic_auth_pass")
+
+    @property
+    def token(self) -> str:
+        return self._credential("token", "SEARXNG_TOKEN", "searxng_token")
 
     async def is_available(self) -> bool:
         """Available when an instance URL is configured."""

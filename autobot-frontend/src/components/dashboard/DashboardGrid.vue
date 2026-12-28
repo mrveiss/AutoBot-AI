@@ -110,7 +110,7 @@ const atMaxSpan = (w: DashboardWidget) => w.span === WIDGET_SPANS[WIDGET_SPANS.l
     <section
       v-for="w in widgets"
       :key="w.id"
-      class="relative col-span-(--item-span) h-(--item-height) overflow-auto rounded-lg border bg-autobot-bg-card border-autobot-border max-md:col-span-12"
+      class="relative col-span-(--item-span) h-(--item-height) overflow-auto rounded-lg border bg-autobot-bg-elevated border-autobot-border max-md:col-span-12"
       :class="{
         'cursor-grab border-dashed': editing,
         'outline-2 outline-offset-2 outline-autobot-focus': grabbedId === w.id,

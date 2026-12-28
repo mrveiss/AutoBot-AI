@@ -2,12 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""
-Modern AI Model Integration for AutoBot.
-
-Integration with state-of-the-art AI models including
-GPT-4V, Claude-3, Gemini for enhanced capabilities.
-"""
+"""Modern AI model integration for AutoBot: GPT-4V, Claude-3 and Gemini."""
 
 import asyncio
 import base64
@@ -21,6 +16,7 @@ from typing import Any, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import LLMDefaults
 from constants.model_constants import (
     ANTHROPIC_CLAUDE3_OPUS_DATED,
     GOOGLE_GEMINI_PRO,
@@ -33,6 +29,7 @@ from llm_shared.providers.anthropic import _route_sampling_kwargs
 from memory import MemoryManager, TaskPriority
 from modern_ai_local_mapping import ai_response_fields, build_chat_messages
 from screen_analysis_prompt import build_screen_analysis_prompts
+from services.llm_default_route import OLLAMA_ONLY
 from task_execution_tracker import get_task_tracker as _get_task_tracker
 
 task_tracker = _get_task_tracker()
@@ -619,7 +616,6 @@ class LocalModelProvider(BaseAIProvider):
     async def generate_text(self, request: AIRequest) -> AIResponse:
         """Generate text through LLMService.chat(), which records the spend (#19649)."""
         start_time = time.time()
-
         if self._llm_service is None:
             return self._create_error_response(request, "LLMService not available")
 
@@ -628,6 +624,7 @@ class LocalModelProvider(BaseAIProvider):
                 build_chat_messages(request),
                 conversation_id=(request.metadata or {}).get("session_id"),
                 model_name=self.config.model_name,
+                provider_name=OLLAMA_ONLY,  # the local provider; a switch must not send it elsewhere (#23730)
                 temperature=request.temperature or self.config.temperature,
                 max_tokens=request.max_tokens,
                 request_id=request.request_id,
@@ -697,8 +694,8 @@ class ModernAIIntegration:
             ],
             api_endpoint=config.openai_api_base_url + "/chat/completions",
             api_key=None,
-            max_tokens=4000,
-            temperature=0.7,
+            max_tokens=LLMDefaults.VERY_LONG_MAX_TOKENS,
+            temperature=LLMDefaults.DEFAULT_TEMPERATURE,
             supports_streaming=True,
             rate_limit_per_minute=50,
             cost_per_token=0.00003,
@@ -720,8 +717,8 @@ class ModernAIIntegration:
             ],
             api_endpoint=config.anthropic_api_base_url + "/messages",
             api_key=None,
-            max_tokens=4000,
-            temperature=0.7,
+            max_tokens=LLMDefaults.VERY_LONG_MAX_TOKENS,
+            temperature=LLMDefaults.DEFAULT_TEMPERATURE,
             supports_streaming=True,
             rate_limit_per_minute=50,
             cost_per_token=0.000015,
@@ -743,8 +740,8 @@ class ModernAIIntegration:
             ],
             api_endpoint="https://generativelanguage.googleapis.com/v1beta/models",
             api_key=None,
-            max_tokens=2048,
-            temperature=0.7,
+            max_tokens=LLMDefaults.LONG_MAX_TOKENS,
+            temperature=LLMDefaults.DEFAULT_TEMPERATURE,
             supports_streaming=False,
             rate_limit_per_minute=60,
             cost_per_token=0.00001,
@@ -759,8 +756,8 @@ class ModernAIIntegration:
             capabilities=[ModelCapability.TEXT_GENERATION],
             api_endpoint=get_service_url("ollama"),
             api_key=None,
-            max_tokens=2048,
-            temperature=0.7,
+            max_tokens=LLMDefaults.LONG_MAX_TOKENS,
+            temperature=LLMDefaults.DEFAULT_TEMPERATURE,
             supports_streaming=False,
             rate_limit_per_minute=1000,
             cost_per_token=0.0,

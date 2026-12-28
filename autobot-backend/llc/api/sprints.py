@@ -38,7 +38,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -46,23 +46,34 @@ from api.user_management.dependencies import get_current_user, require_org_conte
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import safe_log_text
+from autobot_shared.ssot_constants import QueryDefaults
 from llc.deps import SESSION_DEP
 from llc.deps import load_owned_project as _load_owned_project
 from llc.deps import log_unexpected
 from user_management.services import TenantContext
 
-from ..models.enums import ApprovalType, SprintStatus, WorkItemRelationType, WorkItemStatus
+from ..models.enums import (
+    ApprovalType,
+    PlanGroupStatus,
+    ProjectWorkStatus,
+    SprintStatus,
+    WorkItemRelationType,
+    WorkItemStatus,
+)
 from ..models.sprint import LLCPortfolio, LLCProgram, LLCProject, LLCSprint
 from ..models.work_item import LLCWorkItem, LLCWorkItemRelation
 from ..services.agent_scorecard import AgentScorecardService
 from ..services.approval import ApprovalNotFoundError, ApprovalService, ApprovalStateError
+from ..services.delete_guard import load_in_org, release_sprints, require_empty
 from ..services.disposal_policy import get_disposal_policy
-from ..services.project_disposal import dispose
+from ..services.project_disposal import commit_and_drain, dispose
 from ..services.sprint_autoclose import SprintAutoCloseService
 from ..services.sprint_planning import SprintNotFound, SprintPlanningService
 from ..services.timeline import compute_critical_path, duration_days
+from ..services.work_item_references import require_company_goal
 from ._common import actor_id
 from ._named_agent import require_member_targets
+from ._patch_body import PatchBody
 from .sprint_access import require_sprint_in_org
 
 logger = get_logger(__name__)
@@ -76,15 +87,15 @@ _autoclose_svc = SprintAutoCloseService(approval_service=_approval_svc)
 
 
 class PortfolioCreate(BaseModel):
-    company_id: uuid.UUID
+    # No company_id: the tenant comes from the route/parent (#18846).
     name: str
     description: Optional[str] = None
 
 
-class PortfolioUpdate(BaseModel):
+class PortfolioUpdate(PatchBody):
     name: Optional[str] = None
     description: Optional[str] = None
-    status: Optional[str] = None
+    status: Optional[PlanGroupStatus] = None
 
 
 class PortfolioResponse(BaseModel):
@@ -102,16 +113,16 @@ class PortfolioResponse(BaseModel):
 
 
 class ProgramCreate(BaseModel):
-    company_id: uuid.UUID
+    # No company_id: the tenant comes from the route/parent (#18846).
     portfolio_id: Optional[uuid.UUID] = None
     name: str
     description: Optional[str] = None
 
 
-class ProgramUpdate(BaseModel):
+class ProgramUpdate(PatchBody):
     name: Optional[str] = None
     description: Optional[str] = None
-    status: Optional[str] = None
+    status: Optional[PlanGroupStatus] = None
     portfolio_id: Optional[uuid.UUID] = None
 
 
@@ -140,7 +151,7 @@ class CodeSourceSummary(BaseModel):
 
 
 class ProjectCreate(BaseModel):
-    company_id: uuid.UUID
+    # No company_id: the tenant comes from the route/parent (#18846).
     program_id: Optional[uuid.UUID] = None
     goal_id: Optional[uuid.UUID] = None
     name: str
@@ -152,10 +163,10 @@ class ProjectCreate(BaseModel):
     auto_rollover: Optional[bool] = None
 
 
-class ProjectUpdate(BaseModel):
+class ProjectUpdate(PatchBody):
     name: Optional[str] = None
     description: Optional[str] = None
-    status: Optional[str] = None
+    status: Optional[ProjectWorkStatus] = None
     lead_agent_id: Optional[uuid.UUID] = None
     lead_user_id: Optional[uuid.UUID] = None
     target_date: Optional[date] = None
@@ -193,7 +204,7 @@ class ProjectResponse(BaseModel):
 
 
 class SprintCreate(BaseModel):
-    company_id: uuid.UUID
+    # No company_id: the tenant comes from the route/parent (#18846).
     name: str
     goal_description: Optional[str] = None
     start_date: Optional[date] = None
@@ -203,16 +214,25 @@ class SprintCreate(BaseModel):
     capacity_points: Optional[int] = None
 
 
-class SprintUpdate(BaseModel):
+class SprintUpdate(PatchBody):
+    not_nullable = frozenset({"name", "committed_points", "velocity_actual", "capacity_points"})
+
     name: Optional[str] = None
     goal_description: Optional[str] = None
     start_date: Optional[date] = None
     end_date: Optional[date] = None
-    # status is intentionally absent: use POST /sprints/{id}/start or /close
+    # status is intentionally absent, and refused below: the sprint lifecycle moves it.
     committed_points: Optional[int] = None
     # GH#8474: sprint planning analytics fields
-    velocity_actual: Optional[float] = None
+    velocity_actual: Optional[int] = None
     capacity_points: Optional[int] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _status_is_not_patched(cls, data: object) -> object:
+        if isinstance(data, dict) and "status" in data:
+            raise ValueError("status is managed by the sprint lifecycle; use POST /sprints/{id}/close")
+        return data
 
 
 class SprintResponse(BaseModel):
@@ -242,6 +262,15 @@ class SprintCloseRequest(BaseModel):
 
 
 # ------------------------------------------------------------------ Portfolio routes
+
+
+async def _load_owned_portfolio(portfolio_id: uuid.UUID, session: AsyncSession, ctx: TenantContext) -> LLCPortfolio:
+    """Load a portfolio by id; the same 404 when it is missing or another company's (IDOR guard, #10148)."""
+    result = await session.execute(select(LLCPortfolio).where(LLCPortfolio.id == portfolio_id))
+    portfolio = result.scalar_one_or_none()
+    if portfolio is None or str(portfolio.company_id) != str(ctx.org_id):
+        raise HTTPException(status_code=404, detail="Portfolio not found")
+    return portfolio
 
 
 # Card-enrichment aggregation helpers (#10232): each returns a {parent_id: value} map from ONE grouped query,
@@ -396,13 +425,8 @@ async def update_portfolio(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> LLCPortfolio:
-    result = await session.execute(select(LLCPortfolio).where(LLCPortfolio.id == portfolio_id))
-    portfolio = result.scalar_one_or_none()
-    # IDOR guard (#10148).
-    if portfolio is None or str(portfolio.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Portfolio not found")
-    for field, value in body.model_dump(exclude_none=True).items():
-        setattr(portfolio, field, value)
+    portfolio = await _load_owned_portfolio(portfolio_id, session, ctx)
+    body.apply_to(portfolio)
     await session.commit()
     await session.refresh(portfolio)
     return portfolio
@@ -415,11 +439,8 @@ async def delete_portfolio(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> None:
-    result = await session.execute(select(LLCPortfolio).where(LLCPortfolio.id == portfolio_id))
-    portfolio = result.scalar_one_or_none()
-    # IDOR guard (#10148).
-    if portfolio is None or str(portfolio.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Portfolio not found")
+    portfolio = await load_in_org(session, LLCPortfolio, portfolio_id, ctx.org_id, "Portfolio", lock="delete")
+    await require_empty(session, "programs", LLCProgram.portfolio_id, portfolio_id)
     await session.delete(portfolio)
     await session.commit()
 
@@ -435,9 +456,7 @@ async def list_programs(
     ctx: TenantContext = Depends(require_org_context),
 ) -> List[ProgramResponse]:
     # IDOR guard (#10148): verify the portfolio belongs to the caller's org before listing.
-    pf_row = (await session.execute(select(LLCPortfolio).where(LLCPortfolio.id == portfolio_id))).scalar_one_or_none()
-    if pf_row is None or str(pf_row.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Portfolio not found")
+    await _load_owned_portfolio(portfolio_id, session, ctx)
     result = await session.execute(select(LLCProgram).where(LLCProgram.portfolio_id == portfolio_id))
     programs = list(result.scalars().all())
     counts = await _count_map(session, LLCProject.program_id, LLCProject.id, [p.id for p in programs])
@@ -453,11 +472,9 @@ async def create_program(
     ctx: TenantContext = Depends(require_org_context),
 ) -> LLCProgram:
     # IDOR guard (#10148): verify the portfolio belongs to the caller's org before creating.
-    pf_row = (await session.execute(select(LLCPortfolio).where(LLCPortfolio.id == portfolio_id))).scalar_one_or_none()
-    if pf_row is None or str(pf_row.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Portfolio not found")
+    pf_row = await load_in_org(session, LLCPortfolio, portfolio_id, ctx.org_id, "Portfolio", lock="keep")
     program = LLCProgram(
-        # #10261: derive tenant from the validated parent, never trust body.company_id.
+        # #10261: tenant comes from the path or the validated parent row.
         company_id=pf_row.company_id,
         portfolio_id=portfolio_id,
         name=body.name,
@@ -497,8 +514,9 @@ async def update_program(
     # IDOR guard (#10148).
     if program is None or str(program.company_id) != str(ctx.org_id):
         raise HTTPException(status_code=404, detail="Program not found")
-    for field, value in body.model_dump(exclude_none=True).items():
-        setattr(program, field, value)
+    if body.portfolio_id is not None:  # #12695: a program moves only into a portfolio of its own company
+        await load_in_org(session, LLCPortfolio, body.portfolio_id, ctx.org_id, "Portfolio", lock="keep")
+    body.apply_to(program)
     await session.commit()
     await session.refresh(program)
     return program
@@ -511,11 +529,8 @@ async def delete_program(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> None:
-    result = await session.execute(select(LLCProgram).where(LLCProgram.id == program_id))
-    program = result.scalar_one_or_none()
-    # IDOR guard (#10148).
-    if program is None or str(program.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Program not found")
+    program = await load_in_org(session, LLCProgram, program_id, ctx.org_id, "Program", lock="delete")
+    await require_empty(session, "projects", LLCProject.program_id, program_id)
     await session.delete(program)
     await session.commit()
 
@@ -531,9 +546,7 @@ async def list_projects(
     ctx: TenantContext = Depends(require_org_context),
 ) -> List[ProjectResponse]:
     # IDOR guard (#10148): verify the program belongs to the caller's org before listing.
-    prog = (await session.execute(select(LLCProgram).where(LLCProgram.id == program_id))).scalar_one_or_none()
-    if prog is None or str(prog.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Program not found")
+    await load_in_org(session, LLCProgram, program_id, ctx.org_id, "Program")
     result = await session.execute(select(LLCProject).where(LLCProject.program_id == program_id))
     return await _enrich_projects(session, list(result.scalars().all()))
 
@@ -545,8 +558,7 @@ async def list_company_projects(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> List[ProjectResponse]:
-    """Flat list of all projects in a company (GH#9020 — drives the timeline
-    project picker; also reused by the project browser)."""
+    """Flat list of all projects in a company (GH#9020), for the timeline's project picker and the project browser."""
     # IDOR guard (#10148): reject callers accessing another company's projects.
     if str(company_id) != str(ctx.org_id):
         raise HTTPException(status_code=404, detail="Company not found")
@@ -565,12 +577,12 @@ async def create_project(
     ctx: TenantContext = Depends(require_org_context),
 ) -> LLCProject:
     # IDOR guard (#10148): verify the program belongs to the caller's org before creating.
-    prog = (await session.execute(select(LLCProgram).where(LLCProgram.id == program_id))).scalar_one_or_none()
-    if prog is None or str(prog.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Program not found")
+    prog = await load_in_org(session, LLCProgram, program_id, ctx.org_id, "Program", lock="keep")
     await require_member_targets(session, prog.company_id, body.lead_user_id, body.lead_agent_id)
+    if body.goal_id:
+        await require_company_goal(session, prog.company_id, body.goal_id)
     project = LLCProject(
-        # #10261: derive tenant from the validated parent, never trust body.company_id.
+        # #10261: tenant comes from the path or the validated parent row.
         company_id=prog.company_id,
         program_id=program_id,
         goal_id=body.goal_id,
@@ -622,11 +634,7 @@ async def get_project(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> LLCProject:
-    result = await session.execute(select(LLCProject).where(LLCProject.id == project_id))
-    project = result.scalar_one_or_none()
-    # IDOR guard (#10148).
-    if project is None or str(project.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = await _load_owned_project(project_id, session, ctx)
     return project
 
 
@@ -639,9 +647,7 @@ async def attach_project_repo(
     ctx: TenantContext = Depends(require_org_context),
 ) -> ProjectResponse:
     """Attach a GitHub repo to a project by creating a CodeSource and storing its id (#11129)."""
-    project = (await session.execute(select(LLCProject).where(LLCProject.id == project_id))).scalar_one_or_none()
-    if project is None or str(project.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = await _load_owned_project(project_id, session, ctx)
     # Re-attach: previous source link is overwritten; the old source object is left intact
     # (lifecycle disposal is handled in Phase 2).
     from api.codebase_analytics import source_service  # noqa: PLC0415 — lazy to avoid heavy __init__
@@ -669,9 +675,7 @@ async def detach_project_repo(
     ctx: TenantContext = Depends(require_org_context),
 ) -> ProjectResponse:
     """Unlink the repo from a project; the CodeSource record survives (#11129)."""
-    project = (await session.execute(select(LLCProject).where(LLCProject.id == project_id))).scalar_one_or_none()
-    if project is None or str(project.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = await _load_owned_project(project_id, session, ctx)
     project.code_source_id = None  # unlink only; source survives (deleted on disposal, Phase 2)
     await session.commit()
     await session.refresh(project)
@@ -686,14 +690,9 @@ async def update_project(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> LLCProject:
-    result = await session.execute(select(LLCProject).where(LLCProject.id == project_id))
-    project = result.scalar_one_or_none()
-    # IDOR guard (#10148).
-    if project is None or str(project.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = await _load_owned_project(project_id, session, ctx)
     await require_member_targets(session, project.company_id, body.lead_user_id, body.lead_agent_id)
-    for field, value in body.model_dump(exclude_none=True).items():
-        setattr(project, field, value)
+    body.apply_to(project)
     await session.commit()
     await session.refresh(project)
     return project
@@ -773,8 +772,8 @@ async def _apply_disposal(project: LLCProject, session: AsyncSession, ctx: Tenan
         project.disposal_scheduled_at = datetime.now(timezone.utc) + timedelta(days=policy.retention_days)
         await session.commit()
         return {"result": "scheduled", "disposal_scheduled_at": project.disposal_scheduled_at.isoformat()}
-    await dispose(project, session)
-    await session.commit()
+    removals = await dispose(project, session)
+    await commit_and_drain(session, [removals])  # #20160: unlink only after the commit
     return {"result": "disposed"}
 
 
@@ -827,7 +826,7 @@ async def create_sprint(
     if proj is None or str(proj.company_id) != str(ctx.org_id):
         raise HTTPException(status_code=404, detail="Project not found")
     sprint = LLCSprint(
-        # #10261: derive tenant from the validated parent, never trust body.company_id.
+        # #10261: tenant comes from the path or the validated parent row.
         company_id=proj.company_id,
         project_id=project_id,
         name=body.name,
@@ -858,9 +857,6 @@ async def get_sprint(
     return sprint
 
 
-_LIFECYCLE_STATUSES = frozenset([SprintStatus.ACTIVE, SprintStatus.CLOSED])
-
-
 @router.patch("/sprints/{sprint_id}", response_model=SprintResponse)
 async def update_sprint(
     sprint_id: uuid.UUID,
@@ -874,16 +870,7 @@ async def update_sprint(
     # IDOR guard (#10148).
     if sprint is None or str(sprint.company_id) != str(ctx.org_id):
         raise HTTPException(status_code=404, detail="Sprint not found")
-    if body.status is not None and body.status in _LIFECYCLE_STATUSES:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Status '{body.status.value}' is managed by the sprint lifecycle. "
-                "Use POST /sprints/{id}/close (with an approved SprintCloseRequest) instead."
-            ),
-        )
-    for field, value in body.model_dump(exclude_none=True).items():
-        setattr(sprint, field, value if not hasattr(value, "value") else value.value)
+    body.apply_to(sprint)
     await session.commit()
     await session.refresh(sprint)
     return sprint
@@ -896,11 +883,8 @@ async def delete_sprint(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> None:
-    result = await session.execute(select(LLCSprint).where(LLCSprint.id == sprint_id))
-    sprint = result.scalar_one_or_none()
-    # IDOR guard (#10148).
-    if sprint is None or str(sprint.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Sprint not found")
+    sprint = await load_in_org(session, LLCSprint, sprint_id, ctx.org_id, "Sprint", lock="delete")
+    await release_sprints(session, [sprint_id])
     await session.delete(sprint)
     await session.commit()
     # #13920: drop the KB collection with its entity (post-commit, non-fatal).
@@ -1091,7 +1075,7 @@ async def get_sprint_burndown(
 @router.get("/projects/{project_id}/knowledge")
 async def get_project_knowledge(
     project_id: uuid.UUID,
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(QueryDefaults.DEFAULT_PAGE_SIZE, ge=1, le=200),
     offset: int = Query(0, ge=0),
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),

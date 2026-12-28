@@ -16,7 +16,6 @@ run, since ``forbidden_work`` is deny-only).
 """
 
 import json
-import os
 from typing import List, Optional
 
 from autobot_shared.ai_lines import (
@@ -25,9 +24,10 @@ from autobot_shared.ai_lines import (
     VERIFIED_COMPANY_KEY,
     VERIFIED_USER_KEY,
 )
-from autobot_shared.env_utils import env_int
+from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from orchestration.agent_registry import get_default_agents
 
 logger = get_logger(__name__)
@@ -36,16 +36,20 @@ logger = get_logger(__name__)
 SESSION_ROLE_TTL_SECONDS: int = env_int("AUTOBOT_SESSION_ROLE_TTL_SECONDS", 24 * 3600)
 
 
-# GH#11202, #19957: master switch for the chat approval gate. ON by default: the gate routes tool calls through
-# the LangGraph approval interrupt, which the chat UI renders and resolves through ``POST /chats/{id}/resume``.
-# It is the one path on which a held call can be approved and run; the inline path can only end the turn.
-# ``AUTOBOT_CHAT_APPROVAL_GATE=0`` turns it off.
-def approval_gate_enabled(raw: Optional[str]) -> bool:
-    """The gate's setting from ``AUTOBOT_CHAT_APPROVAL_GATE``: unset means on, only 1/true/yes is on otherwise."""
-    return (raw if raw is not None else "1").strip().lower() in ("1", "true", "yes")
+# GH#11202, #19957, #21843: the chat approval gate's category overlay. ON by default: the session's declared
+# approval categories are read and the SLM baseline categories are mixed in (``with_baseline_categories``), so a call in
+# a gated category is held. It no longer picks the path: chat always takes the plan-only graph path, where a held call
+# is a card the person answers in chat (``POST /chats/{id}/resume``).
+# Only ``AUTOBOT_CHAT_APPROVAL_GATE=0/false/no/off`` turns the overlay off; a blank value or a typo keeps it on.
+CHAT_APPROVAL_GATE_ENV = "AUTOBOT_CHAT_APPROVAL_GATE"
 
 
-CHAT_APPROVAL_GATE_ENABLED: bool = approval_gate_enabled(os.environ.get("AUTOBOT_CHAT_APPROVAL_GATE"))
+def approval_gate_enabled() -> bool:
+    """The gate's setting: on when unset, blank, truthy or unrecognised; off only for 0/false/no/off."""
+    return env_flag(CHAT_APPROVAL_GATE_ENV, True)
+
+
+CHAT_APPROVAL_GATE_ENABLED: bool = approval_gate_enabled()
 
 _KEY = "autobot:session:{session_id}:role"
 _APPROVAL_KEY = "autobot:session:{session_id}:approval_categories"
@@ -82,8 +86,8 @@ def _identity_pairs(scope: "dict | None") -> tuple:
     )
 
 
-#: Request-body keys that name an identity. Readers (trajectory capture, the user's reasoning preference) take
-#: these from ``context``; the body's own value is a client claim, so the overlay replaces it (#16692).
+#: Request-body keys that name an identity. Readers take these from ``context``; the body's own value is a client
+#: claim, so the overlay replaces it (#16692).
 _BODY_USER_KEYS = ("user_id",)
 _BODY_COMPANY_KEYS = ("tenant_id", "org_id")
 
@@ -120,11 +124,12 @@ def overlay_verified_identity(context: "dict | None", scope: "dict | None") -> d
 
     Every reader of the request identity (#16692), each fed only by this overlay or the stamp built from it:
 
-    - ``manager.py:3257`` ``stamp_verified_identity`` -> ``session.metadata`` user_id/org_id (VERIFIED_* keys);
-      read by ``manager.py:3288`` (pre-compact hook), ``llm_handler.py:326`` (trajectory) and ``models.py:515``.
-    - ``manager.py:3259`` / ``:3407-3408`` context ``tenant_id``/``org_id``/``user_id`` (session tenant, stop
-      hook), ``reasoning_kwargs.py:38`` (``ctx.context`` preference lookup): overlaid here, never the body's.
-    - ``manager.py:3262`` -> ``llm_handler.py:746`` ``session.metadata["company_id"]``: VERIFIED_COMPANY_KEY.
+    - ``manager.py`` ``stamp_verified_identity`` -> ``session.metadata`` user_id/org_id (VERIFIED_* keys);
+      no turn reads them back (#23822): ``repo_tests/chat_session_identity_reads_23822_test.py``.
+    - ``turn_identity.py`` (#23822): the turn's VERIFIED_USER_KEY / VERIFIED_COMPANY_KEY, for the knowledge and memory
+      reads, the company's prompt text, past questions, the stop hook's save and the pre-compact hook.
+    - ``reasoning_kwargs.py`` (saved reasoning effort): VERIFIED_USER_KEY (#23892).
+    - ``manager.py`` also writes ``session.metadata["company_id"]``: VERIFIED_COMPANY_KEY.
     - ``tool_handler.py:2543,2546`` LLC tools: VERIFIED_COMPANY_KEY / VERIFIED_USER_KEY.
     - ``graph.py:281`` / ``attachment_context.py:409`` (resume): same overlay on the checkpointed context.
     - ``orchestrator.py:807,925``, ``workflow_planner.py:347-348``, ``workflow_planning.py:253``: read
@@ -174,8 +179,8 @@ def apply_auth_role(context: "dict | None", role: Optional[str], scope: "dict | 
 def stamp_verified_identity(metadata: dict, context: "dict | None") -> None:
     """Record the AUTHENTICATED principal on session *metadata*, replacing whatever a prior turn left (#18825).
 
-    ``metadata["user_id"]`` / ``["org_id"]`` bound the memory-graph owner scope (L2 context, trajectory reads), so
-    they come from the verified keys ``apply_auth_role`` overlaid -- never the request's own ``user_id`` /
+    A record of who the latest turn was; a running turn reads its own context instead (#23822). The values
+    come from the verified keys ``apply_auth_role`` overlaid -- never the request's own ``user_id`` /
     ``org_id``. A turn with no verified principal (or no context) writes ``""``: the scope fails closed rather
     than inheriting the previous turn's identity.
     """
@@ -237,7 +242,7 @@ class SessionRoleService(AsyncRedisClientMixin):
             raw = await redis.get(_KEY.format(session_id=session_id))
             if raw is None:
                 return None
-            return raw.decode() if isinstance(raw, bytes) else str(raw)
+            return decode_redis_value(raw)
         except Exception as exc:  # defensive; resolution must never break chat
             logger.warning("session_role.get failed for session=%s: %s", session_id, exc)
             return None
@@ -276,7 +281,7 @@ class SessionRoleService(AsyncRedisClientMixin):
         raw = await redis.get(_APPROVAL_KEY.format(session_id=session_id))
         if not raw:
             return []
-        return list(json.loads(raw.decode() if isinstance(raw, bytes) else raw))
+        return list(json.loads(decode_redis_value(raw)))
 
     async def get_approval_categories(self, session_id: str) -> List[str]:
         """Return the session's declared approval categories (never raises into chat)."""

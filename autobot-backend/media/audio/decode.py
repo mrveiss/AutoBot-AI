@@ -14,23 +14,31 @@ PCM WAV (8/16/24/32-bit) is decoded here with the stdlib. Every other container 
 including the webm/matroska a browser ``MediaRecorder`` produces -- is first
 converted to a 16 kHz mono PCM WAV by the existing hardened
 :class:`~media.audio.ffmpeg_service.FFmpegService`, then takes the same WAV path.
+
+A short clip is returned as samples. A longer recording stays on disk and is transcribed piece by piece
+(:mod:`media.audio.chunked_transcription`); it has no length limit (#23731).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import math
 import os
-import tempfile
 import wave
+from typing import AsyncIterator
 
 import numpy as np
 
-from autobot_shared.audio_params import STT_CHANNELS, STT_SAMPLE_RATE, AudioFormat, describe_wav
+from autobot_shared.audio_params import STT_CHANNELS, STT_SAMPLE_RATE
+from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from media.audio.disk_reserve import DecodingStalledError, MediaLimitError, require_disk_reserve
 from media.audio.ffmpeg_service import get_ffmpeg_service
+from media.audio.wav_reader import open_wav
+from media.audio.work_dir import decode_work_dir
 
 logger = get_logger(__name__)
 
@@ -44,13 +52,27 @@ _MAGIC = (
     (b"fLaC", 0, ".flac"),
     (b"ID3", 0, ".mp3"),
     (b"\xff\xfb", 0, ".mp3"),
+    (b"\xff\xfa", 0, ".mp3"),
+    (b"\xff\xf3", 0, ".mp3"),
+    (b"\xff\xf2", 0, ".mp3"),
     (b"ftyp", 4, ".m4a"),
 )
 
-#: ffmpeg writes ``pcm_s16le``: 2 bytes per sample.
-_DECODED_SAMPLE_BYTES = 2
+#: RIFF form type at offset 8 -> suffix.
+_RIFF_FORMS = {b"WAVE": ".wav", b"AVI ": ".avi"}
+
+#: Opus' lowest rate: a container is only taken for a short clip when it would be one even at this rate. Decoding a
+#: clip once too often is cheap. A rarer codec, or long silence, can go lower; such a small file is taken whole.
+_LOWEST_OPUS_BITS_PER_SECOND = 6000
+
+#: Above the top rate of the usual lossy codecs: a file over the clip limit even at this rate is not a clip.
+_HIGHEST_USUAL_BITS_PER_SECOND = 320_000
 
 _INT_DTYPES = {1: (np.uint8, 128.0, 128.0), 2: (np.int16, 0.0, 32768.0), 4: (np.int32, 0.0, 2147483648.0)}
+
+
+class UndecodableAudioError(ValueError):
+    """The bytes are not audio that can be decoded."""
 
 
 class NotPcmWavError(ValueError):
@@ -58,78 +80,111 @@ class NotPcmWavError(ValueError):
 
 
 def decode_audio_bytes(data: bytes, target_rate: int = STT_SAMPLE_RATE) -> np.ndarray:
-    """Decode PCM WAV *data* to mono float32 at *target_rate* (synchronous).
+    """Decode PCM WAV *data*, RIFF or RF64, to mono float32 at *target_rate* (synchronous).
 
     Raises :class:`NotPcmWavError` for anything else; use
-    :func:`decode_audio_bytes_async` to accept any container.
+    :func:`decoded_audio` to accept any container.
     """
     try:
-        fmt = describe_wav(data)
-    except ValueError as exc:
+        with open_wav(io.BytesIO(data)) as wav:
+            channels, width, rate = wav.getnchannels(), wav.getsampwidth(), wav.getframerate()
+            raw = wav.readframes(wav.getnframes())
+    except (wave.Error, EOFError) as exc:
         raise NotPcmWavError(UNDECODABLE_MESSAGE) from exc
-    if fmt.sample_rate <= 0 or fmt.channels <= 0 or fmt.sample_width not in (1, 2, 3, 4):
+    if rate <= 0 or channels <= 0 or width not in (1, 2, 3, 4):
         raise NotPcmWavError(UNDECODABLE_MESSAGE)
-    return _decode_pcm_wav(data, fmt, target_rate)
+    samples = _to_float(raw[: len(raw) - len(raw) % (width * channels)], width)
+    return _resample(samples.reshape(-1, channels).mean(axis=1), rate, target_rate).astype(np.float32)
 
 
-async def decode_audio_bytes_async(data: bytes, target_rate: int = STT_SAMPLE_RATE) -> np.ndarray:
-    """Decode any supported container to mono float32 at *target_rate*; ``ValueError`` otherwise."""
+def _pcm_wav_seconds(data: bytes) -> float | None:
+    """Seconds a PCM WAV header states and the bytes really hold; None when not one, or it states none."""
     try:
-        return await asyncio.to_thread(decode_audio_bytes, data, target_rate)
-    except NotPcmWavError:
-        pass
-    return await _transcode_then_decode(data, target_rate)
+        with open_wav(io.BytesIO(data)) as wav:
+            if wav.getsampwidth() not in (1, 2, 3, 4):
+                return None
+            return wav_duration_seconds(wav, file_bytes=len(data)) or None
+    except (wave.Error, EOFError):
+        return None
 
 
-async def _transcode_then_decode(data: bytes, target_rate: int) -> np.ndarray:
-    """ffmpeg -> 16 kHz mono PCM WAV in a temp file -> the stdlib WAV path."""
-    suffix = _sniff_suffix(data)
-    in_fd, in_path = tempfile.mkstemp(suffix=suffix, prefix="upload_")
-    out_fd, out_path = tempfile.mkstemp(suffix=".wav", prefix="decoded_")
-    os.close(out_fd)
+def may_exceed_clip_limit(data: bytes) -> bool:
+    """False when *data* is taken to be a short clip: by its WAV header, else by its size at Opus' lowest rate."""
+    seconds = _pcm_wav_seconds(data)
+    if seconds is None:
+        seconds = len(data) * 8 / _LOWEST_OPUS_BITS_PER_SECOND
+    return seconds > float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS"))
+
+
+def too_large_for_a_clip(data: bytes) -> bool:
+    """True when *data* holds more than the clip limit even at a high bitrate; for audio of unknown length."""
+    return len(data) * 8 / _HIGHEST_USUAL_BITS_PER_SECOND > float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS"))
+
+
+@contextlib.asynccontextmanager
+async def decoded_audio(data: bytes, target_rate: int = STT_SAMPLE_RATE) -> AsyncIterator[np.ndarray | str]:
+    """*data* (any supported container) as samples for a short clip, else as the path of a WAV on disk.
+
+    Short means at most ``AUTOBOT_AUDIO_DECODE_MAX_SECONDS``. The WAV (mono 16-bit at *target_rate*) is removed
+    on exit. Raises :class:`UndecodableAudioError`, or ``MediaLimitError`` for a full disk, too long a
+    recording or a decoder that stalls.
+    """
+    limit = float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS"))
+    stated = _pcm_wav_seconds(data)
+    if stated is not None and stated <= limit:
+        yield await asyncio.to_thread(decode_audio_bytes, data, target_rate)
+        return
+    with decode_work_dir() as work_dir:
+        wav_path = await _decode_to_wav(data, work_dir, target_rate)
+        with open_wav(wav_path) as wav:
+            seconds = wav_duration_seconds(wav, file_bytes=os.path.getsize(wav_path))
+        if seconds > limit:
+            yield wav_path
+        else:
+            yield await asyncio.to_thread(_read_clip, wav_path, target_rate)
+
+
+def _read_clip(wav_path: str, target_rate: int) -> np.ndarray:
+    with open(wav_path, "rb") as fh:
+        return decode_audio_bytes(fh.read(), target_rate)
+
+
+def _write_source(path: str, data: bytes) -> None:
+    require_disk_reserve(os.path.dirname(path), len(data))
+    with open(path, "wb") as fh:
+        fh.write(data)
+
+
+async def _decode_to_wav(data: bytes, work_dir: str, target_rate: int) -> str:
+    """ffmpeg -> mono PCM WAV inside *work_dir*; :class:`UndecodableAudioError` for audio it cannot decode."""
+    suffix = sniff_suffix(data)
+    source, wav_path = os.path.join(work_dir, f"upload{suffix}"), os.path.join(work_dir, "decoded.wav")
     try:
-        with os.fdopen(in_fd, "wb") as fh:
-            fh.write(data)
-        max_seconds = float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS"))
-        await get_ffmpeg_service().extract_audio(
-            in_path,
-            out_path,
-            sample_rate=target_rate,
-            channels=STT_CHANNELS,
-            max_duration=max_seconds + 1.0,  # one second of slack: longer output means "too long", not "cut"
-        )
-        _check_output_bounds(out_path, target_rate, max_seconds)
-        with open(out_path, "rb") as fh:
-            wav_bytes = fh.read()
-        return await asyncio.to_thread(decode_audio_bytes, wav_bytes, target_rate)
-    except (RuntimeError, OSError, ValueError, asyncio.TimeoutError) as exc:
+        await asyncio.to_thread(_write_source, source, data)
+        await get_ffmpeg_service().extract_audio(source, wav_path, sample_rate=target_rate, channels=STT_CHANNELS)
+        if not os.path.exists(wav_path):
+            raise RuntimeError("ffmpeg wrote no audio")
+    except MediaLimitError:
+        raise
+    except asyncio.TimeoutError as exc:
+        logger.warning("Audio transcode stalled (%s): %s", suffix, exc)
+        raise DecodingStalledError() from None
+    except (RuntimeError, OSError, ValueError) as exc:
         logger.warning("Audio transcode failed (%s): %s", suffix, exc, exc_info=True)
-        raise ValueError(UNDECODABLE_MESSAGE) from None
-    finally:
-        for path in (in_path, out_path):
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
+        raise UndecodableAudioError(UNDECODABLE_MESSAGE) from None
+    return wav_path
 
 
-def _check_output_bounds(out_path: str, target_rate: int, max_seconds: float) -> None:
-    """Refuse a transcoded WAV over the byte cap or longer than *max_seconds*, before reading it."""
-    size = os.stat(out_path).st_size
-    byte_cap = int(env("AUTOBOT_AUDIO_DECODE_MAX_OUTPUT_BYTES"))
-    if size > byte_cap:
-        raise ValueError(f"Decoded audio is {size} bytes, over the {byte_cap}-byte cap")
-    seconds = size / (target_rate * STT_CHANNELS * _DECODED_SAMPLE_BYTES)
-    if seconds > max_seconds:
-        raise ValueError(f"Decoded audio is {seconds:.0f}s, over the {max_seconds:.0f}s cap")
-
-
-def _sniff_suffix(data: bytes) -> str:
+def sniff_suffix(data: bytes) -> str:
     """Temp-file suffix for the container *data* appears to be; ``ValueError`` if unknown."""
+    if data[:4] == b"RF64" and data[8:12] == b"WAVE":
+        return ".wav"
+    if data[:4] == b"RIFF" and data[8:12] in _RIFF_FORMS:
+        return _RIFF_FORMS[data[8:12]]
     for magic, offset, suffix in _MAGIC:
         if data[offset : offset + len(magic)] == magic:
             return suffix
-    raise ValueError(UNDECODABLE_MESSAGE)
+    raise UndecodableAudioError(UNDECODABLE_MESSAGE)
 
 
 def _to_float(raw: bytes, width: int) -> np.ndarray:
@@ -140,16 +195,6 @@ def _to_float(raw: bytes, width: int) -> np.ndarray:
         return ((value ^ 0x800000) - 0x800000) / 8388608.0
     dtype, offset, scale = _INT_DTYPES[width]
     return (np.frombuffer(raw, dtype=dtype).astype(np.float64) - offset) / scale
-
-
-def _decode_pcm_wav(data: bytes, fmt: AudioFormat, target_rate: int) -> np.ndarray:
-    """PCM WAV -> mono float32 in [-1, 1], resampled to *target_rate*."""
-    with wave.open(io.BytesIO(data), "rb") as wav:
-        raw = wav.readframes(wav.getnframes())
-    frame_bytes = fmt.sample_width * fmt.channels
-    samples = _to_float(raw[: len(raw) - len(raw) % frame_bytes], fmt.sample_width)
-    mono = samples.reshape(-1, fmt.channels).mean(axis=1)
-    return _resample(mono, fmt.sample_rate, target_rate).astype(np.float32)
 
 
 def _resample(samples: np.ndarray, source_rate: int, target_rate: int) -> np.ndarray:

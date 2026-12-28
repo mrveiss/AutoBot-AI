@@ -43,7 +43,7 @@ _STAGE_FNS = (
     "stage_cache_usable",
 )
 _STUBS = (
-    "RED=; CLR=; EXIT_CODE=0; ALLOW_UNRUNNABLE=0; ALLOW_TIMEOUT=0; STAGE_CLEAN=1\n"
+    "RED=; CLR=; EXIT_CODE=0; ALLOW_UNRUNNABLE=0; ALLOW_TIMEOUT=0; STRICT_TIMEOUT=0; STAGE_CLEAN=1\n"
     "STAGE_PIDS=(); STAGE_LOGS=(); STAGE_NAMES=(); STAGE_KEYS=(); STAGE_STARTS=(); MAX_BUDGET=60\n"
     'log() { echo "LOG $*" >&2; }\n'
     "machine_slot_wait() { :; }\n"
@@ -316,12 +316,11 @@ def _guards(
     tmp_path: Path,
     *,
     guard: str = "pass",
-    repin: str = "print('OK')",
     python: str = sys.executable,
     pushed_list: str | None = None,
     tree_list: bool = True,
 ) -> subprocess.CompletedProcess[str]:
-    """The hook's own run_fast_guards; `timeout` answers 124 for a repin given `raise TimeoutError`.
+    """The hook's own run_fast_guards (the guard-test leg, opt-in since #21329).
 
     *pushed_list* replaces the list in a further commit, which becomes the pushed `local_sha`;
     an empty string removes the file from that commit, and *tree_list* then decides whether an
@@ -340,15 +339,12 @@ def _guards(
         if pushed_list == "" and tree_list:
             target.write_text(_GUARD_LIST.read_text(encoding="utf-8"), encoding="utf-8")
     (repo / _guard_list()[0]).write_text(f"def test_x():\n    {guard}\n", encoding="utf-8")
-    (repo / "scripts" / "repin_reach_floors.py").write_text(repin + "\n", encoding="utf-8")
     script = "\n".join(
         [
             _STUBS,
             f"REPO_ROOT={repo}; PYTEST_PYTHON={python}; MAX_BUDGET=60; local_sha={head}",
             f"FAST_GUARD_LIST={_GUARD_LIST_REL}",
             "pytest_xdist_args() { :; }; failure_excerpt() { printf '%s\\n' \"$1\" | tail -5; }",
-            'timeout() { shift 3; if [[ "$*" == *repin* ]] && grep -q TimeoutError scripts/repin_reach_floors.py; '
-            'then return 124; fi; "$@"; }',
             _fn("did_not_run"),
             _fn("could_not_run"),
             _fn("machine_slot_clock"),
@@ -363,6 +359,56 @@ def _guards(
     return subprocess.run(
         ["bash", "-c", script], cwd=repo, capture_output=True, text=True, check=False, env=isolated_git_env()
     )
+
+
+def _floors(
+    tmp_path: Path,
+    *,
+    repin: str = "print('OK')",
+    source: str = "declare(x)\n",
+    name: str = "g_guard.py",
+    decoy: str = "",
+    changed_only: str = "",
+    budget_arg: str = "",
+    strict: bool = False,
+) -> tuple[subprocess.CompletedProcess[str], str]:
+    """The hook's own run_reach_floor_check over a push that adds one .py file holding *source*.
+
+    The stub script is `repin`; `timeout` answers 124 for one that says TimeoutError and records the budget it was
+    given in budget.txt. *decoy* is a second file that declares a floor and is in the commit but not in the
+    changed list *changed_only* (when set); *budget_arg* is the third argument of the check. Returns the run and
+    the argv the stub received ("" when it never ran).
+    """
+    repo, base, _ = _gate_repo(tmp_path)
+    (repo / name).write_text(source, encoding="utf-8")
+    if decoy:
+        (repo / decoy).write_text("declare(y)\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "guard")
+    head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    changed = changed_only or git(repo, "diff", "--name-only", f"{base}..{head}").stdout
+    stub = "import sys; open('argv.txt', 'w').write(' '.join(sys.argv[1:]))\n" + repin + "\n"
+    (repo / "scripts" / "repin_reach_floors.py").write_text(stub, encoding="utf-8")
+    script = "\n".join(
+        [
+            _STUBS,
+            "STRICT_TIMEOUT=1" if strict else "STRICT_TIMEOUT=0",  # AUTOBOT_PREPUSH_STRICT_TIMEOUT (#21329)
+            f"REPO_ROOT={repo}; PYTEST_PYTHON={sys.executable}; MAX_BUDGET=60; local_sha={head}",
+            'timeout() { echo "$3" > budget.txt; shift 3; if grep -q TimeoutError scripts/repin_reach_floors.py; then return 124; fi; "$@"; }',
+            _fn("did_not_run"),
+            _fn("could_not_run"),
+            _fn("stage_budget"),
+            _fn("reach_floor_inputs_changed"),
+            _fn("run_reach_floor_check"),
+            f'run_reach_floor_check {base} "{changed}" {budget_arg}',
+            'echo "exit=$EXIT_CODE clean=$STAGE_CLEAN"',
+        ]
+    )
+    done = subprocess.run(
+        ["bash", "-c", script], cwd=repo, capture_output=True, text=True, check=False, env=isolated_git_env()
+    )
+    argv = repo / "argv.txt"
+    return done, (argv.read_text(encoding="utf-8") if argv.exists() else "")
 
 
 #: Guards added 2026-10-25: each caught a real failure that day.
@@ -393,10 +439,21 @@ class TestFastGate:
     def test_every_branch_runs_only_the_fast_gate(self, tmp_path: Path) -> None:
         for branch in ("issue-x", "train-x"):
             done = _push(tmp_path / branch, branch)
-            assert f"fast gate: {len(_guard_list())} guard tests + reach-floor pins" in done.stderr, done.stderr[-3000:]
-            assert f"fast guards locally: {len(_guard_list())} guard file(s) pass" in done.stderr, done.stderr[-3000:]
+            assert "fast gate: reach-floor pins for changed guards only" in done.stderr, done.stderr[-3000:]
+            # #21329: the guard pytest is CI's short-check; the fixture changes no floor-declaring file.
+            assert "fast guards" not in done.stderr and "guard file(s) pass" not in done.stderr, done.stderr[-3000:]
+            assert "reach floors: skipped" in done.stderr, done.stderr[-3000:]
             assert "pytest selection" not in done.stderr and "pytest selected" not in done.stderr
             assert done.returncode == 0, done.stderr[-3000:]
+
+    def test_the_guard_leg_is_opt_in_and_the_default_path_never_runs_it(self, tmp_path: Path) -> None:
+        """#21329: CI's short-check runs fast_guard_tests.txt on every PR, so the default push does not."""
+        assert '[ "$guards_here" != "1" ] || run_fast_guards' in _SOURCE
+        assert _SOURCE.count("run_fast_guards\n") == 1, "the guard leg has a second, unconditional caller"
+        opted_in = _push(tmp_path, "issue-x", AUTOBOT_PREPUSH_GUARDS="1")
+        tail = opted_in.stderr[-3000:]
+        assert f"fast guards locally: {len(_guard_list())} guard file(s) pass" in tail, tail
+        assert opted_in.returncode == 0, tail
 
     def test_the_opt_in_runs_the_full_local_suites(self, tmp_path: Path) -> None:
         done = _push(tmp_path, "issue-x", AUTOBOT_PREPUSH_FULL="1")
@@ -454,12 +511,12 @@ class TestFastGate:
         assert "exit=1" in done.stdout and "FAIL fast guards failed" in done.stderr
 
     def test_a_repin_crash_blocks(self, tmp_path: Path) -> None:
-        done = _guards(tmp_path, repin="raise SystemExit(1)")
+        done, _ = _floors(tmp_path, repin="raise SystemExit(1)")
         assert "exit=1" in done.stdout and "crashed (exit 1)" in done.stderr
 
     def test_a_repin_exit_2_passes_but_is_never_cached_and_names_the_unmeasured(self, tmp_path: Path) -> None:
         repin = "import sys; print('ERROR: 1 guard module(s) failed to import: g', file=sys.stderr); sys.exit(2)"
-        done = _guards(tmp_path, repin=repin)
+        done, _ = _floors(tmp_path, repin=repin)
         # The push passes (exit 0) but the stage is unclean, so stage_exit returns 3: never cached.
         assert "exit=0 clean=0" in done.stdout, done.stderr
         assert (
@@ -468,18 +525,76 @@ class TestFastGate:
         )
 
     def test_a_repin_exit_1_with_stale_lines_is_stale_not_a_crash(self, tmp_path: Path) -> None:
-        done = _guards(tmp_path, repin="print('STALE x'); raise SystemExit(1)")
+        done, _ = _floors(tmp_path, repin="print('STALE x'); raise SystemExit(1)")
         assert "reach floors are stale" in done.stderr and "crashed" not in done.stderr
 
     def test_a_floor_stale_only_on_the_base_warns_and_does_not_block(self, tmp_path: Path) -> None:
-        done = _guards(tmp_path, repin="print('BASE-STALE x: grew on main')")
+        done, _ = _floors(tmp_path, repin="print('BASE-STALE x: grew on main')")
         assert "exit=0" in done.stdout, done.stderr
         assert "reach floors stale on main, not blocking this push: 1" in done.stderr
 
     def test_a_repin_stale_line_blocks(self, tmp_path: Path) -> None:
-        done = _guards(tmp_path, repin="print('STALE x')")
+        done, _ = _floors(tmp_path, repin="print('STALE x')")
         assert "exit=1" in done.stdout and "reach floors are stale" in done.stderr
 
-    def test_a_repin_timeout_is_did_not_run(self, tmp_path: Path) -> None:
-        done = _guards(tmp_path, repin="raise TimeoutError")
-        assert "exit=1 clean=0" in done.stdout and "DID NOT RUN" in done.stderr
+    def test_a_repin_timeout_warns_and_does_not_block_by_default(self, tmp_path: Path) -> None:
+        done, _ = _floors(tmp_path, repin="raise TimeoutError")  # #21329: CI enforces the pins; never cached
+        assert "exit=0 clean=0" in done.stdout and "CI is the gate" in done.stderr, done.stderr
+        strict, _ = _floors(tmp_path / "s", repin="raise TimeoutError", strict=True)
+        assert "exit=1 clean=0" in strict.stdout and "DID NOT RUN" in strict.stderr
+
+    def test_the_floor_check_is_scoped_to_the_pushed_range_and_changed_guards(self, tmp_path: Path) -> None:
+        """#21329: the base and the pushed sha reach the script, which then measures only the changed guards."""
+        done, argv = _floors(tmp_path)
+        assert "exit=0" in done.stdout, done.stderr
+        assert re.fullmatch(r"--check --changed-since [0-9a-f]{40} --head [0-9a-f]{40} --changed-only", argv), argv
+
+    def test_a_path_with_glob_characters_is_matched_literally(self, tmp_path: Path) -> None:
+        """A changed `g[1].py` must not match the unchanged, floor-declaring `g1.py` as a glob pathspec would."""
+        done, argv = _floors(
+            tmp_path,
+            repin="print('STALE x')",
+            source="X = 1\n",
+            name="g[1].py",
+            decoy="g1.py",
+            changed_only="g[1].py\n",
+        )
+        assert argv == "", "the check ran: g[1].py was read as a glob and matched g1.py"
+        assert "exit=0" in done.stdout and "reach floors: skipped" in done.stderr, done.stderr
+
+    def test_a_literal_path_that_declares_a_floor_still_runs_the_check(self, tmp_path: Path) -> None:
+        done, argv = _floors(tmp_path, name="g[1].py")
+        assert argv.startswith("--check"), done.stderr
+
+    def test_the_floor_check_gets_the_full_budget_by_default(self, tmp_path: Path) -> None:
+        done, _ = _floors(tmp_path)
+        assert (tmp_path / "repo" / "budget.txt").read_text(encoding="utf-8").strip() == "60", done.stderr
+
+    def test_the_opt_in_path_gives_the_floor_check_the_remaining_budget(self, tmp_path: Path) -> None:
+        """#17641: the guard leg and the floor leg share one MAX_BUDGET; the caller passes what is left."""
+        done, _ = _floors(tmp_path, budget_arg="75")
+        assert (tmp_path / "repo" / "budget.txt").read_text(encoding="utf-8").strip() == "75", done.stderr
+
+    def test_the_remaining_budget_is_max_less_elapsed_with_a_floor_of_60s(self, tmp_path: Path) -> None:
+        def left(max_budget: int, start: int, now: int) -> str:
+            uptime = tmp_path / f"uptime_{max_budget}_{start}_{now}"
+            uptime.write_text(f"{now}.50 1.00\n", encoding="utf-8")
+            script = "\n".join(
+                [
+                    _fn("machine_slot_clock"),
+                    _fn("reach_floor_budget"),
+                    f"MAX_BUDGET={max_budget}",
+                    f"reach_floor_budget {start}",
+                ]
+            )
+            env = {**isolated_git_env(), "AUTOBOT_MACHINE_SLOT_UPTIME": str(uptime)}
+            return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False, env=env).stdout
+
+        assert left(600, 1000, 1000) == "600"  # default path: nothing used
+        assert left(600, 1000, 1200) == "400"  # guard leg took 200 s
+        assert left(600, 1000, 1590) == "60"  # a slow first leg cannot starve the pins below the floor
+
+    def test_a_push_changing_no_floor_declaring_file_skips_the_floor_check(self, tmp_path: Path) -> None:
+        done, argv = _floors(tmp_path, repin="print('STALE x')", source="X = 1\n")
+        assert argv == "", "the check ran although no changed .py declares a floor"
+        assert "exit=0" in done.stdout and "reach floors: skipped" in done.stderr, done.stderr

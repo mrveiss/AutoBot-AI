@@ -1,0 +1,12 @@
+# The ONE declaration of what the SLM locale generator reads besides this package (#22744). One repo-relative path
+# per line; a trailing slash is a directory. Read by scripts/gen-locales.sh (verify and optional delivery), by
+# services/slm_locale_inputs.py (self-sync), by the shared ansible task slm_locales.yml, by sync-frontend.sh and by
+# bootstrap-slm.sh -- add a path here, never in a copy of this list. The generator imports
+# autobot_shared.locale_tree, so that module and its import closure (__init__ -> python_floor) are listed as FILE
+# entries: a file entry never deletes siblings,
+# so a node's own autobot_shared (egg-info, pycache, the backend's code) is never mirrored.
+scripts/lift_locale_translations.py
+autobot-frontend/src/i18n/locales/
+autobot_shared/__init__.py
+autobot_shared/python_floor.py
+autobot_shared/locale_tree.py

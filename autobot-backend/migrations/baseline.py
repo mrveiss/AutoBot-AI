@@ -130,6 +130,24 @@ INDEX_MARKERS: dict[str, tuple[tuple[str, str], ...]] = {
     "20261124_123": (("approvals", "uq_approvals_pending_stale_sync_files_cleanup"),),
     "20261124_124": (("approvals", "uq_approvals_pending_chat_company"),),
     "20261124_125": (("approvals", "uq_approvals_pending_workflow_grant_remap"),),
+    # renumbered from 20261124_127 onto 20261215_132 (#23230); left in its old slot so the two PRs merge cleanly.
+    # Out of id order on purpose: every reader looks a revision up by key, none iterates this dict in order.
+    "20261216_133": (("approvals", "uq_approvals_pending_code_graph_unscoped_delete"),),
+    "20261220_134": (("approvals", "uq_approvals_pending_log_env_override_purge"),),
+    "20261221_135": (("approvals", "uq_approvals_pending_transcriber_store_relocate"),),
+    "20261221_136": (("approvals", "uq_approvals_pending_source_code_graph_cleanup"),),
+    "20261225_139": (
+        ("approvals", "uq_approvals_pending_secret_duplicate_cleanup"),  # pragma: allowlist secret
+        ("approvals", "uq_approvals_pending_category_stale_ids"),
+    ),
+    "20261226_140": (("approvals", "uq_approvals_pending_transcriber_leftover_audio"),),
+    "20261205_129": (("approvals", "uq_approvals_pending_kb_sync_removal"),),
+    "20261208_130": (
+        ("secrets", "ix_secrets_owner_scope"),
+        ("llc_work_products", "ix_llc_work_products_work_item_created"),
+    ),
+    # the column alone would stamp 132 applied on a schema that has it without the (path, generation) index
+    "20261215_132": (("llc_workspace_leases", "uq_llc_workspace_leases_path_generation"),),
 }
 
 # Structural markers for constraint-only revisions: they create no table and no column, so the AST probe sees
@@ -141,6 +159,17 @@ INDEX_MARKERS: dict[str, tuple[tuple[str, str], ...]] = {
 # without it, which this marker reports as absent -- accurate, and the app creates it once they are resolved.
 CONSTRAINT_MARKERS: dict[str, tuple[tuple[str, str], ...]] = {
     "20261120_117": (("secrets", "uq_secrets_owner_vault_name"),),
+}
+
+# Same for trigger-only revisions, as ``(table, trigger)``. #22004: without it adoption stamped a database whose
+# audit rows nothing protects. Checked before the fast path too, which cannot see a trigger.
+TRIGGER_MARKERS: dict[str, tuple[tuple[str, str], ...]] = {
+    "20261227_141": (
+        ("audit_logs", "audit_logs_guard_rows"),
+        ("audit_logs", "audit_logs_guard_truncate"),
+        ("audit_chain_anchors", "audit_chain_anchors_guard_rows"),
+        ("audit_chain_anchors", "audit_chain_anchors_guard_truncate"),
+    ),
 }
 
 # applied_status() result for a revision whose artifacts are partially
@@ -165,6 +194,7 @@ class DbFacts:
     column_types: dict[tuple[str, str], str] = field(default_factory=dict)
     indexes: set[tuple[str, str]] = field(default_factory=set)
     constraints: set[tuple[str, str]] = field(default_factory=set)
+    triggers: set[tuple[str, str]] = field(default_factory=set)
     version_rows: list[str] = field(default_factory=list)
 
 
@@ -247,6 +277,11 @@ async def inspect_database(url: str) -> DbFacts:
                 "SELECT table_name, constraint_name FROM information_schema.table_constraints "
                 "WHERE table_schema = 'public'",
             )
+            facts.triggers = await _fetch_pairs(
+                conn,
+                "SELECT c.relname, t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid "
+                "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND NOT t.tgisinternal",
+            )
             if "alembic_version" in facts.tables:
                 stamped = await conn.execute(text("SELECT version_num FROM alembic_version"))
                 facts.version_rows = [r[0] for r in stamped]
@@ -270,6 +305,7 @@ def applied_status(rev: str, artifacts: dict[str, Artifacts], facts: DbFacts):
             checks.append(facts.column_types.get((table, column)) == "timestamp with time zone")
     checks.extend((t, i) in facts.indexes for t, i in INDEX_MARKERS.get(rev, ()) if t in facts.tables)
     checks.extend((t, c) in facts.constraints for t, c in CONSTRAINT_MARKERS.get(rev, ()) if t in facts.tables)
+    checks.extend((t, g) in facts.triggers for t, g in TRIGGER_MARKERS.get(rev, ()) if t in facts.tables)
     if not checks:
         return None
     if all(checks):
@@ -468,13 +504,13 @@ def _adopt(script, facts: DbFacts, url: str, dry_run: bool) -> int:
     if len(head) != 1:
         return _refuse(EXIT_ERROR, f"migration chain has {len(head)} heads: {head}")
 
-    if autogenerate_diff_empty(url):
+    statuses = {rev: applied_status(rev, artifacts, facts) for rev in artifacts}
+    if all(statuses.get(rev) in (True, None) for rev in TRIGGER_MARKERS) and autogenerate_diff_empty(url):
         logger.info("Schema matches head models exactly — stamping head %s.", head[0])
         if not dry_run:
             asyncio.run(stamp_revision(url, head[0]))
         return EXIT_OK
 
-    statuses = {rev: applied_status(rev, artifacts, facts) for rev in artifacts}
     candidate = find_candidate(script, statuses)
     if candidate is None:
         partial = sorted(r for r, s in statuses.items() if s == PARTIAL)

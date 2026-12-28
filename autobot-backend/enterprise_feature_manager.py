@@ -17,6 +17,7 @@ from typing import Any, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import AgentThresholds, CircuitBreakerDefaults
 
 logger = get_logger(__name__)
 
@@ -254,7 +255,7 @@ class EnterpriseFeatureManager:
                     "research_timeout_seconds": 30,
                     "max_concurrent_research": 3,
                     "research_sources": ["web", "manuals", "knowledge_base"],
-                    "quality_threshold": 0.7,
+                    "quality_threshold": AgentThresholds.QUALITY_THRESHOLD,
                 },
                 health_check_endpoint="/api/research/health",
             ),
@@ -668,10 +669,9 @@ class EnterpriseFeatureManager:
     async def _enable_graceful_degradation(self, feature: EnterpriseFeature) -> Dict[str, Any]:
         """Enable graceful degradation and failover"""
         try:
-            # Initialize circuit breakers
             circuit_breaker_config = {
-                "failure_threshold": 5,
-                "recovery_timeout": 60,
+                "failure_threshold": CircuitBreakerDefaults.DEFAULT_FAILURE_THRESHOLD,
+                "recovery_timeout": int(CircuitBreakerDefaults.DEFAULT_RECOVERY_TIMEOUT),
                 "half_open_max_calls": 3,
             }
 

@@ -1,6 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""Self-model AUTOBOT_* environment variable registrations (#22277).
+"""Self-model AUTOBOT_* environment variable registrations (#22277), and the release version lookup's (#23171).
 
 Imported by ``env_registry`` with the other siblings.
 Registration contract (import side effect, ordering): see ``env_registry`` (#16415).
@@ -8,7 +8,7 @@ Registration contract (import side effect, ordering): see ``env_registry`` (#164
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -64,5 +64,18 @@ register_env_var(
         ),
         component="backend",
         range=(10, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_RELEASE_INFO_CACHE_TTL_SECONDS",
+        type=int,
+        default=30,
+        description=(
+            "Seconds the release version and commit lookup (git) is reused, so the unauthenticated "
+            "/api/version route spawns no git process per request (#23171)."
+        ),
+        component="backend",
     )
 )

@@ -72,8 +72,8 @@ watch(isPaired, (paired) => {
 
       <!-- Error State -->
       <div v-else-if="error" class="flex flex-col items-center justify-center py-8 gap-3">
-        <Icon name="exclamation-triangle" class="text-red-500 text-3xl" />
-        <p class="text-red-600 text-sm text-center">{{ error }}</p>
+        <Icon name="exclamation-triangle" class="text-autobot-error text-3xl" />
+        <p class="text-autobot-error text-sm text-center">{{ error }}</p>
         <button
           type="button"
           class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-md text-sm hover:opacity-90 transition-opacity"
@@ -90,7 +90,7 @@ watch(isPaired, (paired) => {
           <p class="text-sm text-autobot-text-secondary">{{ $t('mobile.pairing.instructionsDetail') }}</p>
         </div>
 
-        <div class="flex justify-center bg-autobot-bg-card p-4 rounded-lg border border-autobot-border">
+        <div class="flex justify-center bg-autobot-bg-elevated p-4 rounded-lg border border-autobot-border">
           <img
             :src="qrDataUrl"
             :alt="$t('mobile.pairing.instructions')"
@@ -109,7 +109,7 @@ watch(isPaired, (paired) => {
         <div class="flex justify-center">
           <div
             class="inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium"
-            :class="isExpired ? 'bg-red-100 text-red-700' : 'bg-blue-100 text-blue-700'"
+            :class="isExpired ? 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg' : 'bg-blue-100 text-blue-700'"
           >
             <Icon name="clock" />
             <span class="font-mono">

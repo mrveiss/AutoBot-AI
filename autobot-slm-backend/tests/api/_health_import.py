@@ -18,10 +18,11 @@ from __future__ import annotations
 import importlib
 import sys
 import types
-from pathlib import Path
 from unittest.mock import MagicMock
 
-_BACKEND_ROOT = Path(__file__).resolve().parents[2]
+from autobot_shared.paths import project_root
+
+_BACKEND_ROOT = project_root() / "autobot-slm-backend"
 
 
 def _schemas_are_real() -> bool:

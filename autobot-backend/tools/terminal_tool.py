@@ -523,13 +523,11 @@ class TerminalTool:
             "\033[0m"
         )
 
-    def _write_history_to_pty(self, session, command_messages: list) -> None:
-        """Write command history entries to PTY terminal."""
-        for msg in command_messages[-20:]:  # Last 20 commands
-            content = msg.get("content", "")
-            timestamp = msg.get("timestamp", "")
-            history_entry = f"\033[90m[{timestamp}]\033[0m {content}\n"
-            self.agent_terminal_service._write_to_pty(session, history_entry)
+    def _history_entries(self, command_messages: list) -> list[str]:
+        """The last 20 command history entries, as terminal text."""
+        return [
+            f"\033[90m[{msg.get('timestamp', '')}]\033[0m {msg.get('content', '')}\n" for msg in command_messages[-20:]
+        ]
 
     async def _restore_terminal_history(self, conversation_id: str, session_id: str) -> None:
         """Restore command history to terminal for persistent log (Issue #281 refactor)."""
@@ -544,9 +542,11 @@ class TerminalTool:
             session = self.get_session(session_id)
             if session and session.pty_session_id:
                 header = self._build_restoration_header(conversation_id, len(command_messages))
-                self.agent_terminal_service._write_to_pty(session, header)
-                self._write_history_to_pty(session, command_messages)
-                self.agent_terminal_service._write_to_pty(session, self._build_restoration_footer())
+                chunks = [header, *self._history_entries(command_messages), self._build_restoration_footer()]
+                # Gated like a command (#23221): the workspace grant is confirmed before anything is typed.
+                if not await self.agent_terminal_service.command_executor.write_restored_history(session, chunks):
+                    logger.warning("History of %s not restored: the session workspace was refused", conversation_id)
+                    return
 
             logger.info(
                 "Restored %s command entries to terminal %s",

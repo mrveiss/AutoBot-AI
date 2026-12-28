@@ -17,6 +17,7 @@ from fastapi import HTTPException, status
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.redis_client import client_get, client_getdel, client_setex
+from autobot_shared.redis_utils import decode_redis_value
 
 # All overridable via env.
 _DEVICE_POLL_MIN_INTERVAL = env_int("AUTOBOT_DEVICE_POLL_MIN_INTERVAL_SECONDS", 5)
@@ -38,7 +39,7 @@ async def load_and_check_poll_state(redis, poll_key: str, now: float) -> dict:
         return poll_state
     raw = await client_get(redis, poll_key)
     if raw:
-        poll_state = json.loads(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw)
+        poll_state = json.loads(decode_redis_value(raw))
     if poll_state["count"] >= _DEVICE_POLL_MAX_ATTEMPTS:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="device-code polling attempts exhausted"

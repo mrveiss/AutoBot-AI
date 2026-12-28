@@ -159,10 +159,11 @@ def test_session_categories_hold_tool_at_seam_end_to_end():
     )
     ctx.context = {}
     results: list[dict] = []
-    # git_push is in "pushing commits" → held pending approval BEFORE execution.
+    # git_push is in "pushing commits" → stopped BEFORE execution. #23111: no queue row is filed for a chat call, so a
+    # residual hold ends the step as "not run, needs approval" (status error, needs_approval) - never pending_approval.
     held, _ = run_guard({"name": "git_push"}, ctx, results)
-    assert held is not None and held.type == "approval_required"
-    assert results[0]["status"] == "pending_approval"
+    assert held is not None and held.type == "error" and held.metadata["needs_approval"] is True
+    assert results[0]["status"] == "error" and "not run" in results[0]["reason"].lower()
     # web_search is not in any declared category → not held.
     assert run_guard({"name": "web_search"}, ctx, [])[0] is None
 

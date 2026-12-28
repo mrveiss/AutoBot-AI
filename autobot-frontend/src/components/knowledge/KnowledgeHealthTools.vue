@@ -35,6 +35,11 @@
       <EmbeddingSwitchManager />
     </div>
 
+    <!-- Organisation model preference (#21366): its save route is admin-only -->
+    <div v-if="userStore.isAdmin" class="tools-section">
+      <OrgModelConfigPanel />
+    </div>
+
     <!-- Failed Vectorizations Manager -->
     <div class="tools-section">
       <FailedVectorizationsManager />
@@ -106,6 +111,7 @@ import CleanupStatistics from '@/components/knowledge/CleanupStatistics.vue'
 import BackupManager from '@/components/knowledge/BackupManager.vue'
 import SystemKnowledgeManager from '@/components/knowledge/SystemKnowledgeManager.vue'
 import EmbeddingSwitchManager from '@/components/knowledge/EmbeddingSwitchManager.vue'
+import OrgModelConfigPanel from '@/components/knowledge/OrgModelConfigPanel.vue'
 import { useUserStore } from '@/stores/useUserStore'
 import FailedVectorizationsManager from '@/components/knowledge/FailedVectorizationsManager.vue'
 import ManPageManager from '@/components/manpage/ManPageManager.vue'
@@ -302,7 +308,7 @@ const clearAllKnowledge = async () => {
 }
 
 .danger-heading {
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
@@ -333,7 +339,7 @@ const clearAllKnowledge = async () => {
   justify-content: center;
   font-size: var(--text-xl);
   background: var(--color-error-bg-hover);
-  color: var(--color-error);
+  color: var(--alert-text);
   flex-shrink: 0;
 }
 
@@ -357,7 +363,7 @@ const clearAllKnowledge = async () => {
 }
 
 .danger-btn {
-  color: var(--color-error);
+  color: var(--alert-text);
   border-color: var(--color-error-light);
   white-space: nowrap;
   flex-shrink: 0;

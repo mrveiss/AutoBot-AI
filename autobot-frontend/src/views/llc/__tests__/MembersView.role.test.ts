@@ -247,7 +247,8 @@ describe('MembersView add form (#20073)', () => {
     get.mockResolvedValue(membersFor(null, ALL_ROLES, []))
     const wrapper = mount(MembersView, { global: { plugins: [i18n] }, attachTo: document.body })
     await flushPromises()
-    await wrapper.find('header button').trigger('click')
+    // With nobody listed, the add action sits in the empty state instead of the header.
+    await wrapper.find('[data-testid="members-empty"] [data-testid="empty-action"]').trigger('click')
     await flushPromises()
     expect(roleOptions()).toEqual(['owner', 'admin', 'member', 'guest', 'lead'])
     expect(document.body.textContent).not.toContain(en.llcMembers.addNotAllowed)

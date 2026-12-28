@@ -24,6 +24,7 @@ from autobot_shared.egress_allowlist import invalidate_internal_origin_cache, re
 from autobot_shared.env_utils import env_int
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import TTL_1_MINUTE
 from autobot_shared.store_authority import system_of_record
 
@@ -69,7 +70,6 @@ _pinned_node_id: str | None = None
 PIN_REDIS_KEY = "autobot:vnc:desktop_pin"
 SYSTEM_OF_RECORD = system_of_record("vnc_desktop_pin")
 _ORIGIN_SCHEMES = ("http", "https", "ws", "wss")
-INTERNAL_KEY_HEADER = "X-Internal-API-Key"
 _cache_lock = asyncio.Lock()  # one in-flight registry read; concurrent callers share its result
 
 
@@ -86,7 +86,7 @@ async def _load_pin() -> str | None:
     except Exception as exc:  # Redis down must not take the desktop down: fall back to the local pin
         logger.warning("VNC desktop pin unreadable in Redis (%s); using this worker's copy", type(exc).__name__)
         return _pinned_node_id
-    return (raw.decode("utf-8") if isinstance(raw, bytes) else raw) or None
+    return decode_redis_value(raw) or None
 
 
 async def _store_pin(node_id: str | None) -> None:
@@ -105,13 +105,6 @@ def reset_cache() -> None:
     _cache = None
     _pinned_node_id = None
     invalidate_internal_origin_cache()
-
-
-def _registry_headers() -> dict[str, str]:
-    """The machine caller's credential: the SLM's registry routes accept the internal service key, which
-    the general service JWT (no admin claim) must never be widened to replace."""
-    key = node_proxy.internal_api_key()
-    return {INTERNAL_KEY_HEADER: key} if key else {}
 
 
 def _desktop_origins() -> list[str]:
@@ -145,7 +138,7 @@ async def _request(method: str, path: str, params: dict | None = None) -> dict:
     await assert_egress_policy(url)
     try:
         async with session.request(
-            method, url, params=params, headers=_registry_headers(), allow_redirects=False
+            method, url, params=params, headers=node_proxy.key_headers(), allow_redirects=False
         ) as response:
             response.raise_for_status()
             return await response.json()

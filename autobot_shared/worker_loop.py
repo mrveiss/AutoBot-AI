@@ -177,6 +177,11 @@ def _running_loop() -> asyncio.AbstractEventLoop | None:
         return None
 
 
+#: Pass as ``timeout`` for work whose length nobody can bound, such as a recording of any length. The caller
+#: must then notice a dead run itself (a heartbeat, a budget per step).
+NO_TIMEOUT = float("inf")
+
+
 def run_in_worker_loop(coro: Coroutine[Any, Any, T], *, timeout: float | None = None) -> T:
     """Run ``coro`` on the worker loop and block for its result.
 
@@ -184,7 +189,7 @@ def run_in_worker_loop(coro: Coroutine[Any, Any, T], *, timeout: float | None = 
     coroutine never blocks the task thread forever. Raises whatever ``coro`` raises. If
     the waiting thread is interrupted (a Celery soft time limit, ``KeyboardInterrupt``)
     or the timeout elapses, the pending future is cancelled so a runaway task cannot
-    hold the loop for later tasks.
+    hold the loop for later tasks. :data:`NO_TIMEOUT` waits until the coroutine ends.
     """
     if timeout is None:
         timeout = WORKER_LOOP_RUN_TIMEOUT
@@ -194,7 +199,7 @@ def run_in_worker_loop(coro: Coroutine[Any, Any, T], *, timeout: float | None = 
         raise RuntimeError("run_in_worker_loop() called from the worker loop itself; await the coroutine instead")
     future = asyncio.run_coroutine_threadsafe(coro, loop)
     try:
-        return future.result(timeout)
+        return future.result(None if timeout == NO_TIMEOUT else timeout)
     except BaseException:
         future.cancel()
         raise
@@ -232,8 +237,14 @@ _DISPOSERS: tuple[tuple[str, str, str], ...] = (
 )
 
 
+# Disposers abandoned on timeout. The loop holds tasks weakly, so a stalled disposer that
+# nothing else references can be collected mid-flight; keep each until it finishes.
+_ABANDONED_DISPOSERS: set["asyncio.Future[None]"] = set()
+
+
 def _consume_result(task: "asyncio.Future[None]") -> None:
-    """Retrieve an abandoned disposer's outcome so asyncio never logs it as unretrieved."""
+    """Release an abandoned disposer and retrieve its outcome so asyncio never logs it as unretrieved."""
+    _ABANDONED_DISPOSERS.discard(task)
     if not task.cancelled():
         task.exception()
 
@@ -248,6 +259,7 @@ async def _run_disposer(name: str, step: Callable[[], Awaitable[None]], share: f
     task = asyncio.ensure_future(step())
     done, _ = await asyncio.wait({task}, timeout=max(share, 0.0))
     if not done:
+        _ABANDONED_DISPOSERS.add(task)
         task.cancel()
         task.add_done_callback(_consume_result)
         logger.warning("worker loop shutdown: %s disposal exceeded its %.1fs share", name, share)

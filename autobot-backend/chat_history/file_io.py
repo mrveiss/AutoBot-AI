@@ -27,8 +27,10 @@ from typing import Any, AsyncIterator, Awaitable, Callable
 
 import aiofiles
 
+from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_relative_path
+from chat_history.message_schema import message_text
 from chat_history.session_lease import CHAT_LEASE_POLL_S, CHAT_LEASE_WAIT_S, SessionLeaseLost
 from constants.ttl_constants import TTL_24_HOURS
 
@@ -72,6 +74,12 @@ def existing_chat_path(name: str, directory: str) -> str | None:
     """
     path = str(validate_relative_path(name, directory))
     return path if os.path.exists(path) else None
+
+
+async def remove_chat_file(path: str) -> None:
+    """Remove a chat file in the chat I/O executor. The thread finishes even on a cancel, so the caller waits for it:
+    what it then finds on disk is what was removed (#21988)."""
+    await finish_through_cancel(run_in_chat_io_executor(os.remove, path), name="chat file removal")
 
 
 SESSION_FILE_LOCK_SUFFIX = ".lock"
@@ -228,22 +236,13 @@ async def _stage_temp(file_path: str, content: str, run: Callable[..., Awaitable
 
 async def _replace(temp_path: str, file_path: str, run: Callable[..., Awaitable[Any]]) -> bool:
     """Rename *temp_path* over *file_path*; False when the filesystem refuses (OSError)."""
-    replacing = asyncio.ensure_future(run(os.replace, temp_path, file_path))
     try:
-        await _await_through_cancel(replacing)
+        # The thread finishes even on a cancel, so the caller's file lock outlives it.
+        await finish_through_cancel(run(os.replace, temp_path, file_path), name="session file replace")
     except OSError as e:
         logger.warning("Atomic replace of %s failed, will write in place: %s", file_path, e)
         return False
     return True
-
-
-async def _await_through_cancel(replacing: "asyncio.Future[Any]") -> None:
-    """Await *replacing*; on cancel wait for the executor job to finish first, so the lock outlives it."""
-    try:
-        await asyncio.shield(replacing)
-    except asyncio.CancelledError:
-        await asyncio.wait({replacing})
-        raise
 
 
 async def _write_in_place(file_path: str, content: str) -> None:
@@ -358,7 +357,7 @@ class FileIOMixin:
                 for msg in messages:
                     timestamp = msg.get("timestamp", "")
                     sender = msg.get("sender", "unknown")
-                    text = msg.get("text", "")
+                    text = message_text(msg)
                     lines.append(f"[{timestamp}] {sender}: {text}")
                 return "\n".join(lines)
             elif format == "md":
@@ -366,7 +365,7 @@ class FileIOMixin:
                 for msg in messages:
                     timestamp = msg.get("timestamp", "")
                     sender = msg.get("sender", "unknown")
-                    text = msg.get("text", "")
+                    text = message_text(msg)
                     lines.append(f"**{sender}** ({timestamp}):\n{text}\n")
                 return "\n".join(lines)
             else:

@@ -2,196 +2,124 @@
 
 ## Overview
 
-The AutoBot voice interface is an optional component that provides speech recognition and text-to-speech capabilities. It requires system-level audio libraries and is separated from core dependencies to ensure the main application works in all environments.
+Speech in AutoBot goes through shared owners; there is no separate voice stack to install.
 
-## Quick Setup
+| Job | Owner |
+| --- | --- |
+| Speech to text (files, uploads, live voice) | the speech provider registry, `voice_processing/providers/`, over the pipeline in `media/audio/pipeline.py` |
+| Text to speech | the speech worker client, `services/tts_client.py` |
+| Offline speech on the backend host | `services/offline_speech.py` (pyttsx3) |
+| Reserve speech engines | `services/reserve_speech.py` |
+| Backend host microphone and speakers | `voice_interface.VoiceInterface`, using `media/audio/microphone.py` and `media/audio/playback.py` |
 
-### 1. Core Application (Always Works)
+All paths are under `autobot-backend/`.
+
+## Optional packages for the backend host
+
+The core voice routes work without these. Each one enables a single feature, and a missing one is reported as
+"not available" with the package name.
+
+| Package | Enables |
+| --- | --- |
+| `SpeechRecognition` and `PyAudio` | phrase-detected microphone capture |
+| `sounddevice` | microphone capture without PyAudio, and playback |
+| `soundfile` | playback |
+| `pocketsphinx` | local Sphinx recognition |
+| `vosk`, plus a model directory in `AUTOBOT_VOSK_MODEL_PATH` | Vosk recognition |
+| `pyttsx3`, plus a system speech driver such as `espeak-ng` | offline speech |
+| `TTS` | the reserve neural voice |
+| `gtts` | the reserve Google voice, only when `preferred_tts: gtts` |
+
+`PyAudio` needs the PortAudio headers (`portaudio19-dev` on Debian and Ubuntu). Decoding recordings for
+knowledge ingest needs the `ffmpeg` binary.
+
+## Where audio goes
+
+Audio leaves the AutoBot host only for the selected speech provider. A stored key is not a selection, and by
+default nothing falls back to an external service on its own.
+
+To select one, an admin uses the provider selector on the transcriber page (`PATCH /api/transcriber/providers`):
+Deepgram, AssemblyAI, Google Cloud or Tilde (Latvian). The choice applies to speech recognition that goes through the
+speech provider registry (the transcriber and the server microphone). `POST /api/voice/transcribe` and knowledge-base
+audio always use the local Whisper model, whatever is selected. The choice is saved in
+the backend settings and survives a restart; with Docker Compose they are on the `backend_config` volume, which the
+worker reads too. `TRANSCRIBER_ASR_PROVIDER` is only the default until a choice is
+saved; it also accepts `generic` (the engine that can use Google's free web recognition). `PATCH` with `{"provider": null}`
+chooses none, which keeps audio on the host; on the page that is "Only on this computer". A cloud key stored after startup is picked
+up at the next restart.
+
+The chosen provider is the only way speech recognition leaves the host: no other external provider is tried, not
+even when the chosen one and the local engines fail.
+
+Realtime voice (speech to speech) is separate: it has its own provider setting and does not follow this selection
+(#23703).
+
+## Speech models for single languages
+
+A language can have a speech model of its own (`autobot_shared/ssot_hf_models.py`, `LANGUAGE_SPEECH_MODELS`). Today
+that is Latvian: `AiLab-IMCS-UL/whisper-large-v3-lv-late-cv19` (Apache-2.0, about 3.2 GB to download). Install does not
+fetch it. Fetch it once on the backend host, as the service user and with the backend's `HF_HOME`:
+
 ```bash
-# Install main dependencies (no voice support)
-pip install -r requirements.txt
+python -m autobot_shared.model_prefetch --language lv
 ```
 
-### 2. Add Voice Support (Optional)
-```bash
-# Install voice interface dependencies
-pip install -r requirements-voice.txt
-```
+It is then used when there is enough free memory (`AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB` overrides the estimate):
 
-## System Requirements
+| Speech | With a graphics card | Without one |
+| --- | --- | --- |
+| Recordings | the language's model | the language's model |
+| Live speech | the language's model | the usual model, unless `AUTOBOT_STT_LANGUAGE_MODEL_LIVE_ON_CPU` is on |
 
-### Linux (Ubuntu/Debian)
-```bash
-# Install system audio libraries
-sudo apt-get update
-sudo apt-get install portaudio19-dev python3-pyaudio
-sudo apt-get install espeak espeak-data libespeak1 libespeak-dev
-sudo apt-get install flac
+It is off by default for live speech without a card because one lock serves every transcription and the latency there
+has not been measured. A loaded model stays in the backend's memory (#20097). It is loaded only from the local model
+cache, with no request to the model hub; a partly downloaded model counts as not installed.
 
-# Then install Python dependencies
-pip install -r requirements-voice.txt
-```
+While the model is loading, a live utterance waits for it for at most
+`AUTOBOT_STT_LANGUAGE_MODEL_LIVE_WAIT_SECONDS` (30), counted from the start of the load, then the usual
+model transcribes that utterance. It does not fall
+back at once because for such a language the usual model is close to useless, so a short wait gives a better answer.
+The load goes on in one thread of its own, waiting utterances hold no worker thread, and a later utterance uses the
+model once it is there. Recordings wait for the load.
 
-### macOS
-```bash
-# Install system audio libraries
-brew install portaudio
-brew install espeak
+When another model transcribes instead, a recording shows a notice and the backend log says why, once per reason. The
+response of `POST /api/voice/transcribe` has no field for it. Live speech reaches the model through that route
+(hands-free mode, and browsers without speech recognition of their own). The other voice modes use the browser's
+recognition, which these settings do not change.
 
-# Then install Python dependencies
-pip install -r requirements-voice.txt
-```
+## API routes
 
-### Windows
-```bash
-# PyAudio wheels are available for Windows
-pip install -r requirements-voice.txt
+- `POST /api/voice/transcribe` - speech to text for an uploaded clip
+- `POST /api/voice/listen` - capture one phrase from the backend host's microphone and transcribe it
+- `POST /api/voice/speak` and `POST /api/voice/synthesize` - text to speech
+- `GET /api/voice/voices` - available voices
 
-# May need to install additional audio drivers
-```
+## Configuration
 
-## Dependencies Included
+The `voice_interface` section of `config/config.yaml`, read by `VoiceInterface`:
 
-The `requirements-voice.txt` includes:
-- `speechrecognition==3.10.0` - Speech-to-text
-- `pydub==0.25.1` - Audio processing
-- `pyaudio==0.2.11` - Audio I/O (requires system libraries)
-- `gtts==2.3.1` - Google Text-to-Speech
-
-## Graceful Degradation
-
-The voice interface is designed to work gracefully when dependencies are missing:
-
-### With Voice Dependencies
-- ✅ Full speech recognition
-- ✅ Text-to-speech output
-- ✅ Voice commands
-- ✅ Audio processing
-
-### Without Voice Dependencies
-- ✅ Main AutoBot functionality works normally
-- ✅ Chat interface remains functional
-- ✅ All other features available
-- ⚠️ Voice interface shows "not available" message
-- ⚠️ Voice-related API endpoints return graceful errors
-
-## Testing Voice Setup
-
-### Check if Voice is Available
-```python
-from src.voice_interface import VoiceInterface, SPEECH_RECOGNITION_AVAILABLE
-
-vi = VoiceInterface()
-if SPEECH_RECOGNITION_AVAILABLE:
-    print("✅ Voice interface is available")
-else:
-    print("❌ Voice interface not available - install requirements-voice.txt")
-```
-
-### Test Speech Recognition
-```bash
-# Through the API
-curl -X POST http://localhost:8001/api/voice/recognize
-
-# Should return either recognition result or graceful error
-```
-
-## CI/CD Considerations
-
-### GitHub Actions
 ```yaml
-# In your GitHub workflow
-- name: Install core dependencies
-  run: pip install -r requirements.txt
-
-# Optional voice setup (may fail in CI)
-- name: Install voice dependencies (optional)
-  run: pip install -r requirements-voice.txt || echo "Voice dependencies skipped"
-  continue-on-error: true
+voice_interface:
+  stt_language: "en"
+  preferred_stt: ""          # "vosk": see the note below
+  vosk_model_path: ""        # empty: AUTOBOT_VOSK_MODEL_PATH
+  preferred_tts: "pyttsx3"   # "gtts" allows the reserve Google voice
 ```
 
-### Docker
-```dockerfile
-# Core installation (always works)
-RUN pip install -r requirements.txt
+Vosk and Sphinx are providers in the registry when this host has their packages (and, for Vosk, its model). They come
+after Whisper. `preferred_stt: vosk` puts Vosk ahead of Whisper for `stt_language`. The registry reads these settings at
+start.
 
-# Optional voice support
-RUN apt-get update && apt-get install -y portaudio19-dev || true
-RUN pip install -r requirements-voice.txt || echo "Voice dependencies skipped"
-```
+`preferred_tts: coqui` or `gtts` puts that engine ahead of the usual playback in `speak_with_fallback`; without it, that
+method speaks as `speak_text` does.
+
+`preferred_stt: google` no longer has an effect and logs a warning at start.
 
 ## Troubleshooting
 
-### Common Issues
-
-1. **pyaudio installation fails**
-   ```bash
-   # On Ubuntu/Debian
-   sudo apt-get install portaudio19-dev python3-pyaudio
-
-   # On macOS
-   brew install portaudio
-   export LDFLAGS="-L$(brew --prefix portaudio)/lib"
-   export CPPFLAGS="-I$(brew --prefix portaudio)/include"
-   pip install pyaudio
-   ```
-
-2. **No microphone detected**
-   - Check system audio settings
-   - Ensure microphone permissions are granted
-   - Test with `arecord -l` (Linux) or system audio preferences
-
-3. **TTS not working**
-   ```bash
-   # Install system TTS engines
-   sudo apt-get install espeak  # Linux
-   brew install espeak         # macOS
-   ```
-
-### Verification Commands
-```bash
-# Check if pyaudio can access microphone
-python -c "import pyaudio; p = pyaudio.PyAudio(); print(f'Audio devices: {p.get_device_count()}')"
-
-# Check speech recognition
-python -c "import speech_recognition as sr; print('Speech recognition available')"
-
-# Check TTS
-python -c "import gtts; print('Google TTS available')"
-```
-
-## Integration with AutoBot
-
-The voice interface integrates seamlessly with the main AutoBot application:
-
-### API Endpoints
-- `POST /api/voice/recognize` - Convert speech to text
-- `POST /api/voice/synthesize` - Convert text to speech
-- `GET /api/voice/status` - Check voice interface availability
-
-### Frontend Integration
-The Vue.js frontend automatically detects voice availability and shows/hides voice controls accordingly.
-
-### Configuration
-Voice settings are configured in `config/config.yaml`:
-```yaml
-voice_interface:
-  enabled: true
-  recognition:
-    language: "en-US"
-    timeout: 5
-  synthesis:
-    language: "en"
-    speed: 150
-```
-
-## Conclusion
-
-The separated voice dependencies ensure that:
-1. **Core AutoBot works everywhere** - No audio library requirements for main functionality
-2. **Optional enhancement** - Voice features when system supports it
-3. **CI/CD friendly** - Build pipelines won't fail due to audio library issues
-4. **Production ready** - Graceful degradation in server environments
+- **No microphone detected**: check the system audio settings and permissions; `arecord -l` lists devices.
+- **No offline speech**: install a speech driver (`sudo apt-get install espeak-ng`) and `pyttsx3`.
+- **A feature says "not available"**: install the package named in the message, from the table above.
 
 ## Tuning how fast a reply starts speaking
 

@@ -1126,16 +1126,15 @@ class TestStartupCredentialGuard:
 
         The decorators above run at import time, so a guard in a module Celery
         never loads is registered on nothing. The chain is
-        `autodiscover_tasks(["workers"], related_name=None)` -> `workers/__init__`
-        -> `.audit_tasks`; break any link and the guard is silently inert while
-        this file's other tests stay green, because they import it themselves.
+        task discovery in `celery_app.py` -> `workers/__init__` -> `.audit_tasks`;
+        break any link and the guard is silently inert while this file's other
+        tests stay green, because they import it themselves. The first link is
+        `celery_beat_registration_test.py`'s to check (#22344), the second is here.
         """
         from pathlib import Path
 
         backend_root = Path(__file__).resolve().parents[1]
         assert "from .audit_tasks import" in (backend_root / "workers" / "__init__.py").read_text(encoding="utf-8")
-        celery_src = (backend_root / "celery_app.py").read_text(encoding="utf-8")
-        assert 'autodiscover_tasks(["tasks", "workers", "llc.scheduler"], related_name=None)' in celery_src
 
 
 class TestTaskResultsCarryTheStatus:

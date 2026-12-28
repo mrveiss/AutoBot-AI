@@ -47,7 +47,7 @@ not a credential; the secret is.
 > For HTTP clients, prefer admin-minted tokens from the MCP token API over this
 > long-lived shared secret.
 
-Available scopes: `kb`, `memory`, `agents`, `code`. `code` is opt-in (it is not in the default stdio scopes): it reads the code graph across ALL indexed sources (the graph is not tagged by source), so the scope is admin-equivalent, like the admin-only `/api/analytics/codebase/impact` route. `code.similar` reads unowned, public and shared sources and refuses another owner's private source.
+Available scopes: `kb`, `memory`, `agents`, `code`. `code` is opt-in (it is not in the default stdio scopes): it is per source: `source_id` is required, and only sources readable without an owner identity (unowned and public) are served, until the token records its minting principal (#22437). An owned source that is private or shared is refused.
 
 Pass the full `<secret>:<scopes>` token as `Authorization: Bearer <token>` for HTTP.
 For stdio, set `AUTOBOT_MCP_TOKEN` (secret) and optionally `AUTOBOT_MCP_STDIO_SCOPES`.

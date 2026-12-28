@@ -9,6 +9,7 @@ import pytest
 from fastapi import HTTPException
 
 from api import knowledge_collaboration as mod
+from knowledge.fact_delete import FACT_NOT_FOUND
 
 USER = {"user_id": "alice", "username": "alice", "role": "user"}
 META = {"owner_id": "alice", "visibility": "private"}
@@ -30,7 +31,7 @@ async def _call(kb, user=USER):
 async def test_missing_fact_is_404_fact_not_found():
     with pytest.raises(HTTPException) as exc:
         await _call(_kb(None))
-    assert (exc.value.status_code, exc.value.detail) == (404, "Fact not found")
+    assert (exc.value.status_code, exc.value.detail) == (404, FACT_NOT_FOUND)
 
 
 @pytest.mark.asyncio
@@ -40,7 +41,7 @@ async def test_denied_is_the_same_404_as_a_missing_fact():
         await _call(_kb(META, allowed=False))
     with pytest.raises(HTTPException) as missing:
         await _call(_kb(None))
-    assert (denied.value.status_code, denied.value.detail) == (404, "Fact not found")
+    assert (denied.value.status_code, denied.value.detail) == (404, FACT_NOT_FOUND)
     assert (denied.value.status_code, denied.value.detail) == (missing.value.status_code, missing.value.detail)
 
 
@@ -99,9 +100,9 @@ async def test_ownership_route_allowed_returns_fact_and_passes_admin_read_throug
 @pytest.mark.parametrize(
     ("fact", "allowed", "manager", "status", "detail"),
     [
-        (None, True, True, 404, "Fact not found"),
+        (None, True, True, 404, FACT_NOT_FOUND),
         ({"metadata": META}, True, False, 503, "Ownership management not available"),
-        ({"metadata": META}, False, True, 404, "Fact not found"),  # #18220: was 403
+        ({"metadata": META}, False, True, 404, FACT_NOT_FOUND),  # #18220: was 403
     ],
 )
 async def test_ownership_route_errors_are_unchanged(fact, allowed, manager, status, detail):
@@ -118,4 +119,4 @@ async def test_access_info_denies_non_object_metadata_as_not_found_never_500(raw
     kb.redis.return_value.hget = AsyncMock(return_value=raw)
     with pytest.raises(HTTPException) as exc:
         await _call(kb)
-    assert (exc.value.status_code, exc.value.detail) == (404, "Fact not found")
+    assert (exc.value.status_code, exc.value.detail) == (404, FACT_NOT_FOUND)

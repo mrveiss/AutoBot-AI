@@ -22,12 +22,24 @@ from typing import Any, Awaitable, Callable, Dict, List
 import aiofiles
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.security.path_validator import validate_relative_path
 from chat_history.cache import _CHAT_RECENT_MAX_ENTRIES
-from chat_history.file_io import existing_chat_path, run_in_chat_io_executor
+from chat_history.conversation_tombstone import (
+    add_to_recent,
+    clear_deleted,
+    drop_session_cache,
+    run_unless_deleted_sync,
+)
+from chat_history.file_io import existing_chat_path, remove_chat_file, run_in_chat_io_executor
 from chat_history.graph_owner import create_entity_on_missing, session_owner_scope
 from chat_history.owner_keys import owner_from_metadata
-from chat_history.session_lease import CHAT_LEASE_BEST_EFFORT_WAIT_S, ChatFileUnreadable, SessionLeaseTimeout
+from chat_history.session_lease import (
+    CHAT_LEASE_BEST_EFFORT_WAIT_S,
+    ChatFileUnreadable,
+    SessionLeaseTimeout,
+    session_lease,
+)
 from chat_history.session_locked import SessionLockMixin
 from chat_history.session_merge import combine_messages
 from constants.redis_constants import REDIS_KEY
@@ -91,8 +103,7 @@ class SessionMixin(SessionLockMixin):
             cached_data = self.redis_client.get(cache_key)
             if not cached_data:
                 return None
-            if isinstance(cached_data, bytes):
-                cached_data = cached_data.decode("utf-8")
+            cached_data = decode_redis_value(cached_data)
             chat_data = json.loads(cached_data)
             logger.debug("Cache HIT for session %s", session_id)
             return chat_data.get("messages", [])
@@ -230,6 +241,7 @@ class SessionMixin(SessionLockMixin):
         """
         await self._init_memory_graph()
 
+        revive = bool(session_id)  # an explicit id may be a deleted one
         if not session_id:
             session_id = f"chat-{int(time.time() * 1000)}-{str(uuid.uuid4())[:8]}"
         else:
@@ -240,7 +252,10 @@ class SessionMixin(SessionLockMixin):
 
         session_data = self._build_session_data(session_id, session_title, current_time, metadata)
 
-        await self.save_session(session_id=session_id, messages=[], name=session_title, metadata=metadata)
+        async with session_lease(session_id, "create_session"):  # serialised with delete_session on this id
+            await self.save_session(session_id=session_id, messages=[], name=session_title, metadata=metadata)
+            if revive:  # only once the file is written; a failed create leaves the tombstone in place
+                await clear_deleted(self.redis_client, session_id)
         await self._create_memory_graph_entity(session_id, session_title, current_time, metadata)
 
         logger.info("Created new chat session: %s", session_id)
@@ -355,10 +370,9 @@ class SessionMixin(SessionLockMixin):
         try:
             cache_key = f"chat:session:{session_id}"
             await self._async_cache_session(cache_key, chat_data)
-            # Update recent chats sorted set for fast listing
-            # Issue #361 - avoid blocking
-            # #7570: trim after insert so the set stays bounded
-            await run_in_chat_io_executor(self.redis_client.zadd, REDIS_KEY.CHAT_RECENT, {session_id: time.time()})
+            # Recent-chats sorted set for fast listing (#361 off-loop; #7570 trim after insert; #23333 not once deleted)
+            recent_add = add_to_recent(session_id)
+            await run_in_chat_io_executor(run_unless_deleted_sync, self.redis_client, session_id, recent_add)
             await run_in_chat_io_executor(
                 self.redis_client.zremrangebyrank,
                 REDIS_KEY.CHAT_RECENT,
@@ -647,14 +661,14 @@ class SessionMixin(SessionLockMixin):
         chat_file_new = str(validate_relative_path(f"{session_id}_chat.json", chats_directory))
         new_exists = await run_in_chat_io_executor(os.path.exists, chat_file_new)
         if new_exists:
-            await run_in_chat_io_executor(os.remove, chat_file_new)
+            await remove_chat_file(chat_file_new)
             deleted = True
 
         # Delete old format file if exists
         chat_file_old = str(validate_relative_path(f"chat_{session_id}.json", chats_directory))
         old_exists = await run_in_chat_io_executor(os.path.exists, chat_file_old)
         if old_exists:
-            await run_in_chat_io_executor(os.remove, chat_file_old)
+            await remove_chat_file(chat_file_old)
             deleted = True
 
         return deleted
@@ -673,36 +687,22 @@ class SessionMixin(SessionLockMixin):
         terminal_log = str(validate_relative_path(f"{session_id}_terminal.log", chats_directory))
         log_exists = await run_in_chat_io_executor(os.path.exists, terminal_log)
         if log_exists:
-            await run_in_chat_io_executor(os.remove, terminal_log)
+            await remove_chat_file(terminal_log)
             logger.debug("Deleted terminal log for session %s", session_id)
 
         # Delete terminal transcript file
         terminal_transcript = str(validate_relative_path(f"{session_id}_terminal_transcript.txt", chats_directory))
         transcript_exists = await run_in_chat_io_executor(os.path.exists, terminal_transcript)
         if transcript_exists:
-            await run_in_chat_io_executor(os.remove, terminal_transcript)
+            await remove_chat_file(terminal_transcript)
             logger.debug("Deleted terminal transcript for session %s", session_id)
 
-    async def _clear_session_redis_cache(self, session_id: str) -> None:
-        """
-        Clear Redis cache entries for the session.
-
-        Args:
-            session_id: The session identifier.
+    async def _clear_session_redis_cache(self, session_id: str) -> bool:
+        """Clear the session's Redis cache entries, retried; False when they could not be cleared (#23333).
 
         Issue #620.
         """
-        if not self.redis_client:
-            return
-
-        try:
-            cache_key = f"chat:session:{session_id}"
-            context_key = f"{REDIS_KEY.CHAT_CONVERSATION_PREFIX}{session_id}"  # #18293: its LLM-context cache too
-            await run_in_chat_io_executor(self.redis_client.delete, cache_key, context_key)  # #361: off-loop
-            await run_in_chat_io_executor(self.redis_client.zrem, REDIS_KEY.CHAT_RECENT, session_id)
-            logger.debug("Cleared Redis cache for session %s", session_id)
-        except Exception as e:
-            logger.error("Failed to clear Redis cache: %s", e)
+        return await drop_session_cache(self.redis_client, session_id)
 
     async def _update_redis_session_cache(self, session_id: str, chat_data: Dict[str, Any]) -> None:
         """

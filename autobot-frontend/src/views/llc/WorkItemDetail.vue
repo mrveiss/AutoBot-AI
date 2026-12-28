@@ -71,7 +71,7 @@
                 </option>
               </optgroup>
               <optgroup :label="$t('nav.llcAgents')">
-                <option v-for="a in people.agents.value" :key="a.id" :value="`agent:${a.id}`">{{ a.name }}</option>
+                <option v-for="a in people.agents.value" :key="a.id" :value="`agent:${a.id}`">{{ people.optionText(a, t('llc.agent.cannotRun')) }}</option>
               </optgroup>
             </select>
             <span v-if="people.loadFailed.value" class="save-error" role="alert" data-testid="assignee-people-failed">{{ $t('nav.llcPeopleLoadFailed') }}</span><button class="assignee-cancel" @click="showAssign = false">{{ $t('common.cancel') }}</button>

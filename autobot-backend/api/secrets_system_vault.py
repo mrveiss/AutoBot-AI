@@ -30,6 +30,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.secrets_vault import VaultKind, VaultRef
 from models.secret import Secret
 from services.envelope_secrets_service import AmbiguousSecretError, SecretAccessError, SecretConflictError
+from services.provider_key_vault import evict_hydrated_key, refresh_hydrated_key
 from services.secret_names import ReservedSecretNameError
 
 logger = get_logger(__name__)
@@ -123,6 +124,7 @@ async def create_system_vault_secret(request: SecretCreateRequest, owner_id: str
         except (AmbiguousSecretError, SecretConflictError, ReservedSecretNameError) as exc:
             raise error_for(exc) from None  # the fixed 409 (#17850); the route re-raises an HTTPException as is
         await session.commit()
+        refresh_hydrated_key(secret.name, request.value)  # #22614: a saved provider key applies without a restart
         return {**_summary(secret), "already_existed": True} if secret.already_existed else _summary(secret)
     raise RuntimeError("get_session() yielded no session")  # pragma: no cover -- defensive, generator always yields
 
@@ -150,9 +152,8 @@ async def rotate_system_vault_secret(
 ) -> Dict | None:
     """Rotate a SYSTEM-vault secret's value; None when `secret_id` is not one.
 
-    A SYSTEM secret has no metadata-only edit, so an update without `value`
-    is refused (ValueError -> 400) rather than silently doing nothing. The same
-    holds for metadata sent with a value: it would be dropped, so it is refused.
+    A SYSTEM secret has no metadata-only edit: an update without `value`, or with metadata
+    that would be dropped, is refused (ValueError -> 400) rather than silently doing nothing.
     """
     from llc.deps import get_session
 
@@ -173,7 +174,22 @@ async def rotate_system_vault_secret(
             session, user_id=user_id, permissions=permissions, secret_id=vault_id, new_plaintext=value.encode("utf-8")
         )
         await session.commit()
+        refresh_hydrated_key(secret.name, value)  # #22614: a rotated provider key applies without a restart
         return _summary(secret)
+    return None  # pragma: no cover -- defensive, generator always yields
+
+
+async def system_vault_secret_name(secret_id: str) -> str | None:
+    """The stored name of a SYSTEM-vault secret; None when *secret_id* is not one (#23047)."""
+    from llc.deps import get_session
+
+    vault_id = _as_uuid(secret_id)
+    if vault_id is None or _coordinator_or_none() is None:
+        return None
+    async for session in get_session():
+        if not await _is_system_secret(session, vault_id):
+            return None
+        return (await session.execute(select(Secret.name).where(Secret.id == vault_id))).scalar_one_or_none()
     return None  # pragma: no cover -- defensive, generator always yields
 
 
@@ -221,8 +237,11 @@ async def delete_system_vault_secret(
         if not await _is_system_secret(session, vault_id):
             return False
         _refuse_internal_key(headers, "delete")
+        name = (await session.execute(select(Secret.name).where(Secret.id == vault_id))).scalar_one_or_none()
         await _guarded_vault_delete(coordinator, session, vault_id, owner_id, confirmed_digest)
         await session.commit()
+        if name:
+            evict_hydrated_key(name)  # #22614: a deleted provider key stops resolving in this process
         return True
     return False  # pragma: no cover -- defensive, generator always yields
 

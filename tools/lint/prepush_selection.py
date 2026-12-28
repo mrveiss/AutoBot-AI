@@ -166,11 +166,15 @@ ALWAYS_RUN = {
 }
 
 
-REACH_ROOTS_RECORD = "repo_tests/_reach_roots_record.py"
+#: The record is sharded under the file-size cap (#22983): one ``REACH_ROOTS`` literal per shard.
+REACH_ROOTS_SHARD_DIR = "repo_tests"
+REACH_ROOTS_SHARD_GLOB = "_reach_roots_record_*.py"
+#: Own copy of repo_tests._reach_roots.SHARD_NAME: the hook cannot import repo_tests.
+REACH_ROOTS_SHARD_NAME = re.compile(r"_reach_roots_record_\d+\.py")
 
 
 def declared_roots(record_text: str) -> Dict[str, tuple]:
-    """``{guard: roots}`` from the text of REACH_ROOTS_RECORD, read as DATA, never imported.
+    """``{guard: roots}`` from the text of one record shard, read as DATA, never imported.
 
     The hook must not depend on repo_tests being importable (see GLOB_RECORD). The record is
     computed from the live registry (repo_tests/_reach_roots.py), because a parse of the
@@ -189,6 +193,25 @@ def declared_roots(record_text: str) -> Dict[str, tuple]:
                 return {}
             return {str(k): tuple(v) for k, v in value.items()}
     return {}
+
+
+def read_declared_roots(root: Path) -> Dict[str, tuple]:
+    """``{guard: roots}`` merged from every record shard under *root*.
+
+    No shard is a failed selection, not an empty one (#19312 review): without the record no
+    guard is reached through its scan roots, and that must not pass as "nothing to run".
+    """
+    shards = sorted(
+        p
+        for p in (root / REACH_ROOTS_SHARD_DIR).glob(REACH_ROOTS_SHARD_GLOB)
+        if REACH_ROOTS_SHARD_NAME.fullmatch(p.name)
+    )
+    if not shards:
+        raise FileNotFoundError(f"no {REACH_ROOTS_SHARD_GLOB} under {root / REACH_ROOTS_SHARD_DIR}")
+    merged: Dict[str, tuple] = {}
+    for path in shards:
+        merged.update(declared_roots(path.read_text(encoding="utf-8")))
+    return merged
 
 
 def _under_root(path: str, roots: Sequence[str]) -> bool:
@@ -320,9 +343,7 @@ def main() -> int:
     except (OSError, UnicodeDecodeError):
         # An unreadable or undecodable record costs a selection, never a push.
         declared = {}
-    # A missing record is a failed selection, not an empty one (#19312 review): without it no
-    # guard is reached through its scan roots, and that must not pass as "nothing to run".
-    roots_text = (root / REACH_ROOTS_RECORD).read_text(encoding="utf-8")
+    declared_scan_roots = read_declared_roots(root)
     chosen = select(
         changed,
         patterns=patterns,
@@ -330,7 +351,7 @@ def main() -> int:
         exists=lambda rel: (root / rel).is_file(),
         declared_globs=declared,
         testpaths=pytest_testpaths(ini_text),
-        roots=declared_roots(roots_text),
+        roots=declared_scan_roots,
         references=tests_naming(root, changed, patterns),
         always=ALWAYS_RUN,
     )

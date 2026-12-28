@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Dict, List, Sequence
 
 from sqlalchemy import delete as sql_delete
-from sqlalchemy import func, select, tuple_, update
+from sqlalchemy import func, or_, select, tuple_, update
 
 from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.logging_manager import get_logger
@@ -65,20 +65,32 @@ def _row_values(content: str, metadata: Dict[str, Any], *, hash_content: str | N
 
 
 async def persist_fact(
-    fact_id: str, content: str, metadata: Dict[str, Any], *, hash_content: str | None = None
-) -> None:
-    """Write the durable row. Raises when the fact could not be recorded."""
+    fact_id: str,
+    content: str,
+    metadata: Dict[str, Any],
+    *,
+    hash_content: str | None = None,
+    only_if_new: bool = False,
+) -> bool:
+    """Write the durable row. Raises when the fact could not be recorded.
+
+    With *only_if_new* an existing row is left as it is and the answer is ``False``. A row that another writer adds
+    between the look and the commit makes the insert fail, and that raises: neither case replaces what is there.
+    """
     factory = get_async_session_factory()
     async with factory() as session:
         row = await session.get(KnowledgeFact, fact_id)
         row_values = _row_values(content, metadata, hash_content=hash_content)
         if row is None:
             session.add(KnowledgeFact(id=fact_id, **row_values))
+        elif only_if_new:
+            return False
         else:
             for column, value in row_values.items():
                 setattr(row, column, value)
         await session.commit()
     await _note_for_embedding_switch(fact_id)
+    return True
 
 
 #: The metadata key carrying a filesystem locator, as `knowledge/source_liveness`
@@ -148,23 +160,74 @@ async def load_fact(fact_id: str) -> Dict[str, Any] | None:
     factory = get_async_session_factory()
     async with factory() as session:
         row = await session.get(KnowledgeFact, fact_id)
-        return None if row is None else {"content": row.content, "metadata": dict(row.metadata_json or {})}
+        if row is None:
+            return None
+        return {
+            "content": row.content,
+            "metadata": dict(row.metadata_json or {}),
+            "content_hash": row.content_hash,
+        }
 
 
-async def fact_id_for_content_hash(digest: str) -> str | None:
-    """The recorded fact carrying *digest*, for deduplication on create."""
+async def existing_fact_ids(fact_ids: Sequence[str]) -> set[str]:
+    """Which of *fact_ids* have a durable row. Ids only: no content or metadata is read."""
+    if not fact_ids:
+        return set()
     factory = get_async_session_factory()
     async with factory() as session:
-        found = await session.execute(select(KnowledgeFact.id).where(KnowledgeFact.content_hash == digest).limit(1))
-        return found.scalar_one_or_none()
+        found = await session.execute(select(KnowledgeFact.id).where(KnowledgeFact.id.in_(list(fact_ids))))
+        return set(found.scalars().all())
 
 
-async def fact_id_for_unique_key(unique_key: str) -> str | None:
-    """The recorded fact carrying *unique_key*, for idempotent ingest."""
+#: The most copies of one text a duplicate check reads. A copy past it is missed (stored again), never misjudged.
+SAME_CONTENT_LIMIT = 200
+
+
+async def facts_for_content_hash(digest: str) -> list[tuple[str, Dict[str, Any]]]:
+    """``(id, metadata)`` of the facts carrying *digest*, in one query: each owner has their own copy (#18122)."""
+    columns = select(KnowledgeFact.id, KnowledgeFact.metadata_json)
     factory = get_async_session_factory()
     async with factory() as session:
-        found = await session.execute(select(KnowledgeFact.id).where(KnowledgeFact.unique_key == unique_key).limit(1))
-        return found.scalar_one_or_none()
+        found = await session.execute(columns.where(KnowledgeFact.content_hash == digest).limit(SAME_CONTENT_LIMIT))
+        return [(fact_id, dict(metadata or {})) for fact_id, metadata in found.all()]
+
+
+async def digests_and_metadata(fact_ids: Sequence[str]) -> Dict[str, tuple[str | None, Dict[str, Any]]]:
+    """``(recorded text digest, metadata)`` of each of *fact_ids* that has a row (#24057)."""
+    columns = select(KnowledgeFact.id, KnowledgeFact.content_hash, KnowledgeFact.metadata_json)
+    factory = get_async_session_factory()
+    async with factory() as session:
+        found = await session.execute(columns.where(KnowledgeFact.id.in_(list(fact_ids))))
+        return {fact_id: (digest, dict(metadata or {})) for fact_id, digest, metadata in found.all()}
+
+
+async def facts_of_watched_file(folder_id: str, file_path: str) -> list[tuple[str, Dict[str, Any]]]:
+    """``(id, metadata)`` of what was stored from one file of a watched folder (#24057)."""
+    recorded = KnowledgeFact.metadata_json
+    columns = select(KnowledgeFact.id, recorded).where(
+        recorded["file_path"].astext == file_path, recorded["folder_id"].astext == folder_id
+    )
+    factory = get_async_session_factory()
+    async with factory() as session:
+        return [(fact_id, dict(metadata or {})) for fact_id, metadata in (await session.execute(columns)).all()]
+
+
+async def metadata_of_document(doc_id: str, chunk_prefix: str) -> list[Dict[str, Any]]:
+    """The metadata of every fact stored as *doc_id* or as a chunk of it, whatever count it says it has (#24057)."""
+    columns = select(KnowledgeFact.metadata_json).where(
+        or_(KnowledgeFact.id == doc_id, KnowledgeFact.id.startswith(chunk_prefix, autoescape=True))
+    )
+    factory = get_async_session_factory()
+    async with factory() as session:
+        return [dict(metadata or {}) for metadata in (await session.execute(columns)).scalars()]
+
+
+async def fact_ids_for_unique_key(unique_key: str) -> list[str]:
+    """Every recorded fact carrying *unique_key*, for idempotent ingest."""
+    factory = get_async_session_factory()
+    async with factory() as session:
+        found = await session.execute(select(KnowledgeFact.id).where(KnowledgeFact.unique_key == unique_key))
+        return list(found.scalars().all())
 
 
 def backfill_candidates() -> tuple:

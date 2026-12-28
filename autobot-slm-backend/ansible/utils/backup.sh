@@ -10,11 +10,10 @@ set -euo pipefail
 
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_PROJECT_ROOT="$SCRIPT_DIR"
-while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
-    _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
-done
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" 2>/dev/null || true
+source "$SCRIPT_DIR/../../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $SCRIPT_DIR/../../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 ANSIBLE_DIR="$(dirname "$SCRIPT_DIR")"
 INVENTORY_FILE="$ANSIBLE_DIR/inventory/production.yml"
 # The install root's one definition, autobot.base_dir (#18587, #18882); backups live under it.
@@ -25,12 +24,12 @@ BACKUP_BASE_DIR="$_INSTALL_ROOT/backups"
 LOG_DIR="/var/log/autobot/backup"
 LOG_FILE="$LOG_DIR/backup-$(date +%Y%m%d-%H%M%S).log"
 
-# VM endpoints (from SSOT config with fallbacks)
-DATABASE_HOST="${AUTOBOT_REDIS_HOST:-localhost}"
-BACKEND_HOST="${AUTOBOT_BACKEND_HOST:-localhost}"
-AIML_HOST="${AUTOBOT_AI_STACK_HOST:-localhost}"
-FRONTEND_HOST="${AUTOBOT_FRONTEND_HOST:-localhost}"
-BROWSER_HOST="${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}"
+# VM endpoints (from SSOT config)
+DATABASE_HOST="${AUTOBOT_REDIS_HOST}"
+BACKEND_HOST="${AUTOBOT_BACKEND_HOST}"
+AIML_HOST="${AUTOBOT_AI_STACK_HOST}"
+FRONTEND_HOST="${AUTOBOT_FRONTEND_HOST}"
+BROWSER_HOST="${AUTOBOT_BROWSER_SERVICE_HOST}"
 
 # Colors for output
 RED='\033[0;31m'
@@ -74,7 +73,7 @@ backup_redis() {
     log "INFO" "🗄️ Backing up Redis database..."
 
     # Create Redis backup using BGSAVE
-    if ssh "autobot@$DATABASE_HOST" "redis-cli -h localhost -p 6379 BGSAVE"; then
+    if ssh "autobot@$DATABASE_HOST" "redis-cli -h localhost -p ${AUTOBOT_REDIS_PORT} BGSAVE"; then
         # Wait for backup to complete
         sleep 10
 
@@ -103,14 +102,14 @@ backup_redis() {
 
         # Export individual databases
         for db in {0..9} 15; do
-            if ssh "autobot@$DATABASE_HOST" "redis-cli -h localhost -p 6379 -n $db --rdb /tmp/redis-db-$db.rdb" >/dev/null 2>&1; then
+            if ssh "autobot@$DATABASE_HOST" "redis-cli -h localhost -p ${AUTOBOT_REDIS_PORT} -n $db --rdb /tmp/redis-db-$db.rdb" >/dev/null 2>&1; then
                 scp "autobot@$DATABASE_HOST:/tmp/redis-db-$db.rdb" "$backup_dir/" 2>/dev/null || true
                 ssh "autobot@$DATABASE_HOST" "rm -f /tmp/redis-db-$db.rdb" 2>/dev/null || true
             fi
         done
 
         # Get Redis info
-        ssh "autobot@$DATABASE_HOST" "redis-cli -h localhost -p 6379 info" > "$backup_dir/redis-info.txt"
+        ssh "autobot@$DATABASE_HOST" "redis-cli -h localhost -p ${AUTOBOT_REDIS_PORT} info" > "$backup_dir/redis-info.txt"
 
         return 0
     else

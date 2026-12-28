@@ -231,9 +231,7 @@ KNOWN_RESTATEMENTS: dict[str, frozenset[str]] = {
             "AgentCreateRequest",
             "AgentUpdateRequest",
             "BackupRestoreResponse",
-            "BlueGreenActionResponse",
             "CertificateActionResponse",
-            "CodeSyncStatusResponse",
             "CodeVersionNotificationResponse",
             "DeploymentResponse",
             "MaintenanceWindowResponse",
@@ -241,7 +239,6 @@ KNOWN_RESTATEMENTS: dict[str, frozenset[str]] = {
             "NodeResponse",
             "RDPCredentialUpdate",
             "ReplicationResponse",
-            "RolePurgeResponse",
             "SecurityEventAcknowledge",
             "SecurityEventCreate",
             "SecurityEventResolve",
@@ -296,7 +293,6 @@ KNOWN_RESTATEMENTS: dict[str, frozenset[str]] = {
         {"RedisMetricsRecorder", "record_connection_error", "record_key_hit", "record_key_miss", "set_replication_lag"}
     ),
     "autobot_shared/monitoring/metrics/service_health.py": frozenset({"ServiceHealthMetricsRecorder"}),
-    "autobot_shared/monitoring/metrics/websocket.py": frozenset({"record_message_dropped"}),
     "autobot_shared/monitoring/prometheus_metrics.py": frozenset(
         {
             "record_claude_api_request",

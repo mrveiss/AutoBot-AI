@@ -11,6 +11,7 @@ import { ApiClient } from '@/utils/ApiClient'
 import { extractErrorMessage } from '@/utils/errorExtract'
 import { useLoadingState } from '@/composables/useLoadingState'
 import { CATEGORY_DEFAULTS } from '@/config/ssot-config'
+import i18n from '@/i18n'
 
 export interface KnowledgeScope {
   scope: string
@@ -93,7 +94,7 @@ export function useKnowledgeCollaboration() {
 
         return response
       } catch (err: unknown) {
-        error.value = extractErrorMessage(err, 'Failed to fetch facts')
+        error.value = extractErrorMessage(err, i18n.global.t('knowledge.collaboration.errors.fetchFacts'))
         throw err
       }
     })
@@ -118,7 +119,7 @@ export function useKnowledgeCollaboration() {
 
         return response
       } catch (err: unknown) {
-        error.value = extractErrorMessage(err, 'Failed to fetch organization facts')
+        error.value = extractErrorMessage(err, i18n.global.t('knowledge.collaboration.errors.fetchOrganizationFacts'))
         throw err
       }
     })
@@ -143,7 +144,7 @@ export function useKnowledgeCollaboration() {
 
         return response
       } catch (err: unknown) {
-        error.value = extractErrorMessage(err, 'Failed to fetch group facts')
+        error.value = extractErrorMessage(err, i18n.global.t('knowledge.collaboration.errors.fetchGroupFacts'))
         throw err
       }
     })
@@ -163,7 +164,7 @@ export function useKnowledgeCollaboration() {
 
         return response
       } catch (err: unknown) {
-        error.value = extractErrorMessage(err, 'Failed to share knowledge')
+        error.value = extractErrorMessage(err, i18n.global.t('knowledge.collaboration.errors.share'))
         throw err
       }
     })
@@ -183,7 +184,7 @@ export function useKnowledgeCollaboration() {
 
         return response
       } catch (err: unknown) {
-        error.value = extractErrorMessage(err, 'Failed to unshare knowledge')
+        error.value = extractErrorMessage(err, i18n.global.t('knowledge.collaboration.errors.unshare'))
         throw err
       }
     })
@@ -203,7 +204,7 @@ export function useKnowledgeCollaboration() {
 
         return response
       } catch (err: unknown) {
-        error.value = extractErrorMessage(err, 'Failed to update permissions')
+        error.value = extractErrorMessage(err, i18n.global.t('knowledge.collaboration.errors.updatePermissions'))
         throw err
       }
     })
@@ -219,7 +220,7 @@ export function useKnowledgeCollaboration() {
 
         return response
       } catch (err: unknown) {
-        error.value = extractErrorMessage(err, 'Failed to get access information')
+        error.value = extractErrorMessage(err, i18n.global.t('knowledge.collaboration.errors.accessInfo'))
         throw err
       }
     })
@@ -243,7 +244,7 @@ export function useKnowledgeCollaboration() {
 
         return response
       } catch (err: unknown) {
-        error.value = extractErrorMessage(err, 'Failed to get accessible scopes')
+        error.value = extractErrorMessage(err, i18n.global.t('knowledge.collaboration.errors.accessibleScopes'))
         throw err
       }
     })
@@ -269,7 +270,7 @@ export function useKnowledgeCollaboration() {
 
         return response
       } catch (err: unknown) {
-        error.value = extractErrorMessage(err, 'Search failed')
+        error.value = extractErrorMessage(err, i18n.global.t('knowledge.collaboration.errors.search'))
         throw err
       }
     })

@@ -20,6 +20,7 @@ from redis.exceptions import RedisError
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import utc_timestamp
 from background_vectorization import get_background_vectorizer
 from exceptions import InternalError
@@ -49,6 +50,7 @@ from knowledge.search_filters import parse_fact_metadata
 from knowledge.vector_membership import vectorized_ids
 from knowledge_factory import get_or_create_knowledge_base
 from type_defs.common import Metadata
+from utils.chroma_paging import gather_pages
 
 # Set up logging
 logger = get_logger(__name__)
@@ -268,8 +270,7 @@ async def _get_cached_vectorization_status(kb_instance, cache_key: str, fact_cou
     try:
         cached_json = await asyncio.to_thread(kb_instance.redis_client.get, cache_key)
         if cached_json:
-            json_str = cached_json.decode("utf-8") if isinstance(cached_json, bytes) else cached_json
-            cached_result = json.loads(json_str)
+            cached_result = json.loads(decode_redis_value(cached_json))
             cached_result["cached"] = True
             logger.debug("Cache hit for vectorization status (%s facts)", fact_count)
             return cached_result
@@ -1456,21 +1457,9 @@ async def _fetch_unenriched_ids(collection, batch_size: int) -> list:
 
     Returns list of all unenriched chunk IDs. (#1513)
     """
-    all_ids = []
-    offset = 0
-    while True:
-        results = await collection.get(
-            where=without_quarantine({"has_context": {"$ne": True}}),  # #19163
-            limit=batch_size,
-            offset=offset,
-            include=["metadatas"],
-        )
-        ids = results.get("ids", [])
-        if not ids:
-            break
-        all_ids.extend(ids)
-        offset += len(ids)
-    return all_ids
+    where = without_quarantine({"has_context": {"$ne": True}})  # #19163
+    found = await gather_pages(collection.get, page_size=batch_size, where=where, include=[])  # ids only
+    return found["ids"]
 
 
 async def _fetch_chunks_by_ids(collection, chunk_ids: list) -> list:

@@ -24,7 +24,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-def _process_single_query(kb, query: str, results_found: int) -> int:
+async def _process_single_query(kb, query: str, results_found: int) -> int:
     """
     Process a single documentation search query.
 
@@ -40,7 +40,7 @@ def _process_single_query(kb, query: str, results_found: int) -> int:
     """
     logger.info(f"\n=== Searching for: '{query}' ===")
     try:
-        results = asyncio.run(kb.search(query, top_k=3))
+        results = await kb.search(query, top_k=3)
         logger.info(f"Results: {len(results)}")
 
         if results:
@@ -82,12 +82,12 @@ async def _log_kb_stats(kb):
 async def test_documentation_search():
     """Test searching for documentation in knowledge base"""
     try:
-        from config import config as global_config
-        from knowledge_base import KnowledgeBase
+        from knowledge_factory import get_knowledge_base_async, skip_legacy_adoption_in_this_process
 
-        # Initialize knowledge base
-        kb = KnowledgeBase(config_manager=global_config)
-        await kb.ainit()
+        skip_legacy_adoption_in_this_process()
+        kb = await get_knowledge_base_async()
+        if kb is None:
+            raise RuntimeError("Knowledge base unavailable: initialization failed or retry cooldown active")
 
         # Test documentation-related searches
         documentation_queries = [
@@ -107,7 +107,7 @@ async def test_documentation_search():
         results_found = 0
 
         for query in documentation_queries:
-            results_found = _process_single_query(kb, query, results_found)
+            results_found = await _process_single_query(kb, query, results_found)
 
         # Get overall stats
         await _log_kb_stats(kb)
@@ -133,11 +133,12 @@ async def test_documentation_search():
 async def test_specific_autobot_docs():
     """Test searching for specific AutoBot documentation"""
     try:
-        from config import config as global_config
-        from knowledge_base import KnowledgeBase
+        from knowledge_factory import get_knowledge_base_async, skip_legacy_adoption_in_this_process
 
-        kb = KnowledgeBase(config_manager=global_config)
-        await kb.ainit()
+        skip_legacy_adoption_in_this_process()
+        kb = await get_knowledge_base_async()
+        if kb is None:
+            raise RuntimeError("Knowledge base unavailable: initialization failed or retry cooldown active")
 
         # Test AutoBot-specific documentation
         autobot_queries = [
@@ -170,6 +171,11 @@ async def test_specific_autobot_docs():
         logger.error(f"AutoBot documentation test failed: {e}")
 
 
+async def main():
+    """One event loop for both runs: they share the one knowledge base and its connections (#18122)."""
+    await test_documentation_search()
+    await test_specific_autobot_docs()
+
+
 if __name__ == "__main__":
-    asyncio.run(test_documentation_search())
-    asyncio.run(test_specific_autobot_docs())
+    asyncio.run(main())

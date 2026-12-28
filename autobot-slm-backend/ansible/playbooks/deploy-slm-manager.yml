@@ -22,6 +22,7 @@
 #   --tags service      Start/restart services only
 #   --tags postgresql   Database only
 #   --tags monitoring   Prometheus + Grafana only
+#   --tags rbac         Seed RBAC permissions and roles (setup-rbac.yml)
 #   --tags seed         Register fleet nodes in SLM database
 #   --tags provision    Auto-provision fleet nodes by role
 #   --tags code-source  Push code_source from controller only
@@ -63,6 +64,14 @@
         monitoring_install_prometheus: true
         monitoring_install_grafana: true
         monitoring_install_node_exporter: true
+        # No backend is installed yet; the last play checks the webhook (#23809).
+        alertmanager_webhook_verify: false
+
+# Seed the RBAC permissions and roles in the SLM's users database once the service and its database are up
+# (the SLM's own startup creates only its admin user, main.py:_ensure_admin_user). Idempotent (#18395, #22420).
+- name: Initialise SLM RBAC
+  import_playbook: setup-rbac.yml
+  tags: ['rbac']
 
 # Push code_source from controller to SLM before provisioning (#3604).
 # No-op when controller_repo_root is not set (e.g. triggered from SLM web UI).
@@ -79,6 +88,20 @@
 - name: Provision Fleet Roles
   import_playbook: provision-fleet-roles.yml
   tags: ['provision']
+
+# #23858: the installer's inventory lists this machine only, also when it runs again on a fleet with more. So
+# this just records the certificate; the CA goes on the node with an update, which knows every node.
+- name: Record the certificate for the fleet CA
+  hosts: slm_server
+  gather_facts: false
+  tags: ['provision']
+  tasks:
+    - name: "Certificate | Record it on the SLM manager"
+      ansible.builtin.include_tasks: ../_shared/tasks/place_fleet_ca.yml
+      vars:
+        node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
+        node_cert_names_rows: ["{{ slm_node_id | default(inventory_hostname) }}"]
+        fleet_ca_rows: []
 
 # The monitoring role rendered prometheus.yml back in Play 1, before the backend
 # and frontend roles above had run. Its scrape targets depend on which of them
@@ -101,3 +124,22 @@
       ansible.builtin.include_role:
         name: monitoring
         tasks_from: prometheus_config.yml
+
+    # Its webhook address follows the same decision, so it is re-rendered too where it is installed (#23809).
+    - name: "Monitoring | Re-render the Alertmanager config where it is installed (#23809)"
+      ansible.builtin.include_role:
+        name: monitoring
+        tasks_from: alertmanager_config.yml
+      when: monitoring_install_alertmanager | default(false) | bool
+
+    - name: "Monitoring | Apply a pending restart before the webhook check (#23809)"
+      ansible.builtin.meta: flush_handlers
+
+    # The SLM this playbook installs generates the secret, so a first install has none to check yet.
+    - name: "Monitoring | Check that the backend accepts the Alertmanager webhook (#23809)"
+      ansible.builtin.include_role:
+        name: monitoring
+        tasks_from: alertmanager_webhook_check.yml
+      vars:
+        alertmanager_webhook_allow_undelivered: true
+      when: monitoring_install_alertmanager | default(false) | bool

@@ -35,7 +35,7 @@ _CONFIG = repo_root() / ".pre-commit-config.yaml"
 
 #: Hook ids that rewrite a file shared by every batch. Add a hook here when it
 #: writes back to one file; the guard then requires it to run serially.
-_REWRITES_A_SHARED_FILE = frozenset({"detect-secrets"})
+_REWRITES_A_SHARED_FILE = frozenset({"detect-secrets", "normalize-secrets-baseline"})
 
 
 def _hooks_by_id(config_text: str) -> dict[str, dict]:

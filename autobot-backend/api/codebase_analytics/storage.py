@@ -11,8 +11,9 @@ Issue #369: Added async ChromaDB operations to prevent event loop blocking.
 import re
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import chromadb_data_dir
+from autobot_shared.runtime_data_paths import chromadb_data_dir
 from knowledge.backends import get_async_default_client, get_default_client
+from knowledge.index_embedding_space import CODE_GRAPH_COLLECTION
 
 logger = get_logger(__name__)
 
@@ -97,6 +98,24 @@ async def get_code_collection_async():
         return None
 
 
+async def get_existing_code_collection_async():
+    """The code collection, or None when there is nothing in it to act on. Never creates it (#22642).
+
+    For delete paths, which must tell "nothing to purge" from "the index could not be reached":
+    None means ChromaDB is not installed or the collection does not exist; any other failure raises.
+    ``get_code_collection_async`` cannot say which, it returns None for every failure.
+    """
+    try:
+        client = await get_async_default_client(
+            db_path=str(chromadb_data_dir()), allow_reset=False, anonymized_telemetry=False
+        )
+    except ModuleNotFoundError as exc:
+        if exc.name != "chromadb":
+            raise
+        return None
+    return await client.get_collection_or_none("autobot_code")
+
+
 class InMemoryStorage:
     """In-memory storage fallback when Redis is unavailable"""
 
@@ -160,7 +179,6 @@ class InMemoryStorage:
 #: subsystem's next re-index destroys the graph, and the impact endpoint then
 #: answers "nothing is affected" with `indexed: true` — a confident wrong answer
 #: whose correctness depends on who re-indexed last.
-CODE_GRAPH_COLLECTION = "autobot_code_graph"
 _CODE_GRAPH_DESCRIPTION = "Code graph: resolved call nodes and edges (record_type=node|edge)"
 
 

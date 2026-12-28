@@ -324,7 +324,7 @@ class TestSshTerminalWebsocketCapabilityGate:
 class TestVncWebsocketCapabilityGate:
     """The raw RFB proxy requires BOTH desktop capabilities.
 
-    ``_forward_client_to_vnc`` forwards the client's KeyEvent/PointerEvent
+    ``forward_client_to_upstream`` forwards the client's KeyEvent/PointerEvent
     frames verbatim, so this socket grants input as inseparably as it grants
     view. A credential holding only ``desktop:view`` must therefore be refused
     -- granting it would be a view-only grant that is not view-only.

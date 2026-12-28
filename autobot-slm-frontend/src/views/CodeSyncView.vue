@@ -36,8 +36,10 @@ import { formatFleetDateTime } from '@/composables/useTimezone'
 import { getCommitHashDisplay, getCommitUrl } from '@/utils/commitHashUtils'
 import ScheduleModal from '@/components/ScheduleModal.vue'
 import CodeSourceModal from '@/components/CodeSourceModal.vue'
+import CodeSourceCard from '@/components/CodeSourceCard.vue'
 import FullTreeDriftPanel from '@/components/FullTreeDriftPanel.vue' // #16310
 import CodeRollbackPanel from '@/components/CodeRollbackPanel.vue' // #20214
+import ReleaseNotesPanel from '@/components/ReleaseNotesPanel.vue' // #23171
 import UpdateProgressPanel from '@/components/UpdateProgressPanel.vue' // #20254
 import { useCodeSource } from '@/composables/useCodeSource'
 
@@ -181,18 +183,18 @@ function stageI18nKey(name: string): string {
 
 function stageStatusClass(stageStatus: string): string {
   const map: Record<string, string> = {
-    pending: 'bg-autobot-bg-tertiary text-autobot-text-tertiary',
+    pending: 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg',
     running: 'bg-autobot-pill-info-bg text-autobot-text-primary',
     success: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg',
     failed: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
-    skipped: 'bg-autobot-bg-tertiary text-autobot-text-tertiary',
-    current: 'bg-autobot-success-bg text-autobot-success',
+    skipped: 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg',
+    current: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg',
     // #16640: SLM current, but a co-located component failed -- amber, not
     // the green `current`/`success` classes, so a scan of the stage row
     // reads "needs attention" rather than "done".
     partial: 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg',
   }
-  return map[stageStatus] ?? 'bg-autobot-bg-tertiary text-autobot-text-tertiary'
+  return map[stageStatus] ?? 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
 }
 
 // F2: returns an i18n key for the stage status text
@@ -286,11 +288,6 @@ const someSelected = computed(() => {
 })
 
 const selectedCount = computed(() => selectedNodes.value.size)
-
-// Formatted commit hash with full hash for tooltip (Issue #866)
-const codeSourceCommit = computed(() => {
-  return getCommitHashDisplay(codeSourceData.value?.last_known_commit)
-})
 
 // =============================================================================
 // Methods
@@ -631,7 +628,7 @@ function _handleResolveDriftTransientError(): boolean {
   return true
 }
 
-/** Job reached a terminal status ('completed'/'failed') — stop polling and report. */
+/** Job reached a terminal status (any but 'running'/'queued') — stop polling and report. */
 async function _handleResolveDriftTerminal(result: ComponentSyncJobStatus): Promise<void> {
   _stopResolveDriftPoll()
   isResolvingDrift.value = false
@@ -640,11 +637,11 @@ async function _handleResolveDriftTerminal(result: ComponentSyncJobStatus): Prom
     await handleCheckDrift()
     return
   }
-  // #13851: a refusal is not a failure — nothing ran and the host is untouched,
-  // whereas 'failed' means the run started and its outcome is unknown. It is
-  // also the one terminal state with a next step, so surfacing it as a plain
-  // error would leave the operator with no way forward inside the GUI, which is
-  // the only sanctioned updater.
+  // #24021: the code is synced, only a service did not answer. Before setError: the check clears the message.
+  if (result.status === 'not_confirmed') await handleCheckDrift()
+  // #13851: a refusal is not a failure — nothing ran and the host is untouched, whereas 'failed' means the
+  // run started and its outcome is unknown. It is also the one terminal state with a next step, so a plain
+  // error would leave the operator with no way forward inside the GUI, the only sanctioned updater.
   resolveDriftBlocked.value = result.status === RESOLVE_STATUS_BLOCKED
   blockedDeletions.value = resolveDriftBlocked.value ? result.post_steps || [] : []
   codeSync.setError(result.message || t('codeSyncView.driftResolveJobFailed'))
@@ -774,12 +771,12 @@ function trackFleetSyncJob(jobId: string | undefined): void {
 
 function fleetJobStatusClass(jobStatus: string): string {
   const map: Record<string, string> = {
-    pending: 'bg-autobot-bg-tertiary text-autobot-text-tertiary',
+    pending: 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg',
     running: 'bg-autobot-pill-info-bg text-autobot-text-primary',
     completed: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg',
     failed: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
   }
-  return map[jobStatus] ?? 'bg-autobot-bg-tertiary text-autobot-text-tertiary'
+  return map[jobStatus] ?? 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
 }
 
 function fleetJobStatusI18nKey(jobStatus: string): string {
@@ -885,6 +882,11 @@ onUnmounted(() => {
         </button>
       </div>
     </div>
+
+    <ReleaseNotesPanel
+      :release-version="codeSync.status.value?.release_version"
+      :release-notes="codeSync.status.value?.release_notes"
+    />
 
     <!-- PRIMARY CTA: One-click update everything (#9971) -->
     <div class="card p-5 mb-6">
@@ -1238,50 +1240,11 @@ onUnmounted(() => {
     </div>
 
     <!-- Code Source Card (Issue #779) -->
-    <div class="card p-5 mb-6">
-      <div class="flex items-center justify-between mb-4">
-        <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('codeSyncView.codeSource') }}</h2>
-        <button
-          @click="showCodeSourceModal = true"
-          class="btn btn-primary text-sm"
-        >
-          {{ codeSourceData ? $t('codeSyncView.edit') : $t('codeSyncView.configure') }}
-        </button>
-      </div>
-
-      <div v-if="codeSourceData" class="flex items-center justify-between">
-        <div>
-          <p class="font-medium text-autobot-text-primary">{{ codeSourceData.hostname || codeSourceData.node_id }}</p>
-          <p class="text-sm text-autobot-text-tertiary">{{ codeSourceData.repo_path }} ({{ codeSourceData.branch }})</p>
-          <p class="text-sm text-autobot-text-tertiary">
-            {{ $t('codeSyncView.lastCommit') }}
-            <a
-              v-if="getCommitUrl(codeSourceCommit.full)"
-              :href="getCommitUrl(codeSourceCommit.full)!"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="font-mono text-autobot-primary hover:text-autobot-primary-dark hover:underline"
-              :title="codeSourceCommit.full || $t('codeSyncView.viewCommitOnGithub')"
-            >
-              {{ codeSourceCommit.display }}
-            </a>
-            <span
-              v-else
-              class="font-mono cursor-help"
-              :title="codeSourceCommit.full || $t('codeSyncView.fullCommitHashUnavailable')"
-            >
-              {{ codeSourceCommit.display }}
-            </span>
-          </p>
-        </div>
-        <button @click="handleRemoveCodeSource" class="btn btn-error text-sm">
-          {{ $t('codeSyncView.remove') }}
-        </button>
-      </div>
-      <div v-else class="text-autobot-text-tertiary">
-        {{ $t('codeSyncView.noCodeSourceConfigured') }}
-      </div>
-    </div>
+    <CodeSourceCard
+      :code-source="codeSourceData"
+      @configure="showCodeSourceModal = true"
+      @remove="handleRemoveCodeSource"
+    />
 
     <!-- Deployed-vs-Source File Drift (Issue #2834) -->
     <div class="card p-5 mb-6">
@@ -1592,7 +1555,7 @@ onUnmounted(() => {
               total: fleetSyncJob.total_nodes,
             })
           }}</span>
-          <span v-if="fleetSyncJob.failed_nodes > 0" class="text-sm text-autobot-pill-bad-fg">{{
+          <span v-if="fleetSyncJob.failed_nodes > 0" class="text-sm text-autobot-error">{{
             $t('codeSyncView.fleetJobFailedNodes', { count: fleetSyncJob.failed_nodes })
           }}</span>
         </div>
@@ -1644,7 +1607,7 @@ onUnmounted(() => {
               })
             }}</span>
           </div>
-          <div v-if="job.failure_reason" class="mt-1 text-xs text-autobot-pill-bad-fg break-words">
+          <div v-if="job.failure_reason" class="mt-1 text-xs text-autobot-error break-words">
             {{ job.failure_reason }}
           </div>
         </div>
@@ -1889,12 +1852,12 @@ onUnmounted(() => {
                 @click="handleToggleSchedule(schedule)"
                 :class="[
                   'relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden',
-                  schedule.enabled ? 'bg-autobot-primary' : 'bg-autobot-bg-active',
+                  schedule.enabled ? 'bg-autobot-primary' : 'bg-autobot-border-strong',
                 ]"
               >
                 <span
                   :class="[
-                    'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out',
+                    'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-autobot-bg-secondary shadow-sm ring-0 transition duration-200 ease-in-out',
                     schedule.enabled ? 'translate-x-5' : 'translate-x-0',
                   ]"
                 />
@@ -1920,7 +1883,7 @@ onUnmounted(() => {
                 <span class="text-autobot-text-tertiary">|</span>
                 <button
                   @click="handleDeleteSchedule(schedule)"
-                  class="text-autobot-error hover:text-autobot-pill-bad-fg font-medium"
+                  class="text-autobot-error hover:underline font-medium"
                 >
                   {{ $t('codeSyncView.delete') }}
                 </button>

@@ -492,7 +492,7 @@ class LinkResult:
     retryable: bool = False
 
 
-async def process_url(url: str, render: str = "auto", timeout: float = 30.0) -> LinkResult:
+async def process_url(url: str, render: str = "auto", timeout: float = config.timeout.default_request) -> LinkResult:
     """Fetch *url* and return a :class:`LinkResult`.
 
     This is the thin public convenience entry-point for callers that hold a

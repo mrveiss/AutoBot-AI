@@ -88,7 +88,19 @@ def _bound_names(tree: ast.AST, ctor: str) -> frozenset[str]:
             continue
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
         names.update(t.id for t in targets if isinstance(t, ast.Name))
+    names.update(_annotated_params(tree, ctor))
     return frozenset(names)
+
+
+def _annotated_params(tree: ast.AST, ctor: str) -> set[str]:
+    """Parameters annotated ``<ctor>`` (``def mount(app: FastAPI)``): the same object, handed in (#23533)."""
+    return {
+        a.arg
+        for fn in ast.walk(tree)
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+        for a in [*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs]
+        if (_str_const(a.annotation) or getattr(a.annotation, "id", getattr(a.annotation, "attr", None))) == ctor
+    }
 
 
 def _decorator_calls(tree: ast.AST) -> frozenset[int]:
@@ -169,6 +181,8 @@ def _offenders() -> tuple[tuple[str, str], ...]:
 #: The planted control: the exact shapes that shipped, each of which the detector must flag.
 _PLANTED = (
     ('@router.get("/api/cache/stats")\nasync def f(): ...\n', ["/api/cache/stats"]),
+    # Contrast: an unannotated parameter is not known to be the app.
+    ('def mount(app):\n    app.include_router(sub, prefix="/api")\n', ["/api"]),
     (
         '@router.post("/api/knowledge/facts/{fact_id}/share")\nasync def f(): ...\n',
         ["/api/knowledge/facts/{fact_id}/share"],
@@ -203,6 +217,9 @@ _CLEAN = (
     # The app's own include is the root mount, not a doubled prefix.
     'app = FastAPI()\napp.include_router(sub, prefix="/api")\n',
     'router.include_router(sub, prefix="/cache")\n',
+    # An app handed in as a parameter annotated FastAPI is the same app (#23533).
+    'def mount(app: FastAPI):\n    app.include_router(sub, prefix="/api")\n',
+    'def mount(srv: fastapi.FastAPI):\n    srv.include_router(sub, prefix="/api")\n',
 )
 
 

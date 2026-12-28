@@ -1533,7 +1533,7 @@ Type=simple
 User=autobot
 Group=autobot
 WorkingDirectory=/opt/autobot
-Environment=PYTHONPATH=/opt/autobot/autobot-backend:/opt/autobot/autobot_shared:/opt/autobot
+Environment=PYTHONPATH=/opt/autobot/autobot-backend:/opt/autobot
 ExecStart=/opt/autobot/venv/bin/python3 \
     /opt/autobot/scripts/service_failure_monitor.py \
     --service autobot-backend \
@@ -1583,7 +1583,7 @@ Type=simple
 User=autobot
 Group=autobot
 WorkingDirectory=/opt/autobot
-Environment=PYTHONPATH=/opt/autobot/autobot-backend:/opt/autobot/autobot_shared:/opt/autobot
+Environment=PYTHONPATH=/opt/autobot/autobot-backend:/opt/autobot
 ExecStart=/opt/autobot/venv/bin/python3 \
     /opt/autobot/scripts/service_failure_monitor.py \
     --service %i \
@@ -1932,7 +1932,10 @@ scrape_configs:
   - job_name: 'autobot-backend'
     scheme: https
     tls_config:
-      insecure_skip_verify: true
+      # The CA that signed the backend's certificate. Do not switch verification off:
+      # the scrape would go to whoever answers. Copy the CA certificate here yourself; the
+      # certificate must also name the target below as a subjectAltName.
+      ca_file: /etc/prometheus/backend-ca.pem
     static_configs:
       - targets: ['<backend-ip>:8443']
     metrics_path: '/metrics'
@@ -1971,8 +1974,12 @@ receivers:
   - name: 'autobot-webhook'
     webhook_configs:
       - url: 'https://<backend-ip>:8443/api/webhook/alertmanager'
-        tls_config:
-          insecure_skip_verify: true
+        http_config:
+          authorization:
+            credentials_file: '/etc/alertmanager/autobot-webhook-secret'  # docs/security/WEBHOOK_AUTHENTICATION.md
+          follow_redirects: false
+          tls_config:
+            ca_file: '/etc/alertmanager/autobot-ca.pem'  # the CA that signed the backend's certificate
         send_resolved: true
 ```
 

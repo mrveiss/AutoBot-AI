@@ -12,68 +12,12 @@ interactive elements and verify page state without relying on fragile CSS select
 Issue #1967 — Web Pipeline Engine Phase 1.
 """
 
-from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from services.web_pipeline.aria_outline import AccessibilityNode, parse_aria_outline
 
 logger = get_logger(__name__)
-
-# ---------------------------------------------------------------------------
-# Data model
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class AccessibilityNode:
-    """A single node in the accessibility tree.
-
-    Fields mirror the subset of the ARIA spec exposed by Playwright's
-    ``page.accessibility.snapshot()``.
-
-    Ref: Issue #1967.
-    """
-
-    role: str
-    name: str = ""
-    value: str | None = None
-    description: str | None = None
-    checked: bool | None = None
-    disabled: bool | None = None
-    expanded: bool | None = None
-    focused: bool | None = None
-    level: int | None = None
-    multiselectable: bool | None = None
-    required: bool | None = None
-    selected: bool | None = None
-    children: List["AccessibilityNode"] = field(default_factory=list)
-    # Raw properties that do not map to first-class fields
-    properties: Dict[str, Any] = field(default_factory=dict)
-
-    def to_dict(self) -> Dict[str, Any]:
-        """Serialise to a plain nested dict."""
-        out: Dict[str, Any] = {"role": self.role, "name": self.name}
-        for attr in (
-            "value",
-            "description",
-            "checked",
-            "disabled",
-            "expanded",
-            "focused",
-            "level",
-            "multiselectable",
-            "required",
-            "selected",
-        ):
-            val = getattr(self, attr)
-            if val is not None:
-                out[attr] = val
-        if self.properties:
-            out["properties"] = self.properties
-        if self.children:
-            out["children"] = [c.to_dict() for c in self.children]
-        return out
-
 
 # ---------------------------------------------------------------------------
 # Type alias
@@ -84,23 +28,6 @@ AccessibilityTree = AccessibilityNode | None
 # ---------------------------------------------------------------------------
 # Snapshot class
 # ---------------------------------------------------------------------------
-
-# First-class ARIA attributes that become typed fields on AccessibilityNode
-_TYPED_ATTRS = frozenset(
-    {
-        "name",
-        "value",
-        "description",
-        "checked",
-        "disabled",
-        "expanded",
-        "focused",
-        "level",
-        "multiselectable",
-        "required",
-        "selected",
-    }
-)
 
 # Issue #11537: ARIA roles considered "interactive" for indexed element
 # numbering — the accessibility-tree analogue of the DOM-role allowlist used
@@ -145,29 +72,26 @@ class AccessibilitySnapshot:
     # ------------------------------------------------------------------
 
     async def capture(self, page: Any) -> AccessibilityTree:
-        """Capture the full accessibility tree from a Playwright page.
+        """Capture the accessibility tree from a Playwright page.
 
         Args:
-            page: A Playwright ``Page`` object.
+            page: A Playwright async ``Page``.
 
         Returns:
-            Root :class:`AccessibilityNode`, or ``None`` when the page has no
-            accessibility tree (e.g., blank page).
+            A ``WebArea`` root :class:`AccessibilityNode` named after the page
+            title (no children for a blank page), or ``None`` only when the
+            capture failed: the browser call raised, or the outline held a line
+            the parser cannot read. A partial tree is never returned.
         """
         try:
-            raw = await page.accessibility.snapshot(interesting_only=False)
+            outline = await page.aria_snapshot()
+            root = parse_aria_outline(outline, name=await page.title())
         except Exception as exc:
-            logger.error("AccessibilitySnapshot.capture failed: %s", exc)
+            logger.error("AccessibilitySnapshot.capture failed: %s: %s", type(exc).__name__, exc)
             return None
 
-        if raw is None:
-            logger.debug("AccessibilitySnapshot.capture: page returned empty tree")
-            return None
-
-        root = self._parse_node(raw)
         logger.info(
-            "AccessibilitySnapshot captured tree: role=%r name=%r children=%d",
-            root.role,
+            "AccessibilitySnapshot captured tree: name=%r children=%d",
             root.name,
             len(root.children),
         )
@@ -278,31 +202,6 @@ class AccessibilitySnapshot:
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
-
-    def _parse_node(self, raw: Dict[str, Any]) -> AccessibilityNode:
-        """Recursively convert a raw Playwright accessibility dict into a node tree.
-
-        Ref: Issue #1967.
-        """
-        role = str(raw.get("role", ""))
-        kwargs: Dict[str, Any] = {"role": role}
-        extra: Dict[str, Any] = {}
-
-        for key, value in raw.items():
-            if key in ("role", "children"):
-                continue
-            if key in _TYPED_ATTRS:
-                kwargs[key] = value
-            else:
-                extra[key] = value
-
-        if extra:
-            kwargs["properties"] = extra
-
-        children_raw = raw.get("children") or []
-        kwargs["children"] = [self._parse_node(c) for c in children_raw]
-
-        return AccessibilityNode(**kwargs)
 
     def _node_to_lines(self, node: AccessibilityNode, indent: int) -> List[str]:
         """Render a single node and its subtree as indented text lines.

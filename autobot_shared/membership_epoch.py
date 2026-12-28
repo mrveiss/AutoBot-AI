@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -54,10 +55,6 @@ def new_epoch_token() -> str:
     return uuid.uuid4().hex
 
 
-def _decode_epoch(raw) -> str:
-    return raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else str(raw)
-
-
 async def read_epoch_token(client, key: str) -> str | None:
     """The token stored at *key*, minting one when the key is missing (never ``"0"``).
 
@@ -69,7 +66,7 @@ async def read_epoch_token(client, key: str) -> str | None:
     if raw is None:
         await client.set(key, new_epoch_token(), nx=True)
         raw = await client.get(key)
-    return None if raw is None else _decode_epoch(raw)
+    return None if raw is None else decode_redis_value(raw)
 
 
 async def read_membership_epoch(org_id: uuid.UUID | str | None) -> str | None:

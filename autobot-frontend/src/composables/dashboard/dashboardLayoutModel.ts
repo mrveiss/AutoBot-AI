@@ -6,6 +6,7 @@
  */
 
 import type { components } from '@/types/generated/api'
+import { DASHBOARD_LIMITS } from '@/types/_generated/ssotConstants'
 
 /**
  * Stored names and titles that are i18n keys carry this prefix, set only by the defaults and
@@ -23,8 +24,8 @@ export function displayText(stored: string, t: (key: string) => string): string 
 export const GRID_COLUMNS = 12
 export const WIDGET_SPANS = [4, 6, 8, 12] as const
 export type WidgetSpan = (typeof WIDGET_SPANS)[number]
-export const HEIGHT_MIN = 160
-export const HEIGHT_MAX = 960
+export const HEIGHT_MIN = DASHBOARD_LIMITS.HEIGHT_MIN
+export const HEIGHT_MAX = DASHBOARD_LIMITS.HEIGHT_MAX
 export const HEIGHT_STEP = 80
 
 export interface DashboardWidget {
@@ -97,13 +98,13 @@ interface LegacyDashboard {
   updatedAt?: number
 }
 
-// The server's limits (schemas_users_dashboard_layouts.py), mirrored here once: the generated
-// contract carries the shapes but not the bounds. Legacy localStorage data predates them, so the
+// The server's limits (schemas_users_dashboard_layouts.py), generated into ssotConstants.ts (#22750):
+// the OpenAPI contract carries the shapes but not the bounds. Legacy localStorage data predates them, so the
 // mapper fits it to them, and the view fits user input: one out-of-range value 422s every save.
-export const MAX_TEXT = 120
-export const MAX_DASHBOARDS = 16
-export const MAX_WIDGETS = 48
-export const REFRESH_INTERVAL_MAX = 86_400_000
+export const MAX_TEXT = DASHBOARD_LIMITS.MAX_TEXT
+export const MAX_DASHBOARDS = DASHBOARD_LIMITS.MAX_DASHBOARDS
+export const MAX_WIDGETS = DASHBOARD_LIMITS.MAX_WIDGETS
+export const REFRESH_INTERVAL_MAX = DASHBOARD_LIMITS.REFRESH_INTERVAL_MAX
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const DEFAULT_NAME_KEY = i18nRef('views.customDashboard.myDashboard')
 

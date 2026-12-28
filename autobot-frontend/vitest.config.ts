@@ -28,6 +28,10 @@ export default mergeConfig(
       // pending" although every test passed. Off, there is no RPC to race; the cost is the per-test
       // "stdout | file > test" headers. The Vitest UI needs interception for its console-log
       // previews, so `--ui` runs keep it; the race is a headless-run failure.
+      // #23520: CI caps each fork's V8 old space at its memory budget (_gate-frontend-test.yml); unset elsewhere.
+      execArgv: process.env.VITEST_WORKER_HEAP_MB
+        ? [`--max-old-space-size=${process.env.VITEST_WORKER_HEAP_MB}`]
+        : [],
       disableConsoleIntercept: !process.argv.includes('--ui'),
       environment: 'jsdom',
       environmentOptions: {

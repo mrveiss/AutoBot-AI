@@ -280,7 +280,7 @@ class TestReviewFixes:
         socket = MagicMock(receive_json=AsyncMock(return_value={"type": "query"}), close=AsyncMock())
         handler = MagicMock(connect=AsyncMock(return_value=True), handle_message=AsyncMock(), disconnect=AsyncMock())
         with (
-            patch.object(overseer_handlers, "open_authenticated_ws", new=AsyncMock(return_value=True)),
+            patch.object(overseer_handlers, "open_authenticated_ws", new=AsyncMock(return_value={"username": "alice"})),
             patch.object(overseer_handlers, "OverseerWebSocketHandler", return_value=handler),
             patch.object(overseer_handlers, "in_active_company", new=AsyncMock(return_value=False)),
         ):
@@ -295,7 +295,7 @@ class TestReviewFixes:
         socket = MagicMock(receive_json=AsyncMock(side_effect=[{"type": "status"}, RuntimeError("stop")]))
         handler = MagicMock(connect=AsyncMock(return_value=True), handle_message=AsyncMock(), disconnect=AsyncMock())
         with (
-            patch.object(overseer_handlers, "open_authenticated_ws", new=AsyncMock(return_value=True)),
+            patch.object(overseer_handlers, "open_authenticated_ws", new=AsyncMock(return_value={"username": "alice"})),
             patch.object(overseer_handlers, "OverseerWebSocketHandler", return_value=handler),
             patch.object(overseer_handlers, "in_active_company", new=AsyncMock(return_value=True)),
         ):

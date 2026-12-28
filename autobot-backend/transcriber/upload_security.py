@@ -8,15 +8,29 @@
 
 """Secure file upload handling for transcriber module."""
 
+import logging
 import os
+import sqlite3
 import uuid
 from pathlib import Path
 
+from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import SecurityConstants
 
 logger = get_logger(__name__)
+
+# The transcriber's store lives under the configured data dir (AUTOBOT_DATA_DIR), and its database file in it
+# (#23454, #23511). The old default was base_dir-relative, i.e. inside the code tree.
+TRANSCRIBER_DATA_SUBDIR = "transcriber"
+LEGACY_TRANSCRIBER_DATA_SUBDIR = "data/transcriber"
+TRANSCRIBER_DB_NAME = "transcriber.db"
+#: In a store that was in use beside an older one with data; see _keep_choice.
+_CHOSEN_MARKER = ".store-in-use"
+#: ``(new, old)`` default locations -> the store this process opened its database in; see active_store_dir.
+_opened: dict[tuple[Path, Path], Path] = {}
 
 # Allowed audio file extensions — canonical set, shared with the route guard
 # and the ffmpeg processing guard so the three cannot drift (#13512).
@@ -30,9 +44,186 @@ class UploadSecurityError(Exception):
     """Exception raised for upload security violations."""
 
 
+def _data_dir_setting() -> str | None:
+    """``TRANSCRIBER_DATA_DIR`` as it is set now; this module's one read of it."""
+    return os.getenv("TRANSCRIBER_DATA_DIR")
+
+
 def transcriber_data_dir() -> Path:
-    """The transcriber's data directory, absolute: ``create_recording`` rejects relative paths (#12310)."""
-    return Path(os.getenv("TRANSCRIBER_DATA_DIR", "data/transcriber")).resolve()
+    """The transcriber's data directory, absolute: ``create_recording`` rejects relative paths (#12310).
+
+    ``TRANSCRIBER_DATA_DIR`` (SSOT ``base_dir``-relative unless absolute), else ``transcriber`` under the
+    configured data dir, never the process's working directory or the code tree: the backend and Celery
+    must land on one directory, and a test run must not write into the checkout (#23454, #23511).
+    """
+    configured = _data_dir_setting()
+    if configured:
+        return config.path.resolve(configured).resolve()
+    return (config.path.data_path / TRANSCRIBER_DATA_SUBDIR).resolve()
+
+
+def store_location_overridden() -> bool:
+    """True when an explicit setting pins where the store lives, so nothing moved under the default.
+
+    ``TRANSCRIBER_DATA_DIR``, ``AUTOBOT_TRANSCRIBER_DB_PATH`` and the upload-dir key each choose a location
+    themselves; a relocation proposal or a legacy-store warning about the DEFAULT would be wrong for them.
+    """
+    return bool(
+        _data_dir_setting()
+        or (env("AUTOBOT_TRANSCRIBER_DB_PATH") or "").strip()
+        or (_configured_upload_dir() or "").strip()
+    )
+
+
+def legacy_data_dir() -> Path:
+    """Where the store lived before #23511: ``data/transcriber`` under the SSOT base_dir."""
+    return config.path.resolve(LEGACY_TRANSCRIBER_DATA_SUBDIR).resolve()
+
+
+def _holds_data(store: Path) -> bool:
+    """True when the store's database has a project or a recording; an empty one counts as none."""
+    from services.transcriber_store_transfer import db_has_rows
+
+    return db_has_rows(store / TRANSCRIBER_DB_NAME)
+
+
+def _relocated(store: Path) -> bool:
+    """True when an approved relocation put its verified copy at *store* (#23526)."""
+    from services.transcriber_store_transfer import STAGED_MARKER
+
+    return (store / STAGED_MARKER).is_file()
+
+
+def _chosen(store: Path) -> bool:
+    """True once *store* was opened while it held data and an older store lay beside it."""
+    return (store / _CHOSEN_MARKER).is_file()
+
+
+def _keep_choice(store: Path) -> None:
+    """Remember that *store* is the one in use, so that deleting its last project does not switch back.
+
+    A process started after that deletion would otherwise open the old store while others still use this one.
+    """
+    if store != transcriber_data_dir() or _chosen(store) or not _holds_data(store):
+        return
+    if (legacy_data_dir() / TRANSCRIBER_DB_NAME).is_file():
+        (store / _CHOSEN_MARKER).touch()
+
+
+def active_store_dir() -> Path:
+    """The one store in use: database, uploads, processed files and exports (#23459).
+
+    The old location while it holds a database, no approved relocation has been applied and the new location
+    holds no project or recording and was never in use beside the old one; otherwise
+    :func:`transcriber_data_dir`. An explicit ``TRANSCRIBER_DATA_DIR`` always wins. Nothing is moved, merged or
+    deleted by choosing: the backend and Celery both ask here, so neither opens an empty store beside data a
+    human has not yet approved moving (#17038). Once this process opened its database in a store, that stays the
+    answer until it restarts, so its database and upload paths never part (#23764).
+    """
+    new = transcriber_data_dir()
+    if _data_dir_setting():
+        return new
+    legacy = legacy_data_dir()
+    if opened := _opened.get((new, legacy)):
+        return opened
+    if legacy == new or not (legacy / TRANSCRIBER_DB_NAME).is_file():
+        return new
+    if _relocated(new) or _chosen(new) or _holds_data(new):
+        return new
+    return legacy
+
+
+def split_stores() -> tuple[Path, Path] | None:
+    """``(old, new)`` when the new store is in use, the old one holds data and no relocation joined them (#23459)."""
+    if store_location_overridden():
+        return None
+    legacy, new = legacy_data_dir(), transcriber_data_dir()
+    if legacy == new or _relocated(new) or not ((_chosen(new) or _holds_data(new)) and _holds_data(legacy)):
+        return None
+    return legacy, new
+
+
+def emptied_beside_old() -> tuple[Path, Path] | None:
+    """``(old, new)`` when the old store is in use beside a new one that was used and holds no data now (#23764).
+
+    Such a new store is not copied over, since it holds files, so the owner is told instead.
+    """
+    from services.transcriber_store_transfer import destination_is_unused
+
+    if store_location_overridden():
+        return None
+    legacy, new = legacy_data_dir(), transcriber_data_dir()
+    if legacy == new or _relocated(new) or _chosen(new) or _holds_data(new) or destination_is_unused(new):
+        return None
+    return (legacy, new) if _holds_data(legacy) else None
+
+
+def _warn_if_legacy_store_unmoved() -> None:
+    """Say, once per process, that the old store is in use, or that data sits in both places.
+
+    Nothing is moved or copied here: relocating stored data is only ever proposed to a human (#17038).
+    """
+    if store_location_overridden():
+        return
+    try:
+        split = split_stores()
+    except sqlite3.Error as exc:  # the store in use does not depend on the other one being readable
+        log_once(
+            logger,
+            logging.WARNING,
+            "legacy-store-unreadable",
+            "Could not read whether transcriber data exists in two places: %s",
+            type(exc).__name__,
+        )
+        return
+    if split:
+        log_once(
+            logger,
+            logging.ERROR,
+            "split-store",
+            "Transcriber data exists in BOTH %s and %s. %s stays in use; nothing is merged or deleted. "
+            "An owner has to decide which store to keep (#23459, #17038)",
+            *split,
+            split[1],
+        )
+        return
+    current = transcriber_data_dir()
+    if (active := active_store_dir()) != current:
+        log_once(
+            logger,
+            logging.WARNING,
+            "legacy-store-unmoved",
+            "Transcriber store is in use at the old location %s, not the new one %s; "
+            "it is NOT moved automatically, relocation needs human approval (#23511, #17038)",
+            active,
+            current,
+        )
+
+
+def _keep_store(store: Path) -> None:
+    """From here on this process stays with *store*, and a store chosen beside an older one stays chosen."""
+    _keep_choice(store)
+    if not _data_dir_setting():
+        _opened[(transcriber_data_dir(), legacy_data_dir())] = store
+
+
+def transcriber_db_path() -> Path:
+    """The transcriber's SQLite file: the one path the backend and the Celery pipeline both open (#23454).
+
+    ``AUTOBOT_TRANSCRIBER_DB_PATH`` (SSOT ``base_dir``-relative unless absolute), else ``transcriber.db``
+    in :func:`active_store_dir`. Its directory is created here, so whichever process opens the file
+    first (the backend at startup, or Celery) never fails on a missing parent.
+    """
+    configured = (env("AUTOBOT_TRANSCRIBER_DB_PATH") or "").strip()
+    if configured:
+        path = config.path.resolve(configured).resolve()
+        _keep_store(active_store_dir())  # uploads and exports still go by the store, wherever the database is
+    else:
+        _warn_if_legacy_store_unmoved()
+        path = active_store_dir() / TRANSCRIBER_DB_NAME
+        _keep_store(path.parent)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def _configured_upload_dir() -> str:
@@ -48,8 +239,9 @@ def get_upload_base_dir() -> Path:
     Raises:
         RuntimeError: If upload directory cannot be created
     """
-    configured = _configured_upload_dir()
-    upload_path = Path(configured).resolve() if configured else transcriber_data_dir() / "uploads"
+    configured = (_configured_upload_dir() or "").strip()
+    # base_dir-relative like every SSOT path, never the working directory (#23454)
+    upload_path = config.path.resolve(configured).resolve() if configured else active_store_dir() / "uploads"
 
     # Create directory if it doesn't exist
     try:

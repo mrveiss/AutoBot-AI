@@ -40,6 +40,10 @@
 # That path is the one a GUI self-update takes, so the failure only ever
 # appeared on code-sync, never in provisioning.
 
+- name: "Certs [{{ cert_label | default('node') }}] | Resolve the names the cert is valid for (#23858)"
+  ansible.builtin.import_tasks: node_cert_names.yml
+  become: true
+
 - name: "Certs [{{ cert_label | default('node') }}] | Generate new self-signed cert"
   ansible.builtin.command:
     cmd: >-
@@ -49,6 +53,7 @@
       -keyout {{ _key_file }}
       -out {{ _cert_file }}
       -subj '{{ _cert_subject }}'
+      -addext 'subjectAltName={{ autobot_node_cert_san }}'
   changed_when: true
   become: true
 

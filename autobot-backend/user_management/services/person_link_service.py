@@ -18,10 +18,12 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared import node_proxy
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.node_proxy import internal_api_key
-from autobot_shared.user_management.user_service_errors import DuplicateUserError
+from autobot_shared.user_management.email_normalization import email_matches
+from autobot_shared.user_management.schemas.user import refuse_reserved_username
+from autobot_shared.user_management.user_service_errors import DuplicateUserError, ReservedUsernameError
 from user_management.models import User
 from user_management.models.person_link import PersonLink
 from user_management.services.base_service import TenantContext
@@ -37,6 +39,7 @@ LINK_FAILED = "failed"  # the SLM could not be read; the admin is NOT linked and
 LINK_KEY_MISSING = "internal_key_missing"  # no internal API key configured; nothing was sent
 LINK_REFUSED = "slm_refused_internal_key"  # the SLM answered 403: its key differs from ours
 LINK_NO_HASH = "slm_admin_has_no_password_hash"  # the SLM's admin has no hash; left unlinked, seeding follows
+LINK_RESERVED_USERNAME = "slm_admin_username_reserved"  # the SLM admin's name is reserved; left unlinked (#22420)
 
 last_link_status: str | None = None  # read by callers and the admin UI; None until startup ran
 
@@ -58,17 +61,18 @@ class SlmPerson:
     password_hash: str | None
 
 
-def require_internal_key(consequence: str) -> str:
-    """The internal API key, or raise ``FirstAdminLinkError`` (``internal_key_missing``) having sent nothing.
+def require_internal_headers(consequence: str) -> dict[str, str]:
+    """The internal-key header (``node_proxy.key_headers``), or raise ``FirstAdminLinkError`` (``internal_key_missing``)
+    having sent nothing.
 
     Never send an empty header: the SLM answers 403 and the failure is skipped unseen.
     """
-    key = internal_api_key()
-    if not key:
+    headers = node_proxy.key_headers()
+    if not headers:
         message = f"Person link: no internal API key is configured, so {consequence}"
         logger.error(message)
         raise FirstAdminLinkError(message, LINK_KEY_MISSING)
-    return key
+    return headers
 
 
 async def fetch_first_slm_admin() -> SlmPerson | None:
@@ -81,8 +85,8 @@ async def fetch_first_slm_admin() -> SlmPerson | None:
     session = await client._get_session()
     url = client._rest_url(_FIRST_ADMIN_PATH)
     await assert_egress_policy(url)
-    key = require_internal_key("the SLM's first admin cannot be read")
-    async with session.get(url, headers={"X-Internal-API-Key": key}, allow_redirects=False) as response:
+    headers = require_internal_headers("the SLM's first admin cannot be read")
+    async with session.get(url, headers=headers, allow_redirects=False) as response:
         if response.status == 403:
             message = "Person link: the SLM refused the internal API key (403); backend and SLM keys differ"
             logger.error(message)
@@ -107,10 +111,19 @@ async def _main_store_may_hold_them(session: AsyncSession, person: SlmPerson) ->
         or_(
             User.is_platform_admin.is_(True),
             User.username == person.username.lower(),
-            User.email == person.email.lower(),
+            email_matches(User.email, person.email),
         ),
     )
     return (await session.execute(query.limit(1))).first() is not None
+
+
+def _reserved_username_reason(person: SlmPerson) -> str | None:
+    """Why the main app refuses this admin's username, or None: the writer's own reserved-name rule (#22420)."""
+    try:
+        refuse_reserved_username(person.username)
+    except ReservedUsernameError as exc:
+        return str(exc)
+    return None
 
 
 async def _create_linked_admin(session: AsyncSession, person: SlmPerson) -> User:
@@ -133,8 +146,9 @@ async def _create_linked_admin(session: AsyncSession, person: SlmPerson) -> User
 async def link_first_slm_admin(session: AsyncSession, person: SlmPerson | None) -> str:
     """Create and link the main-app user for *person*; returns the status to report.
 
-    ``LINK_OK`` covers linked, already linked and left for a person to match. ``LINK_NO_HASH`` is the one
-    skip that leaves the admin unlinked through no one's decision, so health must not report it as ok.
+    ``LINK_OK`` covers linked, already linked and left for a person to match. ``LINK_NO_HASH`` and
+    ``LINK_RESERVED_USERNAME`` are the skips that leave the admin unlinked through no one's decision, so health
+    must not report them as ok.
     Re-running creates nothing.
     """
     if person is None or (await session.execute(select(PersonLink.id).limit(1))).first() is not None:
@@ -148,6 +162,10 @@ async def link_first_slm_admin(session: AsyncSession, person: SlmPerson | None) 
             person.username,
         )
         return LINK_NO_HASH
+    reserved = _reserved_username_reason(person)
+    if reserved:  # create_user would refuse it; say why here rather than fail the whole startup link
+        logger.error("Person link: SLM admin cannot be linked, so seeding keeps a usable admin: %s", reserved)
+        return LINK_RESERVED_USERNAME
     user = await _create_linked_admin(session, person)
     logger.info("Person link: SLM admin %s linked to main-app user %s", person.username, user.id)
     return LINK_OK

@@ -7,25 +7,17 @@ These drive the real code path with a fake Redis client rather than a live one:
 is rebuilt only through the approved wipe proposal (``--request-wipe``).
 """
 
-import importlib.util
 import pathlib
 import sys
 
 import pytest
 
+from autobot_shared.testkit.module_loader import load_module_from_path
+
 _MODULE_PATH = pathlib.Path(__file__).with_name("create_kb_index.py")
 
 
-def _load_module():
-    """Import create_kb_index by path — its directory is not a package."""
-    spec = importlib.util.spec_from_file_location("create_kb_index", _MODULE_PATH)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["create_kb_index"] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-kb_index = _load_module()
+kb_index = load_module_from_path("create_kb_index", _MODULE_PATH)
 
 
 class FakeRedis:

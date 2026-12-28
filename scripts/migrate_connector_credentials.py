@@ -25,6 +25,7 @@ if str(_BACKEND) not in sys.path:
 
 from autobot_shared.logging_manager import get_logger, setup_logging
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge.connectors.credential_store import get_credential_store
 from knowledge.connectors.job_state import JOB_KEY_SUFFIX
 
@@ -70,11 +71,7 @@ async def _migrate(dry_run: bool) -> None:
     credential_store = get_credential_store()
 
     keys = await asyncio.to_thread(lambda: list(redis.scan_iter(match="connector:*")))
-    config_keys = [
-        (k.decode("utf-8") if isinstance(k, bytes) else k)
-        for k in keys
-        if _is_config_key(k.decode("utf-8") if isinstance(k, bytes) else k)
-    ]
+    config_keys = [decode_redis_value(k) for k in keys if _is_config_key(decode_redis_value(k))]
 
     migrated = 0
     skipped = 0
@@ -85,7 +82,7 @@ async def _migrate(dry_run: bool) -> None:
             raw = await asyncio.to_thread(redis.get, key)
             if raw is None:
                 continue
-            data = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+            data = json.loads(decode_redis_value(raw))
 
             connector_id = data.get("connector_id", key[len("connector:") :])
 

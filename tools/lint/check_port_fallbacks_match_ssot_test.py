@@ -89,6 +89,37 @@ def test_an_agreeing_fallback_passes(guard, tmp_path, monkeypatch):
     assert guard.main([]) == 0
 
 
+def test_any_literal_host_fallback_is_a_finding(guard):
+    """#19316: a host fallback repeats the library's default, even when the two agree."""
+    for literal in ("localhost", "127.0.0.1", "http://localhost:11434"):
+        assert len(guard._host_fallbacks("x.sh", f'H="${{AUTOBOT_REDIS_HOST:-{literal}}}"\n')) == 1
+    for fine in (
+        "${AUTOBOT_REDIS_HOST}",
+        "${AUTOBOT_REDIS_HOST:-}",
+        "${AUTOBOT_REDIS_HOST:-$DB}",
+        "${HOST:-localhost}",
+    ):
+        assert guard._host_fallbacks("x.sh", f'H="{fine}"\n') == []
+
+
+def test_a_resolved_address_written_into_a_generated_script_passes(guard):
+    """#19331: the generated script keeps a runtime override, over the address known when it was written."""
+    line = 'export REDIS_HOST="\\${AUTOBOT_REDIS_HOST:-${AUTOBOT_REDIS_HOST}}"\n'
+    assert guard._host_fallbacks("x.sh", line) == []
+
+
+def test_a_host_fallback_fails_the_hook(guard, tmp_path, monkeypatch):
+    (tmp_path / "autobot_shared").mkdir()
+    (tmp_path / "autobot_shared" / "ssot_config.py").write_text(
+        'browser: int = Field(default=9001, alias="AUTOBOT_BROWSER_SERVICE_PORT")\n', encoding="utf-8"
+    )
+    (tmp_path / "bad.sh").write_text('ping "${AUTOBOT_REDIS_HOST:-localhost}"\n', encoding="utf-8")
+    monkeypatch.setattr(guard, "_repo_root", lambda: tmp_path)
+    monkeypatch.setattr(guard, "_shell_files", lambda root: ["bad.sh"])
+
+    assert guard.main([]) == 1
+
+
 def test_a_variable_with_no_ssot_entry_does_not_fail_the_build(guard, tmp_path, monkeypatch):
     """Unverifiable is reported, not failed — those families are #14173's call."""
     (tmp_path / "autobot_shared").mkdir()

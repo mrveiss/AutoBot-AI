@@ -26,11 +26,12 @@ semantic search, keyword search, hybrid search, and query preprocessing.
 
 import asyncio
 import time
-from typing import TYPE_CHECKING, Any, Dict, List, Set
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Set
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.error_boundaries import error_boundary
 from autobot_shared.logging_manager import get_logger
-from constants.threshold_constants import CategoryDefaults
+from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from knowledge.embedding_space_binding import current_space, snapshot
 from knowledge.quarantine import gate_response, require_audit_actor, store_side_where
 
@@ -61,7 +62,6 @@ from knowledge.search_components.hybrid_search import HybridSearcher
 from models.task_context import SearchContext
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
     from llama_index.vector_stores.chroma import ChromaVectorStore
 
@@ -98,7 +98,7 @@ class SearchMixin(BasicVectorSearchMixin):
 
     # Type hints for attributes from base class
     vector_store: "ChromaVectorStore"
-    _aioredis_client: "aioredis.Redis"
+    redis_ready: Callable[[], bool]
     redis_client: "redis.Redis"
     initialized: bool
 
@@ -114,13 +114,13 @@ class SearchMixin(BasicVectorSearchMixin):
     def _get_tag_filter(self) -> TagFilter:
         """Lazy initialization of tag filter."""
         if self._tag_filter is None:
-            self._tag_filter = TagFilter(getattr(self, "_aioredis_client", None))
+            self._tag_filter = TagFilter(self.redis() if self.redis_ready() else None)
         return self._tag_filter
 
     def _get_keyword_searcher(self) -> KeywordSearcher:
         """Lazy initialization of keyword searcher."""
         if self._keyword_searcher is None:
-            self._keyword_searcher = KeywordSearcher(getattr(self, "_aioredis_client", None))
+            self._keyword_searcher = KeywordSearcher(self.redis() if self.redis_ready() else None)
         return self._keyword_searcher
 
     def _get_hybrid_searcher(self) -> HybridSearcher:
@@ -137,8 +137,7 @@ class SearchMixin(BasicVectorSearchMixin):
         if not query.strip():
             return []
         if not self.vector_store:
-            logger.warning("Vector store not available for search")
-            return []
+            raise SearchFailedError("the vector store is not available")
         return None  # Valid inputs
 
     @staticmethod
@@ -224,7 +223,7 @@ class SearchMixin(BasicVectorSearchMixin):
     async def _dispatch_search(  # noqa: PLR0913
         self,
         query: str,
-        top_k: int = 10,
+        top_k: int = QueryDefaults.DEFAULT_TOP_K,
         similarity_top_k: int = None,
         filters: Dict[str, Any] | None = None,
         mode: str = CategoryDefaults.SEARCH_MODE_AUTO,
@@ -386,8 +385,8 @@ class SearchMixin(BasicVectorSearchMixin):
             if not where:  # nothing to lose: retry the same query once
                 logger.warning("ChromaDB query failed (%s), retrying once", exc)
                 return await asyncio.to_thread(chroma_collection.query, **kwargs)
-            logger.warning("ChromaDB filtered query failed (%s); no results, never an unfiltered retry (#16662)", exc)
-            return {"ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]]}
+            logger.warning("ChromaDB filtered query failed (%s); never an unfiltered retry (#16662)", exc)
+            raise SearchFailedError("the filtered vector query failed") from exc
 
     def _deduplicate_results(self, results_data: Dict[str, Any], similarity_top_k: int) -> List[Dict[str, Any]]:
         """Deduplicate and format ChromaDB results. Issue #281: Extracted helper."""
@@ -608,7 +607,6 @@ class SearchMixin(BasicVectorSearchMixin):
             tag_filtered_ids, early_return = await self._get_tag_filtered_ids(tags, tags_match_any, processed_query)
             if early_return:
                 return early_return
-
             # Issue #3242: inject board filter into vector search when scoped
             effective_category = category
             board_filter: Dict[str, Any] | None = None
@@ -639,6 +637,8 @@ class SearchMixin(BasicVectorSearchMixin):
                 min_score,
                 enable_reranking,
             )
+        except SearchFailedError:
+            raise  # #22373: a 503, not an empty list
         except Exception as e:
             logger.error("Search pipeline failed: %s", e)
             return {
@@ -871,11 +871,10 @@ class SearchMixin(BasicVectorSearchMixin):
             duration_ms = int((time.time() - start_time) * 1000)
             return self._finalize_search_response(results, params, processed_query, len(queries_to_search), duration_ms)
 
+        except SearchFailedError:
+            raise
         except Exception as e:
-            logger.error("Advanced search failed: %s", e)
-            import traceback
-
-            logger.error(traceback.format_exc())
+            logger.error("Advanced search failed: %s", e, exc_info=True)
             return {
                 "success": False,
                 "results": [],

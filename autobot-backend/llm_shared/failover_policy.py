@@ -103,7 +103,7 @@ def is_local_provider(name: Optional[str]) -> bool:
         return False
 
 
-def _is_known_external(name: Optional[str]) -> bool:
+def is_external_provider(name: Optional[str]) -> bool:
     """True only for a provider we can name and know to be hosted -- an unknown origin is not."""
     if not name:
         return False
@@ -121,7 +121,7 @@ def locality_allows(from_provider: Optional[str], to_provider: Optional[str], *,
     the cloned request then carries no provider and the registry picks one by the configured order,
     which may be a hosted one. Both are allowed only on a chain the operator wrote.
     """
-    if _is_known_external(from_provider) or is_local_provider(to_provider) or operator_configured:
+    if is_external_provider(from_provider) or is_local_provider(to_provider) or operator_configured:
         return True
     logger.warning(
         "failover: refusing %r -> %r -- local to external is allowed only on an operator-configured chain",

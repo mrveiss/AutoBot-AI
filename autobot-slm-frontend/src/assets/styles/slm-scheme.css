@@ -26,6 +26,7 @@
   --slm-bar: #0B2E2B;
   --slm-bar-fg: #E6F4F1;
   --slm-bar-muted: #A9CBC5;
+  --slm-bar-alert: #F5A48C;
   --slm-bar-hover: #14423D;
   --slm-bar-line: #1D4A45;
   --slm-stripe: #14A38B;
@@ -416,13 +417,10 @@
 /* ===== Shared token names (the contract with the user frontend) =====
    Identical mapping to autobot-frontend css/themes/refined-map.css: the
    existing semantic names resolve to the Refined name of the active theme. */
-/* Table metrics the kit adapter reads (#14778), in every theme. */
+/* Table settings the kit adapter reads (#14778), in every theme. Row, cell and head sizes follow the
+   layout density: libs/autobot-ui/src/tokens/density.css (#22008). */
 :root[data-app='slm'] {
   --tbl-font-size: 13px;
-  --tbl-row-h: 44px;
-  --tbl-cell-px: 16px;
-  --tbl-cell-py: 10px;
-  --tbl-head-h: 36px;
   --tbl-head-font: 600 11.5px/1.2 var(--font-sans);
   --tbl-head-case: uppercase;
   --tbl-head-ls: .05em;
@@ -431,9 +429,9 @@
   --tbl-num: tabular-nums;
 }
 
-/* Card padding the kit adapter reads (#17564): the 1.25rem the kit card always used, as a token. */
+/* Width of the section navigation (kit SectionShell), as in the main app and the mockup (#14778). */
 :root[data-app='slm'] {
-  --card-padding: var(--spacing-5);
+  --subnav-w: 220px;
 }
 
 /* Input metrics the kit adapter reads (#14778), in every theme. */
@@ -484,7 +482,7 @@
 }
 
 /* ===== Tailwind aliases: the same --color-autobot-* names as autobot-frontend =====
-   A component written against bg-autobot-bg-card or text-autobot-error means the
+   A component written against bg-autobot-bg-secondary or text-autobot-error means the
    same thing in both apps; only the values differ. A test-time rule
    (scripts/canonical/rules/ds_theme_contract.mjs) fails when this set and the
    user frontend's drift apart (#14775). */
@@ -522,7 +520,6 @@
   --color-autobot-bg-tertiary: var(--bg-tertiary);
   --color-autobot-bg-elevated: var(--bg-elevated);
   --color-autobot-bg-surface: var(--bg-surface);
-  --color-autobot-bg-card: var(--bg-card);
   --color-autobot-bg-input: var(--bg-input);
   --color-autobot-bg-hover: var(--bg-hover);
   --color-autobot-bg-active: var(--bg-active);
@@ -575,6 +572,8 @@
   --color-autobot-pill-warn-fg: var(--warn-fg);
   --color-autobot-pill-bad-bg: var(--bad-bg);
   --color-autobot-pill-bad-fg: var(--bad-fg);
+  /* Error words are --alert-text, which reads on every surface; the status red is for fills and borders (#23967). */
+  --text-color-autobot-error: var(--alert-text);
   --color-autobot-pill-idle-bg: var(--idle-bg);
   --color-autobot-pill-idle-fg: var(--idle-fg);
   --color-autobot-pill-info-bg: var(--info-bg);

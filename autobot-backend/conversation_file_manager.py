@@ -32,9 +32,11 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client as get_redis_manager
+from autobot_shared.runtime_data_paths import runtime_data_dir
+from autobot_shared.sqlite_connection import apply_sqlite_pragmas, apply_sqlite_pragmas_async
 from autobot_shared.ssot_config import config
 from config import config_manager
-from constants.threshold_constants import TimingConstants
+from constants.threshold_constants import QueryDefaults, TimingConstants
 from constants.ttl_constants import TTL_1_HOUR
 from conversation_file_cleanup import deleted_file_stats, pending_cleanup_stats
 from conversation_file_quota import UploadRefused, abandon, file_too_large, insert_within_quota, resize_within_quota
@@ -44,10 +46,8 @@ from conversation_file_schema_version import query_schema_version
 from conversation_file_upload_info import UploadInfo
 from utils.chat_utils import validate_chat_session_id
 
-# Module-level project root constant (Issue #380 - avoid repeated Path computation)
-# Use .parent (autobot-backend/) so paths work in both Docker (/app/autobot-backend/)
-# and bare-metal deployments.  .parent.parent was wrong in Docker — resolved to /app
-# instead of /app/autobot-backend/, causing schema/data lookups to miss. (#1861)
+# Module-level project root constant (Issue #380). Use .parent (autobot-backend/) so paths work in both Docker
+# (/app/autobot-backend/) and bare-metal; .parent.parent resolved to /app in Docker and missed lookups. (#1861)
 _PROJECT_ROOT = Path(__file__).parent
 
 logger = get_logger(__name__)
@@ -75,10 +75,11 @@ class ConversationFileManager(ConversationFileRouteApi):
     SESSION_DIR_PREFIX = "sessions"  # Issue #70: Session-isolated file storage
 
     @staticmethod
-    def _get_default_paths() -> tuple:
+    def default_paths() -> tuple:
         """Get default storage directory and database path from environment or defaults."""
-        storage = Path(getattr(config, "storage_dir", None) or str(_PROJECT_ROOT / "data" / "conversation_files"))
-        db = Path(config.data_db or str(_PROJECT_ROOT / "data" / "conversation_files.db"))
+        data = runtime_data_dir(_PROJECT_ROOT / "data")
+        storage = Path(getattr(config, "storage_dir", None) or str(data / "conversation_files"))
+        db = Path(config.data_db or str(data / "conversation_files.db"))
         return storage, db
 
     def _init_redis_config(self, redis_host: str | None, redis_port: int | None) -> None:
@@ -105,7 +106,7 @@ class ConversationFileManager(ConversationFileRouteApi):
             redis_host: Redis server host
             redis_port: Redis server port
         """
-        default_storage, default_db = self._get_default_paths()
+        default_storage, default_db = self.default_paths()
         self.storage_dir = storage_dir or default_storage
         self.db_path = db_path or default_db
         self.storage_dir.mkdir(parents=True, exist_ok=True)
@@ -485,8 +486,8 @@ class ConversationFileManager(ConversationFileRouteApi):
             check_same_thread=False,  # Allow connection use across threads
         )
 
-        # Enable foreign keys
-        connection.execute("PRAGMA foreign_keys = ON")
+        # Canonical pragma set (#22328): foreign keys plus the performance pragmas
+        apply_sqlite_pragmas(connection)
 
         # CRITICAL: Verify foreign keys are actually enabled (Bug Fix #4)
         # Without this verification, referential integrity is NOT guaranteed
@@ -501,10 +502,6 @@ class ConversationFileManager(ConversationFileRouteApi):
                 "Failed to enable foreign keys - data integrity cannot be guaranteed. "
                 "This is a critical database configuration issue."
             )
-
-        # Performance optimizations
-        connection.execute("PRAGMA journal_mode = WAL")
-        connection.execute("PRAGMA synchronous = NORMAL")
 
         # Return rows as dictionaries
         connection.row_factory = sqlite3.Row
@@ -526,8 +523,8 @@ class ConversationFileManager(ConversationFileRouteApi):
             timeout=TimingConstants.SHORT_TIMEOUT,
         )
 
-        # Enable foreign keys
-        await connection.execute("PRAGMA foreign_keys = ON")
+        # Canonical pragma set (#22328): foreign keys plus the performance pragmas
+        await apply_sqlite_pragmas_async(connection)
 
         # Verify foreign keys are enabled
         async with connection.execute("PRAGMA foreign_keys") as cursor:
@@ -535,10 +532,6 @@ class ConversationFileManager(ConversationFileRouteApi):
             if row[0] != 1:
                 await connection.close()
                 raise RuntimeError("Failed to enable foreign keys - data integrity cannot be guaranteed.")
-
-        # Performance optimizations
-        await connection.execute("PRAGMA journal_mode = WAL")
-        await connection.execute("PRAGMA synchronous = NORMAL")
 
         # Return rows as dictionaries
         connection.row_factory = aiosqlite.Row
@@ -858,7 +851,9 @@ class ConversationFileManager(ConversationFileRouteApi):
             rows = await cursor.fetchall()
         return [with_extension(dict(row)) for row in rows]
 
-    async def list_files(self, session_id: str, page: int = 1, page_size: int = 50) -> Dict[str, Any]:
+    async def list_files(
+        self, session_id: str, page: int = 1, page_size: int = QueryDefaults.DEFAULT_PAGE_SIZE
+    ) -> Dict[str, Any]:
         """
         List files for a session with pagination support.
 
@@ -885,11 +880,7 @@ class ConversationFileManager(ConversationFileRouteApi):
                 (total_files + page_size - 1) // page_size,
             )
 
-            return {
-                "files": files,
-                "total_files": total_files,
-                "total_size": total_size,
-            }
+            return {"files": files, "total_files": total_files, "total_size": total_size}
 
         except Exception as e:
             logger.error("Error listing files: %s", e)
@@ -1021,12 +1012,12 @@ class ConversationFileManager(ConversationFileRouteApi):
         return len(file_ids)
 
     async def delete_session_files(self, session_id: str, hard_delete: bool = False) -> int:
-        """Delete all files associated with a session."""
+        """Take a session's files and return how many; one that another session uses stays there (#24033)."""
         async with self._lock:
             connection = await self._get_async_db_connection()
             try:
-                files = await self._get_session_file_ids(connection, session_id)
-                deleted_count = await self._delete_files_batch(connection, files, hard_delete)
+                files, released = await self._release_shared_files(connection, session_id)
+                deleted_count = released + await self._delete_files_batch(connection, files, hard_delete)
                 await connection.commit()
                 await self._invalidate_session_cache(session_id)
                 logger.info(

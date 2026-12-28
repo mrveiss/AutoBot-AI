@@ -53,7 +53,9 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.security.constant_time import secure_compare
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import QueryDefaults
 from knowledge.search_filters import filter_non_private_results, is_non_private, non_private_where
@@ -63,7 +65,7 @@ from mcp_server.code_graph_tools import CODE_TOOLS, CodeGraphToolsMixin
 from mcp_server.memory_session_tools import SESSION_TOOLS, MemorySessionToolsMixin
 from mcp_server.memory_tools import MemoryToolsMixin
 from mcp_server.principal import STDIO_CLIENT, bind_owner, mcp_owner_scope, unbind_owner
-from services.run_jwt import validate_run_jwt
+from services.run_jwt import validate_unbound_run_jwt
 
 logger = get_logger(__name__)
 
@@ -327,7 +329,7 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
         Callers should map None prefixes to a -32001 auth error.
         """
         try:
-            claims = await validate_run_jwt(token)
+            claims = await validate_unbound_run_jwt(token)
         except JWTExpiredError:
             return None, "Forbidden: run JWT has expired", None
         except JWTDecodeError as exc:
@@ -380,7 +382,7 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
 
         Token format: ``<secret>:<scope1>,<scope2>`` — the secret portion is
         the Redis lookup key under ``mcp:token:by_secret:{secret}``.  On a
-        successful lookup ``last_used`` is updated in-place.
+        successful lookup ``last_used`` is updated in-place; a token removed meanwhile is refused (#24080).
 
         This method is called as a fallback when ``_validate_token()`` rejects
         the token (i.e. the secret does not match the static env-var secret).
@@ -401,21 +403,19 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
                 return None
 
             key = f"mcp:token:by_secret:{secret_part}"
-            raw = await redis.get(key)
-            if raw is None:
+            if (raw := await redis.get(key)) is None:
                 return None
 
-            record = json.loads(raw if isinstance(raw, str) else raw.decode("utf-8"))
+            record = json.loads(decode_redis_value(raw))
             scopes: List[str] = record.get("scopes") or []
             if not scopes:
                 return None
 
-            # Update last_used timestamp
             record["last_used"] = time.time()
-            await redis.set(key, json.dumps(record, ensure_ascii=False))
-            return scopes
+            kept = await redis.set(key, json.dumps(record, ensure_ascii=False), xx=True)
+            return scopes if kept else None
         except Exception as exc:
-            logger.warning("_validate_redis_token: unexpected error: %s", exc)
+            logger.warning("_validate_redis_token: unexpected error: %s", describe_failure(exc))
             return None
 
     @staticmethod

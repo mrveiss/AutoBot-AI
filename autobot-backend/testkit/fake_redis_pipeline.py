@@ -51,6 +51,7 @@ __all__ = ["COMMANDS", "DualReply", "FakeAsyncPipeline", "FakePipeline", "WatchE
 COMMANDS = frozenset(
     {
         "delete",
+        "eval",
         "exists",
         "expire",
         "get",
@@ -64,6 +65,7 @@ COMMANDS = frozenset(
         "lpush",
         "lrange",
         "ltrim",
+        "rpush",
         "sadd",
         "set",
         "setex",
@@ -71,6 +73,8 @@ COMMANDS = frozenset(
         "zadd",
         "zcard",
         "zrem",
+        "zremrangebyrank",
+        "zremrangebyscore",
     }
 )
 

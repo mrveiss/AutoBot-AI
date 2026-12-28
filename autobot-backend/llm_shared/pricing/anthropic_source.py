@@ -25,13 +25,14 @@ _PROVIDER = "anthropic"
 # this table's `deepseek-r1` had been charging API rates against the local
 # model's id, and `PER_1K` had two prices years out of date.
 # Keys use the same model IDs as ANTHROPIC_* constants (GH#6480).
-#: Cache-read prices of the current generation (per 1M). ``None`` is "not stated by the source": unknown,
-#: never 0.0 (which reads as free). Cache-write prices are not stated and are not recorded.
+#: Cache-read ("cache hits and refreshes") prices of the current generation (per 1M), from the provider's pricing
+#: page (#22309). ``None`` is "not stated by the source": unknown, never 0.0 (which reads as free). The page also
+#: states 5m and 1h cache-write prices; this schema does not record them.
 _CURRENT_CACHE_READ_PER_1M: dict[str, float | None] = {
-    CLAUDE_FABLE: 0.25,
+    CLAUDE_FABLE: 0.20,  # 0.025x base input
     CLAUDE_OPUS: 0.20,
-    CLAUDE_SONNET: 0.20,
-    CLAUDE_HAIKU: None,
+    CLAUDE_SONNET: 0.10,  # 0.05x base input
+    CLAUDE_HAIKU: 0.01,  # up to 100K tokens; 0.05 above, which this flat schema cannot express
 }
 
 # Input/output prices of the current generation are read from the canonical table, not restated (#20884).

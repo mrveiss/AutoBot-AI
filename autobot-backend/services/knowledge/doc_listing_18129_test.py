@@ -42,6 +42,7 @@ class _FakeCollection:
         self.ids = [f"id{i}" for i in range(len(self.metadatas))]
 
     def get(self, where=None, limit=None, offset=0, include=None) -> dict:
+        assert limit is not None and offset is not None, "unbounded read (#23426)"
         rows = [
             (i, m)
             for i, m in zip(self.ids, self.metadatas)

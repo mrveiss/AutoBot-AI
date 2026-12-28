@@ -27,8 +27,9 @@ from models.approval import (
     ApprovalComment,
     TaskApprovalLink,
 )
-from services import approval_execution, conversation_file_cleanup_action, conversation_file_cleanup_proposals
+from services import conversation_file_cleanup_action, conversation_file_cleanup_proposals
 from services.approval_gate_service import ApprovalGateService
+from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
 
 pytestmark = pytest.mark.asyncio
 
@@ -63,12 +64,8 @@ async def engine(tmp_path):
 
 
 @pytest.fixture
-def gate(monkeypatch, manager):
-    monkeypatch.setattr(approval_execution, "_REGISTRY", {})
-    monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
-    monkeypatch.setattr(ApprovalGateService, "_notify", AsyncMock())
-    monkeypatch.setattr(conversation_file_cleanup_action, "audit_log", AsyncMock(return_value=True))
-    monkeypatch.setattr(approval_execution, "audit_log", AsyncMock(return_value=True))
+def gate(approval_chain, monkeypatch, manager):  # noqa: F811
+    approval_chain.capture_audit("services.conversation_file_cleanup_action.audit_log")
     monkeypatch.setattr("conversation_file_manager.get_conversation_file_manager", AsyncMock(return_value=manager))
     conversation_file_cleanup_action.register_conversation_file_cleanup_action()
 
@@ -108,7 +105,14 @@ async def test_two_concurrent_proposers_create_one_pending_proposal(manager, eng
     async with engine.begin() as conn:
         await conn.execute(text(_SQLITE_UNIQUE_PENDING))
     # Both workers read "nothing proposed yet" before either inserts: only the database can stop the second.
-    monkeypatch.setattr(conversation_file_cleanup_proposals, "_already_proposed", AsyncMock(return_value=set()))
+    both_read, real = asyncio.Barrier(2), conversation_file_cleanup_proposals.proposed_values
+
+    async def read_then_wait(*args):
+        seen = await real(*args)
+        await both_read.wait()
+        return seen
+
+    monkeypatch.setattr(conversation_file_cleanup_proposals, "proposed_values", read_then_wait)
     factory = async_sessionmaker(engine, expire_on_commit=False)  # canonical: ignore py-adhoc-db-engine
 
     async def worker():
@@ -190,3 +194,17 @@ async def test_a_successful_removal_is_never_counted(manager, engine, gate):
         (approval_id,) = await _sweep(manager, db)
         await ApprovalGateService(db).approve(uuid.UUID(approval_id), decided_by="alice", author_type="human")
     assert await _sql(manager, "SELECT 1 FROM file_cleanup_attempts") == []
+
+
+async def test_a_long_file_name_is_bounded_to_the_title_column():
+    """The shared helper cuts the title to the column; the proposal no longer overflows on a long name."""
+    created = {}
+
+    class _Gate:
+        async def create_approval(self, **kwargs):
+            created.update(kwargs)
+            return kwargs
+
+    item = {"original_filename": "x" * 400, "file_size": 1, "file_id": "f", "session_id": "s"}
+    await conversation_file_cleanup_proposals._propose_one(None, _Gate(), item)
+    assert len(created["title"]) == Approval.title.type.length and created["title"].endswith("\u2026")

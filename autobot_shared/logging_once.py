@@ -49,6 +49,16 @@ def first_time(scope: str, key: str) -> bool:
     return _first_sight(scope, key, _MAX_KEYS)
 
 
+def rearm_once(scope: str, key: str) -> None:
+    """Forget ONE ``(scope, key)`` so its next ``first_time`` / ``log_once`` fires again (O(1)).
+
+    For episode-style warnings that must repeat after the condition clears (a queue draining back
+    below its bound). Cheap enough for a hot path; ``reset_log_once`` scans every key and is for tests.
+    """
+    with _LOCK:
+        _SEEN.pop((scope, key), None)
+
+
 def log_once(logger: logging.Logger, level: int, key: str, msg: str, *args: Any, **kwargs: Any) -> bool:
     """Log ``msg % args`` at ``level`` the first time ``key`` is used with ``logger``.
 

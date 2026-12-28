@@ -14,18 +14,19 @@ from __future__ import annotations
 
 import logging
 import re
-from unittest.mock import MagicMock, patch
+import uuid
 
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 
-from api import auth, browser_mcp, database_mcp, git_mcp, http_client_mcp
+from api import browser_mcp, database_mcp, git_mcp, http_client_mcp
 from api.schemas_code import GitStatusRequest, TableListRequest
 from api.schemas_system import BrowserNavigateRequest
 from api.schemas_workflows import HTTPGetRequest
 from autobot_shared import rate_limiter as rl_mod
 from autobot_shared.rate_limiter import RateLimiter
+from user_management import password_change
 
 try:
     import fakeredis
@@ -36,6 +37,7 @@ except ImportError:  # pragma: no cover
 
 SHORT = "Rate limit exceeded. Try again later."
 PLAIN = "Rate limit exceeded"
+_ACCOUNT, _OTHER = uuid.uuid4(), uuid.uuid4()  # password-change accounts
 
 
 async def _past_limiter(coro, refusal_prefix: str):
@@ -165,18 +167,17 @@ async def test_redis_down_fails_open(monkeypatch, caplog, module, call, limit_at
 @pytest.mark.asyncio
 async def test_password_change_limit_is_global_and_429_text_unchanged(monkeypatch, caplog, server):
     _use_redis(monkeypatch, server)
-    monkeypatch.setattr(auth, "SESSION_MAX_ATTEMPTS", 2)
-    monkeypatch.setattr(auth, "SESSION_WINDOW_SECONDS", 300)
-    other_worker = RateLimiter(auth._password_change_limiter._prefix)
-    assert await other_worker.acquire_window("alice:1.2.3.4", 2, 300)
-    with patch.object(auth, "get_auth_middleware", return_value=MagicMock()):
-        await auth._check_password_change_rate_limit("alice", "1.2.3.4")  # second attempt: allowed
-        caplog.clear()
-        with caplog.at_level(logging.WARNING), pytest.raises(HTTPException) as exc:
-            await auth._check_password_change_rate_limit("alice", "1.2.3.4")
-        await auth._check_password_change_rate_limit("alice", "5.6.7.8")  # another client id: own count
+    monkeypatch.setattr(password_change, "SESSION_MAX_ATTEMPTS", 2)
+    monkeypatch.setattr(password_change, "SESSION_WINDOW_SECONDS", 300)
+    other_worker = RateLimiter(password_change._attempt_limiter._prefix)
+    assert await other_worker.acquire_window(f"{_ACCOUNT}:{_ACCOUNT}", 2, 300)
+    await password_change._count_attempt(_ACCOUNT, _ACCOUNT)  # second attempt: allowed
+    caplog.clear()
+    with caplog.at_level(logging.WARNING), pytest.raises(HTTPException) as exc:
+        await password_change._count_attempt(_ACCOUNT, _ACCOUNT)
+    await password_change._count_attempt(_OTHER, _OTHER)  # another account: its own count
     assert [r for r in caplog.records if "Rate limit exceeded" in r.getMessage()]
-    assert "alice" not in caplog.text and "1.2.3.4" not in caplog.text
+    assert str(_ACCOUNT) not in caplog.text
     assert exc.value.status_code == 429
     assert exc.value.detail == "Too many password change attempts. Please try again in 5 minutes."
 
@@ -187,12 +188,12 @@ async def test_password_change_redis_down_fails_open(monkeypatch, caplog):
         raise ConnectionError("redis down")
 
     monkeypatch.setattr(rl_mod, "get_async_redis_client", _down)
-    monkeypatch.setattr(auth, "SESSION_MAX_ATTEMPTS", 1)
+    monkeypatch.setattr(password_change, "SESSION_MAX_ATTEMPTS", 1)
     with caplog.at_level(logging.WARNING):
         for _ in range(3):
-            await auth._check_password_change_rate_limit("alice", "1.2.3.4")
+            await password_change._count_attempt(_ACCOUNT, _ACCOUNT)
     assert any("fail-open" in r.getMessage() for r in caplog.records)
-    assert "alice" not in caplog.text and "1.2.3.4" not in caplog.text
+    assert str(_ACCOUNT) not in caplog.text
     assert not re.search(r"\b[0-9a-f]{12}\b", caplog.text)  # no key digest either
 
 
@@ -202,9 +203,9 @@ async def test_password_change_redis_error_log_never_carries_the_key(monkeypatch
         raise ConnectionError("redis down")
 
     monkeypatch.setattr(rl_mod, "get_async_redis_client", _down)
-    monkeypatch.setattr(auth._password_change_limiter, "_last_fail_open_warn", None)  # fresh warn window (#18617)
+    monkeypatch.setattr(password_change._attempt_limiter, "_last_fail_open_warn", None)  # fresh warn window (#18617)
     with caplog.at_level(logging.WARNING):
-        await auth._check_password_change_rate_limit("alice", "1.2.3.4")
+        await password_change._count_attempt(_ACCOUNT, _ACCOUNT)
     assert [r for r in caplog.records if "window acquire error" in r.getMessage() and "fail-open" in r.getMessage()]
-    assert "alice" not in caplog.text and "1.2.3.4" not in caplog.text
+    assert str(_ACCOUNT) not in caplog.text
     assert not re.search(r"\b[0-9a-f]{12}\b", caplog.text)  # no key digest either

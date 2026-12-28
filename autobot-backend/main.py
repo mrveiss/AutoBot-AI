@@ -17,15 +17,15 @@ the best features from all previous implementations:
 
 import os
 import sys
-from pathlib import Path
 
 # Load environment variables from .env file BEFORE any other imports
 # This ensures AUTOBOT_SECRETS_KEY is available for SecretsService
 from dotenv import load_dotenv
 
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_paths import ssot_project_root
 
-_env_path = Path(__file__).parent.parent / ".env"
+_env_path = ssot_project_root() / ".env"  # #18101: the canonical root, not a file-depth climb
 if _env_path.exists():
     load_dotenv(_env_path)
 
@@ -74,7 +74,7 @@ if __name__ == "__main__":
         # Fallback to cert_dir + main-host pattern for legacy compatibility
         if not ssl_certfile or not ssl_keyfile:
             cert_dir = config.tls.cert_dir
-            project_root = Path(__file__).parent.parent
+            project_root = ssot_project_root()  # #18101: the canonical resolver, not a depth
             ssl_keyfile = str(project_root / cert_dir / "main-host" / "server-key.pem")
             ssl_certfile = str(project_root / cert_dir / "main-host" / "server-cert.pem")
 

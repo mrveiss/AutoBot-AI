@@ -46,6 +46,7 @@ from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from constants.ttl_constants import TTL_1_HOUR
 
 logger = get_logger(__name__)
@@ -112,11 +113,6 @@ class WorkflowMemory:
                 self._workflow_id,
                 exc,
             )
-
-    @staticmethod
-    def _decode(raw: Any) -> str:
-        """Decode bytes → str when Redis returns bytes."""
-        return raw.decode("utf-8") if isinstance(raw, bytes) else raw
 
     # ------------------------------------------------------------------
     # Public API
@@ -186,7 +182,7 @@ class WorkflowMemory:
             return default
 
         try:
-            return json.loads(self._decode(raw))
+            return json.loads(decode_redis_value(raw))
         except (json.JSONDecodeError, ValueError) as exc:
             logger.warning(
                 "WorkflowMemory %s: corrupt value for key=%r: %s",
@@ -218,8 +214,8 @@ class WorkflowMemory:
 
         result: Dict[str, Any] = {}
         for raw_key, raw_value in raw_map.items():
-            str_key = self._decode(raw_key)
-            str_value = self._decode(raw_value)
+            str_key = decode_redis_value(raw_key)
+            str_value = decode_redis_value(raw_value)
             try:
                 result[str_key] = json.loads(str_value)
             except (json.JSONDecodeError, ValueError) as exc:

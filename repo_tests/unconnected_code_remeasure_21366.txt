@@ -1,0 +1,13 @@
+# The one-time addition for #21366 (owner ruling 2026-12-19, via coordinator): with prose mentions (docstrings, log and
+# error strings, and message texts, in .py and .py.j2) no longer counted as callers, these routes are measured as having
+# no caller; only a prose mention connected them before. Code that merely contains words (a JS template a Python string
+# serves, a client call's literal) still counts, so POST /workflow/{workflow_id}/approve is not here: the template in
+# enhance_workflow_ui.py calls it. The org-config pair of #23185 is not here either: useOrgModelConfig.ts calls it.
+# Each is wired in by its linked issue (#23185, #23397, #23402); nothing is deleted for being listed.
+# This list is frozen and may only shrink: it may not gain a line against the base (unconnected_code_gate_20512_test.py),
+# and a key leaves it when its baseline line does.
+route:autobot-backend/api/codebase_analytics/endpoints/indexing.py:GET /index/status/{task_id}
+route:autobot-backend/api/envelope_secrets.py:DELETE /{secret_id}/share/{grantee}
+route:autobot-backend/api/envelope_secrets.py:GET
+route:autobot-backend/api/envelope_secrets.py:POST
+route:autobot-backend/api/voice.py:POST /clone-voice

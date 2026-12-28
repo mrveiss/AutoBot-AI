@@ -16,17 +16,29 @@ the "set holds one routine and no CEO" observation. Each poller now filters the
 due list to its own members *before* it claims anything.
 """
 
+import time
 from typing import Any, Awaitable, Callable, Iterable, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
+
+from ..health.heartbeat_tick import LAST_TICK_KEY
 
 logger = get_logger(__name__)
 
 ROUTINE_MEMBER_PREFIX = "routine:"
 
 
+async def record_tick(redis: Any) -> None:
+    """Stamp ``LAST_TICK_KEY`` with the epoch of this poll so the health probe can read the lag (#22824)."""
+    try:
+        await redis.set(LAST_TICK_KEY, time.time())
+    except Exception:
+        logger.debug("Could not record %s", LAST_TICK_KEY, exc_info=True)
+
+
 def _is_routine_member(member: Any) -> bool:
-    text = member.decode() if isinstance(member, bytes) else str(member)
+    text = decode_redis_value(member)
     return text.startswith(ROUTINE_MEMBER_PREFIX)
 
 

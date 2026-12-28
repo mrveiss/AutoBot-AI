@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, Dict
 
 from autobot_shared.logging_manager import get_logger
 from config import get_config_section
-from llm_shared.torch_loader import lazy_torch
+from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available
 
 from ..base import BaseModalProcessor
 from ..models import MultiModalInput, MultimodalResult
@@ -48,20 +48,14 @@ def _get_pil_image():
     return _PILImage
 
 
-# Import transformers models for vision processing
-try:
-    from transformers import (
-        Blip2ForConditionalGeneration,
-        Blip2Processor,
-        CLIPModel,
-        CLIPProcessor,
-    )
-
-    VISION_MODELS_AVAILABLE = True
-except ImportError:
-    VISION_MODELS_AVAILABLE = False
-    logger = get_logger(__name__)
-    logger.warning("Vision models not available. Install transformers with: pip install transformers")
+# Vision models, resolved on first use: importing transformers here pulled torch in at module import time (#22946).
+Blip2ForConditionalGeneration = LazyAttr("transformers", "Blip2ForConditionalGeneration")
+Blip2Processor = LazyAttr("transformers", "Blip2Processor")
+CLIPModel = LazyAttr("transformers", "CLIPModel")
+CLIPProcessor = LazyAttr("transformers", "CLIPProcessor")
+VISION_MODELS_AVAILABLE = modules_available("transformers")
+if not VISION_MODELS_AVAILABLE:
+    get_logger(__name__).warning("Vision models not available. Install transformers with: pip install transformers")
 
 logger = get_logger(__name__)
 

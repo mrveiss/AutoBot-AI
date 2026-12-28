@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Dict, List
 
+from autobot_shared.auth import ConnectionStringAuth
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 from knowledge.connectors.base import AbstractConnector
@@ -51,6 +52,11 @@ class DatabaseConnector(AbstractConnector):
     connector_type = "database"
     # Issue #4421: needs a DB connection string with credentials — tier 2.
     tier = 2
+
+    @classmethod
+    def auth_schema(cls) -> type:
+        """The connection string embeds the password, so it is a sensitive field (#22629)."""
+        return ConnectionStringAuth
 
     def __init__(self, config: ConnectorConfig) -> None:
         super().__init__(config)

@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from autobot_shared.logging_manager import get_logger
 from knowledge.ingest_sanitize import INJECTION_ROUTE, INJECTION_RULES_HIT, INJECTION_SANITIZED
 from knowledge.pipeline.base import (
@@ -165,7 +166,7 @@ class TestPipelineRunnerExecution:
         (f"Chunk {i}: {input_data}"), so if redaction happens before the extract
         stage's task loop, no chunk -- and therefore nothing chromadb_loader.py
         or sqlite_loader.py would persist -- carries the raw secret."""
-        secret = "sk-" + "abcdefghijklmnopqrstuvwxyz123456"
+        secret = openai_api_key()
         runner = PipelineRunner(pipeline_config)
         context = PipelineContext()
         context.document_id = uuid4()

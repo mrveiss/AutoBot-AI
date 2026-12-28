@@ -104,7 +104,7 @@ async def test_content_reach_backends_apply_egress_policy(monkeypatch, module, b
 )
 def test_a_base_url_always_ends_with_a_slash_so_the_query_cannot_change_the_host(field, given, expected):
     """The consumers append the page URL or query; ``https://host.examplecats`` is another host (#21850)."""
-    from autobot_shared.ssot_third_party_reach import ThirdPartyReachSettings
+    from autobot_shared.ssot_web_research import ThirdPartyReachSettings
 
     alias = "AUTOBOT_" + field.upper()
     settings = ThirdPartyReachSettings(_env_file=None, **{alias: given})
@@ -117,7 +117,7 @@ def test_a_base_url_with_a_fragment_is_refused_without_echoing_it(field, given):
     """A ``#`` swallows what the consumers append, so the setting names the variable and never the value."""
     from pydantic import ValidationError
 
-    from autobot_shared.ssot_third_party_reach import ThirdPartyReachSettings
+    from autobot_shared.ssot_web_research import ThirdPartyReachSettings
 
     alias = "AUTOBOT_" + field.upper()
     with pytest.raises(ValidationError) as err:

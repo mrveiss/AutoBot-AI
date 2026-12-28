@@ -12,6 +12,7 @@ import { getCurrentScope, onScopeDispose, ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
+import { openMicStream } from '@/composables/micCapture'
 
 const logger = createLogger('useComposerVoice')
 
@@ -49,7 +50,7 @@ export function useComposerVoice(messageText: Ref<string>) {
   /** No Web Speech API: still trigger the mic permission prompt, then say it is unsupported. */
   async function explainUnsupported(): Promise<void> {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const stream = await openMicStream()
       stream.getTracks().forEach((track: MediaStreamTrack) => track.stop())
     } catch (err) {
       logger.error('Microphone access denied:', err)

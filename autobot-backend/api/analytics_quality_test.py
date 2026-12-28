@@ -193,6 +193,35 @@ class TestSourceIdGuardLogic:
             await _resolve_source_root_or_404("valid-id")
 
 
+class TestProblemScanIsPaged:
+    """#23426: the problems scan reads every page of the source's problem rows and keeps its ``where``."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("total", [5, 4, 0])
+    async def test_problems_span_pages(self, monkeypatch, total):
+        from api import analytics_quality as aq
+        from api.codebase_analytics import problem_query
+        from api.codebase_analytics.problem_query import problem_where
+        from tests.fixtures.paged_collection import PagedCollection
+
+        monkeypatch.setattr(problem_query, "METADATA_PAGE_SIZE", 2)
+        metas = [
+            {"type": "problem", "source_id": "abc123", "problem_type": f"t{i}", "file_path": ""} for i in range(total)
+        ]
+        collection = PagedCollection([(f"p{i}", m, "") for i, m in enumerate(metas)], is_async=True)
+
+        async def fake_get_collection():
+            return collection
+
+        with patch("api.codebase_analytics.storage.get_code_collection_async", new=fake_get_collection):
+            problems, _ = await aq._get_problems_from_chromadb(source_root=Path("/tmp/p"), source_id="abc123")
+
+        assert [p["type"] for p in problems] == [f"t{i}" for i in range(total)]
+        paged = [c for c in collection.calls if "ids" not in c]
+        assert all(c["where"] == problem_where("abc123", None, None) for c in paged)
+        assert [c["offset"] for c in paged] == [2 * k for k in range(total // 2 + 1)]
+
+
 class TestPerSourceStatsLookup:
     """Issue #6670: _get_problems_from_chromadb must look up codebase_stats_{source_id} first."""
 
@@ -202,10 +231,12 @@ class TestPerSourceStatsLookup:
 
         async def get(**kwargs):
             calls.append(kwargs)
-            if kwargs.get("where") == {"type": "problem"}:
-                return {"metadatas": problems_metadatas}
-            ids = kwargs.get("ids") or []
-            for stats_id in ids:
+            if "ids" not in kwargs:  # the problems scan: paged contract, limit/offset on every read (#23426)
+                assert kwargs.get("limit") is not None and kwargs.get("offset") is not None, "unbounded read"
+                lo = kwargs["offset"]
+                page = problems_metadatas[lo : lo + kwargs["limit"]]
+                return {"ids": [f"p{lo + i}" for i in range(len(page))], "metadatas": page}
+            for stats_id in kwargs["ids"]:
                 if stats_id in stats_by_id:
                     return {"metadatas": [stats_by_id[stats_id]]}
             return {"metadatas": []}

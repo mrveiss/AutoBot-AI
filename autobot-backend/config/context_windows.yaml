@@ -203,7 +203,7 @@ models:
   # Current IDs (#20884): autobot_shared/ssot_claude_models.py is the SSOT. max_output_tokens is the
   # same default response reservation every other row without a stated ceiling carries (the provider's
   # default max_tokens), so get_prompt_budget never hands the whole window to the prompt.
-  claude-fable-5-1:
+  claude-fable-5-2:
     context_window_tokens: 1000000
     max_output_tokens: 4096
     compression_threshold: 32768

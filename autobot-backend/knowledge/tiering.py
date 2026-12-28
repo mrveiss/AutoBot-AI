@@ -32,6 +32,7 @@ off-heap relative to the hot tier.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -41,26 +42,16 @@ if TYPE_CHECKING:
     import redis
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.missing_dep import MissingDep
+from llm_shared.torch_loader import LazyAttr, modules_available
 
 logger = get_logger(__name__)
 
 # Optional DiskANN import
-try:
-    import diskann  # type: ignore[import-untyped]
+diskann = LazyAttr("diskann")
+DISKANN_AVAILABLE = modules_available("diskann")
 
-    DISKANN_AVAILABLE = True
-except ImportError as _e:
-    diskann = MissingDep("diskann", _e)  # type: ignore[assignment]
-    DISKANN_AVAILABLE = False
-
-try:
-    import faiss  # type: ignore[import-untyped]
-
-    FAISS_AVAILABLE = True
-except ImportError as _e:
-    faiss = MissingDep("faiss", _e)  # type: ignore[assignment]
-    FAISS_AVAILABLE = False
+faiss = LazyAttr("faiss")
+FAISS_AVAILABLE = modules_available("faiss")
 
 
 # ---------------------------------------------------------------------------
@@ -306,7 +297,7 @@ class CollectionTierManager:
         if entry is None or entry.index is None:
             raise KeyError(f"Collection {collection_id!r} not loaded in any tier")
 
-        if asyncio.iscoroutinefunction(getattr(entry.index, "search", None)):
+        if inspect.iscoroutinefunction(getattr(entry.index, "search", None)):
             return await entry.index.search(query, k)
         return await asyncio.to_thread(entry.index.search, query, k)
 
@@ -336,7 +327,7 @@ class CollectionTierManager:
         loader = {Tier.HOT: self._hot_loader, Tier.WARM: self._warm_loader, Tier.COLD: self._cold_loader}.get(new_tier)
         if loader:
             try:
-                if asyncio.iscoroutinefunction(loader):
+                if inspect.iscoroutinefunction(loader):
                     entry.index = await loader(entry.collection_id)
                 else:
                     entry.index = await asyncio.to_thread(loader, entry.collection_id)

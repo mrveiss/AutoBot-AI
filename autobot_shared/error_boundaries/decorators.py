@@ -11,6 +11,7 @@ Contains decorators for function-level error boundaries and API error handling.
 
 import asyncio
 import functools
+import inspect
 import time
 from typing import Any, Callable, Dict, Optional, cast
 
@@ -18,9 +19,10 @@ from fastapi import HTTPException
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from autobot_shared.async_compat import run_or_schedule
+from autobot_shared.backoff import exponential_backoff_delay
 from autobot_shared.client_disconnect import is_client_disconnect, log_client_disconnect, propagate_client_disconnect
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_constants import RetryConfig, exponential_backoff_delay
+from autobot_shared.ssot_constants import RetryConfig
 
 from .boundary_manager import get_error_boundary_manager
 from .hooks import get_cancel_scope_provider
@@ -58,6 +60,8 @@ async def _handle_async_attempt(
     try:
         result = await func(*args, **kwargs)
         return (True, result)
+    except PassThroughError:
+        raise  # answered by an app-level handler: no retry, and the type survives (#22373)
     except Exception as e:
         propagate_client_disconnect(logger, e, f"{context.component}.{context.function}")
         if attempt == max_retries:
@@ -97,6 +101,8 @@ def _handle_sync_attempt(
     try:
         result = func(*args, **kwargs)
         return (True, result)
+    except PassThroughError:
+        raise  # answered by an app-level handler: no retry, and the type survives (#22373)
     except Exception as e:
         propagate_client_disconnect(logger, e, f"{context.component}.{context.function}")
         if attempt == max_retries:
@@ -223,7 +229,7 @@ def error_boundary(
         comp_name = component or func.__module__
         func_name = function or func.__name__
 
-        if asyncio.iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
             return _create_async_boundary_wrapper(func, comp_name, func_name, recovery_strategy, max_retries)
         else:
             return _create_sync_boundary_wrapper(func, comp_name, func_name, recovery_strategy, max_retries)
@@ -254,40 +260,30 @@ def _error_details(e: Exception, func_operation: str) -> Dict[str, Any]:
     return details
 
 
-def _create_api_error_response(
-    e: Exception,
-    category: ErrorCategory,
-    func_operation: str,
-    error_code_prefix: str,
-) -> APIErrorResponse:
+def _log_boundary_error(
+    e: Exception, client_fault: bool, details: Dict[str, Any], trace_id: str, error_code: str, message: str
+) -> None:
+    """The ONE place a boundary-handled exception is logged (#13740, #21998, #22101).
+
+    The exception's own type and message are logged here, where the exception is still in
+    scope, against the trace_id the client receives. A client fault is the caller's mistake:
+    one WARNING line (operation, code, trace_id, reason or else the client-facing message) and no
+    traceback. A server fault
+    keeps its traceback at ERROR.
     """
-    Create API error response from exception.
-
-    Args:
-        e: Exception that occurred
-        category: Error category
-        func_operation: Operation name
-        error_code_prefix: Error code prefix
-
-    Returns:
-        APIErrorResponse object
-    """
-    declared = getattr(e, "error_category", None)
-    category = declared or category
-    client_fault = category in _CLIENT_FAULT_CATEGORIES
-    trace_id = f"{func_operation}_{int(time.time() * 1000)}"
-    error_code = f"{error_code_prefix}_{abs(hash(type(e).__name__)) % 10000:04d}"
-    status_code = APIErrorResponse.get_status_code_for_category(category)
-
-    # #13740: the exception's own type and message used to be interpolated into
-    # `message` and repeated in `details`, so any unhandled failure reflected
-    # internals verbatim to the caller. They are logged here — where the
-    # exception is still in scope — against the same trace_id the client
-    # receives, so a report of "trace_id X" still resolves to the real cause.
-    # A client fault (#21998) is the caller's mistake, not a server fault: WARNING.
-    (logger.warning if client_fault else logger.error)(
+    if client_fault:
+        logger.warning(
+            "Client fault in %s: %s (trace_id: %s, code: %s, reason: %s)",
+            details["operation"],
+            type(e).__name__,
+            trace_id,
+            error_code,
+            details.get("reason") or message,
+        )
+        return
+    logger.error(
         "Error in %s: %s: %s (trace_id: %s, code: %s)",
-        func_operation,
+        details["operation"],
         type(e).__name__,
         e,
         trace_id,
@@ -295,12 +291,31 @@ def _create_api_error_response(
         exc_info=True,
     )
 
+
+def _create_api_error_response(
+    e: Exception,
+    category: ErrorCategory,
+    func_operation: str,
+    error_code_prefix: str,
+) -> APIErrorResponse:
+    """Create the API error response from an exception, logging it once via ``_log_boundary_error``."""
+    declared = getattr(e, "error_category", None)
+    category = declared or category
+    client_fault = category in _CLIENT_FAULT_CATEGORIES
+    trace_id = f"{func_operation}_{int(time.time() * 1000)}"
+    error_code = f"{error_code_prefix}_{abs(hash(type(e).__name__)) % 10000:04d}"
+    status_code = APIErrorResponse.get_status_code_for_category(category)
+
+    details = _error_details(e, func_operation)
+    message = APIErrorResponse.get_client_message_for_category(category)
+    _log_boundary_error(e, client_fault, details, trace_id, error_code, message)
+
     return APIErrorResponse(
         category=category,
-        message=APIErrorResponse.get_client_message_for_category(category),
+        message=message,
         code=error_code,
         status_code=status_code,
-        details=_error_details(e, func_operation),
+        details=details,
         trace_id=trace_id,
     )
 
@@ -505,7 +520,7 @@ def with_error_handling(
         """Inner decorator that wraps function with API error handling."""
         func_operation = operation or func.__name__
 
-        if asyncio.iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
 
             @functools.wraps(func)
             async def async_wrapper(*args, **kwargs):

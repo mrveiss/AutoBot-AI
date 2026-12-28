@@ -22,6 +22,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url, ollama_tags_url
 from autobot_shared.redis_client import get_async_redis_client, get_redis_client
 from autobot_shared.ssot_config import (
+    config,
     get_agent_endpoint_explicit,
     get_agent_model_explicit,
     get_agent_provider_explicit,
@@ -301,7 +302,7 @@ Respond with valid JSON:
                 "stream": True,
                 "options": {
                     "temperature": 0.3,
-                    "top_p": 0.9,
+                    "top_p": config.llm_top_p,
                     "num_predict": 200,
                 },
             },

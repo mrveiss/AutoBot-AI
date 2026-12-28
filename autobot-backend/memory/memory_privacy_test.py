@@ -18,21 +18,19 @@ import json
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from tests.fixtures.paged_collection import PagedCollection
+
 # ---------------------------------------------------------------------------
 # Helpers / stubs
 # ---------------------------------------------------------------------------
 
 
 def _make_chroma_stub(ids=None, docs=None, metas=None):
-    """Return a ChromaDB collection stub with a .get() that returns ``ids``."""
-    docs = docs or ["chunk text"] * len(ids or [])
-    metas = metas or [{}] * len(ids or [])
-    collection = AsyncMock()
-    collection.get.return_value = {
-        "ids": ids or [],
-        "documents": docs,
-        "metadatas": metas,
-    }
+    """Return a paged-contract ChromaDB collection (limit/offset asserted on every ``get``) holding ``ids`` (#23426)."""
+    ids = ids or []
+    docs = docs or ["chunk text"] * len(ids)
+    metas = metas or [{}] * len(ids)
+    collection = PagedCollection(list(zip(ids, metas, docs)), is_async=True, filter_where=False)
     collection.delete = AsyncMock()
     collection.add = AsyncMock()
     return collection
@@ -169,6 +167,7 @@ class TestForgetTenantIsolation(unittest.IsolatedAsyncioTestCase):
             mt.get_verbatim_store = original
 
         collection.delete.assert_not_called()
+        store.delete_chunk.assert_not_awaited()
         self.assertFalse(result)
 
     async def test_forget_verbatim_deletes_own_chunk(self):
@@ -185,7 +184,7 @@ class TestForgetTenantIsolation(unittest.IsolatedAsyncioTestCase):
             result = await _forget_verbatim("user-A", "v1")
         finally:
             mt.get_verbatim_store = original
-        collection.delete.assert_called_once_with(ids=["v1"])
+        store.delete_chunk.assert_awaited_once_with("v1", index_first=True)
         self.assertTrue(result)
 
     async def test_forget_working_memory_rejects_wrong_user(self):

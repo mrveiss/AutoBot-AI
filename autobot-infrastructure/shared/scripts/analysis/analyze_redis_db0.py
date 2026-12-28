@@ -22,6 +22,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from autobot_shared.redis_client import require_redis_client  # noqa: E402
+from autobot_shared.redis_utils import decode_redis_value  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -46,11 +47,6 @@ def _categorize_key(key_str: str) -> str:
     return "other"
 
 
-def _decode_bytes(data: Any) -> str:
-    """Decode bytes to string (Issue #338 - extracted helper)."""
-    return data.decode("utf-8") if isinstance(data, bytes) else str(data)
-
-
 def _scan_keys(client: redis.Redis, max_scan: int = 10000) -> Tuple[Dict[str, int], Dict[str, List[str]], int]:
     """Scan and categorize Redis keys (Issue #338 - extracted helper)."""
     key_patterns: Dict[str, int] = defaultdict(int)
@@ -63,7 +59,7 @@ def _scan_keys(client: redis.Redis, max_scan: int = 10000) -> Tuple[Dict[str, in
         for key in keys:
             total_keys += 1
             try:
-                key_str = _decode_bytes(key)
+                key_str = decode_redis_value(key)
                 pattern = _categorize_key(key_str)
                 key_patterns[pattern] += 1
                 if len(key_samples[pattern]) < 3:
@@ -92,7 +88,7 @@ def _analyze_search_indices(client: redis.Redis) -> None:
 def _analyze_single_index(client: redis.Redis, index: Any) -> None:
     """Analyze a single search index (Issue #338 - extracted helper)."""
     try:
-        index_name = _decode_bytes(index)
+        index_name = decode_redis_value(index)
         ft_info = client.execute_command("FT.INFO", index_name)
         num_docs = _extract_num_docs(ft_info)
         logger.info("  Index '%s': %s documents", index_name, num_docs)
@@ -113,7 +109,7 @@ def _analyze_hash_key(client: redis.Redis, sample_key: str) -> None:
     hash_data = client.hgetall(sample_key)
     hash_fields = []
     for field, value in hash_data.items():
-        field_str = _decode_bytes(field)
+        field_str = decode_redis_value(field)
         value_str = str(value)[:50] + "..." if len(str(value)) > 50 else str(value)
         hash_fields.append(f"{field_str}: {value_str}")
     logger.info("    Hash fields: %s", hash_fields[:3])
@@ -130,7 +126,7 @@ def _analyze_sample_key(client: redis.Redis, sample_key: str) -> None:
     """Analyze a single sample key (Issue #338 - extracted helper)."""
     try:
         key_type = client.type(sample_key)
-        key_type_str = _decode_bytes(key_type)
+        key_type_str = decode_redis_value(key_type)
         logger.info("  Key: %s (type: %s)", sample_key, key_type_str)
 
         if key_type_str == "hash":

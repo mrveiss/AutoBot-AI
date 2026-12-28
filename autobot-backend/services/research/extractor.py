@@ -16,6 +16,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from llm_shared.json_utils import extract_json_object
+from services.chat_budget_gate import raise_if_budget_refusal
 
 from .models import ExtractedClaim
 
@@ -101,6 +102,7 @@ async def extract_claims(
     """
     truncated = content[:max_content_chars]
     response = await llm_service.chat(messages=_build_extraction_messages(truncated), temperature=0.0)
+    raise_if_budget_refusal(response)  # an exhausted budget is a 402, not "no claims" (#20586)
     if response.error:
         logger.warning("extract_claims: LLM call failed for %s: %s", url, response.error)
         return []

@@ -63,10 +63,10 @@ _ANSIBLE_ROOT = _REPO_ROOT / "autobot-slm-backend" / "ansible"
 # fails `test_every_declared_manifest_exists` rather than resolving to nothing.
 AI_STACK = "autobot-infrastructure/shared/docker/ai-stack/requirements-ai.txt"
 BACKEND = "autobot-backend/requirements.txt"
+BACKEND_MEDIA = "autobot-backend/requirements-media.txt"
 BROWSER = "autobot-browser-worker/requirements.txt"
 NPU = "autobot-npu-worker/requirements.txt"
 NPU_DOCKER = "autobot-infrastructure/autobot-npu-worker/docker/requirements-npu.txt"
-
 TTS = "autobot-tts-worker/requirements.txt"
 GPU_TORCH = "requirements-gpu-torch.txt"
 GPU = "requirements-gpu.txt"
@@ -74,9 +74,9 @@ GPU_FAISS = "requirements-gpu-faiss.txt"
 ROOT_REQUIREMENTS = "requirements.txt"
 
 # Not a path: the one resolution that legitimately spans the whole tree. Used by
-# `roles/dependency_patching`, which renders its floors into a requirements file
-# and installs them into EVERY autobot venv on the host, so a floor there must
-# contradict no manifest. Written as an explicit resolution rather than as the
+# `roles/dependency_patching`, whose `update-venv.yml` upgrades the constrained
+# packages in EVERY autobot venv on the host, so what it installs must contradict
+# no manifest (its own map of floors is empty since #23870). Written as an explicit resolution rather than as the
 # default, which is exactly the difference #15629 is about.
 EVERY_MANIFEST = "<every manifest in the tree>"
 
@@ -136,9 +136,9 @@ SITE_MANIFESTS: dict[tuple[str, str], Resolution] = {
         "scripts/build-filtered-requirements.sh and installs the result into this venv (#14272, #14809)",
     ),
     (f"{_ROLES}/backend/tasks/main.yml", "{{ backend_code_dir }}/venv"): Resolution(
-        (BACKEND, GPU_TORCH, GPU, GPU_FAISS),
-        "the role rsyncs autobot-backend/ to the code dir, filters its manifest into the venv, and "
-        "adds the three repo-root GPU manifests on a GPU host (#11134, #15162, #10288, #15163)",
+        (BACKEND, BACKEND_MEDIA, GPU_TORCH, GPU, GPU_FAISS),
+        "filters autobot-backend/'s manifest into the venv, then the optional media libraries in a step that only "
+        "warns (#23661), and the three repo-root GPU manifests on a GPU host (#11134, #15162, #10288, #15163)",
     ),
     # #15684: the role's own pip task moved from a `name:` list to reading
     # autobot-browser-worker/requirements.txt (with chdir, #15733), so it no
@@ -150,15 +150,9 @@ SITE_MANIFESTS: dict[tuple[str, str], Resolution] = {
         "bootstraps pip/setuptools/wheel on the system interpreter before any component venv "
         "exists; no manifest feeds it, and it names no versions",
     ),
-    (f"{_ROLES}/dependency_patching/defaults/main.yml", ""): Resolution(
-        (EVERY_MANIFEST,),
-        "python_security_updates is rendered into a requirements file and installed into every "
-        "autobot venv on the host, so its floors must contradict no manifest (#15597)",
-        unanchored=("keras", "marshmallow", "urllib3", "werkzeug"),
-    ),
     (f"{_ROLES}/dependency_patching/tasks/update-venv.yml", "{{ host_venv_path }}"): Resolution(
         (EVERY_MANIFEST,),
-        "the task that installs the rendered security floors, once per venv the role finds on the host",
+        "the task that upgrades the constrained packages, once per venv the role finds on the host",
     ),
     (f"{_ROLES}/npu-worker/tasks/main.yml", "{{ npu_install_dir }}/venv"): Resolution(
         (NPU, NPU_DOCKER),
@@ -185,6 +179,11 @@ SITE_MANIFESTS: dict[tuple[str, str], Resolution] = {
         "the role populates the worker venv itself and never installs the worker's manifest, so the "
         "floors here are that manifest's text by intent rather than by a task (#15598). #15660 "
         "added pocket-tts and scipy to that manifest, so every floor here now has an anchor",
+    ),
+    (f"{_ROLES}/tts-worker/tasks/watermark_packages.yml", "{{ tts_install_dir }}/venv"): Resolution(
+        (TTS,),
+        "installs the watermark packages into the existing (asserted) worker venv, named as templates read from "
+        "that manifest by tasks/manifest_requirements.yml (#23316), so no floor here can disagree with it",
     ),
 }
 
@@ -259,6 +258,7 @@ LOGICAL_ONLY: Dict[Tuple[str, str], str] = {
     (f"{_ROLES}/redis/tasks/chromadb.yml", BACKEND): _CHROMADB,
     (f"{_ROLES}/redis/tasks/chromadb.yml", AI_STACK): _CHROMADB,
     (f"{_ROLES}/tts-worker/tasks/main.yml", TTS): "the role fills this venv from name: lists and never installs it",
+    (f"{_ROLES}/tts-worker/tasks/watermark_packages.yml", TTS): "the venv is filled from name: lists only",
 }
 
 _PIP_TASK_KEYS = ("pip", "ansible.builtin.pip")

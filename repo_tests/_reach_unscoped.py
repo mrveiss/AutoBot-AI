@@ -21,6 +21,20 @@ from __future__ import annotations
 #: comment, and a reviewer caught it; the names are frozen here instead.
 UNSCOPED = frozenset(
     {
+        # #22192: every tracked .py file, since an undocumented _load_module copy could be written in any
+        # component; the population is the whole tree by suffix, not a set of prefixes.
+        "load-module-one-home-22192",
+        # #22825: every tracked .py file, since an inline bytes decode could be copied into any component;
+        # the population is the whole tree by suffix, not a set of prefixes.
+        "decode-redis-value-one-home",
+        # #23851: every tracked script and source file, since a redis-cli command can be written in any component;
+        # the population is the whole tree by suffix, not a set of prefixes.
+        "redis-cli-names-its-port-23851",
+        # #23400: every tracked non-test .py file, since a bare SQLite connect could be written in any
+        # component; the population is the whole tree, so no prefix describes it.
+        "sqlite-pragmas-one-home-23400",
+        # #23553: every tracked .py file, since a private own-scope walker can be written in any component.
+        "own-scope-walker-one-home-23553",
         "ansible-apt-repo-budget-override-sweep",
         # #17419: the population is the AUTOBOT_* alias NAMES the census extracts, not paths, so no prefix
         # describes it; its file reach is the scoped "env-alias-registry-gap" declaration in the same guard.
@@ -78,14 +92,22 @@ UNSCOPED = frozenset(
         # #19523: items are (ecosystem, directory) pairs from every tracked file name, at any
         # depth -- a new package root can appear anywhere, so no roots= list could name it.
         "dependabot-package-roots",
+        # #14789: every tracked package.json at any depth -- an override can appear in a new manifest anywhere.
+        "npm-override-manifests",
         "ansible-inventory-shell-sweep",
+        # #22247: every tracked shell script by suffix and shebang, so no prefix describes it.
+        "shell-scripts-under-pipefail",
         # #21343: items are variable names and (variable, variable) pairs parsed from YAML, not paths.
         "inventory-variable-cycle-variables-21343",
+        # #17586: items are (runtime, importer, imported) module-level import edges, not paths.
+        "import-cycle-edges",
         "inventory-variable-cycle-references-21343",
         "audio-extension-allowlist",
         "blanket-skip-test-module-sweep",
         # #19324: an extension filter (*.py, *.sh, *.yml, .env*, ...) over the whole tree, not a set of prefixes.
         "browser-port-single-home-scan",
+        # #22391: extension globs over four source trees (py, ts, vue), not a set of prefixes.
+        "ssh-default-port-single-home-scan",
         # #19544: every tracked .py in the repository, wherever a second path->ceiling table could be written.
         "ceiling-table-sweep-19544",
         # #19279: requirements files live in every package directory; a glob, not a set of prefixes.
@@ -163,5 +185,14 @@ UNSCOPED = frozenset(
         # #22110: every tracked non-test .py file, since a second with_error_handling can be defined in any
         # component; the population is the whole tree by suffix, not a set of prefixes.
         "with-error-handling-tracked-sources",
+        # #23426: the items are probe registration call sites ("path:line"), not paths, so no prefix describes them.
+        "probe-singleton-peek-only-23426",
+        # #23426: the items are collection .get call sites ("path:line"), not paths, so no prefix describes them.
+        "chroma-get-bounded-23426",
+        # #23643: tracked files matching the full-suite globs, several of which match by name at any depth
+        # (requirements, pyproject), so no path prefix describes them.
+        "full-suite-trigger-paths-23643",
+        # #23632: every tracked file, since a key-shaped literal can be written in any file of any component.
+        "no-keyshaped-literals",
     }
 )

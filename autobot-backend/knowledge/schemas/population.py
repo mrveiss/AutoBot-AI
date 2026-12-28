@@ -122,4 +122,5 @@ class ScanManPagesChangesResponse(BaseModel):
     scan_duration_seconds: float = 0.0
     summary: Dict[str, Any] | None = None
     items_stored: int = 0
+    items_failed: int = 0
     parsed_count: int = 0

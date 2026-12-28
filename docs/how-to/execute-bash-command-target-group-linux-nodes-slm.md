@@ -20,8 +20,7 @@ client = httpx.Client(
 )
 
 response = client.post("/api/nodes/node-001/execute", json={
-    "command":  "df -h / && free -m && uptime",
-    "language": "bash",
+    "command":  "df -h /",
     "timeout":  30,
 })
 
@@ -49,7 +48,7 @@ TOKEN   = "your-slm-jwt-token"
 TARGET_NODES = ["node-001", "node-002", "node-003", "node-004"]
 
 # The command to run on every node
-COMMAND = "hostname && uname -r && df -h /"
+COMMAND = "df -h /"
 
 
 async def execute_on_node(
@@ -62,7 +61,7 @@ async def execute_on_node(
     try:
         resp = await client.post(
             f"/api/nodes/{node_id}/execute",
-            json={"command": command, "language": "bash", "timeout": timeout},
+            json={"command": command, "timeout": timeout},
             timeout=timeout + 10,
         )
         resp.raise_for_status()
@@ -148,8 +147,7 @@ wf = client.post("/workflows", json={
         "type": "distributed_shell",
         "data": {
             "nodes":    ["node-001", "node-002", "node-003"],
-            "script":   "df -h / && echo OK on $HOSTNAME",
-            "language": "bash",
+            "script":   "df -h /",
             "timeout":  30,
         },
     }],
@@ -182,8 +180,7 @@ for step_id, step_result in result.get("step_results", {}).items():
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `command` | string | required | Shell script (max 32 KB) |
-| `language` | string | `bash` | `bash` or `sh` |
+| `command` | string | required | One read-only diagnostic command, run without a shell (max 4096 characters) |
 | `timeout` | integer | `300` | Execution timeout in seconds (1–3600) |
 
 ### Response shape
@@ -201,17 +198,19 @@ for step_id, step_result in result.get("step_results", {}).items():
 
 ## Security constraints
 
-The SLM validates every command against a denylist before execution.  Forbidden patterns:
+The SLM runs one command per request, and no shell interprets it (also over SSH, where every word is quoted).
+A standalone operator (`&&`, `||`, `|`, `;`, `&`, a redirection) is refused.
+The route runs read-only diagnostics. Each program it runs has a rule for its subcommands and options,
+and a word without a rule is refused: `systemctl` (status and list verbs), `journalctl`, `service NAME status`,
+`ping`, `ss`, `netstat`, `ip` (show, list, get), `ps`, `top`, `uptime`, `free`, `df`, `du`, `lsof`, `ls`, `cat`,
+`head`, `tail`, `stat`, `file`, `dpkg` and `rpm` (package queries), `autobot-status`, `autobot-health`.
+`curl`, `wget`, `git`, `find`, `apt`, `yum`, `dnf`, `nmap` and `htop` are not run.
+`ping` needs `-c` (at most 100). `ps` takes BSD words (`ps aux`) or dash options (`ps -ef`), not both, and not full format with a column list.
+Only the first 8 MiB of each output stream is kept.
+`cat`, `head` and `tail` take absolute paths; links are followed on the node, and restricted paths and secret
+files are not read. The rules are in `autobot-slm-backend/services/node_command_rules.py`.
 
-| Pattern | Reason |
-|---------|--------|
-| Backtick `` ` `` | Command substitution |
-| `$(...)` | Command substitution |
-| `<(...)` / `>(...)` | Process substitution |
-| `; rm ` | Destructive chaining |
-| `\| bash` / `\| sh` | Pipe-to-interpreter |
-
-Use `$HOSTNAME` (environment variable) instead of `$(hostname)` (command substitution).
+The workflow step refuses, before sending, a script that needs a shell.
 
 ## Environment variables required
 

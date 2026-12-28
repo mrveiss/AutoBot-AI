@@ -70,7 +70,7 @@ _SCHEMA = """
 def initialize(db_path: str) -> None:
     """Create the buffer database and its table if absent. Blocking."""
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path)  # sqlite-defaults: undelivered events keep FULL; node may lack the helper
     try:
         conn.execute(_SCHEMA)
         conn.commit()
@@ -93,7 +93,7 @@ def append(db_path: str, event_type: str, data: dict) -> None:
     rather than this call: that function writes a version file, clears a cache and
     appends a row, so three wrappers would buy nothing over one.
     """
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path)  # sqlite-defaults: undelivered events keep FULL; node may lack the helper
     try:
         conn.execute(
             "INSERT INTO event_buffer (timestamp, event_type, data) VALUES (?, ?, ?)",
@@ -106,7 +106,7 @@ def append(db_path: str, event_type: str, data: dict) -> None:
 
 def read_unsynced(db_path: str, limit: int = SYNC_BATCH_SIZE) -> list:
     """Return ``(id, event_type, data)`` for up to *limit* unsynced rows. Blocking."""
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path)  # sqlite-defaults: undelivered events keep FULL; node may lack the helper
     try:
         return conn.execute(
             "SELECT id, event_type, data FROM event_buffer WHERE synced = 0 ORDER BY id LIMIT ?",
@@ -120,7 +120,7 @@ def mark_synced(db_path: str, ids: list) -> None:
     """Mark *ids* as synced. Blocking. A empty *ids* is a no-op, not a bare ``IN ()``."""
     if not ids:
         return
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path)  # sqlite-defaults: undelivered events keep FULL; node may lack the helper
     try:
         placeholders = ",".join("?" * len(ids))
         conn.execute(
@@ -167,7 +167,7 @@ def prune(db_path: str, max_events: int = MAX_BUFFERED_EVENTS) -> None:
     argument is exactly how the previous prune came to trim a file the agent was
     not writing to.
     """
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path)  # sqlite-defaults: undelivered events keep FULL; node may lack the helper
     try:
         count = conn.execute("SELECT COUNT(*) FROM event_buffer").fetchone()[0]
         if count <= max_events:

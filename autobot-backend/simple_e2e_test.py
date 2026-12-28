@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 print("Testing imports...")  # noqa: print
 try:
-    from circuit_breaker import CircuitBreaker
+    from autobot_shared.circuit_breaker import CircuitBreaker
 
     print("✅ Import successful")  # noqa: print
 

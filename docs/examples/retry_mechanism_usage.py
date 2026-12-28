@@ -12,7 +12,7 @@ import time
 from typing import Any, Dict, List
 
 # Import retry components
-from retry_mechanism import (
+from autobot_shared.retry_mechanism import (
     RetryExhaustedError,
     RetryMechanism,
     RetryPolicy,

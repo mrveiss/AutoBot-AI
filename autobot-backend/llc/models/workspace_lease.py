@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Optional
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from user_management.models.base import Base
@@ -59,6 +59,15 @@ class LLCWorkspaceLease(Base):
             unique=True,
             postgresql_where=sa.text("released_at IS NULL"),
         ),
+        # Mirrors migration 20261215_132 (#23221): a generation is granted once per path. Rows that predate the
+        # column carry 0 and fall outside the predicate.
+        sa.Index(
+            "uq_llc_workspace_leases_path_generation",
+            "path",
+            "generation",
+            unique=True,
+            postgresql_where=sa.text("generation > 0"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -81,6 +90,15 @@ class LLCWorkspaceLease(Base):
     heartbeat_run_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), sa.ForeignKey("llc_heartbeat_runs.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    #: The surfaces (agent terminal, terminal, overseer, on any worker) still using this workspace (#23105): the lease
+    #: is released only when the last one lets go, so one worker's close never releases what another still uses.
+    holders: Mapped[list[str]] = mapped_column(
+        ARRAY(sa.Text()), nullable=False, server_default=sa.text("'{}'::text[]"), default=list
+    )
+    #: The fencing token (#23221): each new grant row on a path takes the path's highest generation plus one; a
+    #: renewal, a same-owner revival and a joining holder keep it. 0 marks a row that predates the column. A writer
+    #: carries the generation it was granted, and a confirm that finds another one refuses it.
+    generation: Mapped[int] = mapped_column(sa.BigInteger(), nullable=False, server_default=sa.text("0"), default=0)
     branch: Mapped[Optional[str]] = mapped_column(sa.Text(), nullable=True)
     acquired_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now(), index=True

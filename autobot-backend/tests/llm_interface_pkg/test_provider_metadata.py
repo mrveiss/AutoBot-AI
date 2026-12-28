@@ -35,13 +35,6 @@ def _stub_module(name: str, **attrs) -> types.ModuleType:
 if "groq" not in sys.modules:
     _stub_module("groq", AsyncGroq=MagicMock)
 
-# xxhash (used by some llm_shared internals)
-if "xxhash" not in sys.modules:
-    _stub_module(
-        "xxhash",
-        xxh64=MagicMock(return_value=MagicMock(hexdigest=MagicMock(return_value="0" * 16))),
-    )
-
 # opentelemetry stubs (used by openai_provider)
 for _otel_mod in [
     "opentelemetry",
@@ -66,18 +59,6 @@ if "opentelemetry" not in sys.modules or not hasattr(sys.modules["opentelemetry"
     _otel.trace = _otel_trace
     sys.modules["opentelemetry"] = _otel
     sys.modules["opentelemetry.trace"] = _otel_trace
-
-# circuit_breaker stub
-if "circuit_breaker" not in sys.modules:
-    _cb = _stub_module("circuit_breaker")
-
-    def _passthrough(name):
-        def decorator(fn):
-            return fn
-
-        return decorator
-
-    _cb.circuit_breaker_async = _passthrough
 
 # ---------------------------------------------------------------------------
 # Imports under test

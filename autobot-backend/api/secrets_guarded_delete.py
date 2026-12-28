@@ -131,7 +131,7 @@ async def guarded_delete(
 
     ``confirmed_digest`` is the ``dependents_digest`` a human was shown by an earlier 409; the
     delete proceeds past dependents only when the set listed under the lock has that digest. The
-    caller commits after this returns, which releases the lock. Any exception rolls the
+    commit (the maintenance ``settle`` step, before the outcome row) releases the lock. Any exception rolls the
     transaction back first, so a refusal leaves the secret and its dependents untouched and the
     caller's audit write runs with no lock held. A lock timeout on ANY statement here (the row lock,
     the re-listing, the delete) is the same 503 with ``Retry-After``.

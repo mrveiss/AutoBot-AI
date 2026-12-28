@@ -30,13 +30,9 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/lib/project_root.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_PROJECT_ROOT="$SCRIPT_DIR"
-while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
-    _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
-done
 # shellcheck source=/dev/null
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
-    echo "FATAL: $_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+source "$SCRIPT_DIR/../scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $SCRIPT_DIR/../scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
     return 1 2>/dev/null || exit 1
 }
 
@@ -87,7 +83,7 @@ check_prerequisites() {
     print_status "INFO" "Checking prerequisites..."
 
     # Check Python version
-    if ! python3 --version | grep -q "Python 3"; then
+    if ! py_version=$(python3 --version) || ! grep -q "Python 3" <<<"${py_version}"; then
         print_status "ERROR" "Python 3 is required"
         exit 1
     fi
@@ -108,21 +104,21 @@ check_prerequisites() {
     print_status "INFO" "Checking AutoBot services..."
 
     # Check backend
-    if curl -s http://${AUTOBOT_BACKEND_HOST:-localhost}:${AUTOBOT_BACKEND_PORT:-8001}/api/health >/dev/null 2>&1; then
+    if curl -s http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT}/api/health >/dev/null 2>&1; then
         print_status "SUCCESS" "Backend API accessible"
     else
         print_status "WARNING" "Backend API not accessible - some tests may fail"
     fi
 
     # Check Redis
-    if redis-cli -h ${AUTOBOT_REDIS_HOST:-localhost} -p ${AUTOBOT_REDIS_PORT:-6379} ping >/dev/null 2>&1; then
+    if redis-cli -h ${AUTOBOT_REDIS_HOST} -p ${AUTOBOT_REDIS_PORT} ping >/dev/null 2>&1; then
         print_status "SUCCESS" "Redis accessible"
     else
         print_status "WARNING" "Redis not accessible - database tests may fail"
     fi
 
     # Check VNC
-    if curl -s http://localhost:6080/vnc.html >/dev/null 2>&1; then
+    if curl -s http://localhost:${AUTOBOT_VNC_PORT}/vnc.html >/dev/null 2>&1; then
         print_status "SUCCESS" "VNC desktop accessible"
     else
         print_status "WARNING" "VNC desktop not accessible - desktop tests may fail"

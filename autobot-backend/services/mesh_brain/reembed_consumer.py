@@ -25,7 +25,9 @@ from autobot_shared.env_registry_mesh_reembed import REEMBED_INTERVAL_DEFAULT_S,
 from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.leader_lease import LeaderLease
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -56,7 +58,7 @@ BATCH = env_int("AUTOBOT_MESH_REEMBED_BATCH", 100)
 LEASE_TTL_MS = lease_ttl_ms_from_env()
 MAX_ATTEMPTS = env_int("AUTOBOT_MESH_REEMBED_MAX_ATTEMPTS", 3)
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+PROJECT_ROOT = project_root()  # #18101: the canonical resolver, not a depth
 
 Reindex = Callable[[str], Awaitable[Any]]
 
@@ -78,10 +80,6 @@ def resolve_doc_path(doc_id: str, root: Path = PROJECT_ROOT) -> str | None:
     if candidate.is_relative_to(root.resolve()) and candidate.is_file():
         return str(candidate)
     return None
-
-
-def _text(raw: Any) -> str:
-    return raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
 
 
 class ReembedConsumer:
@@ -116,7 +114,7 @@ class ReembedConsumer:
 
     async def dead_letters(self) -> list[str]:
         """Doc ids given up on, for inspection; reported whenever a worker takes the lease."""
-        return [_text(item) for item in await self._redis.lrange(DEAD_KEY, 0, -1)]
+        return [decode_redis_value(item) for item in await self._redis.lrange(DEAD_KEY, 0, -1)]
 
     async def drain(self) -> int:
         """Handle the items queued now, at most ``BATCH``; returns how many were taken.
@@ -134,7 +132,7 @@ class ReembedConsumer:
             if raw is None:
                 break
             taken += 1
-            await self._handle(_text(raw))
+            await self._handle(decode_redis_value(raw))
         return taken
 
     async def _handle(self, doc_id: str) -> None:

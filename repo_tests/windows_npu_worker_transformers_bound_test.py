@@ -10,10 +10,11 @@ could land on any 5.x release, including the one that dropped `resume_download`
 floor is not "not affected" -- it is one dependency bump away from being
 affected, silently, on a file dependabot already reaches (#14562).
 
-The fix pins this file to `transformers==5.16.1` -- the exact version
-`requirements-ci/ai-ml.txt` already pins, i.e. this tree's own convention for a
-reproducible, already-vetted version. This guard fails if the pin regresses to
-a bare, unbounded `>=`.
+The fix exact-pinned this file. The pin is now `transformers==5.25.0`, raised
+from 5.16.1 for CVE-2026-145808 (owner decision 2026-12-23, #23619). 5.25.0 is
+statically checked only and NOT yet vetted on the Windows NPU host; that host
+re-vet is owed in #19908. This guard fails if the pin regresses to a bare,
+unbounded `>=` or drifts from the recorded version.
 """
 
 from __future__ import annotations
@@ -54,16 +55,16 @@ def test_the_transformers_pin_is_bounded():
     )
 
 
-def test_the_pin_matches_the_known_good_version():
-    """Pinned to the exact version requirements-ci/ai-ml.txt already vetted (#15298).
+def test_the_pin_matches_the_recorded_version():
+    """Pinned to the exact recorded version (#15298).
 
-    Not a floor comparison: this file deliberately exact-pins rather than
-    tracking the `>=5.16.1` floor the docker/ai-stack/tts-worker siblings use,
-    so drifting to a *different* exact version is itself worth catching even
-    though it would still satisfy "bounded".
+    Not a floor comparison: this file deliberately exact-pins, so drifting to a
+    *different* exact version is worth catching even though it would still
+    satisfy "bounded". 5.25.0 is statically checked, not host-vetted: the NPU
+    host re-vet is owed in #19908.
     """
-    assert _transformers_spec() == "==5.16.1", (
-        f"{_REQUIREMENTS}: transformers{_transformers_spec()} no longer matches the vetted "
-        "==5.16.1 pin (#15298) — if this is a deliberate bump, update this test's expectation "
+    assert _transformers_spec() == "==5.25.0", (
+        f"{_REQUIREMENTS}: transformers{_transformers_spec()} no longer matches the recorded "
+        "==5.25.0 pin (#15298) — if this is a deliberate bump, update this test's expectation "
         "alongside it"
     )

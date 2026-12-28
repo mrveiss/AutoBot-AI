@@ -13,7 +13,6 @@ one function with a documented trust hierarchy.
 import logging
 import os
 import ssl
-from pathlib import Path
 from typing import Optional
 
 from autobot_shared.logging_manager import get_logger
@@ -158,7 +157,12 @@ def resolve_redis_mtls_paths() -> tuple[str, str, str]:
     Explicit ``tls_ca_path`` / ``tls_cert_path`` / ``tls_key_path`` settings win;
     when any is missing, all three fall back to the legacy ``<cert_dir>`` layout
     under the project root. The one resolver for celery and the checkpointer.
+
+    Raises:
+        ProjectRootUndeterminable: the legacy layout is needed and no project root can be placed; there is no
+            honest path to return, so it is not guessed (#18101).
     """
+    from autobot_shared.paths import project_root
     from autobot_shared.ssot_config import config as ssot_config
 
     ca = ssot_config.misc.tls_ca_path
@@ -166,7 +170,7 @@ def resolve_redis_mtls_paths() -> tuple[str, str, str]:
     key = ssot_config.misc.tls_key_path
     if ca and cert and key:
         return ca, cert, key
-    root = Path(__file__).resolve().parent.parent / ssot_config.tls.cert_dir
+    root = project_root() / ssot_config.tls.cert_dir
     return (
         str(root / "ca" / "ca-cert.pem"),
         str(root / "main-host" / "server-cert.pem"),

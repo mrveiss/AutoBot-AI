@@ -15,9 +15,11 @@ from repo_tests._paths import repo_root
 
 from autobot_shared.model_pricing import MODEL_PRICING_PER_1M_TOKENS
 from autobot_shared.ssot_claude_models import (
+    CLAUDE_BEDROCK_IDS,
     CLAUDE_CONTEXT_WINDOW,
     CLAUDE_MODEL_IDS,
     CLAUDE_TIER_MODELS,
+    CLAUDE_VERTEX_IDS,
     resolve_claude_model,
     resolve_claude_models,
 )
@@ -29,7 +31,7 @@ def _yaml(rel: str) -> dict:
 
 
 def test_the_four_current_ids_are_the_ssot():
-    assert CLAUDE_MODEL_IDS == ("claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
+    assert CLAUDE_MODEL_IDS == ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
 
 
 def test_context_windows_yaml_covers_every_current_id():
@@ -133,6 +135,21 @@ def test_current_claude_model_maps_earlier_generation_ids_to_their_tier_and_pass
     assert current_claude_model("haiku") == CLAUDE_HAIKU
     assert current_claude_model(CLAUDE_SONNET) == CLAUDE_SONNET
     assert current_claude_model("gpt-4o") == "gpt-4o"
+
+
+def test_a_stored_fable_5_1_resolves_to_the_current_fable_in_every_spelling_22309():
+    """#22309: a stored 5.1 row keeps its context window, thinking and params; one legacy table, no second one."""
+    from autobot_shared.ssot_claude_models import CLAUDE_FABLE, current_claude_model, legacy_claude_model
+
+    assert legacy_claude_model("claude-fable-5-1") == CLAUDE_FABLE
+    for stored in (
+        "claude-fable-5-1",
+        "CLAUDE-FABLE-5-1",
+        "global.anthropic.claude-fable-5-1",
+        "claude-fable-5-1@20260101",
+    ):
+        assert current_claude_model(stored) == CLAUDE_FABLE, stored
+    assert current_claude_model(CLAUDE_FABLE) == CLAUDE_FABLE
     assert current_claude_model(None) is None
 
 
@@ -143,3 +160,43 @@ def test_every_budget_tokens_sender_goes_through_the_one_predicate():
         text = (root / rel).read_text(encoding="utf-8")
         assert '"enabled"' not in text or "requires_adaptive_thinking" in text, rel
     assert '"enabled"' not in (root / "chat_workflow/reasoning_kwargs.py").read_text(encoding="utf-8")
+
+
+def test_cloud_spellings_are_declared_once_and_reused_22309():
+    """#22309: Vertex and Bedrock carry the current family from the SSOT; no 4.x/3.x Vertex spelling is left."""
+    from llm_shared.pricing.vertexai_source import _BASELINE as vertex_prices
+    from llm_shared.providers.vertexai import VERTEX_MODELS
+
+    assert set(CLAUDE_BEDROCK_IDS) == set(CLAUDE_VERTEX_IDS) == set(CLAUDE_MODEL_IDS)
+    for model in CLAUDE_MODEL_IDS:
+        assert CLAUDE_VERTEX_IDS[model] in VERTEX_MODELS
+    priced = {row[0]: row[1:] for row in vertex_prices}
+    for model, vertex_id in CLAUDE_VERTEX_IDS.items():
+        price = MODEL_PRICING_PER_1M_TOKENS[model]
+        assert priced[vertex_id] == (price["input"], price["output"]), model
+    stale = [m for m in VERTEX_MODELS if m.startswith("claude-") and m not in CLAUDE_VERTEX_IDS.values()]
+    assert stale == [], f"Vertex lists a Claude ID that is not in the SSOT: {stale}"
+
+
+#: Literal IDs from the provider docs table (https://platform.claude.com/docs/en/about-claude/models/overview).
+#: Pinned as strings so the check does not compare the SSOT with itself.
+_DOCS_BEDROCK_IDS = {
+    "claude-opus-5-5": "anthropic.claude-opus-5-5",
+    "claude-sonnet-5-5": "anthropic.claude-sonnet-5-5",
+    "claude-haiku-5-5": "anthropic.claude-haiku-5-5",
+    "claude-fable-5-2": "global.anthropic.claude-fable-5-2",
+}
+_DOCS_VERTEX_IDS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2")
+
+
+def test_cloud_ids_match_the_literals_in_the_provider_docs_table_22309():
+    """#22309/#22896: the SSOT cloud spellings equal the documented strings and the provider resolves to them."""
+    import asyncio
+
+    from llm_shared.providers.bedrock import BedrockProvider
+
+    assert CLAUDE_BEDROCK_IDS == _DOCS_BEDROCK_IDS
+    assert CLAUDE_VERTEX_IDS == {model: model for model in _DOCS_VERTEX_IDS}
+    provider = BedrockProvider()
+    for name, documented in _DOCS_BEDROCK_IDS.items():
+        assert asyncio.run(provider._resolve_model_id(name)) == documented, name

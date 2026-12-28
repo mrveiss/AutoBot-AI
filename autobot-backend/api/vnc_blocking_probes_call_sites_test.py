@@ -50,6 +50,8 @@ from pathlib import Path
 
 import pytest
 
+from autobot_shared.ast_own_scope import scope_nodes
+
 _SOURCE = Path(__file__).with_name("vnc_manager.py")
 
 #: Sync, blocking functions from `api.vnc_blocking_probes`. Each name is the
@@ -63,29 +65,15 @@ def _async_functions() -> dict:
     return {n.name: n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef)}
 
 
-def _nodes_outside_nested_defs(fn: ast.AST):
-    """Every node in *fn* except those inside a nested function definition.
-
-    A sync helper defined inside an async function is not itself async context --
-    it may have sync callers, and handing it to `to_thread` is the canonical fix
-    shape. Mirrors the depth reset in `check_no_blocking_io_in_async.py`.
-    """
-    stack = list(ast.iter_child_nodes(fn))
-    while stack:
-        node = stack.pop()
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        yield node
-        stack.extend(ast.iter_child_nodes(node))
-
-
 # `to_thread(func, *args)` calls only its FIRST argument, so both matchers below
 # check `args[0]` rather than any position: accepting any position let a probe
 # passed as a later argument satisfy the pin while never being called (#17647).
+# Both matchers enter lambdas and class bodies (they can run on the loop) but not a nested def: a sync helper
+# inside an async function has its own callers, and handing it to `to_thread` is the canonical fix shape.
 def _to_thread_calls(fn: ast.AST) -> list:
     return [
         n
-        for n in _nodes_outside_nested_defs(fn)
+        for n in scope_nodes(fn, enter=(ast.Lambda, ast.ClassDef))
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "to_thread"
     ]
 
@@ -94,7 +82,7 @@ def _awaited(fn: ast.AST) -> set:
     """ids of Call nodes that are the operand of an `await`."""
     return {
         id(n.value)
-        for n in _nodes_outside_nested_defs(fn)
+        for n in scope_nodes(fn, enter=(ast.Lambda, ast.ClassDef))
         if isinstance(n, ast.Await) and isinstance(n.value, ast.Call)
     }
 
@@ -109,7 +97,7 @@ def executed_on_the_loop(fn: ast.AST, name: str) -> list:
     """
     return [
         n
-        for n in _nodes_outside_nested_defs(fn)
+        for n in scope_nodes(fn, enter=(ast.Lambda, ast.ClassDef))
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == name
     ]
 

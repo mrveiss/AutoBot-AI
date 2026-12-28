@@ -166,7 +166,8 @@ No `console.*` or `print()` — pre-commit blocks these.
 
 Backend code uses `get_logger`. A config-mocking test harness is not a reason for a bare
 `logging.getLogger(__name__)`: `get_logger` validates every config value it reads and falls
-back to its defaults (#19288).
+back to its defaults (#19288). One narrow exception: root `pytest_plugins` modules
+(see `ARCHITECTURE_EXCEPTIONS.md`, "Root pytest plugins — stdlib logging").
 
 > Violation: Hardcoding a value that belongs in SSOT config, or writing a private helper that duplicates a public one.
 

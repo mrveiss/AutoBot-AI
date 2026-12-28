@@ -21,9 +21,12 @@ Test matrix:
 - Case-insensitivity
 """
 
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from autobot_shared.config_file_loading import SOURCE_FILE, load_config_file
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import PATH
 from security.domain_security import DomainSecurityConfig, DomainSecurityManager
 
 logger = get_logger(__name__)
@@ -326,3 +329,30 @@ class TestCompilePatternsDefaultConfig:
     def test_default_blacklist_adult_keyword_mid_domain(self):
         """*adult* matches any domain containing 'adult'."""
         assert self.mgr._check_blacklist("someadultsite.com")["blocked"] is True
+
+
+class TestDefaultConfigPathResolves:
+    """#22623: the default path goes through PATH.get_config_path, not the working directory."""
+
+    def test_default_path_is_the_canonical_resolver_path_and_exists(self):
+        cfg = DomainSecurityConfig()
+        assert cfg.config_path == str(PATH.get_config_path("security", "domain_security.yaml"))
+        assert Path(cfg.config_path).is_absolute()
+        loaded = load_config_file(cfg.config_path, dict, "Domain security")
+        assert loaded.source == SOURCE_FILE
+
+
+class TestReputationKeysNeverInConfig:
+    """#22623 AC4 / #22614: provider keys live on /secrets; the config carries switches and limits only."""
+
+    def test_the_built_in_defaults_carry_no_key_field(self):
+        services = DomainSecurityConfig()._get_default_config()
+        reputation = services["domain_security"]["reputation_services"]
+        assert set(reputation) == {"virustotal", "urlvoid"}  # the contrast: both providers are still configured
+        assert all("api_key" not in provider for provider in reputation.values())
+
+    def test_the_tracked_file_carries_no_key_field(self):
+        loaded = load_config_file(str(PATH.get_config_path("security", "domain_security.yaml")), dict, "Domain")
+        reputation = loaded.values["domain_security"]["reputation_services"]
+        assert reputation, "the tracked file lost its reputation_services section"
+        assert all("api_key" not in provider for provider in reputation.values())

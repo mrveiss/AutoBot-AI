@@ -38,6 +38,9 @@ from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.leader_lease import DEFAULT_TTL_MS, LeaderLease
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.security.redaction import safe_log_text
 from services.telegram_bot_service import TelegramBotService
 
 if TYPE_CHECKING:
@@ -95,7 +98,7 @@ async def get_ingest_mode() -> str:
     if redis is None:
         return INGEST_MODE_WEBHOOK
     mode = await redis.get(TELEGRAM_INGEST_MODE_KEY)
-    mode = mode.decode("utf-8") if isinstance(mode, bytes) else mode
+    mode = decode_redis_value(mode)
     return mode if mode in INGEST_MODES else INGEST_MODE_WEBHOOK
 
 
@@ -180,7 +183,7 @@ async def _service_or_none() -> Optional[TelegramBotService]:
         service = await TelegramBotService.from_redis()
     except FieldDecryptionError as exc:
         if not _token_unreadable_reported:
-            logger.error("Telegram poller idle: stored bot token unreadable (%s)", exc)
+            logger.error("Telegram poller idle: stored bot token unreadable (%s)", safe_log_text(exc))
             _token_unreadable_reported = True
         return None
     _token_unreadable_reported = False
@@ -246,8 +249,8 @@ class _ReplyDispatcher:
         try:
             async with lock, self._slots:
                 await process_telegram_update(app, update)
-        except Exception:
-            logger.exception("Failed to process polled Telegram update in chat %s", chat_id)
+        except Exception as exc:
+            logger.error("Failed to process polled Telegram update in chat %s: %s", chat_id, describe_failure(exc))
         finally:
             entry = self._chats[chat_id]
             entry[1] -= 1

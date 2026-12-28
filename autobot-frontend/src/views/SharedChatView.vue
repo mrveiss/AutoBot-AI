@@ -24,7 +24,7 @@
 
     <!-- Password gate -->
     <div v-else-if="needsPassword" class="flex-1 flex items-center justify-center p-6">
-      <div class="max-w-sm w-full space-y-4 bg-autobot-bg-card border border-autobot-border rounded-xl p-6">
+      <div class="max-w-sm w-full space-y-4 bg-autobot-bg-elevated border border-autobot-border rounded-xl p-6">
         <div class="text-center space-y-1">
           <i class="fas fa-lock text-3xl text-autobot-primary"></i>
           <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('chat.share.passwordGate') }}</h2>
@@ -38,7 +38,7 @@
           autocomplete="current-password"
           @keyup.enter="submitPassword"
         />
-        <p v-if="passwordError" class="text-xs text-red-500">{{ passwordError }}</p>
+        <p v-if="passwordError" class="text-xs text-autobot-error">{{ passwordError }}</p>
         <button
           class="w-full py-2 rounded-lg bg-autobot-primary text-autobot-text-on-primary text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
           :disabled="unlocking || !passwordInput.trim()"
@@ -62,7 +62,7 @@
             class="max-w-[85%] px-4 py-3 rounded-2xl text-sm whitespace-pre-wrap"
             :class="msg.role === 'user'
               ? 'bg-autobot-primary text-autobot-text-on-primary rounded-br-sm'
-              : 'bg-autobot-bg-card border border-autobot-border text-autobot-text-primary rounded-bl-sm'"
+              : 'bg-autobot-bg-elevated border border-autobot-border text-autobot-text-primary rounded-bl-sm'"
           >
             {{ msg.content }}
           </div>

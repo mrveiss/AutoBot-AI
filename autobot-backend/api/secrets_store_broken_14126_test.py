@@ -42,6 +42,8 @@ from typing import Any
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
+
 
 class _BrokenStore(RuntimeError):
     """Stands in for whatever the store raises; the callers must not care."""
@@ -319,7 +321,7 @@ def test_the_log_reference_does_not_contain_the_identifier() -> None:
     """
     from security.secrets_store_reader import secret_log_ref
 
-    secret_id = "sk-live-3f9a1c22-not-a-real-id"
+    secret_id = openai_api_key(body="live-3f9a1c22-not-a-real-id")
     ref = secret_log_ref(secret_id)
 
     assert secret_id not in ref

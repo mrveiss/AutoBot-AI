@@ -268,4 +268,4 @@ async def auto_progress_phases():
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-register_singleton_probe("project_state", get_project_state_manager)
+register_singleton_probe("project_state", get_project_state_manager.peek)

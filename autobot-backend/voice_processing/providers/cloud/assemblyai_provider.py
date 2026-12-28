@@ -5,9 +5,9 @@
 """
 AssemblyAI cloud ASR adapter (Issue #10147).
 
-Env var: ASSEMBLYAI_API_KEY
+Vault credential: ASSEMBLYAI_API_KEY
 API:     AssemblyAI v2 upload → submit (speaker_labels=true) → poll
-Privacy: Audio is sent off-box — opt-in only (key must be set explicitly).
+Privacy: Audio is sent off-box, only while it is the chosen provider; a stored key is not a choice (#18233).
 """
 
 import asyncio
@@ -16,13 +16,25 @@ from typing import List, Optional
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from voice_processing.providers import ProviderFailed, TranscriptSegment, failures_as_provider_failed
-from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider
+from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider, service_address
 
 logger = get_logger(__name__)
 
-_BASE_URL = "https://api.assemblyai.com/v2"
 _POLL_INTERVAL = 3.0
 _POLL_TIMEOUT = 600.0
+
+
+def _api_request(method: str, path: str, **kwargs):
+    """A request to the configured service; public addresses only, as the key and the recording go there."""
+    url = f"{service_address('AUTOBOT_ASSEMBLYAI_BASE_URL').rstrip('/')}/{path}"
+    return get_http_client().tracked_request(method, url, timeout=_DEFAULT_TIMEOUT, guard_egress=False, **kwargs)
+
+
+def _timed_words(words: Optional[list]) -> Optional[List[dict]]:
+    """An utterance's ``words`` (times in milliseconds) as ours; None unless every word has text and both times."""
+    if not words or not all(w.get("text") and w.get("start") is not None and w.get("end") is not None for w in words):
+        return None
+    return [{"word": w["text"], "start": w["start"] / 1000.0, "end": w["end"] / 1000.0} for w in words]
 
 
 class AssemblyAIProvider(CloudSpeechProvider):
@@ -32,48 +44,43 @@ class AssemblyAIProvider(CloudSpeechProvider):
 
     async def transcribe(self, audio_path: str, language: Optional[str] = None) -> List[TranscriptSegment]:
         """Upload, submit, poll AssemblyAI; return diarized segments."""
-        self._require_ready(audio_path)
+        key = await self._ready_key(audio_path)
         with failures_as_provider_failed(self.provider_name):
             with open(audio_path, "rb") as fh:
                 audio_bytes = fh.read()
-            upload_url = await self._upload(audio_bytes)
-            transcript_id = await self._submit(upload_url, language)
-            return await self._poll(transcript_id, language)
+            upload_url = await self._upload(audio_bytes, key)
+            transcript_id = await self._submit(upload_url, language, key)
+            return await self._poll(transcript_id, language, key)
 
-    def _headers(self) -> dict:
-        return {"authorization": self._api_key or "", "content-type": "application/json"}
+    @staticmethod
+    def _headers(key: str) -> dict:
+        return {"authorization": key, "content-type": "application/json"}
 
-    async def _upload(self, audio_bytes: bytes) -> str:
+    async def _upload(self, audio_bytes: bytes, key: str) -> str:
         """Upload raw audio and return the AssemblyAI upload_url."""
-        headers = {"authorization": self._api_key or "", "content-type": "application/octet-stream"}
-        async with get_http_client().tracked_request(
-            "POST", f"{_BASE_URL}/upload", headers=headers, data=audio_bytes, timeout=_DEFAULT_TIMEOUT
-        ) as resp:
+        headers = {"authorization": key, "content-type": "application/octet-stream"}
+        async with _api_request("POST", "upload", headers=headers, data=audio_bytes) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"AssemblyAI upload failed: {resp.status}")
             data = await resp.json()
         return data["upload_url"]
 
-    async def _submit(self, upload_url: str, language: Optional[str]) -> str:
+    async def _submit(self, upload_url: str, language: Optional[str], key: str) -> str:
         """Submit transcription job with speaker_labels; return transcript id."""
         payload: dict = {"audio_url": upload_url, "speaker_labels": True}
         if language:
             payload["language_code"] = language
-        async with get_http_client().tracked_request(
-            "POST", f"{_BASE_URL}/transcript", headers=self._headers(), json=payload, timeout=_DEFAULT_TIMEOUT
-        ) as resp:
+        async with _api_request("POST", "transcript", headers=self._headers(key), json=payload) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"AssemblyAI submit failed: {resp.status}")
             data = await resp.json()
         return data["id"]
 
-    async def _poll(self, transcript_id: str, language: Optional[str]) -> List[TranscriptSegment]:
+    async def _poll(self, transcript_id: str, language: Optional[str], key: str) -> List[TranscriptSegment]:
         """Poll until complete or timeout; return parsed segments."""
         elapsed = 0.0
         while elapsed < _POLL_TIMEOUT:
-            async with get_http_client().tracked_request(
-                "GET", f"{_BASE_URL}/transcript/{transcript_id}", headers=self._headers(), timeout=_DEFAULT_TIMEOUT
-            ) as resp:
+            async with _api_request("GET", f"transcript/{transcript_id}", headers=self._headers(key)) as resp:
                 if resp.status != 200:
                     raise ProviderFailed(f"AssemblyAI poll failed: {resp.status}")
                 data = await resp.json()
@@ -101,6 +108,7 @@ class AssemblyAIProvider(CloudSpeechProvider):
                     confidence=float(utt.get("confidence", 0.0)),
                     language=language,
                     speaker=speaker,
+                    words=_timed_words(utt.get("words")),
                 )
             )
         return segments

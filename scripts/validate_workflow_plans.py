@@ -28,7 +28,7 @@ from typing import List, Optional
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BACKEND = REPO_ROOT / "autobot-backend"
 EXAMPLES_DIR = REPO_ROOT / "docs" / "examples" / "workflow-plans"
-HANDOFF_RULE = "handoffs mismatch"
+HANDOFF_RULE = "g1_handoffs_mismatch"  # stable blocker code from plan_gate.BLOCKER_TEXT
 
 for _p in (str(REPO_ROOT), str(BACKEND)):
     if _p not in sys.path:
@@ -52,7 +52,7 @@ def plan_problems(plan: CompanyWorkflowPlan) -> List[str]:
         return []
     problems = [f"declares {plan.status.value!r} but the gate earns {report.status.value!r}"]
     if _RANK[report.status] < _RANK[plan.status]:
-        problems += [f"{m.gate}: {m.message}" for m in report.missing]
+        problems += [f"{m.gate}: {m.code}: {m.message}" for m in report.missing]
     return problems
 
 
@@ -69,7 +69,7 @@ def negative_control(plan: CompanyWorkflowPlan) -> Optional[bool]:
     if not plan.handoffs:
         return None
     planted = plan.model_copy(update={"handoffs": []})
-    return any(HANDOFF_RULE in p for p in plan_problems(planted))
+    return any(m.code == HANDOFF_RULE for m in evaluate_plan_gate(planted).missing)
 
 
 def _read_failure(path: Path, exc: Exception) -> str:

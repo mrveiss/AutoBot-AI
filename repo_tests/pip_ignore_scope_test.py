@@ -187,19 +187,41 @@ def _pip_blocks() -> list[dict]:
 
 
 def _hard_excludes(block: dict) -> set[str]:
-    """Packages this block hard-excludes by version range.
+    """Packages this block hard-excludes: by version range, or by name alone.
 
     A ``update-types`` ignore is deliberately not counted: #14431 recorded that
     a semver-major ignore does NOT stop a grouped ``all-dependencies`` bump from
-    re-proposing the package. Only a ``versions:`` range actually holds.
+    re-proposing the package. A ``versions:`` range actually holds, and so does
+    a name-only entry (no ``versions:``, no ``update-types:``), which dependabot
+    reads as every version. Leaving the name-only shape out dropped torchvision
+    from the cross-block check once its ignores lost their ``versions:``.
     """
-    return {_normalise(entry["dependency-name"]) for entry in block.get("ignore", []) if entry.get("versions")}
+    return {
+        _normalise(entry["dependency-name"])
+        for entry in block.get("ignore", [])
+        if entry.get("versions") or not entry.get("update-types")
+    }
 
 
 def test_the_config_is_where_this_guard_expects() -> None:
     """A missing config would make every assertion below vacuous."""
     assert _CONFIG.is_file(), f"{_CONFIG} is missing"
     assert _pip_blocks(), "no pip blocks parsed — the guard would cover nothing"
+
+
+def test_a_name_only_ignore_counts_as_a_hard_exclude() -> None:
+    """Each ignore shape is classified, and the real torchvision entries are seen."""
+    block = {
+        "ignore": [
+            {"dependency-name": "Name_Only"},
+            {"dependency-name": "ranged", "versions": [">=2.0.0"]},
+            {"dependency-name": "major-only", "update-types": ["version-update:semver-major"]},
+        ]
+    }
+    assert _hard_excludes(block) == {"name-only", "ranged"}
+
+    carriers = [b["directory"] for b in _pip_blocks() if "torchvision" in _hard_excludes(b)]
+    assert carriers, "no pip block hard-excludes torchvision — name-only ignores are not being counted"
 
 
 def test_include_resolution_finds_the_known_chains() -> None:
@@ -423,3 +445,31 @@ def test_the_known_offenders_stay_excluded_everywhere(package: str) -> None:
         f"#14722 is what that costs: a grouped bump to an unsatisfiable major "
         f"that kills smoke-test at the Docker pip layer."
     )
+
+
+def _tokenizers_caps(blocks: list[dict]) -> list[tuple[str, list[str] | None]]:
+    """``(directory, versions)`` of every tokenizers ignore: a list, so a second entry in one block shows."""
+    found = [
+        (block["directory"], entry.get("versions"))
+        for block in blocks
+        for entry in block.get("ignore", [])
+        if _normalise(entry.get("dependency-name", "")) == "tokenizers"
+    ]
+    return sorted(found, key=repr)
+
+
+def test_a_second_tokenizers_entry_in_one_block_is_not_hidden_by_the_capped_one() -> None:
+    capped = {"dependency-name": "tokenizers", "versions": [">=0.24"]}
+    good = [{"directory": "/a", "ignore": [capped]}]
+    doubled = [{"directory": "/a", "ignore": [{"dependency-name": "tokenizers"}, capped]}]
+    assert _tokenizers_caps(good) == [("/a", [">=0.24"])]
+    assert _tokenizers_caps(doubled) == [("/a", None), ("/a", [">=0.24"])] != _tokenizers_caps(good)
+
+
+def test_tokenizers_is_capped_in_exactly_the_blocks_that_reach_it() -> None:
+    """#22540: the cap starts where the installed transformers stops resolving, and no other block carries one."""
+    blocks = _pip_blocks()
+    reaching = {b["directory"] for b in blocks if "tokenizers" in _packages_reachable_from(b["directory"])}
+
+    assert reaching, "no pip block reaches tokenizers: has it been removed?"
+    assert _tokenizers_caps(blocks) == sorted(((directory, [">=0.24"]) for directory in reaching), key=repr)

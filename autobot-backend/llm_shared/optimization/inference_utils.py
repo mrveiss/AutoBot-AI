@@ -18,13 +18,12 @@ from enum import Enum
 
 from autobot_shared.logging_manager import get_logger
 
+from ..torch_loader import LazyAttr, modules_available
+
 logger = get_logger(__name__)
 
-# Conditional torch import — module degrades gracefully without it
-try:
-    import torch
-except (ImportError, RuntimeError):
-    torch = None  # type: ignore[assignment]
+# torch resolved on first use, never at import time (#22946); the module degrades gracefully without it
+torch = LazyAttr("torch")
 
 
 class InferenceMode(str, Enum):
@@ -149,7 +148,7 @@ class LastLogitOptimizer:
         Raises:
             ValueError: If hidden_states does not have 3 dimensions.
         """
-        if torch is None:
+        if not modules_available("torch"):
             raise RuntimeError("PyTorch is required for LastLogitOptimizer")
 
         if hidden_states.ndim != 3:

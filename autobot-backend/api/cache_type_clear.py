@@ -6,8 +6,8 @@
 
 No second implementation lives here. ``knowledge`` replaces the KB epoch that every retrieval tier keys on
 (``knowledge.retrieval_invalidation``, #20958), ``llm`` is ``LLMResponseCache.clear_all`` and ``config`` is
-``ConfigRegistry.clear_cache``. A type with no cache behind it is a 400 listing the valid types, and a clear that
-did not happen is never reported as success (#19801).
+``ConfigRegistry.invalidate_all_processes`` (#22488). A type with no cache behind it is a 400 listing the valid
+types, and a clear that did not happen is never reported as success (#19801).
 """
 
 from typing import Awaitable, Callable, Dict
@@ -44,11 +44,19 @@ async def _clear_llm() -> Dict[str, int]:
 
 
 async def _clear_config() -> Dict[str, int]:
-    """Drop the in-process config registry cache of this API process; values are re-read from Redis/env."""
+    """Drop the config registry cache of every process; values are re-read from Redis/env.
+
+    The count is this process's own: the other processes drop theirs on their next epoch check.
+    """
     from config.registry import ConfigRegistry
 
-    cached = len(ConfigRegistry._cache)
-    ConfigRegistry.clear_cache()
+    cached = ConfigRegistry.cache_size()
+    if not await ConfigRegistry.invalidate_all_processes():
+        raise HTTPException(
+            status_code=503,
+            detail="Only the serving API process was cleared: Redis did not take the invalidation, so other "
+            "processes keep their cached config until it expires",
+        )
     return {"config_entries_cleared": cached}
 
 
@@ -59,15 +67,16 @@ _CLEARERS: Dict[str, Callable[[], Awaitable[Dict[str, int]]]] = {
 }
 
 
-# Per-process scope of the config clear is tracked in #22488; the issue number stays out of the API text.
-_SCOPE_NOTES = {
-    "config": " (serving API process only; other backend processes keep their cached config)",
-}
-
-
 def clear_message(cache_type: str) -> str:
     """Response text for a completed clear, stating the scope where it is narrower than the name suggests."""
-    return f"Cleared {cache_type} cache{_SCOPE_NOTES.get(cache_type, '')}"
+    if cache_type != "config":
+        return f"Cleared {cache_type} cache"
+    from config.registry import EPOCH_CHECK_SECONDS
+
+    return (
+        "Cleared config cache (the serving API process at once; every other API and worker process "
+        f"within about {EPOCH_CHECK_SECONDS:g} seconds of use)"
+    )
 
 
 def llm_cache_status() -> Dict[str, object]:

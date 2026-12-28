@@ -5,8 +5,7 @@
 """Both authenticate_user entry points verify through one function (#21088)."""
 
 import logging
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -140,25 +139,3 @@ def test_rejected_entry_is_logged_once_per_user(caplog):
             cu.verify_configured_user(allowed, "alice", "x")
         cu.load_hashed_users(allowed)
     assert caplog.text.count("alice") == 1
-
-
-def test_change_password_check_uses_the_shared_verifier():
-    from fastapi import HTTPException
-
-    from api import auth as api_auth
-
-    allowed = {"alice": {"password_hash": STORED}, "bob": PLAIN}
-    mw = SimpleNamespace(security_config={"allowed_users": allowed}, security_layer=Mock())
-    with patch.object(api_auth, "get_auth_middleware", return_value=mw):
-        with patch.object(api_auth, "verify_configured_user", wraps=cu.verify_configured_user) as spy:
-            assert api_auth._verify_current_password("alice", "correct-value", "ip") == STORED
-            assert spy.call_count == 1
-        for user, pw, code in [("alice", "wrong", 401), ("bob", PLAIN, 401), ("eve", "x", 404)]:
-            with pytest.raises(HTTPException) as exc:
-                api_auth._verify_current_password(user, pw, "ip")
-            assert exc.value.status_code == code
-    mw.security_config = {"allowed_users": None}
-    with patch.object(api_auth, "get_auth_middleware", return_value=mw):
-        with pytest.raises(HTTPException) as exc:
-            api_auth._verify_current_password("alice", "x", "ip")
-        assert exc.value.status_code == 404

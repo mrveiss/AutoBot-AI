@@ -117,6 +117,11 @@ def _seed_repo(tmp_path: Path, post_checkout_text: str, *, with_new_template: bo
     (repo / "scripts" / "hooks").mkdir(parents=True)
     _install(repo / "scripts" / "hooks" / "post-checkout", post_checkout_text.encode("utf-8"))
     _install(repo / "scripts" / "hooks" / "pre-commit-branch-guard-wrapper", _OLD_WRAPPER.read_bytes())
+    # #17921: post-checkout syncs only after its guard library says this is the main checkout on `main` (it fails
+    # closed when the library is absent); _bounce ends on `main`, so the refresh logic under test still runs.
+    (repo / "scripts" / "lib").mkdir(parents=True)
+    guard_lib = Path("scripts") / "lib" / "hook-sync-guard.sh"
+    _install(repo / guard_lib, (_REPO_ROOT / guard_lib).read_bytes())
     if with_new_template:
         _install(repo / "tools" / "git-hooks" / "pre-commit", _NEW_PRECOMMIT_TEMPLATE.read_bytes())
     make_repo(repo, default_branch="main")

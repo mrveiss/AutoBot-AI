@@ -10,9 +10,18 @@ runs a shell command on the target node.
 
 Security model
 --------------
-- Commands are tokenised with shlex.split() and the first token (the
-  executable name) is checked against ALLOWED_EXECUTABLES.  Any command
-  whose first token is not in that frozenset is rejected with HTTP 400.
+- The route runs read-only diagnostics (#23786).  Each program it runs has a
+  rule for its subcommands and options in services/node_command_rules.py;
+  a program or a word without a rule is rejected with HTTP 400.
+- cat, head and tail take absolute paths.  Links are followed on the node and
+  the path they lead to is judged before it is read (#23786).
+- One command per request: a standalone shell operator (``&&``, ``|``, ``>``)
+  is refused, quoted or not, since no shell runs one (#23785).
+- An executable given with a path is accepted only from the system program
+  directories (#23785).
+- No shell reads the command on the SLM host.  Over SSH the node's login shell
+  does, so every word is quoted with shlex.join() and reaches the program as
+  written: no operator, expansion or glob takes effect (#23785).
 - This allowlist approach replaces the prior denylist, which was trivially
   bypassed via semicolons, &&, shell-newline chaining, python3 -c, eval,
   and many other vectors (#3421).
@@ -24,6 +33,7 @@ Security model
 
 import asyncio
 import logging
+import math
 import os
 import shlex
 import time
@@ -37,10 +47,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.network_utils import is_local_ip
+from autobot_shared.read_only_programs import UNBOUNDED_PATHS
+from autobot_shared.secret_file_names import is_secret_file_name
+from autobot_shared.shell_syntax import SHELL_OPERATOR_WORD
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
+from autobot_shared.subprocess_reap import communicate_capped, kill_reap_and_drain
 from models.database import EventSeverity, Node, NodeEvent, NodeEventType, NodeStatus
 from services.auth import require_permission
 from services.database import get_db
+from services.node_command_rules import PROGRAM_RULES, NodeCommandRefused, check_program
 from services.ssh_utils import _ssh_key_usable, ssh_destination_args
 
 logger = logging.getLogger(__name__)
@@ -51,120 +67,16 @@ router = APIRouter(prefix="/nodes", tags=["nodes-execution"])
 # Security: strict allowlist of permitted executables
 # ---------------------------------------------------------------------------
 
-# Only these executable names (first shlex token) are permitted.
-# Add entries deliberately — omission is the safe default.
-ALLOWED_EXECUTABLES: frozenset[str] = frozenset(
-    {
-        # Service / status inspection
-        "systemctl",
-        "journalctl",
-        "service",
-        # Network diagnostics
-        "ping",
-        "ss",
-        "netstat",
-        "ip",
-        "nmap",
-        "curl",
-        "wget",
-        # Process inspection
-        "ps",
-        "top",
-        "htop",
-        "uptime",
-        "free",
-        "df",
-        "du",
-        "lsof",
-        # File inspection (read-only; find destructive flags blocked by _validate_find_args)
-        "ls",
-        "cat",
-        "head",
-        "tail",
-        "find",
-        "stat",
-        "file",
-        # Package management (query-only)
-        "dpkg",
-        "apt",
-        "rpm",
-        "yum",
-        "dnf",
-        # AutoBot-specific helpers
-        "autobot-status",
-        "autobot-health",
-        # Git (subcommand is further validated by _validate_git_subcommand)
-        "git",
-    }
-)
+# Only a program with a rule runs; the rules say what each may be asked (#23786).
+ALLOWED_EXECUTABLES: frozenset[str] = frozenset(PROGRAM_RULES)
 
-# Permitted git subcommands (second token after "git").
-# Explicit subcommand is always required — bare "git stash" etc. are rejected.
-_GIT_ALLOWED_SUBCOMMANDS: frozenset[str] = frozenset(
-    {
-        "status",
-        "log",
-        "diff",
-        "show",
-        "branch",
-        "remote",
-        "tag",
-        "describe",
-        "rev-parse",
-        "ls-files",
-        "stash",  # subcommand for stash is further restricted below
-    }
-)
-
-# For "git stash <op>", the operation token must be one of these read-only ops.
-_GIT_STASH_ALLOWED_OPS: frozenset[str] = frozenset({"list", "show"})
-
-# find flags that perform writes or arbitrary execution.  Any argument token
-# that equals one of these is rejected to preserve the read-only intent of the
-# "find" allowlist entry.  The check is case-sensitive (find flag names are
-# always lowercase on Linux).
-_FIND_BLOCKED_FLAGS: frozenset[str] = frozenset(
-    {
-        "-delete",  # deletes matched files/dirs in-place
-        "-fprint",  # writes matched paths to a named file
-        "-fprint0",  # same as -fprint but NUL-separated
-        "-fprintf",  # formatted write to a named file
-        "-exec",  # executes an arbitrary command per match
-        "-execdir",  # like -exec but changes directory first
-        "-ok",  # interactive -exec (still executes commands)
-        "-okdir",  # interactive -execdir
-    }
-)
+# The only directories an executable may be named from; a bare name uses PATH.
+_SYSTEM_PROGRAM_DIRS: frozenset[str] = frozenset({"/bin", "/usr/bin", "/sbin", "/usr/sbin"})
 
 
-def _validate_find_args(tokens: list[str]) -> None:
-    """Reject ``find`` invocations that carry write or execution flags.
-
-    ``find`` is in ``ALLOWED_EXECUTABLES`` for read-only path enumeration
-    (e.g. ``find /var/log -name "*.log"``).  Several ``find`` primaries
-    cause side effects: ``-delete`` removes matched files, ``-fprint``/
-    ``-fprint0``/``-fprintf`` write paths to an arbitrary file, and
-    ``-exec``/``-execdir``/``-ok``/``-okdir`` run arbitrary commands.
-    All of these are blocked here (#3474).
-
-    Args:
-        tokens: The full token list from shlex.split(), with tokens[0] == "find".
-
-    Raises:
-        HTTPException: HTTP 400 if any blocked flag is present in the argument
-            list.
-    """
-    blocked = [t for t in tokens[1:] if t in _FIND_BLOCKED_FLAGS]
-    if blocked:
-        bad = ", ".join(sorted(blocked))
-        logger.warning("Command rejected — find contains destructive/exec flag(s): %s", bad)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"Command rejected: find flag(s) {bad} are not permitted "
-                "(only read-only find operations are allowed)"
-            ),
-        )
+def _rejected(reason: str) -> HTTPException:
+    """The HTTP 400 that reports a refused command."""
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Command rejected: {reason}")
 
 
 # ---------------------------------------------------------------------------
@@ -184,222 +96,118 @@ _SENSITIVE_PATH_PREFIXES: tuple[str, ...] = (
     "/root/",
     "/root",
     "/home/",  # home directories contain .ssh, .env, etc.
-    "/proc/",
-    "/sys/",
+    *UNBOUNDED_PATHS,  # devices, /proc and /sys
     "/run/secrets",
     "/var/lib/",  # databases, docker volumes, snapd state, etc.
-    "/var/log/auth",  # auth.log / auth.log.* — keep general /var/log/ readable
+    "/var/log/auth",  # an auth/ directory; its log files are in _SENSITIVE_NAME_PREFIXES
     "/boot/",
     "/snap/",
 )
 
-# Filename patterns (basename only) that are always blocked regardless of
-# directory, because they commonly hold secrets or credentials.
-_SENSITIVE_FILENAME_SUFFIXES: tuple[str, ...] = (
-    ".env",
-    ".key",
-    ".pem",
-    ".crt",
-    ".cert",
-    ".pfx",
-    ".p12",
-    ".secret",
-    ".passwd",
-    ".password",
-    ".credentials",
-    ".token",
-    ".htpasswd",
-    ".netrc",
-    "id_rsa",
-    "id_ecdsa",
-    "id_ed25519",
-    "id_dsa",
-    "authorized_keys",
-    "known_hosts",
-)
+# Matched as the start of a file name, not as a directory: auth.log, auth.log.1, auth.log-20261223.
+_SENSITIVE_NAME_PREFIXES: tuple[str, ...] = ("/var/log/auth.",)
 
 
-def _check_sensitive_path(executable: str, tokens: list[str]) -> None:
-    """Validate that file-read commands do not target sensitive paths.
+def _refuse_file_read(executable: str, arg: str, reason: str) -> HTTPException:
+    """Log a refused file read and build the HTTP 400 that reports it."""
+    logger.warning("Command rejected — %r may not read %r: %s", executable, arg, reason)
+    return _rejected(f"{executable!r} is not permitted to read {arg!r} — {reason}.")
 
-    Applies only to executables in *_FILE_READ_EXECUTABLES*.  Each argument
-    that looks like a file path (does not start with '-') is normalised with
-    os.path.normpath and then checked against *_SENSITIVE_PATH_PREFIXES* and
-    *_SENSITIVE_FILENAME_SUFFIXES*.
 
-    Raises HTTPException 400 if any argument references a sensitive path.
+def _check_restricted_location(executable: str, path: str) -> None:
+    """Refuse a relative path, or one under *_SENSITIVE_PATH_PREFIXES*."""
+    # Require absolute paths — relative paths bypass the prefix denylist
+    # because the working directory on the remote host is unpredictable.
+    if not os.path.isabs(path):
+        logger.warning("Command rejected — %r argument %r is not an absolute path", executable, path)
+        raise _rejected(f"file-read commands must use absolute paths, got {path!r}")
+
+    # Normalise to collapse ../ traversal attempts.  normpath keeps a leading "//",
+    # which Linux opens as "/", so it is collapsed before the prefix match.
+    normalised = "/" + os.path.normpath(path).lstrip("/")
+    for prefix in _SENSITIVE_PATH_PREFIXES:
+        root = prefix.rstrip("/")
+        if normalised == root or normalised.startswith((root + "/", *_SENSITIVE_NAME_PREFIXES)):
+            raise _refuse_file_read(executable, path, "path is restricted")
+
+
+def _check_file_path(executable: str, path: str) -> None:
+    """Refuse a secret file name, a relative path or a restricted location.
+
+    The name is judged by the shared ``is_secret_file_name``, part by part, so
+    ``.kube/config`` counts (#23659).  A bare name is relative too: it would be
+    read from the login user's home directory (#23786).
     """
+    secret = any(is_secret_file_name(part) for part in os.path.normpath(path).split("/") if part)
+    if "/" in path or not secret:
+        _check_restricted_location(executable, path)
+    if secret:
+        raise _refuse_file_read(executable, path, "filename matches a restricted pattern")
+
+
+def _check_sensitive_path(executable: str, tokens: list[str]) -> list[int]:
+    """Judge every file a file-read command names; return their positions in *tokens*.
+
+    Returns an empty list for a program that reads no file.  Raises HTTPException
+    400 for a word its rule does not allow, or a path that may not be read.
+    """
+    try:
+        positions = [position + 1 for position in check_program(executable, tokens[1:])]
+    except NodeCommandRefused as exc:
+        logger.warning("Command rejected — %s", exc)
+        raise _rejected(str(exc)) from exc
+
     if executable not in _FILE_READ_EXECUTABLES:
-        return
-
-    for arg in tokens[1:]:
-        # Skip option flags (e.g. -n, --lines=10) and non-path tokens such as
-        # numeric option values (100 in "tail -n 100") or bare words produced
-        # by shlex splitting metachar sequences.  Tokens without any '/' cannot
-        # be file paths, so the absolute-path guard below does not apply.
-        if arg.startswith("-") or "/" not in arg:
-            continue  # skip flags and non-path tokens (option values, metachar-split words)
-
-        # Require absolute paths — relative paths bypass the prefix denylist
-        # because the working directory on the remote host is unpredictable.
-        if not os.path.isabs(arg):
-            logger.warning(
-                "Command rejected — %r argument %r is not an absolute path",
-                executable,
-                arg,
-            )
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(f"Command rejected: file-read commands must use absolute " f"paths, got {arg!r}"),
-            )
-
-        # Normalise to collapse ../ traversal attempts
-        normalised = os.path.normpath(arg)
-
-        # Check prefix denylist
-        for prefix in _SENSITIVE_PATH_PREFIXES:
-            if normalised == prefix.rstrip("/") or normalised.startswith(
-                prefix if prefix.endswith("/") else prefix + "/"
-            ):
-                logger.warning(
-                    "Command rejected — %r targets sensitive path %r (prefix %r)",
-                    executable,
-                    normalised,
-                    prefix,
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=(
-                        f"Command rejected: {executable!r} is not permitted to " f"read {arg!r} — path is restricted."
-                    ),
-                )
-
-        # Check filename denylist (basename match)
-        basename = os.path.basename(normalised).lower()
-        for suffix in _SENSITIVE_FILENAME_SUFFIXES:
-            if basename == suffix or basename.endswith(suffix):
-                logger.warning(
-                    "Command rejected — %r targets sensitive filename %r (rule %r)",
-                    executable,
-                    normalised,
-                    suffix,
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=(
-                        f"Command rejected: {executable!r} is not permitted to "
-                        f"read {arg!r} — filename matches a restricted pattern."
-                    ),
-                )
+        return []
+    for position in positions:
+        _check_file_path(executable, tokens[position])
+    return positions
 
 
 def _validate_command(script: str) -> str:
-    """Parse *script* and enforce the executable allowlist and path restrictions.
-
-    For git commands, additionally enforces:
-    - An explicit subcommand must be provided (bare ``git`` alone is rejected).
-    - The subcommand must be in ``_GIT_ALLOWED_SUBCOMMANDS``.
-    - For ``git stash``, an explicit operation (e.g. ``list`` or ``show``) must
-      be provided — bare ``git stash`` with no operation is rejected (#3478).
+    """Parse *script* and hold it to its program's rule.
 
     Returns the normalised first token for logging.
-    Raises HTTPException 400 if the command is empty, the executable is not in
-    ALLOWED_EXECUTABLES, git-specific subcommand rules are violated, or a
-    file-read command targets a sensitive path.
+    Raises HTTPException 400 if the command is empty, holds a NUL byte or a
+    standalone shell operator, names a program without a rule or from another
+    directory, carries a word the rule does not allow, or reads a restricted path.
     """
+    if "\x00" in script:  # no argv can carry one: the spawn would raise, a 500
+        raise _rejected("command contains a NUL byte")
+
     try:
         tokens = shlex.split(script)
     except ValueError as exc:
         logger.warning("Command rejected — shlex parse error: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Command rejected: could not parse command tokens",
-        ) from exc
+        raise _rejected("could not parse command tokens") from exc
 
     if not tokens:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Command rejected: empty command",
-        )
+        raise _rejected("empty command")
 
-    # Extract the bare executable name (strip any leading path components
-    # so that e.g. /bin/ls still matches "ls").
+    # shlex.split() has dropped the quotes, so a quoted "|" is refused too.
+    operator = next((token for token in tokens if SHELL_OPERATOR_WORD.fullmatch(token)), None)
+    if operator is not None:
+        logger.warning("Command rejected — standalone shell operator %r", operator)
+        raise _rejected(f"{operator!r} is a shell operator: send one command only, no shell runs")
+
+    # The bare executable name is what the allowlist judges, so /bin/ls matches "ls".
     executable = Path(tokens[0]).name
 
     if executable not in ALLOWED_EXECUTABLES:
         logger.warning("Command rejected — executable %r not in allowlist", executable)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"Command rejected: executable {executable!r} is not permitted. "
-                "Contact an administrator to extend the allowlist."
-            ),
+        raise _rejected(
+            f"executable {executable!r} is not permitted: this route runs read-only diagnostics, "
+            f"one of {', '.join(sorted(ALLOWED_EXECUTABLES))}."
         )
 
-    if executable == "git":
-        _validate_git_subcommand(tokens)
+    # Compared as written, so "..", "//bin" and "./" match no directory (#23785).
+    if "/" in tokens[0] and os.path.dirname(tokens[0]) not in _SYSTEM_PROGRAM_DIRS:
+        logger.warning("Command rejected — %r is not in a system program directory", tokens[0])
+        raise _rejected(f"executable path {tokens[0]!r} is not in a system program directory")
 
-    if executable == "find":
-        _validate_find_args(tokens)
-
-    # Additional path-level validation for file-read commands (#3475)
     _check_sensitive_path(executable, tokens)
 
     return executable
-
-
-def _validate_git_subcommand(tokens: list[str]) -> None:
-    """Enforce git subcommand allowlist rules.
-
-    Bare ``git`` (no subcommand) and git subcommands not in
-    ``_GIT_ALLOWED_SUBCOMMANDS`` are rejected with HTTP 400.
-
-    For ``git stash``, a further check requires an explicit operation from
-    ``_GIT_STASH_ALLOWED_OPS`` — bare ``git stash`` with no operation token
-    is rejected (#3478, Option A: explicit is safer for allowlists).
-
-    Args:
-        tokens: The full token list from shlex.split(), with tokens[0] == "git".
-
-    Raises:
-        HTTPException: HTTP 400 if any git subcommand rule is violated.
-    """
-    if len(tokens) < 2:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Command rejected: git requires an explicit subcommand",
-        )
-
-    subcommand = tokens[1]
-    if subcommand not in _GIT_ALLOWED_SUBCOMMANDS:
-        logger.warning("Command rejected — git subcommand %r not in allowlist", subcommand)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(f"Command rejected: git subcommand {subcommand!r} is not permitted"),
-        )
-
-    if subcommand == "stash":
-        if len(tokens) < 3:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    "Command rejected: 'git stash' requires an explicit operation "
-                    f"(one of: {', '.join(sorted(_GIT_STASH_ALLOWED_OPS))})"
-                ),
-            )
-        stash_op = tokens[2]
-        if stash_op not in _GIT_STASH_ALLOWED_OPS:
-            logger.warning(
-                "Command rejected — git stash operation %r not in allowlist",
-                stash_op,
-            )
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    f"Command rejected: git stash operation {stash_op!r} is not "
-                    f"permitted (allowed: {', '.join(sorted(_GIT_STASH_ALLOWED_OPS))})"
-                ),
-            )
 
 
 # ---------------------------------------------------------------------------
@@ -505,29 +313,42 @@ _SSH_SYSTEM_KNOWN_HOSTS_PATH = "/etc/ssh/ssh_known_hosts"
 # imports it from here; drop the alias when that import moves to network_utils.
 _is_local_ip = is_local_ip
 
+#: The most kept of a command's stdout, and of its stderr; the rest is read and dropped.
+_OUTPUT_LIMIT_BYTES = 8 * 1024 * 1024
+
+
+async def _collect_capped(proc: asyncio.subprocess.Process, timeout: int, late: str) -> tuple[int, str, str]:
+    """Wait for *proc* and return (exit_code, stdout, stderr), each stream capped at ``_OUTPUT_LIMIT_BYTES``.
+
+    The child is stopped and reaped when the wait ends early for any reason, a cancelled request included.
+    """
+    try:
+        raw_out, raw_err, cut = await asyncio.wait_for(
+            communicate_capped(proc, _OUTPUT_LIMIT_BYTES), timeout=float(timeout)
+        )
+    except asyncio.TimeoutError:
+        await kill_reap_and_drain(proc)
+        return 124, "", late
+    except BaseException:
+        await kill_reap_and_drain(proc)
+        raise
+    stderr = raw_err.decode("utf-8", errors="replace")
+    if cut:
+        stderr += f"\n[output cut at {_OUTPUT_LIMIT_BYTES} bytes per stream]"
+    return proc.returncode if proc.returncode is not None else 1, raw_out.decode("utf-8", errors="replace"), stderr
+
 
 async def _run_command(tokens: list[str], timeout: int) -> tuple[int, str, str]:
     """Execute a pre-tokenised command locally; return (exit_code, stdout, stderr).
 
-    Uses shell=False (exec list form) — the tokens come from shlex.split() of
-    an allowlist-validated command, so no shell interpretation occurs.
+    No shell is involved: each token from shlex.split() is one argv entry.
     """
     proc = await asyncio.create_subprocess_exec(
         *tokens,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    try:
-        raw_out, raw_err = await asyncio.wait_for(proc.communicate(), timeout=float(timeout))
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.communicate()
-        return 124, "", f"Execution timed out after {timeout}s"
-    return (
-        proc.returncode if proc.returncode is not None else 1,
-        raw_out.decode("utf-8", errors="replace"),
-        raw_err.decode("utf-8", errors="replace"),
-    )
+    return await _collect_capped(proc, timeout, f"Execution timed out after {timeout}s")
 
 
 async def _run_via_ssh(
@@ -538,6 +359,9 @@ async def _run_via_ssh(
     timeout: int,
 ) -> tuple[int, str, str]:
     """Execute a pre-tokenised command on *ip* via SSH.
+
+    ssh joins its command words and the node's login shell reads the result, so
+    the tokens are sent as one string quoted by shlex.join (#23785).
 
     Uses known_hosts verification (StrictHostKeyChecking=yes) when a
     per-user or system-wide known_hosts file exists.  Falls back to the
@@ -586,26 +410,51 @@ async def _run_via_ssh(
     if _ssh_key_usable(_SSH_KEY_PATH):
         cmd.extend(["-i", _SSH_KEY_PATH])
     cmd.extend(ssh_destination_args(ssh_user, ip))
-    # Pass the command tokens as individual arguments to avoid any shell
-    # interpretation on the remote side.
-    cmd.extend(tokens)
+    cmd.append(shlex.join(tokens))  # quoted: the node's shell runs exactly these words
 
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    try:
-        raw_out, raw_err = await asyncio.wait_for(proc.communicate(), timeout=float(timeout))
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.communicate()
-        return 124, "", f"SSH execution timed out after {timeout}s"
-    return (
-        proc.returncode if proc.returncode is not None else 1,
-        raw_out.decode("utf-8", errors="replace"),
-        raw_err.decode("utf-8", errors="replace"),
-    )
+    return await _collect_capped(proc, timeout, f"SSH execution timed out after {timeout}s")
+
+
+async def _run_on_node(node: Node, tokens: list[str], timeout: int) -> tuple[int, str, str]:
+    """Run *tokens* on *node*: here when it is this host, else over SSH."""
+    if _is_local_ip(node.ip_address or ""):
+        return await _run_command(tokens, timeout)
+    ssh_user, ssh_port = effective_ssh_user(node.ssh_user), effective_ssh_port(node.ssh_port)
+    return await _run_via_ssh(node.ip_address, ssh_user, ssh_port, tokens, timeout)
+
+
+async def _run_following_links(node: Node, tokens: list[str], timeout: int) -> tuple[int, str, str]:
+    """Run a validated command, reading only where its file paths really lead (#23786).
+
+    The node resolves every link first, each result is judged as the written path
+    was, and the program is given the resolved paths.  Both calls share *timeout*.
+    """
+    executable = Path(tokens[0]).name
+    positions = _check_sensitive_path(executable, tokens)
+    if not positions:
+        return await _run_on_node(node, tokens, timeout)
+
+    paths = [tokens[position] for position in positions]
+    deadline = time.monotonic() + timeout
+    exit_code, stdout, stderr = await _run_on_node(node, ["realpath", "-e", "--", *paths], timeout)
+    if exit_code != 0:
+        return exit_code, "", stderr
+    resolved = stdout.removesuffix("\n").split("\n")
+    if len(resolved) != len(paths):
+        raise _rejected(f"{executable!r} paths could not be resolved on the node")
+    command = list(tokens)
+    for position, path in zip(positions, resolved):
+        _check_file_path(executable, path)
+        command[position] = path
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return 124, "", f"Execution timed out after {timeout}s"
+    return await _run_on_node(node, command, math.ceil(left))
 
 
 # ---------------------------------------------------------------------------
@@ -660,12 +509,7 @@ async def execute_on_node(
     )
 
     t0 = time.monotonic()
-    if _is_local_ip(node.ip_address or ""):
-        exit_code, stdout, stderr = await _run_command(tokens, body.timeout)
-    else:
-        ssh_user = node.ssh_user or "autobot"
-        ssh_port = int(node.ssh_port or 22)
-        exit_code, stdout, stderr = await _run_via_ssh(node.ip_address, ssh_user, ssh_port, tokens, body.timeout)
+    exit_code, stdout, stderr = await _run_following_links(node, tokens, body.timeout)
     duration_ms = int((time.monotonic() - t0) * 1000)
 
     severity = EventSeverity.INFO if exit_code == 0 else EventSeverity.WARNING

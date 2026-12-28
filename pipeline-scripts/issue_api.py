@@ -69,13 +69,19 @@ class IssueClient:
     def comments(self, number: int) -> List[Dict[str, Any]]:
         if self._comments is not None:
             return self._comments(number)
-        return list(load_upsert().iter_comments(self.api.api_root, self.repo, number, self.api.token))
+        try:
+            return list(load_upsert().iter_comments(self.api.api_root, self.repo, number, self.api.token))
+        except load_upsert().UpsertApiError as exc:
+            raise self.error(f"cannot read the comments of #{number}: {exc}") from exc
 
     def upsert(self, number: int, marker: str, body: str) -> Any:
         """Update our newest ``marker`` comment, else create one: the shared helper, never a copy."""
         if self._upsert is not None:
             return self._upsert(number, marker, body)
-        return load_upsert().upsert(self.api.api_root, self.repo, number, self.api.token, marker, body)
+        try:
+            return load_upsert().upsert(self.api.api_root, self.repo, number, self.api.token, marker, body)
+        except load_upsert().UpsertApiError as exc:
+            raise self.error(f"cannot upsert the comment on #{number}: {exc}") from exc
 
 
 def list_issues(

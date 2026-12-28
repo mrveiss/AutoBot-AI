@@ -11,11 +11,10 @@
  */
 
 import { ref, type Ref } from 'vue'
-import { HttpError } from '@autobot/ui'
+import { HttpError, useToast } from '@autobot/ui'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import apiClient from '@/utils/ApiClient'
 import { getApiBase } from '@/config/ssot-config'
-import { useToast } from '@/composables/useToast'
 import { useAsyncHandler } from '@/composables/useErrorHandler'
 import { extractResponseErrorDetail } from '@/utils/errorExtract'
 import i18n from '@/i18n'

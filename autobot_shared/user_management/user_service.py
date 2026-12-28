@@ -26,17 +26,28 @@ from sqlalchemy.orm import selectinload
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import QueryDefaults
 from autobot_shared.time_utils import now_utc
+from autobot_shared.user_management.email_normalization import normalize_email
 from autobot_shared.user_management.models.audit import AuditResourceType, IdentityAuditAction
 from autobot_shared.user_management.models.role import UserRole
 from autobot_shared.user_management.models.user import UserCore
+from autobot_shared.user_management.schemas.user import refuse_reserved_username
 from autobot_shared.user_management.user_service_access import UserAccessMixin
 from autobot_shared.user_management.user_service_conflict import insert_user_or_raise_duplicate
-from autobot_shared.user_management.user_service_errors import DuplicateUserError, UserNotFoundError
+from autobot_shared.user_management.user_service_errors import (
+    DuplicateUserError,
+    UserNotFoundError,
+)
 from autobot_shared.user_management.user_service_lifecycle import UserLifecycleMixin
 
 logger = get_logger(__name__)
 
 UserLookup = Callable[[str], Awaitable[UserCore | None]]
+
+
+def refuse_reserved_rename(username: str | None, current: str) -> None:
+    """Refuse a rename to a reserved name; keeping the current name, or no new name, is never refused (#22420)."""
+    if username and username.lower() != current.lower():
+        refuse_reserved_username(username)
 
 
 class UserService(UserLifecycleMixin, UserAccessMixin):
@@ -53,7 +64,7 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
         """Raise ``DuplicateUserError`` naming the field an existing user holds."""
         existing = await self._find_by_email_or_username(email, username)
         if existing:
-            if existing.email.lower() == email_lower:
+            if normalize_email(existing.email) == email_lower:
                 raise DuplicateUserError(f"User with email '{email}' already exists", field="email")
             raise DuplicateUserError(f"User with username '{username}' already exists", field="username")
 
@@ -122,8 +133,10 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
         Raises:
             DuplicateUserError: the email or username is taken, including by a
                 concurrent insert that won the race.
+            ReservedUsernameError: the username is reserved (#22420).
         """
-        email_lower, username_lower = email.lower(), username.lower()
+        refuse_reserved_username(username)
+        email_lower, username_lower = normalize_email(email), username.lower()
         await self._check_duplicate_user(email, username, email_lower, username_lower)
         effective_org_id = org_id or self.context.org_id
         user = self._build_user_object(
@@ -188,7 +201,7 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
         changes: dict[str, Any],
     ) -> None:
         """Update a unique field, raising ``DuplicateUserError`` if another user holds it."""
-        new_value_lower = new_value.lower()
+        new_value_lower = normalize_email(new_value) if field_name == "email" else new_value.lower()
         current_value = getattr(user, field_name)
         if new_value_lower != current_value.lower():
             existing = await lookup_func(new_value)
@@ -240,11 +253,12 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
 
         Raises:
             UserNotFoundError: the user does not exist.
-            DuplicateUserError: the new email or username is taken.
+            DuplicateUserError: the new email or username is taken; ReservedUsernameError: it is reserved (#22420).
         """
         user = await self.get_user(user_id)
         if not user:
             raise UserNotFoundError(f"User {user_id} not found")
+        refuse_reserved_rename(username, user.username)
         changes: dict[str, Any] = {}
         if email:
             await self._update_unique_field(user, user_id, "email", email, self.get_user_by_email, changes)

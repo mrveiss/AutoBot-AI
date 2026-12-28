@@ -22,6 +22,19 @@ import pytest
 
 from chat_workflow.tool_handler import BROWSER_TOOL_NAMES, ToolHandlerMixin
 
+
+def _bound(index: int, **extra) -> dict:
+    """Call params in the bound form (#23348): index plus the role, name and element count the approver saw."""
+    element = _PAGE_STATE["elements"][index]
+    return {
+        "index": index,
+        "role": element["role"],
+        "name": element["name"],
+        "expected_element_count": len(_PAGE_STATE["elements"]),
+        **extra,
+    }
+
+
 _PAGE_STATE = {
     "url": "https://example.com/form",
     "title": "Example Form",
@@ -60,7 +73,7 @@ async def test_click_index_resolves_index_and_threads_session_id() -> None:
     """(a) click_index dispatch forwards the index untouched and the caller's
     session_id — resolution to a concrete element happens server-side in the
     browser worker (autobot-browser-worker/element-index.js)."""
-    tool_call = {"name": "click_index", "params": {"index": 1}, "description": "click submit"}
+    tool_call = {"name": "click_index", "params": _bound(1), "description": "click submit"}
     mock_send = AsyncMock(
         return_value={
             "success": True,
@@ -79,7 +92,7 @@ async def test_click_index_resolves_index_and_threads_session_id() -> None:
     mock_send.assert_awaited_once()
     args, kwargs = mock_send.call_args
     assert args[0] == "click_index"
-    assert args[1] == {"index": 1}
+    assert args[1] == _bound(1)
     assert kwargs["session_id"] == "conversation-A"
     assert execution_results[0]["status"] == "success"
     assert "Clicked element [1]" in execution_results[0]["output"]
@@ -89,7 +102,7 @@ async def test_click_index_resolves_index_and_threads_session_id() -> None:
 @pytest.mark.asyncio
 async def test_fill_index_resolves_index_and_threads_session_id() -> None:
     """(a) fill_index parity with click_index — index + value forwarded, session_id threaded."""
-    tool_call = {"name": "fill_index", "params": {"index": 0, "value": "user@example.com"}, "description": "fill email"}
+    tool_call = {"name": "fill_index", "params": _bound(0, value="user@example.com"), "description": "fill email"}
     mock_send = AsyncMock(
         return_value={
             "success": True,
@@ -107,7 +120,7 @@ async def test_fill_index_resolves_index_and_threads_session_id() -> None:
 
     args, kwargs = mock_send.call_args
     assert args[0] == "fill_index"
-    assert args[1] == {"index": 0, "value": "user@example.com"}
+    assert args[1] == _bound(0, value="user@example.com")
     assert kwargs["session_id"] == "conversation-B"
     assert "Filled element [0]" in execution_results[0]["output"]
     assert "Email" in execution_results[0]["output"]
@@ -117,7 +130,8 @@ async def test_fill_index_resolves_index_and_threads_session_id() -> None:
 async def test_click_index_out_of_range_surfaces_as_tool_error() -> None:
     """The browser worker rejects an out-of-range index; the failure must
     still be recorded (not silently dropped) for the model to self-correct."""
-    tool_call = {"name": "click_index", "params": {"index": 99}, "description": "click ghost element"}
+    ghost = {"index": 99, "role": "button", "name": "Ghost", "expected_element_count": 2}
+    tool_call = {"name": "click_index", "params": ghost, "description": "click ghost element"}
     mock_send = AsyncMock(side_effect=Exception("Browser VM error: 400 - Index 99 out of range (2 elements)"))
 
     execution_results = await _drive_browser_tool(tool_call, mock_send)

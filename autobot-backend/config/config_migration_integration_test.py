@@ -6,9 +6,11 @@ Tests that components properly migrate from direct environment access to central
 """
 
 import os
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import pytest
+from cryptography.fernet import Fernet
 
 from config.manager import ConfigManager, get_config_manager
 
@@ -23,55 +25,44 @@ class TestConfigurationMigration:
     # consumes config via its provider registry; equivalent migration coverage
     # is tracked separately.
 
-    def test_hardware_acceleration_config_usage(self):
-        """Test that hardware acceleration uses centralized configuration"""
-        from hardware_acceleration import HardwareAccelerationManager
+    def test_hardware_acceleration_configures_this_process_and_no_setting(self):
+        """The thread limits go to this process's environment; the shared configuration is untouched (#23728)."""
+        import hardware_acceleration
 
-        # Create test config with custom hardware settings
-        test_config = ConfigManager()
-        test_config.set(
-            "runtime.environment_overrides",
-            {"CUDA_DEVICE_ORDER": "PCI_BUS_ID", "OMP_NUM_THREADS": "8"},
-        )
+        with patch.dict(os.environ):
+            for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+                os.environ.pop(name, None)
+            hardware_acceleration.HardwareAccelerationManager().configure_system_environment()
+            assert int(os.environ["OMP_NUM_THREADS"]) >= 1
+            assert os.environ["OMP_NUM_THREADS"] == os.environ["MKL_NUM_THREADS"] == os.environ["OPENBLAS_NUM_THREADS"]
 
-        with patch("hardware_acceleration.config_manager", test_config):
-            hw_manager = HardwareAccelerationManager()
+        assert not hasattr(hardware_acceleration, "config_manager"), "it has nothing to write settings with"
 
-            # Configure environment - should store in config
-            hw_manager.configure_system_environment()
+    @pytest.mark.asyncio
+    async def test_desktop_streaming_passes_the_process_environment(self, monkeypatch):
+        """xdotool gets the backend's own environment plus the session's display; no setting replaces it (#23767)."""
+        import desktop_streaming_manager as dsm
 
-            # Verify environment overrides are stored in config
-            env_overrides = test_config.get("runtime.environment_overrides", {})
-            assert isinstance(env_overrides, dict)
-            # Should have some environment variables set
-            assert len(env_overrides) > 0
+        monkeypatch.setenv("CUSTOM_VAR", "from-the-process")
+        for reader in ("get", "get_nested"):
+            monkeypatch.setattr(ConfigManager, reader, lambda _self, _key, _default=None: {"CUSTOM_VAR": "configured"})
+        process = SimpleNamespace(wait=AsyncMock(), returncode=0)
+        with patch.object(dsm.asyncio, "create_subprocess_exec", AsyncMock(return_value=process)) as spawn:
+            assert await dsm._run_xdotool_command(99, "key", "a")
 
-    def test_desktop_streaming_environment_config(self):
-        """Test that desktop streaming manager uses config for environment"""
-        from desktop_streaming_manager import DesktopStreamingManager
-
-        # Create test config with system environment
-        test_config = ConfigManager()
-        test_config.set("system.environment", {"CUSTOM_VAR": "test_value", "DISPLAY": ":99"})
-
-        with patch("desktop_streaming_manager.config_manager", test_config):
-            DesktopStreamingManager()
-
-            # This would normally use os.environ, but now uses config
-            # The actual test would require mocking subprocess calls
-            # Just verify the config is accessible
-            env_config = test_config.get("system.environment", {})
-            assert env_config["CUSTOM_VAR"] == "test_value"
-            assert env_config["DISPLAY"] == ":99"
+        env = spawn.await_args.kwargs["env"]
+        assert env["CUSTOM_VAR"] == "from-the-process"
+        assert env["PATH"] == os.environ["PATH"]
+        assert env["DISPLAY"] == ":99"
 
     def test_redis_client_config_migration(self):
         """Test that Redis client uses centralized configuration"""
 
         # Create test config with Redis settings
         test_config = ConfigManager()
-        test_config.set("redis.host", "test-redis-host")
-        test_config.set("redis.port", 9999)
-        test_config.set("redis.password", "test-password")
+        test_config.set_nested("redis.host", "test-redis-host")
+        test_config.set_nested("redis.port", 9999)
+        test_config.set_nested("redis.password", "test-password")
 
         # The redis client patch target `utils.redis_client.config_manager`
         # never existed (canonical module is autobot_shared.redis_client, and
@@ -79,28 +70,28 @@ class TestConfigurationMigration:
         # original `with patch(...)` wrapper raised ModuleNotFoundError; the
         # assertions below don't depend on the patch — they just verify
         # ConfigManager.get/set round-trip. Wrapper removed; behavior preserved.
-        assert test_config.get("redis.host") == "test-redis-host"
-        assert test_config.get("redis.port") == 9999
-        assert test_config.get("redis.password") == "test-password"
+        assert test_config.get_nested("redis.host") == "test-redis-host"
+        assert test_config.get_nested("redis.port") == 9999
+        assert test_config.get_nested("redis.password") == "test-password"
 
-    def test_secrets_service_config_migration(self):
-        """The secrets service reads its key from centralized configuration.
+    def test_the_secrets_service_ignores_a_key_in_the_configuration(self, tmp_path, monkeypatch):
+        """AUTOBOT_SECRETS_KEY and the key file are the only sources; ``security.secrets_key`` is not one (#23767)."""
+        import services.secrets_service as secrets_service
 
-        Two things are checked here and both can now fail. ``patch`` raises
-        AttributeError if ``services.secrets_service`` has no ``config_manager``
-        seam to substitute, which is the migration this test is named for; the
-        assertion then verifies the value the service would read back through
-        it.
+        key = Fernet.generate_key()
+        (tmp_path / "secrets.key").write_bytes(key)
+        monkeypatch.setattr(secrets_service, "config", SimpleNamespace(secrets_key=""))
+        other = Fernet.generate_key().decode()
 
-        Both used to sit under ``except Exception: pass``. That catches
-        AssertionError, so the assertion was inert and the test passed whichever
-        way it went — the #15189 shape, found by the #15195 sweep.
-        """
-        test_config = ConfigManager()
-        test_config.set("security.secrets_key", "test_secrets_key")
+        def configured(_self, key, default=None):
+            return other if key.endswith("secrets_key") else default
 
-        with patch("services.secrets_service.config_manager", test_config):
-            assert test_config.get("security.secrets_key") == "test_secrets_key"
+        monkeypatch.setattr(ConfigManager, "get", configured)
+        monkeypatch.setattr(ConfigManager, "get_nested", configured)
+
+        service = secrets_service.SecretsService(db_path=str(tmp_path / "secrets.db"))
+
+        assert Fernet(key).decrypt(service.cipher.encrypt(b"probe")) == b"probe"
 
     def test_config_environment_variable_priorities(self):
         """Env-var override is ConfigRegistry's job, via the AUTOBOT_ prefix.

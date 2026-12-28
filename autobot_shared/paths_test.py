@@ -15,6 +15,8 @@ import pytest
 from autobot_shared.paths import (
     BASE_DIR_ENV,
     PROJECT_ROOT_ENV,
+    PROJECT_ROOT_FIXTURE_ENV,
+    ProjectRootOverrideMismatch,
     ProjectRootUndeterminable,
     is_checkout_root,
     project_root,
@@ -46,6 +48,58 @@ class TestExplicitEnvironment:
         checkout = _make_checkout(tmp_path / "checkout")
 
         assert resolve_project_root(checkout / "pkg" / "mod.py") == checkout
+
+
+class TestOverrideNamingAnotherCheckout:
+    """An override naming checkout B while the code runs from checkout A is refused (#18101).
+
+    Every converted guard and test helper reads ``project_root()``: a stale override naming another
+    worktree made each of them check that worktree and pass without looking at this one.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _no_ambient_opt_in(self, monkeypatch) -> None:
+        monkeypatch.delenv(PROJECT_ROOT_FIXTURE_ENV, raising=False)
+
+    def test_another_checkout_raises(self, tmp_path, monkeypatch) -> None:
+        here = _make_checkout(tmp_path / "a")
+        monkeypatch.setenv(PROJECT_ROOT_ENV, str(_make_checkout(tmp_path / "b")))
+
+        with pytest.raises(ProjectRootOverrideMismatch, match="another checkout"):
+            resolve_project_root(here / "pkg" / "mod.py")
+
+    def test_the_mismatch_is_not_swallowed_as_undeterminable(self) -> None:
+        assert not issubclass(ProjectRootOverrideMismatch, ProjectRootUndeterminable)
+
+    def test_the_same_checkout_is_honoured(self, tmp_path, monkeypatch) -> None:
+        here = _make_checkout(tmp_path / "a")
+        monkeypatch.setenv(PROJECT_ROOT_ENV, str(here))
+
+        assert resolve_project_root(here / "pkg" / "mod.py") == here
+
+    def test_an_install_override_from_a_checkout_is_honoured(self, tmp_path, monkeypatch) -> None:
+        """The host case: code_source is a checkout, the service env names the install (no .git)."""
+        here = _make_checkout(tmp_path / "code_source")
+        install = tmp_path / "install"
+        (install / "autobot_shared").mkdir(parents=True)
+        monkeypatch.setenv(PROJECT_ROOT_ENV, str(install))
+
+        assert resolve_project_root(here / "pkg" / "mod.py") == install
+
+    def test_a_checkout_override_from_outside_any_checkout_is_honoured(self, tmp_path, monkeypatch) -> None:
+        installed = tmp_path / "install" / "autobot_shared" / "paths.py"
+        target = _make_checkout(tmp_path / "b")
+        monkeypatch.setenv(PROJECT_ROOT_ENV, str(target))
+
+        assert resolve_project_root(installed) == target
+
+    def test_the_fixture_opt_in_allows_a_deliberate_checkout(self, tmp_path, monkeypatch) -> None:
+        here = _make_checkout(tmp_path / "a")
+        fixture = _make_checkout(tmp_path / "b")
+        monkeypatch.setenv(PROJECT_ROOT_ENV, str(fixture))
+        monkeypatch.setenv(PROJECT_ROOT_FIXTURE_ENV, "1")
+
+        assert resolve_project_root(here / "pkg" / "mod.py") == fixture
 
 
 class TestWorktreeBoundary:

@@ -24,7 +24,8 @@ import subprocess
 import pytest
 from repo_tests._gate_if import gate_always_runs
 from repo_tests._paths import repo_root
-from repo_tests._pr_dispatch import load, workflow_files
+from repo_tests._pr_dispatch import WORKFLOWS, load
+from scheduled_failure_report import workflow_files
 
 WORKFLOW_DIR = repo_root() / ".github" / "workflows"
 
@@ -86,7 +87,7 @@ def test_fan_out_starts_no_advisory_workflow_for_a_held_draft_or_unready_pull_re
 def test_the_hold_lives_in_ci_only_no_other_workflow_copies_it():
     """The dependabot / promotion tests used to be inlined in every workflow's job `if:`; a copy is a drift."""
     checked, copies = 0, []
-    for path in workflow_files():
+    for path in workflow_files(WORKFLOWS):
         for name, spec in (load(path).get("jobs") or {}).items():
             checked += 1
             if "dependabot" in str(spec.get("if", "")):

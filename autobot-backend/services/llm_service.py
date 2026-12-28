@@ -25,26 +25,24 @@ from autobot_shared.logging_manager import get_logger
         provider_name="openai",         # optional
         model_name="gpt-4o-mini",       # optional
     )
-    print(response.content)  # noqa: print
-
-    async for chunk in svc.stream(
-        messages=[{"role": "user", "content": "Explain async/await"}],
-        conversation_id="conv-abc123",
-    ):
-        print(chunk, end="", flush=True)  # noqa: print
+    async for chunk in svc.stream(messages=[...], conversation_id="conv-abc123"):
+        ...
 """
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
+from functools import partial
 from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import ModelConfig
 from autobot_shared.tracing import get_tracer
 from llm_shared import ProviderRegistry, get_provider_registry
-from llm_shared.cache import CachedResponse, get_llm_cache
+from llm_shared.cache import get_llm_cache
 from llm_shared.fallback_chain import get_fallback_chain_manager
 from llm_shared.models import LLMRequest, LLMResponse
 from llm_shared.optimization.prompt_compressor import CompressionConfig, PromptCompressor
@@ -53,15 +51,18 @@ from llm_shared.tiered_routing.base_strategy import RoutingStrategy
 from llm_shared.tiered_routing.registry import get_active_router
 from llm_shared.types import LLMType
 from services.chat_budget_gate import chat_budget_refusal, enforce_chat_budget
+from services.llm_default_route import DefaultRoute, active_provider, default_route
 from services.llm_fallback_chain import (
     StreamRetry,
     apply_rate_limit_fallback,
     emit_exhausted_fallback,
     emit_fallback_success,
-    resolve_attempt_provider,
     track_attempt,
 )
 from services.llm_optimized_prompt import build_optimized_system_prompt, vllm_default_model
+from services.llm_provider_switch import SwitchStore, save_switch, service_switch_store
+from services.llm_response_cache_mixin import LLMResponseCacheMixin
+from services.llm_task_defaults import apply_task_defaults, task_request_kwargs
 from services.llm_usage_recording import record_response_usage, recorded_stream
 
 try:
@@ -77,19 +78,6 @@ except Exception:  # pragma: no cover
 _llm_tracer = get_tracer("autobot.llm")
 
 logger = get_logger(__name__)
-
-# Default parameters per task type.  These are applied when the caller does
-# not supply explicit temperature / max_tokens values.
-_TASK_TYPE_DEFAULTS: Dict[str, Dict[str, Any]] = {
-    LLMType.CHAT.value: {"temperature": 0.7, "max_tokens": 2048},
-    LLMType.RAG.value: {"temperature": 0.2, "max_tokens": 1024},
-    LLMType.EXTRACTION.value: {"temperature": 0.1, "max_tokens": 1024},
-    LLMType.CLASSIFICATION.value: {"temperature": 0.1, "max_tokens": 256},
-    LLMType.ORCHESTRATOR.value: {"temperature": 0.3, "max_tokens": 2048},
-    LLMType.TASK.value: {"temperature": 0.5, "max_tokens": 1024},
-    LLMType.ANALYSIS.value: {"temperature": 0.4, "max_tokens": 2048},
-    LLMType.GENERAL.value: {"temperature": 0.7, "max_tokens": 1024},
-}
 
 
 def _normalize_llm_type(llm_type: str | LLMType | None) -> LLMType:
@@ -114,22 +102,6 @@ def _normalize_llm_type(llm_type: str | LLMType | None) -> LLMType:
     return LLMType.GENERAL
 
 
-def _apply_task_defaults(
-    llm_type: LLMType,
-    temperature: float | None,
-    max_tokens: int | None,
-) -> tuple[float, int | None]:
-    """
-    Return (temperature, max_tokens) with task-type defaults filled in.
-
-    Explicit caller values always take priority.
-    """
-    defaults = _TASK_TYPE_DEFAULTS.get(llm_type.value, _TASK_TYPE_DEFAULTS["general"])
-    resolved_temp = temperature if temperature is not None else defaults["temperature"]
-    resolved_tokens = max_tokens if max_tokens is not None else defaults.get("max_tokens")
-    return resolved_temp, resolved_tokens
-
-
 def _build_error_response(request: LLMRequest, message: str, provider_name: str) -> LLMResponse:
     """Build a standardised error LLMResponse."""
     return LLMResponse(
@@ -141,7 +113,7 @@ def _build_error_response(request: LLMRequest, message: str, provider_name: str)
     )
 
 
-class LLMService:
+class LLMService(LLMResponseCacheMixin):
     """
     Unified service for all LLM interactions in AutoBot.
 
@@ -149,22 +121,20 @@ class LLMService:
     individual BaseProvider implementations.
     """
 
-    def __init__(self, registry: ProviderRegistry | None = None) -> None:
+    def __init__(self, registry: ProviderRegistry | None = None, switch_store: SwitchStore | None = None) -> None:
         self._registry = registry or get_provider_registry()
         self._request_count = 0
         self._error_count = 0
         # Shared response cache (L1 in-memory + L2 Redis) for clear_cache /
         # get_cache_metrics and the optimized chat path (#3185).
         self._response_cache = get_llm_cache()
-        # Extractive prompt compression for chat()/stream() (#16526). The
-        # enabled/min-chars config is read LIVE in _compress_messages, not
-        # baked in here -- this is a process-wide singleton, so a flag read
-        # only at construction would miss every later config change. Pinned
-        # to min_length_to_compress=0 so this instance never gates on a stale
-        # threshold of its own.
+        # Extractive prompt compression for chat()/stream() (#16526). The enabled/min-chars config is read LIVE in
+        # _compress_messages, not baked in here -- this is a process-wide singleton, so a flag read only at construction
+        # would miss every later config change. Pinned to min_length_to_compress=0 so this instance never gates on a
+        # stale threshold of its own.
         self._prompt_compressor = PromptCompressor(CompressionConfig(min_length_to_compress=0))
-        # Runtime provider override set via switch_provider() (#3185).
-        self._active_provider: str | None = None
+        # The switch names providers of the shared registry; a service over its own registry keeps its own (#23730).
+        self._switch = service_switch_store(registry, switch_store)
         # Tiered routing (#3185) via the strategy registry: routing_strategy applies (#18297).
         try:
             self._tier_router: RoutingStrategy | None = get_active_router()
@@ -230,30 +200,29 @@ class LLMService:
         self._request_count += 1
         start_time = time.time()
         resolved_type = _normalize_llm_type(llm_type)
-        temp, tokens = _apply_task_defaults(resolved_type, temperature, max_tokens)
+        temp, tokens = apply_task_defaults(resolved_type, temperature, max_tokens)
 
         # #10597: when the caller doesn't pin a model, optionally select one via
         # task-type/complexity routing (gated off by default; precision-sensitive).
         selected_model = model_name or self._select_chat_model(messages, resolved_type)
         messages = self._compress_messages(messages)
 
+        route = await self._route(provider_name, model_name, conversation_id, selected_model)
         request = LLMRequest(
             messages=messages,
             llm_type=resolved_type,
-            model_name=selected_model,
+            model_name=route.model_name,
             temperature=temp,
             max_tokens=tokens,
+            max_tokens_explicit=max_tokens is not None,  # the caller's own cap, before task defaults (#23416)
             timeout=timeout,
-            **kwargs,
+            **task_request_kwargs(resolved_type, kwargs),
         )
 
-        # #10597: serve identical requests from the L1/L2 response cache before
-        # hitting any provider — but only when the request is safely reusable:
-        # caching off, streaming, tool/structured/thinking calls, or
-        # higher-temperature (non-deterministic) requests are never cached.
-        cached, cache_key = await self._check_response_cache(
-            request, messages, selected_model, provider_name, temp, tokens, use_cache, start_time
-        )
+        # #10597: serve identical requests from the L1/L2 response cache before asking a provider;
+        # ``_is_cacheable`` says which requests may be reused.
+        resolve = partial(route.resolve, self._registry, route.provider_name, conversation_id)
+        cached, cache_slot = await self._check_response_cache(request, resolve, use_cache, start_time)
         if cached is not None:
             return cached
         if (refusal := await chat_budget_refusal(request)) is not None:  # budget gate, before any spend (#16845)
@@ -262,12 +231,12 @@ class LLMService:
         # GH#8998: Track attempted models to avoid infinite loops
         attempted_models: List[str] = []
         fallback_manager = get_fallback_chain_manager()
-        current_provider_name = provider_name
-        current_model = selected_model
+        current_provider_name = route.provider_name
+        current_model = route.model_name
         max_fallback_attempts = 10  # Safety limit
 
         while len(attempted_models) < max_fallback_attempts:
-            provider, failure = await resolve_attempt_provider(self._registry, current_provider_name, conversation_id)
+            provider, failure = await route.resolve(self._registry, current_provider_name, conversation_id)
             if provider is None:
                 self._error_count += 1
                 logger.error("No available provider for chat request")
@@ -289,13 +258,12 @@ class LLMService:
                 current_model,
                 current_provider_name,
                 fallback_manager,
-                cache_key,
+                cache_slot,
             )
             if response is not None:
                 return response
             current_model, current_provider_name = next_model, next_provider
 
-        # Max attempts reached
         await self._mark_exhausted(conversation_id, attempted_models, current_model, request.request_id)
         logger.error(
             "Exhausted fallback chain after %d attempts: %s",
@@ -318,7 +286,7 @@ class LLMService:
         llm_type: str | LLMType | None = None,
         temperature: float | None = None,
         max_tokens: int | None = None,
-        timeout: int = 120,
+        timeout: int = ModelConfig.DEFAULT_TIMEOUT,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
         """
@@ -338,30 +306,32 @@ class LLMService:
         """
         self._request_count += 1
         resolved_type = _normalize_llm_type(llm_type)
-        temp, tokens = _apply_task_defaults(resolved_type, temperature, max_tokens)
+        temp, tokens = apply_task_defaults(resolved_type, temperature, max_tokens)
         messages = self._compress_messages(messages)
+        route = await self._route(provider_name, model_name, conversation_id)
 
         request = LLMRequest(
             messages=messages,
             llm_type=resolved_type,
-            model_name=model_name,
+            model_name=route.model_name,
             temperature=temp,
             max_tokens=tokens,
+            max_tokens_explicit=max_tokens is not None,  # the caller's own cap, before task defaults (#23416)
             stream=True,
             timeout=timeout,
-            **kwargs,
+            **task_request_kwargs(resolved_type, kwargs),
         )
         await enforce_chat_budget()  # raises ChatBudgetExceeded before any spend (#16845)
 
         # GH#8998: Track attempted models to avoid infinite loops
         attempted_models: List[str] = []
         fallback_manager = get_fallback_chain_manager()
-        current_provider_name = provider_name
-        current_model = model_name
+        current_provider_name = route.provider_name
+        current_model = route.model_name
         max_fallback_attempts = 10  # Safety limit
 
         while len(attempted_models) < max_fallback_attempts:
-            provider, failure = await resolve_attempt_provider(self._registry, current_provider_name, conversation_id)
+            provider, failure = await route.resolve(self._registry, current_provider_name, conversation_id)
             if provider is None:
                 self._error_count += 1
                 raise RuntimeError(failure or "No available LLM provider for streaming request")
@@ -390,7 +360,6 @@ class LLMService:
                 current_model, current_provider_name = retry.next_model, retry.next_provider
                 continue
 
-        # Max attempts reached
         await self._mark_exhausted(conversation_id, attempted_models, current_model, request.request_id)
         logger.error(
             "Exhausted fallback chain after %d attempts: %s",
@@ -530,33 +499,29 @@ class LLMService:
         ]
 
         # Issue #3858: check L1/L2 cache before hitting vLLM.
-        cache_key: str | None = None
         with _llm_tracer.start_as_current_span("llm.chat_optimized") as span:
             span.set_attribute("llm.provider", "vllm")
             span.set_attribute("llm.request_id", request_id)
             span.set_attribute("llm.agent_type", agent_type)
 
-            if not llm_params.get("stream", False):
-                cached, cache_key = await self._optimized_check_cache(
-                    messages, model_name, "vllm", request_id, start_time
-                )
-                if cached is not None:
-                    self._calculate_cache_hit_rate(cached)
-                    span.set_attribute("llm.cached", True)
-                    return cached
-
-            self._request_count += 1
             request = LLMRequest(
                 messages=messages,
                 provider="vllm",  # type: ignore[arg-type]
                 model_name=model_name,
                 request_id=request_id,
-                **llm_params,
+                # every limit given here is the caller's own: this path applies no task default (#23832)
+                **{"max_tokens_explicit": llm_params.get("max_tokens") is not None, **llm_params},
             )
+            provider = self._registry.get_provider_by_name("vllm")
+            cached, cache_slot = await self._optimized_lookup(request, provider, start_time)
+            if cached is not None:
+                span.set_attribute("llm.cached", True)
+                return cached
+
+            self._request_count += 1
             if (refusal := await chat_budget_refusal(request)) is not None:  # budget gate (#16845)
                 return refusal
 
-            provider = self._registry.get_provider_by_name("vllm")
             if provider is None:
                 self._error_count += 1
                 logger.error("vLLM provider not registered; chat_optimized cannot proceed")
@@ -574,7 +539,7 @@ class LLMService:
                 self._error_count += 1
                 logger.warning("chat_optimized vLLM error: %s", response.error)
 
-            await self._finish_optimized(response, cache_key, request_id, start_time, session_id)
+            await self._finish_optimized(response, cache_slot, request, provider, start_time, session_id)
             actual_model = response.model or model_name
 
             span.set_attribute("llm.model", actual_model)
@@ -583,11 +548,16 @@ class LLMService:
             return response
 
     async def _finish_optimized(
-        self, response: LLMResponse, cache_key: str | None, request_id: str, start_time: float, session_id: str
+        self,
+        response: LLMResponse,
+        cache_slot: tuple | None,
+        request: LLMRequest,
+        provider: Any,
+        start_time: float,
+        session_id: str,
     ) -> None:
         """Cache, time, hit-rate and spend bookkeeping after a ``chat_optimized`` provider call."""
-        if cache_key and not response.error and response.content:
-            await self._optimized_store_cache(cache_key, response, request_id)
+        await self._store_response(cache_slot, request, provider, response)
         if not response.processing_time:
             response.processing_time = time.time() - start_time
         self._calculate_cache_hit_rate(response)
@@ -598,48 +568,36 @@ class LLMService:
     # ------------------------------------------------------------------
 
     async def switch_provider(self, provider: str, model: str = "", validate: bool = False) -> Dict[str, Any]:
-        """Switch the active LLM provider at runtime.
-
-        Ported from ``LLMInterface.switch_provider`` (interface.py line 469).
-
-        Args:
-            provider: Provider name registered in the ProviderRegistry.
-            model: Optional model identifier to store alongside the switch.
-            validate: When True, run a health check before switching; the
-                switch is aborted if the provider is unreachable.
-
-        Returns:
-            ``{"success": True, "provider": …, "model": …}`` on success, or
-            ``{"success": False, "error": …, "available": […]}`` on failure.
+        """Switch the provider that default requests go to, for every worker, until cleared (#23730).
+        Returns ``{"success": True, "provider": …, "model": …}``, or ``{"success": False, "error": …}`` for an
+        unknown (or, with *validate*, unhealthy) provider. Raises ``SwitchStoreUnavailable`` if not saved.
         """
-        registered = {entry["name"] for entry in self._registry.list_providers()}
-        if provider not in registered:
-            return {
-                "success": False,
-                "error": f"Unknown provider: {provider}",
-                "available": sorted(registered),
-            }
+        return await save_switch(self._registry, self._switch, provider, model, validate)
 
-        if validate:
-            health = await self._registry.health_check_all()
-            if not health.get(provider, False):
-                return {
-                    "success": False,
-                    "error": f"{provider} failed health check",
-                }
+    async def clear_provider_switch(self) -> None:
+        """Return default requests to the configured default."""
+        await self._switch.clear()
 
-        self._active_provider = provider
-        if model:
-            try:
-                from config.manager import get_config_manager as _get_cfg
+    async def get_active_provider(self) -> Dict[str, Any]:
+        """``{"active_provider", "switched", "switch_error"}`` as default requests are served now."""
+        return await active_provider(self._switch, self._registry)
 
-                _get_cfg().set("backend.llm.active_provider", provider)
-                _get_cfg().set("backend.llm.active_model", model)
-            except Exception as exc:
-                logger.warning("Could not persist provider switch to config: %s", exc)
-
-        logger.info("Switched LLM provider to %s (model=%s)", provider, model)
-        return {"success": True, "provider": provider, "model": model}
+    async def _route(
+        self,
+        provider_name: str | None,
+        model_name: str | None,
+        conversation_id: str | None,
+        routed_model: str | None = None,
+    ) -> DefaultRoute:
+        return await default_route(
+            self._switch,
+            self._registry,
+            get_fallback_chain_manager(),
+            provider_name=provider_name,
+            model_name=model_name,
+            conversation_id=conversation_id,
+            routed_model=routed_model,
+        )
 
     async def get_all_provider_status(self) -> Dict[str, Any]:
         """Return health and activity status for every registered provider.
@@ -652,13 +610,14 @@ class LLMService:
             ``{"available": bool, "active": bool, "error": str | None}``.
         """
         health = await self._registry.health_check_all()
+        active = (await self.get_active_provider())["active_provider"]
         statuses: Dict[str, Any] = {}
         for entry in self._registry.list_providers():
             name = str(entry["name"])
             available = health.get(name, False)
             statuses[name] = {
                 "available": available,
-                "active": name == self._active_provider,
+                "active": name == active,
                 "error": None if available else f"{name} reported as unavailable",
             }
         return statuses
@@ -844,37 +803,6 @@ class LLMService:
                 compressed_messages.append({**msg, "content": compressed_text})
         return compressed_messages
 
-    async def _check_response_cache(
-        self,
-        request: LLMRequest,
-        messages: List[Dict[str, str]],
-        selected_model: str | None,
-        provider_name: str | None,
-        temp: float,
-        tokens: int | None,
-        use_cache: bool,
-        start_time: float,
-    ) -> tuple[LLMResponse | None, str | None]:
-        """Look up the L1/L2 response cache for chat() (#10597, extracted for
-        function-length compliance — #16526/#620). Returns
-        ``(cached_response_or_None, cache_key_or_None)``.
-        """
-        if not self._is_cacheable(request, temp, use_cache):
-            return None, None
-        cached, cache_key = await self._optimized_check_cache(
-            messages,
-            selected_model or "",
-            provider_name or "auto",
-            request.request_id,
-            start_time,
-            temperature=temp,
-            max_tokens=tokens,
-            structured_output=request.structured_output,
-        )
-        if cached is not None:
-            self._calculate_cache_hit_rate(cached)
-        return cached, cache_key
-
     async def _mark_exhausted(
         self,
         conversation_id: str | None,
@@ -901,7 +829,7 @@ class LLMService:
         current_model: str | None,
         current_provider_name: str | None,
         fallback_manager: Any,
-        cache_key: str | None,
+        cache_slot: tuple | None,
     ) -> tuple[LLMResponse | None, str | None, str | None]:
         """Run one fallback-chain attempt for chat() (GH#8998, extracted for
         function-length compliance — #16526/#620).
@@ -916,9 +844,7 @@ class LLMService:
             await emit_fallback_success(
                 conversation_id, attempted_models, attempt_key, current_model, provider, request.request_id
             )
-            # #10597: cache successful responses for identical future requests.
-            if cache_key and response.content:
-                await self._optimized_store_cache(cache_key, response, request.request_id)
+            await self._store_response(cache_slot, request, provider, response)  # #10597
             await self._track_usage(response, conversation_id)
             return response, None, None
 
@@ -1006,26 +932,6 @@ class LLMService:
             await self._mark_exhausted(conversation_id, attempted_models, current_model, request.request_id)
             raise
 
-    def _is_cacheable(self, request: LLMRequest, temperature: float, use_cache: bool) -> bool:
-        """Whether a chat request may be served from / stored in the cache (#10597).
-
-        Only near-deterministic, safely-reusable requests qualify: caching must
-        be enabled, the response cache present, and the request must not stream,
-        use tools, request extended thinking, or run at a temperature above the
-        configured determinism threshold. Forced structured output IS cacheable
-        (#10665) — it's deterministic JSON and is part of the cache key, so a
-        structured request never reuses a free-text response.
-        """
-        if not (use_cache and config.llm_response_cache and self._response_cache is not None):
-            return False
-        if request.stream:
-            return False
-        if getattr(request, "tools", None) or getattr(request, "tool_choice", None):
-            return False
-        if request.metadata.get("api_kwargs"):  # extended-thinking / provider-specific knobs
-            return False
-        return temperature is not None and temperature <= config.llm_cache_max_temperature
-
     def _select_chat_model(self, messages: List[Dict[str, str]], resolved_type: LLMType) -> str | None:
         """Pick a model when the caller didn't pin one (#10597).
 
@@ -1051,79 +957,6 @@ class LLMService:
                 logger.debug("Tier routing failed, using registry default: %s", exc)
         return None
 
-    def _calculate_cache_hit_rate(self, response: LLMResponse) -> None:
-        """Attach vLLM prefix-cache hit rate to response metadata.
-
-        Mirrors ``LLMInterface._calculate_cache_hit_rate`` (interface.py
-        line 1372).  No-ops when the response has no cached_tokens in usage.
-        """
-        if not response.usage or "cached_tokens" not in response.usage:
-            return
-        cached_tokens = response.usage.get("cached_tokens", 0)
-        total_tokens = response.usage.get("prompt_tokens", 0)
-        hit_rate = (cached_tokens / total_tokens * 100) if total_tokens > 0 else 0.0
-        response.metadata["cache_hit_rate"] = hit_rate
-
-    async def _optimized_check_cache(
-        self,
-        messages: List[Dict[str, str]],
-        model_name: str,
-        provider: str,
-        request_id: str,
-        start_time: float,
-        temperature: float = 0.7,
-        max_tokens: int | None = None,
-        structured_output: bool = False,
-    ) -> tuple:
-        """Look up L1/L2 cache for a chat request.
-
-        Mirrors the cache-check block in ``LLMInterface._check_cache``
-        (interface.py line 765).  Shared by ``chat()`` (#10597) and the
-        optimized vLLM path; ``temperature``, ``max_tokens`` and
-        ``structured_output`` are part of the cache key so calls differing only
-        in those don't collide.
-
-        Returns:
-            ``(LLMResponse, cache_key)`` on hit; ``(None, cache_key)`` on miss.
-        """
-        cache_key = self._response_cache.generate_cache_key(
-            messages=messages,
-            model=model_name,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            structured_output=structured_output,
-        )
-        cached = await self._response_cache.get(cache_key)
-        if cached is not None:
-            processing_time = time.time() - start_time
-            logger.debug("Cache hit for optimized request %s", request_id[:8])
-            return (
-                LLMResponse(
-                    content=cached.content,
-                    model=cached.model,
-                    provider=provider,
-                    processing_time=processing_time,
-                    request_id=request_id,
-                    cached=True,
-                    metadata=cached.metadata or {},
-                ),
-                cache_key,
-            )
-        return None, cache_key
-
-    async def _optimized_store_cache(self, cache_key: str, response: LLMResponse, request_id: str) -> None:
-        """Store a successful optimized-chat response in the L1/L2 cache."""
-        await self._response_cache.set(
-            cache_key,
-            CachedResponse(
-                content=response.content,
-                model=response.model,
-                tokens_used=response.tokens_used,
-                processing_time=response.processing_time,
-                metadata={"request_id": request_id},
-            ),
-        )
-
     async def _track_usage(self, response: LLMResponse, session_id: str | None) -> None:
         """Persist this response's tokens for cost tracking and budget policy (#16845)."""
         await record_response_usage(response, session_id)
@@ -1134,13 +967,16 @@ class LLMService:
 # ---------------------------------------------------------------------------
 
 _service_instance: LLMService | None = None
+_service_lock = threading.Lock()
 
 
 def get_llm_service() -> LLMService:
-    """Return the process-level LLMService singleton."""
+    """Return the process-level LLMService singleton; built once when threads race for it (#18998)."""
     global _service_instance
     if _service_instance is None:
-        _service_instance = LLMService()
+        with _service_lock:
+            if _service_instance is None:
+                _service_instance = LLMService()
     return _service_instance
 
 

@@ -17,6 +17,7 @@ import hashlib
 import json
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config
 from constants.ttl_constants import TTL_24_HOURS
 from media.document.html_extraction import EXTRACTOR_VERSION
@@ -98,7 +99,7 @@ async def get_cached_result(url: str, render_mode: str, profile: str, redis_clie
         raw = await redis_client.get(key)
         if raw is None:
             return None
-        return json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+        return json.loads(decode_redis_value(raw))
     except Exception as exc:
         logger.warning("web_fetch cache get failed for %s: %s", url, exc)
         return None

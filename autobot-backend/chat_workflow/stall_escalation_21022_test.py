@@ -16,7 +16,7 @@ from langgraph.types import Command
 
 from autobot_shared.ssot_config import config
 from chat_workflow import graph, stall_escalation
-from chat_workflow.tool_call_loop import _LOOP_ABORT_THRESHOLD, _inline_loop_update
+from chat_workflow.tool_call_loop import _LOOP_ABORT_THRESHOLD
 from events.event_types import HUMAN_ANSWER_RECEIVED, HUMAN_QUESTION
 
 pytestmark = pytest.mark.asyncio
@@ -105,20 +105,46 @@ async def test_control_an_empty_answer_stops_the_turn(bus):
     assert "generated" not in done.get("workflow_messages", [])
 
 
-async def test_control_stop_publishes_nothing_and_says_it_stopped_ask_defers_the_message(monkeypatch, bus):
+def _planned_pass_state():
+    """A state mid-turn with one planned call, the shape ``execute_tools`` runs on."""
+    return {
+        **STALLED,
+        "tool_loop_count": _LOOP_ABORT_THRESHOLD - 1,
+        "terminal_session_id": "t1",
+        "user_message": "q",
+        "llm_params": {
+            "ollama_endpoint": "http://x",
+            "selected_model": "m",
+            "system_prompt": "s",
+            "initial_prompt": "p",
+        },
+        "tool_calls": [{"name": "x", "params": {}, "needs_approval": False}],
+    }
+
+
+async def _run_stalled_pass(monkeypatch):
+    """One ``execute_tools`` pass whose dispatch is stubbed and whose loop detection says "repeat"."""
     from chat_workflow import tool_call_loop
 
     monkeypatch.setattr(tool_call_loop, "detect_tool_call_loop", lambda new, old: (True, ["f"]))
-    state = {**STALLED, "tool_loop_count": _LOOP_ABORT_THRESHOLD - 1}
+    monkeypatch.setattr(graph, "dispatch_approved_calls", AsyncMock(return_value=([], False)))
+    monkeypatch.setattr(graph, "emit_tool_call_hook", AsyncMock())
+    monkeypatch.setattr(graph, "emit_tool_complete_hook", AsyncMock())
+    monkeypatch.setattr(graph, "advance_after_tools", AsyncMock(return_value={}))
+    sent = []
+    cfg = {"configurable": {"manager": object(), "stream_callback": sent.append}}
+    return await graph.execute_tools(_planned_pass_state(), cfg), sent
+
+
+async def test_control_stop_publishes_nothing_and_says_it_stopped_ask_defers_the_message(monkeypatch, bus):
     _mode(monkeypatch, "stop")
-    sent, msgs = [], []
-    _inline_loop_update(state, [{"tool": "x"}], msgs, sent.append, 1)
-    assert len(msgs) == 1 and "stopped the loop" in msgs[0]["content"]
+    result, sent = await _run_stalled_pass(monkeypatch)
+    msgs = result["workflow_messages"]
+    assert len(msgs) == 1 and "stopped the loop" in msgs[0]["content"] and sent == msgs
     bus.assert_not_awaited()
     _mode(monkeypatch, "ask")
-    msgs.clear()
-    _inline_loop_update(state, [{"tool": "x"}], msgs, sent.append, 1)
-    assert not msgs  # in ask mode the stop message waits for the answer
+    result, sent = await _run_stalled_pass(monkeypatch)
+    assert not result["workflow_messages"] and not sent  # in ask mode the stop message waits for the answer
 
 
 async def test_the_resume_route_carries_the_answer_and_a_plain_approval_carries_none():

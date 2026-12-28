@@ -89,7 +89,7 @@ from typing import List
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _scan_helpers import PY_FLOOR, enforce_reach, scan_python_files  # noqa: E402
+from _scan_helpers import PY_FLOOR, enforce_reach, project_root, scan_python_files  # noqa: E402
 
 from autobot_shared.testfile_names import is_test_filename  # noqa: E402
 
@@ -142,6 +142,7 @@ _MODULE_BLOCKING_CALLS = {
     ("subprocess", "check_output"): "subprocess.*",
     ("subprocess", "Popen"): "subprocess.*",
     ("sqlite3", "connect"): "sqlite3.connect",
+    ("autobot_shared", "connect_sqlite"): "sqlite3.connect",  # the shared opener, bare-name import (#23400)
     ("time", "sleep"): "time.sleep",
     ("os", "system"): "os.system",
 }
@@ -314,6 +315,10 @@ class _AsyncBlockingIOVisitor(ast.NodeVisitor):
         if attr in _PATH_FORBIDDEN_METHODS:
             self._record(node, "Path.read/write_text/bytes")
             return
+        # The shared SQLite opener (#23400), however its module was imported: the name is unique to it.
+        if attr == "connect_sqlite":
+            self._record(node, "sqlite3.connect")
+            return
         # Pattern 3: blocking stdlib calls, matched on (module, attr) (#7444 follow-up).
         # The receiver name is resolved through this file's imports first, so an
         # alias is caught and a same-named local is not mistaken for the module.
@@ -362,7 +367,7 @@ def check_file(path: Path) -> List[_Violation]:
 
 
 def main(argv: List[str]) -> int:
-    repo_root = Path(__file__).resolve().parents[2]
+    repo_root = project_root()
     files, full_repo = scan_python_files(argv, repo_root)
     # Vacuity floor (#14896): full-repo mode only -- pre-commit legitimately
     # hands this hook an argv with no Python in it.

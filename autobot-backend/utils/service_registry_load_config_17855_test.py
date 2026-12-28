@@ -31,6 +31,25 @@ def test_a_yaml_file_updates_and_adds_services(tmp_path):
     assert (registry.services["db"].host, registry.services["db"].port) == ("dbhost", 5432)
 
 
+def test_a_new_service_takes_the_defaults_the_file_names(tmp_path):
+    """#23767: the file's nested defaults were read with a dotted key, so a service without a host got none."""
+    path = tmp_path / "services.yaml"
+    path.write_text("services:\n  db: {}\n")
+    registry = _registry()
+    registry._load_config_file(str(path))
+    db = registry.services["db"]
+    assert (db.host, db.port, db.scheme, db.health_endpoint) == ("127.0.0.1", 80, "http", "/health")
+
+    path.write_text(
+        "infrastructure:\n  defaults:\n    localhost: lhost\n  ports:\n    default: 81\n"
+        "deployment:\n  default_scheme: https\n  default_health_endpoint: /up\nservices:\n  db: {}\n"
+    )
+    registry = _registry()
+    registry._load_config_file(str(path))
+    db = registry.services["db"]
+    assert (db.host, db.port, db.scheme, db.health_endpoint) == ("lhost", 81, "https", "/up")
+
+
 def test_a_json_file_is_read_as_json(tmp_path):
     path = tmp_path / "services.json"
     path.write_text(json.dumps({"services": {"web": {"host": "jhost"}}}))

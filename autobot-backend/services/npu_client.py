@@ -18,7 +18,6 @@ Usage:
 """
 
 import asyncio
-import hashlib
 import threading
 from dataclasses import dataclass
 from typing import Any, Dict, List, Tuple
@@ -26,10 +25,15 @@ from typing import Any, Dict, List, Tuple
 import aiohttp
 
 from autobot_shared.egress_allowlist import normalize_origin
-from autobot_shared.embedding_model import active_embedding_model, npu_worker_model_name
+from autobot_shared.embedding_model import (
+    PermanentEmbeddingError,
+    TransientEmbeddingError,
+    active_embedding_model,
+    npu_worker_model_name,
+)
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.http_client import get_http_client
-from autobot_shared.http_egress_guard import assert_egress_policy
+from autobot_shared.http_egress_guard import EGRESS_POLICY, assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_api_url
 from autobot_shared.ssot_config import config, get_config
@@ -331,31 +335,40 @@ class NPUClient:
         language: str | None = None,
         timeout: float = 120.0,
     ) -> str | None:
-        """Transcribe an audio file via the NPU worker's Whisper endpoint.
+        """Transcribe a local audio file via the canonical pinned Whisper pipeline.
 
-        Issue #3243: Exposes Whisper transcription through the NPU worker so the
-        AudioConnector can offload CPU-heavy inference to NPU/GPU hardware.
+        #20604: this used to POST to ``/whisper/transcribe`` on the NPU workers, a
+        route no worker serves. No NPU transcription route is built (owner decision
+        on #20604); the call is delegated to ``media.audio.pipeline.transcribe_file``,
+        the path ``/voice/transcribe`` and the transcriber share, so audio stays on
+        this node. An NPU-accelerated route remains possible M7 work.
 
         Args:
             audio_path: Absolute path to the audio file on the backend host.
-            model:      Whisper model size ("tiny", "base", "small", "medium", "large").
+            model:      Ignored; the pipeline's pinned model is used (kept for callers).
             language:   ISO-639-1 language hint, or None for auto-detect.
             timeout:    Maximum seconds to wait for the transcription result.
 
         Returns:
-            Transcribed text string, or None if the worker is unavailable / returns
-            an error (caller should fall back to local CPU Whisper).
+            Transcribed text, or None if the pipeline is unavailable or fails.
         """
-        for base_url, left in worker_attempts(await self._worker_urls(), timeout):
-            transcript = await self._transcribe_on_worker(base_url, audio_path, model, language, left)
-            if transcript is not None:
-                return transcript
-        return None
+        from media.audio.pipeline import transcribe_file
+
+        try:
+            return await transcribe_file(audio_path, language=language or "", timeout=timeout)
+        except Exception as exc:
+            logger.warning("transcribe_audio failed for %s: %s", audio_path, exc)
+            return None
 
     async def _transcribe_on_worker(
         self, base_url: str, audio_path: str, model: str, language: str | None, timeout: float
     ) -> str | None:
-        """Transcribe on one worker; None if it fails."""
+        """Transcribe on one worker; None if it fails.
+
+        Deliberate reserve for an NPU-accelerated transcription route, which no worker
+        serves yet; kept until that route exists (M7 voice work), and not called so
+        nothing requests a route no worker serves (#20604).
+        """
         try:
             session = await self._get_session()
             payload: Dict[str, Any] = {"audio_path": audio_path, "model": model}
@@ -438,34 +451,35 @@ async def _try_ollama_embedding(text: str, model_name: str, ollama_url: str) -> 
     200-with-empty-result — previously indistinguishable in the logs.
     """
     try:
-        # pending #18357: two Ollama host homes
         async with get_http_client().tracked_request(
             "POST",
             ollama_url,
             json={"model": model_name, "prompt": text},
+            guard_egress=EGRESS_POLICY,
             timeout=aiohttp.ClientTimeout(total=EMBEDDING_TIMEOUT),
             suppress_error_log=True,
         ) as response:
             if response.status != 200:
                 body = (await response.text())[:200]
-                return None, f"Ollama HTTP {response.status}: {body!r}"
+                transient = response.status in (408, 429) or response.status >= 500
+                kind = TransientEmbeddingError if transient else PermanentEmbeddingError
+                return None, kind(f"Ollama HTTP {response.status}: {body!r}")
             data = await response.json()
             embedding = data.get("embedding")
             if not embedding:
-                return None, "Ollama returned HTTP 200 with empty/missing embedding"
+                return None, TransientEmbeddingError("Ollama returned HTTP 200 with empty/missing embedding")
             return embedding, ""
     except Exception as e:
-        return None, f"Ollama request error: {e}"
+        return None, TransientEmbeddingError(f"Ollama request error: {e}")
 
 
-# Embedding generation with automatic fallback
 async def generate_embedding_with_fallback(
     text: str,
     model_name: str | None = None,
     ollama_host: str = None,
     ollama_port: str = None,
     max_attempts: int = 1,
-) -> List[float] | None:
+) -> List[float]:
     """
     Generate embedding with automatic fallback.
 
@@ -488,38 +502,39 @@ async def generate_embedding_with_fallback(
         max_attempts: Total attempts before giving up (>=1). Inline default is 1.
 
     Returns:
-        Embedding vector or None if all methods fail
+        Embedding vector
+
+    Raises:
+        TransientEmbeddingError | PermanentEmbeddingError: every method failed (#22373).
     """
     client = get_npu_client()
     max_attempts = max(1, max_attempts)
     model_name = model_name or active_embedding_model()
 
     # Fallback to Ollama - use SSOT config for defaults
-    # config.port.ollama is the canonical path for the port (MVA-1454 / 6c0726ec1).
-    ollama_host = ollama_host or config.vm.ollama
-    ollama_port = ollama_port or config.port.ollama
-    ollama_url = ollama_api_url(f"http://{ollama_host}:{ollama_port}", PATH_OLLAMA_EMBEDDINGS)
+    base_url = config.ollama_url  # the one Ollama home (#18357); a caller's host or port overrides it
+    if ollama_host or ollama_port:
+        base_url = f"http://{ollama_host or config.vm.ollama}:{ollama_port or config.port.ollama}"
+    ollama_url = ollama_api_url(base_url, PATH_OLLAMA_EMBEDDINGS)
 
-    last_reason = "no attempts made"
+    failure: Exception = TransientEmbeddingError("no attempts made")
     for attempt in range(1, max_attempts + 1):
-        # Try NPU worker first
         if await client.is_available():
             embedding = await client.generate_embedding(text, model_name)
             if embedding:
                 logger.debug(f"Generated embedding via NPU worker ({model_name})")
                 _embedding_generated.labels(backend="npu", status="success").inc()
                 return embedding
-            last_reason = "NPU worker available but returned an empty embedding"
-            logger.warning("Embedding attempt %d/%d: %s (model=%s)", attempt, max_attempts, last_reason, model_name)
+            logger.warning("Attempt %d/%d: empty NPU embedding (model=%s)", attempt, max_attempts, model_name)
 
         # Fallback to Ollama
-        embedding, reason = await _try_ollama_embedding(text, model_name, ollama_url)
+        embedding, failed = await _try_ollama_embedding(text, model_name, ollama_url)
         if embedding:
             logger.debug(f"Generated embedding via Ollama ({model_name})")
             _embedding_generated.labels(backend="ollama", status="success").inc()
             return embedding
-        last_reason = reason
-        logger.warning("Embedding attempt %d/%d failed: %s (model=%s)", attempt, max_attempts, reason, model_name)
+        failure = failed
+        logger.warning("Embedding attempt %d/%d failed: %s (model=%s)", attempt, max_attempts, failure, model_name)
 
         if attempt < max_attempts and EMBEDDING_RETRY_BASE_DELAY > 0:
             await asyncio.sleep(EMBEDDING_RETRY_BASE_DELAY * (2 ** (attempt - 1)))
@@ -529,20 +544,19 @@ async def generate_embedding_with_fallback(
     # and this function has no guarantee it was pre-sanitized (several callers embed
     # raw chat/query/code content, not just the fact-content path that redacts before
     # calling). CodeQL does not model redact_content() as a sanitizer, so a redacted
-    # excerpt still trips the query -- log no input-derived content at all: length
-    # plus a truncated content hash is enough to correlate failures in the logs
-    # without ever reproducing what was sent.
+    # excerpt still trips the query -- log only its length. No hash either:
+    # a short text can be guessed back from one, truncated or not.
     logger.error(
         "Embedding generation FAILED after %d attempt(s) — caller must handle the "
         "missing vector (do NOT silently drop). model=%s, last_reason=%s, "
-        "text_len=%d, text_sha256=%s",
+        "text_len=%d",
         max_attempts,
         model_name,
-        last_reason,
+        failure,
         len(text),
-        hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12],
     )
-    return None
+    # The backend's reply stays in the log: this message can reach an HTTP response.
+    raise type(failure)(f"embedding model '{model_name}' produced no vector after {max_attempts} attempt(s)")
 
 
 async def generate_embeddings_batch_with_fallback(
@@ -560,7 +574,6 @@ async def generate_embeddings_batch_with_fallback(
     model_name = model_name or active_embedding_model()
     client = get_npu_client()
 
-    # Try NPU worker batch endpoint first
     if await client.is_available():
         result = await client.generate_embeddings(texts, model_name)
         if result and len(result.embeddings) == len(texts):

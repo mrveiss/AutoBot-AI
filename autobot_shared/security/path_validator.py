@@ -93,6 +93,10 @@ def _canonicalize(path: str) -> str:
     return unicodedata.normalize("NFKC", decoded)
 
 
+#: For a caller that also judges the names a path was asked by (#23641): the same string :func:`validate_path` resolves.
+canonicalize_path = _canonicalize
+
+
 def validate_path(
     user_path: str,
     allowed_roots: Sequence[str] | None = None,

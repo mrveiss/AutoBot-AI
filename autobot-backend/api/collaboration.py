@@ -29,6 +29,7 @@ from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.time_utils import utc_timestamp
 from models.collaboration_event import CollaborationEvent
 from models.session_collaboration import PermissionLevel, SessionCollaboration
@@ -435,7 +436,7 @@ async def share_secret_with_session(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Error sharing secret: %s", e)
+        logger.error("Error sharing secret: %s", describe_failure(e))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to share secret",

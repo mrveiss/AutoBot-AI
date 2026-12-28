@@ -7,10 +7,6 @@ frontend:autobot-frontend/src/components/chat/MCPPromptTemplatePicker.vue
 frontend:autobot-frontend/src/components/collaboration/index.ts
 frontend:autobot-frontend/src/components/examples/ThemingPatternExample.vue
 frontend:autobot-frontend/src/components/manpage/index.ts
-frontend:autobot-frontend/src/components/transcriber/AiAnalysisPanel.vue
-frontend:autobot-frontend/src/components/transcriber/ExportMenu.vue
-frontend:autobot-frontend/src/components/transcriber/KbPushButton.vue
-frontend:autobot-frontend/src/components/transcriber/SpeakerLabel.vue
 frontend:autobot-frontend/src/components/visualizations/index.ts
 frontend:autobot-frontend/src/composables/useAgentEvents.ts
 frontend:autobot-frontend/src/composables/useAnalyticsFetch.ts
@@ -18,7 +14,6 @@ frontend:autobot-frontend/src/composables/useConnectionTester.ts
 frontend:autobot-frontend/src/composables/useDebouncedSearch.ts
 frontend:autobot-frontend/src/composables/useFakeProgress.ts
 frontend:autobot-frontend/src/composables/useHostInventory.ts
-frontend:autobot-frontend/src/composables/useKnowledgeBase.ts
 frontend:autobot-frontend/src/composables/useKnowledgeCollaboration.ts
 frontend:autobot-frontend/src/composables/useLocalStorage.ts
 frontend:autobot-frontend/src/composables/useServiceDiscovery.ts
@@ -26,7 +21,6 @@ frontend:autobot-frontend/src/composables/useSessionSync.ts
 frontend:autobot-frontend/src/composables/useSettingsHandlers.ts
 frontend:autobot-frontend/src/composables/useSvgIcons.ts
 frontend:autobot-frontend/src/composables/useTLSCredentials.ts
-frontend:autobot-frontend/src/composables/useTerminalHistory.ts
 frontend:autobot-frontend/src/composables/useVideoGeneration.ts
 frontend:autobot-frontend/src/utils/StoreMonitor.js
 frontend:autobot-frontend/src/utils/WebSocketMonitor.js

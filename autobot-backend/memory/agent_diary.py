@@ -14,8 +14,11 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_logger
 from knowledge.search_filters import filter_for_user_id
+from knowledge.where_combine import and_where
+from knowledge.write_scope import internal_write_scope
 
 logger = get_logger(__name__)
 
@@ -49,6 +52,20 @@ class AgentDiaryService:
     # Write
     # ------------------------------------------------------------------
 
+    def _entry_metadata(self, agent_name: str, session_id: str, topic: str, user_id: str | None) -> Dict[str, Any]:
+        """The metadata of one diary entry; the writing session's user, when known, owns it privately."""
+        metadata: Dict[str, Any] = {
+            "category": self.CATEGORY,
+            "source": agent_name,
+            "agent_name": agent_name,
+            "session_id": session_id,
+            "topic": topic,
+            "diary_timestamp": datetime.now(tz=timezone.utc).isoformat(),
+        }
+        if user_id:
+            metadata.update(owner_id=str(user_id), visibility="private")
+        return metadata
+
     async def write(
         self,
         agent_name: str,
@@ -72,17 +89,9 @@ class AgentDiaryService:
         """
         try:
             kb = await _get_kb()
-            metadata: Dict[str, Any] = {
-                "category": self.CATEGORY,
-                "source": agent_name,
-                "agent_name": agent_name,
-                "session_id": session_id,
-                "topic": topic,
-                "diary_timestamp": datetime.now(tz=timezone.utc).isoformat(),
-            }
-            if user_id:
-                metadata.update(owner_id=str(user_id), visibility="private")
-            result = await kb.store_fact(content=entry, metadata=metadata)
+            metadata = self._entry_metadata(agent_name, session_id, topic, user_id)
+            with internal_write_scope():
+                result = await kb.store_fact(content=entry, metadata=metadata)
             fact_id: str = result.get("fact_id", "")
             logger.debug(
                 "AgentDiary write: agent=%s session=%s fact_id=%s status=%s",
@@ -157,10 +166,12 @@ class AgentDiaryService:
         """
         try:
             kb = await _get_kb()
-            filters = {"source": agent_name, "category": self.CATEGORY}
+            filters = and_where({"source": agent_name}, {"category": self.CATEGORY})  # one key per clause
             results = await kb.search(query=query, top_k=n, filters=filters)
             results = await filter_for_user_id(results, kb, user_id)  # #16665
             return results[:n]
+        except SearchFailedError:
+            raise  # #22373: not "no diary entries"
         except Exception as exc:
             logger.warning(
                 "AgentDiary search failed for agent=%s query=%r: %s",

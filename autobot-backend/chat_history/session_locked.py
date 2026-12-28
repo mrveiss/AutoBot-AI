@@ -18,6 +18,7 @@ import aiofiles
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_relative_path
+from chat_history.conversation_tombstone import clear_deleted, mark_deleted
 from chat_history.file_io import remove_session_lock, run_in_chat_io_executor, session_file_lock
 from chat_history.session_lease import (
     CHAT_LEASE_BEST_EFFORT_WAIT_S,
@@ -81,7 +82,7 @@ class SessionLockMixin:
 
         async def _delete_companion_files(self, session_id: str, chats_directory: str) -> None: ...
 
-        async def _clear_session_redis_cache(self, session_id: str) -> None: ...
+        async def _clear_session_redis_cache(self, session_id: str) -> bool: ...
 
         async def _load_session_from_file(self, session_id: str) -> Dict[str, Any] | None: ...
 
@@ -341,6 +342,36 @@ class SessionLockMixin:
         except ChatFileUnreadable:
             return 0
 
+    async def _remove_session_under_lease(
+        self, lease: Any, session_id: str, chats_directory: str, chat_file: str
+    ) -> bool:
+        """Begin and fence the lease, then remove the session files and lock sidecar. True when a file was removed."""
+        await lease.begin(await self._peek_generation(session_id, chats_directory))
+        await lease.fence({}, await self._peek_generation(session_id, chats_directory))
+        async with session_file_lock(chat_file):  # the sidecar is unlinked only while its flock is held
+            await lease.fence({}, await self._peek_generation(session_id, chats_directory))
+            deleted = await self._delete_session_files(session_id, chats_directory)
+            await self._delete_companion_files(session_id, chats_directory)
+            await run_in_chat_io_executor(remove_session_lock, f"{session_id}_chat.json", chats_directory)
+        return deleted
+
+    async def _delete_tombstoned(
+        self, lease: Any, session_id: str, chats_directory: str, chat_file: str
+    ) -> tuple[bool, bool]:
+        """Tombstone, remove, then drop the cache: ``(deleted, cache_clean)``; an aborted delete un-marks.
+
+        ``cache_clean`` is False when the tombstone could not be written or the cache could not be cleared.
+        A delete that finds no file keeps the marker: it may be the repeat of one that already succeeded.
+        """
+        marked = await mark_deleted(self.redis_client, session_id)  # BEFORE any cache drop: no writer may republish
+        try:
+            deleted = await self._remove_session_under_lease(lease, session_id, chats_directory, chat_file)
+        except BaseException:  # aborted: the chat stays live, so it must not stay tombstoned
+            await clear_deleted(self.redis_client, session_id)
+            raise
+        cache_ok = await self._clear_session_redis_cache(session_id)
+        return deleted, marked and cache_ok
+
     async def delete_session(self, session_id: str) -> bool:
         """Delete a chat session and its companion files under the session lease, fenced like a save.
 
@@ -352,14 +383,9 @@ class SessionLockMixin:
             chats_directory = self._get_chats_directory()
             chat_file = str(validate_relative_path(f"{session_id}_chat.json", chats_directory))
             async with session_lease(session_id, "delete_session") as lease:
-                await lease.begin(await self._peek_generation(session_id, chats_directory))
-                await lease.fence({}, await self._peek_generation(session_id, chats_directory))
-                async with session_file_lock(chat_file):  # the sidecar is unlinked only while its flock is held
-                    await lease.fence({}, await self._peek_generation(session_id, chats_directory))
-                    deleted = await self._delete_session_files(session_id, chats_directory)
-                    await self._delete_companion_files(session_id, chats_directory)
-                    await run_in_chat_io_executor(remove_session_lock, f"{session_id}_chat.json", chats_directory)
-                await self._clear_session_redis_cache(session_id)
+                deleted, cache_clean = await self._delete_tombstoned(lease, session_id, chats_directory, chat_file)
+            if deleted and not cache_clean:
+                logger.error("Chat session %s deleted, cache or tombstone not clean (see earlier errors)", session_id)
             if not deleted:
                 logger.warning("Chat session %s not found for deletion", session_id)
                 return False

@@ -36,6 +36,7 @@ from api.system_health import register_singleton_probe
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import peek_module_slot
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import now_utc, utc_timestamp
 from services.analytics_service import (
@@ -312,7 +313,7 @@ async def get_analytics_dashboard(
     return dashboard
 
 
-register_singleton_probe("analytics_maintenance", get_analytics_service)
+register_singleton_probe("analytics_maintenance", peek_module_slot("services.analytics_service", "_analytics_service"))
 
 
 # ============================================================================

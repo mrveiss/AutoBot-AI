@@ -42,6 +42,13 @@ _WAIVED: dict[tuple[str, str, str, str], str] = {
         "user token), the hash is read once at first start and never logged. See "
         "ARCHITECTURE_EXCEPTIONS.md, 'SLM first admin password hash crosses to the main backend'."
     ),
+    ("SlmLLMConfigResponse", "api_key_set", "GET", ""): (
+        "A boolean, not a credential: whether a key is stored for the provider (#17858 names the field). "
+        "`public_provider_view` computes it and drops every field that holds or locates the key."
+    ),
+    ("SlmLLMConfigResponse", "api_key_set", "PUT", ""): (
+        "The same boolean in the answer to a save; a value the client sends for it is dropped, never stored (#17858)."
+    ),
 }
 
 

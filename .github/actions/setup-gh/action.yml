@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# Put the GitHub CLI on PATH on a self-hosted runner (#22975). GitHub-hosted images ship `gh`; the self-hosted
+# `autobot-heavy` hosts do not, so every `retry_gh` call there failed ("cannot read the default branch" in pr-context)
+# and every gate failed closed on path detection. The pinned release is downloaded once per host into the host tool
+# cache (scripts/ci/host_venv_cache.sh tool-dir, #22924) and verified against a checksum pinned in install_gh.sh.
+# A no-op when `gh` is already on PATH (every hosted run). The caller needs scripts/ci in its checkout.
+#
+# Every composite action and job that runs `gh` on a route that can reach the self-hosted runners calls this first:
+# pr-context, cancel-run-on-cancelled-upstream, verified-tree, release-promotion-base, and the ci.yml and
+# _gate-code-quality.yml jobs that call `retry_gh` themselves.
+name: Setup gh
+description: Ensure the pinned GitHub CLI is on PATH (self-hosted runners only; a no-op where gh is installed).
+
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned gh (self-hosted, when missing)
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      run: bash "${GITHUB_ACTION_PATH}/install_gh.sh"

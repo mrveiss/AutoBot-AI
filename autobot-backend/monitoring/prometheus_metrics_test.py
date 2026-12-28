@@ -7,6 +7,8 @@ Tests cover workflow, GitHub, and task metrics recording methods.
 Target coverage: ≥90%
 """
 
+import time
+
 import pytest
 from prometheus_client import CollectorRegistry
 
@@ -446,6 +448,10 @@ class TestPrometheusMetricsManager:
 
 # ===== Performance Tests =====
 
+#: A regression bound, not a benchmark: ~100x the expected cost, so a loaded runner never trips it
+#: while an accidental O(n^2) in the record or render path still does.
+_GENEROUS_BOUND_SECONDS = 5.0
+
 
 class TestPrometheusMetricsPerformance:
     """Performance tests for metrics recording"""
@@ -456,30 +462,30 @@ class TestPrometheusMetricsPerformance:
         registry = CollectorRegistry()
         return PrometheusMetricsManager(registry=registry)
 
-    @pytest.mark.skip(reason="Requires pytest-benchmark plugin (optional performance test)")
-    def test_batch_recording_performance(self, metrics_manager, benchmark):
-        """Test performance of recording metrics in batch"""
+    def test_batch_recording_performance(self, metrics_manager):
+        """300 records finish well inside a generous bound and all land in the exposition."""
+        start = time.perf_counter()
+        for _ in range(100):
+            metrics_manager.record_workflow_execution("code_review", "success", 10.0)
+            metrics_manager.record_github_commit("owner/repo", "created")
+            metrics_manager.record_task_execution("code_analysis", "research", "success", 60.0)
+        elapsed = time.perf_counter() - start
 
-        def record_batch():
-            for i in range(100):
-                metrics_manager.record_workflow_execution("code_review", "success", 10.0)
-                metrics_manager.record_github_commit("owner/repo", "created")
-                metrics_manager.record_task_execution("code_analysis", "research", "success", 60.0)
+        assert elapsed < _GENEROUS_BOUND_SECONDS, f"300 metric records took {elapsed:.2f}s"
+        assert b"autobot" in metrics_manager.get_metrics()
 
-        # Should complete in reasonable time (benchmark handles timing)
-        benchmark(record_batch)
-
-    @pytest.mark.skip(reason="Requires pytest-benchmark plugin (optional performance test)")
-    def test_get_metrics_performance(self, metrics_manager, benchmark):
-        """Test performance of get_metrics call"""
-        # Pre-populate with data
-        for i in range(100):
+    def test_get_metrics_performance(self, metrics_manager):
+        """Rendering the exposition after 100 records finishes inside a generous bound."""
+        for _ in range(100):
             metrics_manager.record_workflow_execution("code_review", "success", 10.0)
 
-        def get_metrics():
-            return metrics_manager.get_metrics()
+        start = time.perf_counter()
+        output = metrics_manager.get_metrics()
+        elapsed = time.perf_counter() - start
 
-        benchmark(get_metrics)
+        assert elapsed < _GENEROUS_BOUND_SECONDS, f"get_metrics took {elapsed:.2f}s"
+        assert output
+        assert b"autobot" in output
 
 
 # ===== Integration with Monitoring API =====

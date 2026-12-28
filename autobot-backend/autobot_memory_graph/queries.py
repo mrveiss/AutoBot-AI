@@ -18,6 +18,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.security.input_sanitizer import escape_redisearch, escape_redisearch_tag
 from knowledge.serving import is_servable
 
@@ -170,8 +171,7 @@ class QueryOperationsMixin:
                 continue
 
             entity_key = results[i]
-            if isinstance(entity_key, bytes):
-                entity_key = entity_key.decode()
+            entity_key = decode_redis_value(entity_key)
 
             entity = await self.redis_client.json().get(entity_key)
             if entity:

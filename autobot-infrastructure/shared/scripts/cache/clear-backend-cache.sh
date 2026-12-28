@@ -6,6 +6,41 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../lib/redis-caches.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/../lib/redis-caches.sh could not be sourced -- refusing to clear Redis without the list of cache databases (#23855)" >&2
+    return 1 2>/dev/null || exit 1
+}
+
+# Every "find ." and relative "rm -rf" below works on the current folder, so it must be the project.
+# Without a .env the project lookup can end at "/", which must never be cleaned.
+if [ ! -d "${PROJECT_ROOT}/autobot-infrastructure" ]; then
+    echo "FATAL: '${PROJECT_ROOT}' is not an AutoBot project folder -- nothing was cleared (#23855)" >&2
+    exit 1
+fi
+cd "${PROJECT_ROOT}"
+
+CLEAR_PIP=false
+CLEAR_REDIS=false
+REDIS_FAILED=false
+CLEAR_LOGS=false
+CLEAR_DOCKER=false
+for option in "$@"; do
+    case "$option" in
+        --redis) CLEAR_REDIS=true ;;
+        --logs) CLEAR_LOGS=true ;;
+        --docker) CLEAR_DOCKER=true ;;
+        --full) CLEAR_PIP=true; CLEAR_REDIS=true; CLEAR_LOGS=true; CLEAR_DOCKER=true ;;
+        *) echo "Unknown option: $option" >&2; exit 1 ;;
+    esac
+done
+
 echo "🧹 AutoBot Backend Cache Clearing Started..."
 echo "============================================"
 
@@ -44,7 +79,7 @@ run_command "rm -rf .coverage htmlcov" "Removing coverage cache"
 run_command "rm -rf .mypy_cache" "Removing mypy cache"
 
 # Clear pip cache (if needed)
-if [ "$1" = "--full" ]; then
+if [ "$CLEAR_PIP" = true ]; then
     run_command "python3 -m pip cache purge" "Purging pip cache"
 fi
 
@@ -65,22 +100,20 @@ else
 fi
 
 # Clear Redis cache if requested
-if [ "$1" = "--redis" ] || [ "$1" = "--full" ]; then
+if [ "$CLEAR_REDIS" = true ]; then
     echo "🗄️  Clearing Redis caches..."
 
     # Check if Redis is running
     if command -v redis-cli >/dev/null 2>&1; then
-        # Clear specific Redis databases used for caching
-        run_command "redis-cli -n 2 FLUSHDB" "Clearing Redis database 2 (cache)"
-        run_command "redis-cli -n 4 FLUSHDB" "Clearing Redis database 4 (sessions)"
-        run_command "redis-cli -n 5 FLUSHDB" "Clearing Redis database 5 (temporary)"
+        clear_redis_caches || REDIS_FAILED=true
     else
         echo "⚠️  Redis CLI not available - skipping Redis cache clear"
+        REDIS_FAILED=true
     fi
 fi
 
 # Clear log files if requested
-if [ "$1" = "--logs" ] || [ "$1" = "--full" ]; then
+if [ "$CLEAR_LOGS" = true ]; then
     echo "📄 Clearing log files..."
     run_command "find . -name '*.log' -type f -delete 2>/dev/null || true" "Removing log files"
     run_command "find . -name '*.log.*' -type f -delete 2>/dev/null || true" "Removing rotated log files"
@@ -88,8 +121,8 @@ fi
 
 # Clear temporary files
 echo "🗂️  Clearing temporary files..."
-run_command "rm -rf /tmp/autobot_*" "Removing AutoBot temp files"
-run_command "rm -rf /tmp/fastapi_*" "Removing FastAPI temp files"
+# Only entries not modified for a day: running jobs keep their secrets, inventories and output under these names.
+run_command "find /tmp -maxdepth 1 \\( -name 'autobot_*' -o -name 'fastapi_*' \\) -mtime +0 -exec rm -rf {} +" "Removing old temp files"
 
 # Clear uvicorn cache
 run_command "rm -rf ~/.cache/uvicorn" "Removing uvicorn cache"
@@ -104,7 +137,7 @@ if [ -d ".venv" ]; then
 fi
 
 # Docker cache clearing if requested
-if [ "$1" = "--docker" ] || [ "$1" = "--full" ]; then
+if [ "$CLEAR_DOCKER" = true ]; then
     echo "🐳 Clearing Docker caches..."
 
     # Clear Docker build cache
@@ -112,9 +145,6 @@ if [ "$1" = "--docker" ] || [ "$1" = "--full" ]; then
 
     # Clear unused Docker images
     run_command "docker image prune -f" "Removing unused Docker images"
-
-    # Clear Docker container cache
-    run_command "docker container prune -f" "Removing stopped containers"
 fi
 
 echo ""
@@ -126,15 +156,15 @@ echo "   • Python bytecode and cache files"
 echo "   • FastAPI and uvicorn caches"
 echo "   • Application temporary files"
 
-if [ "$1" = "--redis" ] || [ "$1" = "--full" ]; then
+if [ "$CLEAR_REDIS" = true ] && [ "$REDIS_FAILED" = false ]; then
     echo "   • Redis cache databases"
 fi
 
-if [ "$1" = "--logs" ] || [ "$1" = "--full" ]; then
+if [ "$CLEAR_LOGS" = true ]; then
     echo "   • Application log files"
 fi
 
-if [ "$1" = "--docker" ] || [ "$1" = "--full" ]; then
+if [ "$CLEAR_DOCKER" = true ]; then
     echo "   • Docker build and image caches"
 fi
 
@@ -151,3 +181,8 @@ echo "   ./clear-backend-cache.sh --logs   # Include log files"
 echo "   ./clear-backend-cache.sh --docker # Include Docker cache"
 echo "   ./clear-backend-cache.sh --full   # Clear everything"
 echo ""
+
+if [ "$REDIS_FAILED" = true ]; then
+    echo "❌ The Redis caches were not all cleared, see above" >&2
+    exit 1
+fi

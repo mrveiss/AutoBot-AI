@@ -22,7 +22,7 @@
 // useVoiceOutput()/usePreferences() (production or test) observes the same
 // instance, exactly like the real composables.
 
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { ref, nextTick } from 'vue'
 
 vi.mock('@/composables/useVoiceOutput', () => {
@@ -52,15 +52,19 @@ vi.mock('@/composables/useVoiceProfiles', () => ({
   useVoiceProfiles: () => ({ effectiveVoiceId: ref('') }),
 }))
 
-vi.mock('@/composables/useRealtimeVoice', () => ({
-  useRealtimeVoice: () => ({
-    connectionState: ref('idle'),
-    errorMessage: ref(''),
-    disconnectReason: ref(''),
-    connect: vi.fn(),
-    disconnect: vi.fn(),
-  }),
-}))
+vi.mock('@/composables/useRealtimeVoice', () => {
+  const connectionState = ref('idle')
+  const errorMessage = ref('')
+  return {
+    useRealtimeVoice: () => ({
+      connectionState,
+      errorMessage,
+      disconnectReason: ref(''),
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    }),
+  }
+})
 
 vi.mock('@/models/controllers', () => ({
   useChatController: () => ({ sendMessage: vi.fn().mockResolvedValue(undefined) }),
@@ -96,9 +100,15 @@ import {
   _silenceMsToOffsetFrames,
 } from '../useVoiceConversation'
 import { useVoiceOutput } from '@/composables/useVoiceOutput'
+import { useRealtimeVoice } from '@/composables/useRealtimeVoice'
 import { usePreferences } from '@/composables/usePreferences'
 import { createLogger } from '@/utils/debugUtils'
-import { _sanitizeForSpeech } from '../useVoiceConversation'
+import { _sanitizeForSpeech, _getMicContextError } from '../useVoiceConversation'
+import i18n from '@/i18n'
+import en from '@/i18n/locales/en.json'
+
+// The app's i18n starts with no messages (#12342); initI18n() loads them before mount.
+i18n.global.setLocaleMessage('en', en as never)
 
 // Same singleton instances the module-scope watch() calls in
 // useVoiceConversation.ts observe.
@@ -246,5 +256,81 @@ describe('_sanitizeForSpeech removes markup by parsing, not matching (#18065)', 
   it('CONTROL: leaves text with no markup alone', () => {
     // Without this, a sanitiser that returned '' would satisfy every assertion above.
     expect(spoken('plain spoken words')).toContain('plain spoken words')
+  })
+})
+
+// #23383: the mic-access error is shown in the user's language, mode name included.
+describe('_getMicContextError — translated per locale (#23383)', () => {
+  type Voice = {
+    micUnavailable: string
+    micRequired: string
+    walkieTalkie: string
+    handsFree: string
+    fullDuplex: string
+  }
+  const bundles = import.meta.glob<{ chat: { voice: Voice } }>('../../i18n/locales/*.json', {
+    eager: true,
+    import: 'default',
+  })
+  const modes = ['fullDuplex', 'walkieTalkie', 'handsFree'] as const
+  const setLocale = (lc: string) =>
+    ((i18n.global.locale as unknown as { value: string }).value = lc)
+  const original = Object.getOwnPropertyDescriptor(window, 'isSecureContext')
+  const secure = (value: boolean) =>
+    Object.defineProperty(window, 'isSecureContext', { value, configurable: true })
+  const nav = navigator as unknown as { mediaDevices?: unknown }
+  const originalDevices = nav.mediaDevices
+
+  afterEach(() => {
+    if (original) Object.defineProperty(window, 'isSecureContext', original)
+    else delete (window as unknown as { isSecureContext?: boolean }).isSecureContext
+    Object.defineProperty(navigator, 'mediaDevices', { value: originalDevices, configurable: true })
+    setLocale('en')
+  })
+
+  /** Every locale and mode renders `key` with that locale's own mode name. */
+  function expectEachLocale(key: 'micUnavailable' | 'micRequired') {
+    const locales = Object.keys(bundles)
+    expect(locales).toHaveLength(11)
+    for (const path of locales) {
+      const lc = path.replace(/^.*\/(\w+)\.json$/, '$1')
+      const voice = bundles[path].chat.voice
+      i18n.global.setLocaleMessage(lc, bundles[path] as never)
+      setLocale(lc)
+      for (const mode of modes) {
+        const expected = voice[key]
+          .replace('{mode}', voice[mode])
+          .replace('{origin}', window.location.origin)
+        expect(_getMicContextError(mode), `${lc}/${mode}`).toBe(expected)
+      }
+    }
+  }
+
+  it('gives each locale its own message and mode name when the context is not secure', () => {
+    secure(false)
+    expectEachLocale('micUnavailable')
+  })
+
+  it('says access is required when the mic could be opened but was not granted', () => {
+    secure(true)
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: { getUserMedia: vi.fn() },
+      configurable: true,
+    })
+    expectEachLocale('micRequired')
+  })
+})
+
+describe('useVoiceConversation — realtime handshake failures (#23697)', () => {
+  it('shows a failed realtime connection in the voice error state', () => {
+    const conversation = useVoiceConversation()
+    const realtime = useRealtimeVoice()
+    conversation.errorMessage.value = ''
+
+    realtime.errorMessage.value = 'handshake refused'
+    realtime.connectionState.value = 'failed'
+
+    expect(conversation.errorMessage.value).toBe('handshake refused')
+    realtime.connectionState.value = 'disconnected'
   })
 })

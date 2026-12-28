@@ -25,9 +25,10 @@ The base tree is one directory per base commit in a private per-user cache under
 dir, shared by every xdist worker and concurrent run: built once under a file lock from
 ``git archive`` into a temp dir and renamed into place, so it is never half-built and never a
 registered ``git worktree`` (#20875). SIGTERM removes this process's partial builds; trees for other
-commits are pruned after a TTL. A guard #19676 keeps on a fixed floor by design, or whose computed floor
-would be zero or less, keeps an explicit ``floor=``; it is listed with its own reason in :data:`PINNED_BY_DESIGN`, which
-``reach_base_floor_19676_test`` holds to pinned declarations.
+commits are pruned after a TTL. A guard #19676 keeps on a fixed floor by design, whose computed floor
+would be zero or less, or that the owner pinned mid-window (#23154) keeps an explicit ``floor=``; it is
+listed with its own reason in :data:`PINNED_BY_DESIGN`, which ``reach_base_floor_19676_test`` holds to
+pinned declarations.
 """
 
 from __future__ import annotations
@@ -72,13 +73,16 @@ _STALE_AFTER_S = int(os.environ.get("AUTOBOT_REACH_BASE_TTL_S", str(6 * 3600)))
 
 #: Declarations that keep a literal ``floor=`` for good (#19676); the repin script never unpins them. Every
 #: other declaration is measured at the base; a guard new in its PR pins until the next repin workflow run
-#: unpins it. Two sources, each entry says which:
+#: unpins it, once its computed floor reaches the pin (#23582). Four sources, each entry says which:
 #:
 #: * "named in #19676": the issue's comment 6624200387 lists fixed-floor guards kept on purpose because
 #:   "growth >= population, so a computed floor would be zero or less". Of its 11, the 8 below meet that
 #:   premise at base 47c98a335e (``git ls-tree`` plus the guard's own matcher, 2026-11-30); each entry states
 #:   its population (N) and growth (G). The other 3 did not (N-G positive) and compute their floor.
 #: * browser-worker is the one entry here for the arithmetic itself: its computed floor is below zero.
+#: * "owner 2026-12-14": six guards the owner chose to pin rather than compute (#23154, #22110), each at
+#:   max(its pin, mid-window) so none is lowered; each entry states the population measured that day.
+#: * "shared constant": the floor is a constant other code enforces, so the script cannot remove it (#23800).
 PINNED_BY_DESIGN: dict[str, str] = {
     "chromadb-compose-services": (
         "named in #19676 (comment 6624200387); N=2 G=2: the computed floor is 0, as the issue states"
@@ -107,6 +111,28 @@ PINNED_BY_DESIGN: dict[str, str] = {
     ),
     "browser-worker-one-manifest-21852": (
         "not named in #19676; pinned because its computed floor is below zero: N=5 G=10, 5 - 10 = -5"
+    ),
+    "ci-pool-setup-action-builtin-cache": (
+        "owner 2026-12-14: pinned, not computed, never lowered (#23154, #22110); 15 measured 2026-12-14"
+    ),
+    "ci-sidepiece-every-job-workflows": (
+        "owner 2026-12-14: pinned, not computed, never lowered (#23154, #22110); 83 measured 2026-12-14"
+    ),
+    "ci-sparse-checkout-cone-mode": (
+        "owner 2026-12-14: pinned, not computed, never lowered (#23154, #22110); 99 measured 2026-12-14"
+    ),
+    "ci-trusted-sidepiece-all-workflows": (
+        "owner 2026-12-14: pinned, not computed, never lowered (#23154, #22110); 82 measured 2026-12-14"
+    ),
+    "double-load-static-sources": (
+        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 4312 measured 2026-12-28"
+    ),
+    "import-cycle-edges": (
+        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 34558 measured 2026-12-27"
+    ),
+    "env-fallback-read-sites-18094": (
+        "shared constant: tools/lint/check_env_forks.py enforces FORK_READ_FLOOR in the pre-commit hook, so an "
+        "outgrown value must still be reported (#23800)"
     ),
 }
 
@@ -146,15 +172,26 @@ sys.stdout.write("\nREACH-BASE " + json.dumps({"counts": counts, "errors": error
 """
 
 
-def _git(*args: str, cwd: Path = REPO_ROOT) -> subprocess.CompletedProcess[str]:
+_GIT_TIMEOUT_S = 600
+_ARCHIVE_TIMEOUT_S = 600
+_MEASURE_TIMEOUT_S = 1800
+
+
+def _expired(what: str, limit: int) -> BaseUnavailable:
+    """The one typed error for a base-side command that outlived its limit (#20731, #21838)."""
+    return BaseUnavailable(f"{what} timed out after {limit} s; refusing to compute a floor without the base.")
+
+
+def _run(what: str, cmd: list[str], *, timeout: int, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    """``subprocess.run`` that turns a hang into ``BaseUnavailable`` naming *what* and the limit."""
     try:
-        return subprocess.run(
-            ["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=600, env=scrubbed_git_env()
-        )
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kwargs)
     except subprocess.TimeoutExpired as exc:
-        raise BaseUnavailable(
-            f"git {args[0]} timed out after 600 s; refusing to compute a floor without the base."
-        ) from exc
+        raise _expired(what, timeout) from exc
+
+
+def _git(*args: str, cwd: Path = REPO_ROOT) -> subprocess.CompletedProcess[str]:
+    return _run(f"git {args[0]}", ["git", "-C", str(cwd), *args], timeout=_GIT_TIMEOUT_S, env=scrubbed_git_env())
 
 
 def _cache_root() -> Path:
@@ -188,16 +225,34 @@ def _prune(root: Path, keep: Path) -> None:
             logger.warning("Reach base cache: could not prune %s: %s", old, exc)
 
 
+def _kill_if_running(proc: subprocess.Popen, expired: threading.Event) -> None:
+    """The archive timer's action: a process that already exited is not a timeout, so it is not flagged."""
+    if proc.poll() is None:
+        expired.set()
+        proc.kill()
+
+
 def _extract(sha: str, into: Path) -> None:
     """Materialise *sha* in *into* from ``git archive``; nothing is registered with git."""
+    expired = threading.Event()
     with subprocess.Popen(
         ["git", "-C", str(REPO_ROOT), "archive", "--format=tar", sha],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=scrubbed_git_env(),
     ) as proc:  # fmt: skip
         assert proc.stdout is not None
-        with tarfile.open(fileobj=proc.stdout, mode="r|") as archive:
-            archive.extractall(into, filter="data")
+        timer = threading.Timer(_ARCHIVE_TIMEOUT_S, _kill_if_running, (proc, expired))
+        timer.start()
+        try:
+            with tarfile.open(fileobj=proc.stdout, mode="r|") as archive:
+                archive.extractall(into, filter="data")
+        except (tarfile.TarError, EOFError, OSError):
+            if not expired.is_set():
+                raise
+        finally:
+            timer.cancel()
         stderr = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
+    if expired.is_set():
+        raise _expired(f"git archive {sha}", _ARCHIVE_TIMEOUT_S)
     if proc.returncode != 0:
         raise BaseUnavailable(f"git archive {sha} failed ({stderr.strip()}); no floor without the base.")
 
@@ -298,9 +353,10 @@ def _measure_at_base(reaches: list["Reach[Any]"]) -> None:
     """Measure every declaration in *reaches* with the base's own code, in one base process."""
     wanted = sorted({(r.module, _declaring_file(r)) for r in reaches})
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-    out = subprocess.run(
+    out = _run(
+        "the base measurement",
         [sys.executable, "-I", "-c", _MEASURE, str(base_tree()), json.dumps(wanted)],
-        cwd=base_tree(), capture_output=True, text=True, timeout=1800, env=env,
+        timeout=_MEASURE_TIMEOUT_S, cwd=base_tree(), env=env,
     )  # fmt: skip
     line = next((ln for ln in reversed(out.stdout.splitlines()) if ln.startswith("REACH-BASE ")), None)
     if line is None:
@@ -313,13 +369,13 @@ def _measure_at_base(reaches: list["Reach[Any]"]) -> None:
 
 
 def _unmeasured(same_module_as: "Reach[Any] | None" = None) -> list["Reach[Any]"]:
-    """Computed declarations the base has not been asked about yet; one module's, or all."""
+    """Declarations the base has not been asked about yet: one module's computed ones, or all it can bound."""
     from repo_tests._reach import REGISTRY  # noqa: PLC0415 - _reach imports this module
 
     return [
         r
         for r in REGISTRY.values()
-        if r.computed
+        if (r.computed or (same_module_as is None and r.bounded_by_base))
         and r.name not in _BASE_COUNT
         and r.name not in _BASE_FAILED
         and (same_module_as is None or r.module == same_module_as.module)
@@ -327,7 +383,7 @@ def _unmeasured(same_module_as: "Reach[Any] | None" = None) -> list["Reach[Any]"
 
 
 def prefetch_base() -> None:
-    """Measure every registered computed declaration in ONE base process.
+    """Measure every registered declaration the base can bound, computed or pinned, in ONE base process.
 
     For a caller that is about to read most floors (the CI half of ``reach_declarations_test``):
     one process imports the shared dependencies once, where a process per module would repeat them.
@@ -358,7 +414,8 @@ def base_population(reach: "Reach[Any]") -> int:
     if reach.name not in _BASE_COUNT:
         raise BaseUnavailable(
             f"[{reach.name}] the base has no declaration by this name ({_BASE_FAILED.get(reach.name)}): "
-            f"a guard new in this PR pins floor= until it lands, then the pin can go (#19676)."
+            f"a guard new in this PR pins floor= until it lands, then the pin can go "
+            f"once the computed floor reaches it (#19676, #23582)."
         )
     return _BASE_COUNT[reach.name]
 
@@ -377,7 +434,9 @@ def computed_floor(reach: "Reach[Any]") -> int:
 class BaseFloor:
     """Gives :class:`~repo_tests._reach.Reach` its ``floor``: the pinned one, or the base's."""
 
+    name: str
     pinned_floor: int
+    growth: int
     min_fraction: float | None
 
     @property
@@ -394,3 +453,29 @@ class BaseFloor:
     def computed(self) -> bool:
         """True for a count floor that nothing pinned: there is no constant to go stale."""
         return not self.pinned_floor and self.min_fraction is None
+
+    @property
+    def bounded_by_base(self) -> bool:
+        """True for a pin that is only a lower bound, because the base's floor can take over from it (#23800).
+
+        Not an equality pin (``growth=0``): there a new item is meant to be a deliberate edit of the number.
+        """
+        return self.pinned_floor > 0 and self.growth > 0 and self.name not in PINNED_BY_DESIGN
+
+    def base_bound(self) -> int | None:
+        """The floor the base gives a pinned declaration; None where the pin must be judged on its own.
+
+        None for a guard pinned by design, and where the base has no usable answer (a new guard, an unreadable
+        base). The caller then checks the pin against its window, so a missing base never passes a stale pin.
+        """
+        if not self.bounded_by_base:
+            return None
+        try:
+            return computed_floor(self)  # type: ignore[arg-type]
+        except BaseUnavailable as exc:
+            logger.warning("[%s] the pin is checked against its window alone: %s", self.name, exc)
+            return None
+
+    def effective_floor(self) -> int:
+        """The floor :meth:`verify_floor` holds the sweep to: never below the pin, and rising with the base (#23800)."""
+        return max(self.floor, self.base_bound() or 0)

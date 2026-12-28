@@ -186,7 +186,8 @@ def test_security_scope_still_covers_what_the_two_scans_read():
 
 
 @pytest.mark.parametrize(
-    "fname", ["python-paths.yml", "code-quality-paths.yml", "frontend-paths.yml", "docker-paths.yml"]
+    "fname",
+    ["python-paths.yml", "code-quality-paths.yml", "frontend-paths.yml", "docker-paths.yml", "satellite-paths.yml"],
 )
 def test_the_gate_filter_files_name_no_removed_workflow(fname):
     """A self-reference to a workflow that is gone matches nothing and reads as coverage."""

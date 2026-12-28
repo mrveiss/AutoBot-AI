@@ -14,6 +14,7 @@ import { ref, onMounted, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAgentRegistry, type SpecializedAgent } from '@/composables/useAgentRegistry'
 import { useAvailableModels } from '@/composables/useAvailableModels'
+import { BaseModal } from '@autobot/ui'
 import AgentSettingsPanel from '@/components/agents/AgentSettingsPanel.vue'
 import { useUserStore } from '@/stores/useUserStore'
 import { createLogger } from '@/utils/debugUtils'
@@ -65,7 +66,7 @@ const categoryList = computed(() => {
 
 const colorMap: Record<string, string> = {
   cyan: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900 dark:text-cyan-200',
-  red: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
+  red: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200', // canonical: ignore ds-error-red-text (a category, not an error)
   blue: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
   green: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
   yellow: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
@@ -156,7 +157,7 @@ onMounted(async () => {
           ]"
         >
           {{ $t('agent.registry.backendAgents') }}
-          <span v-if="summary" class="ml-1 text-xs text-tertiary">({{ summary.total }})</span>
+          <span v-if="summary" class="ml-1 text-xs text-autobot-text-tertiary">({{ summary.total }})</span>
         </button>
         <button
           @click="activeTab = 'specialized'"
@@ -168,7 +169,7 @@ onMounted(async () => {
           ]"
         >
           {{ $t('agent.registry.specializedAgents') }}
-          <span v-if="summary" class="ml-1 text-xs text-tertiary">({{ summary.total_specialized }})</span>
+          <span v-if="summary" class="ml-1 text-xs text-autobot-text-tertiary">({{ summary.total_specialized }})</span>
         </button>
         <button
           v-if="isAdmin"
@@ -190,7 +191,7 @@ onMounted(async () => {
       <!-- Loading State -->
       <div v-if="isLoading && backendAgents.length === 0 && activeTab !== 'settings'" class="flex items-center justify-center py-12">
         <div class="text-center">
-          <div class="animate-spin rounded-sm h-12 w-12 border-b-2 border-primary-600 mx-auto"></div>
+          <div class="animate-spin rounded-sm h-12 w-12 border-b-2 border-autobot-primary mx-auto"></div>
           <p class="text-secondary mt-4">{{ $t('agent.registry.loading') }}</p>
         </div>
       </div>
@@ -216,7 +217,7 @@ onMounted(async () => {
                   'ml-2 shrink-0 inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium',
                   agent.status === 'connected'
                     ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
-                    : 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200'
+                    : 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
                 ]"
               >
                 {{ agent.status }}
@@ -224,7 +225,7 @@ onMounted(async () => {
             </div>
             <div class="mt-3 space-y-1.5">
               <div class="flex items-center gap-2">
-                <label class="text-xs text-tertiary shrink-0">{{ $t('agent.registry.modelLabel', 'Model') }}</label>
+                <label class="text-xs text-autobot-text-tertiary shrink-0">{{ $t('agent.registry.modelLabel', 'Model') }}</label>
                 <select
                   v-if="availableModelNames.length > 0"
                   :value="agent.model"
@@ -244,11 +245,11 @@ onMounted(async () => {
                 >
                   {{ agent.model || $t('agent.registry.noModel') }}
                 </span>
-                <span v-if="isLoadingModels" class="text-xs text-tertiary animate-pulse">...</span>
+                <span v-if="isLoadingModels" class="text-xs text-autobot-text-tertiary animate-pulse">...</span>
               </div>
               <div class="flex items-center gap-2">
-                <span class="text-xs text-tertiary">P{{ agent.priority }}</span>
-                <span class="text-xs text-tertiary">{{ agent.config_source }}</span>
+                <span class="text-xs text-autobot-text-tertiary">P{{ agent.priority }}</span>
+                <span class="text-xs text-autobot-text-tertiary">{{ agent.config_source }}</span>
                 <span v-if="modelsHaveErrors" class="text-xs text-autobot-warning" :title="$t('agent.registry.providerErrors', { providers: providersErrored.join(', ') })">
                   {{ $t('agent.registry.someProvidersUnavailable', 'Some providers unavailable') }}
                 </span>
@@ -263,7 +264,7 @@ onMounted(async () => {
                 >
                   {{ task }}
                 </span>
-                <span v-if="agent.tasks.length > 3" class="text-[10px] text-tertiary">
+                <span v-if="agent.tasks.length > 3" class="text-[10px] text-autobot-text-tertiary">
                   {{ $t('agent.registry.moreCount', { count: agent.tasks.length - 3 }) }}
                 </span>
               </div>
@@ -348,12 +349,12 @@ onMounted(async () => {
                 >
                   {{ tool }}
                 </span>
-                <span v-if="agent.tools.length > 4" class="text-[10px] text-tertiary">
+                <span v-if="agent.tools.length > 4" class="text-[10px] text-autobot-text-tertiary">
                   {{ $t('agent.registry.moreCount', { count: agent.tools.length - 4 }) }}
                 </span>
               </div>
             </div>
-            <div class="mt-2 text-[10px] text-tertiary">
+            <div class="mt-2 text-[10px] text-autobot-text-tertiary">
               {{ agent.source_file }}
             </div>
           </div>
@@ -367,69 +368,54 @@ onMounted(async () => {
     </div>
 
     <!-- Agent Detail Modal -->
-    <Teleport to="body">
-      <div
-        v-if="showDetailModal"
-        class="fixed inset-0 z-50 flex items-center justify-center p-4"
-        @click.self="closeDetailModal"
-      >
-        <div class="fixed inset-0 bg-black/50"></div>
-        <div class="relative bg-card border border-default rounded-lg shadow-xl max-w-3xl w-full max-h-[80vh] overflow-hidden flex flex-col">
-          <!-- Modal Header -->
-          <div class="flex items-center justify-between px-6 py-4 border-b border-default">
-            <div v-if="selectedAgent" class="flex items-center gap-3">
-              <span
-                :class="[
-                  'inline-flex items-center px-2.5 py-1 rounded-sm text-xs font-medium',
-                  getColorClasses(selectedAgent.color)
-                ]"
-              >
-                {{ selectedAgent.model || $t('agent.registry.defaultModel') }}
-              </span>
-              <h3 class="text-lg font-semibold text-primary">{{ selectedAgent.name }}</h3>
-            </div>
-            <div v-else class="h-6 w-48 bg-autobot-bg-tertiary rounded animate-pulse"></div>
-            <button
-              @click="closeDetailModal"
-              class="text-secondary hover:text-primary"
-              :aria-label="$t('common.close')"
-            >
-              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
-          <!-- Modal Body -->
-          <div class="flex-1 overflow-y-auto px-6 py-4">
-            <div v-if="isLoadingDetail" class="flex items-center justify-center py-12">
-              <div class="animate-spin rounded-sm h-8 w-8 border-b-2 border-primary-600"></div>
-            </div>
-            <div v-else-if="selectedAgent" class="space-y-4">
-              <!-- Metadata -->
-              <div class="flex flex-wrap gap-2">
-                <span class="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200 capitalize">
-                  {{ selectedAgent.category }}
-                </span>
-                <span class="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-autobot-bg-tertiary text-autobot-text-secondary">
-                  {{ tierLabel(selectedAgent.tier) }}
-                </span>
-                <span v-for="tool in selectedAgent.tools" :key="tool"
-                  class="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-autobot-bg-tertiary text-autobot-text-secondary"
-                >
-                  {{ tool }}
-                </span>
-              </div>
-              <p class="text-xs text-tertiary">{{ selectedAgent.source_file }}</p>
-              <!-- System Prompt -->
-              <div class="mt-4">
-                <h4 class="text-sm font-medium text-primary mb-2">{{ $t('agent.registry.systemPrompt') }}</h4>
-                <pre class="text-xs text-secondary bg-autobot-bg-surface rounded p-4 overflow-x-auto whitespace-pre-wrap max-h-96 overflow-y-auto">{{ selectedAgent.system_prompt }}</pre>
-              </div>
-            </div>
-          </div>
+    <BaseModal
+      :model-value="showDetailModal"
+      :title="selectedAgent?.name ?? ''"
+      width="48rem"
+      scrollable
+      :close-label="$t('common.close')"
+      @update:model-value="closeDetailModal"
+    >
+      <template #title>
+        <span v-if="selectedAgent" class="text-lg font-semibold text-primary">{{ selectedAgent.name }}</span>
+        <span v-else class="inline-block h-6 w-48 bg-autobot-bg-tertiary rounded animate-pulse align-middle"></span>
+      </template>
+      <template v-if="selectedAgent" #subtitle>
+        <span
+          :class="[
+            'inline-flex items-center px-2.5 py-1 rounded-sm text-xs font-medium',
+            getColorClasses(selectedAgent.color)
+          ]"
+        >
+          {{ selectedAgent.model || $t('agent.registry.defaultModel') }}
+        </span>
+      </template>
+      <div v-if="isLoadingDetail" class="flex items-center justify-center py-12">
+        <div class="animate-spin rounded-sm h-8 w-8 border-b-2 border-autobot-primary"></div>
+      </div>
+      <div v-else-if="selectedAgent" class="space-y-4">
+        <!-- Metadata -->
+        <div class="flex flex-wrap gap-2">
+          <span class="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200 capitalize">
+            {{ selectedAgent.category }}
+          </span>
+          <span class="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-autobot-bg-tertiary text-autobot-text-secondary">
+            {{ tierLabel(selectedAgent.tier) }}
+          </span>
+          <span v-for="tool in selectedAgent.tools" :key="tool"
+            class="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-autobot-bg-tertiary text-autobot-text-secondary"
+          >
+            {{ tool }}
+          </span>
+        </div>
+        <p class="text-xs text-autobot-text-tertiary">{{ selectedAgent.source_file }}</p>
+        <!-- System Prompt -->
+        <div class="mt-4">
+          <h4 class="text-sm font-medium text-primary mb-2">{{ $t('agent.registry.systemPrompt') }}</h4>
+          <pre class="text-xs text-secondary bg-autobot-bg-surface rounded p-4 overflow-x-auto whitespace-pre-wrap max-h-96 overflow-y-auto">{{ selectedAgent.system_prompt }}</pre>
         </div>
       </div>
-    </Teleport>
+    </BaseModal>
   </div>
 </template>
 

@@ -272,3 +272,24 @@ async def test_load_plugin_endpoint_unloads_a_plugin_whose_activation_fails():
     assert failed.value.status_code == 500  # the error boundary turns the activation failure into a 500
     assert "PLUGIN_LOAD" in str(failed.value.detail)
     loader.unload_plugin.assert_awaited_once_with("test-plugin")
+
+
+@pytest.mark.parametrize("failed_once, expects_restart", [(True, True), (False, False)])
+@pytest.mark.asyncio
+async def test_a_load_that_failed_for_good_says_a_worker_restart_is_required(failed_once, expects_restart):
+    """#22946: a plugin whose file already failed once never runs again in this process; the response says so."""
+    from autobot_shared.plugin_sdk.capabilities import PluginCapability, TrustTier
+
+    loader, manifest, _ = _make_load_endpoint_mocks(TrustTier.COMMUNITY, [PluginCapability.KB_READ])
+    manifest.entry_point = "planted.entry.main"
+    loader.load_plugin = AsyncMock(return_value=None)
+
+    with (
+        patch("plugin_manager.get_plugin_loader", return_value=loader),
+        patch("plugin_manager.require_enabled", new=AsyncMock()),
+        patch("plugin_manager.is_failed_file_load", return_value=failed_once),
+        pytest.raises(HTTPException) as raised,
+    ):
+        await load_plugin(plugin_name="test-plugin", config=None, admin_check=True)
+
+    assert ("restart is required" in raised.value.detail) is expects_restart

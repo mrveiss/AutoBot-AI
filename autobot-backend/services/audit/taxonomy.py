@@ -77,10 +77,14 @@ class AuditAction(str, Enum):
     KNOWLEDGE_WIPE_REFRESH = "knowledge.wipe.refresh"  # #21048: a pending wipe plan re-proposed; nothing deleted
     KNOWLEDGE_CLAUDE_MD_REINDEX_REFRESH = "knowledge.claude_md_reindex.refresh"  # #21383: a pending plan re-proposed
     KNOWLEDGE_CLAUDE_MD_REINDEX = "knowledge.claude_md_reindex"  # #21383: CLAUDE.md chunks deleted after an approval
+    TRANSCRIBER_STORE_RELOCATE = "transcriber_store.relocate"  # #23526: a transcriber store copied after an approval
+    TRANSCRIBER_LEFTOVER_AUDIO_REMOVE = "transcriber_leftover_audio.remove"  # #23906: approved removal
+    USER_EMAIL_NORMALIZE_REWRITE = "user.email_normalize_rewrite"  # #18395: legacy emails rewritten after an approval
     KNOWLEDGE_COLLECTION_DELETE = "knowledge.collection.delete"  # #21383: a collection deleted after an approval
     KNOWLEDGE_COLLECTION_DELETE_REFRESH = "knowledge.collection.delete.refresh"  # #21383: pending plan re-proposed
     KNOWLEDGE_COLLECTION_BULK_DELETE = "knowledge.collection.bulk_delete"  # #21383: a collection's facts deleted
     KNOWLEDGE_COLLECTION_BULK_DELETE_REFRESH = "knowledge.collection.bulk_delete.refresh"  # #21383: plan re-proposed
+    KNOWLEDGE_CATEGORY_STALE_IDS_DROP = "knowledge.category_stale_ids.drop"  # #22223: stale category ids dropped
     API_KEY_CREATE = "api_key.create"  # pragma: allowlist secret -- an action name, not a key
     API_KEY_REVOKE = "api_key.revoke"  # pragma: allowlist secret -- an action name, not a key
     USER_CREATE = "user.create"
@@ -110,6 +114,8 @@ class AuditAction(str, Enum):
     ELEVATION_EXECUTE = "elevation.execute"  # #18716
     CONFIG_UPDATE = "config.update"  # #18716: was config.change; the writers and the dashboard say update
     ADMIN_ACTION = "admin.action"
+    AUDIT_INTEGRITY_FAILED = "audit.integrity_failed"  # #22005: a verification of the audit chain found a fault
+    AUDIT_GUARD_MISSING = "audit.guard_missing"  # #22004: a trigger that protects stored audit rows is not active
     VERIFIER_DEGRADED = "verifier.degraded"  # #21844: an action ran with no verifier reading
     CHAT_INVALID_TOOL_CALLS_ABORT = (
         "chat.invalid_tool_calls_abort"  # #22249: a turn stopped after repeated invalid tool calls
@@ -167,8 +173,10 @@ class AuditAction(str, Enum):
     CODE_DRIFT_PRUNE = "code.drift_prune"  # #22082: an admin removed git-proven removed_from_source files
     CODE_SYNC_STALE_FILES_CLEANUP = "code_sync.stale_files.cleanup"  # #22033: approved removal of old code-sync copies
     CONVERSATION_FILE_CLEANUP = "conversation_file.cleanup"
+    DATA_STORAGE_CLEANUP = "data_storage.cleanup"  # #23984: an admin removes stored reports, scans or old backups
     CONVERSATION_FILE_CLEANUP_RESET = "conversation_file.cleanup_reset"
     CODE_SOURCE_RUN_RECORD_CLEANUP = "code_source.run_record_cleanup"  # #21417: approved run-record removal
+    CODE_SOURCE_GRAPH_CLEANUP = "code_source.graph_cleanup"  # #23514: approved removal of a deleted source's graph
     WORKFLOW_GRANT_REMAP_PROPOSED = (
         "workflow.grant_remap_proposed"  # #22180: username-keyed grants proposed for a rewrite
     )
@@ -178,6 +186,7 @@ class AuditAction(str, Enum):
     )
     BUDGET_CHAT_REFUSED = "budget.chat_refused"  # #20589 chat over a budget
     LLC_PROJECT_BACKFILL = "llc.project_backfill"  # #18978: an approved project backfill assigned projects
+    LLC_CODE_SOURCE_REMOVAL_RETRY = "llc.code_source_removal.retry"  # #22642: approved retry of stuck removals
     # #21136: heartbeat control routes record the verified principal who paused, resumed or terminated an agent.
     AGENT_PAUSE = "agent.pause"
     AGENT_RESUME = "agent.resume"

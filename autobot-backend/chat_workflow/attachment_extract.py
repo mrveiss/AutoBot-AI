@@ -24,7 +24,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
-from chat_workflow import limits
+import chat_workflow.limits as limits
 
 
 class ExtractorBusy(RuntimeError):

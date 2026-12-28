@@ -188,6 +188,8 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { heartbeatFailureText } from './heartbeatFailureText'
 
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
@@ -198,6 +200,7 @@ import { createDateFormatter } from '@/utils/formatHelpers'
 import { actorLabel } from '@/utils/displayName'
 import { MANUAL_PAUSE_BODY, MANUAL_WAKEUP_BODY, useHeartbeatReasons } from '@/composables/useHeartbeatReasons'
 const logger = createLogger('HeartbeatPanel')
+const { t } = useI18n()
 const { reasonLabel } = useHeartbeatReasons()
 const { subscribe, unsubscribe } = useEventBus()
 interface HeartbeatConfig {
@@ -314,21 +317,9 @@ onUnmounted(() => {
 
 const API_BASE = '/api/heartbeat'
 
-// Base URL + auth resolved by apiClient (#12363). rawRequest preserves the exact
-// status/text error shape and 204→null contract the panel relies on.
-async function apiFetch(
-  path: string,
-  init?: { method?: string; body?: unknown },
-): Promise<unknown> {
-  const resp = await apiClient.rawRequest(`${API_BASE}${path}`, {
-    method: init?.method ?? 'GET',
-    body: init?.body,
-  })
-  if (!resp.ok) {
-    const text = await resp.text()
-    throw new Error(`${resp.status}: ${text}`)
-  }
-  return resp.status === 204 ? null : resp.json()
+// Base URL, auth and the typed HttpError (status + the server's `detail`) come from the canonical apiClient (#12363, #22186).
+function failureText(err: unknown): string {
+  return heartbeatFailureText(err, t)
 }
 
 async function loadData(): Promise<void> {
@@ -337,9 +328,9 @@ async function loadData(): Promise<void> {
   error.value = null
   try {
     const [cfgRes, runsRes, wakeupsRes] = await Promise.all([
-      apiFetch(`/${agentId.value}/config`),
-      apiFetch(`/${agentId.value}/runs?limit=20`),
-      apiFetch(`/${agentId.value}/wakeup`),
+      apiClient.get(`${API_BASE}/${agentId.value}/config`),
+      apiClient.get(`${API_BASE}/${agentId.value}/runs?limit=20`),
+      apiClient.get(`${API_BASE}/${agentId.value}/wakeup`),
     ])
     config.value = cfgRes as HeartbeatConfig
     runs.value = runsRes as HeartbeatRun[]
@@ -348,7 +339,7 @@ async function loadData(): Promise<void> {
     editInterval.value = config.value.heartbeat_interval_seconds
     editMaxDuration.value = config.value.max_run_duration_seconds
   } catch (err) {
-    error.value = String(err)
+    error.value = failureText(err)
     logger.error('Failed to load heartbeat data', err)
   } finally {
     loading.value = false
@@ -360,17 +351,14 @@ async function saveConfig(): Promise<void> {
   saving.value = true
   error.value = null
   try {
-    const updated = await apiFetch(`/${agentId.value}/config`, {
-      method: 'PUT',
-      body: {
-        heartbeat_enabled: editEnabled.value,
-        heartbeat_interval_seconds: editInterval.value,
-        max_run_duration_seconds: editMaxDuration.value,
-      },
+    const updated = await apiClient.put(`${API_BASE}/${agentId.value}/config`, {
+      heartbeat_enabled: editEnabled.value,
+      heartbeat_interval_seconds: editInterval.value,
+      max_run_duration_seconds: editMaxDuration.value,
     })
     config.value = updated as HeartbeatConfig
   } catch (err) {
-    error.value = String(err)
+    error.value = failureText(err)
   } finally {
     saving.value = false
   }
@@ -381,12 +369,12 @@ async function triggerManual(): Promise<void> {
   triggering.value = true
   error.value = null
   try {
-    await apiFetch(`/${agentId.value}/trigger`, { method: 'POST' })
+    await apiClient.post(`${API_BASE}/${agentId.value}/trigger`)
     // Refresh will happen automatically via heartbeat_run_started live event;
     // load immediately to reflect the queued status while we wait.
     void loadData()
   } catch (err) {
-    error.value = String(err)
+    error.value = failureText(err)
   } finally {
     triggering.value = false
   }
@@ -397,11 +385,11 @@ async function queueWakeup(): Promise<void> {
   queueing.value = true
   error.value = null
   try {
-    await apiFetch(`/${agentId.value}/wakeup`, { method: 'POST', body: MANUAL_WAKEUP_BODY })
-    const wakeupsRes = await apiFetch(`/${agentId.value}/wakeup`)
+    await apiClient.post(`${API_BASE}/${agentId.value}/wakeup`, MANUAL_WAKEUP_BODY)
+    const wakeupsRes = await apiClient.get(`${API_BASE}/${agentId.value}/wakeup`)
     pendingWakeups.value = wakeupsRes as WakeupRequest[]
   } catch (err) {
-    error.value = String(err)
+    error.value = failureText(err)
   } finally {
     queueing.value = false
   }
@@ -412,10 +400,10 @@ async function pauseAgent(): Promise<void> {
   pausing.value = true
   error.value = null
   try {
-    const updated = await apiFetch(`/${agentId.value}/pause`, { method: 'POST', body: MANUAL_PAUSE_BODY })
+    const updated = await apiClient.post(`${API_BASE}/${agentId.value}/pause`, MANUAL_PAUSE_BODY)
     config.value = updated as HeartbeatConfig
   } catch (err) {
-    error.value = String(err)
+    error.value = failureText(err)
   } finally {
     pausing.value = false
   }
@@ -426,10 +414,10 @@ async function resumeAgent(): Promise<void> {
   resuming.value = true
   error.value = null
   try {
-    const updated = await apiFetch(`/${agentId.value}/resume`, { method: 'POST' })
+    const updated = await apiClient.post(`${API_BASE}/${agentId.value}/resume`)
     config.value = updated as HeartbeatConfig
   } catch (err) {
-    error.value = String(err)
+    error.value = failureText(err)
   } finally {
     resuming.value = false
   }
@@ -501,22 +489,22 @@ function statusClass(status: string): string {
 }
 .agent-selector input {
   background: var(--bg-input);
-  border: 1px solid var(--border, var(--hbpanel-border));
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-default);
   color: inherit;
   padding: var(--spacing-1) var(--spacing-2);
   width: 200px;
 }
 .error-banner {
-  background: rgba(239, 68, 68, 0.15);
-  border: 1px solid rgba(239, 68, 68, 0.4);
+  background: var(--bad-bg);
+  border: var(--pill-b);
   border-radius: var(--radius-md);
-  color: var(--hbpanel-error-text);
+  color: var(--bad-fg);
   padding: var(--spacing-2) var(--spacing-3);
 }
 .card {
   background: var(--bg-card);
-  border: 1px solid var(--border, var(--hbpanel-border));
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
   padding: var(--spacing-4);
 }
@@ -551,7 +539,7 @@ function statusClass(status: string): string {
   align-items: center;
   gap: var(--spacing-3);
   flex-wrap: wrap;
-  border-top: 1px solid var(--border, var(--hbpanel-border));
+  border-top: 1px solid var(--border-default);
   padding-top: var(--spacing-3);
 }
 .toggle-label {
@@ -572,7 +560,7 @@ function statusClass(status: string): string {
 .interval-input input {
   width: 70px;
   background: var(--bg-input);
-  border: 1px solid var(--border, var(--hbpanel-border));
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-default);
   color: inherit;
   padding: var(--spacing-micro-3) var(--spacing-micro-5);
@@ -586,17 +574,17 @@ function statusClass(status: string): string {
   text-align: left;
   color: var(--text-secondary);
   padding: var(--spacing-micro-4) var(--spacing-2);
-  border-bottom: 1px solid var(--border, var(--hbpanel-border));
+  border-bottom: 1px solid var(--border-default);
 }
 .data-table td {
   padding: 0.35rem var(--spacing-2);
-  border-bottom: 1px solid rgba(51, 65, 85, 0.4);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .run-row {
   cursor: pointer;
 }
 .run-row:hover td {
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--bg-tertiary);
 }
 .chevron {
   text-align: right;
@@ -613,7 +601,7 @@ function statusClass(status: string): string {
   gap: var(--spacing-1);
 }
 .error-message {
-  color: var(--hbpanel-error-text);
+  color: var(--alert-text);
   margin-bottom: var(--spacing-2);
 }
 .event-row {
@@ -627,7 +615,7 @@ function statusClass(status: string): string {
 }
 .event-type {
   font-weight: 600;
-  color: var(--color-info);
+  color: var(--info-fg);
   flex-shrink: 0;
 }
 .event-msg {
@@ -645,10 +633,10 @@ function statusClass(status: string): string {
   padding: 0.1rem var(--spacing-micro-5);
 }
 button {
-  background: var(--bg-btn, var(--hbpanel-btn-bg));
-  border: 1px solid var(--border, var(--hbpanel-btn-border));
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-default);
-  color: inherit;
+  color: var(--text-primary);
   cursor: pointer;
   font-size: 0.8rem;
   padding: var(--spacing-micro-4) 0.6rem;
@@ -659,43 +647,19 @@ button:disabled {
   opacity: 0.5;
 }
 button:not(:disabled):hover {
-  background: var(--bg-btn-hover, var(--hbpanel-btn-hover-bg));
+  background: var(--bg-tertiary);
 }
 .btn-load,
-.btn-save {
+.btn-save,
+.btn-trigger {
   background: var(--color-primary);
   border-color: var(--color-primary);
+  color: var(--text-on-primary);
 }
 .btn-load:not(:disabled):hover,
-.btn-save:not(:disabled):hover {
-  filter: brightness(0.9);
-}
-.btn-trigger {
-  background: var(--color-success);
-  border-color: var(--color-success);
-}
+.btn-save:not(:disabled):hover,
 .btn-trigger:not(:disabled):hover {
-  filter: brightness(0.9);
-}
-.btn-queue {
-  background: var(--color-info);
-  border-color: var(--color-info);
-}
-.btn-pause {
-  background: rgba(249, 115, 22, 0.25);
-  border-color: rgba(249, 115, 22, 0.6);
-  color: var(--hbpanel-orange-text);
-}
-.btn-pause:not(:disabled):hover {
-  background: rgba(249, 115, 22, 0.4);
-}
-.btn-resume {
-  background: rgba(16, 185, 129, 0.2);
-  border-color: rgba(16, 185, 129, 0.5);
-  color: var(--hbpanel-success-text);
-}
-.btn-resume:not(:disabled):hover {
-  background: rgba(16, 185, 129, 0.35);
+  background: var(--color-primary-hover);
 }
 .btn-sm {
   font-size: var(--text-xs);
@@ -708,10 +672,10 @@ button:not(:disabled):hover {
   padding: 0.1rem 0.45rem;
   text-transform: uppercase;
 }
-.badge-green { background: rgba(16, 185, 129, 0.2); color: var(--hbpanel-success-text); }
-.badge-gray { background: rgba(100, 116, 139, 0.2); color: var(--hbpanel-neutral-text); }
-.badge-blue { background: rgba(59, 130, 246, 0.2); color: var(--hbpanel-info-text); }
-.badge-yellow { background: rgba(234, 179, 8, 0.2); color: var(--hbpanel-warning-text); }
-.badge-red { background: rgba(239, 68, 68, 0.2); color: var(--hbpanel-danger-text); }
-.badge-orange { background: rgba(249, 115, 22, 0.2); color: var(--hbpanel-orange-text); }
+.badge-green { background: var(--ok-bg); color: var(--ok-fg); }
+.badge-gray { background: var(--idle-bg); color: var(--idle-fg); }
+.badge-blue { background: var(--info-bg); color: var(--info-fg); }
+.badge-yellow { background: var(--warn-bg); color: var(--warn-fg); }
+.badge-red { background: var(--bad-bg); color: var(--bad-fg); }
+.badge-orange { background: var(--warn-bg); color: var(--warn-fg); }
 </style>

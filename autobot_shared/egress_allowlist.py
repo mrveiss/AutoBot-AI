@@ -47,12 +47,14 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import re
+import threading
 import time
 from typing import Awaitable, Callable, Iterable, Optional
 from urllib.parse import urlparse
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.url_safety import embedded_ipv4
 
 logger = get_logger(__name__)
 
@@ -65,9 +67,13 @@ EGRESS_PROVIDER_TIMEOUT_S: int = env_int("AUTOBOT_EGRESS_PROVIDER_TIMEOUT_S", 5)
 _DEFAULT_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443}
 
 OriginProvider = Callable[[], Awaitable[Iterable[str]]]
+OriginSource = Callable[[], Iterable[str]]
 
 _providers: list[OriginProvider] = []
-_cache: tuple[float, frozenset[str]] | None = None
+_sources: list[OriginSource] = []  # sync, in-memory, uncached: read on every check (#23502)
+_cache: tuple[float, frozenset[str], bool] | None = None  # (expiry, provider origins, every provider answered)
+_generation = 0  # bumped by every registration/invalidation; a refresh that straddles a bump is not cached
+_state_lock = threading.Lock()  # guards the cache publish and every mutation; invalidation can come from any thread
 
 
 def normalize_origin(url: object) -> Optional[str]:
@@ -95,15 +101,19 @@ _ALWAYS_REFUSED_HOSTS = frozenset(ipaddress.ip_address(h) for h in ("169.254.169
 
 
 def _never_internal(origin: str) -> bool:
-    """True for a literal link-local, cloud-metadata or unspecified host (loopback stays: single-host default)."""
+    """True for a literal link-local, cloud-metadata or unspecified host (loopback stays: single-host default).
+
+    Also when the address is one of those written as another IPv6 encoding of an IPv4 address (#18261): the
+    shared :func:`embedded_ipv4` (mapped, NAT64, compat, Teredo) and 6to4. The zone id is dropped first, as
+    ``IPv6Address`` equality includes it.
+    """
     host = origin.split("://", 1)[1].rsplit(":", 1)[0].strip("[]")
     try:
-        ip = ipaddress.ip_address(host)
+        ip = ipaddress.ip_address(host.split("%", 1)[0])
     except ValueError:
         return False  # a DNS name: not resolved here (#18199)
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped  # ::ffff:169.254.169.254 is not is_link_local until unwrapped
-    return ip.is_link_local or ip.is_unspecified or ip in _ALWAYS_REFUSED_HOSTS
+    candidates = [ip, embedded_ipv4(ip), getattr(ip, "sixtofour", None)]
+    return any(c.is_link_local or c.is_unspecified or c in _ALWAYS_REFUSED_HOSTS for c in candidates if c is not None)
 
 
 def _normalized(urls: Iterable[object]) -> frozenset[str]:
@@ -159,7 +169,8 @@ def _server_called_urls() -> list[str]:
     ``vm.browser`` on ``port.vnc``; the websockify call is ``wss://``, so both schemes), and
     ``api/monitoring.py`` Alertmanager queries (``ServiceURLs.ALERTMANAGER_API``), the SLM event websocket
     (``config.slm_url`` with the scheme mapped http->ws, https->wss), and the local LLM servers the provider
-    health probes call (``config.llm.lmstudio_host`` and ``config.vllm_host``, both full URLs).
+    health probes call (``config.llm.lmstudio_host`` and ``config.vllm_host``, both full URLs) and the GPU Ollama chat
+    routing target (``config.llm.ollama_gpu_endpoint``).
     Prometheus is deliberately absent: its host is derived two ways (``vm.main`` vs ``REDIS_VM_IP``), pending #18326.
     """
     from autobot_shared.deployment_profile import try_frontend_url
@@ -177,12 +188,63 @@ def _server_called_urls() -> list[str]:
         _ws_scheme(config.slm_url),
         config.llm.lmstudio_host,
         config.vllm_host,
+        config.llm.ollama_gpu_endpoint,  # GPU-routed chat Ollama (#1070); '' when unset is dropped
     ]
 
 
+def _source_origins() -> frozenset[str]:
+    """Origins of every registered sync source, read now; a raising source loses only its own (fails closed)."""
+    with _state_lock:
+        sources = list(_sources)
+    found: set[str] = set()
+    for source in sources:
+        try:
+            found |= _normalized(source())
+        except Exception:
+            logger.warning("Internal-origin source %r failed; its origins are not admitted", source, exc_info=True)
+    return frozenset(found)
+
+
 def static_internal_origins() -> frozenset[str]:
-    """Origins derived from the SSOT, recomputed on every call (config may reload)."""
-    return _normalized(_ssot_service_urls())
+    """Origins derived from the SSOT plus the sync sources, recomputed on every call (config may reload)."""
+    return _normalized(_ssot_service_urls()) | _source_origins()
+
+
+def internal_origins_snapshot() -> frozenset[str]:
+    """Static SSOT origins plus the last cached provider origins, without awaiting (#20144).
+
+    For a synchronous send-time check running on a client library's own thread, where the async
+    provider refresh cannot be driven. A stale cache entry is used as-is (never refreshed here);
+    an empty cache means no provider origins are known yet, so only the static set is returned.
+    """
+    cache = _cache
+    cached = cache[1] if cache is not None else frozenset()
+    return static_internal_origins() | cached
+
+
+def internal_origins_snapshot_if_complete() -> frozenset[str] | None:
+    """:func:`internal_origins_snapshot`, or ``None`` when provider coverage is unknown (#19822).
+
+    Reads the cache once, so the completeness verdict and the origins come from the same state (a check-then-read
+    pair could straddle an invalidation). ``None`` while providers are registered and the cache is cold, or when
+    the last refresh lost a provider: a caller that must not admit an unlisted destination refuses on ``None``.
+    """
+    cache = _cache
+    if cache is None and _providers:
+        return None
+    if cache is not None and not cache[2]:
+        return None
+    return static_internal_origins() | (cache[1] if cache is not None else frozenset())
+
+
+def internal_origin_cache_warm() -> bool:
+    """False while providers are registered but their origins are not cached (cold after an invalidation).
+
+    A sync caller that needs the full internal set must refuse while this is False: the snapshot then lacks
+    the provider origins and would treat them as unknown. No providers means nothing is missing (#19822).
+    """
+    cache = _cache
+    return (cache is not None and cache[2]) or (cache is None and not _providers)
 
 
 def register_internal_origin_provider(provider: OriginProvider) -> None:
@@ -190,16 +252,36 @@ def register_internal_origin_provider(provider: OriginProvider) -> None:
 
     Registering invalidates the cache so the new provider is consulted at once.
     """
-    global _cache
-    if provider not in _providers:
-        _providers.append(provider)
-    _cache = None
+    global _cache, _generation
+    with _state_lock:
+        if provider not in _providers:
+            _providers.append(provider)
+        _cache = None
+        _generation += 1
+
+
+def register_internal_origin_source(source: OriginSource) -> None:
+    """Add a synchronous callable yielding extra internal URLs/origins from in-memory state (no I/O).
+
+    Unlike a provider it is never cached: :func:`static_internal_origins` calls it on every check, so a change
+    in its source is seen at once. It does not touch the provider cache or its completeness flag.
+
+    Contract: a source reads memory only. It does no I/O and never blocks, because it runs inline on every
+    egress check, with no timeout (a provider has one). Anything slower belongs in a provider.
+    Note that :func:`reset_internal_origin_state` drops every source, so a test that resets re-registers
+    what it needs.
+    """
+    with _state_lock:
+        if source not in _sources:
+            _sources.append(source)
 
 
 def invalidate_internal_origin_cache() -> None:
     """Drop the cached provider origins so the next check re-runs the providers (a provider's source changed)."""
-    global _cache
-    _cache = None
+    global _cache, _generation
+    with _state_lock:
+        _cache = None
+        _generation += 1
 
 
 async def _provider_origins() -> frozenset[str]:
@@ -207,14 +289,22 @@ async def _provider_origins() -> frozenset[str]:
     now = time.monotonic()
     if _cache is not None and now < _cache[0]:
         return _cache[1]
+    started_at = _generation
     found: set[str] = set()
+    complete = True
     for provider in list(_providers):
         try:
             found |= _normalized(await asyncio.wait_for(provider(), EGRESS_PROVIDER_TIMEOUT_S))
         except Exception:
+            complete = False
             logger.warning("Internal-origin provider %r failed; static origins only", provider, exc_info=True)
     result = frozenset(found)
-    _cache = (now + EGRESS_INTERNAL_ORIGINS_TTL_S, result)
+    # A registration or invalidation during the awaits above makes this result stale: the caller may use
+    # it, but the cache stays cold so the next check re-runs the providers (fail closed meanwhile). The
+    # check and the assignment share ``_state_lock`` with the mutators, which may run on another thread.
+    with _state_lock:
+        if _generation == started_at:
+            _cache = (now + EGRESS_INTERNAL_ORIGINS_TTL_S, result, complete)
     return result
 
 
@@ -262,7 +352,10 @@ async def is_internal_origin(url: str) -> bool:
 
 
 def reset_internal_origin_state() -> None:
-    """Drop providers and the cache (test isolation)."""
-    global _cache
-    _providers.clear()
-    _cache = None
+    """Drop providers, sources and the cache (test isolation)."""
+    global _cache, _generation
+    with _state_lock:
+        _providers.clear()
+        _sources.clear()
+        _cache = None
+        _generation += 1

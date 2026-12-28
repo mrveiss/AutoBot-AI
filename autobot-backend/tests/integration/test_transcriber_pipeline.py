@@ -56,7 +56,7 @@ async def test_service_availability():
 
     # Language detection degrades to None for a missing audio file.
     result = await detect_audio_language(audio_path="/nonexistent/sample_lv.wav", filename_hint="sample_lv.wav")
-    assert result in ["lv", "en", None]
+    assert result is None  # #22302: a missing file has no decision (DetectedLanguage otherwise)
 
 
 @pytest.mark.asyncio
@@ -139,6 +139,8 @@ async def test_process_recording_blocks_path_outside_upload_dir(
     with pytest.raises(ValueError):
         await orchestrator.process_recording(recording_id)
 
-    # Validation failure is a caller error: the recording stays pending.
+    # The refusal is recorded on the recording, so it does not wait forever as pending.
     recording = await transcriber_db.get_recording(recording_id)
-    assert recording["status"] == RecordingStatus.PENDING.value
+    assert recording["status"] == RecordingStatus.ERROR.value
+    assert recording["failure_stage"] == "ValueError"
+    assert recording["failure_reason"] and "/nonexistent" not in recording["failure_reason"]

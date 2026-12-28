@@ -25,7 +25,7 @@ import pytest
 
 # Add parent directories to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent / "autobot_shared"))
+# autobot_shared/ itself never goes in front: its user_management would shadow the SLM's own package (#23533)
 
 # Capture REAL FastAPI objects before any test stubs can shadow sys.modules["fastapi"].
 # Later tests that stub fastapi with a MagicMock will otherwise break the route-ordering
@@ -601,7 +601,7 @@ def test_ldap_login_success_writes_audit_log():
 
     login_data = MagicMock()
     login_data.username = "ldapuser"
-    login_data.password = "secret"  # nosec B106
+    login_data.password = "secret"  # nosec B106  # test value
     login_data.provider_id = fake_provider_id
 
     response = MagicMock()
@@ -642,7 +642,7 @@ def test_ldap_login_failure_writes_audit_log():
 
     login_data = MagicMock()
     login_data.username = "ldapuser"
-    login_data.password = "wrongpass"  # nosec B106
+    login_data.password = "wrongpass"  # nosec B106  # test value
     login_data.provider_id = fake_provider_id
 
     response = MagicMock()
@@ -751,7 +751,7 @@ def test_ldap_login_succeeds_even_when_audit_db_fails():
 
     login_data = MagicMock()
     login_data.username = "ldapuser"
-    login_data.password = "secret"  # nosec B106
+    login_data.password = "secret"  # nosec B106  # test value
     login_data.provider_id = fake_provider_id
 
     response = MagicMock()

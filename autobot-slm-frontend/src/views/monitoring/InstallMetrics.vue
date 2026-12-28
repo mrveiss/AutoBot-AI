@@ -55,6 +55,7 @@
 </template>
 
 <script setup lang="ts">
+import { INSTALL_METRICS_POLL_INTERVAL_MS } from '@/constants/monitoring'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseAlert, BaseButton, BaseSpinner, EmptyState, PollingPausedAlert } from '@autobot/ui'
@@ -74,7 +75,7 @@ import InstallMetricsOverview from '@/components/monitoring/install/InstallMetri
 type LoadState = 'loading' | 'ready' | 'unavailable' | 'unauthorised'
 
 const NS = 'monitoring.installMetrics'
-const POLL_INTERVAL_MS = 15000
+const POLL_INTERVAL_MS = INSTALL_METRICS_POLL_INTERVAL_MS
 const { t } = useI18n()
 const api = useInstallMetricsApi()
 

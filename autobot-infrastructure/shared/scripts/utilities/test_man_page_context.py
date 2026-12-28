@@ -15,9 +15,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Add project root to Python path
-project_root = Path(__file__).resolve().parent.parent.parent
-sys.path.insert(0, str(project_root))
+# A backend tool (#18289): the backend and the repository root (for `autobot_shared`) go on its
+# path, so it runs from any directory with no PYTHONPATH.
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
+    if str(_root) not in sys.path:
+        sys.path.insert(0, str(_root))
 
 from utils.system_context import (
     generate_unique_key,
@@ -135,7 +138,7 @@ async def _store_and_verify_fact(kb_v2, content: str, metadata: dict) -> int:
         logger.info(f"✓ Fact ID: {fact_id}")
 
         logger.info("\n5. Verifying stored fact...")
-        stored_fact = await kb_v2.get_fact(fact_id)
+        stored_fact = await asyncio.to_thread(kb_v2.get_fact, fact_id)
 
         if stored_fact:
             logger.info("✓ Fact retrieved successfully")
@@ -163,13 +166,12 @@ async def test_single_man_page(command="ls", section="1"):
 
     try:
         # Initialize Knowledge Base V2
-        from knowledge_base import KnowledgeBase
+        from knowledge_factory import get_knowledge_base_async, skip_legacy_adoption_in_this_process
 
         logger.info("\n1. Initializing Knowledge Base V2...")
-        kb_v2 = KnowledgeBase()
-        await kb_v2.initialize()
-
-        if not kb_v2.initialized:
+        skip_legacy_adoption_in_this_process()
+        kb_v2 = await get_knowledge_base_async()
+        if kb_v2 is None:
             logger.error("✗ Knowledge Base V2 initialization failed")
             return 1
 

@@ -627,7 +627,7 @@ class TestContextGeneratorEnabled:
         return mock_r
 
     def _mock_llm_response(self, text):
-        resp = MagicMock()
+        resp = MagicMock(error=None)  # a successful LLMResponse carries no error (#21917)
         resp.content = text
         return resp
 
@@ -772,7 +772,7 @@ class TestEntityExtractorFailLoud:
 
         from knowledge.pipeline.base import PipelineContext
 
-        resp = MagicMock()
+        resp = MagicMock(error=None)  # a successful LLMResponse carries no error (#21917)
         resp.content = "not valid json at all {{"
         entity_extractor.llm = MagicMock()
         entity_extractor.llm.chat = AsyncMock(return_value=resp)
@@ -789,7 +789,7 @@ class TestEntityExtractorFailLoud:
         """Only SOME chunks failing (transient) is OK as long as total is non-zero."""
         from knowledge.pipeline.base import PipelineContext
 
-        good_resp = MagicMock()
+        good_resp = MagicMock(error=None)  # a successful LLMResponse carries no error (#21917)
         good_resp.content = '[{"name": "Python", "type": "TECHNOLOGY", "confidence": 0.9}]'
         bad_exc = RuntimeError("timeout")
         entity_extractor.llm = MagicMock()

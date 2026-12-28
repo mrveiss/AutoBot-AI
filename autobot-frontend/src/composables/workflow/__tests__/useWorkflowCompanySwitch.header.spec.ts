@@ -11,7 +11,7 @@ import { nextTick, ref } from 'vue'
 
 const { orgId } = vi.hoisted(() => ({ orgId: { value: 'co-1' } }))
 vi.mock('@/stores/useUserStore', () => ({ useUserStore: () => ({ logout: vi.fn() }) }))
-vi.mock('@/utils/orgContext', () => ({ getSelectedCompanyId: () => orgId.value }))
+vi.mock('@/utils/orgContext', () => ({ getSelectedCompanyId: () => orgId.value, getRequestCompanyId: () => orgId.value }))
 vi.mock('@/utils/authToken', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/authToken')>()),
   readStoredAuthToken: () => 'live-jwt',

@@ -21,6 +21,8 @@ import numpy as np
 
 from autobot_shared.embedding_model import EmbeddingUnavailableError
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import ComputerVisionThresholds
+from autobot_shared.subprocess_reap import kill_and_reap
 from desktop_streaming_manager import get_desktop_streaming
 from memory import TaskPriority
 from memory.storage.general_storage import SYSTEM_OWNER
@@ -317,8 +319,7 @@ class ScreenAnalyzer:
                     image = PILImage.open(io.BytesIO(stdout))
                     return cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
             except asyncio.TimeoutError:
-                proc.kill()
-                await proc.wait()
+                await kill_and_reap(proc, bounded=True)
                 logger.warning("X11 screenshot command timed out")
         except Exception as e:
             logger.warning("X11 screenshot failed: %s", e)
@@ -591,7 +592,7 @@ class ScreenAnalyzer:
                 query_modality="text",
                 target_modalities=["image"],
                 limit=10,
-                similarity_threshold=0.7,
+                similarity_threshold=ComputerVisionThresholds.SIMILARITY_THRESHOLD,
             )
 
             # Map search results back to UI elements on current screen
@@ -626,8 +627,7 @@ class ScreenAnalyzer:
                 metadata = result.get("metadata", {})
                 score = result.get("score", 0.0)
 
-                # Create bounding box estimate (in real implementation,
-                # would use more sophisticated mapping)
+                # Create bounding box estimate (in real implementation, would use more sophisticated mapping)
                 # For now, create a centered bounding box as placeholder
                 h, w = screenshot.shape[:2]
                 bbox = {"x": w // 4, "y": h // 4, "width": w // 2, "height": h // 2}

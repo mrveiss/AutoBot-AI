@@ -13,6 +13,7 @@ import pytest
 from autobot_shared.plugin_sdk.base import PluginManifest, PluginRegistry, PluginStatus
 from autobot_shared.plugin_sdk.capabilities import CapabilityChecker, PluginCapability
 from autobot_shared.plugin_sdk.hooks import HookRegistry
+from autobot_shared.plugin_sdk.lifecycle import RestartRequired
 from autobot_shared.plugin_sdk.loader import PluginLoader
 
 _MODULE = """
@@ -100,23 +101,24 @@ async def test_unload_then_load_fires_each_hook_once(loader_and_manifest):
 
 
 @pytest.mark.asyncio
-async def test_reload_runs_changed_code_and_keeps_grants(loader_and_manifest):
+async def test_reload_asks_for_a_restart_and_executes_nothing_twice(loader_and_manifest):
+    """A module never executes twice in one process: a reload is a restart request (#22946)."""
     loader, manifest, mod = loader_and_manifest
     plugin = await loader.load_plugin(manifest)
     await plugin.enable()
     CapabilityChecker().grant_capabilities(manifest.name, [PluginCapability.NETWORK_OUTBOUND])
+    old = sys.modules[manifest.entry_point]
     await asyncio.to_thread(mod.write_text, textwrap.dedent(_MODULE).replace("{marker}", "v2"), encoding="utf-8")
-    assert await loader.reload_plugin(manifest.name)
-    assert await _fire() == ["v2"]
+    with pytest.raises(RestartRequired) as raised:
+        await loader.reload_plugin(manifest.name)
+    assert raised.value.plugin_name == manifest.name
+    assert sys.modules[manifest.entry_point] is old, "the plugin module must not be dropped or re-imported"
+    assert await _fire() == ["v1"], "the running plugin keeps its code until the process restarts"
     assert CapabilityChecker().get_granted_capabilities(manifest.name) == [PluginCapability.NETWORK_OUTBOUND]
     assert PluginRegistry().get_plugin(manifest.name).status == PluginStatus.ENABLED
 
 
 @pytest.mark.asyncio
-async def test_failed_reload_keeps_the_old_module_importable(loader_and_manifest):
-    loader, manifest, mod = loader_and_manifest
-    await loader.load_plugin(manifest)
-    old = sys.modules[manifest.entry_point]
-    await asyncio.to_thread(mod.write_text, "raise RuntimeError('broken')\n", encoding="utf-8")
+async def test_reload_of_an_unknown_plugin_is_false(loader_and_manifest):
+    loader, manifest, _ = loader_and_manifest
     assert not await loader.reload_plugin(manifest.name)
-    assert sys.modules[manifest.entry_point] is old

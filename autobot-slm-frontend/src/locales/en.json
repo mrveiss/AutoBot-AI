@@ -274,6 +274,9 @@
     "branch": "Branch",
     "cancel": "Cancel",
     "editCodeSource": "Edit Code Source",
+    "assignUnanswered": "The server did not answer, so the change may still be going through. Reload the page to check before you try again.",
+    "failedToAssign": "Failed to assign the code source",
+    "failedToLoadNodes": "Failed to load nodes",
     "loadingNodes": "Loading nodes...",
     "node": "Node",
     "repositoryPath": "Repository Path",
@@ -295,6 +298,8 @@
     "waiting": "Waiting for the update to write its log."
   },
   "codeSyncView": {
+    "syncEndUnknown": "The server was restarted during the sync and kept no record of it, so how the sync ended is not known. Check the versions of the nodes, and sync again if needed.",
+    "optionalStepFailed": "{step} did not finish on {node} ({reason}). The update itself succeeded; the next update tries again.",
     "nodesOfflineAfterUpdate": "The update of {time} finished, but {offline} of the {total} nodes online before it are still offline. They may need attention.",
     "actions": "Actions",
     "addSchedule": "Add Schedule",
@@ -454,6 +459,7 @@
       "fleetOverview": "Fleet Overview",
       "healthy": "Healthy:",
       "highContrast": "High Contrast",
+      "homeAria": "SLM Admin, Fleet Overview",
       "logOutAria": "Log out",
       "mainNavigationAria": "Main navigation",
       "maintenance": "Maintenance",
@@ -469,6 +475,8 @@
       "sharedLinks": "Shared Links",
       "sidebarNavigationAria": "Sidebar navigation",
       "skills": "Skills",
+      "slmBadge": "SLM",
+      "slmBadgeExplained": "Service Lifecycle Manager: fleet administration console",
       "standardMode": "Standard Mode",
       "toggleHighContrastAria": "Toggle high contrast mode",
       "tools": "Tools",
@@ -872,7 +880,7 @@
       "modelsLoaded": "Models Loaded",
       "queueDepth": "Queue Depth",
       "utilization": "Utilization",
-      "value0GBMemoryMaxValue1Concurrent": "{value0} GB Memory | Max {value1} concurrent"
+      "value0GBMemoryMaxValue1Concurrent": "{value0} GB Memory · Max {value1} concurrent"
     },
     "nPUPerformanceMetrics": {
       "avgLatencyMs": "Avg Latency (ms)",
@@ -1327,7 +1335,13 @@
       "type": "Type",
       "unresolved": "Unresolved",
       "resolvedByAt": "By {by} at {at}",
-      "paginationAria": "Error list pages"
+      "paginationAria": "Error list pages",
+      "status": "Status",
+      "severity": "Severity",
+      "time": "Time",
+      "loadFailed": "The errors could not be loaded",
+      "refreshFailed": "The errors could not be loaded again, so what you see may be out of date",
+      "loading": "Loading..."
     },
     "fleetMetricsCard": {
       "acrossValue0Nodes": "Across {value0} nodes",
@@ -1357,7 +1371,13 @@
       "refresh30s": "Refresh: 30s",
       "refresh5s": "Refresh: 5s",
       "refreshOff": "Refresh: Off",
-      "retry": "Retry"
+      "retry": "Retry",
+      "enterFullscreen": "Fullscreen",
+      "exitFullscreen": "Exit fullscreen",
+      "refreshRate": "Refresh rate",
+      "timeRange": "Time range",
+      "tooSlow": "Grafana is taking too long to show this dashboard. It may be unavailable.",
+      "unreachable": "Could not load the dashboard. Check whether Grafana is running."
     },
     "grafanaDashboards": {
       "allCategories": "All Categories",
@@ -1365,7 +1385,12 @@
       "exit": "Exit",
       "fullscreen": "Fullscreen",
       "grafanaDashboards": "Grafana Dashboards",
-      "openInGrafana": "Open in Grafana"
+      "openInGrafana": "Open in Grafana",
+      "emptyBody": "Grafana has no dashboard with the tag \"{tag}\".",
+      "emptyTitle": "No dashboards",
+      "loadingList": "Loading dashboards...",
+      "unreadableBody": "Check whether Grafana is running and lets the console read it, then try again.",
+      "unreadableTitle": "Could not load the dashboards"
     },
     "logViewer": {
       "allLevels": "All Levels",
@@ -2170,7 +2195,10 @@
         "6h": "6h",
         "24h": "24h",
         "7d": "7d"
-      }
+      },
+      "tableAria": "Traces",
+      "loadingTraces": "Loading traces...",
+      "showSpansOf": "Spans of {name}, {time}"
     }
   },
   "performanceView": {
@@ -2250,6 +2278,10 @@
     "title": "Full-Tree Drift Check",
     "totalCompared": "{count} compared",
     "totalDrift": "{count} drifted"
+  },
+  "releaseNotesPanel": {
+    "title": "Release notes",
+    "titleWithVersion": "Release notes for {version}"
   },
   "replicationView": {
     "actions": "Actions",
@@ -2375,11 +2407,11 @@
     "online": "Online",
     "optionalRoleWithout": "⚠ Optional role. Without it: {detail}",
     "pending": "Pending",
-    "placeholderAnsiblePlaybook": "deploy-backend.yml",
-    "placeholderDisplayName": "e.g. Redis Server",
+    "placeholderAnsiblePlaybook": "playbooks/deploy_role.yml",
+    "placeholderDisplayName": "e.g. Monitoring Server",
     "placeholderHealthCheckPath": "/health",
     "placeholderHealthCheckPort": "8000",
-    "placeholderName": "e.g. redis-server",
+    "placeholderName": "e.g. monitoring",
     "placeholderPostSyncCmd": "systemctl restart autobot-slm",
     "placeholderPreSyncCmd": "systemctl stop autobot-slm",
     "placeholderSourcePaths": "autobot-slm-backend/, autobot_shared/",
@@ -2601,6 +2633,22 @@
     "certificateRenewed": "Certificate renewed successfully. New expiry: {expiry}",
     "certificateRotated": "Certificate rotated successfully. New expiry: {expiry}",
     "unknownExpiry": "Unknown",
+    "certificateNotOnNode": "The new certificate was made, but it was not confirmed on the node. {reason}",
+    "mayStillBeRunning": "No answer from the server, which may still be working on it. Check the list before you try again.",
+    "failedWithReason": "{what}: {reason}",
+    "nodeAndReason": "{node}: {reason}",
+    "noReasonGiven": "The server gave no reason; its log has more.",
+    "serverError": "The server reported an error; its log has more.",
+    "renewExpiring": "Renew Expiring ({count})",
+    "enterResolutionNotes": "Enter resolution notes:",
+    "eventUser": "User: {user}",
+    "eventAddress": "IP: {address}",
+    "eventTypes": {
+      "redis_without_password": {
+        "title": "Redis on {node} answers without a password",
+        "description": "Redis on port {port} of node {node} answered the SLM manager without a password. Any machine that reaches this port can read and change what is stored there. AutoBot keeps working; turning the password on needs an administrator's approval."
+      }
+    },
     "confirmEnableTls": "Enable TLS on {services}?\n\nThis will:\n1. Deploy TLS certificates to the nodes\n2. Configure services for HTTPS\n3. Restart affected services\n\nContinue?",
     "enableTlsForService": "Enable TLS for {name}",
     "renewCertificateFor": "Renew certificate for {hostname}",
@@ -2612,7 +2660,18 @@
     "disableCertificateFor": "Disable certificate for {hostname}",
     "enableCertificateFor": "Enable certificate for {hostname}",
     "disablePolicy": "Disable policy: {name}",
-    "enablePolicy": "Enable policy: {name}"
+    "enablePolicy": "Enable policy: {name}",
+    "expired": "Expired",
+    "daysShort": "{days}d",
+    "fleetCertsLoadFailed": "Could not load the certificates of the fleet"
+  },
+  "secretsHomeLink": {
+    "checking": "Checking...",
+    "configured": "Configured.",
+    "manage": "Manage on the Secrets page",
+    "notConfigured": "Not configured.",
+    "setAfterSave": "Save the provider first, then set this credential on the Secrets page.",
+    "statusUnavailable": "Status unavailable"
   },
   "settings": {
     "aPISettings": {
@@ -2725,6 +2784,26 @@
         "unknownError": "Unknown error",
         "editKey": "Edit: {key}"
       },
+      "ttsWorkerSettings": {
+        "title": "TTS Worker",
+        "description": "Settings for the text-to-speech worker. Saved here, then applied to the nodes that run it.",
+        "watermarkLabel": "AI watermark on synthesized speech",
+        "watermarkHint": "Embeds an inaudible AudioSeal watermark in every synthesized sample so the speech can later be identified as machine-generated. Adds a small processing cost per sentence.",
+        "unsavedChanges": "Unsaved changes",
+        "save": "Save",
+        "saving": "Saving...",
+        "apply": "Apply to nodes",
+        "applying": "Applying...",
+        "saved": "Configuration saved",
+        "applied": "Applied to {count} node(s)",
+        "applyFailed": "Apply failed",
+        "failedToLoad": "Failed to load TTS worker configuration",
+        "failedToSave": "Failed to save TTS worker configuration",
+        "failedToApply": "Failed to apply TTS worker configuration",
+        "saveBeforeApply": "Save the configuration before applying it",
+        "retry": "Retry",
+        "dismissError": "Dismiss error"
+      },
       "lLMFallbacksView": {},
       "lLMSettings": {
         "aPIKey": "API Key",
@@ -2763,6 +2842,10 @@
         "idleTimeoutBeforeUnloading": "Idle timeout before unloading",
         "kVCacheType": "KV Cache Type",
         "keepAlive": "Keep Alive",
+        "keyStatusLabel": "API key:",
+        "keyNotSet": "Not set",
+        "keyStored": "Stored",
+        "keyUnsaved": "Entered, not saved yet",
         "lLMConfiguration": "LLM Configuration",
         "lightweightModelsThatRun": "Lightweight models that run well on CPU (<= 3B parameters)",
         "listenHost": "Listen Host",
@@ -2906,7 +2989,7 @@
         "pairNewWorker": "Pair New Worker",
         "pairWorker": "Pair Worker",
         "assignedNotPaired": "{hostname} has the NPU worker role in the SLM but isn't paired, so it gets no work yet.",
-        "assignedPairFailed": "Could not pair the NPU worker on {hostname}. Check that it is running, then try again.",
+        "assignedPairFailed": "Could not pair the NPU worker on {hostname}.",
         "assignedReadFailed": "Could not read which nodes have the NPU worker role, so a node waiting to be paired may be missing here.",
         "pairYourFirstWorker": "Pair Your First Worker",
         "platform": "Platform *",
@@ -3079,7 +3162,6 @@
         "lastSuccessValue0": "Last success: {value0}",
         "lastSyncValue0": "Last sync: {value0}",
         "ldapLdapCompanyCom389": "ldap://ldap.company.com:389",
-        "leaveBlankToKeepCurrent": "(leave blank to keep current)",
         "manageSingleSignOnProvidersFor": "Manage single sign-on providers for user authentication",
         "mapIdPClaimsToAutoBotUser": "Map IdP claims to AutoBot user fields",
         "name": "name",
@@ -3129,6 +3211,8 @@
         "cancel": "Cancel",
         "category": "Category",
         "categoryApiToken": "API Token",
+        "categorySso": "SSO",
+        "categoryLlm": "LLM",
         "categoryService": "Service",
         "categorySystem": "System",
         "confirmDeleteSecret": "Delete secret \"{key}\"? This cannot be undone.",
@@ -3140,17 +3224,25 @@
         "expectedHashingPepper": "Pepper used to hash API keys. Required to create new API keys; you provide the value. Rotating it later invalidates existing API keys.",
         "expectedMissing": "Not set. New API keys cannot be created until it is.",
         "expectedSetValue": "Set value",
+        "failedToApply": "The secret could not be applied to its services.",
         "failedToCreateSecret": "Failed to create secret",
         "failedToDeleteSecret": "Failed to delete secret",
         "failedToLoadSecrets": "Failed to load secrets",
         "failedToUpdateSecret": "Failed to update secret",
         "key": "Key",
         "newSecret": "New Secret",
+        "noAnswer": "The server did not answer, so it may still be working on \"{key}\". Check the result before you try again.",
         "noSecretsConfigured": "No secrets configured",
         "placeholderDescription": "Optional description",
         "placeholderKey": "e.g. HF_TOKEN",
         "placeholderNewValue": "New value",
         "placeholderValue": "Secret value (will be encrypted)",
+        "refusedChanged": "\"{key}\" was changed by someone else at the same moment, and your value was not saved. Save it again if it is still the right one.",
+        "refusedExists": "\"{key}\" already exists. To change its value, choose Update in its row.",
+        "refusedNoNode": "No node runs a role that uses \"{key}\" ({roles}), so there is nothing to apply. Assign one of these roles to a node first.",
+        "refusedNotApplicable": "\"{key}\" cannot be applied from this page. If a role uses it, redeploy that role on the Roles page.",
+        "refusedNotFound": "\"{key}\" no longer exists. Someone may have deleted it. If it is still needed, add it again with Add Secret.",
+        "refusedSetInConfiguration": "\"{key}\" is the key the SLM and the main server use to identify each other. It cannot be added or changed on this page.",
         "save": "Save",
         "saving": "Saving...",
         "secretCreated": "Secret \"{key}\" created",
@@ -3163,18 +3255,15 @@
         "value": "Value"
       },
       "userManagementSettings": {
+        "manageSsoProviders": "Manage SSO providers",
         "personPushFailed": "The SLM could not be updated for: {names}. If one of them was deactivated or changed their password, the SLM still has the old state. It retries by itself.",
         "23PermissionsAcross8": "23 permissions across 8 resources",
         "actions": "Actions",
         "active": "Active",
-        "activeDirectory": "Active Directory",
-        "addProvider": "Add Provider",
         "addSLMAdmin": "Add SLM Admin",
-        "addSSOProvider": "Add SSO Provider",
         "addUser": "Add User",
         "adminUserReadonlyGuest": "admin, user, readonly, guest",
         "adminUsername": "Admin Username",
-        "allowAutomaticUserCreation": "Allow automatic user creation (JIT provisioning)",
         "authenticated": "Authenticated",
         "authenticationStatus": "Authentication Status",
         "autoBotApplicationUsers": "AutoBot Application Users",
@@ -3189,14 +3278,11 @@
         "changePassword": "Change Password",
         "changeYourAccountPassword": "Change your account password",
         "chooseYourPreferredColor": "Choose your preferred color scheme",
-        "clientID": "Client ID",
-        "clientSecret": "Client Secret",
         "configureOAuth2LDAPAnd": "Configure OAuth2, LDAP, and SAML authentication providers",
         "confirmPassword": "Confirm Password",
         "create": "Create",
         "createAutoBotUser": "Create AutoBot User",
         "createInitialAdminUser": "Create initial admin user",
-        "createProvider": "Create Provider",
         "createSLMAdministrator": "Create SLM Administrator",
         "createTeam": "Create Team",
         "created": "Created",
@@ -3207,8 +3293,6 @@
         "description": "Description",
         "descriptionOptional": "Description (optional)",
         "dismissError": "Dismiss error",
-        "displayName": "Display Name",
-        "eGCompanyGoogleSSO": "e.g., Company Google SSO",
         "eGEngineeringDesign": "e.g., Engineering, Design",
         "email": "Email",
         "enableNotifications": "Enable Notifications",
@@ -3216,21 +3300,16 @@
         "forSensitiveOperations": "For sensitive operations",
         "french": "French",
         "german": "German",
-        "gitHub": "GitHub",
-        "googleOAuth": "Google OAuth",
-        "googleWorkspace": "Google Workspace",
         "inactive": "Inactive",
         "initializeRBAC": "Initialize RBAC",
         "initializeRBACSystem": "Initialize RBAC System",
         "interfaceLanguage": "Interface language",
-        "lDAP": "LDAP",
         "language": "Language",
         "lastLogin": "Last Login",
         "lastSync": "Last Sync",
         "light": "Light",
         "logout": "Logout",
         "lowercaseLettersNumbersUnderscores": "Lowercase, letters, numbers, underscores",
-        "microsoftEntraID": "Microsoft Entra ID",
         "min8CharsUpperLowerDigit": "Min 8 chars, upper + lower + digit",
         "name": "Name",
         "noAutoBotUsersFound": "No AutoBot users found",
@@ -3241,7 +3320,6 @@
         "organizeUsersIntoTeams": "Organize users into teams for collaboration and shared resources",
         "password": "Password",
         "pleaseLogInTo": "Please log in to access user management",
-        "providerType": "Provider Type",
         "rBACInitialization": "RBAC Initialization",
         "rBACInitialized": "RBAC Initialized",
         "rBACNotInitialized": "RBAC Not Initialized",
@@ -3251,7 +3329,6 @@
         "resetPassword": "Reset password",
         "roleBasedAccessControl": "Role-Based Access Control",
         "roles": "Roles",
-        "sAML20": "SAML 2.0",
         "sLMAdministrators": "SLM Administrators",
         "sLMFleetAdministrators": "SLM Fleet Administrators",
         "sSOProviders": "SSO Providers",
@@ -3280,7 +3357,6 @@
         "teamCreated": "Team created successfully",
         "teamDeleted": "Team deleted successfully",
         "rbacInitializedSuccessfully": "RBAC initialized successfully",
-        "ssoProviderCreated": "SSO provider created successfully",
         "ssoProviderDeleted": "SSO provider deleted successfully",
         "ssoConnectionSuccessful": "SSO provider connection successful",
         "ssoConnectionFailed": "SSO provider connection test failed",
@@ -3294,7 +3370,6 @@
         "failedToCreateTeam": "Failed to create team",
         "failedToDeleteTeam": "Failed to delete team",
         "failedToCheckRbacStatus": "Failed to check RBAC status",
-        "failedToCreateSsoProvider": "Failed to create SSO provider",
         "failedToDeleteSsoProvider": "Failed to delete SSO provider",
         "failedToTestSsoProvider": "Failed to test SSO provider",
         "confirmDeleteUser": "Are you sure you want to delete this user?",
@@ -3461,7 +3536,8 @@
         "discarding local changes": "Discarding local changes",
         "writing data": "Writing data",
         "browser actions": "Browser actions",
-        "delegating work": "Delegating work"
+        "delegating work": "Delegating work",
+        "desktop control": "Desktop control"
       },
       "autoApproveHelp": "When on, tool calls in a chat turn that used an attached file run without asking for approval. Off by default.",
       "autoApproveLabel": "Auto-approve tool calls in chats that used an attached file",
@@ -3543,6 +3619,11 @@
       "syncFailed": "❌ Sync failed",
       "syncing": "Syncing…",
       "systemName": "System Name",
+      "layoutDensity": "Layout Density",
+      "layoutDensityHint": "Space around rows, cards and pages. Saved in this browser.",
+      "densityCompact": "Compact",
+      "densityComfortable": "Comfortable",
+      "densitySpacious": "Spacious",
       "theme": "Theme",
       "themeContrast": "High contrast",
       "themeDark": "Dark",
@@ -3723,10 +3804,15 @@
       "logForwarding": "Log Forwarding",
       "llm": "LLM",
       "llmFallbacks": "LLM Fallbacks",
+      "ttsWorker": "TTS Worker",
       "budgetAudit": "Budget Audit",
       "sso": "SSO / OIDC",
       "webResearch": "Web Research",
       "themes": "Themes"
+    },
+    "settingConflict": {
+      "message": "These settings were changed by someone else since you opened them. Reload to see the current values; your unsaved edits will be discarded.",
+      "reload": "Reload settings"
     }
   },
   "settingsView": {
@@ -3736,6 +3822,8 @@
   },
   "setupWizardView": {
     "aPIKeysAmpTokens": "API Keys & Tokens",
+    "keyAlreadySetHint": "A token is already set. Leave blank to keep it, or enter a new one to replace it.",
+    "keyAlreadySetPlaceholder": "Already set (leave blank to keep)",
     "acceptLicense": "Accept license",
     "addANode": "Add a Node",
     "addFleetNodes": "Add Fleet Nodes",
@@ -3794,6 +3882,7 @@
     "setupComplete": "Setup Complete!",
     "sharedLibrary": "Shared Library",
     "skipSetup": "Skip Setup",
+    "skipStep": "Skip",
     "someServicesRequireAPI": "Some services require API keys or license acceptance to download gated models.\n          These are optional — you can skip this step and configure them later.",
     "startProvisioning": "Start Provisioning",
     "testAllConnections": "Test All Connections",
@@ -4124,13 +4213,18 @@
         "pathToDirectory": "/path/to/directory",
         "permissions": "Permissions",
         "refresh": "Refresh",
-        "size": "Size"
+        "size": "Size",
+        "rootsFailed": "Failed to load the browse roots"
       },
       "mCPTool": {
         "acrossValue0Bridges": "Across {value0} bridges",
+        "actionFailed": "Could not update bridge {name}: {message}",
         "availableTools": "Available Tools",
         "bridge": "Bridge:",
+        "disable": "Disable",
+        "disabled": "Disabled",
         "eNDPOINT": "ENDPOINT:",
+        "enable": "Enable",
         "fEATURES": "FEATURES:",
         "features": "Features",
         "healthStatus": "Health Status",
@@ -4142,7 +4236,9 @@
         "noMCPBridgesFound": "No MCP bridges found",
         "noMCPToolsFound": "No MCP tools found",
         "overallMCPSystemHealth": "Overall MCP System Health",
+        "refreshFailed": "{name} was updated, but the bridge list could not be refreshed. Reload to see its current state.",
         "refreshNow": "Refresh Now",
+        "reload": "Reload",
         "responseTime": "Response Time",
         "retry": "Retry",
         "schema": "Schema",
@@ -4264,10 +4360,31 @@
     },
     "toolsLayout": {
       "infrastructureAndManagementTools": "Infrastructure and management tools",
-      "tools": "Tools"
+      "tools": "Tools",
+      "tabs": {
+        "fleet": "Fleet Tools",
+        "terminal": "Terminal",
+        "files": "File Browser",
+        "browser": "Browser",
+        "novnc": "noVNC",
+        "advancedControl": "Advanced Control",
+        "voice": "Voice",
+        "mcp": "MCP",
+        "agents": "Agents",
+        "vision": "Vision",
+        "batch": "Batch"
+      }
     },
     "batch": {
       "jobTypeAndId": "{type} - ID: {id}"
+    },
+    "nodeServices": {
+      "fetchServicesFailed": "Failed to fetch services",
+      "startServiceFailed": "Failed to start service",
+      "stopServiceFailed": "Failed to stop service",
+      "restartServiceFailed": "Failed to restart service",
+      "fetchLogsFailed": "Failed to fetch logs",
+      "noNodeSelected": "No node selected"
     }
   },
   "toolsView": {
@@ -4436,12 +4553,44 @@
         "title": "Empty vector collections",
         "unreadable": "These collections could not be counted and are not reported empty: {names}"
       },
+      "codeGraph": {
+        "count": "{count} legacy code-graph rows carry no code source.",
+        "empty": "No unscoped code-graph rows found.",
+        "loadErrorFallback": "Failed to count unscoped code-graph rows",
+        "subtitle": "Code-graph rows written before the graph was scoped to a code source. Source-scoped graph queries exclude them. Deletion is only PROPOSED here; the rows are re-read when the request is approved.",
+        "title": "Unscoped code-graph rows",
+        "unreadable": "The code graph could not be read, so the rows are not reported as zero."
+      },
       "loading": "Loading…",
       "propose": "Propose cleanup",
       "proposeErrorFallback": "Failed to create the approval request",
       "proposed": "Proposed (approval {id}) — decide it in the Approvals inbox",
       "subtitle": "Read-only findings. Each row only creates an approval request; nothing is removed until a human approves it in the Approvals inbox.",
-      "title": "Knowledge cleanup"
+      "title": "Knowledge cleanup",
+      "vaultImport": {
+        "propose": "Propose vault import",
+        "subtitle": "Connector credentials still held only in the legacy store are copied into the vault once a human approves the proposal in the Approvals inbox. Nothing is copied before then.",
+        "title": "Legacy credential store"
+      }
+    },
+    "oauthBundles": {
+      "check": "Count them",
+      "count": "Sign-ins",
+      "empty": "No OAuth sign-ins are stored.",
+      "loadErrorFallback": "Could not check the stored OAuth sign-ins",
+      "loading": "Loading…",
+      "outcome": "What was found",
+      "outcomes": {
+        "clean": "No copy",
+        "skippedUnconfigured": "Copy that has to stay: no app set up on this server can replace it",
+        "stripped": "Copy that can be removed",
+        "unreadable": "Could not be read"
+      },
+      "provider": "Provider",
+      "subtitle": "Some stored sign-ins hold their own copy of an app's client ID and client secret. Older sign-ins no longer need it once their provider is set up on this server. Credentials entered on the Secrets page have to keep theirs. Counting changes nothing in them, but the access history of every stored sign-in records it.",
+      "title": "Copies of OAuth app credentials",
+      "unknownProvider": "Unknown",
+      "unreadableIds": "These sign-ins could not be read, so they may still hold a copy: {ids}"
     },
     "refresh": "Refresh",
     "resources": {
@@ -4498,5 +4647,43 @@
     "modal": {
       "closeDialog": "Close dialog"
     }
+  },
+  "autobotConfigSettings": {
+    "description": "Every section of the AutoBot configuration. Each section saves on its own.",
+    "failedToLoad": "Could not load the AutoBot configuration",
+    "failedToSave": "Could not save this section",
+    "invalidJson": "Not valid JSON",
+    "invalidNumber": "Enter a number",
+    "loading": "Loading the AutoBot configuration...",
+    "maskedHelp": "Secrets show as masked placeholders. Leave a placeholder as it is to keep the stored value.",
+    "readOnly": {
+      "llm": "Read-only: the backend's own LLM configuration (config.yaml). The SLM has no editor for it; the LLM settings view configures the fleet's LLM services, a separate setting that does not change this value.",
+      "logLevels": "Read-only: the backend computes log levels, so a change made here would not be kept.",
+      "openEditor": "Open fleet LLM settings",
+      "serverHost": "Read-only: this is the reported host, and the backend keeps the stored bind setting on save, so a change made here would not be kept."
+    },
+    "reload": "Reload",
+    "save": "Save section",
+    "saved": "Section saved",
+    "sections": {
+      "backend": "Backend",
+      "chat": "Chat",
+      "developer": "Developer",
+      "knowledge_base": "Knowledge base",
+      "logging": "Logging",
+      "memory": "Memory",
+      "message_display": "Message display",
+      "security": "Security",
+      "ui": "Interface",
+      "voice_interface": "Voice interface"
+    },
+    "tabName": "AutoBot Config",
+    "title": "AutoBot Configuration"
+  },
+  "orgRoles": {
+    "manager": "Manager",
+    "coordinator": "Coordinator",
+    "specialist": "Specialist",
+    "worker": "Worker"
   }
 }

@@ -16,16 +16,17 @@ from typing import Any, Dict, List
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 from autobot_shared.ssot_constants import TTL_1_HOUR
 from utils.line_index import LineIndex  # #12884
 
 # Add AutoBot root to path for imports
-autobot_root = Path(__file__).parent.parent.parent
+autobot_root = project_root() / "autobot-backend"  # #18101: the canonical resolver, not a depth
 sys.path.insert(0, str(autobot_root))
 
 try:
     from autobot_shared.redis_client import get_redis_client
-    from config import config
+    from config import config_manager
 except ImportError:
     # Fallback for standalone usage
     def get_redis_client(async_client=False):
@@ -35,7 +36,7 @@ except ImportError:
         def get(self, key, default=None):
             return default
 
-    config = Config()
+    config_manager = Config()
 
 logger = get_logger(__name__)
 
@@ -236,7 +237,7 @@ class FrontendAnalyzer:
 
     def __init__(self, redis_client=None):
         self.redis_client = redis_client  # Lazy init if None (#2725)
-        self.config = config
+        self.config = config_manager
         self.FRONTEND_KEY = "frontend_analysis:results"
         self.framework_patterns = self._build_framework_patterns()
         self.frontend_issues = {

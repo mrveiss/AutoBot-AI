@@ -30,7 +30,7 @@ from autobot_shared.legacy_secret_keys import derive_llc_company_fernet
 from autobot_shared.time_utils import now_utc
 from llc.models.secret import LLCSecret
 from llc.services.actor import resolve_actor
-from services.llc_secrets_read import llc_unified_read_enabled, read_imported_llc_secret_in_session
+from services.llc_secrets_read import llc_envelope_read_enabled, read_imported_llc_secret_in_session
 
 from ..exceptions import PublicMessageMixin
 from .base import LLCServiceBase
@@ -45,6 +45,10 @@ _ENV_MASTER_KEY = "LLC_SECRET_MASTER_KEY"
 # import of every concrete LLC service. Existing tests import this name
 # directly from this module, so it stays a re-export rather than moving away.
 _derive_fernet_key = derive_llc_company_fernet
+
+
+class MasterKeyNotConfigured(RuntimeError):
+    """The deployment has no secrets master key, so no company secret can be sealed or opened (#23110)."""
 
 
 class SecretNotFound(PublicMessageMixin, Exception):
@@ -69,10 +73,14 @@ class SecretService(LLCServiceBase):
     def _get_master_key(self) -> bytes:
         raw = os.environ.get(_ENV_MASTER_KEY)
         if not raw:
-            raise RuntimeError(
+            raise MasterKeyNotConfigured(
                 f"Environment variable {_ENV_MASTER_KEY} is not set. " "Secret operations require a master key."
             )
         return raw.encode("utf-8")
+
+    def require_master_key(self) -> None:
+        """Raise ``MasterKeyNotConfigured`` unless the master key is set; a route checks it before any work (#23110)."""
+        self._get_master_key()
 
     def _fernet(self, company_id: str) -> Fernet:
         return _derive_fernet_key(self._get_master_key(), company_id)
@@ -169,7 +177,7 @@ class SecretService(LLCServiceBase):
         per-company Fernet decrypt on any miss, disabled flag, or unusable root key.
         """
         secret = await self._fetch_active(session, company_id, name)
-        if llc_unified_read_enabled():
+        if llc_envelope_read_enabled():
             unified = await self._envelope_store_get(session, secret, company_id)
             if unified is not None:
                 return unified

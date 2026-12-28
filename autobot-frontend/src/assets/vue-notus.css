@@ -67,7 +67,7 @@ body {
 .text-blue-gray-700 { color: var(--blue-gray-700); }
 .text-indigo-500 { color: var(--indigo-500); }
 .text-emerald-500 { color: var(--emerald-500); }
-.text-red-500 { color: var(--red-500); }
+.text-red-500 { color: var(--red-500); } /* canonical: ignore ds-error-red-text (the toast library's own class) */
 
 /* Borders */
 .border { border: 1px solid var(--blue-gray-200); }

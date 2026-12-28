@@ -19,7 +19,7 @@ import uuid
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_utils import delete_if_value
+from autobot_shared.redis_utils import decode_redis_value, delete_if_value
 
 from .core import AutoBotMemoryGraphCore
 from .owner_scope import (
@@ -68,16 +68,12 @@ def name_index_key(name: str) -> str:
     return f"memory:entity_name:{digest}"
 
 
-def _text(value: Any) -> str:
-    return value.decode("utf-8") if isinstance(value, bytes) else value
-
-
 async def indexed_entity(graph: AutoBotMemoryGraphCore, name: str) -> Dict[str, Any] | None:
     """The entity the name index points at, or None. Redis errors raise."""
     claimed = await graph.redis_client.get(name_index_key(name))
     if not claimed:
         return None
-    return await graph.redis_client.json().get(f"{ENTITY_KEY_PREFIX}{_text(claimed)}")
+    return await graph.redis_client.json().get(f"{ENTITY_KEY_PREFIX}{decode_redis_value(claimed)}")
 
 
 async def adopt_legacy_entity(graph: AutoBotMemoryGraphCore, name: str) -> Dict[str, Any] | None:
@@ -101,7 +97,7 @@ async def claim_and_write(graph: AutoBotMemoryGraphCore, name: str, entity: Dict
         json.dumps(entity),
         ENTITY_KEY_PREFIX,
     )
-    return _text(owner)
+    return decode_redis_value(owner)
 
 
 async def get_or_create(

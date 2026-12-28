@@ -78,7 +78,6 @@ silently stopped matching otherwise passes having asserted nothing.
 
 from __future__ import annotations
 
-import argparse
 import functools
 import logging
 import pathlib
@@ -90,7 +89,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import _exclude_anchoring as _shared
 import _scan_helpers
-from _scan_helpers import configure_logging, report_audit  # noqa: E402
 
 # Plain stdlib logging, deliberately (#1082) — see check_flake8_exclude_anchoring.py.
 logger = logging.getLogger(__name__)
@@ -218,23 +216,13 @@ audit_excludes = functools.partial(
 
 
 def main(argv: list[str]) -> int:
-    configure_logging(logger)
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--audit-excludes",
-        action="store_true",
-        help="apply the anchoring invariant to every .bandit exclude_dirs entry",
-    )
-    args = parser.parse_args(argv)
-    if not args.audit_excludes:
-        parser.error("nothing to do — pass --audit-excludes")
-    reached, problems = audit_excludes()
-    return report_audit(
-        logger,
-        problems,
-        "\n.bandit exclude_dirs audit FAILED over %d entries (#14489).",
-        ".bandit exclude_dirs audit clean over %d entries (#14489).",
-        reached,
+    return _shared.audit_main(
+        argv,
+        logger=logger,
+        description=__doc__.splitlines()[0],
+        label=".bandit exclude_dirs",
+        issue="#14489",
+        audit=audit_excludes,
     )
 
 

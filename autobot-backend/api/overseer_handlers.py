@@ -29,11 +29,17 @@ from api.schemas_system import OverseerStatusResponse
 from api.ws_security import in_active_company, open_authenticated_ws, owns_chat_session
 from auth_middleware import get_current_user
 from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS
+from autobot_shared.env_utils import env_float
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from chat_history import ChatHistoryManager
+from security.session_ownership import build_owner_metadata
+from services.agent_terminal.session_workspace import release_workspace_hold, workspace_owner
 
 logger = get_logger(__name__)
+
+#: How long a disconnect waits for a cancelled query to stop its command before releasing the workspace hold anyway.
+DISCONNECT_CANCEL_WAIT_S = env_float("AUTOBOT_OVERSEER_DISCONNECT_CANCEL_WAIT_S", 10.0)
 
 
 def _dict_to_step_result(step_data: Dict[str, Any]) -> StepRunResult:
@@ -116,10 +122,11 @@ _active_overseers: Dict[str, OverseerAgent] = {}
 class OverseerWebSocketHandler:
     """Handles WebSocket communication for Overseer Agent."""
 
-    def __init__(self, websocket: WebSocket, session_id: str):
+    def __init__(self, websocket: WebSocket, session_id: str, username: str | None = None):
         """Initialize handler with websocket and session."""
         self.websocket = websocket
         self.session_id = session_id
+        self.username = username  # the authenticated user (#23105)
         self.overseer: OverseerAgent | None = None
         self.executor: StepExecutorAgent | None = None
         self.chat_history = _get_chat_history_manager()
@@ -140,6 +147,8 @@ class OverseerWebSocketHandler:
             self.executor = StepExecutorAgent(
                 session_id=self.session_id,
                 pty_session_id=self.session_id,  # PTY session uses same ID
+                chat_history_manager=self.chat_history,
+                caller=self.username,
             )
 
             logger.info("[OverseerWS] Connected: session=%s", self.session_id)
@@ -152,9 +161,30 @@ class OverseerWebSocketHandler:
     async def disconnect(self):
         """Clean up on disconnect, cancelling any running query task."""
         logger.info("[OverseerWS] Disconnected: session=%s", self.session_id)
-        if self._current_task and not self._current_task.done():
-            self._current_task.cancel()
-        # Keep overseer alive for reconnection
+        try:
+            await self._stop_current_task()
+        finally:  # a cancelled disconnect still lets go of the hold
+            # Keep overseer alive for reconnection
+            await self._release_workspace()
+
+    async def _stop_current_task(self) -> None:
+        """Cancel the running query and wait, bounded, for its cleanup (Ctrl+C / process kill) to finish."""
+        task = self._current_task
+        if task and not task.done():
+            task.cancel()
+            _, pending = await asyncio.wait({task}, timeout=DISCONNECT_CANCEL_WAIT_S)
+            if pending:
+                logger.warning("[OverseerWS] Query of session %s did not stop in time", self.session_id)
+            elif not task.cancelled() and (error := task.exception()) is not None:
+                logger.warning("[OverseerWS] Query of session %s failed while stopping: %s", self.session_id, error)
+
+    async def _release_workspace(self) -> None:
+        """This socket is done with the chat's workspace; a failure is logged and never fails the disconnect."""
+        try:
+            if self.executor is not None:
+                await release_workspace_hold(workspace_owner(self.session_id), self.executor.workspace_holder)
+        except Exception:
+            logger.exception("[OverseerWS] Could not release the workspace of session %s", self.session_id)
 
     async def send_update(self, update: OverseerUpdate):
         """Send an update to the frontend."""
@@ -454,9 +484,10 @@ async def overseer_websocket(websocket: WebSocket, session_id: str):
     """
     # #17009: this socket plans and runs commands in the session's PTY, so the caller
     # must be authenticated AND own the chat session it names (or be an admin).
-    if not await open_authenticated_ws(websocket, allow=lambda user: owns_chat_session(websocket, session_id, user)):
+    user = await open_authenticated_ws(websocket, allow=lambda user: owns_chat_session(websocket, session_id, user))
+    if not user:
         return
-    handler = OverseerWebSocketHandler(websocket, session_id)
+    handler = OverseerWebSocketHandler(websocket, session_id, build_owner_metadata(user).get("owner"))
 
     if not await handler.connect():
         return

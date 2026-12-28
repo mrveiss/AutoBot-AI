@@ -42,6 +42,7 @@
       - software-properties-common
       - build-essential
     state: present
+  become: true
   tags: ['slm', 'packages']
 
 # ==========================================================
@@ -71,6 +72,7 @@
     # shell update below tolerates the same Launchpad timeouts that this
     # PPA add would otherwise abort on.
     update_cache: false
+  become: true
   tags: ['slm', 'packages', 'ansible']
 
 - name: "SLM | Refresh apt cache after PPA add (best-effort; #6719)"
@@ -88,6 +90,7 @@
   ansible.builtin.apt:
     name: ansible
     state: present
+  become: true
   tags: ['slm', 'packages', 'ansible']
 
 # ==========================================================
@@ -99,6 +102,7 @@
     shell: /bin/bash
     create_home: true
     state: present
+  become: true
   tags: ['slm', 'user']
 
 - name: "SLM | Create directory structure"
@@ -108,6 +112,7 @@
     mode: "0755"
     owner: "{{ slm_user }}"
     group: "{{ slm_group }}"
+  become: true
   loop:
     - "{{ slm_base_dir }}"
     - "{{ slm_backend_dir }}"
@@ -133,6 +138,7 @@
     mode: "0750"
     owner: "{{ slm_user }}"
     group: "{{ slm_group }}"
+  become: true
   tags: ['slm', 'directories', 'backup']
 
 # ==========================================================
@@ -140,18 +146,20 @@
 # ==========================================================
 - name: "SLM | Ensure the shared node TLS keypair exists (#16020)"
   ansible.builtin.include_tasks: ../../../_shared/tasks/ensure_node_tls_cert.yml
+  args:
+    apply:
+      tags: [slm, tls]
   tags: ['slm', 'tls']
 
 # #16020: the shared task has no restart handler of its own -- it also
 # serves backend and Redis, neither of which restart the same way. Reuses
-# the shared task's own registered vars (the exact condition it used to
-# decide whether to (re)generate) rather than re-deriving the check, so
+# the shared task's own decision rather than re-deriving the check, so
 # nginx keeps restarting on a cert rotation as it did before consolidation.
 # The key-permission step this replaced is redundant, not dropped:
 # generate_self_signed_cert.yml already leaves the key at 0600 root:root.
 - name: "SLM | Flag a cert rotation for the restart handler"
   ansible.builtin.set_fact:
-    _slm_cert_rotated: "{{ not autobot_node_cert_stat.stat.exists or (autobot_node_cert_valid.rc | default(1)) != 0 }}"
+    _slm_cert_rotated: "{{ autobot_node_cert_make | bool }}"
   changed_when: _slm_cert_rotated
   notify: restart nginx
   tags: ['slm', 'tls']
@@ -162,6 +170,7 @@
     path: /etc/systemd/system/nginx.service.d
     state: directory
     mode: "0755"
+  become: true
   tags: ['slm', 'nginx', 'tls']
 
 - name: "SLM | Deploy nginx SSL cert pre-check"
@@ -169,6 +178,7 @@
     src: nginx-override.conf.j2
     dest: /etc/systemd/system/nginx.service.d/ssl-cert-check.conf
     mode: "0644"
+  become: true
   notify:
     - reload systemd
     - restart nginx
@@ -206,6 +216,7 @@
       - "--exclude=/.autobot_sync_deletions_commit"
       - "--exclude=/ansible/enroll.yml"
     delete: true
+  become: true
   notify: restart slm backend
   tags: ['slm', 'backend', 'deploy']
 
@@ -219,6 +230,9 @@
 # the sync, marker written after deletion) as backend/frontend.
 - name: "SLM | Delete files removed from source (#16310)"
   ansible.builtin.include_tasks: ../../_shared/tasks/sync_deletions.yml
+  args:
+    apply:
+      tags: [slm, backend, deploy]
   vars:
     sync_deletions_label: "SLM Backend"
     sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot-slm-backend"
@@ -236,6 +250,9 @@
 # tree and only two of them recorded who did it.
 - name: "SLM | Record deployed commit marker (#12202, #15557)"
   ansible.builtin.include_tasks: ../../_shared/tasks/record_slm_deployed_commit.yml
+  args:
+    apply:
+      tags: [slm, backend, deploy]
   vars:
     deployed_commit_label: "SLM"
     deployed_commit_dir: "{{ slm_backend_dir }}"
@@ -248,6 +265,7 @@
 - name: "SLM | Check if requirements.txt exists"
   ansible.builtin.stat:
     path: "{{ slm_backend_dir }}/requirements.txt"
+  become: true
   register: slm_requirements_stat
   tags: ['slm', 'backend']
 
@@ -255,6 +273,8 @@
   ansible.builtin.include_role:
     name: python_interpreter
     tasks_from: resolve
+    apply:
+      tags: [always]
   tags: ['always']
 
 - name: "SLM | Check venv Python version matches target"
@@ -262,6 +282,7 @@
     cmd: >-
       {{ slm_backend_dir }}/venv/bin/python3 --version 2>/dev/null
       | grep -oP '\d+\.\d+'
+  become: true
   register: _venv_py_version
   changed_when: false
   # (#2872) Intentional: venv may not exist yet on fresh install;
@@ -275,6 +296,7 @@
   ansible.builtin.file:
     path: "{{ slm_backend_dir }}/venv"
     state: absent
+  become: true
   when:
     - slm_requirements_stat.stat.exists
     - _venv_py_version.rc != 0 or _venv_py_version.stdout != python_interpreter_version
@@ -285,6 +307,7 @@
 - name: "SLM | Check venv health (pip importable, #7052)"
   ansible.builtin.command:
     cmd: "{{ slm_backend_dir }}/venv/bin/python3 -c 'import pip'"
+  become: true
   register: _slm_venv_health
   changed_when: false
   failed_when: false
@@ -298,6 +321,7 @@
   ansible.builtin.file:
     path: "{{ slm_backend_dir }}/venv"
     state: absent
+  become: true
   when:
     - slm_requirements_stat.stat.exists
     - (_slm_venv_health.rc | default(0)) != 0
@@ -307,6 +331,7 @@
   ansible.builtin.command:
     cmd: "{{ python_interpreter_binary }} -m venv {{ slm_backend_dir }}/venv"
     creates: "{{ slm_backend_dir }}/venv/bin/python"
+  become: true
   become_user: "{{ slm_user }}"
   when: slm_requirements_stat.stat.exists
   tags: ['slm', 'backend']
@@ -314,6 +339,7 @@
 - name: "SLM | Bootstrap pip in virtual environment"
   ansible.builtin.command:
     cmd: "{{ slm_backend_dir }}/venv/bin/python3 -m ensurepip --upgrade"
+  become: true
   become_user: "{{ slm_user }}"
   when: slm_requirements_stat.stat.exists
   changed_when: true
@@ -330,6 +356,7 @@
       - "--exclude=*.pyc"
       - "--exclude=*.egg-info"
       - "--exclude=.git"
+  become: true
   when: slm_requirements_stat.stat.exists
   tags: ['slm', 'backend']
 
@@ -344,6 +371,7 @@
 - name: "SLM | Stat embedded autobot_shared path in SLM backend dir (#10912)"
   ansible.builtin.stat:
     path: "{{ slm_backend_dir }}/autobot_shared"
+  become: true
   register: _slm_embedded_shared_stat
   tags: ['slm', 'backend']
 
@@ -353,6 +381,7 @@
   ansible.builtin.file:
     path: "{{ slm_backend_dir }}/autobot_shared"
     state: absent
+  become: true
   when:
     - _slm_embedded_shared_stat.stat.exists
     - not _slm_embedded_shared_stat.stat.islnk
@@ -374,6 +403,7 @@
     force: true
     owner: "{{ slm_user }}"
     group: "{{ slm_group }}"
+  become: true
   tags: ['slm', 'backend']
 
 # #17339: this venv is the one that runs the builtin updater, so a husk here
@@ -381,6 +411,9 @@
 # venv's own interpreter, which a husk does not affect.
 - name: "SLM | Clear venv provenance husks before pip (#17339)"
   ansible.builtin.include_tasks: ../../_shared/tasks/clear_venv_husks.yml
+  args:
+    apply:
+      tags: [slm, backend]
   vars:
     husk_venv_dir: "{{ slm_backend_dir }}/venv"
   tags: ['slm', 'backend']
@@ -388,6 +421,7 @@
 - name: "SLM | Install autobot_shared in venv (editable)"
   ansible.builtin.command:
     cmd: "{{ slm_backend_dir }}/venv/bin/pip install -e {{ slm_base_dir }}/autobot_shared"
+  become: true
   become_user: "{{ slm_user }}"
   environment:
     PIP_DEFAULT_TIMEOUT: "120"
@@ -403,6 +437,9 @@
 # role puts the repo-root manifests on the node; this role had not included it.
 - name: "SLM | Stage the shared manifests this pip step reads (#17892)"
   ansible.builtin.include_tasks: ../../_shared/tasks/stage_shared_manifests.yml
+  args:
+    apply:
+      tags: [slm, backend]
   when: not (autobot_shared_manifests_staged | default(false))
   tags: ['slm', 'backend']
 
@@ -416,6 +453,7 @@
     virtualenv: "{{ slm_backend_dir }}/venv"
     virtualenv_command: "{{ python_interpreter_binary }} -m venv"
     state: present
+  become: true
   become_user: "{{ slm_user }}"
   environment:
     PIP_DEFAULT_TIMEOUT: "120"
@@ -429,6 +467,7 @@
 - name: "SLM | Check if secrets file exists"
   ansible.builtin.stat:
     path: "{{ slm_credentials_dir }}/{{ slm_credentials_file }}"
+  become: true
   register: slm_secrets_stat
   tags: ['slm', 'secrets']
 
@@ -495,6 +534,12 @@
       {{ autobot_secrets_root_key
          if (autobot_secrets_root_key | default('') | trim | length > 0)
          else lookup('pipe', 'openssl rand -base64 32') | replace('+', '-') | replace('/', '_') }}
+    # #23110: the Company OS secrets master key, same generator and same keep-an-existing-value rule as the
+    # root key above (llc_secret_master_key.yml back-fills hosts whose file already exists).
+    llc_secret_master_key: >-
+      {{ llc_secret_master_key
+         if (llc_secret_master_key | default('') | trim | length > 0)
+         else lookup('pipe', 'openssl rand -base64 32') | replace('+', '-') | replace('/', '_') }}
     # #19864: chat-history and device-token encryption, on for new installs only. No back-fill
     # below: losing this key makes everything written after it unreadable, so an existing
     # install opts in rather than having an update switch it on (owner decision).
@@ -546,6 +591,7 @@
     owner: "{{ slm_user }}"
     group: "{{ slm_group }}"
     mode: "0600"
+  become: true
   diff: false  # the file carries secrets (#20941)
   when: not slm_secrets_stat.stat.exists
   no_log: true
@@ -558,6 +604,7 @@
     cmd: >-
       grep -q '^SLM_AUTH_TOKEN='
       {{ slm_credentials_dir }}/{{ slm_credentials_file }}
+  become: true
   register: _slm_auth_tok_check
   changed_when: false
   failed_when: false
@@ -572,6 +619,7 @@
     line: >-
       SLM_AUTH_TOKEN={{ lookup('password', '/dev/null length=48 chars=ascii_letters,digits') }}
     create: false
+  become: true
   when:
     - slm_secrets_stat.stat.exists
     - _slm_auth_tok_check.rc != 0
@@ -591,6 +639,7 @@
     cmd: >-
       grep -q '^AUTOBOT_CHROMADB_AUTH_TOKEN=.\+'
       {{ slm_credentials_dir }}/{{ slm_credentials_file }}
+  become: true
   register: _slm_chroma_tok_check
   changed_when: false
   failed_when: false
@@ -607,6 +656,7 @@
          if (chromadb_auth_token | default('') | trim | length > 0)
          else lookup('password', '/dev/null length=48 chars=ascii_letters,digits') }}
     create: false
+  become: true
   when:
     - slm_secrets_stat.stat.exists
     - _slm_chroma_tok_check.rc != 0
@@ -626,6 +676,7 @@
     cmd: >-
       grep -q '^AUTOBOT_REDIS_PASSWORD=.\+'
       {{ slm_credentials_dir }}/{{ slm_credentials_file }}
+  become: true
   register: _slm_redis_pw_check
   changed_when: false
   failed_when: false
@@ -638,6 +689,7 @@
     cmd: >-
       grep -q '^AUTOBOT_REDIS_USERNAME=.\+'
       {{ slm_credentials_dir }}/{{ slm_credentials_file }}
+  become: true
   register: _slm_redis_user_check
   changed_when: false
   failed_when: false
@@ -650,6 +702,7 @@
     regexp: "^AUTOBOT_REDIS_USERNAME="
     line: "AUTOBOT_REDIS_USERNAME={{ slm_redis_username }}"
     create: false
+  become: true
   when:
     - slm_secrets_stat.stat.exists
     - _slm_redis_user_check.rc != 0
@@ -665,6 +718,7 @@
          if (slm_redis_password | default('') | trim | length > 0)
          else lookup('password', '/dev/null length=48 chars=ascii_letters,digits') }}
     create: false
+  become: true
   when:
     - slm_secrets_stat.stat.exists
     - _slm_redis_pw_check.rc != 0
@@ -676,6 +730,17 @@
 # (update-all-nodes.yml Play 1, which never runs this role) runs the same ones.
 - name: "SLM | Back-fill AUTOBOT_SECRETS_ROOT_KEY into the secrets file (#14758, #19051)"
   ansible.builtin.include_tasks: secrets_root_key.yml
+  args:
+    apply:
+      tags: [slm, secrets]
+  tags: ['slm', 'secrets']
+
+# #23110: the same add-only back-fill for the Company OS secrets master key.
+- name: "SLM | Back-fill LLC_SECRET_MASTER_KEY into the secrets file (#23110)"
+  ansible.builtin.include_tasks: llc_secret_master_key.yml
+  args:
+    apply:
+      tags: [slm, secrets]
   tags: ['slm', 'secrets']
 
 # #16299: deliberately NO back-fill for AUTOBOT_BACKEND_SECRET_KEY or
@@ -712,12 +777,14 @@
 - name: "SLM | #12297: stat db-credentials.env"
   ansible.builtin.stat:
     path: "{{ postgresql_credentials_dir }}/{{ postgresql_credentials_file }}"
+  become: true
   register: _slm_dbcreds_stat
   tags: ['slm', 'secrets']
 
 - name: "SLM | #12297: stat slm-secrets.env"
   ansible.builtin.stat:
     path: "{{ slm_credentials_dir }}/{{ slm_credentials_file }}"
+  become: true
   register: _slm_secrets_file_stat
   tags: ['slm', 'secrets']
 
@@ -730,12 +797,14 @@
     - name: "SLM | #12297: slurp db-credentials.env"
       ansible.builtin.slurp:
         src: "{{ postgresql_credentials_dir }}/{{ postgresql_credentials_file }}"
+      become: true
       register: _slm_dbcreds_raw
       no_log: true
 
     - name: "SLM | #12297: slurp slm-secrets.env"
       ansible.builtin.slurp:
         src: "{{ slm_credentials_dir }}/{{ slm_credentials_file }}"
+      become: true
       register: _slm_secrets_raw
       no_log: true
 
@@ -761,6 +830,7 @@
         path: "{{ slm_credentials_dir }}/{{ slm_credentials_file }}"
         regexp: "^{{ item | regex_escape }}=.*$"
         state: absent
+      become: true
       loop: "{{ _slm_dbcreds_urls.keys() | list }}"
       when: >-
         item in _slm_secrets_urls
@@ -783,6 +853,7 @@
     - name: "SLM | #12297: re-read slm-secrets.env after strip"
       ansible.builtin.slurp:
         src: "{{ slm_credentials_dir }}/{{ slm_credentials_file }}"
+      become: true
       register: _slm_secrets_after
       no_log: true
 
@@ -825,32 +896,19 @@
 # the service could not start once #14544 began raising.
 - name: "SLM | Deploy and enable the backend systemd unit (#14624)"
   ansible.builtin.include_tasks: service_units.yml
-  tags: ['slm', 'backend', 'systemd']
+  args:
+    apply:
+      tags: [slm, backend, systemd]  # #20782: not `frontend`, the probe tasks carry it
+  # `frontend` too (#15648): the slm-admin-ui probe tasks in it must run for `--tags frontend`; tags inside a
+  # dynamic include do not make a skipped include run. The child tags keep unrelated backend tasks excluded.
+  tags: ['slm', 'backend', 'systemd', 'frontend']
 
 # ==========================================================
 # SLM Admin UI health monitor service
 # ==========================================================
-# #14700: these two need root -- a systemd unit template and a systemd enable
-# with daemon_reload -- and relied on the calling play escalating. That is the
-# exact shape that broke in #14693 once a non-escalating caller appeared, and
-# #14699 means the config-level default has never applied, so nothing else would
-# catch it. Declared here so correctness does not depend on the caller.
-- name: "SLM | Deploy slm-admin-ui health monitor service"
-  ansible.builtin.template:
-    src: slm-admin-ui.service.j2
-    dest: /etc/systemd/system/slm-admin-ui.service
-    mode: "0644"
-  notify:
-    - reload systemd
-  tags: ['slm', 'frontend', 'systemd']
-  become: true
-
-- name: "SLM | Enable slm-admin-ui service"
-  ansible.builtin.systemd:
-    name: slm-admin-ui
-    enabled: true
-    daemon_reload: true
-  tags: ['slm', 'frontend', 'systemd']
+# #15648: rendered and enabled in service_units.yml (included above), which the
+# self-update path also runs, so a host updated by the builtin updater gets the
+# `current` probe before the publish removes the legacy `dist/` it used to name.
 
 # ==========================================================
 # Co-located frontend detection (#3013)
@@ -860,9 +918,11 @@
 # #15610: the detection itself lives in colocated_frontend_detect.yml, because
 # tasks/nginx_site.yml needs the same flag before rendering the site config.
 # ==========================================================
-  become: true
 - name: "SLM | Detect co-located mode before the frontend build (#3013)"
   ansible.builtin.include_tasks: colocated_frontend_detect.yml
+  args:
+    apply:
+      tags: [slm, frontend, nginx]
   tags: ['slm', 'frontend', 'nginx']
 
 # ==========================================================
@@ -897,6 +957,7 @@
       - "--exclude=/.autobot_sync_deletions_commit"
       - "--exclude=/ansible/enroll.yml"
     delete: true
+  become: true
   tags: ['slm', 'frontend']
 
 # Sync libs/ so the @autobot/ui shared kit file: dep resolves (#10750 C2c).
@@ -927,11 +988,13 @@
       - "--exclude=/.autobot_sync_deletions_commit"
       - "--exclude=/ansible/enroll.yml"
     delete: true
+  become: true
   tags: ['slm', 'frontend']
 
 - name: "SLM | Check if package.json exists"
   ansible.builtin.stat:
     path: "{{ slm_frontend_dir }}/package.json"
+  become: true
   register: slm_package_json
   tags: ['slm', 'frontend']
 
@@ -943,6 +1006,7 @@
   ansible.builtin.file:
     path: "{{ slm_frontend_dir }}/node_modules/@autobot"
     state: absent
+  become: true
   become_user: "{{ slm_user }}"
   when: slm_frontend_build and slm_package_json.stat.exists
   tags: ['slm', 'frontend']
@@ -951,6 +1015,7 @@
   community.general.npm:
     path: "{{ slm_frontend_dir }}"
     state: present
+  become: true
   become_user: "{{ slm_user }}"
   when: slm_frontend_build and slm_package_json.stat.exists
   tags: ['slm', 'frontend']
@@ -965,6 +1030,9 @@
 # in _shared/tasks/build_publish_slm_frontend.yml.
 - name: "SLM | Build and publish frontend for production (#10435, #15557)"
   ansible.builtin.include_tasks: ../../_shared/tasks/build_publish_slm_frontend.yml
+  args:
+    apply:
+      tags: [slm, frontend]
   vars:
     slm_frontend_publish_label: "SLM"
     slm_frontend_publish_dir: "{{ slm_frontend_dir }}"
@@ -980,6 +1048,7 @@
 - name: "SLM | Check if user frontend package.json exists"
   ansible.builtin.stat:
     path: "{{ frontend_dist_dir | dirname }}/package.json"
+  become: true
   register: user_frontend_package_json
   tags: ['slm', 'frontend', 'colocated']
 
@@ -987,6 +1056,7 @@
   ansible.builtin.file:
     path: "{{ frontend_dist_dir | dirname }}/node_modules/@autobot"
     state: absent
+  become: true
   become_user: "{{ slm_user }}"
   when: user_frontend_package_json.stat.exists | default(false)
   tags: ['slm', 'frontend', 'colocated']
@@ -995,6 +1065,7 @@
   community.general.npm:
     path: "{{ frontend_dist_dir | dirname }}"
     state: present
+  become: true
   become_user: "{{ slm_user }}"
   when:
     - user_frontend_package_json.stat.exists | default(false)
@@ -1005,6 +1076,9 @@
 # co-located block reads from, with nothing failing the play.
 - name: "SLM | Build and publish user frontend for production, staged (#15603)"
   ansible.builtin.include_tasks: ../../_shared/tasks/build_publish_slm_frontend.yml
+  args:
+    apply:
+      tags: [slm, frontend, colocated]
   vars:
     slm_frontend_publish_label: "SLM co-located (user frontend)"
     slm_frontend_publish_dir: "{{ frontend_dist_dir | dirname }}"
@@ -1076,12 +1150,16 @@
 # drift #15610 already wrote a comment to warn against.
 - name: "SLM | Deploy nginx configuration (#15610, #16979)"
   ansible.builtin.include_tasks: nginx_site.yml
+  args:
+    apply:
+      tags: [slm, nginx]
   tags: ['slm', 'nginx']
 
 - name: "SLM | Remove default nginx site"
   ansible.builtin.file:
     path: /etc/nginx/sites-enabled/default
     state: absent
+  become: true
   notify: reload nginx
   tags: ['slm', 'nginx']
 
@@ -1090,6 +1168,7 @@
     name: nginx
     state: started
     enabled: true
+  become: true
   tags: ['slm', 'nginx']
 
 # ==========================================================
@@ -1097,6 +1176,7 @@
 # ==========================================================
 - name: "SLM | Check if UFW is installed"
   ansible.builtin.command: which ufw
+  become: true
   register: _slm_ufw_check
   changed_when: false
   # (#2872) Intentional: UFW may not be installed on all hosts.
@@ -1109,6 +1189,7 @@
     port: "80"
     proto: tcp
     comment: "HTTP - AutoBot SLM"
+  become: true
   when: _slm_ufw_check.rc == 0
   tags: ['slm', 'firewall']
 
@@ -1118,6 +1199,7 @@
     port: "{{ slm_nginx_tls_port }}"
     proto: tcp
     comment: "HTTPS - AutoBot SLM"
+  become: true
   when: _slm_ufw_check.rc == 0
   tags: ['slm', 'firewall']
 
@@ -1140,7 +1222,7 @@
       test -f {{ slm_credentials_dir }}/{{ slm_credentials_file }} &&
         . {{ slm_credentials_dir }}/{{ slm_credentials_file }} || true ;
       set +a ;
-      PYTHONPATH="{{ slm_backend_dir }}:{{ slm_shared_dir }}:{{ slm_base_dir }}"
+      PYTHONPATH="{{ slm_backend_dir }}:{{ slm_base_dir }}"
       {{ slm_backend_dir }}/venv/bin/python3 -c "import main" 2>&1
       | tee -a {{ slm_log_dir }}/slm-startup-smoke.log
   args:
@@ -1176,6 +1258,7 @@
   ansible.builtin.systemd:
     name: "{{ slm_backend_service }}"
     state: started
+  become: true
   tags: ['slm', 'service']
 
 - name: "SLM | Flush handlers to apply pending restarts"
@@ -1188,6 +1271,7 @@
 - name: "SLM | Check service state before health poll (#7920)"
   ansible.builtin.command:
     cmd: systemctl is-active {{ slm_backend_service }}
+  become: true
   register: _slm_pre_health_active
   changed_when: false
   failed_when: false
@@ -1200,6 +1284,7 @@
       journalctl -u {{ slm_backend_service }} -n 100 --no-pager 2>&1 ||
       tail -100 {{ slm_log_dir }}/slm-backend.log 2>/dev/null ||
       echo "No logs available yet"
+  become: true
   register: _slm_startup_log
   changed_when: false
   failed_when: false
@@ -1237,6 +1322,7 @@
           journalctl -u {{ slm_backend_service }} -n 100 --no-pager 2>&1 ||
           tail -100 {{ slm_log_dir }}/slm-backend.log 2>/dev/null ||
           echo "No logs available yet"
+      become: true
       register: _slm_backend_log_output
       changed_when: false
       failed_when: false
@@ -1249,6 +1335,7 @@
         owner: "{{ slm_user }}"
         group: "{{ slm_group }}"
         mode: '0640'
+      become: true
       changed_when: false
       failed_when: false
       tags: ['slm', 'service', 'debug']
@@ -1272,6 +1359,7 @@
       grep '^SLM_ADMIN_PASSWORD='
       {{ slm_credentials_dir }}/{{ slm_credentials_file }}
       | cut -d= -f2
+  become: true
   register: _slm_admin_password_result
   changed_when: false
   no_log: true
@@ -1294,6 +1382,7 @@
     group: root
     mode: "0755"
     remote_src: true
+  become: true
   tags: ['slm', 'admin-cli']
 
 - name: "SLM | Display deployment summary"

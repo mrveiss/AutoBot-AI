@@ -24,9 +24,52 @@ import aiofiles
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_relative_path
 from chat_history.file_io import run_in_chat_io_executor
+from chat_history.message_times import parse_message_timestamp
 from chat_history.session_lease import LeaseBudget, SessionLeaseTimeout, session_lease
 
 logger = get_logger(__name__)
+
+
+def _iso_utc(value: Any) -> str | None:
+    """A stored timestamp as UTC ISO text, read by the one convention for stored times; None when unusable.
+
+    ``parse_message_timestamp`` (message_times.py) owns it: ISO text per ``parse_utc_iso``, and the legacy
+    ``%Y-%m-%d %H:%M:%S`` text that ``created_time`` is written in as the server's local time. A value whose
+    UTC conversion leaves the datetime range (``OverflowError``) is unusable, not a failure of the listing.
+    """
+    try:
+        parsed = parse_message_timestamp(value)
+        return parsed.astimezone(timezone.utc).isoformat() if parsed else None
+    except (OverflowError, ValueError, OSError):
+        return None
+
+
+def _stored_created_time(chat_data: Dict[str, Any]) -> str | None:
+    """A session's creation time from its own stored data (#21940).
+
+    The session file is the system of record: its ``created_time``, else the earliest message timestamp.
+    """
+    stored = _iso_utc(chat_data.get("created_time"))
+    if stored:
+        return stored
+    messages = chat_data.get("messages")
+    stamps = (
+        [_iso_utc(m.get("timestamp")) for m in messages if isinstance(m, dict)] if isinstance(messages, list) else []
+    )
+    return min((t for t in stamps if t), default=None)
+
+
+def _resolve_created_time(stored: str | None, stat: os.stat_result) -> str:
+    """The one place a listed ``createdAt`` is decided (#21940).
+
+    Stored value first; filesystem time only as a last resort, and never ``st_ctime``, which every
+    update that rewrites or chowns the file resets to the deploy moment. Birth time where the platform
+    has it, else the last-modified time.
+    """
+    if stored:
+        return stored
+    fs_time = getattr(stat, "st_birthtime", None) or stat.st_mtime
+    return datetime.fromtimestamp(fs_time, tz=timezone.utc).isoformat()
 
 
 def _extract_chat_id_from_filename(filename: str) -> str | None:
@@ -192,8 +235,8 @@ class SessionListingMixin:
         chat_ids = {chat_id for chat_id in map(_extract_chat_id_from_filename, filenames) if chat_id}
         return [{"chatId": chat_id} for chat_id in sorted(chat_ids)]
 
-    async def _read_chat_file_metadata(self, chat_path: str) -> tuple[str | None, int, str, str]:
-        """Read chat name, message count and tenancy scope from file.
+    async def _read_chat_file_metadata(self, chat_path: str) -> tuple[str | None, int, str, str, str | None]:
+        """Read chat name, message count, tenancy scope and stored created time from file.
 
         Issue #315: extracted. Issue #12685: also returns (company_id,
         session_kind) so the fast listing path used by the default
@@ -212,7 +255,7 @@ class SessionListingMixin:
             chat_path: Path to chat JSON file
 
         Returns:
-            Tuple of (chat_name or None, message_count, company_id, session_kind)
+            Tuple of (chat_name or None, message_count, company_id, session_kind, stored created time or None)
         """
         try:
             async with aiofiles.open(chat_path, "r", encoding="utf-8") as f:
@@ -223,10 +266,10 @@ class SessionListingMixin:
                 messages = chat_data.get("messages", [])
                 message_count = len(messages) if isinstance(messages, list) else 0
                 company_id, session_kind = _extract_session_scope(chat_data)
-                return chat_name, message_count, company_id, session_kind
+                return chat_name, message_count, company_id, session_kind, _stored_created_time(chat_data)
         except Exception as read_err:
             logger.debug("Could not read chat file content: %s", read_err)
-            return None, 0, "", "user"
+            return None, 0, "", "user", None
 
     async def _build_session_entry(self, chat_id: str, chat_path: str, filename: str) -> Dict[str, Any] | None:
         """Build a session entry from file metadata (Issue #315: extracted).
@@ -241,11 +284,13 @@ class SessionListingMixin:
         """
         try:
             stat = await run_in_chat_io_executor(os.stat, chat_path)
-            created_time = datetime.fromtimestamp(stat.st_ctime, tz=timezone.utc).isoformat()
             last_modified = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
             file_size = stat.st_size
 
-            chat_name, message_count, company_id, session_kind = await self._read_chat_file_metadata(chat_path)
+            chat_name, message_count, company_id, session_kind, stored_created = await self._read_chat_file_metadata(
+                chat_path
+            )
+            created_time = _resolve_created_time(stored_created, stat)
             if not chat_name:
                 chat_name = _generate_chat_name(chat_id)
 
@@ -380,7 +425,7 @@ class SessionListingMixin:
         Returns:
             Session dictionary with all metadata
         """
-        created_time = datetime.fromtimestamp(stat.st_ctime, tz=timezone.utc).isoformat()
+        created_time = _resolve_created_time(None, stat)
         last_modified = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
         session_name = f"Terminal Session {session_id[:8]}"
 

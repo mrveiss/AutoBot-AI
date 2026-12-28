@@ -148,7 +148,7 @@ class CommonUtils:
             if create_if_missing:
                 db_path.parent.mkdir(parents=True, exist_ok=True)
 
-            conn = sqlite3.connect(str(db_path))
+            conn = sqlite3.connect(str(db_path))  # sqlite-defaults: caller-supplied path, owner unknown
             conn.row_factory = sqlite3.Row  # Enable column access by name
             return conn
         except Exception as e:

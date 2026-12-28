@@ -246,7 +246,7 @@ onMounted(async () => {
           >
             <span
               :class="[
-                'pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition duration-200',
+                'pointer-events-none inline-block h-4 w-4 transform rounded-full bg-autobot-bg-secondary shadow-sm ring-0 transition duration-200',
                 enabled ? 'translate-x-4' : 'translate-x-0'
               ]"
             />
@@ -275,7 +275,7 @@ onMounted(async () => {
           >{{ $t('settings.admin.personalitySettings.active') }}</span>
           <span
             v-if="p.is_system"
-            class="px-1.5 py-0.5 rounded-sm text-xs bg-autobot-bg-tertiary text-autobot-text-tertiary"
+            class="px-1.5 py-0.5 rounded-sm text-xs bg-autobot-pill-idle-bg text-autobot-pill-idle-fg"
           >{{ $t('settings.admin.personalitySettings.system') }}</span>
         </li>
       </ul>

@@ -39,12 +39,15 @@ async def propose_project_backfill(*, company_id: uuid.UUID, requested_by: str, 
     requester = f"{REQUESTER_PREFIX}:{requested_by}"
     context = {"action": ACTION, "company_id": str(company_id), "preview": preview}
     async with get_async_session_factory()() as session:
+        # Locked: a decision waits for this refresh, and a row decided first no longer matches (#17043).
         pending = await session.execute(
-            select(Approval).where(
+            select(Approval)
+            .where(
                 Approval.status == ApprovalStatus.PENDING.value,
                 Approval.approval_type == ApprovalType.WORKFLOW_GATE.value,
                 Approval.company_id == company_id,
             )
+            .with_for_update()
         )
         for existing in pending.scalars().all():
             if (existing.context or {}).get("action") == ACTION:

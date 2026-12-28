@@ -24,12 +24,15 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel
 
+from agents.browser.captcha_page_actions import inject_recaptcha_token
 from agents.browser_fingerprint import BrowserFingerprint
+from autobot_shared.browser.egress_launch import guarded_goto, guarded_launch_options
 from autobot_shared.circuit_breaker import CircuitBreaker, CircuitBreakerConfig
+from autobot_shared.env_utils import parse_int_or_default
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter as _SharedRateLimiter
 from autobot_shared.url_safety import host_matches
-from constants.threshold_constants import CircuitBreakerDefaults, TimingConstants
+from constants.threshold_constants import AgentThresholds, CircuitBreakerDefaults, TimingConstants
 from services.captcha_human_loop import get_captcha_human_loop
 
 # Issue #380: Module-level frozenset for CAPTCHA detection keywords
@@ -262,14 +265,13 @@ class WebResearcher:
         # the retired local RateLimiter's per-instance semantics exactly.
         self._rl_key = f"researcher:{id(self)}"
         self.rate_limiter = _SharedRateLimiter(scope_prefix="web_researcher")
-
         # Cache (TTL-based)
         self._cache: Dict[str, Dict[str, Any]] = {}
         self._cache_ttl = self.config.get("cache_ttl", 3600)
         self._cache_lock = asyncio.Lock()
 
         self.apply_settings(self.config)
-        self.quality_threshold = 0.7
+        self.quality_threshold = AgentThresholds.QUALITY_THRESHOLD
 
     def apply_settings(self, config: Dict[str, Any]) -> None:
         """Take saved web research settings on this running instance, no restart (#19226)."""
@@ -277,7 +279,7 @@ class WebResearcher:
         self.enabled = self.config.get("enabled", False)
         self.timeout_seconds = self.config.get("timeout_seconds", 30)
         self.max_results_default = self.config.get("max_results", 5)
-        self._rl_max_requests = self.config.get("rate_limit_requests", 5)
+        self._rl_max_requests = max(1, parse_int_or_default("rate_limit", self.config.get("rate_limit_requests"), 5))
         self._rl_window_seconds = self.config.get("rate_limit_window", 60)
 
     # -------------------------------------------------------------------
@@ -287,11 +289,10 @@ class WebResearcher:
     async def initialize(self):
         """Initialize browser automation."""
         if not PLAYWRIGHT_AVAILABLE:
-            raise RuntimeError("Playwright not available. " "Run: pip install playwright && playwright install")
+            raise RuntimeError("Playwright not available. Run: pip install playwright && playwright install")
         playwright = await async_playwright().start()
         self.browser = await playwright.chromium.launch(
-            headless=self.config.get("headless", True),
-            args=self._get_browser_args(),
+            **await guarded_launch_options(self._get_browser_args(), headless=self.config.get("headless", True))
         )
         await self._create_context()
 
@@ -451,7 +452,7 @@ class WebResearcher:
         page = await self.context.new_page()
         results: List[Dict[str, Any]] = []
         try:
-            await page.goto("https://duckduckgo.com/", wait_until="networkidle")
+            await guarded_goto(page, "https://duckduckgo.com/", wait_until="networkidle")
             if await self._detect_captcha(page):
                 if not await self._handle_captcha(page):
                     logger.warning("CAPTCHA not solved, skipping DDG")
@@ -494,7 +495,7 @@ class WebResearcher:
         page = await self.context.new_page()
         results: List[Dict[str, Any]] = []
         try:
-            await page.goto("https://www.bing.com/", wait_until="networkidle")
+            await guarded_goto(page, "https://www.bing.com/", wait_until="networkidle")
             if await self._detect_captcha(page):
                 if not await self._handle_captcha(page):
                     logger.warning("CAPTCHA not solved, skipping Bing")
@@ -567,7 +568,7 @@ class WebResearcher:
         page = await self.context.new_page()
         results: List[Dict[str, Any]] = []
         try:
-            await page.goto("https://www.google.com/", wait_until="networkidle")
+            await guarded_goto(page, "https://www.google.com/", wait_until="networkidle")
             if await self._detect_captcha(page):
                 if not await self._handle_captcha(page):
                     logger.warning("CAPTCHA not solved, skipping Google")
@@ -650,8 +651,7 @@ class WebResearcher:
         solution = await self.captcha_solver.solve_recaptcha(site_key, page.url)
         if not solution:
             return False
-        await page.evaluate("document.getElementById('g-recaptcha-response')" f'.innerHTML="{solution}";')
-        await page.evaluate("if(window.captchaCallback) window.captchaCallback();")
+        await inject_recaptcha_token(page, solution)
         await page.wait_for_timeout(2000)
         return True
 
@@ -702,7 +702,7 @@ class WebResearcher:
         """Scrape content from a web page."""
         page = await self.context.new_page()
         try:
-            await page.goto(url, wait_until="networkidle", timeout=30000)
+            await guarded_goto(page, url, wait_until="networkidle", timeout=30000)
             if await self._detect_captcha(page):
                 logger.warning("CAPTCHA on %s, skipping scrape", url)
                 return ""

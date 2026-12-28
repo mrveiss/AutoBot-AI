@@ -37,6 +37,18 @@ class TestRateLimiterWiring:
         assert researcher._rl_max_requests == 9
         assert researcher._rl_window_seconds == 30
 
+    @pytest.mark.parametrize("legacy", [0, -3])
+    def test_non_positive_legacy_limit_is_clamped_to_one(self, legacy: int) -> None:
+        """#22614: a legacy 0 or negative limit would raise ValueError on every research call."""
+        assert WebResearcher({"rate_limit_requests": legacy})._rl_max_requests == 1
+
+    @pytest.mark.parametrize(
+        "raw, expected", [("+3", 3), ("3", 3), (" 7 ", 7), ("--3", 5), ("abc", 5), ("", 5), (None, 5)]
+    )
+    def test_signed_and_invalid_integer_text_never_raises(self, raw: object, expected: int) -> None:
+        """A leading plus is read as the number; text that is not an integer uses the default of 5."""
+        assert WebResearcher({"rate_limit_requests": raw})._rl_max_requests == expected
+
     def test_distinct_instances_get_distinct_keys(self) -> None:
         """Two WebResearcher instances must not share a rate-limit bucket."""
         a = WebResearcher()
@@ -95,3 +107,30 @@ class TestAcquireBeforeResearch:
             window_seconds=45,
             wait=True,
         )
+
+
+class TestRecaptchaTokenInjection:
+    """#23523: solver output reaches the page as an evaluate argument, never as script source."""
+
+    @pytest.mark.asyncio
+    async def test_hostile_token_passes_through_unchanged_with_constant_script(self):
+        from unittest.mock import MagicMock
+
+        hostile = '";alert(1);"'
+        researcher = WebResearcher()
+        researcher.captcha_solver = AsyncMock()
+        researcher.captcha_solver.solve_recaptcha = AsyncMock(return_value=hostile)
+        element = MagicMock()
+        element.get_attribute = AsyncMock(return_value="site-key")
+        page = MagicMock()
+        page.url = "https://example.com/"
+        page.query_selector = AsyncMock(return_value=element)
+        page.evaluate = AsyncMock()
+        page.wait_for_timeout = AsyncMock()
+
+        assert await researcher._try_automated_recaptcha(page) is True
+
+        first = page.evaluate.await_args_list[0]
+        assert first.args[1] == hostile
+        assert hostile not in first.args[0]
+        assert all(hostile not in call.args[0] for call in page.evaluate.await_args_list)

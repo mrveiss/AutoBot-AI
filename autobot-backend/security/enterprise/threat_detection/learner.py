@@ -32,6 +32,7 @@ from typing import Dict
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc, parse_utc_iso, utc_timestamp
 
 logger = get_logger(__name__)
@@ -196,7 +197,7 @@ class ThreatDetectionLearner:
                 return None
             best_action = max(scores, key=lambda k: float(scores[k]))
             # Redis may return bytes or str depending on decode_responses setting
-            action_str = best_action.decode() if isinstance(best_action, bytes) else best_action
+            action_str = decode_redis_value(best_action)
             best_score = float(scores[best_action])
             logger.debug(
                 "Best mitigation threat_type=%s action=%s ema=%.3f",
@@ -232,7 +233,7 @@ class ThreatDetectionLearner:
             return {"pruned": pruned, "flagged": flagged}
 
         for raw_key in pattern_keys:
-            key = raw_key.decode() if isinstance(raw_key, bytes) else raw_key
+            key = decode_redis_value(raw_key)
             pattern_id = key[len(_OUTCOME_KEY_PREFIX) :]
             pruned_this, flagged_this = self._consolidate_pattern(key, pattern_id, cutoff)
             pruned += pruned_this
@@ -258,7 +259,7 @@ class ThreatDetectionLearner:
         last_seen_raw = data[2]
         if last_seen_raw:
             try:
-                last_seen = parse_utc_iso(last_seen_raw.decode() if isinstance(last_seen_raw, bytes) else last_seen_raw)
+                last_seen = parse_utc_iso(decode_redis_value(last_seen_raw))
                 if last_seen < cutoff:
                     self._redis.delete(redis_key)
                     logger.debug(

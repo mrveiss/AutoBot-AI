@@ -14,16 +14,17 @@ import shlex
 import subprocess
 import time
 import uuid
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, AsyncGenerator, Dict, List
 
+from autobot_shared.llm_response_failure import response_failed
 from autobot_shared.logging_manager import get_logger
 
 # #7127: running this file directly cannot work — top-level project imports
-# below need sys.path entries that an inline `__main__` block cannot install
-# in time. Guard before the project imports so users get a useful pointer
-# instead of a cryptic ModuleNotFoundError.
+# below need sys.path entries that an inline `__main__` block cannot install in time. Guard before the project imports
+# so users get a useful pointer instead of a cryptic ModuleNotFoundError.
 if __name__ == "__main__":
     import sys as _sys
 
@@ -36,6 +37,9 @@ if __name__ == "__main__":
     raise SystemExit(2)
 
 from autobot_shared.ssot_config import config as _ssot_config
+from autobot_shared.ssot_constants import LLMDefaults
+from autobot_shared.subprocess_reap import kill_and_reap
+from intelligence.stream_queue import cancel_and_reap, drain_until, start_pump
 from utils.command_validator import CommandValidator
 
 logger = get_logger(__name__)
@@ -177,11 +181,7 @@ class StreamingCommandExecutor:
 
     async def _terminate_process_safely(self, process: asyncio.subprocess.Process) -> None:
         """Terminate process with graceful fallback to kill. (Issue #315 - extracted)"""
-        try:
-            process.terminate()
-            await asyncio.wait_for(process.wait(), timeout=5)
-        except asyncio.TimeoutError:
-            process.kill()
+        await kill_and_reap(process, terminate_first=True, bounded=True)
 
     async def execute_with_streaming(
         self,
@@ -232,52 +232,37 @@ class StreamingCommandExecutor:
         provide_commentary: bool,
         start_time: float,
     ) -> AsyncGenerator[ExecChunk, None]:
-        """Issue #665: Extracted from execute_with_streaming to reduce function length.
-
-        Handle process output streaming, completion, and timeout handling.
-        """
-        # #7246: original code passed an async generator to
-        # `asyncio.wait_for(...)`, which raises
-        # "An asyncio.Future, a coroutine or an awaitable is required" because
-        # async generators aren't awaitable. Use a queue-based pattern so we
-        # can both forward streamed chunks AND apply the deadline.
-        sentinel = object()
-        chunk_queue: asyncio.Queue = asyncio.Queue()
-
-        async def _produce_chunks() -> None:
-            try:
-                async for c in self._stream_process_output(process, process_id, user_goal, provide_commentary):
-                    await chunk_queue.put(c)
-            finally:
-                await chunk_queue.put(sentinel)
-
-        producer = asyncio.create_task(_produce_chunks())
-        loop = asyncio.get_event_loop()
-        deadline = loop.time() + timeout
-
+        """Stream the process output, then its completion; handle timeout and failure (#665, #23359)."""
+        # #23256: bounded, blocking producer; only the sentinel is admitted past the bound.
+        producer, chunk_queue, sentinel = start_pump(
+            self._stream_process_output(process, process_id, user_goal, provide_commentary)
+        )
         try:
-            while True:
-                remaining = deadline - loop.time()
-                if remaining <= 0:
-                    raise asyncio.TimeoutError()
-                next_chunk = await asyncio.wait_for(chunk_queue.get(), timeout=remaining)
-                if next_chunk is sentinel:
-                    break
-                yield next_chunk
-            return_code = await process.wait()
-            execution_time = time.time() - start_time
-            yield self._build_completion_chunk(return_code, execution_time, process_id)
-
-            if provide_commentary and return_code == 0:
-                async for chunk in self._provide_completion_commentary(command, user_goal, execution_time):
-                    yield chunk
+            async for chunk in drain_until(chunk_queue, sentinel, timeout):
+                yield chunk
+            args = (process, process_id, command, user_goal, start_time, provide_commentary)
+            completion = self._complete_and_comment(*args)
+            async for chunk in completion:
+                yield chunk
         except asyncio.TimeoutError:
             producer.cancel()
             yield self._create_timeout_error_chunk(timeout)
             await self._terminate_process_safely(process)
         except Exception as e:
-            producer.cancel()
             yield self._create_execution_error_chunk(e)
+        finally:
+            await cancel_and_reap(producer)  # #23255: an abandoned stream must not leave the producer parked
+
+    async def _complete_and_comment(
+        self, process, process_id: str, command: str, user_goal: str, start_time: float, provide_commentary: bool
+    ) -> AsyncGenerator[ExecChunk, None]:
+        """Yield the completion chunk once the process exits, then commentary for a successful run."""
+        return_code = await process.wait()
+        execution_time = time.time() - start_time
+        yield self._build_completion_chunk(return_code, execution_time, process_id)
+        if provide_commentary and return_code == 0:
+            async for chunk in self._provide_completion_commentary(command, user_goal, execution_time):
+                yield chunk
 
     async def _stream_process_output(
         self,
@@ -301,8 +286,9 @@ class StreamingCommandExecutor:
         ]
 
         # Process completed tasks and yield chunks
-        async for chunk in self._process_stream_tasks(tasks):
-            yield chunk
+        async with aclosing(self._process_stream_tasks(tasks)) as results:
+            async for chunk in results:
+                yield chunk
 
     async def _read_stdout_stream(
         self,
@@ -386,8 +372,7 @@ class StreamingCommandExecutor:
                 # Issue #509: O(1) set difference instead of O(n) list operations
                 remaining_tasks = pending
         finally:
-            for task in remaining_tasks:
-                task.cancel()
+            await cancel_and_reap(*remaining_tasks)  # #23255: all readers cancelled first, then all finished
 
     async def _safe_get_task_chunks(self, task: asyncio.Task) -> List[ExecChunk]:
         """Safely get chunks from completed task. (Issue #315 - extracted)"""
@@ -469,10 +454,11 @@ class StreamingCommandExecutor:
         """Collect chunks from async generator."""
         chunks = []
         try:
-            async for chunk in generator:
-                chunks.append(chunk)
-                if len(chunks) >= 10:  # Limit batch size
-                    break
+            async with aclosing(generator) as readers:  # #23255: closed on the batch-limit break too
+                async for chunk in readers:
+                    chunks.append(chunk)
+                    if len(chunks) >= 10:  # Limit batch size
+                        break
         except Exception as e:
             logger.warning("Error collecting chunks: %s", e)
         return chunks
@@ -484,7 +470,6 @@ class StreamingCommandExecutor:
             if not recent_output.strip():
                 return
 
-            # Create context-aware prompt
             prompt = (
                 "Analyze this command output and provide a brief, helpful "
                 "comment about the progress:\n\n"
@@ -498,16 +483,15 @@ class StreamingCommandExecutor:
                 "SKIP to avoid spam."
             )
 
-            # Get LLM commentary
-            # Note: generate_response() did not exist; replaced with chat() (Phase 2D #3185)
             _resp = await self.llm_interface.chat(
                 [{"role": "user", "content": prompt}],
-                temperature=0.7,
-                max_tokens=50,
+                temperature=LLMDefaults.DEFAULT_TEMPERATURE,
+                max_tokens=LLMDefaults.SHORT_MAX_TOKENS,
             )
+            if response_failed(_resp, what="progress commentary"):
+                return
             response = _resp.content
 
-            # Skip if LLM suggests it
             if response.strip().upper() == "SKIP":
                 return
 
@@ -538,12 +522,13 @@ class StreamingCommandExecutor:
                 "Use emojis when appropriate."
             )
 
-            # Note: generate_response() did not exist; replaced with chat() (Phase 2D #3185)
             _resp = await self.llm_interface.chat(
                 [{"role": "user", "content": prompt}],
-                temperature=0.7,
-                max_tokens=75,
+                temperature=LLMDefaults.DEFAULT_TEMPERATURE,
+                max_tokens=LLMDefaults.COMMAND_MAX_TOKENS,
             )
+            if response_failed(_resp, what="completion commentary"):
+                return
             response = _resp.content
 
             yield ExecChunk(
@@ -590,14 +575,7 @@ class StreamingCommandExecutor:
 
         try:
             process_info = self.active_processes[process_id]
-            process_info.process.terminate()
-
-            # Wait a bit for graceful termination
-            try:
-                await asyncio.wait_for(process_info.process.wait(), timeout=5)
-            except asyncio.TimeoutError:
-                # Force kill if it doesn't terminate gracefully
-                process_info.process.kill()
+            await kill_and_reap(process_info.process, terminate_first=True, bounded=True)
 
             del self.active_processes[process_id]
             logger.info("Killed process %s", process_id)

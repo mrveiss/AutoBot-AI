@@ -298,6 +298,13 @@ const router = createRouter({
           meta: { title: 'LLM Configuration', parent: 'settings', admin: true }
         },
         {
+          // #23316: TTS worker settings (the audio watermark switch)
+          path: 'admin/tts-worker',
+          name: 'settings-admin-tts-worker',
+          component: () => import('@/views/settings/admin/TtsWorkerSettings.vue'),
+          meta: { title: 'TTS Worker', parent: 'settings', admin: true }
+        },
+        {
           // GH#8998 / #10488: LLM fallback monitoring moved from user frontend to SLM admin
           path: 'admin/llm-fallbacks',
           name: 'settings-admin-llm-fallbacks',
@@ -333,6 +340,13 @@ const router = createRouter({
           name: 'settings-disposal-policy',
           component: () => import('@/views/settings/DisposalPolicySettings.vue'),
           meta: { title: 'Disposal Policy', parent: 'settings', admin: true }
+        },
+        {
+          // #19802: the AutoBot config blob (GET/POST /api/settings/), one form section per section
+          path: 'admin/autobot-config',
+          name: 'settings-admin-autobot-config',
+          component: () => import('@/views/settings/admin/AutobotConfigSettings.vue'),
+          meta: { title: 'AutoBot Config', parent: 'settings', admin: true }
         },
         {
           // #20465: chat approval settings (relaxed categories, attachment auto-approve), admin only

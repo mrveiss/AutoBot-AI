@@ -411,8 +411,7 @@ export class KnowledgeRepository extends ApiRepository {
    * `top_categories` that the backend never emits.
    */
   async getDetailedKnowledgeStats(): Promise<DetailedKnowledgeStats> {
-    const response = await this.get<DetailedKnowledgeStats>(`${getApiBase()}/knowledge_base/detailed_stats`)
-    const data = response?.data
+    const data = await apiClient.call('get', '/api/knowledge_base/detailed_stats', { maxRetries: 1 })
     return {
       status: data?.status ?? 'unknown',
       basic_stats: data?.basic_stats ?? {
@@ -435,7 +434,7 @@ export class KnowledgeRepository extends ApiRepository {
         smallest_fact_size: 0
       },
       rag_available: data?.rag_available ?? false,
-      degraded: data?.degraded ?? false
+      degraded: data?.degraded ?? true // no answer is not a healthy answer (#22356)
     }
   }
 
@@ -444,16 +443,13 @@ export class KnowledgeRepository extends ApiRepository {
    *
    * Issue #5215: backend returns `{categories: KnowledgeCategoryEntry[], total}`;
    * the previous declaration promised `string[]`. We unwrap the envelope so
-   * callers (e.g. `KnowledgeController.loadCategories`) receive real
-   * `{name, count, id}` rows instead of having to probe the unexpected shape.
+   * callers receive real `{name, count, id}` rows. `degraded` (#22356): the counts could not
+   * be read, or there was no usable answer. The client caches nothing: this is re-read after a change.
    */
-  async getCategories(): Promise<KnowledgeCategoryEntry[]> {
-    const response = await this.get<{
-      categories: KnowledgeCategoryEntry[]
-      total: number
-    }>(`${getApiBase()}/knowledge_base/categories`)
-    const list = response?.data?.categories
-    return Array.isArray(list) ? list : []
+  async getCategories(): Promise<{ rows: KnowledgeCategoryEntry[]; degraded: boolean }> {
+    const data = await apiClient.call('get', '/api/knowledge_base/categories', { maxRetries: 1 })
+    const list = data?.categories
+    return Array.isArray(list) ? { rows: list, degraded: data.degraded ?? true } : { rows: [], degraded: true }
   }
 
   /**

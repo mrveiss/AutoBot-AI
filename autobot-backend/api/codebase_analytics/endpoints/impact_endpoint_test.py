@@ -29,10 +29,12 @@ class _PopulatedCollection:
     def count(self) -> int:
         return 1
 
-    def get(self, **_kwargs) -> dict:
-        """No provenance record: the answer then reads ``unknown``, which these tests do not examine."""
-        return {"ids": [], "metadatas": []}
+    def get(self, ids=None, **_kwargs) -> dict:
+        """One record of the source (it reads as indexed); no provenance record, so the answer reads ``unknown``."""
+        return {"ids": ["src-a:pkg.mod.Thing"] if ids is None else [], "metadatas": []}
 
+
+SOURCE = "src-a"
 
 #: Distinguishes "caller did not pass a collection" from "caller passed None on
 #: purpose". `None` is a real input here -- it means the collection is
@@ -48,14 +50,14 @@ def _call(node_id="pkg.mod.Thing", max_depth=None, collection=_DEFAULT, result=N
     if collection is _DEFAULT:
         collection = _PopulatedCollection()
 
-    async def _fake_find_impact(_collection, root_id, max_depth=None):  # noqa: ARG001
+    async def _fake_find_impact(_collection, root_id, source_id, max_depth=None):  # noqa: ARG001
         return result
 
     with (
         patch.object(impact_service, "get_existing_code_graph_collection", return_value=collection),
         patch.object(impact_service, "find_impact", _fake_find_impact),
     ):
-        response = asyncio.run(impact.analyze_impact(node_id=node_id, max_depth=max_depth))
+        response = asyncio.run(impact.analyze_impact(source_id=SOURCE, node_id=node_id, max_depth=max_depth))
     return response.status_code, json.loads(response.body)
 
 
@@ -139,6 +141,9 @@ class _EmptyCollection:
     def count(self) -> int:
         return 0
 
+    def get(self, **_kwargs) -> dict:
+        return {"ids": [], "metadatas": []}
+
 
 def test_an_empty_graph_is_not_an_empty_impact():
     """#17254: the collection existing is not the graph being built.
@@ -190,7 +195,7 @@ def test_max_depth_override_reaches_the_engine(depth):
 
     seen = {}
 
-    async def _capture(_collection, root_id, max_depth=None):  # noqa: ARG001
+    async def _capture(_collection, root_id, source_id, max_depth=None):  # noqa: ARG001
         seen["max_depth"] = max_depth
         return _Result()
 
@@ -198,7 +203,7 @@ def test_max_depth_override_reaches_the_engine(depth):
         patch.object(impact_service, "get_existing_code_graph_collection", return_value=_PopulatedCollection()),
         patch.object(impact_service, "find_impact", _capture),
     ):
-        asyncio.run(impact.analyze_impact(node_id="x", max_depth=depth))
+        asyncio.run(impact.analyze_impact(source_id=SOURCE, node_id="x", max_depth=depth))
 
     assert seen["max_depth"] == depth
 
@@ -216,3 +221,14 @@ def test_the_endpoint_is_registered_on_the_router():
     assert mounted, "non-vacuity: the analytics router enumerated no routes at all"
     paths = {m.path for m in mounted}
     assert "/impact" in paths, f"/impact not mounted; got {sorted(paths)[:8]}…"
+
+
+def test_the_route_requires_a_source_and_is_not_marked_cross_source():
+    """#21010: the walk reads one source, so the route cannot be called without one."""
+    from api.codebase_analytics.router import router
+    from autobot_shared.api_routing.router_routes import effective_routes
+
+    (mounted,) = [m for m in effective_routes(router) if m.path == "/impact"]
+    source_param = next(q for q in mounted.route.dependant.query_params if q.name == "source_id")
+    assert source_param.field_info.is_required()
+    assert (mounted.route.openapi_extra or {}).get("x-source-scope") != "cross-source"

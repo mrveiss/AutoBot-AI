@@ -25,13 +25,15 @@ the **process working directory**, while every binding it replaces was relative
 to the guard's own ``__file__``. Under pytest those usually agree, and when they
 disagree — a run from a subdirectory, a worktree, a tmpdir — the cwd-relative
 answer is silently a different checkout. This module anchors on its own location
-instead, and since every guard lives beside it, one anchor serves all of them.
+(the directory it asks from) instead, and since every guard lives beside it, one
+anchor serves all of them.
 
 Git answers when git can (it is what makes a worktree or a nested checkout
-resolve to the *right* tree), and this file's own location answers when it
-cannot. That fallback is not a weakening: it is precisely what all 161 bindings
-did before, so no guard is worse off than it was, and the anchor is knowable
-without any subprocess.
+resolve to the *right* tree), and the canonical marker walk,
+:func:`autobot_shared.paths.resolve_project_root` from this file's directory,
+answers when it cannot (#18101: no function climbs to the root by its own file
+depth). In a checkout that walk stops at the same directory all 161 bindings
+computed, so no guard is worse off than it was, and it needs no subprocess.
 
 Fail-closed belongs one level up, not here. A guard that cannot *enumerate*
 tracked files has inspected nothing and must say so (#15176, #15777) — but
@@ -47,7 +49,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from autobot_shared.paths import GitRepoRootUnavailable, git_repo_root
+from autobot_shared.paths import GitRepoRootUnavailable, git_repo_root, resolve_project_root
 
 __all__ = ["GitRepoRootUnavailable", "repo_root"]
 
@@ -57,8 +59,9 @@ def repo_root() -> Path:
     """The root of the checkout this file belongs to, resolved.
 
     Asks git first, so a worktree or a nested checkout resolves to its own
-    tree. Falls back to this file's location when git cannot answer — the same
-    root the hand-rolled bindings computed, and reachable with no subprocess.
+    tree. Falls back to the canonical marker walk from this file's directory
+    when git cannot answer — in a checkout, the same root the hand-rolled
+    bindings computed, and reachable with no subprocess.
     """
     # `.resolve()` because `git rev-parse` returns whatever path it was reached
     # by, and callers compare roots to `Path(...).resolve()` results. Two spellings
@@ -68,7 +71,8 @@ def repo_root() -> Path:
     try:
         return git_repo_root(anchor.parent).resolve()
     except GitRepoRootUnavailable:
-        # `repo_tests/_paths.py` -> the tree root. The one hand-rolled binding
-        # left in this repository, and the reason it is allowed: the anchor
-        # cannot ask anything else where it is.
-        return anchor.parents[1]
+        # No git (a test strips it from PATH): the `.git` + `autobot_shared` markers still sit at the
+        # tree root, so the one resolver finds it. An AUTOBOT_PROJECT_ROOT override is honoured: one naming
+        # a non-checkout is returned as named, one naming a different checkout raises rather than
+        # answering for the wrong tree (#18101).
+        return resolve_project_root(anchor.parent).resolve()

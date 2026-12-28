@@ -34,6 +34,7 @@ from api.monitoring_utils import (
     _calculate_performance_score,
     _convert_metrics_to_csv,
     _identify_bottlenecks,
+    apply_threshold_update,
 )
 from api.schemas_system import (
     AlertCheckResponse,
@@ -65,6 +66,7 @@ from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_version_url
 from autobot_shared.ssot_config import get_config
+from autobot_shared.ssot_ollama_host import dial_address
 from autobot_shared.time_utils import to_rfc3339
 from config.registry import ConfigRegistry
 
@@ -419,7 +421,7 @@ def _resolve_service_urls() -> tuple:
     try:
         npu_url = f"http://{_ssot.vm.npu}:{_ssot.port.npu}/health"
         browser_url = f"http://{_ssot.vm.browser}:{_ssot.port.browser}/health"
-        ollama_url = ollama_version_url(f"http://{_ssot.vm.ollama}:{_ssot.port.ollama}")
+        ollama_url = ollama_version_url(_ssot.ollama_url)
         chromadb_url = f"http://{_ssot.vm.chromadb}:{_ssot.port.chromadb}{CHROMADB_HEARTBEAT_PATH}"  # #19321, #19423
     except Exception:
         # Issue #1229: Use ConfigRegistry (defaults from SSOT via registry_defaults)
@@ -430,7 +432,7 @@ def _resolve_service_urls() -> tuple:
         chromadb_host = ConfigRegistry.get("vm.chromadb")  # #19321: was the AI-stack host/port
         npu_url = f"http://{npu_host}:{npu_port}/health"
         browser_url = f"http://{browser_host}:{browser_port}/health"
-        ollama_url = ollama_version_url(f"http://{ConfigRegistry.get('vm.llm')}:{ConfigRegistry.get('port.ollama')}")
+        ollama_url = ollama_version_url(_ssot.ollama_url)
         chromadb_url = f"http://{chromadb_host}:{ConfigRegistry.get('port.chromadb')}{CHROMADB_HEARTBEAT_PATH}"
     return npu_url, browser_url, ollama_url, chromadb_url
 
@@ -492,8 +494,7 @@ def _build_service_list(results: list) -> list:
         ),
         _to_service_entry(
             "Ollama",
-            ConfigRegistry.get("vm.llm"),
-            int(ConfigRegistry.get("port.ollama")),
+            *dial_address(_ssot.ollama_url),
             ollama_s,
             ollama_m,
         ),
@@ -789,8 +790,8 @@ async def get_current_metrics(
     error_code_prefix="MONITORING",
 )
 async def query_metrics(
+    query: MetricsQuery,
     admin_check: bool = Depends(check_admin_permission),
-    query: MetricsQuery = None,
 ):
     """Query historical performance metrics with filters. Issue #744: Requires admin authentication."""
     result = {
@@ -1000,31 +1001,11 @@ async def get_alertmanager_alerts(
     error_code_prefix="MONITORING",
 )
 async def update_performance_threshold(
+    threshold: ThresholdUpdate,
     admin_check: bool = Depends(check_admin_permission),
-    threshold: ThresholdUpdate = None,
 ):
     """Update performance monitoring thresholds. Issue #744: Requires admin authentication."""
-    # Update threshold in monitoring system
-    threshold_key = f"{threshold.category}_{threshold.metric}"
-
-    if threshold_key in performance_monitor.performance_baselines:
-        old_value = performance_monitor.performance_baselines[threshold_key]
-        performance_monitor.performance_baselines[threshold_key] = threshold.threshold
-
-        return {
-            "status": "updated",
-            "threshold_key": threshold_key,
-            "old_value": old_value,
-            "new_value": threshold.threshold,
-            "comparison": threshold.comparison,
-        }
-    else:
-        return {
-            "status": "created",
-            "threshold_key": threshold_key,
-            "new_value": threshold.threshold,
-            "comparison": threshold.comparison,
-        }
+    return apply_threshold_update(performance_monitor.performance_baselines, threshold)
 
 
 @router.get("/export/metrics", response_model=None)

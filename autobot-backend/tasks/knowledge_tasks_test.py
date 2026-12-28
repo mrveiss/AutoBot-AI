@@ -28,6 +28,7 @@ from tasks.knowledge_tasks import (
     _is_excluded,
     _run_async_in_loop,
 )
+from tests.fixtures.paged_collection import PagedCollection
 
 # ---------------------------------------------------------------------------
 # _collect_orphan_doc_ids
@@ -35,9 +36,9 @@ from tasks.knowledge_tasks import (
 
 
 def _fake_collection(ids: list[str], metadatas: list[dict]) -> MagicMock:
-    """Build a MagicMock ChromaDB collection whose get_all_paginated returns data."""
-    coll = MagicMock()
-    coll.get.return_value = {"ids": ids, "metadatas": metadatas}
+    """A paged-contract ChromaDB collection (limit/offset asserted on every get, #23426) holding the rows."""
+    coll = PagedCollection([(i, m, "") for i, m in zip(ids, metadatas)], filter_where=False)
+    coll.delete = MagicMock()
     return coll
 
 

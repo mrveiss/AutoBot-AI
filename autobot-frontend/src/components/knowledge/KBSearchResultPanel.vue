@@ -73,7 +73,25 @@
         </li>
       </ul>
 
-      <KBSearchDocViewer :result="activeResult" :content="viewerContent" :query="query" :loading="loadingDoc" />
+      <!-- One grid cell for the viewer column, so the load-failure notice never displaces the viewer. -->
+      <div class="flex min-h-0 min-w-0 flex-col gap-2" data-testid="viewer-column">
+        <BaseAlert
+          v-if="loadFailed"
+          variant="warning"
+          size="compact"
+          :message="$t('knowledge.searchPanel.loadFailed')"
+          data-testid="doc-load-error"
+        />
+        <KBSearchDocViewer
+          class="flex-1"
+          :result="activeResult"
+          :content="viewerContent"
+          :query="query"
+          :loading="loadingDoc"
+          :repository="repository"
+          @open-similar="openSimilar"
+        />
+      </div>
     </div>
 
     <div v-else class="empty-state">
@@ -86,7 +104,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseBadge, BaseButton, BaseSkeleton, BaseTooltip } from '@autobot/ui'
+import { BaseAlert, BaseBadge, BaseButton, BaseSkeleton, BaseTooltip } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import KBSearchDocViewer from './KBSearchDocViewer.vue'
 import { KnowledgeRepository } from '@/models/repositories'
@@ -119,9 +137,16 @@ const listRef = ref<HTMLElement | null>(null)
 const selectedIndex = ref(-1)
 const loadingDoc = ref(false)
 const viewerContent = ref('')
+// The newest document load failed: the viewer shows only the search excerpt, and says so.
+const loadFailed = ref(false)
+
+// A similar document opened from the viewer. It need not be in props.results, so it is held here and
+// wins over the ranked selection until the user selects a ranked hit again or the results change.
+const openedSimilar = ref<SearchResult | null>(null)
+let contentRequest = 0 // only the newest document load may write the viewer
 
 const activeResult = computed<SearchResult | null>(() =>
-  selectedIndex.value >= 0 ? (props.results[selectedIndex.value] ?? null) : null,
+  openedSimilar.value ?? (selectedIndex.value >= 0 ? (props.results[selectedIndex.value] ?? null) : null),
 )
 
 const percent = (score: number) => Math.round(score * 100)
@@ -130,17 +155,27 @@ const titleOf = (r: SearchResult) =>
 const snippetOf = (r: SearchResult) =>
   highlightSnippet(r.highlights?.[0] ?? r.document?.content?.substring(0, 200) ?? '', props.query)
 
+/** Empty the viewer and drop any load still in flight, so a late answer cannot refill it. */
+function resetViewer(): void {
+  contentRequest++
+  loadingDoc.value = false
+  loadFailed.value = false
+  viewerContent.value = ''
+}
+
 watch(
   () => props.results,
   () => {
     selectedIndex.value = -1
-    viewerContent.value = ''
+    openedSimilar.value = null
+    resetViewer()
   },
 )
 
 watch(selectedIndex, async (idx) => {
+  openedSimilar.value = null
   if (idx < 0) {
-    viewerContent.value = ''
+    resetViewer()
     return
   }
   const result = props.results[idx]
@@ -156,8 +191,8 @@ function handleKeydown(event: KeyboardEvent): void {
   if (event.key === 'Enter' && event.target instanceof HTMLButtonElement) return
   const last = props.results.length - 1
   const moves: Record<string, () => void> = {
-    ArrowDown: () => (selectedIndex.value = Math.min(selectedIndex.value + 1, last)),
-    ArrowUp: () => (selectedIndex.value = Math.max(selectedIndex.value - 1, 0)),
+    ArrowDown: () => moveTo(Math.min(selectedIndex.value + 1, last)),
+    ArrowUp: () => moveTo(Math.max(selectedIndex.value - 1, 0)),
     Enter: openSelected,
     Escape: () => emit('close'),
   }
@@ -171,26 +206,56 @@ function openSelected(): void {
   if (activeResult.value) emit('select', activeResult.value)
 }
 
+/** Show a similar document in this panel, loading its text exactly as a ranked selection does. */
+async function openSimilar(hit: SearchResult): Promise<void> {
+  if (!hit.document) return
+  openedSimilar.value = hit
+  viewerContent.value = ''
+  await loadDocumentContent(hit.document)
+}
+
+/**
+ * Select a ranked hit. When the index does not change (re-click, or an arrow at either end) the
+ * selectedIndex watcher does not run, so a similar document shown meanwhile is replaced here.
+ */
+function moveTo(index: number): void {
+  if (index !== selectedIndex.value) {
+    selectedIndex.value = index
+    return
+  }
+  const result = props.results[index]
+  if (!openedSimilar.value || !result?.document) return
+  openedSimilar.value = null
+  resetViewer()
+  void loadDocumentContent(result.document)
+}
+
 function selectResult(index: number): void {
-  selectedIndex.value = index
+  moveTo(index)
   nextTick(() => panelRef.value?.focus())
 }
 
 async function loadDocumentContent(document: KnowledgeDocument): Promise<void> {
   if (!document.id) return
+  const request = ++contentRequest
+  loadFailed.value = false
   if (document.content && document.content.length >= FULL_CONTENT_MIN) {
     viewerContent.value = document.content
+    loadingDoc.value = false
     return
   }
   loadingDoc.value = true
   try {
     const full = await props.repository.getDocument(document.id)
-    viewerContent.value = full?.content ?? document.content ?? ''
+    if (request === contentRequest) viewerContent.value = full?.content ?? document.content ?? ''
   } catch (err) {
     logger.error('Failed to load document content:', err)
-    viewerContent.value = document.content ?? ''
+    if (request === contentRequest) {
+      viewerContent.value = document.content ?? ''
+      loadFailed.value = true
+    }
   } finally {
-    loadingDoc.value = false
+    if (request === contentRequest) loadingDoc.value = false
   }
 }
 

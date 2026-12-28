@@ -15,7 +15,7 @@
           <option value="168">{{ $t('analytics.logPatterns.last7days') }}</option>
         </select>
         <button @click="runAnalysis" class="analyze-btn" :disabled="isAnalyzing">
-          <i :class="isAnalyzing ? 'fas fa-spinner fa-spin' : 'search'"></i>
+          <Icon :name="isAnalyzing ? 'spinner' : 'search'" :spin="isAnalyzing" />
           {{ isAnalyzing ? $t('analytics.logPatterns.analyzing') : $t('analytics.logPatterns.analyzeLogs') }}
         </button>
       </div>
@@ -373,7 +373,7 @@ onUnmounted(() => {
   color: var(--text-primary);
 }
 
-.header-content h2 i {
+.header-content h2 .icon {
   color: var(--color-primary);
   margin-right: var(--spacing-2);
 }
@@ -517,7 +517,7 @@ onUnmounted(() => {
   color: var(--text-primary);
 }
 
-.panel-header h3 i {
+.panel-header h3 .icon {
   margin-right: var(--spacing-2);
   color: var(--color-primary);
 }
@@ -635,7 +635,8 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 
-.meta-item i {
+.meta-item .icon,
+.anomaly-meta .icon {
   margin-right: var(--spacing-1);
 }
 
@@ -648,7 +649,7 @@ onUnmounted(() => {
 
 .level-error, .level-critical {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .level-warning {
@@ -712,12 +713,12 @@ onUnmounted(() => {
 
 .severity-badge.severity-critical {
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
 }
 
 .severity-badge.severity-high {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .severity-badge.severity-medium {
@@ -747,10 +748,6 @@ onUnmounted(() => {
   margin-top: var(--spacing-2);
   font-size: 0.7rem;
   color: var(--text-secondary);
-}
-
-.anomaly-meta i {
-  margin-right: var(--spacing-1);
 }
 
 /* Trends */
@@ -788,7 +785,7 @@ onUnmounted(() => {
 }
 
 .direction-increasing {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .direction-decreasing {
@@ -821,8 +818,9 @@ onUnmounted(() => {
   color: var(--text-muted);
 }
 
-.empty-state i {
-  font-size: var(--text-3xl);
+.empty-state .icon {
+  width: var(--text-3xl);
+  height: var(--text-3xl);
   margin-bottom: var(--spacing-2);
 }
 

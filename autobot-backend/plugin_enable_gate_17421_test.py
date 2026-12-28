@@ -20,7 +20,6 @@ import pytest_asyncio
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
 
 import plugin_enable_gate as peg
 import plugin_enable_state as pes
@@ -31,6 +30,7 @@ from autobot_shared.plugin_sdk import PluginLoader, PluginManager
 from autobot_shared.plugin_sdk.base import PluginRegistry
 from autobot_shared.plugin_sdk.hooks import HookRegistry
 from services.audit.taxonomy import AuditAction
+from testkit.sqlite_file_db import file_db_url
 from user_management.models.base import Base
 from user_management.models.plugin_enable_state import PluginEnableState
 
@@ -63,8 +63,8 @@ class RecordingAudit:
 
 
 @pytest_asyncio.fixture
-async def store():
-    engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)  # canonical: ignore py-adhoc-db-engine
+async def store(tmp_path):
+    engine = create_async_engine(file_db_url(tmp_path))  # canonical: ignore py-adhoc-db-engine
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all, tables=[PluginEnableState.__table__])
     factory = async_sessionmaker(engine, expire_on_commit=False)  # canonical: ignore py-adhoc-db-engine
@@ -248,7 +248,7 @@ async def test_empty_discovery_writes_no_baseline(store, audit, tmp_path):
 async def test_two_concurrent_first_boots_grandfather_once(plugin_root, audit, tmp_path):
     root, names = plugin_root
     _add_plugin(root, names, "gate_old_a")
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'gate.db'}")  # canonical: ignore py-adhoc-db-engine
+    engine = create_async_engine(file_db_url(tmp_path, "gate.db"))  # canonical: ignore py-adhoc-db-engine
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all, tables=[PluginEnableState.__table__])
     factory = async_sessionmaker(engine, expire_on_commit=False)  # canonical: ignore py-adhoc-db-engine
@@ -292,4 +292,52 @@ async def test_gate_failure_loads_nothing_then_retries_without_a_restart(store, 
     # the start completed, so polling the registry races the end of the retry on a loaded runner.
     await eventually(lambda: manager.get_load_report()["completed"], deadline=6.0)
     assert "gate_old_a" in PluginRegistry().get_all_plugins(), "loaded once the database answered"
+    await manager.shutdown()
+
+
+async def _no_audit() -> None:
+    """The baseline claim's audit hook; this test asserts the gate, not the audit row."""
+
+
+def _ship(base, shipped):
+    (base / "core-plugins.manifest.json").write_text(json.dumps(shipped), encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_a_stray_under_the_core_root_is_not_bundled(store, audit, plugin_root, monkeypatch):
+    """#21962: only a directory the shipped list names is enabled by default under the core root."""
+    base, names = plugin_root
+    core = base / "core-plugins"
+    core.mkdir()
+    monkeypatch.syspath_prepend(str(core))
+    _add_plugin(core, names, "gate_shipped")
+    _add_plugin(core, names, "gate_stray")
+    _ship(base, ["gate_shipped"])
+    await store.touch_start()
+    assert await store.write_baseline([], _no_audit)  # an installed base: no first-start grandfathering
+    manager = PluginManager([core], enable_gate=peg.DatabaseEnableGate(store, core_roots=[core]))
+    await manager.startup()
+    assert await store.enabled_names() == {"gate_shipped"}
+    assert manager.get_gated_plugins() == ["gate_stray"]
+    assert "gate_stray" not in sys.modules
+    await manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_admit_reads_the_shipped_lists_once_not_per_plugin(store, audit, plugin_root, monkeypatch):
+    """#21962: the shipped lists are read once per admit, off the event loop, however many plugins."""
+    base, names = plugin_root
+    core = base / "core-plugins"
+    core.mkdir()
+    monkeypatch.syspath_prepend(str(core))
+    for name in ("gate_a", "gate_b", "gate_c"):
+        _add_plugin(core, names, name)
+    _ship(base, ["gate_a", "gate_b", "gate_c"])
+    reads = []
+    real = peg.shipped_names_by_root
+    monkeypatch.setattr(peg, "shipped_names_by_root", lambda roots: reads.append(1) or real(roots))
+    manager = PluginManager([core], enable_gate=peg.DatabaseEnableGate(store, core_roots=[core]))
+    await manager.startup()
+    assert await store.enabled_names() == {"gate_a", "gate_b", "gate_c"}
+    assert len(reads) == 1
     await manager.shutdown()

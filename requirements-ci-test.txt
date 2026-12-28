@@ -30,7 +30,7 @@ fakeredis[lua]
 flake8
 # black and isort are exact: repo_tests/mypy_pin_parity_test.py holds them equal to
 # .pre-commit-config.yaml and the code-quality gate, so a bump moves all three (#16796).
-black==26.3.1
+black==26.10.1
 isort==8.0.1
 mypy
 bandit

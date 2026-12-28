@@ -3,12 +3,12 @@
 <template>
   <!-- Mobile (≤390px): tabbed fallback -->
   <div v-if="isMobile" data-testid="canvas-tabbed-layout" class="flex flex-col h-full">
-    <div ref="mobileTablistRef" class="flex border-b border-border-default" role="tablist">
+    <div ref="mobileTablistRef" class="flex border-b border-autobot-border" role="tablist">
       <button
         v-for="tab in CANVAS_TABS"
         :key="tab.id"
         v-bind="tabAttrs(tab.id)"
-        :class="['px-4 py-2 text-sm font-medium', activeTab === tab.id ? 'border-b-2 border-autobot-primary text-autobot-primary' : 'text-text-secondary']"
+        :class="['px-4 py-2 text-sm font-medium', activeTab === tab.id ? 'border-b-2 border-autobot-primary text-autobot-primary' : 'text-autobot-text-secondary']"
         @click="activeTab = tab.id"
         @keydown="handleTabKeydown"
       >
@@ -46,7 +46,7 @@
       data-testid="gutter"
       :class="[
         'relative flex-shrink-0 cursor-col-resize',
-        'bg-border-subtle hover:bg-autobot-primary/30 active:bg-autobot-primary/50 transition-colors',
+        'bg-autobot-border-subtle hover:bg-autobot-primary/30 active:bg-autobot-primary/50 transition-colors',
         'flex items-center justify-center',
       ]"
       :style="{ width: `${gutterWidth}px` }"
@@ -55,7 +55,7 @@
       @mousedown.prevent="startDrag"
       @dblclick="cycleSnapPreset"
     >
-      <div class="w-0.5 h-8 bg-border-default rounded opacity-60" aria-hidden="true" />
+      <div class="w-0.5 h-8 bg-autobot-border rounded opacity-60" aria-hidden="true" />
     </div>
 
     <!-- Canvas panel -->

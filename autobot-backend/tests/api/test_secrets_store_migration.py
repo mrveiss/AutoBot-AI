@@ -31,6 +31,7 @@ import pytest
 import yaml
 from cryptography.fernet import Fernet
 
+from autobot_shared.fake_credentials import openai_api_key
 from autobot_shared.ssot_config import config as _real_ssot_config
 from autobot_shared.time_utils import now_utc
 
@@ -75,7 +76,7 @@ class TestSecretsManagerMigrationPreservesDecryption:
 
         key = Fernet.generate_key()
         cipher = Fernet(key)
-        plaintext = "sk-known-plaintext-value"  # noqa: S105 - test fixture, not a real credential
+        plaintext = openai_api_key(body="known-plaintext-value")  # noqa: S105 - test fixture, not a real credential
         encrypted_value = base64.b64encode(cipher.encrypt(plaintext.encode())).decode()
 
         (legacy_data_dir / "secrets.key").write_bytes(key)
@@ -248,7 +249,7 @@ class TestSecretsServiceMigrationPreservesDecryption:
 
         key = Fernet.generate_key()
         cipher = Fernet(key)
-        plaintext = "sk-known-plaintext-value"  # noqa: S105 - test fixture, not a real credential
+        plaintext = openai_api_key(body="known-plaintext-value")  # noqa: S105 - test fixture, not a real credential
         encrypted_value = cipher.encrypt(plaintext.encode()).decode()
 
         conn = sqlite3.connect(str(legacy_data_dir / "secrets.db"))

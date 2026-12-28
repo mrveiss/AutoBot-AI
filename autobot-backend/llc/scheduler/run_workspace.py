@@ -21,15 +21,32 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from llc.services.run_liveness import stall_timeout_seconds
 from llc.services.workspace_lease import (
     WorkspaceCapacityExhausted,
     WorkspaceLeaseHeld,
     acquire_lease,
     release_for_run,
 )
+from llc.sweep_cadence import STALLED_SWEEP_INTERVAL_SECONDS
 
 logger = get_logger(__name__)
+
+#: How much longer than the run-stall timeout a run's lease lives (#23221). Nothing renews a run lease, so its
+#: deadline must come after the stall sweep's: a lease that expired first would be reclaimed, and its path granted to
+#: another agent, while the run is still working.
+RUN_LEASE_MARGIN_SECONDS = env_int_clamped("LLC_RUN_LEASE_MARGIN_SECONDS", 30 * 60, 60, 24 * 60 * 60)
+
+# The stall timeout only makes a run eligible; the sweep that acts on it comes up to one STALLED_SWEEP_INTERVAL_SECONDS
+# later (one definition with the beat schedule, ``llc.sweep_cadence``), so the lease deadline covers it too.
+
+
+def run_lease_ttl_seconds() -> int:
+    """How long a run's workspace lease lives: the stall timeout (read now), a sweep interval, the margin."""
+    return stall_timeout_seconds() + STALLED_SWEEP_INTERVAL_SECONDS + RUN_LEASE_MARGIN_SECONDS
+
 
 #: Written to a lease released because its run finished. Distinct from the stalled
 #: sweep's reason and from an expiry reclaim.
@@ -62,9 +79,8 @@ async def acquire_run_workspace(
     each other's work, and that is precisely what the lease exists to prevent --
     dispatching anyway would make the lease a record of the conflict rather than a
     guard against it. The wake is re-queued by the caller, and the lease's own expiry
-    is what guarantees a held workspace cannot wedge the agent for ever.
-
-    An agent with no configured workspace leases nothing and dispatches as before.
+    is what guarantees a held workspace cannot wedge the agent for ever. An agent with
+    no configured workspace leases nothing and dispatches as before.
     """
     path = workspace_dir(agent, context)
     if not path:
@@ -77,6 +93,7 @@ async def acquire_run_workspace(
             owner=agent_id,
             purpose=f"heartbeat run for agent {agent_id}",
             heartbeat_run_id=run_id,
+            ttl_seconds=run_lease_ttl_seconds(),
         )
         return True
     except (WorkspaceLeaseHeld, WorkspaceCapacityExhausted) as exc:

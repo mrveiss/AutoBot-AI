@@ -59,6 +59,7 @@ scripts/
 - `debug_demo.sh` - Debug demonstration
 - `test_desktop_setup.sh` - Test desktop configuration
 - `test_heroicons_comprehensive.sh` - Test heroicons
+- `run-all-tests.sh` - Runs the listed components' `tests/` suites (backend and shared unit/integration, shared performance, SLM backend, NPU worker) and the service-auth verifier into a timestamped, gitignored `tests/results/` directory; a missing suite directory counts as a failure (#22783). Colocated `*_test.py` files are left to CI, which remains the gate.
 
 ### Utilities
 - `build-frontend-host.sh` - Build frontend on host
@@ -93,8 +94,8 @@ each is listed here so an operator can find it (#15127).
   ```bash
   bash autobot-infrastructure/shared/scripts/install-doc-sync-hook.sh
   ```
-- `utilities/start-seq-forwarder.sh` — tail local logs into a running Seq instance at
-  `localhost:5341`. Requires `aiohttp` in the interpreter you run it with; it will not install
+- `utilities/start-seq-forwarder.sh` — tail local logs into the running Seq instance at
+  `AUTOBOT_LOG_VIEWER_URL`. Requires `aiohttp` in the interpreter you run it with; it will not install
   anything for you.
   ```bash
   bash autobot-infrastructure/shared/scripts/utilities/start-seq-forwarder.sh

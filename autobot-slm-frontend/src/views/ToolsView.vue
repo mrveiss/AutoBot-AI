@@ -122,8 +122,9 @@ async function runNetworkTest(): Promise<void> {
       timeout: REMOTE_EXEC_TIMEOUT_MS,
       body: {
         ip_address: selectedNodeDetails.value?.ip_address,
-        ssh_user: selectedNodeDetails.value?.ssh_user || 'autobot',
-        ssh_port: selectedNodeDetails.value?.ssh_port || 22,
+        // Left out when the node has none, so the backend's configured default applies (#23436).
+        ssh_user: selectedNodeDetails.value?.ssh_user || undefined,
+        ssh_port: selectedNodeDetails.value?.ssh_port || undefined,
         auth_method: selectedNodeDetails.value?.auth_method || 'key',
       },
     })

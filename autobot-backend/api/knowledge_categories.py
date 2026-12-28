@@ -27,6 +27,9 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 
+from api.knowledge_error_mapping import raise_assign_error as _raise_assign_error
+from api.knowledge_error_mapping import raise_category_kb_error as _raise_kb_error
+from api.knowledge_error_mapping import raise_delete_category_error as _raise_delete_category_error
 from api.schemas_knowledge import (
     AssignFactToCategoryRequest,
     CreateCategoryRequest,
@@ -48,7 +51,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import QueryDefaults
 from knowledge_factory import get_or_create_knowledge_base
-from utils.catalog_http_exceptions import raise_internal_error, raise_invalid_input, raise_not_found
+from utils.catalog_http_exceptions import raise_internal_error, raise_invalid_input
 
 logger = get_logger(__name__)
 
@@ -60,16 +63,6 @@ router = APIRouter(
     tags=["knowledge-categories"],
     dependencies=[Depends(check_admin_permission)],
 )
-
-
-def _raise_kb_error(error_message: str, default_code: int = 500) -> None:
-    """Raise appropriate HTTPException based on error message (#624)."""
-    error_lower = error_message.lower()
-    if "not found" in error_lower:
-        raise_not_found("Knowledge base resource")
-    if "already exists" in error_lower or "has children" in error_lower:
-        raise HTTPException(status_code=409, detail=error_message)
-    raise_internal_error(error_message)
 
 
 # ===== CATEGORY CRUD OPERATIONS (Issue #411) =====
@@ -401,17 +394,6 @@ def _validate_delete_category_params(category_id: str, reassign_to: str | None) 
     return category_id, reassign_to
 
 
-def _raise_delete_category_error(result: dict) -> None:
-    """Helper for delete_category. Ref: #1088."""
-    error_message = result.get("message", "Unknown error")
-    if "not found" in error_message.lower():
-        raise HTTPException(status_code=404, detail=error_message)
-    elif "has children" in error_message.lower():
-        raise HTTPException(status_code=409, detail=error_message)
-    else:
-        raise HTTPException(status_code=400, detail=error_message)
-
-
 # ===== CATEGORY HIERARCHY OPERATIONS (Issue #411) =====
 
 
@@ -625,7 +607,7 @@ async def assign_fact_to_category(
             "message": result.get("message", "Fact assigned to category"),
         }
     else:
-        _raise_kb_error(result.get("message", "Unknown error"), 400)
+        _raise_assign_error(result.get("message", "Unknown error"))
 
 
 @router.post("/categories/search", response_model=KnowledgeCategorySearchResponse)

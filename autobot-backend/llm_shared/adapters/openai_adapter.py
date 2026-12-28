@@ -17,6 +17,7 @@ from typing import List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from services.provider_key_vault import resolve_provider_key
+from services.vault_bound_key import resolve_llm_api_key
 
 from ..models import LLMRequest, LLMResponse
 from .base import (
@@ -38,17 +39,18 @@ class OpenAIAdapter(AdapterBase):
         self._provider = None
 
     def _get_api_key(self) -> str | None:
-        """Resolve OpenAI API key from config or environment."""
-        return self.config.settings.get("api_key") or resolve_provider_key("OPENAI_API_KEY", config.openai_api_key)
+        """Explicit key, else the vault/config key (single key-resolution path)."""
+        return resolve_llm_api_key(
+            {"api_key": self._explicit_key()}, lambda: resolve_provider_key("OPENAI_API_KEY", config.openai_api_key)
+        )
 
     def _ensure_provider(self):
         """Lazily construct the canonical OpenAIProvider."""
         if self._provider is None:
             from llm_shared.providers.openai import OpenAIProvider
 
-            api_key = self._get_api_key()
-            settings = {"api_key": api_key} if api_key else {}
-            self._provider = OpenAIProvider(settings=settings)
+            explicit = self._explicit_key()  # explicit wins; else the provider reads the vault on use (#22628)
+            self._provider = OpenAIProvider(settings={"api_key": explicit} if explicit else {})
         return self._provider
 
     async def execute(self, request: LLMRequest) -> LLMResponse:

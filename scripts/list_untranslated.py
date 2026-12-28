@@ -29,8 +29,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from autobot_shared.locale_tree import flatten as _flatten  # noqa: E402
+from autobot_shared.paths import project_root  # noqa: E402
 
-LOCALES = Path(__file__).resolve().parent.parent / "autobot-frontend" / "src" / "i18n" / "locales"
+LOCALES = project_root() / "autobot-frontend" / "src" / "i18n" / "locales"
 
 # Below this length a match is far more likely to be a shared token than an
 # untranslated sentence.

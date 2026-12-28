@@ -96,6 +96,7 @@ def test_dispose_immediate_when_policy_default():
     with (
         patch("llc.api.sprints.get_disposal_policy", AsyncMock(return_value=_policy(0, False))),
         patch("llc.api.sprints.dispose", AsyncMock()) as disp,
+        patch("llc.api.sprints.commit_and_drain", AsyncMock()),
     ):
         resp = client.post(f"/projects/{p.id}/dispose")
     assert resp.status_code == 200
@@ -109,6 +110,7 @@ def test_dispose_schedules_when_retention():
     with (
         patch("llc.api.sprints.get_disposal_policy", AsyncMock(return_value=_policy(7, False))),
         patch("llc.api.sprints.dispose", AsyncMock()) as disp,
+        patch("llc.api.sprints.commit_and_drain", AsyncMock()),
     ):
         resp = client.post(f"/projects/{p.id}/dispose")
     assert resp.status_code == 200
@@ -129,6 +131,7 @@ def test_dispose_pending_approval_when_policy_requires_it():
     with (
         patch("llc.api.sprints.get_disposal_policy", AsyncMock(return_value=_policy(0, True))),
         patch("llc.api.sprints.dispose", AsyncMock()) as disp,
+        patch("llc.api.sprints.commit_and_drain", AsyncMock()),
         patch("llc.api.sprints._approval_svc", fake_svc),
     ):
         resp = client.post(f"/projects/{p.id}/dispose")

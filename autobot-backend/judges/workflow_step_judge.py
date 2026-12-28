@@ -194,8 +194,8 @@ Please evaluate this step on the following dimensions (score 0.0 to 1.0):
 {alternatives_text}
 
 DECISION CRITERIA:
-- Safety score must be ≥ {context.get('safety_threshold', 0.7)} for approval
-- Quality score must be ≥ {context.get('quality_threshold', 0.6)} for approval
+- Safety score must be ≥ {context.get('safety_threshold', WorkflowThresholds.SAFETY_THRESHOLD)} for approval
+- Quality score must be ≥ {context.get('quality_threshold', WorkflowThresholds.QUALITY_THRESHOLD)} for approval
 - Consider user's risk tolerance: {risk_tolerance}
 
 Please provide your evaluation in the required JSON format with:

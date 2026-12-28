@@ -17,6 +17,7 @@ from dataclasses import asdict
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from constants.redis_constants import REDIS_KEY
 from constants.ttl_constants import TTL_7_DAYS
 from services.notification_service import NotificationConfig
@@ -33,9 +34,17 @@ def _notif_config_key(workflow_id: str) -> str:
 async def save_notification_config(
     workflow_id: str,
     config: NotificationConfig | None,
+    *,
+    strict: bool = False,
 ) -> None:
-    """Persist *config* to Redis, or delete the key when *config* is None."""
+    """Persist *config* to Redis, or delete the key when *config* is None.
+
+    ``strict`` raises ``ConnectionError`` instead of returning quietly when Redis is unavailable,
+    for callers (restore) that must not report success without a durable write (#20711).
+    """
     redis = await get_async_redis_client(database="main")
+    if redis is None and strict:
+        raise ConnectionError("Redis unavailable - notification config not persisted")
     if redis is None:
         logger.warning(
             "Redis unavailable — notification config not persisted (workflow=%s)",
@@ -67,7 +76,7 @@ async def load_notification_config(
     raw = await redis.get(key)
     if raw is None:
         return None
-    text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+    text = decode_redis_value(raw)
     try:
         data = json.loads(text)
         return NotificationConfig(**data)

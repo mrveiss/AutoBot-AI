@@ -23,7 +23,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import CategoryDefaults
 from autobot_shared.token_count import estimate_fast
 from autobot_shared.tool_catalogue import FILE_WRITE_TOOLS, SHELL_EXEC_TOOLS, match_tool_name
-from chat_history.message_schema import message_text
+from chat_history.message_schema import NOTICE_MESSAGE_TYPES, message_text, message_type
 from chat_history.session_token_tracker import SessionTokenTracker
 from chat_history.summarization_prompt import (
     SUMMARIZATION_PROMPT,
@@ -43,7 +43,7 @@ logger = get_logger(__name__)
 _COMPACTION_LEASE_KEY_PREFIX = "chat:compaction_lease:"
 
 # How long one compaction may hold its session's lease before it expires on its own (#17805): two summariser
-# calls' worth (the bound of a gateway call is the summariser's own timeout), so a crashed holder frees it soon.
+# calls' worth (a request-path gateway call is bounded by its timeout), so a crashed holder frees it soon.
 _COMPACTION_LEASE_TTL_MS = int(SUMMARIZER_TIMEOUT_SECONDS * 2000)
 
 # Default thresholds (can be overridden)
@@ -350,37 +350,37 @@ class ConversationSummarizer:
         template: str = SUMMARIZATION_PROMPT,
         on_call: Optional[Callable[[], Awaitable[None]]] = None,
         max_calls: Optional[int] = None,
+        background: bool = False,
     ) -> SummaryResult:
         """Summarise *messages* with the LLM (#20852: the one summariser).
 
         The overflow protection, compact hook, ``/chat/summarize``, rolling chat-history summary and
         chat-to-knowledge all call it. Input over ``SUMMARIZER_INPUT_MAX_CHARS`` is folded in chunks (an
-        over-long message is split, never cut), each call bounded by ``SUMMARIZER_TIMEOUT_SECONDS``;
-        the conversation is framed as data.
+        over-long message is split, never cut), each call bounded by ``SUMMARIZER_TIMEOUT_SECONDS``
+        unless *background* (no request waits: ``summarizer_deadline_seconds``); the conversation is framed as data.
 
         Args:
             messages: Dicts in the API (role/content) or display (sender/text) schema.
-            model_name: LLM model to use.
-            prior_summary: Earlier summary to fold the new messages into (rolling).
-            max_tokens: Cap on the generated summary (also the length the prompt asks for).
+            model_name: model. prior_summary: rolling summary. max_tokens: summary cap, also asked of the prompt.
             turns_summarized: Turns the summary will cover; defaults to the user turns in *messages*.
             template: Prompt template with ``{{count}}``/``{{target}}``/``{{conversation}}``.
             on_call: Awaited before EACH gateway call (a caller renews its lock there); what it raises propagates.
             max_calls: Most gateway calls allowed; more raises ``InputTooLong`` before any call.
+            background: True only for work no request waits on (the rolling refresh).
 
         Raises:
-            SummarizationFailed: The gateway errored, timed out, or returned nothing usable.
-                Never a placeholder — see that exception's docstring (#14065).
+            SummarizationFailed: Gateway error, timeout or nothing usable; never a placeholder (#14065).
         """
         # Outside the try on purpose: a bug in these pure local transformations must surface
         # as itself, not be relabelled "summarization failed" and retried forever (#14065).
-        safe_messages = _sanitize_tool_messages(messages)
+        readable = [m for m in messages if not (isinstance(m, dict) and message_type(m) in NOTICE_MESSAGE_TYPES)]
+        safe_messages = _sanitize_tool_messages(readable)
         lines = [line for line in (self._format_messages([m]) for m in safe_messages) if line]
         turns = count_turns(messages) if turns_summarized is None else turns_summarized
         args = (turns, max_tokens or SUMMARIZER_DEFAULT_MAX_TOKENS, template, len(messages))
         chunks = plan_chunks(lines, SUMMARIZER_INPUT_MAX_CHARS, max_calls)
         summary, tokens = await fold_calls(
-            self._get_gateway, chunks, prior_summary, model_name, max_tokens, args, on_call
+            self._get_gateway, chunks, prior_summary, model_name, max_tokens, args, on_call, background
         )
         logger.info("Generated summary for %d messages (%d tokens est.)", len(messages), len(summary) // 4)
         return SummaryResult(summary, tokens)

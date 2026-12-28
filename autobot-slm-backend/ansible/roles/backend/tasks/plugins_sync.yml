@@ -24,3 +24,26 @@
   # handler (handlers ignore tags); provisioning keeps the default (#18324).
   notify: "{{ [] if not (backend_plugins_sync_notify_restart | default(true) | bool) else ['restart backend'] }}"
   tags: ['backend', 'deploy']
+
+# #21962: the shipped-core list. Only a directory the repo's own plugins/core-plugins holds is bundled; the
+# backend enables nothing else under the core root by default. Generated from code_source on every sync
+# (never hand-kept) and written beside core-plugins/, so a stray dropped under the core root is not on it.
+# The file name is plugin_paths.CORE_MANIFEST_NAME (a test keeps the two equal).
+- name: List the plugin directories code_source ships as core (#21962)
+  ansible.builtin.find:
+    paths: "{{ code_source_dir }}/plugins/core-plugins"
+    file_type: directory
+    excludes: ['__pycache__']
+  register: _core_plugins_shipped
+  delegate_to: localhost
+  become: false
+  tags: ['backend', 'deploy']
+
+- name: Write the shipped-core plugin list (#21962)
+  ansible.builtin.copy:
+    content: "{{ _core_plugins_shipped.files | map(attribute='path') | map('basename') | sort | to_nice_json }}\n"
+    dest: "{{ backend_code_dir }}/plugins/core-plugins.manifest.json"
+    owner: "{{ backend_user }}"
+    mode: '0644'
+  notify: "{{ [] if not (backend_plugins_sync_notify_restart | default(true) | bool) else ['restart backend'] }}"
+  tags: ['backend', 'deploy']

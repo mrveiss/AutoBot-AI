@@ -39,21 +39,7 @@
           <span id="ui-start-label" class="block text-sm font-semibold text-autobot-text-primary">{{ $t('settings.preferredMode.startIn') }}</span>
           <span class="text-sm text-autobot-text-secondary">{{ $t('settings.preferredMode.startInDesc') }}</span>
         </div>
-        <div class="flex gap-0.5 rounded-lg border border-autobot-border bg-autobot-bg-tertiary p-0.5" role="radiogroup" aria-labelledby="ui-start-label" @keydown="onStartKey">
-          <button
-            v-for="opt in starts"
-            :key="opt.start"
-            type="button"
-            role="radio"
-            :aria-checked="uiStart === opt.start"
-            :tabindex="uiStart === opt.start ? 0 : -1"
-            :class="[segClass, uiStart === opt.start ? 'bg-autobot-bg-secondary font-semibold text-autobot-text-primary shadow-sm' : 'text-autobot-text-secondary hover:text-autobot-text-primary']"
-            :data-testid="`ui-start-${opt.start}`"
-            @click="setStart(opt.start)"
-          >
-            {{ $t(opt.label) }}
-          </button>
-        </div>
+        <BaseSegmented :model-value="uiStart" :options="starts" aria-labelledby="ui-start-label" @update:model-value="setStart" />
       </div>
 
       <ul class="space-y-1 text-sm text-autobot-text-secondary">
@@ -64,42 +50,31 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick } from 'vue'
-import { BaseBadge } from '@autobot/ui'
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { BaseBadge, BaseSegmented, type SegmentedOption } from '@autobot/ui'
 import { useUiMode, useUiModeAnnouncer, type UiMode, type UiStart } from '@/composables/useUiMode'
 
+const { t } = useI18n()
 const { uiMode, uiStart, setMode, setStart } = useUiMode()
 const announceMode = useUiModeAnnouncer()
 
 const cardClass = 'flex flex-col gap-1.5 rounded-lg border p-4 text-start transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-autobot-primary'
-const segClass = 'h-8 rounded-md px-3 text-sm transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-autobot-primary'
 
 const modes: Array<{ mode: UiMode; label: string; desc: string }> = [
   { mode: 'minimal', label: 'settings.preferredMode.minimal', desc: 'settings.preferredMode.minimalDesc' },
   { mode: 'full', label: 'settings.preferredMode.full', desc: 'settings.preferredMode.fullDesc' },
 ]
-const starts: Array<{ start: UiStart; label: string }> = [
-  { start: 'last', label: 'settings.preferredMode.startLast' },
-  { start: 'minimal', label: 'settings.preferredMode.startMinimal' },
-  { start: 'full', label: 'settings.preferredMode.startFull' },
-]
+const starts = computed<SegmentedOption<UiStart>[]>(() => [
+  { value: 'last', label: t('settings.preferredMode.startLast') },
+  { value: 'minimal', label: t('settings.preferredMode.startMinimal') },
+  { value: 'full', label: t('settings.preferredMode.startFull') },
+])
 const notes = [
   'settings.preferredMode.noteSynced',
   'settings.preferredMode.noteDirectLinks',
   'settings.preferredMode.noteNeverHidden',
 ]
-
-/** Roving radio: arrows move the choice and its focus together. */
-function onStartKey(event: KeyboardEvent): void {
-  const forward = event.key === 'ArrowRight' || event.key === 'ArrowDown'
-  const back = event.key === 'ArrowLeft' || event.key === 'ArrowUp'
-  if (!forward && !back) return
-  event.preventDefault()
-  const group = event.currentTarget as HTMLElement
-  const at = starts.findIndex((opt) => opt.start === uiStart.value)
-  setStart(starts[(at + (forward ? 1 : -1) + starts.length) % starts.length].start)
-  void nextTick(() => group.querySelector<HTMLElement>('[aria-checked="true"]')?.focus())
-}
 
 function pickMode(mode: UiMode): void {
   if (mode === uiMode.value) return

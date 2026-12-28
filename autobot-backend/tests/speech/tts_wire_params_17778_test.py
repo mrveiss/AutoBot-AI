@@ -25,6 +25,7 @@ import pytest
 from autobot_shared.audio_params import AudioFormat, describe_wav
 from autobot_shared.http_client_manager import HTTPClientManager
 from services.tts_client import SYNTHESIS_TIMEOUT, TTSClient
+from services.tts_stream_framing import STREAM_END_MARKER_HEADER, TTSStreamFailed
 
 BASE = "http://tts-worker.invalid"
 FIXTURE_WAV_FORMAT = AudioFormat(sample_rate=24_000, channels=1, sample_width=2, container="wav")
@@ -45,8 +46,9 @@ class _Reader:
 
 
 class _Response:
-    def __init__(self, body: bytes, status: int = 200) -> None:
+    def __init__(self, body: bytes, status: int = 200, headers: dict | None = None) -> None:
         self.status, self._body, self.content = status, body, _Reader(body)
+        self.headers = headers or {}  # no X-TTS-Stream-End: a worker that predates the end frame (#23372)
 
     async def read(self) -> bytes:
         return self._body
@@ -134,6 +136,7 @@ async def test_stream_posts_to_the_stream_route_with_the_same_form_fields(fixtur
     request = http.requests[0]
     assert (request["method"], request["url"]) == ("POST", f"{BASE}/tts/synthesize/stream")
     assert request["timeout"].total == 60.0
+    assert request["headers"] == {STREAM_END_MARKER_HEADER: "1"}  # asks for terminal frames (#23372)
     assert http.form() == {"text": ["hi"], "voice_id": ["alba"], "language": ["en"]}
 
 
@@ -163,6 +166,20 @@ async def test_the_stream_length_prefix_is_four_bytes_big_endian(make_wav) -> No
     http = RecordingHttp(_Response(len(chunk).to_bytes(4, "little") + chunk))
     with _client(http), pytest.raises(RuntimeError):
         _ = [c async for c in TTSClient(BASE).synthesize_stream("hi")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("ended", "raises"), [(True, False), (False, True)], ids=["end-frame", "cut-at-boundary"])
+async def test_a_worker_announcing_the_end_frame_is_held_to_it(fixture_wav, ended, raises) -> None:
+    """#23372: with the header, the stream ends only at its end frame; a boundary cut is an error, not silence."""
+    body = _frame(fixture_wav) + ((0).to_bytes(4, "big") if ended else b"")
+    http = RecordingHttp(_Response(body, headers={STREAM_END_MARKER_HEADER: "1"}))
+    with _client(http):
+        if raises:
+            with pytest.raises(TTSStreamFailed, match="without its end frame"):
+                _ = [c async for c in TTSClient(BASE).synthesize_stream("hi")]
+        else:
+            assert [c async for c in TTSClient(BASE).synthesize_stream("hi")] == [fixture_wav]
 
 
 @pytest.mark.asyncio

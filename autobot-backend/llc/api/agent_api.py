@@ -27,6 +27,7 @@ from pydantic import BaseModel
 
 from autobot_shared.http_refusal import http_refusal
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import QueryDefaults
 from security.upload_filename_policy import require_safe_upload
 
 from ..deps import logged_server_error
@@ -305,7 +306,6 @@ async def upload_work_product(body: WorkProduct, request: Request) -> Dict[str, 
         from fastapi import HTTPException as _HTTPException
 
         raise _HTTPException(status_code=422, detail=f"Unknown product type: {body.type!r}")
-
     svc = get_work_product_service()
     factory = get_async_session_factory()
     async with factory() as session:
@@ -320,6 +320,7 @@ async def upload_work_product(body: WorkProduct, request: Request) -> Dict[str, 
                 storage_path=body.storage_path,
                 url=body.url,
                 heartbeat_run_id=body.heartbeat_run_id,
+                actor_agent_id=agent_id,
             )
     return {"artifact_id": str(product.id), "recorded": True}
 
@@ -489,7 +490,7 @@ class PeerAgent(BaseModel):
 @router.get("/peers/search")
 async def search_peer_agents(
     q: str,
-    limit: int = 10,
+    limit: int = QueryDefaults.DEFAULT_SEARCH_LIMIT,
     request: Request = None,
 ) -> Dict[str, Any]:
     """Search peer agents by capabilities (for delegation decisions).

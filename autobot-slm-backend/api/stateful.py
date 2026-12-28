@@ -19,6 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
 from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
+from autobot_shared.subprocess_reap import communicate_or_kill
 from models.database import Backup, BackupServiceType, BackupStatus, Node, Replication, ReplicationStatus
 from models.schemas import (
     ActionResponse,
@@ -34,6 +36,7 @@ from models.schemas import (
 )
 from services.auth import get_current_user
 from services.database import get_db
+from services.redis_cli_auth import redis_cli_auth
 from services.replication import replication_service
 from services.replication_jobs import setup_replication
 from services.secrets_store_snapshot import secrets_runner
@@ -82,10 +85,7 @@ async def list_backups(
     result = await db.execute(query)
     backups = result.scalars().all()
 
-    return BackupListResponse(
-        backups=[BackupResponse.model_validate(b) for b in backups],
-        total=total,
-    )
+    return BackupListResponse(backups=[BackupResponse.model_validate(b) for b in backups], total=total)
 
 
 @router.get("/backups/{backup_id}", response_model=BackupResponse)
@@ -418,8 +418,8 @@ async def _run_replication_verify(source_node, target_node) -> dict:
     return await replication_service.verify_sync(
         source_node.ip_address,
         target_node.ip_address,
-        source_node.ssh_user or "autobot",
-        source_node.ssh_port or 22,
+        effective_ssh_user(source_node.ssh_user),
+        effective_ssh_port(source_node.ssh_port),
         redis_password,
     )
 
@@ -600,19 +600,17 @@ async def _run_restore(job_id: str, backup_id: str, node_id: str) -> None:
 
 async def _run_redis_ssh_check(host: str):
     """Helper for _verify_redis. Ref: #1088."""
+    auth = redis_cli_auth()
     cmd = [
         "ssh",
         *ssh_options("StrictHostKeyChecking=accept-new", "ConnectTimeout=10"),
-        *ssh_destination_args("autobot", host),
-        "redis-cli PING && redis-cli INFO keyspace && redis-cli DBSIZE",
+        *ssh_destination_args(effective_ssh_user(), host),
+        auth.remote("PING", "INFO keyspace", "DBSIZE"),
     ]
-    process = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=15)
-    return process.returncode, stdout, stderr
+    pipe = asyncio.subprocess.PIPE
+    process = await asyncio.create_subprocess_exec(*cmd, stdin=pipe, stdout=pipe, stderr=pipe)
+    out = await communicate_or_kill(process, timeout=15, input=auth.stdin)
+    return process.returncode, *out
 
 
 def _build_redis_checks_from_result(returncode: int, stdout: bytes, stderr: bytes):
@@ -652,9 +650,7 @@ def _build_redis_checks_from_result(returncode: int, stdout: bytes, stderr: byte
 
 async def _verify_redis(host: str) -> dict:
     """Verify Redis data integrity."""
-    checks = []
-    details = {}
-    is_healthy = True
+    checks, details = [], {}
 
     try:
         returncode, stdout, stderr = await _run_redis_ssh_check(host)
@@ -678,8 +674,4 @@ async def _verify_redis(host: str) -> dict:
             }
         )
 
-    return {
-        "is_healthy": is_healthy,
-        "checks": checks,
-        "details": details,
-    }
+    return {"is_healthy": is_healthy, "checks": checks, "details": details}

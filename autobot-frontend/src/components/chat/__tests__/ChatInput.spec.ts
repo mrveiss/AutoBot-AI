@@ -31,6 +31,7 @@ vi.mock('@/composables/chat/useChatModelSelection', async () => {
   return {
     useChatModelSelection: () => ({
       selectedModel: r(''), pickerModels: computed(() => []), overrideFields: computed(() => ({})), fetchModels: vi.fn(),
+      error: r('Network Error'),
     }),
   }
 })
@@ -111,6 +112,12 @@ describe('ChatInput', () => {
     expect(chip.attributes('aria-pressed')).toBe('true')
     await chip.trigger('click')
     expect(m.toggleOverseer).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('passes the model-list fetch error to the picker, which announces it localized', () => {
+    const w = render()
+    expect(w.get('[role="status"]').text()).toBe('Model list unavailable')
     w.unmount()
   })
 

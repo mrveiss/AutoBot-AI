@@ -13,7 +13,7 @@
       <LoadingBoundary
         :loading="loading"
         :error="error"
-        :timeout-ms="15000"
+        :timeout-ms="VNC_LOAD_TIMEOUT_MS"
         @loading-complete="handleDesktopConnected"
         @loading-error="handleDesktopError"
         @loading-timeout="handleDesktopTimeout"
@@ -90,7 +90,7 @@
 
     <!-- Context Panel (collapsible right-side) -->
     <div v-if="showContextPanel" class="context-panel-overlay">
-      <DesktopContextPanel />
+      <DesktopContextPanel :host-id="selectedHostId" />
     </div>
 
     <!-- Desktop Actions Toolbar (Issue #74) -->
@@ -206,7 +206,7 @@ import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { HttpError, RequestTimeoutError, saveUrl } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import { getApiBase } from '@/config/ssot-config'
-import { buildVncBaseUrl, buildVncClientUrl, DESKTOP_VM_HOST_ID, VNC_CLIENT_PATH, VNC_PROBE_TIMEOUT_MS } from '@/config/vnc-client'
+import { buildVncBaseUrl, buildVncClientUrl, DESKTOP_VM_HOST_ID, VNC_CLIENT_PATH, VNC_LOAD_TIMEOUT_MS, VNC_PROBE_TIMEOUT_MS } from '@/config/vnc-client'
 import LoadingBoundary from '@/components/ui/LoadingBoundary.vue'
 import TouchFriendlyButton from '@/components/ui/TouchFriendlyButton.vue'
 import DesktopContextPanel from '@/components/desktop/DesktopContextPanel.vue'
@@ -378,13 +378,13 @@ const connectionStatusClass = computed(() => {
     case 'Connected':
       return 'text-green-600'
     case 'Disconnected':
-      return 'text-red-600'
+      return 'text-autobot-error'
     case 'Connecting...':
       return 'text-yellow-600'
     case 'Configuration Error':
-      return 'text-red-600'
+      return 'text-autobot-error'
     case 'Network Error':
-      return 'text-red-600'
+      return 'text-autobot-error'
     case 'Timeout':
       return 'text-orange-600'
     default:

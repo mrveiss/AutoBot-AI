@@ -41,6 +41,7 @@ import json
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from skills.skill_promotion_publisher import CHANNEL_SKILL_PROMOTED
 
 logger = get_logger(__name__)
@@ -156,8 +157,7 @@ class BlockedPlanResumer:
     @staticmethod
     def _decode(raw: Any) -> dict:
         """Decode a pub-sub message body to dict. Tolerates bytes or str."""
-        if isinstance(raw, (bytes, bytearray)):
-            raw = raw.decode("utf-8")
+        raw = decode_redis_value(raw)
         if not isinstance(raw, str):
             raise ValueError("non-string message body")
         return json.loads(raw)

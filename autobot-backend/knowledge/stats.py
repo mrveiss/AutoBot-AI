@@ -12,15 +12,16 @@ Implements Issue #71 - O(1) atomic counter operations for fact/document/vector c
 import asyncio
 import json
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Dict, List
+from typing import TYPE_CHECKING, Any, Callable, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import parse_utc_iso
 from knowledge.fact_stream import FACT_KEY_PATTERN, is_fact_key
+from knowledge.quality_summary import build_quality_summary
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
     from llama_index.vector_stores.chroma import ChromaVectorStore
 
@@ -42,7 +43,7 @@ class StatsMixin:
     """
 
     # Type hints for attributes from base class
-    _aioredis_client: "aioredis.Redis"
+    redis_ready: Callable[[], bool]
     redis_client: "redis.Redis"
     vector_store: "ChromaVectorStore"
     _stats_key: str
@@ -56,7 +57,7 @@ class StatsMixin:
 
     async def _increment_stat(self, field: str, amount: int = 1) -> None:
         """Atomically increment a stats counter field."""
-        if self._aioredis_client:
+        if self.redis_ready():
             try:
                 await self.redis().hincrby(self._stats_key, field, amount)
                 logger.debug("Incremented %s by %d", field, amount)
@@ -65,7 +66,7 @@ class StatsMixin:
 
     async def _decrement_stat(self, field: str, amount: int = 1) -> None:
         """Atomically decrement a stats counter field (prevents negative values)."""
-        if self._aioredis_client:
+        if self.redis_ready():
             try:
                 # Use hincrby with negative value for atomic decrement
                 await self.redis().hincrby(self._stats_key, field, -amount)
@@ -75,7 +76,7 @@ class StatsMixin:
 
     async def _get_stat(self, field: str) -> int:
         """Get a single stats counter value (O(1))."""
-        if self._aioredis_client:
+        if self.redis_ready():
             try:
                 value = await self.redis().hget(self._stats_key, field)
                 if value is not None:
@@ -94,21 +95,20 @@ class StatsMixin:
             Dict with counter fields as integers. Metadata fields (initialized_at,
             last_corrected) are excluded as they contain timestamp strings.
         """
-        if self._aioredis_client:
+        if self.redis_ready():
             try:
                 stats = await self.redis().hgetall(self._stats_key)
                 result = {}
                 for k, v in stats.items():
-                    key = k.decode() if isinstance(k, bytes) else k
+                    key = decode_redis_value(k)
                     # Skip metadata fields that contain timestamps, not counters
                     if key in self._METADATA_FIELDS:
                         continue
-                    value = v.decode() if isinstance(v, bytes) else v
                     try:
-                        result[key] = int(value)
+                        result[key] = int(decode_redis_value(v))
                     except (ValueError, TypeError):
                         # Log and skip fields that can't be converted to int
-                        logger.warning("Stats field '%s' has non-integer value: %r", key, value)
+                        logger.warning("Stats field '%s' has non-integer value: %r", key, decode_redis_value(v))
                         continue
                 return result
             except Exception as e:
@@ -131,7 +131,7 @@ class StatsMixin:
 
     async def _initialize_stats_counters(self) -> None:
         """Initialize stats counters from existing data (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return
 
         try:
@@ -208,7 +208,7 @@ class StatsMixin:
 
     async def _verify_stats_consistency(self, auto_correct: bool = True) -> dict:
         """Verify stats counters are accurate (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"status": "error", "message": "Redis not available"}
 
         try:
@@ -384,7 +384,7 @@ class StatsMixin:
         try:
             stats = self._build_base_stats()
 
-            if self._aioredis_client:
+            if self.redis_ready():
                 await self._populate_redis_stats(stats)
 
             await self._get_chromadb_stats(stats)
@@ -538,15 +538,6 @@ class StatsMixin:
         }
         return round(sum(dimensions[dim]["score"] * weights[dim] for dim in weights), 1)
 
-    def _build_quality_summary(self, facts: List[Dict[str, Any]], issues: List[Dict]) -> Dict[str, Any]:
-        """Build quality metrics summary (Issue #398: extracted helper)."""
-        return {
-            "total_facts": len(facts),
-            "facts_with_issues": len(set(i.get("fact_id") for i in issues if i.get("fact_id"))),
-            "critical_issues": len([i for i in issues if i.get("severity") == "critical"]),
-            "warnings": len([i for i in issues if i.get("severity") == "warning"]),
-        }
-
     async def get_data_quality_metrics(self) -> Dict[str, Any]:
         """Get data quality metrics (Issue #398: refactored with helpers)."""
         try:
@@ -572,7 +563,7 @@ class StatsMixin:
                 metrics["issues"].extend(dim_data.get("issues", []))
                 metrics["recommendations"].extend(dim_data.get("recommendations", []))
 
-            metrics["summary"] = self._build_quality_summary(facts, metrics["issues"])
+            metrics["summary"] = build_quality_summary(facts, metrics["issues"])
 
             return metrics
 

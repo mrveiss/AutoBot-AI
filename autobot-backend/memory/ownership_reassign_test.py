@@ -30,17 +30,19 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.redis_utils import decode_redis_value
+from tests.fixtures.paged_collection import PagedCollection
+
 # ---------------------------------------------------------------------------
 # Shared helpers
 # ---------------------------------------------------------------------------
 
 
 def _make_chroma_collection(ids=None, metas=None):
-    """Return a minimal ChromaDB collection AsyncMock."""
+    """Return a paged-contract ChromaDB collection: limit/offset asserted on every get (#23426)."""
     ids = ids or []
     metas = metas or [{} for _ in ids]
-    col = AsyncMock()
-    col.get = AsyncMock(return_value={"ids": ids, "metadatas": metas})
+    col = PagedCollection(list(zip(ids, metas, [""] * len(ids))), is_async=True, filter_where=False)
     col.update = AsyncMock()
     return col
 
@@ -148,8 +150,7 @@ class TestReassignWorkingMemory:
         redis.scan = AsyncMock(return_value=(0, [k.encode() for k in keys]))
 
         async def _get(key):
-            key_str = key if isinstance(key, str) else key.decode()
-            val = payloads.get(key_str)
+            val = payloads.get(decode_redis_value(key))
             return json.dumps(val).encode() if val is not None else None
 
         redis.get = AsyncMock(side_effect=_get)
@@ -233,8 +234,7 @@ class TestReassignWorkingMemory:
         redis.scan = AsyncMock(return_value=(0, [k.encode() for k in [key_a, key_b]]))
 
         async def _get(k):
-            key_str = k if isinstance(k, str) else k.decode()
-            val = payloads.get(key_str)
+            val = payloads.get(decode_redis_value(k))
             return json.dumps(val).encode() if val is not None else None
 
         redis.get = AsyncMock(side_effect=_get)
@@ -269,7 +269,7 @@ class TestReassignGraphEntities:
         json_client = AsyncMock()
 
         async def _json_get(key):
-            return entities.get(key if isinstance(key, str) else key.decode())
+            return entities.get(decode_redis_value(key))
 
         json_client.get = AsyncMock(side_effect=_json_get)
         json_client.set = AsyncMock()
@@ -430,16 +430,12 @@ def _make_kb_collection(owner_ids=None, user_ids=None):
 
     col = AsyncMock()
 
-    async def _get(where=None, include=None, **_kw):
+    async def _get(where=None, include=None, limit=None, offset=None, **_kw):
+        assert limit is not None and offset is not None, "unbounded read"
         field, value = next(iter(where.items())) if where else (None, None)
-        op_value = value.get("$eq") if isinstance(value, dict) else value
-        matched_ids = []
-        matched_metas = []
-        for rid, meta in records:
-            if field and meta.get(field) == op_value:
-                matched_ids.append(rid)
-                matched_metas.append(dict(meta))
-        return {"ids": matched_ids, "metadatas": matched_metas}
+        want = value.get("$eq") if isinstance(value, dict) else value
+        hits = [(rid, dict(m)) for rid, m in records if field and m.get(field) == want][offset : offset + limit]
+        return {"ids": [rid for rid, _ in hits], "metadatas": [m for _, m in hits]}
 
     col.get = AsyncMock(side_effect=_get)
     col.update = AsyncMock()

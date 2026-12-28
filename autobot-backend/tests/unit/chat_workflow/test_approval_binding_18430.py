@@ -17,12 +17,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from autobot_shared.ai_lines import AiLine
+from autobot_shared.fake_credentials import openai_api_key
 from chat_workflow.approval_binding import ai_line_calls_shown, bind_decision
 from services.ai_line_enforcement import shown_call_fingerprint
 from tests.unit.chat_workflow.test_ai_line_support import arun_guard
 
-KEY_A = "sk-live-abcdef1234567890"  # pragma: allowlist secret
-KEY_B = "sk-live-OTHER-1234567890"  # pragma: allowlist secret
+KEY_A = openai_api_key(body="live-abcdef1234567890")
+KEY_B = openai_api_key(body="live-OTHER-1234567890")
 SEND_A = {"name": "crm", "params": {"action": "send", "to": "a", "api_key": KEY_A}}
 SEND_B = {"name": "crm", "params": {"action": "send", "to": "b"}}
 LINES = {"crm:send": AiLine.DRAFT_THEN_SEND}
@@ -138,11 +139,11 @@ async def test_a_second_batch_after_a_yes_is_held_again_and_a_call_not_shown_is_
     # Batch 1: the shown call passes line 2; a call that was NOT shown is held.
     ok, _ = await arun_guard(dict(SEND_A), ctx_first, [], stored=LINES)
     unseen, _ = await arun_guard(dict(SEND_B), ctx_first, [], stored=LINES)
-    assert ok is None and unseen.type == "approval_required"
+    assert ok is None and unseen.type == "error"
     # Batch 2: the planner reset the decision, so even the identical call is held again.
     ctx_second = graph._build_llm_iteration_context(_state(None))
     again, _ = await arun_guard(dict(SEND_A), ctx_second, [], stored=LINES)
-    assert again.type == "approval_required"
+    assert again.type == "error"
 
 
 def _state(decision):

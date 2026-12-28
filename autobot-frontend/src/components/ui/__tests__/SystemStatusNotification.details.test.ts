@@ -25,7 +25,7 @@ function mountWith(status: string) {
       message: 'm',
       showDetails: true,
       autoHide: 0,
-      statusDetails: { status, lastCheck: 0, consecutiveFailures: 3, timestamp: 0 },
+      statusDetails: { status, lastCheck: 0, consecutiveFailures: 6, timestamp: 0 },
     },
     global: { plugins: [i18n], stubs: { Teleport: true } },
   })
@@ -35,11 +35,18 @@ describe('SystemStatusNotification details (#16253)', () => {
   it.each([
     ['healthy', en.ui.systemStatus.states.healthy, 'text-autobot-pill-ok-fg'],
     ['degraded', en.ui.systemStatus.states.degraded, 'text-autobot-pill-warn-fg'],
-    ['critical', en.ui.systemStatus.states.critical, 'text-autobot-pill-bad-fg'],
+    ['critical', en.ui.systemStatus.states.critical, 'text-autobot-error'],
   ])('%s is shown as %j in %s', (state, label, tone) => {
     const html = mountWith(state).html()
     expect(html).toContain(label)
     expect(html).toContain(tone)
+  })
+
+  it('shows a state it does not know as sent, also one every object inherits (#21933)', () => {
+    const wrapper = mountWith('constructor')
+    expect(wrapper.text()).toContain('constructor')
+    expect(wrapper.text()).not.toContain('ui.systemStatus.states')
+    expect(wrapper.find('dd').classes()).toContain('text-autobot-text-secondary')
   })
 
   it('uses no palette steps for its colours', () => {

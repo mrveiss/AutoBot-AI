@@ -80,7 +80,7 @@
           </BaseButton>
         </div>
         <BaseAlert v-if="suggestFailed" variant="error" :message="t('llc.backlog.suggestAcsFailed')" />
-        <div v-if="suggestedACs.length > 0" class="flex flex-col gap-1.5 p-2 rounded-md border border-autobot-border bg-autobot-bg-card">
+        <div v-if="suggestedACs.length > 0" class="flex flex-col gap-1.5 p-2 rounded-md border border-autobot-border bg-autobot-bg-elevated">
           <label
             v-for="(ac, i) in suggestedACs"
             :key="i"

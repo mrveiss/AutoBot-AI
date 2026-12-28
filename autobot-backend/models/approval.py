@@ -143,7 +143,8 @@ class Approval(Base):
         "ApprovalComment",
         back_populates="approval",
         cascade="all, delete-orphan",
-        order_by="ApprovalComment.created_at",
+        # One transaction stamps one time: the system note then comes before the decider's comment (#17043).
+        order_by="[ApprovalComment.created_at, ApprovalComment.author_type != 'system', ApprovalComment.id]",
     )
     task_links = relationship(
         "TaskApprovalLink",
@@ -256,6 +257,18 @@ Index(
 ).ddl_if(dialect="postgresql")
 
 
+#: One PENDING request to remove leftover transcriber audio (#23906): every worker proposes at startup, and only a
+#: unique index makes the second insert fail. PostgreSQL only, like the file-cleanup index above.
+PENDING_LEFTOVER_AUDIO_INDEX = "uq_approvals_pending_transcriber_leftover_audio"
+PENDING_LEFTOVER_AUDIO_WHERE = "status = 'pending' AND context ->> 'action' = 'transcriber_leftover_audio_remove'"
+Index(
+    PENDING_LEFTOVER_AUDIO_INDEX,
+    Approval.context["action"].astext,
+    unique=True,
+    postgresql_where=text(PENDING_LEFTOVER_AUDIO_WHERE),
+).ddl_if(dialect="postgresql")
+
+
 #: One PENDING knowledge-base cleanup proposal per target, enforced by the database (#20992): the connector
 #: credential strip (per connector) and the empty-collection delete (per collection). The proposers read for an
 #: open proposal and then create one; only a unique index makes the second concurrent insert fail.
@@ -354,4 +367,28 @@ Index(
     Approval.context["location"].astext,
     unique=True,
     postgresql_where=text(PENDING_STALE_SYNC_FILES_WHERE),
+).ddl_if(dialect="postgresql")
+
+
+#: One PENDING unscoped code-graph cleanup proposal per graph collection, enforced by the database (#21010):
+#: the propose route reads for an open proposal and then creates one, so two requests can both create.
+PENDING_CODE_GRAPH_UNSCOPED_INDEX = "uq_approvals_pending_code_graph_unscoped_delete"
+PENDING_CODE_GRAPH_UNSCOPED_WHERE = "status = 'pending' AND context ->> 'action' = 'code_graph_unscoped_delete'"
+Index(
+    PENDING_CODE_GRAPH_UNSCOPED_INDEX,
+    Approval.context["collection"].astext,
+    unique=True,
+    postgresql_where=text(PENDING_CODE_GRAPH_UNSCOPED_WHERE),
+).ddl_if(dialect="postgresql")
+
+
+#: One PENDING sync-removal proposal per kind, project root and fact batch, enforced by the database (#20028): the
+#: sync proposes on every run and two runs can both pass the "already proposed" read.
+PENDING_KB_SYNC_REMOVAL_INDEX = "uq_approvals_pending_kb_sync_removal"
+PENDING_KB_SYNC_REMOVAL_WHERE = "status = 'pending' AND context ->> 'action' = 'kb_sync_removal'"
+Index(
+    PENDING_KB_SYNC_REMOVAL_INDEX,
+    Approval.context["scope"].astext,
+    unique=True,
+    postgresql_where=text(PENDING_KB_SYNC_REMOVAL_WHERE),
 ).ddl_if(dialect="postgresql")

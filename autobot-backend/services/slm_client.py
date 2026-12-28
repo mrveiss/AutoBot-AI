@@ -231,7 +231,6 @@ class ServiceNotConfiguredError(Exception):
 ENV_VAR_MAP = {
     "autobot-backend": "AUTOBOT_BACKEND_URL",
     "redis": "REDIS_URL",
-    "ollama": "OLLAMA_URL",
     "slm-server": "SLM_URL",
     "npu-worker": "NPU_WORKER_URL",
     "ai-stack": "AI_STACK_URL",
@@ -467,19 +466,19 @@ class SLMClient(SLMDeploymentsMixin, SLMNodeServicesMixin):
                         agent_id = agent.get("agent_id")
                         if agent_id:
                             # Store full agent config in cache
-                            config = {
+                            agent_config = {
                                 "llm_provider": agent.get("llm_provider"),
                                 "llm_endpoint": agent.get("llm_endpoint"),
                                 "llm_model": agent.get("llm_model"),
-                                "llm_timeout": agent.get("llm_timeout", 30),
-                                "llm_temperature": agent.get("llm_temperature", 0.7),
+                                "llm_timeout": agent.get("llm_timeout", config.llm_timeout),
+                                "llm_temperature": agent.get("llm_temperature", config.llm_temperature),
                                 "llm_max_tokens": agent.get("llm_max_tokens"),
                             }
-                            self.cache.set(agent_id, config)
+                            self.cache.set(agent_id, agent_config)
 
                             # Store default agent config
                             if agent.get("is_default"):
-                                self.cache.set_default(config)
+                                self.cache.set_default(agent_config)
 
                     logger.info("Cached %d agents from SLM", len(agents))
                 else:
@@ -938,7 +937,7 @@ async def discover_service(service_name: str) -> str:
     Fallback order:
     1. Cache (60s TTL)
     2. SLM /api/discover/{service_name}
-    3. Environment variable
+    3. Environment variable (none for Ollama: ``ssot_ollama_host`` alone reads its address, #18357)
     4. Error (service must be configured)
 
     Args:

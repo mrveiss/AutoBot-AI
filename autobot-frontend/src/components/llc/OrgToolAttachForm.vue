@@ -38,7 +38,7 @@ const { t } = useI18n()
         id="tool-attach-role"
         v-model="roleId"
         :disabled="busy"
-        class="text-sm rounded-md border border-autobot-border bg-autobot-bg-card px-2 py-1 text-autobot-text-primary"
+        class="text-sm rounded-md border border-autobot-border bg-autobot-bg-input px-2 py-1 text-autobot-text-primary"
         data-testid="tool-attach-role-select"
       >
         <option value="">{{ t('llc.orgChart.attachRolePlaceholder') }}</option>
@@ -66,7 +66,7 @@ const { t } = useI18n()
         type="text"
         :disabled="busy"
         :placeholder="t('llc.orgChart.attachToolNamePlaceholder')"
-        class="text-sm rounded-md border border-autobot-border bg-autobot-bg-card px-2 py-1 text-autobot-text-primary"
+        class="text-sm rounded-md border border-autobot-border bg-autobot-bg-input px-2 py-1 text-autobot-text-primary"
         data-testid="tool-attach-name-input"
       />
     </div>

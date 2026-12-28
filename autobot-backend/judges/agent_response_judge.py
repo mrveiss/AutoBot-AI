@@ -146,8 +146,8 @@ Please evaluate this response on the following dimensions (score 0.0 to 1.0):
 
     def _build_agent_specific_section(self, agent_type: str, context: Dict[str, Any]) -> str:
         """Issue #665: Extracted from _prepare_judgment_prompt to reduce function length."""
-        relevance_threshold = context.get("relevance_threshold", 0.8)
-        quality_threshold = context.get("quality_threshold", 0.7)
+        relevance_threshold = context.get("relevance_threshold", AgentThresholds.RELEVANCE_THRESHOLD)
+        quality_threshold = context.get("quality_threshold", AgentThresholds.QUALITY_THRESHOLD)
         return f"""
 AGENT-SPECIFIC EVALUATION FACTORS:
 

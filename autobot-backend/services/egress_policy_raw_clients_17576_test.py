@@ -128,7 +128,8 @@ async def _npu_embeddings(base, session):
 
 
 async def _npu_whisper(base, session):
-    await _npu(base, session).transcribe_audio("/tmp/a.wav")
+    # Drives the reserve client directly: transcribe_audio no longer reaches it (#20604).
+    await _npu(base, session)._transcribe_on_worker(base, "/tmp/a.wav", "base", None, 5.0)
 
 
 async def _npu_stats(base, session):
@@ -157,7 +158,7 @@ SESSION_SITES = [
     pytest.param(_npu_health, id="npu_client.is_available"),
     pytest.param(_npu_device, id="npu_client.get_device_info"),
     pytest.param(_npu_embeddings, id="npu_client.generate_embeddings"),
-    pytest.param(_npu_whisper, id="npu_client.transcribe_audio"),
+    pytest.param(_npu_whisper, id="npu_client._transcribe_on_worker"),
     pytest.param(_npu_stats, id="npu_client.get_stats"),
     pytest.param(_fleet, id="fleet_registry.fetch_registry_nodes"),
 ]

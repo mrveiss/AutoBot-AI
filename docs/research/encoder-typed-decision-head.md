@@ -180,7 +180,7 @@ the *measurement and gating* layer around that seam.
   steerable model is the wrong direction for injection detection and the pre-action verifier,
   enforced by `llm_shared/decisions_exclusions_test.py`. Not re-proposed.
 - **Unicode-script language routing:** no consumer — no per-language model fork exists to
-  route between; voice already uses `lingua` (`voice_processing/language_detection.py`).
+  route between; voice identifies the spoken language with Whisper's own language ID (`voice_processing/language_detection.py`, #22302).
 
 ### What We Already Do Better
 - **Malformed answers raise** (`decisions.py` via `validated_llm.complete_validated`); no path

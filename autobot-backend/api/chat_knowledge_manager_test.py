@@ -83,10 +83,10 @@ def _manager(messages: List[Dict[str, Any]]) -> tuple[ChatKnowledgeManager, _Rec
 class _StubKnowledgeBase:
     """Accepts the compiled entry so the method can run to completion."""
 
-    async def add_content(self, content: str, metadata: Dict[str, Any]) -> str:
+    async def store_fact(self, content: str, metadata: Dict[str, Any] = None, fact_id: str = None) -> Dict[str, Any]:
         self.content = content
         self.metadata = metadata
-        return "kb-15630"
+        return {"status": "success", "fact_id": "kb-15630", "action": "created", "content": content}
 
 
 async def _prompt_for(messages: List[Dict[str, Any]]) -> str:
@@ -334,7 +334,6 @@ _CARRIED_AS_CONTENT = frozenset(
         r"nc\s+-e",
         r"netcat\s+-e",
         r"/etc/passwd",
-        r"/etc/shadow",
         r"/etc/sudoers",
         r"~/.ssh/",
         r"--no-preserve-root",

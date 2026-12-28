@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from autobot_shared.fake_credentials import slack_bot_token
 from integrations.base import IntegrationConfig
 from integrations.slack_integration import (
     SlackChannelMapping,
@@ -30,7 +31,7 @@ def slack_config():
     return IntegrationConfig(
         name="slack",
         provider="slack",
-        token="xoxb-test-token",
+        token=slack_bot_token(),
         base_url="https://slack.com/api",
     )
 
@@ -140,7 +141,7 @@ class TestRequestApproval:
         result = await slack_integration.request_approval(params)
 
         assert result["ok"] is True
-        slack_integration._store_approval_thread.assert_awaited_once_with("approval-123", "C67890", "1234567890.0")
+        slack_integration._store_approval_thread.assert_awaited_once_with("approval-123", "C67890", "1234567890.0", ())
 
     @pytest.mark.asyncio
     async def test_request_approval_network_timeout(self, slack_integration):
@@ -300,7 +301,7 @@ class TestCheckApprovalResponse:
     async def test_check_approval_response_approved(self, slack_integration):
         """Approval check detects approve response."""
         slack_integration._load_approval_thread = AsyncMock(
-            return_value={"channel": "C67890", "thread_ts": "1234567890.0"}
+            return_value={"channel": "C67890", "thread_ts": "1234567890.0", "allowed_senders": ["U12345", "U67890"]}
         )
         slack_integration._make_slack_request = AsyncMock(
             return_value={
@@ -323,7 +324,7 @@ class TestCheckApprovalResponse:
     async def test_check_approval_response_rejected(self, slack_integration):
         """Approval check detects reject response."""
         slack_integration._load_approval_thread = AsyncMock(
-            return_value={"channel": "C67890", "thread_ts": "1234567890.0"}
+            return_value={"channel": "C67890", "thread_ts": "1234567890.0", "allowed_senders": ["U12345", "U67890"]}
         )
         slack_integration._make_slack_request = AsyncMock(
             return_value={
@@ -357,7 +358,7 @@ class TestCheckApprovalResponse:
     async def test_check_approval_response_api_error(self, slack_integration):
         """Approval check handles Slack API errors."""
         slack_integration._load_approval_thread = AsyncMock(
-            return_value={"channel": "C67890", "thread_ts": "1234567890.0"}
+            return_value={"channel": "C67890", "thread_ts": "1234567890.0", "allowed_senders": ["U12345", "U67890"]}
         )
         slack_integration._make_slack_request = AsyncMock(return_value={"ok": False, "error": "channel_not_found"})
 

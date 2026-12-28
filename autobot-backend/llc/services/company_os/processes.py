@@ -21,10 +21,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from llc.models.company_os import LLCProcess, LLCWorkflowNode
 from llc.models.company_os_enums import WorkflowTriggerKind
+from llc.models.enums import ActivityEventType
 from llc.services.authz import require_company_admin
 from llc.services.base import LLCServiceBase
 from models.workflow import Workflow
 
+from .audit import audit_company_os
 from .errors import CompanyOsConflict, CompanyOsError
 from .loaders import get_process_row, require_role_in_company
 
@@ -34,6 +36,16 @@ def _clean_skills(skills: Optional[List[str]]) -> List[str]:
     if any(not s for s in cleaned):
         raise CompanyOsError("required_skills may not contain an empty name")
     return sorted(set(cleaned))
+
+
+def _snapshot(row: LLCProcess) -> dict:
+    """The audited fields of a process."""
+    return {
+        "process_key": row.process_key,
+        "name": row.name,
+        "owner_role_id": str(row.owner_role_id),
+        "required_skills": list(row.required_skills or []),
+    }
 
 
 class ProcessService(LLCServiceBase):
@@ -60,13 +72,33 @@ class ProcessService(LLCServiceBase):
             required_skills=_clean_skills(required_skills),
             created_by=actor,
         )
+        await self._add(session, row)
+        await self._audit(session, row, ActivityEventType.PROCESS_CREATED, actor, after=_snapshot(row))
+        return row
+
+    async def _add(self, session: AsyncSession, row: LLCProcess) -> None:
         session.add(row)
         try:
             await session.flush()
         except IntegrityError as exc:
             await session.rollback()
-            raise CompanyOsConflict(f"process {process_key!r} already exists") from exc
-        return row
+            raise CompanyOsConflict(f"process {row.process_key!r} already exists") from exc
+
+    async def _audit(
+        self,
+        session: AsyncSession,
+        row: LLCProcess,
+        event: ActivityEventType,
+        actor: Optional[uuid.UUID],
+        *,
+        before: Optional[dict] = None,
+        after: Optional[dict] = None,
+    ) -> None:
+        """Record the process change in the caller's transaction (#20101)."""
+        entity = ("llc_process", row.id)
+        await audit_company_os(
+            self.activity_log, session, row.company_id, event, entity, actor, before=before, after=after
+        )
 
     async def get(self, session: AsyncSession, company_id: uuid.UUID, process_key: str) -> LLCProcess:
         return await get_process_row(session, company_id, process_key)
@@ -91,6 +123,7 @@ class ProcessService(LLCServiceBase):
         """Apply only the keys present in *fields* (``exclude_unset`` semantics)."""
         await require_company_admin(session, company_id, actor)
         row = await get_process_row(session, company_id, process_key)
+        before = _snapshot(row)
         if fields.get("owner_role_id") is not None:
             await require_role_in_company(session, company_id, fields["owner_role_id"])
         if "required_skills" in fields:
@@ -99,6 +132,7 @@ class ProcessService(LLCServiceBase):
             if key in fields and not (fields[key] is None and key in ("name", "owner_role_id", "required_skills")):
                 setattr(row, key, fields[key])
         await session.flush()
+        await self._audit(session, row, ActivityEventType.PROCESS_UPDATED, actor, before=before, after=_snapshot(row))
         return row
 
     async def delete(
@@ -113,8 +147,10 @@ class ProcessService(LLCServiceBase):
         )
         if used.scalar_one() or await self._is_trigger_source(session, company_id, process_key):
             raise CompanyOsConflict(f"process {process_key!r} is used by a workflow graph or trigger")
+        before = _snapshot(row)
         await session.delete(row)
         await session.flush()
+        await self._audit(session, row, ActivityEventType.PROCESS_DELETED, actor, before=before)
 
     async def _is_trigger_source(self, session: AsyncSession, company_id: uuid.UUID, process_key: str) -> bool:
         rows = await session.execute(

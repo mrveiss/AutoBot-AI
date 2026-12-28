@@ -15,6 +15,8 @@ execute_tools nodes gate and dispatch exactly once.
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 
@@ -67,60 +69,22 @@ def _line_world():
     return ai_line_world()
 
 
-# --- (a) flag OFF: zero behavior change, old inline-dispatch path used -----
+# --- (a) flag OFF: chat still takes the plan-only path, so a held call is still an in-chat card (#23111) ---
 
 
 @pytest.mark.asyncio
-async def test_flag_off_uses_inline_dispatch_not_plan_only(monkeypatch):
+async def test_flag_off_still_takes_the_plan_only_path(monkeypatch):
     graph = _graph_module()
     monkeypatch.setattr("chat_workflow.session_role.CHAT_APPROVAL_GATE_ENABLED", False)
-
+    planned = AsyncMock(return_value={"planned": True})
+    monkeypatch.setattr(graph, "_generate_response_planned", planned)
     manager = _manager_new()
-    inline_called = {"count": 0}
-    plan_called = {"count": 0}
+    manager._run_continuation_loop_iteration = AsyncMock(side_effect=AssertionError("the inline path is never taken"))
 
-    async def fake_inline(http_client, current_prompt, iteration, ctx):
-        inline_called["count"] += 1
-        yield ("assistant reply", True)
+    result = await graph.generate_response(_state(), {"configurable": {"manager": manager, "stream_callback": None}})
 
-    async def fake_plan_only(http_client, current_prompt, iteration, ctx):
-        plan_called["count"] += 1
-        yield (None, None, True)
-
-    manager._run_continuation_loop_iteration = fake_inline
-    manager._run_llm_iteration_plan_only = fake_plan_only
-
-    config = {"configurable": {"manager": manager, "stream_callback": None}}
-    state = _state()
-
-    result = await graph.generate_response(state, config)
-
-    assert inline_called["count"] == 1
-    assert plan_called["count"] == 0
-    assert result["llm_response"] == "assistant reply"
-
-
-@pytest.mark.asyncio
-async def test_flag_off_never_reaches_planned_helper(monkeypatch):
-    """Flag OFF must never even construct the plan-only tail (no-op guarantee)."""
-    graph = _graph_module()
-    monkeypatch.setattr("chat_workflow.session_role.CHAT_APPROVAL_GATE_ENABLED", False)
-
-    async def _boom(*_a, **_k):
-        raise AssertionError("_generate_response_planned must not run when flag is OFF")
-
-    monkeypatch.setattr(graph, "_generate_response_planned", _boom)
-
-    manager = _manager_new()
-
-    async def fake_inline(http_client, current_prompt, iteration, ctx):
-        yield ("ok", False)
-
-    manager._run_continuation_loop_iteration = fake_inline
-    config = {"configurable": {"manager": manager, "stream_callback": None}}
-
-    result = await graph.generate_response(_state(), config)
-    assert result["llm_response"] == "ok"
+    assert result == {"planned": True}
+    planned.assert_awaited_once()
 
 
 # --- (b)/(c) flag ON: needs_approval set BEFORE execution, via the combined gate ---

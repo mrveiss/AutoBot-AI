@@ -74,12 +74,13 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from autobot_shared.paths import project_root  # noqa: E402
 from autobot_shared.ssot_config import config  # noqa: E402
 
 
 def _load_backend():
     """The Redis client factory and the backend's key manager, imported at run time."""
-    backend_dir = str(PROJECT_ROOT / "autobot-backend")
+    backend_dir = str(project_root() / "autobot-backend")
     if backend_dir not in sys.path:
         sys.path.insert(0, backend_dir)
     from autobot_shared.redis_client import get_async_redis_client  # noqa: PLC0415
@@ -96,11 +97,9 @@ SERVICES = [
         "host_attr": "main",
         "description": "Main backend API server",
     },
-    {
-        "id": "slm-backend",
-        "host_attr": "slm",
-        "description": "SLM control-plane backend (unified-secrets System-vault client, #10153)",
-    },
+    # Not here: "slm-backend". The installer and the updater create that key, and the SLM's own secrets
+    # file holds its pair (autobot_shared/slm_service_key.py, #20750). A rotation that wrote only the
+    # Redis copy would leave the SLM signing with a key the backend no longer accepts.
     {
         "id": "frontend",
         "host_attr": "frontend",

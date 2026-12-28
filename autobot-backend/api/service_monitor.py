@@ -61,7 +61,7 @@ async def _check_http_health(url: str) -> Tuple[str, str]:
         return "offline", "Connection refused"
     except Exception as exc:
         logger.debug("HTTP health check failed for %s: %s", url, exc)
-        return "offline", str(exc)
+        return "offline", "Unreachable"
 
 
 async def _check_redis_health() -> Tuple[str, str]:

@@ -34,6 +34,7 @@ from llc.services.agent_hire_service import (
     HirePayload,
     company_requires_hire_approval,
     insert_hired_agent,
+    record_direct_hire,
     request_hire_approval,
     schedule_hired_agent,
 )
@@ -151,7 +152,7 @@ class AgentHireRead(BaseModel):
 #: one-minute wake unless it says otherwise.
 #:
 #: Why a default at all. The scheduler's gate is ``heartbeat_enabled = true AND
-#: heartbeat_cron IS NOT NULL`` (``heartbeat_scheduler.py:220-221``), and this
+#: heartbeat_cron IS NOT NULL`` (``_load_enabled_agents`` in ``heartbeat_scheduler.py``), and this
 #: field defaulted to ``None``. So an agent hired with ``heartbeat_enabled=true``
 #: and no cron was never scheduled: the flag said yes and the column the
 #: scheduler actually reads said nothing. Two columns, one of them invisible in
@@ -166,11 +167,10 @@ class AgentHireRead(BaseModel):
 #:
 #: ``heartbeat_enabled`` deliberately stays ``False``: opting every hired agent
 #: into a cadence is option A from the ruling, which was rejected.
-#: ``AUTOBOT_`` prefixed deliberately, against 12 ``LLC_*`` config reads already
-#: on main (``llc/config/__init__.py``, three schedulers, the stalled-run sweep,
-#: and three in ``heartbeat_scheduler.py`` itself). That family is invisible to
+#: ``AUTOBOT_`` prefixed deliberately, against the ``LLC_*`` config reads already
+#: on main (``llc/config/__init__.py`` and several modules of ``llc/scheduler``). That family is invisible to
 #: the registry's prefix-keyed sweep, which is a real gap -- filed separately
-#: rather than fixed here, because renaming twelve live variables is not this
+#: rather than fixed here, because renaming those live variables is not this
 #: change. A new one joins the visible set.
 _FALLBACK_HEARTBEAT_CRON = "* * * * *"
 
@@ -442,7 +442,7 @@ def _validate_hire(body: AgentHireRequest) -> str:
     resolved_model = current_claude_model(body.model) or SONNET_MODEL
     if resolved_model not in _VALID_MODELS:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Unsupported model {resolved_model!r}. Supported values: {sorted(_VALID_MODELS)}",
         )
 
@@ -452,7 +452,7 @@ def _validate_hire(body: AgentHireRequest) -> str:
     resolved_adapter = body.adapter_type or "claude_code"
     if resolved_adapter not in registered_adapter_types():
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(f"Unknown adapter_type {resolved_adapter!r}. " f"Registered types: {registered_adapter_types()}"),
         )
 
@@ -464,7 +464,7 @@ def _validate_hire(body: AgentHireRequest) -> str:
     unavailable = adapter_unavailable_reason(resolved_adapter)
     if unavailable:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(f"Adapter {resolved_adapter!r} is registered but cannot run on this " f"deployment: {unavailable}"),
         )
     return resolved_model
@@ -545,8 +545,16 @@ async def _require_manager_here(session: AsyncSession, company_id: uuid.UUID, re
     except ValueError as exc:
         logger.warning("Refused hire in company %s: %s", company_id, safe_log_text(repr(exc)))
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="reports_to is not an agent of this company"
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="reports_to is not an agent of this company"
         ) from exc
+
+
+async def _insert_direct_hire(
+    session: AsyncSession, company_id: uuid.UUID, hire: HirePayload, user_id: Optional[uuid.UUID]
+) -> None:
+    """Insert the hired agent and its ``agent.hired`` row in the caller's transaction (#20101)."""
+    node_id = await insert_hired_agent(session, company_id, hire, actor_user_id=user_id)
+    await record_direct_hire(session, company_id, hire, node_id, user_id)
 
 
 @router.post(
@@ -581,7 +589,7 @@ async def hire_agent(
         response.status_code = status.HTTP_202_ACCEPTED
         return await request_hire_approval(session, svc, company_id, hire, ctx.user_id)
 
-    await insert_hired_agent(session, company_id, hire)
+    await _insert_direct_hire(session, company_id, hire, ctx.user_id)
     await session.commit()
     # #15907: a hire that opts into the heartbeat wakes without waiting for a restart.
     await schedule_hired_agent(hire)

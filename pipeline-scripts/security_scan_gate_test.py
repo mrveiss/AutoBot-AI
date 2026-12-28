@@ -269,6 +269,11 @@ class TestNamedAllowances:
     def _argv(report):
         return ["--format", "pip-audit", "--report", str(report), "--title", "t", "--fail-on", "any"]
 
+    def test_clean_pip_report_passes(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+        report = _write(tmp_path / "pip.json", {"dependencies": [{"name": "x", "version": "1", "vulns": []}]})
+        assert main(self._argv(report)) == 0
+
     def test_naming_every_finding_passes(self, two_advisories, monkeypatch):
         monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
 
@@ -357,11 +362,13 @@ class TestWorkflowWiring:
 
     @staticmethod
     def _gated_reports(gate_steps) -> set[str]:
-        """Report paths named by a `--report PATH` argument of the gate."""
+        """Report paths named by a `--report PATH` (or `--osv-report PATH`, #23596) argument of the gate."""
         gated = set()
         for _, step in gate_steps:
             tokens = step["run"].replace("\\\n", " ").split()
-            gated |= {Path(value).name for flag, value in zip(tokens, tokens[1:]) if flag == "--report"}
+            gated |= {
+                Path(value).name for flag, value in zip(tokens, tokens[1:]) if flag in ("--report", "--osv-report")
+            }
         return gated
 
     @staticmethod

@@ -12,6 +12,8 @@ import sys
 from datetime import datetime, timezone
 from typing import FrozenSet
 
+from autobot_shared.script_output import print_step
+
 # Issue #380: Module-level frozenset for confirmation responses
 _CONFIRM_TRUE_RESPONSES: FrozenSet[str] = frozenset({"y", "yes", "true", "1"})
 
@@ -32,25 +34,7 @@ class ScriptFormatter:
         print(f"  {title}")  # noqa: print  # canonical: ignore py-print-smoke
         print("=" * width)  # noqa: print  # canonical: ignore py-print-smoke
 
-    @staticmethod
-    def print_step(step: str, status: str = "info"):
-        """
-        Print formatted step with status.
-
-        Args:
-            step: The step description
-            status: Status level (info, success, warning, error)
-        """
-        status_symbols = {
-            "info": "📋",
-            "success": "✅",
-            "warning": "⚠️",
-            "error": "❌",
-            "running": "🔄",
-        }
-
-        symbol = status_symbols.get(status, "📋")
-        print(f"{symbol} {step}")  # noqa: print  # canonical: ignore py-print-smoke
+    print_step = staticmethod(print_step)
 
     @staticmethod
     def print_section(title: str, items: list, width: int = 60):
@@ -207,11 +191,6 @@ def confirm_action(message: str, default: bool = False) -> bool:
 def print_header(title: str):
     """Legacy compatibility function"""
     ScriptFormatter.print_header(title)
-
-
-def print_step(step: str, status: str = "info"):
-    """Legacy compatibility function"""
-    ScriptFormatter.print_step(step, status)
 
 
 def print_error(message: str, exit_code: int | None = None):

@@ -4,7 +4,6 @@
 # Author: mrveiss
 """#21417 a deleted source's run record leaves only through an approved proposal; #21621 every run orders."""
 
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +21,7 @@ from api.codebase_analytics.run_status import (
 )
 from services import source_run_record_cleanup_action as action_mod
 from services import source_run_record_cleanup_proposals as proposals_mod
+from testkit.isolated_child import isolated_child_env
 
 
 class _Collection:
@@ -60,6 +60,7 @@ async def _delete_source(source_id, propose):
     with (
         patch("api.codebase_analytics.source_storage.delete_source", AsyncMock(return_value=True)),
         patch.object(source_service, "_purge_source_index", AsyncMock()),
+        patch.object(source_service, "_purge_source_graph", AsyncMock()),
         patch.object(proposals_mod, "propose_run_record_removal", propose),
     ):
         return await source_service.delete_source_and_cleanup(source_id, source=_source())
@@ -151,7 +152,7 @@ class TestEveryRunStateOrders:
 
 
 class TestHandlersExistAtStartup:
-    def test_importing_only_the_approvals_router_registers_both_cleanup_actions(self):
+    def test_importing_only_the_approvals_router_registers_both_cleanup_actions(self, tmp_path):
         """A fresh interpreter that imports nothing but the router: no proposer module is there to register."""
         code = (
             "import api.approval_gates, sys\n"
@@ -162,9 +163,9 @@ class TestHandlersExistAtStartup:
             "assert is_registered_action('conversation_file_cleanup')\n"
         )
         backend = Path(__file__).resolve().parents[2]
-        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(backend), str(backend.parent)])}
+        env = isolated_child_env(tmp_path, [backend, backend.parent])
         done = subprocess.run(
-            [sys.executable, "-c", code], cwd=backend, env=env, capture_output=True, text=True, timeout=120
+            [sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120
         )
         assert done.returncode == 0, done.stderr[-2000:]
 
@@ -192,10 +193,11 @@ class TestALateReportDoesNotBringTheRecordBack:
 class TestProposalHardening:
     def test_a_long_source_name_still_fits_the_title_column(self):
         from models.approval import Approval
+        from services.kb_cleanup_proposals import bounded_title
 
-        title = proposals_mod._title("x" * 1000)
+        title = bounded_title(proposals_mod.TITLE_PREFIX + "x" * 1000)
         assert len(title) <= Approval.title.type.length and title.endswith("…")
-        assert proposals_mod._title("atlas").endswith("atlas")
+        assert bounded_title(proposals_mod.TITLE_PREFIX + "atlas").endswith("atlas")
 
     @pytest.mark.asyncio
     async def test_an_unavailable_store_is_logged_and_nothing_is_raised(self, caplog):
