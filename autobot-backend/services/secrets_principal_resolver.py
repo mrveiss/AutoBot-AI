@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.secrets_vault import VAULT_ADMIN_PERMISSION, VAULT_PERMISSION_PREFIX
+from autobot_shared.user_management.login_eligibility import login_refusal
 from llc.models.enums import MembershipRole
 from llc.models.membership import LLCCompanyMembership
 from services.secrets_authz import PrincipalFacts
@@ -49,8 +50,8 @@ async def resolve_principal_facts(session: AsyncSession, user_id: uuid.UUID, per
     reach no vault — residual access from a still-valid session is denied (#10346). An absent
     ``user_id`` (a non-User principal) keeps its existing permission-only behaviour.
     """
-    is_active = (await session.execute(select(User.is_active).where(User.id == user_id))).scalar_one_or_none()
-    if is_active is False:
+    standing = (await session.execute(select(User.is_active, User.deleted_at).where(User.id == user_id))).one_or_none()
+    if standing is not None and login_refusal(standing) is not None:
         return PrincipalFacts(user_id=str(user_id), active=False)
 
     is_admin = ADMIN_PERMISSION in permissions

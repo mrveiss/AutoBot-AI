@@ -63,7 +63,7 @@ For stdio, set `AUTOBOT_MCP_TOKEN` (secret) and optionally `AUTOBOT_MCP_STDIO_SC
 | `memory.entity_lookup` | `memory` | Fetch a memory-graph entity + relations by name |
 | `memory.timeline` | `memory` | Entities related to an entity, sorted by time |
 | `memory.related` | `memory` | Neighbour traversal up to a given depth |
-| `memory.verbatim_search` | `memory` | Search verbatim conversation chunks |
+| `memory.verbatim_search` | `memory` | Search the caller's own verbatim conversation chunks; refused without an identity (stdio) |
 | `agents.list` | `agents` | List all known agent IDs and descriptions |
 | `agents.diary_summary` | `agents` | Recent diary entries for an agent |
 | `code.resolve_symbol` | `code` | Symbol name (bare, `Class.method`, node id) to graph node ids; ambiguous names return every candidate |
