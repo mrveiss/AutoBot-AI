@@ -48,6 +48,7 @@ from api.schemas_agent_roster import AgentAvailableData, AgentStatusData
 from api.schemas_common import AgentMessageResponse, DataResponse
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.auth.permissions import role_value
+from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.subprocess_reap import kill_and_reap
@@ -1118,7 +1119,6 @@ async def comprehensive_research_task(
             research_agents.append("web_research_assistant")
         if request_data.include_code_search:
             research_agents.append("npu_code_search")
-
         research_query = request_data.research_query
         if knowledge_base:
             try:
@@ -1135,7 +1135,7 @@ async def comprehensive_research_task(
 
             except Exception as e:
                 logger.warning("KB context failed: %s", e)
-
+                research_query = f"{research_query}\n\n{failed_search_note(e)}".strip()
         research_start = time.monotonic()
         research_result = await ai_client.multi_agent_query(
             query=research_query, agents=research_agents, coordination_mode="sequential"

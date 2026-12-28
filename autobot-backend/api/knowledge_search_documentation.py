@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from api.schemas_knowledge import KnowledgeDocumentationSearchResponse, KnowledgeDocumentationStatsResponse
 from auth_middleware import get_current_user
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from constants.rag_graph_constants import RAG_SCORE_THRESHOLD
@@ -158,6 +159,8 @@ async def search_documentation(
             "total_results": len(results),
         }
 
+    except SearchFailedError:
+        raise  # answered with 503 like every failed search (#22373)
     except Exception as e:
         logger.error("Documentation search failed: %s", e)
         raise HTTPException(
