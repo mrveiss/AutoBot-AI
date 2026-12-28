@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 import conversation_file_quota as quota
+import conversation_file_quota_owner_existing as existing
 from conversation_file_manager import ConversationFileManager
 from models.approval import Approval, ApprovalComment
 from security.session_owner_errors import SessionOwnerUnreadable
@@ -33,13 +34,15 @@ _UNREADABLE = object()
 
 
 class _Session(ApprovalClaimSession):
-    """Also answers the question which requests stand already."""
+    """Also answers the question which requests of one requester stand already."""
 
     async def execute(self, statement, params=None, **kw):
         columns = [c.key for c in statement.selected_columns] if getattr(statement, "is_select", False) else []
         if columns != ["context"]:
             return await super().execute(statement, params, **kw)
-        return FakeResult([a.context for a in _requests(self) if a.status in BLOCKING_STATUSES])
+        asked_for = statement.compile().params["requested_by_agent_1"]
+        standing = [a for a in _requests(self) if a.requested_by_agent == asked_for and a.status in BLOCKING_STATUSES]
+        return FakeResult([a.context for a in standing])
 
 
 def _requests(session) -> list[Approval]:
@@ -133,7 +136,11 @@ async def test_the_request_names_the_files_of_agents_with_their_owner_and_change
 
     request = world.session.approval
     assert (request.status, request.approval_type) == ("pending", "destructive_action")
-    assert request.context == {"action": action.ACTION, "files": 3, "owners": {"s-a": "alice", "s-b": "bob"}}
+    assert request.context == {
+        "action": action.ACTION,
+        "files": {"s-a": 2, "s-b": 1},
+        "owners": {"s-a": "alice", "s-b": "bob"},
+    }
     assert "3 files in 2 conversations." in request.description
     assert "2 files in conversations without a known owner stay as they are." in request.description
     assert "- alice: 15 B more" in request.description and "- bob: 20 B more" in request.description
@@ -150,6 +157,32 @@ async def test_an_owner_who_would_be_over_the_limit_is_pointed_out(world, monkey
     assert [line for line in lines if "over the limit" in line] == [
         "- bob: 20 B more (over the limit then: nothing new can be stored until files are deleted)"
     ]
+
+
+async def test_every_owner_over_the_limit_is_listed_before_the_others(world, monkeypatch):
+    for number in range(14):
+        world.owners[f"s-{number}"] = f"user-{number}"
+        await world.manager.create_file(
+            f"s-{number}",
+            "f.txt",
+            "x" * (30 if number < 12 else 40),
+            created_by="scribe",
+            metadata={"agent_name": "scribe"},
+        )
+    await _sql(world.manager, "UPDATE conversation_files SET quota_owner = NULL")
+    over = frozenset(f"user-{number}" for number in range(12))
+    monkeypatch.setattr(existing, "_over_quota", AsyncMock(return_value=over))
+    await action.propose_quota_owners(world.manager)
+    per_owner = world.session.approval.description.split("Per owner:\n")[1].split("\n\n")[0].splitlines()
+    assert {line.split(":")[0][2:] for line in per_owner[:-1]} == over
+    assert per_owner[-1] == "- and 2 more"
+
+
+async def test_an_owner_that_is_no_name_counts_as_unknown(world):
+    await _older_files(world)
+    world.owners.update({"s-a": {"username": "alice"}, "s-b": 7})
+    assert await action.propose_quota_owners(world.manager) is None
+    assert _requests(world.session) == []
 
 
 async def test_nobody_is_asked_twice_and_a_refusal_stands(world):
@@ -196,6 +229,16 @@ async def test_more_files_than_were_approved_change_nothing(world):
     await _decide(world, "approve")
     assert await _charged(world) == {}
     assert world.audit[-1][:2] == ("conversation_file.quota_owner_assign", "failed")
+
+
+async def test_fewer_files_in_one_conversation_do_not_make_room_for_more_in_another(world):
+    await _older_files(world)
+    await action.propose_quota_owners(world.manager)
+    await _sql(world.manager, "DELETE FROM conversation_files WHERE original_filename = 'a1.txt'")
+    await world.manager.create_file("s-b", "new.txt", "n", created_by="scribe", metadata={"agent_name": "scribe"})
+    await _sql(world.manager, "UPDATE conversation_files SET quota_owner = NULL")
+    await _decide(world, "approve")
+    assert await _charged(world) == {}, "3 files were approved and 3 are in scope, but not the same per conversation"
 
 
 async def test_without_an_audit_entry_nothing_is_changed(world):

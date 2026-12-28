@@ -4,7 +4,7 @@
 # Author: mrveiss
 """Asks a person before older agent-written files are charged to the owners of their conversations (#21123, #17038).
 
-One request covers all of them. It names each conversation with its owner, and how many files there are; the person
+One request covers all of them. It names each conversation with its owner and how many files it has; the person
 who decides sees the totals per owner and a sample. Nothing changes before a yes: a request nobody decides stays
 pending, and one that was refused is not raised again. The request, its refusal, and the change with its outcome
 each leave a durable audit entry.
@@ -53,13 +53,16 @@ PROPOSED_BY = "services.conversation_file_quota_owner_action"
 REQUESTED_BY = "service:conversation-file-quota"
 _SERVICE_USER = {"username": REQUESTED_BY, "role": "service", "service": True}
 _RESOURCE = "conversation_files"
-#: How many owners and how many conversations the description lists; the request itself names all of them.
+#: How many owners and how many conversations the description lists; every owner who would be over the limit is listed.
+#: The request itself names all conversations.
 _MAX_LISTED = 10
 
 
-def _listed(lines: list[str]) -> str:
-    more = [f"- and {len(lines) - _MAX_LISTED} more"] if len(lines) > _MAX_LISTED else []
-    return "\n".join([*lines[:_MAX_LISTED], *more])
+def _listed(lines: list[str], always: int = 0) -> str:
+    """The first lines, at least *always* of them, and how many more there are."""
+    shown = max(_MAX_LISTED, always)
+    more = [f"- and {len(lines) - shown} more"] if len(lines) > shown else []
+    return "\n".join([*lines[:shown], *more])
 
 
 def _owner_line(plan: QuotaOwnerPlan, owner: str, size: int) -> str:
@@ -68,7 +71,8 @@ def _owner_line(plan: QuotaOwnerPlan, owner: str, size: int) -> str:
 
 
 def _description(plan: QuotaOwnerPlan) -> str:
-    owners = [_owner_line(plan, owner, size) for owner, size in plan.size_by_owner.most_common()]
+    over_first = sorted(plan.size_by_owner.most_common(), key=lambda item: item[0] not in plan.over_quota)
+    owners = [_owner_line(plan, owner, size) for owner, size in over_first]
     sample = [
         f"- {item.session_id}: {item.files} by {item.writers}, {human_size(item.size)}, charged to {item.owner}"
         for item in plan.conversations
@@ -81,7 +85,7 @@ def _description(plan: QuotaOwnerPlan) -> str:
         "which the agents of all users share, so one user can use up the space of the others. Approving charges "
         "them to the owner of the conversation they are in. The files themselves are not touched.\n\n"
         f"{plan.files} files in {len(plan.conversations)} conversations.{left}\n\n"
-        f"Per owner:\n{_listed(owners)}\n\nConversations:\n{_listed(sample)}"
+        f"Per owner:\n{_listed(owners, always=len(plan.over_quota))}\n\nConversations:\n{_listed(sample)}"
     )
 
 
@@ -106,7 +110,7 @@ async def _raise_request(db: "AsyncSession", plan: QuotaOwnerPlan) -> str:
         description=_description(plan),
         context={
             "action": ACTION,
-            "files": plan.files,
+            "files": {item.session_id: item.files for item in plan.conversations},
             "owners": {item.session_id: item.owner for item in plan.conversations},
         },
         approval_id=approval_id,
@@ -138,7 +142,7 @@ async def propose_quota_owners_logged(manager) -> None:
     await propose_logged(propose_quota_owners(manager), "the quota owner proposal", "rows")
 
 
-async def _charge_audited(approval: "Approval", owners: dict[str, str], files: int) -> int:
+async def _charge_audited(approval: "Approval", owners: dict[str, str], files: dict[str, int]) -> int:
     """The ``attempted`` row, then the change, then its outcome; no committed row, no change (#22130)."""
     from conversation_file_manager import get_conversation_file_manager
 
@@ -146,7 +150,11 @@ async def _charge_audited(approval: "Approval", owners: dict[str, str], files: i
         AuditAction.CONVERSATION_FILE_QUOTA_OWNER_ASSIGN.value,
         user_id=approval.decided_by_user,
         resource=_RESOURCE,
-        details={"approval_id": str(approval.id), "conversations": len(owners), "files": files},
+        details={
+            "approval_id": str(approval.id),
+            "conversations": len(owners),
+            "files": sum(files[sid] for sid in owners),
+        },
     )
     if attempt is None:
         raise RuntimeError(f"the audit entry for approval {approval.id} could not be written; nothing was changed")

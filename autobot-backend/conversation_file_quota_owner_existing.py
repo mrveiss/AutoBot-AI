@@ -74,10 +74,11 @@ class QuotaOwnerPlan:
 async def owner_of(chats, session_id: str) -> str | None:
     """The recorded owner of a conversation; None when there is none, or it cannot be read (never a guess)."""
     try:
-        return await chats.get_session_owner(session_id) or None
+        owner = await chats.get_session_owner(session_id)
     except SessionOwnerUnreadable as exc:
         logger.warning("Quota owner: the owner of conversation %s could not be read: %s", session_id, exc)
         return None
+    return owner if owner and isinstance(owner, str) else None
 
 
 async def _over_quota(connection, sizes: Counter[str]) -> frozenset[str]:
@@ -110,19 +111,24 @@ async def plan_quota_owners(manager, rows: list, chats) -> QuotaOwnerPlan:
         await connection.close()
 
 
-async def charge_to_owners(manager, owners: dict[str, str], approved_files: int) -> int:
+async def charge_to_owners(manager, owners: dict[str, str], approved_files: dict[str, int]) -> int:
     """Charge the agent files of each conversation in *owners* to its owner, all or none; how many were changed.
 
-    More files than were approved means the approver saw something else: nothing is changed then.
+    *approved_files* counts per conversation. More files in one of them means the approver saw something else:
+    nothing is changed then, in any of them.
     """
     connection = await manager._get_async_db_connection()
     try:
         changed = 0
         for session_id, owner in owners.items():
-            changed += (await connection.execute(_CHARGE_SQL, (owner, session_id))).rowcount
-        if changed > approved_files:
-            await connection.rollback()
-            raise ActionRefused(f"{approved_files} files were approved and {changed} are in scope; nothing was changed")
+            files = (await connection.execute(_CHARGE_SQL, (owner, session_id))).rowcount
+            if files > (approved := approved_files[session_id]):
+                await connection.rollback()
+                raise ActionRefused(
+                    f"{approved} files of conversation {session_id} were approved and {files} are in scope; "
+                    "nothing was changed"
+                )
+            changed += files
         await connection.commit()
         return changed
     finally:
