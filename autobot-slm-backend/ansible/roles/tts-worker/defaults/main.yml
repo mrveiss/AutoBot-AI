@@ -22,6 +22,10 @@ tts_pip_upgrade_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_UPGRADE_TIMEOUT') | 
 tts_host: "0.0.0.0"
 tts_port: 8083  # Issue #3431: 8082 is WSL2/Hyper-V reserved (Windows NPU worker)
 
+# Which torch build the node gets (#13766): "auto" asks nvidia-smi, "true"/"false" override. It follows the
+# backend's setting, so one host answers the question once.
+tts_has_gpu: "{{ backend_has_gpu | default('auto') }}"
+
 # Pre-download the model into tts_models_dir at provision time (#10566) so the
 # built-in voices are available immediately instead of failing on first start
 # ("no speech voices installed"). Non-fatal: when the box has no network or the

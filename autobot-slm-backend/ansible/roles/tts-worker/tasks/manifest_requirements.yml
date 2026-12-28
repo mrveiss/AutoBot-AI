@@ -5,8 +5,9 @@
 ---
 # The pip requirements this role installs by name, READ from autobot-tts-worker/requirements.txt
 # instead of restated here (#18127: a hand-copied floor drifted when a dependabot bump moved the
-# manifest). One declaration, the manifest. Included by main.yml (torch) and by watermark_packages.yml
-# (the watermark packages, from the provision and from the settings Apply), so all install the same values.
+# manifest). One declaration, the manifest. Included by watermark_packages.yml
+# (the watermark packages, from the provision and from the settings Apply), so both install the same values.
+# torch is not read here: the manifest lists it bare, and main.yml takes its pin from constraints/shared.txt (#19930).
 #
 # Read from the CONTROLLER via role_path, whose depth is fixed (#20509), the same anchor
 # `_shared/tasks/stage_shared_manifests.yml` uses for `constraints/shared.txt`; the component
@@ -23,7 +24,7 @@
                  | regex_search('^' ~ item ~ '(?![A-Za-z0-9_.-])[^\s#]*', multiline=True)
          }) }}
   loop:
-    - torch
+    - pocket-tts
     - audioseal
     - huggingface_hub
   tags: ['tts', 'packages']

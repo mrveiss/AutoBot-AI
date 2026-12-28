@@ -238,19 +238,153 @@
       tags: [tts, packages]
   tags: ['tts', 'packages']
 
-- name: "TTS Worker | Install torch CPU-only from the CPU wheel index"
-  ansible.builtin.pip:
-    name:
-      - "{{ _tts_manifest_requirements['torch'] }}"
-    virtualenv: "{{ tts_install_dir }}/venv"
-    # #16641: see "TTS Worker | Upgrade pip in venv" above.
-    virtualenv_command: "{{ python_interpreter_binary }} -m venv"
-    state: present
-    extra_args: "--index-url {{ tts_torch_cpu_index_url }} --timeout 300"
+# #19930: the manifest lists torch bare, and a bare name takes whatever the index holds newest. The version is
+# therefore read from constraints/shared.txt, on the controller by the same anchor manifest_requirements.yml uses;
+# torch only, not the torchvision it is paired with there: the worker imports no torchvision.
+- name: "TTS Worker | Read the pinned torch from constraints/shared.txt (#19930)"
+  ansible.builtin.set_fact:
+    _tts_torch_pin: >-
+      {{ lookup('file', role_path ~ '/../../../../constraints/shared.txt')
+         | regex_search('^torch==[0-9][0-9.]*', multiline=True) | default('', true) }}
+  tags: ['tts', 'packages']
+
+- name: "TTS Worker | The torch version must be pinned (#19930)"
+  ansible.builtin.assert:
+    that: _tts_torch_pin.startswith('torch==')
+    fail_msg: >-
+      constraints/shared.txt holds no `torch==<version>` line, so the worker's torch would be
+      whatever the index holds newest.
+  tags: ['tts', 'packages']
+
+# #13766: a node with a usable NVIDIA card gets the CUDA build, every other node the CPU build. The detection and
+# the CUDA index are the ones the backend role uses.
+- name: "TTS Worker | Detect NVIDIA GPU (#13766)"
+  ansible.builtin.include_tasks:
+    file: ../../_shared/tasks/detect_nvidia_gpu.yml
+    apply:
+      tags: [tts, packages]
+  when: tts_has_gpu | string == 'auto'
+  tags: ['tts', 'packages']
+
+- name: "TTS Worker | Choose the torch build for this node (#13766)"
+  ansible.builtin.set_fact:
+    _tts_torch_cuda: >-
+      {{ (nvidia_smi_probe.rc | default(1)) == 0 and (nvidia_smi_probe.stdout | default('') | trim | length > 0)
+         if tts_has_gpu | string == 'auto' else (tts_has_gpu | bool) }}
+  tags: ['tts', 'packages']
+
+# #13766: a node whose index cannot be reached keeps the torch it has, if that one works; without one the run fails.
+- name: "TTS Worker | Put the torch build for this node into the venv (#13766)"
+  block:
+    - name: "TTS Worker | Install torch from the index for this node"
+      ansible.builtin.pip:
+        name:
+          - "{{ _tts_torch_pin }}"
+        virtualenv: "{{ tts_install_dir }}/venv"
+        # #16641: see "TTS Worker | Upgrade pip in venv" above.
+        virtualenv_command: "{{ python_interpreter_binary }} -m venv"
+        # --upgrade, as for the backend (#19805): a bare `==` also matches an installed CPU build of that version.
+        state: present
+        extra_args: >-
+          --upgrade --index-url {{ backend_torch_cuda_index_url if _tts_torch_cuda | bool else tts_torch_cpu_index_url }}
+          --timeout 300
+      become_user: "{{ tts_user }}"
+      environment:
+        PIP_DEFAULT_TIMEOUT: "300"
+      timeout: "{{ 1800 if _tts_torch_cuda | bool else 600 }}"  # Issue #2835: a CUDA build is several times larger
+      notify: restart tts-worker  # the running service still holds the torch it loaded
+      tags: ['tts', 'packages']
+
+    # pip orders local labels as text, so --upgrade moves a CPU build ("+cpu") to a CUDA one ("+cu...") but keeps a
+    # CUDA build over the CPU one. A node with no card therefore has that one package reinstalled. The installed
+    # build is read from the package metadata, which keeps the label and needs no working import.
+    - name: "TTS Worker | Read which torch build is installed (#19930)"
+      ansible.builtin.command:
+        argv:
+          - "{{ tts_install_dir }}/venv/bin/python"
+          - -c
+          - import importlib.metadata as m; print(m.version('torch'))
+      register: _tts_torch_build
+      changed_when: false
+      become_user: "{{ tts_user }}"
+      when: not ansible_check_mode
+      tags: ['tts', 'packages']
+
+    - name: "TTS Worker | Replace a CUDA build of torch on a node with no card (#19930)"
+      ansible.builtin.pip:
+        name:
+          - "{{ _tts_torch_pin }}"
+        virtualenv: "{{ tts_install_dir }}/venv"
+        # #16641: see "TTS Worker | Upgrade pip in venv" above.
+        virtualenv_command: "{{ python_interpreter_binary }} -m venv"
+        state: forcereinstall
+        extra_args: "--no-deps --index-url {{ tts_torch_cpu_index_url }} --timeout 300"
+      become_user: "{{ tts_user }}"
+      environment:
+        PIP_DEFAULT_TIMEOUT: "300"
+      timeout: 600
+      when:
+        - not ansible_check_mode
+        - not (_tts_torch_cuda | bool)
+        - "'+cu' in _tts_torch_build.stdout"
+      notify: restart tts-worker
+      tags: ['tts', 'packages']
+  rescue:
+    - name: "TTS Worker | Keep the installed torch if it works (#13766)"
+      ansible.builtin.command:
+        argv:
+          - "{{ tts_install_dir }}/venv/bin/python"
+          - -c
+          - import torch; print(torch.__version__)
+      register: _tts_torch_kept
+      changed_when: false
+      become_user: "{{ tts_user }}"
+      tags: ['tts', 'packages']
+
+    - name: "TTS Worker | Say that the installed torch was kept (#13766)"
+      ansible.builtin.debug:
+        msg: >-
+          torch {{ _tts_torch_pin }} for this node could not be installed, so torch {{ _tts_torch_kept.stdout }}, which
+          is already installed and imports, is kept. Check that the index is reachable
+          (AUTOBOT_TORCH_CUDA_INDEX_URL or AUTOBOT_TORCH_CPU_INDEX_URL) and run the role again.
+      tags: ['tts', 'packages']
+  tags: ['tts', 'packages']
+
+- name: "TTS Worker | Load torch and ask it about the card (#13766)"
+  ansible.builtin.command:
+    argv:
+      - "{{ tts_install_dir }}/venv/bin/python"
+      - -c
+      - import torch; print(torch.__version__, torch.cuda.is_available())
+  register: _tts_torch_build_after
+  changed_when: false
   become_user: "{{ tts_user }}"
-  environment:
-    PIP_DEFAULT_TIMEOUT: "300"
-  timeout: 600  # Issue #2835: torch downloads are large, prevent indefinite hang
+  when: not ansible_check_mode
+  tags: ['tts', 'packages']
+
+- name: "TTS Worker | The installed torch build must match the node (#19930)"
+  ansible.builtin.assert:
+    that: "('+cu' in _tts_torch_build_after.stdout) == (_tts_torch_cuda | bool)"
+    fail_msg: >-
+      The worker venv holds torch {{ _tts_torch_build_after.stdout }}, which does not match a node
+      {{ 'with' if _tts_torch_cuda | bool else 'without' }} an NVIDIA card. Check that the index for it
+      (AUTOBOT_TORCH_CUDA_INDEX_URL or AUTOBOT_TORCH_CPU_INDEX_URL) offers {{ _tts_torch_pin }}.
+  when:
+    - not ansible_check_mode
+    - _tts_torch_kept is not defined  # kept after a failed install: said above, not failed here
+  tags: ['tts', 'packages']
+
+# Not a failure: the worker then runs on the processor and says why in its log.
+- name: "TTS Worker | Say when torch cannot use the card (#13766)"
+  ansible.builtin.debug:
+    msg: >-
+      This node has an NVIDIA card, but the installed torch build cannot use it (a driver older than the build
+      needs is the usual cause). The speech worker will run on the processor.
+  when:
+    - not ansible_check_mode
+    - _tts_torch_cuda | bool
+    - _tts_torch_kept is not defined
+    - "'False' in _tts_torch_build_after.stdout"
   tags: ['tts', 'packages']
 
 # #17246: `code_source` is the controller's git checkout and no task syncs it
@@ -314,25 +448,10 @@
 - name: "TTS Worker | Install pocket-tts and audio dependencies"
   ansible.builtin.pip:
     name:
-      # pocket-tts>=3.1.0 is required for TTSModel.generate_audio_stream()
-      # (incremental audio-chunk streaming used by /tts/synthesize/stream,
-      # #12501) — verified present on 1.1.1, 2.0.0, 2.1.0, and re-verified
-      # across the 2->3 major against the upstream Python API reference,
-      # which lists `generate_audio_stream(model_state, text_to_generate,
-      # frames_after_eos=None, copy_state=True)` beside `load_model` and
-      # `generate_audio` — the three methods the rendered worker
-      # template calls.
-      #
-      # A major bump is not a floor move. The parity guard fires on the
-      # NUMBER and cannot know whether the API that number gates still
-      # exists; answering that is the only reason this pin carries a comment.
-      #
-      # Raised 3.1.0 -> 3.3.0 with `autobot-tts-worker/requirements.txt` (#17707).
-      # This does NOT re-open the API question the paragraph above answers: the old
-      # `>=3.1.0` already admitted 3.3.0 and everything above it, so the floor move
-      # narrows what may install rather than widening it. If `generate_audio_stream`
-      # had gone in 3.3.x, the previous floor was already unsafe.
-      - pocket-tts>=3.3.0
+      # One exact version, stated once, in autobot-tts-worker/requirements.txt (#13766): the worker moves the model
+      # to the card, which the library does not document, and calls load_model, generate_audio and
+      # generate_audio_stream (#12501). A new version is checked against those before the pin moves.
+      - "{{ _tts_manifest_requirements['pocket-tts'] }}"
       # #15598: `>=0.14.0` is the floor `autobot-tts-worker/requirements.txt`
       # declares for this worker; `>=0.12.0` here undercut it by two minors.
       - soundfile>=0.14.0

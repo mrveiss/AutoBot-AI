@@ -1970,6 +1970,16 @@
       when: "'npu' in group_names"
       tags: [tts, tts-worker, deploy]
 
+    # #19930: said here, where the operator reads the update's output. The include above installs nothing.
+    - name: "[PLAY 2] TTS | This update leaves the worker's packages as they are (#19930)"
+      ansible.builtin.debug:
+        msg: >-
+          This update refreshed the TTS worker's code only. Its Python packages, torch included, were not
+          changed. A full run of the tts-worker role installs the torch version that constraints/shared.txt
+          pins, built for the NVIDIA card where the node has one. Until then a CPU build stays on the processor.
+      when: "'npu' in group_names"
+      tags: [tts, tts-worker, deploy]
+
     # Restart explicitly rather than via the role's notify handler, matching how
     # every other component in this play is restarted (NPU, Browser, backend).
     #

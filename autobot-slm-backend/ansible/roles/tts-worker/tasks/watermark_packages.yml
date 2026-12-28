@@ -12,7 +12,7 @@
 # The worker refuses to start with TTS_WATERMARK on and no watermark, so a node that missed both (for
 # example offline at Apply) fails loudly at start, never serving unwatermarked speech.
 
-# Versions come from the component manifest, as torch's do.
+# Versions come from the component manifest (torch's does not: main.yml takes it from constraints/shared.txt).
 # main.yml has read them already on the provision path; the settings Apply reads them here.
 - name: "TTS Worker | Read the watermark package requirements (#23316)"
   ansible.builtin.include_tasks: manifest_requirements.yml
