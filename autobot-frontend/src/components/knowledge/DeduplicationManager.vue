@@ -333,7 +333,7 @@ const cleanupOrphans = async () => {
 }
 
 .error-state {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .results-container {
@@ -411,7 +411,7 @@ const cleanupOrphans = async () => {
 }
 
 .stat-value.warning {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .duplicates-list,
@@ -456,7 +456,7 @@ const cleanupOrphans = async () => {
 }
 
 .removed-count {
-  color: var(--color-error);
+  color: var(--alert-text);
   font-weight: var(--font-medium);
 }
 
