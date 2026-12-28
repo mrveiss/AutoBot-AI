@@ -1291,6 +1291,7 @@
     "startListening": "Start listening",
     "stopListening": "Stop listening",
     "speaking": "Speaking...",
+    "speechUnavailable": "Speech is not available right now.",
     "listening": "Listening...",
     "voiceName": "Voice name",
     "testVoice": "Test voice",

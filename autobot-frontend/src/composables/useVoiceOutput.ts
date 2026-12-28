@@ -13,7 +13,12 @@ import { ref } from 'vue'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
-import type { ApiResourceOutcome } from '@/composables/useApiResource'
+import {
+  NOTICE_COOLDOWN,
+  hasVoicesAvailable,
+  notifyNoVoices,
+  notifySpeechUnavailable,
+} from '@/composables/voiceOutputNotices'
 import { usePreferences } from '@/composables/usePreferences'
 import { useToast } from '@autobot/ui'
 import { getBackendWsUrl, getApiBase } from '@/config/ssot-config'
@@ -31,12 +36,6 @@ const STORAGE_KEY = 'autobot-voice-output-enabled'
 const FRAMING_HEADER = 'X-Audio-Framing'
 const FRAMING_VALUE = 'length-prefixed-wav'
 const FRAME_HEADER_BYTES = 4
-
-// #9999: user-visible message when a deployment has no TTS voices installed
-// (e.g. no tts-worker provisioned in small topologies). Without this, TTS
-// no-ops silently and the operator gets no feedback.
-const NO_VOICES_MESSAGE =
-  'Text-to-speech is not available on this deployment — no speech voices are installed.'
 
 // Module-level singletons so state is shared across component instances
 const voiceOutputEnabled = ref<boolean>(
@@ -268,16 +267,6 @@ let _ttsWsConnecting: Promise<WebSocket> | null = null
 let _ttsWsIdleTimer: ReturnType<typeof setTimeout> | null = null
 const _TTS_WS_IDLE_TIMEOUT = 30_000
 
-// #9999: suppress repeat "no voices" toasts within a short window so a burst of
-// speak() calls (e.g. per-sentence streaming) surfaces the message only once.
-let _noVoicesNotifiedAt = 0
-const _NO_VOICES_NOTIFY_COOLDOWN = 30_000
-
-// #11802: shared in-flight voice-list fetch. useApiResource aborts the prior
-// request on every new load(), so concurrent voice checks must await ONE
-// fetch instead of racing and cancelling each other.
-let _voicesFetchInFlight: Promise<ApiResourceOutcome> | null = null
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type VoiceMessage = Record<string, any>
 type VoiceMessageHandler = (msg: VoiceMessage) => void
@@ -297,56 +286,6 @@ let _speakController: AbortController | null = null
 // _speakController via _stopCurrentAudio(), which breaks the drain loop.
 const _speakQueue: string[] = []
 let _speakDraining = false
-
-/**
- * #9999: Surface the "no voices available" message once per cooldown window.
- * Uses the app's standard toast mechanism so the operator gets feedback
- * instead of TTS silently no-op'ing.
- */
-function _notifyNoVoices(): void {
-  const now = Date.now()
-  if (now - _noVoicesNotifiedAt < _NO_VOICES_NOTIFY_COOLDOWN) return
-  _noVoicesNotifiedAt = now
-  logger.warn('TTS attempted with zero available voices')
-  useToast().showToast(NO_VOICES_MESSAGE, 'warning')
-}
-
-/**
- * #9999: Return true when at least one TTS voice is available, otherwise
- * surface a user-visible message and return false. Lazily fetches the voice
- * list once if it has not been loaded yet (it is normally only populated by
- * the settings panel), so an empty list reflects a genuine zero-voices
- * deployment rather than an unfetched cache.
- *
- * #11802: concurrent callers share ONE in-flight fetch. Per-sentence
- * streaming calls speak() several times at once; each check used to call
- * fetchVoices() independently, and useApiResource's `abortPrior` default
- * cancels the previous in-flight request — so the checks aborted each other
- * (nginx 499), left `voices` empty, and fired the "no voices" message on a
- * deployment whose voices were fine.
- */
-async function _hasVoicesAvailable(): Promise<boolean> {
-  const { voices, fetchVoices } = useVoiceProfiles()
-  if (voices.value.length === 0) {
-    if (_voicesFetchInFlight === null) {
-      _voicesFetchInFlight = fetchVoices().finally(() => {
-        _voicesFetchInFlight = null
-      })
-    }
-    const outcome = await _voicesFetchInFlight
-    if (!outcome.ok) {
-      // A failed or aborted fetch is NOT evidence of a zero-voice deployment,
-      // so stay quiet and let the next call re-check (#11802).
-      logger.warn('fetchVoices did not complete during TTS voice check:', outcome)
-      return voices.value.length > 0
-    }
-  }
-  if (voices.value.length === 0) {
-    _notifyNoVoices()
-    return false
-  }
-  return true
-}
 
 function _getOrCreateContext(): AudioContext {
   if (!_audioContext) {
@@ -393,7 +332,7 @@ function _armGestureUnlock(): void {
 let _tapHintNotifiedAt = 0
 function _notifyTapToEnableAudio(): void {
   const now = Date.now()
-  if (now - _tapHintNotifiedAt < _NO_VOICES_NOTIFY_COOLDOWN) return
+  if (now - _tapHintNotifiedAt < NOTICE_COOLDOWN) return
   _tapHintNotifiedAt = now
   logger.warn('AudioContext suspended at playback — awaiting user gesture to unlock')
   useToast().showToast(i18n.global.t('voice.tapToEnableAudio'), 'info')
@@ -878,7 +817,7 @@ async function _playFramedAudioStream(body: ReadableStream<Uint8Array>): Promise
  * which is what made every spoken reply start after 4.7–10.1s of silence. A
  * runtime without ReadableStream support still gets the whole-blob response.
  */
-async function _synthesizeAndPlay(text: string, signal: AbortSignal): Promise<void> {
+async function _synthesizeAndPlay(text: string, signal: AbortSignal): Promise<boolean> {
   const { effectiveVoiceId } = useVoiceProfiles()
   const { language: prefLang } = usePreferences()
   const language = prefLang.value || ''
@@ -895,14 +834,18 @@ async function _synthesizeAndPlay(text: string, signal: AbortSignal): Promise<vo
     method: 'POST',
     body: formData,
     signal,
+  }).catch((error: unknown) => {
+    if (!signal.aborted) notifySpeechUnavailable() // #24149: the backend cannot be reached
+    throw error
   })
   if (!response.ok) {
     logger.warn('TTS synthesize failed:', response.status)
-    // #9999: 404/503 here means no TTS service/voices, except a 404 that names one unknown voice (#19866).
-    if (response.status === 503 || (response.status === 404 && !(await response.text().catch(() => '')).includes('voice.not_found'))) {
-      _notifyNoVoices()
-    }
-    return
+    // 503: the service cannot be reached (#24149). 404: no voices (#9999), unless it names one (#19866).
+    if (response.status === 503) notifySpeechUnavailable()
+    else if (response.status === 404 && !(await response.text().catch(() => '')).includes('voice.not_found')) {
+      notifyNoVoices()
+    } else return true // failed, and nothing was said
+    return false
   }
   if (response.headers.get(FRAMING_HEADER) === FRAMING_VALUE && response.body) {
     // Chunks are scheduled on the shared gapless timeline and are still
@@ -918,13 +861,14 @@ async function _synthesizeAndPlay(text: string, signal: AbortSignal): Promise<vo
     } finally {
       _endUtterance()
     }
-    return
+    return false
   }
   const blob = await response.blob()
   const arrayBuffer = await blob.arrayBuffer()
   await _playAudioBuffer(arrayBuffer)
   // Issue #1146: clear isSpeaking so watch(isSpeaking) in useVoiceConversation fires
   isSpeaking.value = false
+  return false
 }
 
 /**
@@ -940,7 +884,8 @@ async function _drainSpeakQueue(): Promise<void> {
       const next = _speakQueue.shift() as string
       _speakController = new AbortController()
       try {
-        await _synthesizeAndPlay(next, _speakController.signal)
+        // #13299: this path is the second attempt, so a failure here is never left unsaid.
+        if (await _synthesizeAndPlay(next, _speakController.signal)) notifySpeechUnavailable()
       } catch (e) {
         if (e instanceof DOMException && (e as DOMException).name === 'AbortError') {
           // Intentional stop / new reply cleared the queue — stop draining.
@@ -994,7 +939,7 @@ export function useVoiceOutput() {
 
     // #9999: surface a clear message instead of failing silently when the
     // deployment has no TTS voices installed.
-    if (!(await _hasVoicesAvailable())) return
+    if (!(await hasVoicesAvailable())) return
 
     _speakController?.abort()
     _speakController = new AbortController()
@@ -1022,7 +967,7 @@ export function useVoiceOutput() {
     if (!text.trim()) return
     // #9999: surface a clear message instead of failing silently when the
     // deployment has no TTS voices installed.
-    if (!(await _hasVoicesAvailable())) return
+    if (!(await hasVoicesAvailable())) return
     try {
       const ws = await _connectTtsWs()
       const { effectiveVoiceId } = useVoiceProfiles()

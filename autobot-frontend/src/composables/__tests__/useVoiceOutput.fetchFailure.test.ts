@@ -49,6 +49,7 @@ vi.mock('@/utils/debugUtils', () => ({
   }),
 }))
 
+import i18n from '@/i18n'
 import { useVoiceOutput } from '../useVoiceOutput'
 import { useVoiceProfiles } from '../useVoiceProfiles'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
@@ -61,7 +62,7 @@ let _clock = 50_000_000
 describe('useVoiceOutput — voice-list fetch outcome (#11802)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    _clock += 60_000
+    _clock += 3_600_000 // each test is a scene of its own, far from the last one's failures (#24149)
     // voices is a module-level singleton shared by every test in this file.
     useVoiceProfiles().voices.value = []
     vi.spyOn(Date, 'now').mockImplementation(() => _clock)
@@ -74,6 +75,17 @@ describe('useVoiceOutput — voice-list fetch outcome (#11802)', () => {
 
     expect(mockFetch).toHaveBeenCalledTimes(1)
     expect(mockShowToast).not.toHaveBeenCalled()
+  })
+
+  it('says speech is not available when the voice list keeps failing (#24149)', async () => {
+    mockFetch.mockResolvedValue({ ok: false, status: 503 })
+
+    await useVoiceOutput().speak('first', true)
+    await useVoiceOutput().speak('second', true)
+    await useVoiceOutput().speak('third', true)
+
+    expect(mockShowToast).toHaveBeenCalledTimes(1)
+    expect(mockShowToast).toHaveBeenCalledWith(i18n.global.t('voice.speechUnavailable'), 'warning')
   })
 
   it('stays quiet when the voices request hits a network error', async () => {

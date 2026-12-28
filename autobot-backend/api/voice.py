@@ -371,9 +371,8 @@ async def voice_clone_api(
 @service_opt_in("slm-voice-proxy")
 async def voice_list_api():
     """List available voice profiles from TTS worker."""
-    tts = resolve_tts_provider()
-    voices = await tts.list_voices()
-    return voices
+    with speech_failures():
+        return await resolve_tts_provider().list_voices()
 
 
 @router.post(

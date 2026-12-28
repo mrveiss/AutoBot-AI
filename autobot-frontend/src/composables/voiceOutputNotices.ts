@@ -1,0 +1,103 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+//
+// What the page says when a reply cannot be spoken, and the voice check that decides it (#9999, #24149).
+// "No voices installed" and "speech is not available right now" are different causes and different texts.
+
+import { useToast } from '@autobot/ui'
+import i18n from '@/i18n'
+import type { ApiResourceOutcome } from '@/composables/useApiResource'
+import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
+import { createLogger } from '@/utils/debugUtils'
+
+const logger = createLogger('voiceOutputNotices')
+
+// #9999: surfaced when there are zero voices to synthesize with (e.g. no tts-worker provisioned in small
+// topologies). Without this, TTS no-ops silently and the operator gets no feedback.
+const NO_VOICES_MESSAGE =
+  'Text-to-speech is not available on this deployment — no speech voices are installed.'
+
+/** Each notice is shown at most once in this window, so a burst of per-sentence calls says it once. */
+export const NOTICE_COOLDOWN = 30_000
+/** A voice list that fails again within this time of its last failure counts as failing repeatedly. */
+const VOICE_LIST_FAILURE_MEMORY = 10 * 60_000
+
+let _noVoicesNotifiedAt = 0
+let _unavailableNotifiedAt = 0
+let _voiceListFailures = 0
+let _voiceListFailedAt = 0
+
+// #11802: shared in-flight voice-list fetch. useApiResource aborts the prior request on every new load(), so
+// concurrent voice checks must await ONE fetch instead of racing and cancelling each other.
+let _voicesFetchInFlight: Promise<ApiResourceOutcome> | null = null
+
+export function notifyNoVoices(): void {
+  const now = Date.now()
+  if (now - _noVoicesNotifiedAt < NOTICE_COOLDOWN) return
+  _noVoicesNotifiedAt = now
+  logger.warn('TTS attempted with zero available voices')
+  useToast().showToast(NO_VOICES_MESSAGE, 'warning')
+}
+
+export function notifySpeechUnavailable(): void {
+  const now = Date.now()
+  if (now - _unavailableNotifiedAt < NOTICE_COOLDOWN) return
+  _unavailableNotifiedAt = now
+  logger.warn('TTS service cannot be reached')
+  useToast().showToast(i18n.global.t('voice.speechUnavailable'), 'warning')
+}
+
+/** One aborted or failed request shows nothing (#11802); a list that keeps failing is said (#24149). */
+function _recordListOutcome(outcome: ApiResourceOutcome): void {
+  if (outcome.ok) {
+    _voiceListFailures = 0
+    return
+  }
+  if (outcome.aborted) return
+  const now = Date.now()
+  _voiceListFailures = now - _voiceListFailedAt < VOICE_LIST_FAILURE_MEMORY ? _voiceListFailures + 1 : 1
+  _voiceListFailedAt = now
+  if (_voiceListFailures > 1) notifySpeechUnavailable()
+}
+
+/** The one voice-list fetch in flight, started here when there is none; its outcome is counted once (#24149). */
+function _sharedVoiceFetch(fetchVoices: () => Promise<ApiResourceOutcome>): Promise<ApiResourceOutcome> {
+  _voicesFetchInFlight ??= fetchVoices()
+    .then((outcome) => {
+      _recordListOutcome(outcome)
+      return outcome
+    })
+    .finally(() => {
+      _voicesFetchInFlight = null
+    })
+  return _voicesFetchInFlight
+}
+
+/**
+ * #9999: Return true when at least one TTS voice is available, otherwise say why not and return false.
+ * Lazily fetches the voice list once if it has not been loaded yet (it is normally only populated by the
+ * settings panel), so an empty list reflects a genuine zero-voices deployment rather than an unfetched cache.
+ *
+ * #11802: concurrent callers share ONE in-flight fetch. Per-sentence streaming calls speak() several times at
+ * once; each check used to call fetchVoices() independently, and useApiResource's `abortPrior` default cancels
+ * the previous in-flight request — so the checks aborted each other (nginx 499), left `voices` empty, and fired
+ * the "no voices" message on a deployment whose voices were fine.
+ */
+export async function hasVoicesAvailable(): Promise<boolean> {
+  const { voices, fetchVoices } = useVoiceProfiles()
+  if (voices.value.length === 0) {
+    const outcome = await _sharedVoiceFetch(fetchVoices)
+    if (!outcome.ok) {
+      // A failed or aborted fetch is NOT evidence of a zero-voice deployment; the next call re-checks (#11802).
+      logger.warn('fetchVoices did not complete during TTS voice check:', outcome)
+      return voices.value.length > 0
+    }
+  }
+  if (voices.value.length === 0) {
+    notifyNoVoices()
+    return false
+  }
+  return true
+}

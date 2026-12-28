@@ -54,6 +54,7 @@ vi.mock('@/utils/debugUtils', () => ({
   }),
 }))
 
+import i18n from '@/i18n'
 import { useVoiceOutput } from '../useVoiceOutput'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 
@@ -115,6 +116,16 @@ describe('useVoiceOutput — zero-voices UX (#9999)', () => {
 
     expect(fetchWithAuth).toHaveBeenCalled()
     expect(mockShowToast).not.toHaveBeenCalled()
+  })
+
+  // #24149: a service that cannot be reached and a deployment without voices are told apart.
+  it('speak() says speech is not available on a 503, not that no voices are installed', async () => {
+    voicesRef.value = [{ id: 'v1' }]
+    ;(fetchWithAuth as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false, status: 503 })
+
+    await useVoiceOutput().speak('hello', true)
+
+    expect(mockShowToast).toHaveBeenCalledWith(i18n.global.t('voice.speechUnavailable'), 'warning')
   })
 
   // #19866: a 404 naming one unknown voice is not a deployment without voices.
