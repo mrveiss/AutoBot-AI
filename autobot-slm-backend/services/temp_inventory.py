@@ -7,13 +7,66 @@
 Ansible resolves ``group_vars/`` relative to the inventory SOURCE directory. An inventory
 written beside no ``group_vars`` sibling loads none of ``inventory/group_vars/*.yml``: no
 ``autobot.base_dir``, no ``role_*_active`` facts. Every caller that hands
-``execute_playbook`` its own inventory writes it here, so one helper carries the link.
+``execute_playbook`` its own inventory writes it here, so one helper carries the link, and
+so do the two services that run ``deploy.yml`` against one host by themselves (#15348).
 """
 
+import asyncio
+import json
+import os
+import shutil
 import tempfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-from services.playbook_executor import ANSIBLE_LOCAL_TMP, link_group_vars
+from autobot_shared.logging_manager import get_logger
+
+logger = get_logger(__name__)
+
+# Per-user Ansible local tmp (#10006): a fixed shared path
+# (/tmp/ansible_local_tmp) is created mode 0700 by whichever user runs
+# ansible first, locking out every other user (operator debugging as
+# themselves vs the SLM's autobot-user playbook executor). Under systemd
+# PrivateTmp=true /tmp is namespaced anyway; the uid suffix protects runs outside systemd (dev, manual uvicorn).
+ANSIBLE_LOCAL_TMP = f"/tmp/ansible_local_tmp_{os.getuid()}"  # nosec B108
+
+
+def link_group_vars(inventory_path: Path, ansible_dir: Path) -> None:
+    """Expose the static group_vars beside a dynamic inventory (#11781).
+
+    Ansible resolves ``group_vars/`` relative to the inventory SOURCE
+    directory. A dynamic inventory is written to a uid-scoped /tmp dir,
+    so none of ``inventory/group_vars/*.yml`` (24 vars in all.yml alone,
+    e.g. ``slm_manager_node_id``) loaded — playbooks referencing them hit
+    "undefined variable" (the self-update pre-flight "Notify SLM of new
+    commit" task failed exactly this way). Symlink the real group_vars dir
+    next to the temp inventory so dynamic runs get the same vars as static
+    ones. Best-effort: a link failure must not block the deploy.
+
+    Module-level rather than a method because there are two inventory
+    builders and only one was calling it (#14286): the wizard path wrote a
+    bare inventory with no group_vars sibling, so ``role_redis_active`` and
+    everything derived from it — ``chromadb_service_owner`` among them —
+    fell back to role defaults and a single-role redeploy could reassign a
+    unit it does not own.
+
+    Args:
+        inventory_path: the written inventory file; the link is made beside it.
+        ansible_dir: repo ansible directory holding ``inventory/group_vars``.
+    """
+    src = ansible_dir / "inventory" / "group_vars"
+    if not src.is_dir():
+        return
+    link = inventory_path.parent / "group_vars"
+    try:
+        if link.is_symlink() or link.exists():
+            if link.is_symlink() and link.resolve() == src.resolve():
+                return
+            link.unlink()
+        link.symlink_to(src, target_is_directory=True)
+    except OSError as exc:
+        logger.warning("Could not link group_vars for dynamic inventory: %s", exc)
 
 
 def write_linked_inventory(content: str, prefix: str, ansible_dir: Path) -> Path:
@@ -61,3 +114,39 @@ def _require_group_vars(inventory: Path, ansible_dir: Path) -> None:
         raise RuntimeError(
             f"group_vars for {inventory.name} did not resolve to {expected}; refusing to run Ansible without them"
         )
+
+
+def _write_single_host_inventory(host: str, ansible_dir: Path) -> Path:
+    """Write an inventory naming only *host* into a directory of its own, with ``group_vars`` linked."""
+    root = Path(ANSIBLE_LOCAL_TMP)
+    root.mkdir(mode=0o700, exist_ok=True)
+    run_dir = Path(tempfile.mkdtemp(prefix="single_host_", dir=str(root)))
+    inventory = run_dir / "inventory.yml"
+    try:
+        # A JSON document is YAML, and quotes whatever the address holds.
+        inventory.write_text(json.dumps({"all": {"hosts": {host: {}}}}), encoding="utf-8")
+        link_group_vars(inventory, ansible_dir)
+        _require_group_vars(inventory, ansible_dir)
+    except BaseException:
+        shutil.rmtree(run_dir, ignore_errors=True)
+        raise
+    return inventory
+
+
+@asynccontextmanager
+async def single_host_inventory(host: str, ansible_dir: Path) -> AsyncIterator[Path]:
+    """An inventory naming only *host*, with the real ``group_vars`` beside it, for one run (#15348).
+
+    The directory belongs to this run alone. ``write_linked_inventory`` shares one link between all
+    its files, and the caller here runs from ``settings.ansible_dir`` while the executor runs from
+    code_source: sharing the link would re-point it under a play that is still reading it.
+
+    Raises:
+        RuntimeError: group_vars could not be linked; nothing is left behind.
+    """
+    inventory = await asyncio.to_thread(_write_single_host_inventory, host, ansible_dir)
+    try:
+        yield inventory
+    finally:
+        # rmtree removes the link itself and never follows it into the ansible tree.
+        shutil.rmtree(inventory.parent, ignore_errors=True)

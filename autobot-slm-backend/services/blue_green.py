@@ -42,6 +42,7 @@ from services.purge_playbook import purge_playbook_text
 # grandfathered size ceiling (#14236) and may not grow (#16071).
 from services.service_restart import run_systemctl_over_ssh
 from services.ssh_utils import ssh_destination_args, ssh_options
+from services.temp_inventory import single_host_inventory
 
 logger = logging.getLogger(__name__)
 
@@ -1056,17 +1057,17 @@ class BlueGreenService:
                 return False
 
             self._validate_roles(roles)
-            roles_str = ",".join(roles)
-
-            failure = await run_single_host_playbook(
-                self.ansible_dir,
-                playbook_path,
-                node.ip_address,
-                effective_ssh_user(node.ssh_user),
-                effective_ssh_port(node.ssh_port),
-                extra_vars=(f"target_roles={shlex.quote(roles_str)}", f"target_host={node.ip_address}"),
-                timeout=600.0,
-            )
+            async with single_host_inventory(node.ip_address, self.ansible_dir) as inventory:
+                failure = await run_single_host_playbook(
+                    self.ansible_dir,
+                    playbook_path,
+                    node.ip_address,
+                    effective_ssh_user(node.ssh_user),
+                    effective_ssh_port(node.ssh_port),
+                    extra_vars=(f"target_roles={shlex.quote(','.join(roles))}", f"target_host={node.ip_address}"),
+                    inventory=inventory,
+                    timeout=600.0,
+                )
             if failure:
                 logger.error("Ansible deployment failed: %s", failure)
                 return False

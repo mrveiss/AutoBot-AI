@@ -121,6 +121,7 @@ def test_blue_green_and_replication_runners_name_the_ansible_cfg(load, monkeypat
         seen["env"] = kw.get("env")
         return _Proc()
 
+    (tmp_path / "inventory" / "group_vars").mkdir(parents=True)  # the role deploy links it (#15348)
     (tmp_path / "deploy.yml").write_text("---\n", encoding="utf-8")
     (tmp_path / "purge.yml").write_text("---\n", encoding="utf-8")
     bsvc, rsvc = bg.BlueGreenService(), rep.ReplicationService()

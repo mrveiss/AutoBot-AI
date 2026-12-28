@@ -5,21 +5,21 @@
 """A single-role redeploy must not claim chromadb ownership from target_roles
 (#14289).
 
-Three code paths reach `ansible/deploy.yml`:
+Four code paths reach `ansible/deploy.yml`:
 
 - `services/playbook_executor.py::execute_playbook` -- builds a temp inventory
   and symlinks `inventory/group_vars/` beside it, so `role_redis_active` /
   `role_ai_stack_active` resolve from `inventory/group_vars/all.yml`.
 - `api/setup_wizard.py::_generate_dynamic_inventory` -- since #14287, also
   links `group_vars/` the same way.
-- `services/deployment.py::_execute_ansible_playbook` -- runs
-  `ansible-playbook ... -i {host},`. That `-i` value is a bare inline host
-  string, not an inventory FILE, so Ansible's `group_vars/` auto-discovery
-  (which resolves relative to the inventory file's directory) never fires on
-  this path at all -- with or without #14287.
+- `services/deployment.py::_execute_ansible_playbook` and
+  `services/blue_green.py::_deploy_roles_to_node` -- since #15348, run with an
+  inventory naming the one host and `group_vars/` linked beside it
+  (`services/temp_inventory.py::single_host_inventory`). Before, a bare
+  `-i {host},` string, which gives Ansible no directory to find `group_vars/`
+  in, forced deploy.yml to load the file itself.
 
-`deploy.yml` is the one file all three converge on, so it is the only place a
-fix can be robust regardless of caller. The pre-fix bug was a play-level
+`deploy.yml` is the one file they all converge on. The pre-fix bug was a play-level
 `vars:` entry that recomputed `chromadb_service_owner` from `target_roles`
 (what THIS run was asked to deploy) instead of the shared `role_redis_active`
 / `role_ai_stack_active` facts (what is actually installed on the host) --
@@ -27,9 +27,10 @@ Ansible play vars outrank `group_vars`, so a `target_roles=ai-stack` redeploy
 against an already-combined host reclaimed the unit from redis on every run
 (#4090's outage verbatim).
 
-The invariant these guard: `deploy.yml` resolves ownership from host state,
-and does so on its own -- no execution stack's inventory-linking behavior may
-be a precondition for the answer being correct.
+The invariant these guard: `deploy.yml` resolves ownership from host state, out
+of the one definition in group_vars, and never outranks it. That every caller
+hands it an inventory which finds group_vars is asserted where the callers are:
+`test_deploy_real_inventory_15348.py` and `test_temp_inventory_group_vars_19202.py`.
 """
 
 from __future__ import annotations
@@ -49,17 +50,37 @@ def _deploy_play() -> dict:
     return docs[0]
 
 
-def test_deploy_yml_loads_the_shared_role_active_facts():
-    """`services/deployment.py` invokes deploy.yml with a bare `-i host,`
-    inventory string, so group_vars auto-discovery can never supply
-    role_redis_active/role_ai_stack_active on that path. Only an explicit
-    `vars_files` load makes chromadb_service_owner resolve correctly there."""
-    play = _deploy_play()
-    vars_files = [str(v) for v in play.get("vars_files") or []]
-    assert any(v.endswith("group_vars/all.yml") for v in vars_files), (
-        "deploy.yml no longer loads inventory/group_vars/all.yml -- a caller with "
-        "no group_vars sibling would see role_redis_active/role_ai_stack_active as undefined"
-    )
+class _TagTolerantLoader(yaml.SafeLoader):
+    """Reads the keys of a vars file whatever Ansible tags its values carry."""
+
+
+_TagTolerantLoader.add_multi_constructor("!", lambda _loader, _suffix, _node: None)
+
+
+def _keys(path: Path) -> set[str]:
+    return set(yaml.load(path.read_text(encoding="utf-8"), Loader=_TagTolerantLoader) or {})  # noqa: S506
+
+
+def _role_default_keys() -> set[str]:
+    found = {key for path in sorted(_ANSIBLE.glob("roles/*/defaults/main.yml")) for key in _keys(path)}
+    assert "chromadb_service_owner" in found, "the role defaults were not read"
+    return found
+
+
+def _overridden_defaults(vars_files: list[str]) -> set[str]:
+    """Role defaults that a play loading *vars_files* would silently outrank."""
+    return {key for entry in vars_files for key in _keys(_ANSIBLE / entry)} & _role_default_keys()
+
+
+def test_deploy_yml_loads_no_variables_file_that_outranks_a_role_default():
+    """#18516: ``vars_files`` outranks role defaults, so a colliding key would decide the deploy silently."""
+    vars_files = [str(entry) for entry in _deploy_play().get("vars_files") or []]
+    assert _overridden_defaults(vars_files) == set()
+
+
+def test_loading_the_whole_group_vars_file_would_be_caught():
+    """The load deploy.yml carried until #15348 collides, so the check above can fail."""
+    assert "chromadb_service_owner" in _overridden_defaults(["inventory/group_vars/all.yml"])
 
 
 def test_deploy_yml_does_not_re_derive_ownership_in_its_own_vars_block():
@@ -101,18 +122,11 @@ def test_no_chromadb_owner_derivation_anywhere_reads_target_roles_or_role_list()
     )
 
 
-def test_group_vars_and_deploy_yml_read_the_same_single_definition():
-    """The one `role_active_facts.yml` derives `chromadb_service_owner` from
-    `role_redis_active` (#14678; single-source guard:
-    `tools/lint/check_role_facts_single_source.py`). deploy.yml's
-    `vars_files` entry must point at that SAME file, so the formula cannot
-    differ between a run that discovers group_vars and one that does not."""
+def test_the_single_definition_derives_ownership_from_host_state():
+    """group_vars/all.yml is the one place `chromadb_service_owner` is derived (#14678;
+    single-source guard: `tools/lint/check_role_facts_single_source.py`)."""
     canonical = _ANSIBLE / "inventory" / "group_vars" / "all.yml"
-    text = canonical.read_text(encoding="utf-8")
-    owner_line = next(ln for ln in text.splitlines() if ln.startswith("chromadb_service_owner:"))
+    owner_line = next(
+        ln for ln in canonical.read_text(encoding="utf-8").splitlines() if ln.startswith("chromadb_service_owner:")
+    )
     assert "role_redis_active" in owner_line, f"{canonical} no longer derives ownership from host state"
-
-    play = _deploy_play()
-    vars_files = [Path(v) for v in play.get("vars_files") or []]
-    resolved = {(_ANSIBLE / v).resolve() for v in vars_files}
-    assert canonical.resolve() in resolved, "deploy.yml's vars_files does not point at the single role_active_facts.yml"

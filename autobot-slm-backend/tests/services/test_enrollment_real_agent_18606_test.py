@@ -413,6 +413,7 @@ def _run_enrollment(deployment, monkeypatch, tmp_path, returncode: int, deploy: 
     svc = deployment.DeploymentService()
     (tmp_path / "playbooks").mkdir()
     (tmp_path / deployment._ENROLLMENT_PLAYBOOK).write_text("---\n", encoding="utf-8")
+    (tmp_path / "inventory" / "group_vars").mkdir(parents=True)  # the role deploy links it (#15348)
     (tmp_path / "deploy.yml").write_text("---\n", encoding="utf-8")
     svc.ansible_dir = tmp_path
 

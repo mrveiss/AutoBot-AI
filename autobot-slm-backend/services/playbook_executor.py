@@ -50,16 +50,10 @@ from services.provision_progress import TaskProgressTracker
 from services.role_settings import merge_run_vars
 from services.rollback_target import FLEET_UPDATE_PLAYBOOK, ROLLBACK_PLAYBOOK, current_rollback_ref
 from services.sync_restart import reject_negated_tags
+from services.temp_inventory import ANSIBLE_LOCAL_TMP, link_group_vars
 from services.unit_names import validate_unit_extra_vars
 
 logger = logging.getLogger(__name__)
-
-# Per-user Ansible local tmp (#10006): a fixed shared path
-# (/tmp/ansible_local_tmp) is created mode 0700 by whichever user runs
-# ansible first, locking out every other user (operator debugging as
-# themselves vs the SLM's autobot-user playbook executor). Under systemd
-# PrivateTmp=true /tmp is namespaced anyway; the uid suffix protects runs outside systemd (dev, manual uvicorn).
-ANSIBLE_LOCAL_TMP = f"/tmp/ansible_local_tmp_{os.getuid()}"  # nosec B108
 
 
 # #11492: the self-update ansible-playbook run (update-all-nodes.yml against
@@ -173,43 +167,6 @@ GIT_REV_PARSE_TIMEOUT_S = env_int_clamped("AUTOBOT_UPDATE_CODE_SOURCE_REV_PARSE_
 GIT_FETCH_RETRY_DELAY_S = env_int_clamped("AUTOBOT_UPDATE_CODE_SOURCE_FETCH_RETRY_DELAY_S", 5, min_v=0)
 
 
-def link_group_vars(inventory_path: Path, ansible_dir: Path) -> None:
-    """Expose the static group_vars beside a dynamic inventory (#11781).
-
-    Ansible resolves ``group_vars/`` relative to the inventory SOURCE
-    directory. A dynamic inventory is written to a uid-scoped /tmp dir,
-    so none of ``inventory/group_vars/*.yml`` (24 vars in all.yml alone,
-    e.g. ``slm_manager_node_id``) loaded — playbooks referencing them hit
-    "undefined variable" (the self-update pre-flight "Notify SLM of new
-    commit" task failed exactly this way). Symlink the real group_vars dir
-    next to the temp inventory so dynamic runs get the same vars as static
-    ones. Best-effort: a link failure must not block the deploy.
-
-    Module-level rather than a method because there are two inventory
-    builders and only one was calling it (#14286): the wizard path wrote a
-    bare inventory with no group_vars sibling, so ``role_redis_active`` and
-    everything derived from it — ``chromadb_service_owner`` among them —
-    fell back to role defaults and a single-role redeploy could reassign a
-    unit it does not own.
-
-    Args:
-        inventory_path: the written inventory file; the link is made beside it.
-        ansible_dir: repo ansible directory holding ``inventory/group_vars``.
-    """
-    src = ansible_dir / "inventory" / "group_vars"
-    if not src.is_dir():
-        return
-    link = inventory_path.parent / "group_vars"
-    try:
-        if link.is_symlink() or link.exists():
-            if link.is_symlink() and link.resolve() == src.resolve():
-                return
-            link.unlink()
-        link.symlink_to(src, target_is_directory=True)
-    except OSError as exc:
-        logger.warning("Could not link group_vars for dynamic inventory: %s", exc)
-
-
 #: The auto-detected ansible dir (#17150): prefer code_source for latest roles,
 #: falling back to the deployed copy when code_source's ansible dir does not
 #: exist YET. `SLM_ANSIBLE_DIR` overrides the code_source candidate; if that
@@ -237,6 +194,11 @@ class PlaybookExecutor:
         self.inventory_path = self.ansible_dir / "inventory" / "slm-nodes.yml"
 
     @staticmethod
+    def _code_source_ansible_dir() -> Path:
+        """The first candidate: ``SLM_ANSIBLE_DIR``, else code_source's ansible dir; it may not exist."""
+        return Path(os.getenv("SLM_ANSIBLE_DIR", DEFAULT_CODE_SOURCE_ANSIBLE_DIR))
+
+    @staticmethod
     def _auto_detect_ansible_dir() -> Path:
         """Where code_source's ansible dir *currently* is, checked fresh (#17150).
 
@@ -244,7 +206,7 @@ class PlaybookExecutor:
         candidate without touching real `/opt/autobot`.
         """
         # Use code_source for latest Ansible roles; fall back to deployed copy
-        ansible_dir = Path(os.getenv("SLM_ANSIBLE_DIR", DEFAULT_CODE_SOURCE_ANSIBLE_DIR))
+        ansible_dir = PlaybookExecutor._code_source_ansible_dir()
         if not ansible_dir.exists():
             ansible_dir = FALLBACK_ANSIBLE_DIR
         return ansible_dir
@@ -267,10 +229,17 @@ class PlaybookExecutor:
         No-op when this instance's ``ansible_dir`` was passed explicitly at
         construction (tests, wizard provisioning) -- that choice is never
         silently replaced.
+
+        Raises:
+            FileNotFoundError: neither candidate exists (#14574); never at construction, one may still appear.
         """
         if self._ansible_dir_explicit:
             return
         self.ansible_dir = self._auto_detect_ansible_dir()
+        if not self.ansible_dir.is_dir():
+            raise FileNotFoundError(
+                f"No ansible directory to run from; tried {self._code_source_ansible_dir()} and {self.ansible_dir}"
+            )
         self.inventory_path = self.ansible_dir / "inventory" / "slm-nodes.yml"
 
     def _find_ansible_playbook(self) -> str:

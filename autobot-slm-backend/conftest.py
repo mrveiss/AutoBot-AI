@@ -146,6 +146,7 @@ _REAL_SERVICE_MODULES = (
     "hf_token_validator",
     "service_extra_data",
     "ansible_utils",
+    "temp_inventory",  # #15348: playbook_executor imports it, also where a test swaps `services` for a mock
     "provision_progress",
     "process_divergence",
     "unit_names",  # #18359: stdlib-only validators; journal_fetch imports it

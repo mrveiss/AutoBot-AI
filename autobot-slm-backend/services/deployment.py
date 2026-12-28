@@ -29,10 +29,11 @@ from config import settings
 from models.database import Deployment, DeploymentStatus, Node, NodeStatus
 from models.schemas import DeploymentCreate, DeploymentResponse
 from services.ansible_utils import _find_ansible_playbook as _resolve_ansible_playbook
-from services.ansible_utils import ansible_config_env, ansible_run_failure, bare_inventory_args
+from services.ansible_utils import ansible_config_env, ansible_run_failure, bare_inventory_args, linked_inventory_args
 from services.code_tree_lock import reader_argv
 from services.encryption import decrypt_data
 from services.node_ssh_password import propose_password_deletion
+from services.temp_inventory import single_host_inventory
 from services.yaml_scalar import yaml_double_quoted
 
 logger = logging.getLogger(__name__)
@@ -322,7 +323,7 @@ class DeploymentService:
         """
         return _resolve_ansible_playbook()
 
-    def _build_ansible_base_command(self, playbook_path: Path, host: str, roles: List[str]) -> List[str]:
+    def _build_ansible_base_command(self, playbook: Path, inventory: Path, host: str, roles: List[str]) -> List[str]:
         """Build the base ansible-playbook command list.
 
         Helper for _execute_ansible_playbook (Issue #665).
@@ -331,8 +332,8 @@ class DeploymentService:
         roles_str = ",".join(roles)
         return [
             ansible_cmd,
-            str(playbook_path),
-            *bare_inventory_args(host),
+            str(playbook),
+            *linked_inventory_args(inventory),
             "-e",
             f"target_roles={roles_str}",
             "-e",
@@ -379,8 +380,7 @@ class DeploymentService:
         ssh_password: str | None = None,
         playbook: str | None = None,
     ) -> str:
-        """
-        Execute an Ansible playbook for the given roles.
+        """Execute an Ansible playbook for the given roles.
 
         Args:
             host: Target host IP address
@@ -398,18 +398,18 @@ class DeploymentService:
         if not playbook_path.exists():
             raise FileNotFoundError(f"Playbook not found: {playbook_path}")
 
-        cmd = self._build_ansible_base_command(playbook_path, host, roles)
-        self._add_ssh_options_to_command(cmd, ssh_user, ssh_port)
-        logger.debug("Running deployment: %s", " ".join(cmd[:10]) + " ...")
-
-        secrets_path = self._write_enrollment_secrets(ssh_password) if ssh_password else None
-        try:
-            if secrets_path:
-                cmd.extend(["-e", "@" + secrets_path])
-            return await self._run_ansible_command(cmd, "Ansible playbook failed", host)
-        finally:
-            if secrets_path:
-                Path(secrets_path).unlink(missing_ok=True)
+        async with single_host_inventory(host, self.ansible_dir) as inventory:
+            cmd = self._build_ansible_base_command(playbook_path, inventory, host, roles)
+            self._add_ssh_options_to_command(cmd, ssh_user, ssh_port)
+            logger.debug("Running deployment: %s", " ".join(cmd[:10]) + " ...")
+            secrets_path = self._write_enrollment_secrets(ssh_password) if ssh_password else None
+            try:
+                if secrets_path:
+                    cmd.extend(["-e", "@" + secrets_path])
+                return await self._run_ansible_command(cmd, "Ansible playbook failed", host)
+            finally:
+                if secrets_path:
+                    Path(secrets_path).unlink(missing_ok=True)
 
     def _get_effective_password(self, node: Node, ssh_password: str | None) -> str | None:
         """Get SSH password from parameter or decrypt from node storage.

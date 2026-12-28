@@ -3,15 +3,15 @@
 # AutoBot - Test playbook: role_*_active facts via vars_files (#7094)
 #
 # Mirrors test_role_active_facts.yml but loads the facts via vars_files
-# instead of group_vars -- the deploy.yml codepath (#14678). The
+# instead of group_vars -- the enroll plays' codepath (#14678). The
 # SLM-triggered provision codepath this used to mimic no longer needs
 # vars_files: every dynamic-inventory builder now links group_vars/
 # beside its temp inventory (#11781, #14286). What still has NO sibling
-# group_vars/ is deploy.yml's only two callers, services/deployment.py
-# and services/blue_green.py, which invoke it with a bare `-i "<host>,"`
-# inventory string -- not a directory at all.
+# group_vars/ is enrollment: services/deployment.py invokes the enroll
+# plays with a bare `-i "<host>,"` inventory string -- not a directory at all.
+# deploy.yml left this codepath with #15348.
 #
-# The facts file is the ONE definition (#14678); this proves deploy.yml's
+# The facts file is the ONE definition (#14678); this proves the enroll plays'
 # explicit vars_files load of that same file evaluates to the expected values
 # when no group_vars/ directory sits beside the inventory.
 #
