@@ -26,10 +26,11 @@ class VncSettings(BaseSettings):
 
     @field_validator("vnc_security_types", mode="before")
     @classmethod
-    def _blank_is_the_default(cls, value: object) -> object:
-        """A blank setting reads as unset, as it does in the shell library and in the role."""
-        blank = isinstance(value, str) and not value.strip()
-        return cls.model_fields["vnc_security_types"].default if blank else value
+    def _trimmed_or_the_default(cls, value: object) -> object:
+        """Spaces around the list are dropped and a blank one is unset, as in the shell library and in the role."""
+        if not isinstance(value, str):
+            return value
+        return value.strip() or cls.model_fields["vnc_security_types"].default
 
     @property
     def vnc_login_methods(self) -> str:

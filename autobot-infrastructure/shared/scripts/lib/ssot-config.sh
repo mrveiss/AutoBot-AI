@@ -284,8 +284,8 @@ fi
 : "${AUTOBOT_VNC_SERVER_HOST:=${AUTOBOT_BACKEND_HOST}}"
 : "${AUTOBOT_VNC_SERVER_PORT:=5901}"
 # Login methods of a VNC server (TigerVNC -SecurityTypes); home: autobot_shared/ssot_vnc.py (#13148).
-# Only spaces count as unset, as they do there.
-if [[ "${AUTOBOT_VNC_SECURITY_TYPES:-}" != *[![:space:]]* ]]; then AUTOBOT_VNC_SECURITY_TYPES=""; fi
+# Spaces around the list are dropped, and only spaces count as unset, as they do there.
+IFS=$' \t\n' read -r AUTOBOT_VNC_SECURITY_TYPES <<<"${AUTOBOT_VNC_SECURITY_TYPES:-}"
 : "${AUTOBOT_VNC_SECURITY_TYPES:=VncAuth,TLSVnc}"
 
 # ssot_vnc_security_types -- print the list for the script that is about to start a VNC server, or fail. The same rule

@@ -92,6 +92,15 @@ def _role_accepts(types: str) -> bool:
     return all(env.compile_expression(condition)(vnc_security_type=types) for condition in conditions)
 
 
+def _role_list(shared: str) -> str:
+    """The list the role's own defaults make of ``AUTOBOT_VNC_SECURITY_TYPES``, without ``VNC_SECURITY_TYPE``."""
+    defaults = yaml.safe_load(_text("autobot-slm-backend/ansible/roles/vnc/defaults/main.yml"))
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)  # nosec B701  # evaluates defaults, renders no page
+    env.globals["lookup"] = lambda _kind, name: {"AUTOBOT_VNC_SECURITY_TYPES": shared}.get(name, "")
+    common = env.from_string(defaults["vnc_shared_security_types"]).render()
+    return env.from_string(defaults["vnc_security_type"]).render(vnc_shared_security_types=common)
+
+
 _REFUSED = [
     "None",
     "VncAuth,None",
@@ -115,8 +124,11 @@ def test_a_list_that_asks_for_no_password_starts_no_server(types: str, monkeypat
     assert not _role_accepts(types)
 
 
-@pytest.mark.parametrize(("given", "used"), [("TLSVnc,VncAuth,X509Vnc", "TLSVnc,VncAuth,X509Vnc"), (" ", _DEFAULT)])
+@pytest.mark.parametrize(
+    ("given", "used"), [("TLSVnc,VncAuth", "TLSVnc,VncAuth"), (" VncAuth ", "VncAuth"), (" ", _DEFAULT)]
+)
 def test_a_list_with_a_password_is_taken_and_a_blank_one_is_the_default(given: str, used: str, monkeypatch) -> None:
     monkeypatch.setenv("AUTOBOT_VNC_SECURITY_TYPES", given)
     assert VncSettings().vnc_login_methods == used
-    assert _role_accepts(used)
+    assert _role_list(given) == f"{used},X509Vnc"
+    assert _role_accepts(_role_list(given))

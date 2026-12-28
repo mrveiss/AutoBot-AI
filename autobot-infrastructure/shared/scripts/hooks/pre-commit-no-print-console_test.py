@@ -270,8 +270,10 @@ class TestScanCostAndRepoWideResult:
             ["bash", str(HOOK_PATH), *files], cwd=repo, capture_output=True, text=True, env=isolated_git_env()
         )
         assert result.returncode == 1, result.stdout + result.stderr
-        found = [line.split()[-1] for line in result.stdout.splitlines() if "VIOLATION" in line]
-        assert found == ["bad.py:2", "words.py:1", "odd_byte.py:2", "bad.ts:1"], result.stdout
+        found = [
+            line.split("VIOLATION")[1].split(" ", 1)[1] for line in result.stdout.splitlines() if "VIOLATION" in line
+        ]
+        assert found == ["bad.py:2", "two words.py:1", "odd_byte.py:2", "bad.ts:1"], result.stdout
 
     def test_a_file_the_pre_scan_cannot_read_stops_the_hook(self, tmp_path: Path) -> None:
         """grep's 2 is "not read", never "no match": the hook must not end in a clean report."""

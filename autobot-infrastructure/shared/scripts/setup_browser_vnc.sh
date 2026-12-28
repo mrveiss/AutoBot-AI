@@ -59,6 +59,9 @@ else
     run_on_browser_vm "mkdir -p /home/autobot/.vnc && vncpasswd /home/autobot/.vnc/passwd"
 fi
 
+# Before the cleanup: a wrong list must not stop a desktop that runs.
+VNC_SECURITY_TYPES="$(ssot_vnc_security_types)" || exit 1  # #13148
+
 # Step 3: Kill any existing VNC servers
 echo "[3/7] Cleaning up existing VNC sessions..."
 run_on_browser_vm "vncserver -kill :1 2>/dev/null || true"
@@ -67,7 +70,6 @@ echo "  Cleanup complete"
 
 # Step 4: Start VNC server with password auth
 echo "[4/7] Starting VNC server on display :1 (VncAuth)..."
-VNC_SECURITY_TYPES="$(ssot_vnc_security_types)" || exit 1  # #13148
 run_on_browser_vm "/usr/bin/vncserver :1 \
     -localhost no \
     -SecurityTypes ${VNC_SECURITY_TYPES} \
