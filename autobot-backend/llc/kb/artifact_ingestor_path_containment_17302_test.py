@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import builtins
 import pathlib
+import threading
 import uuid
 from typing import List, Optional
 
@@ -229,6 +230,32 @@ async def test_a_refusal_is_a_clean_skip_not_a_swallowed_exception(
     assert (
         "unreadable storage_path" not in caplog.text
     ), "a refused path was reported as an unreadable file -- the operator is told the wrong thing"
+
+
+@pytest.mark.asyncio
+async def test_the_file_is_read_outside_the_event_loop(llc_root: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A large file on slow storage must not hold up everything else on the loop (#24064)."""
+    product_file = _plant(llc_root / _COMPANY / "notes.md", "text\n")
+    readers: List[int] = []
+    read = artifact_ingestor._read_product_file  # opens and reads, so its thread is the thread of both
+
+    def spy(path: str) -> str:
+        readers.append(threading.get_ident())
+        return read(path)
+
+    monkeypatch.setattr(artifact_ingestor, "_read_product_file", spy)
+    assert await ArtifactIngestor()._resolve_text(_Product(str(product_file))) == "text\n"
+    assert readers and threading.get_ident() not in readers
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_logs_the_kind_of_error_and_no_path(
+    llc_root: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    missing = llc_root / _COMPANY / "gone-a1b2c3.md"
+    assert await ArtifactIngestor()._resolve_text(_Product(str(missing))) is None
+    assert "unreadable storage_path" in caplog.text and "FileNotFoundError" in caplog.text
+    assert "gone-a1b2c3" not in caplog.text
 
 
 def test_the_read_failure_log_literal_still_exists() -> None:

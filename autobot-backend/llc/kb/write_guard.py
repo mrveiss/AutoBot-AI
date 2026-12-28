@@ -44,17 +44,39 @@ logger = get_logger(__name__)
 CROSS_ORG_KB_ROLES: frozenset[str] = frozenset({"platform_admin", "superadmin"})
 
 
+def _refusal(detail: str) -> HTTPException:
+    return HTTPException(status_code=403, detail=detail)
+
+
+async def _parent_company(session: AsyncSession, company_id: uuid.UUID) -> Optional[uuid.UUID]:
+    """The parent of *company_id*, ``None`` for the top of the chain; HTTP 403 if there is no such living company.
+
+    A missing or deleted company hides what is above it, so the walk cannot go on and must not count as "no parent"
+    (#24059).
+    """
+    result = await session.execute(
+        select(Organization.parent_org_id, Organization.deleted_at).where(Organization.id == company_id)
+    )
+    row = result.one_or_none()
+    if row is None or row.deleted_at is not None:
+        logger.warning("KB write guard blocked: company %s does not exist or is deleted", company_id)
+        raise _refusal("A company named in this write could not be verified")
+    return row.parent_org_id
+
+
 async def assert_not_writing_to_ancestor_kb(
     requester_org_id: Optional[str],
     target_org_id: Optional[str],
     session: AsyncSession,
 ) -> None:
-    """Raise HTTP 403 if *target_org_id* is an ancestor of *requester_org_id*.
+    """Raise HTTP 403 if *target_org_id* is an ancestor of *requester_org_id*, or if that cannot be told.
 
     Sub-company agents may write to their own org's KB or to child orgs, but
     must not be able to write into a parent (ancestor) org's KB namespace.
 
-    Skips the check when either ID is absent or they are the same org.
+    Skips the check when either ID is absent or they are the same org. An id that is no UUID, a requester that does not
+    exist, a deleted company in the chain and a target that is no living company are refused (#24059): a lookup that
+    fails never means "allowed".
     """
     if not requester_org_id or not target_org_id:
         return
@@ -65,32 +87,23 @@ async def assert_not_writing_to_ancestor_kb(
         requester_uuid = uuid.UUID(requester_org_id)
         target_uuid = uuid.UUID(target_org_id)
     except (ValueError, AttributeError):
-        # Malformed IDs — let downstream schema validation handle them.
+        logger.warning("KB write guard blocked: a company id is not a UUID")
+        raise _refusal("The company id of this write is not valid") from None
+    if requester_uuid == target_uuid:
         return
 
+    await _parent_company(session, target_uuid)  # the target must be a living company as well
     visited: set[uuid.UUID] = {requester_uuid}
     current_id: uuid.UUID = requester_uuid
-
-    while True:
-        result = await session.execute(
-            select(Organization.parent_org_id)
-            .where(Organization.id == current_id)
-            .where(Organization.deleted_at.is_(None))
-        )
-        parent_id: Optional[uuid.UUID] = result.scalar_one_or_none()
-        if parent_id is None:
-            break  # reached the root — target is not an ancestor
-        if parent_id in visited:
-            break  # cycle guard
+    while (parent_id := await _parent_company(session, current_id)) is not None:
         if parent_id == target_uuid:
             logger.warning(
                 "KB write guard blocked: sub-company %s attempted write to ancestor KB %s",
                 requester_org_id,
                 target_org_id,
             )
-            raise HTTPException(
-                status_code=403,
-                detail="Sub-company agents may not write to a parent company's knowledge base",
-            )
+            raise _refusal("Sub-company agents may not write to a parent company's knowledge base")
+        if parent_id in visited:
+            return  # a cycle: every company above the requester has been compared
         visited.add(parent_id)
         current_id = parent_id

@@ -16,6 +16,7 @@ Write guard (GH#8598): Verifies that a sub-company agent does not write
 to a parent company's project collection via ``assert_not_writing_to_ancestor_kb()``.
 """
 
+import asyncio
 import logging
 import os
 import uuid
@@ -81,6 +82,12 @@ def _contained_storage_path(raw: str, product_id: object, company_id: object) ->
             exc,
         )
         return None
+
+
+def _read_product_file(path: str) -> str:
+    """The text of a checked path. ``open``, by that name: the #17302 tests watch it to see what is read."""
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        return fh.read()
 
 
 def _split_text(text: str) -> List[str]:
@@ -292,8 +299,8 @@ class ArtifactIngestor:
             try:
                 # `contained`, never `product.storage_path`: the validated
                 # string is the string used (#17302).
-                with open(contained, encoding="utf-8", errors="replace") as fh:
-                    return fh.read()
+                # In a thread: a large file on slow storage held up every user of the backend (#24064).
+                return await asyncio.to_thread(_read_product_file, contained)
             except Exception as exc:
                 # Type, not the exception object: an OSError stringifies with
                 # the filename, so `logger.exception` would put the
