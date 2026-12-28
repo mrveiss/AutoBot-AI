@@ -41,21 +41,33 @@ export function useHeartbeatAgents(companyId: Readonly<Ref<string>>) {
   const historyLoading = ref(false)
   const historyFailed = ref(false)
   let latestHistory = 0
+  let latestAgents = 0
+  // The company whose agents are on screen; null before its first answer.
+  let loadedFor: string | null = null
 
-  /** A failed refresh keeps the rows of the last good answer on screen, next to the message. */
+  /**
+   * A failed refresh keeps the rows of the same company on screen, next to the message; another company's rows go.
+   * `isLoading` is about a company without an answer: a regular refresh must not swap an empty state for it.
+   */
   async function fetchAgents(): Promise<void> {
-    isLoading.value = true
+    const request = ++latestAgents
+    const company = companyId.value
+    if (loadedFor !== company) {
+      agents.value = []
+      isLoading.value = true
+    }
     try {
       // The backend takes the caller's own organization when company_id is left out.
-      agents.value = rowsOf(
-        await api.get<HeartbeatAgent[] | { items: HeartbeatAgent[] }>(`/api/llc/agents?company_id=${companyId.value}`),
-      )
+      const data = await api.get<HeartbeatAgent[] | { items: HeartbeatAgent[] }>(`/api/llc/agents?company_id=${company}`)
+      if (request !== latestAgents) return
+      agents.value = rowsOf(data)
+      loadedFor = company
       loadFailed.value = false
     } catch (err) {
       logger.error('Failed to fetch agents', err)
-      loadFailed.value = true
+      if (request === latestAgents) loadFailed.value = true
     } finally {
-      isLoading.value = false
+      if (request === latestAgents) isLoading.value = false
     }
   }
 

@@ -9596,7 +9596,7 @@
       "colAssignee": "Assignee",
       "colSprint": "Sprint",
       "sprintTag": "Sprint {id}",
-      "empty": "No work items yet",
+      "empty": "The backlog is empty",
       "emptyHint": "Work items wait here until they are planned into a sprint.",
       "noMatch": "No items match the current filters.",
       "loading": "Loading...",

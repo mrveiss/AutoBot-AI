@@ -35,11 +35,13 @@ const has = (id: string): boolean => wrapper.find(`[data-testid="${id}"]`).exist
 
 describe('HeartbeatMonitor: empty and failed are two things (#12707)', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     get.mockReset()
   })
 
   afterEach(() => {
     wrapper.unmount()
+    vi.useRealTimers()
   })
 
   it('says that there are no agents when the server says so', async () => {
@@ -60,6 +62,28 @@ describe('HeartbeatMonitor: empty and failed are two things (#12707)', () => {
 
     expect(has('agents-failed')).toBe(false)
     expect(wrapper.text()).toContain('Agent One')
+  })
+
+  it('keeps the empty state while it refreshes', async () => {
+    await mountView(() => Promise.resolve([]))
+    get.mockImplementation(() => new Promise(() => {}))
+    vi.advanceTimersByTime(15_000)
+    await flushPromises()
+
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(has('agents-empty')).toBe(true)
+    expect(wrapper.text()).not.toContain(en.llc.heartbeat.loadingAgents)
+  })
+
+  it('shows no agent of the company before, not even when the next one fails to load', async () => {
+    await mountView((url) => (url.includes('company_id=c1') ? Promise.resolve([FIRST]) : down()))
+    expect(wrapper.text()).toContain('Agent One')
+
+    await wrapper.setProps({ companyId: 'c2' })
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('Agent One')
+    expect(has('agents-failed')).toBe(true)
   })
 
   it('tells an agent without runs from runs that could not be loaded', async () => {

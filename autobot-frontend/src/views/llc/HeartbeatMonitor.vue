@@ -11,7 +11,7 @@
     <BaseAlert v-if="loadFailed" variant="error" :message="$t('llc.heartbeat.loadFailed')" data-testid="agents-failed">
       <template #actions><BaseButton size="sm" variant="secondary" data-testid="retry-agents" @click="fetchAgents">{{ $t('common.retry') }}</BaseButton></template>
     </BaseAlert>
-    <div v-if="isLoading && agents.length === 0" class="state-msg">{{ $t('llc.heartbeat.loadingAgents') }}</div>
+    <div v-if="isLoading" class="state-msg">{{ $t('llc.heartbeat.loadingAgents') }}</div>
     <template v-else-if="heartbeatAgents.length === 0"><ListEmptyState v-if="!loadFailed" icon="heartbeat" :title="$t('llc.heartbeat.noAgents')" data-testid="agents-empty" /></template>
 
     <div v-else class="agent-grid-wrapper">
@@ -361,6 +361,11 @@ async function openHistory(agent: HeartbeatAgent) {
 }
 
 let refreshInterval: ReturnType<typeof setInterval> | null = null
+
+watch(companyId, () => {
+  selectedAgent.value = null
+  void fetchAgents()
+})
 
 onMounted(() => {
   fetchAgents()
