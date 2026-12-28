@@ -25,6 +25,8 @@ from __future__ import annotations
 import ast
 from typing import Iterator
 
+from tools.lint._parse_cache import parse
+
 #: Methods whose result is what a server sent.
 SOURCES = frozenset(
     {"json", "text", "read", "readline", "receive", "call_tool", "_call", "_call_inprocess", "_exchange", "_reply"}
@@ -135,4 +137,4 @@ def _functions(node: ast.AST, prefix: str = "") -> Iterator[tuple[str, ast.AST]]
 
 def scan(source: str) -> dict[str, list[int]]:
     """``{qualified name: lines}`` for each function of *source* that lets unchecked server text out."""
-    return {name: lines for name, function in _functions(ast.parse(source)) if (lines := scan_function(function))}
+    return {name: lines for name, function in _functions(parse(source)) if (lines := scan_function(function))}
