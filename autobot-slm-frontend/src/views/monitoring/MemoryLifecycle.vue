@@ -43,7 +43,10 @@ function read(): Promise<void> {
   return load(
     api.getLifecycle,
     (answer) => { nodes.value = answer.nodes },
-    (err) => autobotApiErrorMessage(err, t(`${NS}.errorBody`)),
+    (err) => {
+      nodes.value = []
+      return autobotApiErrorMessage(err, t(`${NS}.errorBody`))
+    },
   )
 }
 

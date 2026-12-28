@@ -8369,6 +8369,8 @@ export interface components {
              * @default false
              */
             last_run_unavailable: boolean;
+            /** Prune Candidates */
+            prune_candidates: number | null;
             /** Prune Preview */
             prune_preview: components["schemas"]["LifecyclePruneCandidate"][];
         } & {

@@ -36,6 +36,7 @@ function aNode(overrides: Partial<NodeMemoryLifecycle> = {}): NodeMemoryLifecycl
       last_run: null,
       last_run_unavailable: false,
       config: { epoch_set: true, quality_floor: 0.1, max_age_days: 90, max_per_run: 50, scan_limit: 1000 },
+      prune_candidates: 1,
       prune_preview: [{ fact_id: 'dying-fact', reasons: ['quality 0.01 below floor 0.10', 'never recalled'] }],
     },
     ...overrides,
@@ -74,7 +75,7 @@ describe('MemoryLifecycle', () => {
 
   it('says that the prune table deletes nothing, also when it is empty', async () => {
     const node = aNode()
-    await show({ ...node, decay: { ...node.decay, prune_preview: [] } })
+    await show({ ...node, decay: { ...node.decay, prune_candidates: 0, prune_preview: [] } })
     expect(byId('slm-memory-dry-run').text()).toContain(L.prune.dryRun)
     expect(byId('slm-memory-prune').text()).toContain(L.prune.empty)
   })
@@ -87,6 +88,7 @@ describe('MemoryLifecycle', () => {
     const node = aNode()
     await show({ ...node, decay: { ...node.decay, config: { ...node.decay.config, epoch_set } } })
     expect(byId('slm-memory-pruning-off').exists()).toBe(notice)
+    expect(byId('slm-memory-prune').exists()).toBe(!notice)
     expect(byId('slm-memory-stat-pruning').text()).toContain(text)
   })
 
@@ -106,10 +108,31 @@ describe('MemoryLifecycle', () => {
     expect(wrapper!.findAll('[data-testid="slm-memory-hot"]')).toHaveLength(1)
   })
 
-  it('says that a node answered only in part, and shows what came', async () => {
-    await show(aNode({ degraded: true }))
+  it('says that a node answered only in part, shows what came and calls the rest unknown, not empty', async () => {
+    const node = aNode({ degraded: true })
+    const config = { epoch_set: null, quality_floor: null, max_age_days: null, max_per_run: null, scan_limit: null }
+    await show({ ...node, decay: { ...node.decay, config, prune_candidates: null, prune_preview: [] }, reinforcement: { ...node.reinforcement, cold: [] } })
     expect(byId('slm-memory-partial').exists()).toBe(true)
-    expect(byId('slm-memory-hot').exists()).toBe(true)
+    expect(byId('slm-memory-hot').text()).toContain('hot-fact')
+    for (const part of ['slm-memory-cold', 'slm-memory-prune', 'slm-memory-stat-lastRun']) expect(byId(part).text()).toContain(L.notReported)
+    for (const claim of [L.noFacts, L.prune.empty, L.decay.never]) expect(wrapper!.text()).not.toContain(claim)
+  })
+
+  it('does not say that nothing would be deleted when the node could not make the preview', async () => {
+    const node = aNode()
+    await show({ ...node, decay: { ...node.decay, prune_preview: [], prune_candidates: null } })
+    expect(byId('slm-memory-prune').text()).toContain(L.notReported)
+    expect(byId('slm-memory-prune').text()).not.toContain(L.prune.empty)
+  })
+
+  it('says that a run would delete nothing when more facts qualify than it may delete', async () => {
+    const node = aNode()
+    await show(node)
+    expect(byId('slm-memory-refused').exists() || byId('slm-memory-part-shown').exists()).toBe(false)
+    wrapper!.unmount()
+    await show({ ...node, decay: { ...node.decay, prune_candidates: 51 } })
+    expect(byId('slm-memory-refused').text()).toContain('51')
+    expect(byId('slm-memory-part-shown').text()).toContain('1 of 51')
   })
 
   it('shows a failed read as an error, and recovers on Refresh', async () => {
@@ -122,6 +145,17 @@ describe('MemoryLifecycle', () => {
     await flushPromises()
     expect(byId('slm-memory-error').exists()).toBe(false)
     expect(byId('slm-memory-hot').exists()).toBe(true)
+  })
+
+  it('does not bring the last answer back while it reads again after a failure', async () => {
+    await show(aNode())
+    client.getContract.mockRejectedValue(new HttpError(500, 'x', { detail: 'broken' }))
+    await byId('slm-memory-refresh').trigger('click')
+    await flushPromises()
+    client.getContract.mockReturnValue(new Promise(() => {}))
+    await byId('slm-memory-refresh').trigger('click')
+    expect(byId('slm-memory-node').exists()).toBe(false)
+    expect(byId('slm-memory-loading').exists()).toBe(true)
   })
 })
 
@@ -139,7 +173,7 @@ describe('the causes of a failed read (#14888)', () => {
   })
 
   it('tells a refused key and an old node apart, and shows any other status with its number', async () => {
-    expect(causeKey({ error: 'node_status', http_status: 403 })).toBe('refused')
+    expect(causeKey({ error: 'node_status', http_status: 401 })).toBe('refused')
     expect(causeKey({ error: 'node_status', http_status: 404 })).toBe('tooOld')
     await show(aNode({ degraded: true, error: 'node_status', http_status: 418 }))
     expect(byId('slm-memory-cause').text()).toContain('418')

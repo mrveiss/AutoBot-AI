@@ -142,6 +142,19 @@ async def test_the_preview_lists_the_fact_the_deleter_would_remove(seeded, monke
 
 
 @pytest.mark.asyncio
+async def test_a_failed_scan_is_not_an_empty_preview(seeded, monkeypatch):
+    """#12632: "nothing would be deleted" must not be what a store that did not answer looks like."""
+
+    async def _no_answer(limit: int = 5000):
+        raise RuntimeError("store unreachable")
+
+    assert (await _decay_with(seeded, monkeypatch))["prune_candidates"] == 1
+    seeded.get_all_facts = _no_answer
+    section = await _decay_with(seeded, monkeypatch)
+    assert (section["prune_preview"], section["prune_candidates"]) == ([], None)
+
+
+@pytest.mark.asyncio
 async def test_each_preview_entry_carries_the_values_that_qualified_it(seeded, monkeypatch):
     """Rule names tell an operator nothing they cannot read off the rule.
 

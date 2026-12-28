@@ -114,6 +114,8 @@ async def _decay_section(limit: int) -> Dict[str, Any]:
     preview = await kb.consolidate_facts(dry_run=True)
     section["prune_preview"] = (preview.get("candidate_details") or [])[:_MAX_PRUNE_PREVIEW]
     section["epoch_unset"] = bool(preview.get("epoch_unset"))
+    # All that qualify, which the preview may show in part; None when the scan failed: unknown is not zero (#12632).
+    section["prune_candidates"] = None if preview.get("scan_failed") else preview.get("candidates")
     return section
 
 

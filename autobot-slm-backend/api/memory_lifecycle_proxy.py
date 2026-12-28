@@ -41,7 +41,7 @@ class NodeReadFailure(str, Enum):
     """Why a node's lifecycle could not be read (#14888). The page has a text for each: an operator acts differently.
 
     The transport causes are the shared node client's. ``HTTP_STATUS`` is any answer but 200; which one is data and
-    is in ``http_status``: 403 means the key is wrong, 404 means the node predates #12631.
+    is in ``http_status``: 401 means the node refused the key, 404 means it predates #12631.
     """
 
     UNREACHABLE = node_proxy.REASON_UNREACHABLE
@@ -57,7 +57,7 @@ def _finite_or_none(value: Any) -> Optional[float]:
     """A stored usage figure as a number; one that is none, or no finite one, must not hide every other fact."""
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return number if math.isfinite(number) else None
 
@@ -113,6 +113,8 @@ class LifecycleDecay(_Answer):
     last_run_unavailable: bool = False
     config: LifecycleDecayConfig = Field(default_factory=LifecycleDecayConfig)
     prune_preview: List[LifecyclePruneCandidate] = Field(default_factory=list)
+    # How many facts qualify; the preview may hold fewer. None: the node could not tell.
+    prune_candidates: _Figure = None
 
 
 class NodeMemoryLifecycle(_Answer):
@@ -179,11 +181,15 @@ async def _fetch_node(base_url: str, limit: int) -> NodeMemoryLifecycle:
 
 def _node_from(base_url: str, body: Any) -> NodeMemoryLifecycle:
     """The node's own answer. Which node it is, and that it could be read, is this side's to say."""
-    if not isinstance(body, dict):
-        logger.warning("memory lifecycle: node returned JSON that is no object")
+    sections = {"reinforcement", "decay"} & set(body) if isinstance(body, dict) else set()
+    if not sections:
+        logger.warning("memory lifecycle: node returned JSON without a lifecycle section")
         return _unread(base_url, NodeReadFailure.BAD_PAYLOAD)
+    ours = {"node": base_url, "error": None, "http_status": None}
+    if len(sections) == 1:
+        ours["degraded"] = True  # the other one is unknown, not empty
     try:
-        return NodeMemoryLifecycle.model_validate({**body, "node": base_url, "error": None, "http_status": None})
+        return NodeMemoryLifecycle.model_validate({**body, **ours})
     except ValidationError as invalid:
         logger.warning("memory lifecycle: node returned %s fields of another shape", invalid.error_count())
         return _unread(base_url, NodeReadFailure.BAD_PAYLOAD)

@@ -7,8 +7,8 @@
   has been deleted. A node that could not be read shows the cause and no tables, never empty ones.
 -->
 <template>
-  <section class="flex flex-col gap-4" :aria-label="node.node" data-testid="slm-memory-node">
-    <h3 class="m-0 font-mono text-base font-semibold">{{ node.node || t(`${NS}.unnamedNode`) }}</h3>
+  <section class="flex flex-col gap-4" :aria-label="name" data-testid="slm-memory-node">
+    <h3 class="m-0 font-mono text-base font-semibold">{{ name }}</h3>
     <BaseAlert
       v-if="cause" variant="error" data-testid="slm-memory-cause"
       :title="t(`${NS}.unreadTitle`)" :message="t(`${NS}.causes.${cause}`, { status: node.http_status ?? '' })"
@@ -30,15 +30,17 @@
         <p class="m-0 mb-3 text-sm text-(--aui-color-text-muted)">{{ t(`${NS}.${end}.note`) }}</p>
         <BaseTable
           :columns="factColumns" :rows="factRows(node.reinforcement[end])" row-key="key" :aria-label="t(`${NS}.${end}.title`)"
-          :empty-title="t(`${NS}.noFacts`)" :data-testid="`slm-memory-${end}`"
+          :empty-title="node.degraded ? unknown : t(`${NS}.noFacts`)" :data-testid="`slm-memory-${end}`"
         />
       </BaseCard>
 
-      <BaseCard :title="t(`${NS}.prune.title`)">
+      <BaseCard v-if="epochSet !== false" :title="t(`${NS}.prune.title`)">
         <BaseAlert variant="info" class="mb-3" data-testid="slm-memory-dry-run" :message="t(`${NS}.prune.dryRun`)" />
+        <BaseAlert v-if="runWouldRefuse" variant="warning" class="mb-3" data-testid="slm-memory-refused" :message="t(`${NS}.prune.refused`, counts)" />
+        <p v-if="counts.shown < counts.all" class="m-0 mb-3 text-sm text-(--aui-color-text-muted)" data-testid="slm-memory-part-shown">{{ t(`${NS}.prune.partShown`, counts) }}</p>
         <BaseTable
           :columns="pruneColumns" :rows="pruneRows" row-key="key" :aria-label="t(`${NS}.prune.title`)"
-          :empty-title="t(`${NS}.prune.empty`)" data-testid="slm-memory-prune"
+          :empty-title="previewKnown ? t(`${NS}.prune.empty`) : unknown" data-testid="slm-memory-prune"
         />
       </BaseCard>
     </template>
@@ -58,11 +60,24 @@ const SCORE_DIGITS = 2
 const props = defineProps<{ node: NodeMemoryLifecycle }>()
 const { t } = useI18n()
 
+const name = computed(() => props.node.node || t(`${NS}.unnamedNode`))
 const cause = computed(() => causeKey(props.node))
 /** null: the node did not say, so nothing is claimed about pruning. */
 const epochSet = computed(() => props.node.decay.config.epoch_set)
 
 const unknown = computed(() => t(`${NS}.notReported`))
+/** An empty part of an answer that came only in part is unknown, not empty. */
+const previewKnown = computed(() => props.node.decay.prune_candidates === 0)
+/** More facts qualify than a run may delete: the node then deletes none of them. */
+const runWouldRefuse = computed(() => {
+  const { prune_candidates, config } = props.node.decay
+  return prune_candidates != null && config.max_per_run != null && prune_candidates > config.max_per_run
+})
+const counts = computed(() => ({
+  shown: props.node.decay.prune_preview.length,
+  all: props.node.decay.prune_candidates ?? 0,
+  most: props.node.decay.config.max_per_run ?? 0,
+}))
 const figure = (value: number | null | undefined, digits?: number): string =>
   value == null ? unknown.value : digits === undefined ? String(value) : value.toFixed(digits)
 
@@ -73,9 +88,10 @@ const pruning = computed(() => {
 
 const stats = computed(() => {
   const { config, last_run, last_run_unavailable } = props.node.decay
+  const lastRunUnknown = last_run_unavailable || props.node.degraded
   return [
     { key: 'pruning', value: pruning.value },
-    { key: 'lastRun', value: last_run_unavailable ? unknown.value : formatFleetDateTime(last_run, t(`${NS}.decay.never`)) },
+    { key: 'lastRun', value: formatFleetDateTime(last_run, lastRunUnknown ? unknown.value : t(`${NS}.decay.never`)) },
     { key: 'qualityFloor', value: figure(config.quality_floor, SCORE_DIGITS) },
     { key: 'maxAgeDays', value: figure(config.max_age_days) },
     { key: 'maxPerRun', value: figure(config.max_per_run) },

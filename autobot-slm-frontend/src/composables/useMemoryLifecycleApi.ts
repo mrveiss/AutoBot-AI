@@ -32,7 +32,7 @@ export const CAUSE_KEYS: Record<NodeReadFailure, string> = {
 }
 
 /** Answers of a node whose meaning is known; any other one is shown with its number. */
-export const HTTP_STATUS_KEYS: Readonly<Record<number, string>> = { 403: 'refused', 404: 'tooOld' }
+export const HTTP_STATUS_KEYS: Readonly<Record<number, string>> = { 401: 'refused', 404: 'tooOld' }
 
 /** Where the text for a node's failure is, below `monitoring.memoryLifecycle.causes`. */
 export function causeKey(node: Pick<NodeMemoryLifecycle, 'error' | 'http_status'>): string | null {

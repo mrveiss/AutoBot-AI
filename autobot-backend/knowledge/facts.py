@@ -1379,7 +1379,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             facts = await self.get_all_facts(limit=_FACTS_PRUNE_SCAN_LIMIT)
         except Exception as exc:
             logger.warning("consolidate_facts: scan failed (non-fatal): %s", exc)
-            return {"scanned": 0, "candidates": 0, "pruned": 0, "remaining": 0, "dry_run": dry_run}
+            return {"scanned": 0, "candidates": 0, "pruned": 0, "remaining": 0, "dry_run": dry_run, "scan_failed": True}
 
         candidate_details = self._prune_candidate_details(facts, quality_floor, cutoff, epoch)
         candidates = [c["fact_id"] for c in candidate_details]

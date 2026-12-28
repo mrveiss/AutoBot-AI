@@ -113,17 +113,20 @@ async def test_a_partially_degraded_node_is_not_reported_healthy(monkeypatch):
     [
         (httpx.ConnectError("refused"), "node_unreachable", None),
         (httpx.TimeoutException("slow"), "node_timeout", None),
+        (_Response(401), "node_status", 401),
         (_Response(403), "node_status", 403),
         (_Response(404), "node_status", 404),
         (_Response(200, None, bad_json=True), "node_bad_payload", None),
         (_Response(200, ["no", "object"]), "node_bad_payload", None),
         (_Response(200, {"decay": "no section"}), "node_bad_payload", None),
+        (_Response(200, {}), "node_bad_payload", None),
+        (_Response(200, {"detail": "unavailable"}), "node_bad_payload", None),
     ],
 )
 async def test_every_failure_mode_degrades_rather_than_raising(monkeypatch, failure, expected, http_status):
     """Each cause is reported distinctly.
 
-    403 means the key is wrong, 404 means the node predates #12631, a timeout
+    401 means the node refused the key, 404 means it predates #12631, a timeout
     means it is alive but slow — an operator acts differently on each, so
     collapsing them all into "unreachable" would throw away the diagnosis.
     """
@@ -155,6 +158,30 @@ async def test_one_odd_figure_does_not_hide_the_other_facts(monkeypatch):
     first, second = node["reinforcement"]["hot"]
     assert (first["quality_score"], first["effective_score"], first["access_count"]) == (None, None, 3)
     assert second["quality_score"] == 0.5
+
+
+@pytest.mark.asyncio
+async def test_a_figure_too_large_for_a_float_does_not_break_the_answer(monkeypatch):
+    payload = {**_HEALTHY, "reinforcement": {"hot": [{"fact_id": "a", "access_count": 10**400}], "cold": []}}
+    _install(monkeypatch, _Response(200, payload))
+    assert (await _answer())["nodes"][0]["reinforcement"]["hot"][0]["access_count"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing", ["reinforcement", "decay"])
+async def test_a_node_that_leaves_out_a_section_answered_only_in_part(monkeypatch, missing):
+    payload = {key: value for key, value in _HEALTHY.items() if key != missing}
+    _install(monkeypatch, _Response(200, payload))
+    body = await _answer()
+    assert (body["degraded"], body["nodes"][0]["degraded"], body["nodes"][0]["error"]) == (True, True, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reported", [None, 0, 250])
+async def test_how_many_facts_qualify_is_passed_on_and_unknown_is_not_zero(monkeypatch, reported):
+    payload = {**_HEALTHY, "decay": {**_HEALTHY["decay"], "prune_candidates": reported}}
+    _install(monkeypatch, _Response(200, payload))
+    assert (await _answer())["nodes"][0]["decay"]["prune_candidates"] == reported
 
 
 @pytest.mark.asyncio

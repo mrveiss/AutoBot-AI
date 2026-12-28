@@ -1905,7 +1905,7 @@
       "partialTitle": "This node answered only in part",
       "partialBody": "A part of its memory could not be read. What is missing below is unknown, not empty.",
       "pruningOffTitle": "Pruning is off",
-      "pruningOffBody": "This node has no start date for pruning, so it never deletes a fact, whatever the preview would say.",
+      "pruningOffBody": "This node has no start date for pruning, so it never deletes a fact.",
       "notReported": "Not reported",
       "never": "Never",
       "noFacts": "No facts",
@@ -1935,21 +1935,23 @@
         "qualityFloor": "Quality floor",
         "maxAgeDays": "Age in days",
         "maxPerRun": "Most per run",
-        "scanLimit": "Facts looked at"
+        "scanLimit": "Most facts looked at"
       },
       "prune": {
         "title": "What the next prune would delete",
         "dryRun": "This is a preview. Nothing has been deleted, and opening this page deletes nothing.",
-        "empty": "Nothing would be deleted"
+        "empty": "Nothing would be deleted",
+        "refused": "{all} facts qualify, more than the {most} one run may delete. A run would stop and delete none of them.",
+        "partShown": "Showing {shown} of {all} facts."
       },
       "causes": {
         "unreachable": "The node does not answer. Check that its backend is running and that the network lets the SLM reach it.",
-        "timeout": "The node is there but did not answer in time.",
+        "timeout": "The request to the node timed out. It may be busy, or not reachable at all.",
         "urlNotConfigured": "The SLM has no address for the node's backend.",
         "keyNotConfigured": "The SLM has no internal API key, so it cannot ask the node.",
         "signingKeyMissing": "The SLM has no signing key, so it cannot ask the node.",
         "httpStatus": "The node answered with status {status}.",
-        "refused": "The node refused the SLM's key (403). The two keys differ.",
+        "refused": "The node did not accept the SLM's key (401). Compare the internal API key on both machines.",
         "tooOld": "The node does not know this request (404). Update the node.",
         "badPayload": "The node answered with something this page cannot read. Its version may differ from the SLM's."
       }
