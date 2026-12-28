@@ -20,6 +20,7 @@ from autobot_shared.local_models import is_local_model
 from autobot_shared.logging_manager import get_logger
 from llm_shared.pricing.sync_cache import PricingCacheCold, get_cached_price
 
+from .base_strategy import complexity_candidates
 from .complexity_scorer import TaskComplexityScorer
 from .tier_config import ComplexityResult, TierConfig, TierMetrics, disabled_route
 
@@ -105,16 +106,8 @@ class CostRouter:
             self._cost_savings_usd += (complex_cost - selected_cost) / 1_000_000
 
     def _candidates(self, complexity: ComplexityResult) -> List[str]:
-        """Return eligible candidates given complexity floor.
-
-        GH#9050 added a "trivial" tier below "simple"; requests scoring below
-        the simple floor must remain eligible for the cheap model — before
-        this check they fell through to the complex-only branch, sending the
-        easiest requests to the most expensive model (issue #11834).
-        """
-        if complexity.is_trivial or complexity.is_simple:
-            return [self.config.models.simple, self.config.models.complex]
-        return [self.config.models.complex]
+        """Return eligible candidates given complexity floor."""
+        return complexity_candidates(self.config.models, complexity)
 
     def _cheapest(self, candidates: List[str]) -> str:
         costs = {m: _blended_cost(m) for m in candidates}

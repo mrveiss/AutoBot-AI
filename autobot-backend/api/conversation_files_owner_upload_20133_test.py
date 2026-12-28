@@ -35,11 +35,12 @@ from tests.conftest import load_real_auth_middleware
 
 _MODULE = Path(__file__).parent / "conversation_files.py"
 _UPLOAD = "/api/conversation/{session_id}/upload"
-_ALICE = {"username": "alice", "role": "user"}
-_BOB = {"username": "bob", "role": "user"}
-_READONLY = {"username": "alice", "role": "readonly"}
-_EDITOR = {"username": "alice", "role": "editor"}
-_ADMIN = {"username": "root", "role": "admin"}
+# Every real JWT principal carries ``sub``; here it differs from the username, to show which one is recorded.
+_ALICE = {"username": "alice", "sub": "u-alice", "role": "user"}
+_BOB = {"username": "bob", "sub": "u-bob", "role": "user"}
+_READONLY = {"username": "alice", "sub": "u-alice", "role": "readonly"}
+_EDITOR = {"username": "alice", "sub": "u-alice", "role": "editor"}
+_ADMIN = {"username": "root", "sub": "u-root", "role": "admin"}
 _FILES = {"file": ("notes.txt", b"hello", "text/plain")}
 
 
@@ -127,7 +128,7 @@ def test_the_owner_may_upload_to_their_own_conversation(world):
     response = _upload(world)
     assert response.status_code == 200, response.text
     kwargs = world.manager.upload_file.await_args.kwargs
-    assert (kwargs["session_id"], kwargs["user_id"], kwargs["filename"]) == ("s-1", "alice", "notes.txt")
+    assert (kwargs["session_id"], kwargs["user_id"], kwargs["filename"]) == ("s-1", "u-alice", "notes.txt")
 
 
 def test_the_owners_upload_response_carries_no_server_path(world):
@@ -221,3 +222,35 @@ def test_every_other_route_stays_admin_only_for_the_owner(world):
 def test_an_admin_is_still_admitted_to_the_list_route(world):
     world.user, world.owner = dict(_ADMIN), "alice"
     assert world.client.get("/api/conversation/s-1/list").status_code == 200
+
+
+def test_an_upload_records_the_principal_id_and_charges_the_username(world):
+    """#22338: the writer is the id; the quota key stays the username that stored rows are charged under."""
+    world.user, world.owner = dict(_ALICE), "alice"
+    assert _upload(world).status_code == 200
+    kwargs = world.manager.upload_file.await_args.kwargs
+    assert (kwargs["user_id"], kwargs["quota_owner"]) == ("u-alice", "alice")
+    world.manager.remaining_upload_quota.assert_awaited_with("alice")
+
+
+def test_an_upload_by_a_username_only_principal_is_401_and_stores_nothing(world):
+    world.user, world.owner = {"username": "alice", "role": "user"}, "alice"
+    assert _upload(world).status_code == 401
+    world.manager.upload_file.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("route", "body", "quota_owner"),
+    [
+        ("files/create", {"filename": "a.txt", "content": "x"}, "root"),
+        ("generate", {"filename": "a.txt", "content": "x"}, "alice"),
+    ],
+)
+def test_a_created_file_records_the_principal_id(world, route, body, quota_owner):
+    """#22338: create and generate (no agent name) record the id; the charge key is as before."""
+    world.user, world.owner = dict(_ADMIN), "alice"
+    world.manager.create_file.return_value = {"file_id": "f1"}
+    response = world.client.post(f"/api/conversation/s-1/{route}", json=body)
+    assert response.status_code == 200, response.text
+    kwargs = world.manager.create_file.await_args.kwargs
+    assert (kwargs["created_by"], kwargs["quota_owner"]) == ("u-root", quota_owner)

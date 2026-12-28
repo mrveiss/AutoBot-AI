@@ -40,6 +40,7 @@ from knowledge.ingest_sanitize import (
     sanitize_update_metadata,
 )
 from knowledge.long_fact_embedding import embed_in_windows, window_metadata, with_window_metadata
+from knowledge.organization_write import own_organization
 from knowledge.ownership_index import index_ownership, ownership_changed, reindex_ownership
 from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
 from knowledge.serving import SUPERSEDED_WHERE
@@ -726,11 +727,10 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         self.ensure_initialized()
         if error := reserved_fact_id_error(fact_id):  # #17530: the only rejected ids; other colon ids are valid
             return error
-        # #13708: the dedup hash keys on what the caller SUBMITTED, not the redacted text (redaction masks every
-        # credential to one placeholder, so two different secrets would collide). Storage and embedding use the
-        # redacted `content`.
+        # #13708: the dedup hash keys on what the caller SUBMITTED: redaction masks every credential to one
+        # placeholder, so two different secrets would collide. Storage and embedding use the redacted `content`.
         raw_content = content
-        content, metadata = sanitize_fact_content(content, guard_caller_metadata(metadata))  # #16770
+        content, metadata = sanitize_fact_content(content, guard_caller_metadata(await own_organization(metadata)))
 
         if not content or not content.strip():
             return {"status": "error", "message": "Empty content, or nothing left after injection sanitizing"}
@@ -1042,11 +1042,11 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
             decoded, current_metadata = current
             previous = await guard_update(self, fact_id, current_metadata)  # #16663 filed-under now; #19517
+            await own_organization(metadata)  # #24050: before the first write
             if refused := reserved_category_error(metadata, current_metadata):  # #22348
                 return refused
-            # #13708 round 4 review (BLOCK 2): stays None for a metadata-only update, so
-            # _durable_update_or_adopt/fact_store fall back to hashing the (unchanged)
-            # stored content instead.
+            # #13708 round 4 review (BLOCK 2): stays None for a metadata-only update, so that
+            # _durable_update_or_adopt/fact_store hash the (unchanged) stored content instead.
             raw_new_content = None
             if content is not None:
                 # #13708 round 4: same reasoning as store_fact -- the new dedup hash must
@@ -1147,26 +1147,26 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 e,
             )
 
-    async def get_facts_by_session(self, session_id: str) -> List[str]:
-        """
-        Get all fact IDs created during a specific session.
+    async def get_facts_by_session(self, session_id: str, raise_on_error: bool = False) -> List[str]:
+        """Get all fact IDs created during a specific session.
 
         Issue #547: Used for orphan cleanup when session is deleted.
 
         Args:
             session_id: Chat session ID
+            raise_on_error: Raise when the list cannot be read, for a caller that must tell that from an empty one
 
         Returns:
             List of fact IDs created in this session
         """
         try:
             fact_ids = await asyncio.to_thread(self.redis_client.smembers, "session:facts:%s" % session_id)
-
-            # Decode bytes to strings
             return [decode_redis_value(fid) for fid in (fact_ids or [])]
 
         except Exception as e:
             logger.error("Failed to get facts by session %s: %s", session_id, e)
+            if raise_on_error:  # #24142
+                raise
             return []
 
     async def get_session_for_fact(self, fact_id: str) -> str | None:

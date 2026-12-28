@@ -17,7 +17,7 @@ How AutoBot versions, tags, and changelogs are produced. Issue refs: #1296 (desi
 
 | Piece | Path | Role |
 | --- | --- | --- |
-| Trigger workflow | `.github/workflows/release.yml` | Fires on every push to `release` |
+| Trigger workflow | `.github/workflows/release.yml` | Fires on every push to `release`; runs on a GitHub-hosted machine, because the commit guard of a self-hosted workspace refuses a commit on `release` |
 | Generator config | `cliff.toml` | git-cliff template, commit parsers, `tag_pattern = "v[0-9].*"`, SemVer bump rules |
 | Full history index | `CHANGELOG.md` (repo root) | Auto-generated wholesale by git-cliff — **never hand-edit entries** |
 | Human-written fragments | `changelog/unreleased/*.md` | One file per notable PR (copy `TEMPLATE.md`, name `{issue}-{slug}.md`) |

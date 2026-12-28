@@ -96,7 +96,7 @@ _ALSO_READ: dict[str, tuple[str, ...]] = {
         "_store_encrypted_event",
     ),
     "autobot-backend/services/run_jwt.py": ("_extract_revoke_claims",),
-    "autobot-backend/services/telegram_bot_service.py": ("save_telegram_bot_token", "TelegramBotService"),
+    "autobot-backend/services/telegram_bot_service.py": ("seal_telegram_config", "TelegramBotService"),
     "autobot-backend/services/telegram_polling.py": ("_service_or_none", "_run"),
     "autobot-slm-backend/api/agents.py": ("_decrypt_api_key",),
     "autobot-slm-backend/api/api_keys.py": (
@@ -147,6 +147,9 @@ _ALSO_READ: dict[str, tuple[str, ...]] = {
     "autobot-backend/api/telegram_bot.py": (
         "telegram_webhook",
         "configure_telegram_bot",
+        "_not_configured",
+        "_confirmed_bot_id",
+        "_switch_ingest",
         "get_telegram_config",
         "send_telegram_response",
     ),

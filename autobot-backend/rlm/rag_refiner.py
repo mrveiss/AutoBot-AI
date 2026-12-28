@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import List
 
 from autobot_shared.logging_manager import get_logger
+from rlm.evaluator import generate_with_rlm_config
 from rlm.types import RLMConfig
 
 logger = get_logger(__name__)
@@ -178,18 +179,7 @@ class AdaptiveRAGRefiner:
 
     async def _call_llm(self, prompt: str) -> str:
         """Send prompt to Ollama."""
-        from autobot_shared.ssot_config import get_config
-        from llm_shared.ollama_helpers import call_ollama_generate
-
-        ssot = get_config()
-        return await call_ollama_generate(
-            prompt=prompt,
-            model=self.config.model,
-            base_url=ssot.ollama_url,
-            temperature=self.config.temperature,
-            max_tokens=self.config.max_eval_tokens,
-            timeout_ms=self.config.timeout_ms,
-        )
+        return await generate_with_rlm_config(self.config, prompt)
 
     @staticmethod
     def _parse(raw: str) -> RefinementResult:

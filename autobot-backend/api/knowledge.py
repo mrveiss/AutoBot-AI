@@ -87,6 +87,7 @@ from knowledge.fact_aggregate import fact_rows
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
 from knowledge.kb_ingest_result import ingest_upload, ingest_whole_in_kb, partial_note, stored_or_refused
+from knowledge.organization_write import CROSS_ORG_KB_ROLES, require_writable_organization
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.schemas.documents import (
     DocsBrowseResponse,
@@ -640,18 +641,8 @@ async def add_text_to_knowledge(
         board_id,
     ) = _extract_add_text_fields(request)
 
-    # GH#8598: block sub-company agents from writing to parent-company KB
-    if organization_id:
-        from llc.kb.write_guard import CROSS_ORG_KB_ROLES, assert_not_writing_to_ancestor_kb
-        from user_management.database import get_async_session_factory
-
-        _requester = get_auth_middleware().get_user_from_request(req)
-        _requester_role = (_requester or {}).get("role", "")
-        if _requester_role not in CROSS_ORG_KB_ROLES:  # #12786: the guard's own set, not a third copy
-            _requester_org_id = (_requester or {}).get("org_id")
-            _session_factory = get_async_session_factory()
-            async with _session_factory() as _session:
-                await assert_not_writing_to_ancestor_kb(_requester_org_id, organization_id, _session)
+    if organization_id:  # GH#8598, #24050
+        await require_writable_organization(get_auth_middleware().get_user_from_request(req), organization_id)
 
     metadata = _build_ownership_metadata(
         title,
@@ -2776,7 +2767,6 @@ def _resolve_target_org_id(current_user: dict, override_org_id: str | None) -> s
     """
     if override_org_id:
         from autobot_shared.auth.permissions import is_admin_role  # noqa: PLC0415
-        from llc.kb.write_guard import CROSS_ORG_KB_ROLES  # noqa: PLC0415
 
         role = (current_user or {}).get("role", "")
         # #12786: the same two sets this file already depends on, unioned
