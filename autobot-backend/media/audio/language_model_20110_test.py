@@ -5,6 +5,7 @@
 """A language with a speech model of its own uses it, and says why when it does not (#20110)."""
 
 import asyncio
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -21,7 +22,7 @@ from autobot_shared.ssot_hf_models import (
     SPEECH_TO_TEXT_MODEL,
     language_speech_model,
 )
-from media.audio import chunked_transcription, model_load, pipeline, recorded_model
+from media.audio import chunked_transcription, model_load, pipeline, recorded_model, speech_models
 
 _LATVIAN = LANGUAGE_SPEECH_MODELS["lv"].model_id
 
@@ -37,6 +38,8 @@ def host(monkeypatch):
     monkeypatch.setattr(recorded_model, "installed", lambda _model_id: True)
     monkeypatch.setattr(recorded_model, "free_memory_mb", lambda: 10**6)
     monkeypatch.setattr(recorded_model, "whisper_device_kwargs", lambda: {"device": "cuda"})
+    monkeypatch.setattr(recorded_model, "_file_stamp", lambda _model_id: None)
+    monkeypatch.setattr(recorded_model, "_file_stamps", {})
     for store in ("_loaded", "_retry_at", "_integrity_errors", "_locks"):
         monkeypatch.setattr(recorded_model, store, {})
     reset_log_once(recorded_model.logger)
@@ -430,3 +433,63 @@ def test_the_prefetch_fetches_a_language_model_only_when_asked(monkeypatch, argv
     monkeypatch.setattr(model_prefetch, "run", lambda models, **_: ran.append(tuple(models)) or [])
     assert model_prefetch.main(argv) == 0
     assert ran == [tuple(expected)]
+
+
+@pytest.mark.parametrize(
+    ("content", "taken_over", "local"),
+    [
+        ('{"asr_provider": "none"}', True, True),
+        ('{"asr_provider": null}', True, True),
+        ("{}", True, False),
+        ('{"asr_provider": ""}', True, False),
+        (None, False, True),
+        (None, True, False),
+    ],
+)
+def test_the_prefetch_reads_the_speech_choice_as_the_backend_does(monkeypatch, tmp_path, content, taken_over, local):
+    choice, record = tmp_path / "choice.json", tmp_path / "taken_over"
+    if content is not None:
+        choice.write_text(content, encoding="utf-8")
+    if taken_over:
+        record.write_text("taken over", encoding="utf-8")
+    monkeypatch.setattr(model_prefetch, "_choice_file", lambda: choice)
+    monkeypatch.setattr(model_prefetch, "_taken_over_record", lambda: record)
+    monkeypatch.setenv("TRANSCRIBER_ASR_PROVIDER", "none")
+
+    assert model_prefetch._local_recognition_chosen() is local
+
+
+@pytest.mark.parametrize(("change", "kept"), [(False, True), (True, False)])
+def test_a_loaded_model_is_dropped_when_its_files_were_replaced(monkeypatch, tmp_path, change, kept):
+    weights = tmp_path / "model.safetensors"
+    weights.write_bytes(b"one")
+    monkeypatch.setattr(recorded_model, "cached_snapshot", lambda _id: str(tmp_path))
+    monkeypatch.setattr(recorded_model, "_loaded", {_LATVIAN: "latvian-pipe"})
+    monkeypatch.setattr(recorded_model, "_file_stamps", {_LATVIAN: recorded_model._file_stamp(_LATVIAN)})
+    if change:
+        os.utime(weights, ns=(1, 1))
+    recorded_model._forget_if_changed(_LATVIAN)
+    assert (_LATVIAN in recorded_model._loaded) is kept
+
+
+def test_a_folder_that_vanishes_while_read_has_no_stamp(monkeypatch, tmp_path):
+    monkeypatch.setattr(recorded_model, "cached_snapshot", lambda _id: str(tmp_path / "gone"))
+    assert recorded_model._file_stamp(_LATVIAN) is None
+
+
+@pytest.mark.parametrize("removal", ["running", "done"])
+def test_a_load_that_meets_a_removal_reads_as_not_installed(host, monkeypatch, tmp_path, removal):
+    monkeypatch.setattr(speech_models, "model_cache_root", lambda: tmp_path)
+    speech_models.model_folder(_LATVIAN).mkdir(parents=True)
+    lock = None
+    if removal == "running":
+        lock = speech_models.try_model_lock(_LATVIAN, speech_models.USE_LOCK)
+    else:  # it ended between the question whether the model is installed and the load
+        monkeypatch.setattr(recorded_model, "installed", MagicMock(side_effect=[True, False]))
+    try:
+        pipe, choice = recorded_model.recorded_pipeline(lambda: "live-pipe", "lv", recording=True)
+    finally:
+        if lock is not None:
+            os.close(lock)
+    assert (pipe, choice.note) == ("live-pipe", "language_model_not_installed")
+    assert not recorded_model._retry_at and not recorded_model._integrity_errors and not recorded_model._loaded

@@ -7220,6 +7220,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/voice/speech-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_speech_models_api_voice_speech_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voice/speech-models/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["download_speech_model_api_voice_speech_models_download_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voice/speech-models/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["stop_speech_model_download_api_voice_speech_models_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/voice/realtime/bundle/me": {
         parameters: {
             query?: never;
@@ -75348,6 +75396,53 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** SpeechModelList */
+        SpeechModelList: {
+            /** Supported */
+            supported: boolean;
+            /** Cache Writable */
+            cache_writable: boolean;
+            /** Free Bytes */
+            free_bytes: number;
+            /** Models */
+            models: components["schemas"]["SpeechModelOut"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeechModelOut */
+        SpeechModelOut: {
+            /** Model Id */
+            model_id: string;
+            /** Language */
+            language: string;
+            /** Language Codes */
+            language_codes: string[];
+            /** License */
+            license: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_installed" | "downloading" | "stopped" | "failed" | "installed";
+            /** Done Bytes */
+            done_bytes: number;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeechModelRequest */
+        SpeechModelRequest: {
+            /** Model Id */
+            model_id: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** SpeechProviderState */
         SpeechProviderState: {
             /** Id */
@@ -96880,6 +96975,87 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpeechSetup"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_speech_models_api_voice_speech_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechModelList"];
+                };
+            };
+        };
+    };
+    download_speech_model_api_voice_speech_models_download_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeechModelRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechModelOut"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_speech_model_download_api_voice_speech_models_stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeechModelRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechModelOut"];
                 };
             };
             422: {

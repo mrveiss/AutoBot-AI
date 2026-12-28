@@ -22,7 +22,7 @@ import { useChatStore } from '@/stores/useChatStore'
 import { usePreferences } from '@/composables/usePreferences'
 import { createLogger } from '@/utils/debugUtils'
 import { canOpenMic, openMicStream } from '@/composables/micCapture'
-import { browserLanguageTag, browserRecogniser, browserSpeechChosen, browserSpeechOffline, type Recognition } from '@/composables/browserSpeech'
+import { browserLanguageTag, browserRecogniser, browserSpeechChosen, browserSpeechOffline, conversationMode, type Recognition } from '@/composables/browserSpeech'
 import { canRecord, isMicRefusal, maxUtteranceMinutes, recordUtterance, transcribeSpeech, type UtteranceRecording } from '@/composables/localSpeech'
 import { type TranscriptionNotice, linked, withNotice } from '@/composables/transcriber/queuedTranscription'
 import { shapeForSpeech } from '@/utils/ttsSentences'
@@ -48,7 +48,7 @@ export interface VoiceBubble {
 
 // Module-level singletons — shared across all component instances (#1037)
 const state = ref<ConversationState>('idle')
-const mode = ref<ConversationMode>('walkie-talkie')
+const mode = conversationMode
 const _realtimeVoice = useRealtimeVoice()
 const currentTranscript = ref('')
 const bubbles = ref<VoiceBubble[]>([])

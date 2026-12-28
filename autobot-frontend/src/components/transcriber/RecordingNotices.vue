@@ -3,6 +3,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import SpeechModelHint from '@/components/speech/SpeechModelHint.vue'
 import type { Recording } from '@/composables/transcriber/useTranscriberApi'
 
 const props = defineProps<{ recording: Recording }>()
@@ -52,5 +53,6 @@ const notices = computed(() => {
     role="status"
   >
     <li v-for="notice in notices" :key="notice">{{ notice }}</li>
+    <li v-if="recording.speech_model_note === 'language_model_not_installed'"><SpeechModelHint missing /></li>
   </ul>
 </template>

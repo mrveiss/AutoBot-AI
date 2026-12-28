@@ -19,7 +19,8 @@ vi.mock('@/utils/ApiClient', () => ({ default: {
   },
 } }))
 
-import { browserSpeechChosen } from '@/composables/browserSpeech'
+import { browserSpeechChosen, conversationMode } from '@/composables/browserSpeech'
+import SpeechRecognitionNotice from '@/components/speech/SpeechRecognitionNotice.vue'
 import VoiceStateRing from '../VoiceStateRing.vue'
 import VoiceMicButton from '../VoiceMicButton.vue'
 import VoiceConversationNotices from '../VoiceConversationNotices.vue'
@@ -232,5 +233,26 @@ describe('VoiceConversationNotices: several notices (#22861)', () => {
     expect(shown).toHaveLength(2)
     await shown[1].get('button').trigger('click')
     expect(wrapper.emitted('dismiss-notice')).toEqual([[notices[1]]])
+  })
+})
+
+describe('VoiceConversationNotices: realtime mode (#24187)', () => {
+  it('asks about recognition only in a mode that uses the choice', async () => {
+    browserSpeechChosen.value = false
+    conversationMode.value = 'walkie-talkie'
+    const wrapper = mount(VoiceConversationNotices, {
+      props: { error: null, showInsecureContext: false, origin: 'o' },
+      global: { ...global, stubs: { Icon: true, SpeechRecognitionNotice: true } },
+    })
+    const shown = () => wrapper.findComponent(SpeechRecognitionNotice).exists()
+    expect(shown()).toBe(true)
+
+    conversationMode.value = 'realtime-webrtc'
+    await nextTick()
+    expect(shown()).toBe(false)
+
+    conversationMode.value = 'walkie-talkie'
+    await nextTick()
+    expect(shown()).toBe(true)
   })
 })

@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 import numpy as np
 import pytest
 
-from media.audio import pipeline
+from media.audio import model_gate
 from transcriber import orchestrator as orchestrator_module
 from transcriber.orchestrator import TranscriberOrchestrator
 from voice_processing import language_detection, long_audio
@@ -240,17 +240,19 @@ async def test_a_fallback_default_is_not_a_stated_language(monkeypatch, external
 
 @pytest.mark.parametrize(
     ("chosen", "here", "allowed"),
-    [("local", False, True), ("deepgram", True, True), ("deepgram", False, False), (None, True, False)],
+    [
+        ("local", True, True),
+        ("local", False, False),
+        ("deepgram", True, True),
+        ("deepgram", False, False),
+        (None, True, False),
+    ],
 )
-def test_the_local_model_only_names_a_language_for_a_provider_when_it_is_already_here(
-    monkeypatch, chosen, here, allowed
-):
+def test_the_default_model_is_loaded_only_when_it_is_already_here(monkeypatch, chosen, here, allowed):
     monkeypatch.setattr(selection, "recognition_choice", lambda: chosen)
-    monkeypatch.setattr(
-        "autobot_shared.pinned_model_registry.cached_snapshot", lambda model_id: "/models/x" if here else None
-    )
+    monkeypatch.setattr(model_gate, "default_model_here", lambda: here)
 
-    assert pipeline.may_load() is allowed
+    assert model_gate.may_load() is allowed
 
 
 @pytest.mark.asyncio

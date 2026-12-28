@@ -53,7 +53,7 @@ def _changes():
 
 
 def test_there_are_changing_routes_to_walk():
-    assert len(_changes()) >= 1
+    assert len(_changes()) >= 3
 
 
 @pytest.mark.asyncio

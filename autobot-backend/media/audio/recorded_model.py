@@ -17,6 +17,7 @@ a thread, while one loader thread per model loads it.
 import asyncio
 import contextlib
 import logging
+import os
 import threading
 import time
 from concurrent.futures import Future
@@ -35,7 +36,7 @@ from autobot_shared.pinned_model_registry import (
 )
 from autobot_shared.ssot_hf_models import RECORDED_SPEECH_MODELS, LanguageSpeechModel, language_speech_model
 from llm_shared.torch_loader import lazy_torch
-from media.audio import cpu_fallback, model_load, pipeline
+from media.audio import cpu_fallback, model_load, model_use, pipeline
 from media.audio.pipeline import (
     WHISPER_LOAD_RETRY_SECONDS,
     WHISPER_MODEL,
@@ -64,6 +65,7 @@ def _swap(pipe: Any, fresh: Any) -> None:
             del _loaded[model_id]
         else:
             _loaded[model_id] = fresh
+            model_use.register_pipeline(fresh, model_id)
 
 
 cpu_fallback.on_unusable(_swap)
@@ -79,6 +81,7 @@ def loaded_devices() -> dict[str, str]:
 
 _retry_at: dict[str, float] = {}  # a failed load is tried again after this moment, as in pipeline.py
 _integrity_errors: dict[str, ModelIntegrityError] = {}  # remembered: a tampered model is never re-read or replaced
+_file_stamps: dict[str, tuple] = {}  # the files each remembered model or error came from
 _locks: dict[str, threading.Lock] = {}  # one per model: a caller of a model that is loading waits for it here
 #: Held over the free-memory check and the load of any of these larger models, so two cannot both pass the check.
 _memory_lock = threading.Lock()
@@ -169,9 +172,16 @@ def _load_if_it_fits(model_id: str, needed_mb: int, local: bool) -> tuple[Any | 
     try:
         if free_memory_mb() < needed_mb:
             return None, NOTE_MEMORY
-        with model_load.loading(model_id, local=local):  # limited like the live-speech model (#23783)
+        _file_stamps[model_id] = _file_stamp(model_id)
+        # limited like the live-speech model (#23783), and marked in use so that it is not removed (#24022)
+        with model_load.loading(model_id, local=local), model_use.holding(model_id, from_files=True):
+            if local and not installed(model_id):  # removed since it was asked for; nothing can remove it now
+                return None, NOTE_NOT_INSTALLED
             (_loaded[model_id],) = load_verified(model_id, lambda revision: build_speech_pipeline(model_id, revision))
         logger.info("Speech model loaded: %s on %s", model_id, getattr(_loaded[model_id], "device", "cpu"))
+        model_use.register_pipeline(_loaded[model_id], model_id)
+    except model_use.BeingRemoved:
+        return None, NOTE_NOT_INSTALLED  # half removed files are not a tampered model
     except ModelIntegrityError as exc:
         _integrity_errors[model_id] = exc
         raise
@@ -199,6 +209,28 @@ def installed(model_id: str) -> bool:
     return cached_snapshot(model_id) is not None
 
 
+def _file_stamp(model_id: str) -> tuple | None:
+    """What tells the installed files from a later set: each one's inode and change time."""
+    if (folder := cached_snapshot(model_id)) is None:
+        return None
+    try:
+        with os.scandir(folder) as entries:
+            return tuple(sorted((entry.name, entry.inode(), entry.stat().st_mtime_ns) for entry in entries))
+    except OSError:  # removed or replaced while it was read
+        return None
+
+
+def _forget_if_changed(model_id: str) -> None:
+    """Drop this process's copy when the files it came from were removed or replaced (#24022)."""
+    if model_id not in _loaded and model_id not in _integrity_errors:
+        return
+    if installed(model_id) and _file_stamps.get(model_id) in (None, _file_stamp(model_id)):
+        return
+    model_use.forget_pipeline(_loaded.pop(model_id, None))
+    for remembered in (_integrity_errors, _file_stamps, _retry_at, _live_loads):
+        remembered.pop(model_id, None)
+
+
 def _refusal(model: LanguageSpeechModel, recording: bool) -> str | None:
     """Why a language's own model is not asked for at all; None when it may be."""
     model_id = model.model_id
@@ -206,6 +238,7 @@ def _refusal(model: LanguageSpeechModel, recording: bool) -> str | None:
         return NOTE_LIVE_CPU
     if model_load.stalled({model_id}):
         return NOTE_LOAD_FAILED
+    _forget_if_changed(model_id)
     if model_id not in _loaded and model_id not in _integrity_errors and not installed(model_id):
         return NOTE_NOT_INSTALLED
     return None

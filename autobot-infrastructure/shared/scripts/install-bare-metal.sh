@@ -611,8 +611,8 @@ create_systemd_service() {
     local service_name="$1"
     local service_port="$2"
     local app_dir="$3"
-    local venv_dir="$4"
-
+    local venv_dir="$4" model_cache
+    model_cache="$(model_cache_write_path "$1")" || die "The model cache cannot be prepared"
     cat > "/etc/systemd/system/autobot-${service_name}.service" <<EOF
 [Unit]
 Description=AutoBot ${service_name}
@@ -646,7 +646,7 @@ SyslogIdentifier=autobot-${service_name}
 # Hardening
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=${INSTALL_DIR}
+ReadWritePaths=${INSTALL_DIR}${model_cache}
 PrivateTmp=yes
 
 [Install]
@@ -855,7 +855,7 @@ print_summary() {
 # =============================================================================
 
 main() {
-    parse_args "$@"; source "$(dirname "${BASH_SOURCE[0]}")/lib/pull-embedding-model.sh"; cd /  # the service user cannot read the caller's cwd, and git aborts in it (#19403)
+    parse_args "$@"; source "$(dirname "${BASH_SOURCE[0]}")/lib/pull-embedding-model.sh"; source "$(dirname "${BASH_SOURCE[0]}")/lib/model-cache.sh"; cd /  # the service user cannot read the caller's cwd, and git aborts in it (#19403)
     check_root
 
     echo -e "${BLUE}AutoBot Bare-Metal Installer v${SCRIPT_VERSION}${NC}"

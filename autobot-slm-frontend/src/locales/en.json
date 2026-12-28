@@ -2804,7 +2804,38 @@
         "saved": "Choice saved",
         "retry": "Try again",
         "failedToLoad": "Could not read the speech recognition settings from AutoBot",
-        "failedToSave": "Could not save the choice"
+        "failedToSave": "Could not save the choice",
+        "modelsTitle": "Optional speech models",
+        "modelsHint": "A model for one language, run on AutoBot's servers. It is downloaded only when you click.",
+        "modelsFailed": "The speech models could not be read from AutoBot.",
+        "freeSpace": "Free disk space: {size}",
+        "details": "Size {size}, licence {license}",
+        "state": {
+          "not_installed": "Not installed",
+          "downloading": "Downloading",
+          "stopped": "Stopped",
+          "failed": "Failed",
+          "installed": "Installed"
+        },
+        "progress": "Download progress",
+        "done": "{done} of {size}",
+        "download": "Download",
+        "continue": "Continue",
+        "stop": "Stop",
+        "reason": {
+          "no_network": "The download could not reach the model server. Check the network and try again.",
+          "disk_full": "There is not enough free disk space.",
+          "blocked_address": "This server is not allowed to connect to the model server's address.",
+          "checksum": "The downloaded file does not match its checksum, so it was discarded. Try again.",
+          "not_writable": "The server cannot write its model cache.",
+          "server": "The model server refused the download. Try again later.",
+          "busy": "This model is being changed already.",
+          "in_use": "The model is in use. Try again in a moment.",
+          "installed": "The model is already installed.",
+          "not_running": "No download is running.",
+          "unavailable": "This cannot be done right now. Try again in a moment.",
+          "failed": "The download failed. The server log says why."
+        }
       },
       "ttsWorkerSettings": {
         "title": "TTS Worker",
@@ -3844,6 +3875,13 @@
     "settingsSections": "Settings sections"
   },
   "setupWizardView": {
+    "speech": {
+      "title": "Speech recognition (optional)",
+      "intro": "Speech is not recognised until you choose how. You can skip this.",
+      "later": "Skipped. You can set it later under Settings, Admin, Speech Recognition.",
+      "setUp": "Set it up now",
+      "skip": "Skip"
+    },
     "aPIKeysAmpTokens": "API Keys & Tokens",
     "keyAlreadySetHint": "A token is already set. Leave blank to keep it, or enter a new one to replace it.",
     "keyAlreadySetPlaceholder": "Already set (leave blank to keep)",

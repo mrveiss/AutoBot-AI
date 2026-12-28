@@ -17,7 +17,7 @@ vi.mock('vue-i18n', async (importOriginal) => ({
 import VoiceConversationPanel from '../VoiceConversationPanel.vue'
 
 const mountPanel = () =>
-  mount(VoiceConversationPanel, { global: { mocks: { $t: (k: string) => k }, stubs: { Icon: true } } })
+  mount(VoiceConversationPanel, { global: { mocks: { $t: (k: string) => k }, stubs: { Icon: true, SpeechRecognitionNotice: true } } })
 
 describe('VoiceConversationPanel (#22349)', () => {
   beforeEach(() => { fake = createVoiceFake() })

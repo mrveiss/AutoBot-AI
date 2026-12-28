@@ -99,8 +99,7 @@ from api.knowledge_suggestions import router as knowledge_suggestions_router
 from api.knowledge_sync_queue import router as knowledge_sync_queue_router  # Issue #4453
 from api.knowledge_tags import router as knowledge_tags_router
 
-# #11072: knowledge_vectorization is included via api/knowledge.py's knowledge_router
-# (not registered standalone here) to avoid duplicate OpenAPI operation IDs.
+# #11072: knowledge_vectorization is mounted through api/knowledge.py only (no duplicate operation IDs).
 from api.knowledge_verification import router as knowledge_verification_router
 from api.live_events import router as live_events_router  # Issue #6229
 from api.llm import router as llm_router
@@ -120,6 +119,7 @@ from api.redis_mcp import router as redis_mcp_router  # Issue #2511
 from api.sequential_thinking_mcp import router as sequential_thinking_mcp_router
 from api.service_messages import router as service_messages_router
 from api.settings import router as settings_router
+from api.speech_setup import models_router as speech_models_router  # #24022
 from api.speech_setup import router as speech_setup_router  # #24187
 from api.structured_thinking_mcp import router as structured_thinking_mcp_router
 from api.system import router as system_router
@@ -417,6 +417,7 @@ def _get_service_routers() -> list:
         (voice_realtime_router, "/voice", ["voice"], "voice_realtime"),
         (voice_router, "/voice", ["voice"], "voice"),
         (speech_setup_router, "/voice", ["voice"], "speech_setup"),
+        (speech_models_router, "/voice", ["voice"], "speech_models"),
         (bundle_me_router, "/voice", ["voice", "rbac"], "voice_bundle_me"),
         (bundle_admin_router, "", ["admin", "voice", "rbac"], "voice_bundle_admin"),
         (voice_bundle_user_router, "/voice", ["voice", "rbac"], "voice_bundle_user"),
@@ -510,8 +511,7 @@ def _get_agent_routers() -> list:
         (agent_org_router, "/agents", ["agent-org"], "agent_org"),
         (agent_presence_router, "", ["agent-presence"], "agent_presence"),  # #16965
         (coordination_router, "/coordination", ["coordination", "agent"], "coordination"),
-        # Beside, not inside, coordination_router: they admit the issue-claims credential (#18811).
-        # Credentials first, so /issue-claims/credentials is never matched as an issue {number}.
+        # Beside coordination_router (#18811). Credentials first: never matched as an issue {number}.
         (issue_claims_credential_router, "/coordination", ["coordination"], "issue_claims_credential"),
         (coordination_issue_claims_router, "/coordination", ["coordination"], "coordination_issue_claims"),
         (files_router, "/files", ["files"], "files"),

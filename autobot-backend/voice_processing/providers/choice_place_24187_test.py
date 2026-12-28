@@ -19,6 +19,7 @@ import config
 from api import settings_config
 from api.settings import router
 from api.user_management.dependencies import get_db_session
+from autobot_shared.ssot_hf_models import SPEECH_CHOICE_FILE
 from config.manager import ConfigManager
 from config.settings_merge import merge_into_settings_file
 from services.config_service import ConfigService
@@ -123,10 +124,10 @@ def test_only_the_speech_setup_route_changes_the_choice():
     assert reaching == {("speech_setup.py", "choose_speech_recognition")}
 
 
-def test_only_the_selection_module_names_the_choice_file():
-    named = {path.name for path, text in _sources() if "speech_recognition.json" in text}
+def test_only_the_selection_module_writes_under_the_choice_file_s_name():
+    named = {path.name for path, text in _sources() if SPEECH_CHOICE_FILE in text or "SPEECH_CHOICE_FILE" in text}
 
-    assert named == {"selection.py"}
+    assert named == {"selection.py"}  # the pre-fetch in autobot_shared reads it, and is outside this tree
 
 
 def _earlier(tmp_path, monkeypatch, settings=None, hand=None):

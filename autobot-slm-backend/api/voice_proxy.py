@@ -67,6 +67,32 @@ async def speech_setup_choice(request: Request, current_user: Annotated[dict, De
     )
 
 
+@router.get("/speech-models")
+async def speech_models(request: Request, current_user: Annotated[dict, Depends(get_current_user)]) -> Response:
+    """The optional speech models, their size, licence and state."""
+    return await forward_to_main_backend(request, "voice/speech-models", "Voice")
+
+
+@router.post("/speech-models/download")
+async def speech_model_download(request: Request, current_user: Annotated[dict, Depends(get_current_user)]) -> Response:
+    """Start, or continue, downloading a model (admin)."""
+    return await _send_change(
+        request,
+        current_user,
+        slm_action.SPEECH_MODEL_DOWNLOAD,
+        "voice/speech-models/download",
+        "Speech model download started",
+    )
+
+
+@router.post("/speech-models/stop")
+async def speech_model_stop(request: Request, current_user: Annotated[dict, Depends(get_current_user)]) -> Response:
+    """Stop a running download (admin)."""
+    return await _send_change(
+        request, current_user, slm_action.SPEECH_MODEL_STOP, "voice/speech-models/stop", "Speech model download stopped"
+    )
+
+
 @router.api_route(
     "/{path:path}",
     methods=["GET", "POST", "PUT", "DELETE", "PATCH"],

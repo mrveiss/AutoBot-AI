@@ -58,7 +58,7 @@ function render(overseer = false) {
       provide: { overseerEnabled: ref(overseer), toggleOverseer: m.toggleOverseer, submitOverseerQuery: async () => true },
       stubs: {
         VisionAnalysisModal: stub('vision'), PresetManagementModal: stub('presets'), TranslationShortcutPanel: stub('translate'),
-        McpPromptPicker: stub('mcp'), ChatImageGenDialog: stub('imagegen'), Teleport: true,
+        McpPromptPicker: stub('mcp'), ChatImageGenDialog: stub('imagegen'), Teleport: true, SpeechRecognitionNotice: true,
       },
     },
   })

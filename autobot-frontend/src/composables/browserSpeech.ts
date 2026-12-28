@@ -12,6 +12,7 @@
  */
 import { ref } from 'vue'
 import { createLogger } from '@/utils/debugUtils'
+import type { ConversationMode } from '@/composables/useVoiceConversation'
 
 const logger = createLogger('browserSpeech')
 
@@ -106,6 +107,14 @@ function usableCtor(): RecognitionCtor | undefined {
   if (!browserSpeechChosen.value || offline.value) return undefined
   const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor }
   return w.SpeechRecognition ?? w.webkitSpeechRecognition
+}
+
+/** The voice conversation's mode. Held here so that asking about it does not load the conversation itself. */
+export const conversationMode = ref<ConversationMode>('walkie-talkie')
+
+/** Whether that mode recognises speech by the recognition choice (#24187): realtime uses its own provider. */
+export function modeUsesRecognitionChoice(): boolean {
+  return conversationMode.value !== 'realtime-webrtc'
 }
 
 /** Short language codes as the BCP-47 tags the browser's recogniser takes. */

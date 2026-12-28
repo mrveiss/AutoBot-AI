@@ -29,11 +29,12 @@ from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL, is_language_speech_model
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available, recorded_failure
-from media.audio import cpu_fallback, model_load
+from media.audio import cpu_fallback, model_load, model_use
 from media.audio.container import identify_bytes
 from media.audio.decode import UNDECODABLE_MESSAGE, NotPcmWavError, UndecodableAudioError, decode_audio_bytes
 from media.audio.input_length import wav_seconds as _wav_seconds  # noqa: F401  (re-exported)
 from media.audio.mime_suffixes import WHISPER_MIME_SUFFIXES, suffix_for_mime  # noqa: F401  (re-exported)
+from media.audio.model_gate import may_load  # re-exported: callers ask the pipeline (#24187)
 from media.audio.speech_input import pcm_for_model
 from media.audio.wav_reader import open_wav
 
@@ -238,15 +239,6 @@ def loaded_whisper_pipeline() -> Any | None:
     return _whisper_pipeline
 
 
-def may_load(model_id: str = WHISPER_MODEL) -> bool:
-    """Whether *model_id* may be loaded: once recognition is chosen; for an external provider only if here (#24187)."""
-    from autobot_shared.pinned_model_registry import cached_snapshot
-    from voice_processing.providers import selection  # here: it loads the cloud providers
-
-    choice = selection.recognition_choice()
-    return choice == selection.LOCAL or (choice is not None and cached_snapshot(model_id) is not None)
-
-
 def get_whisper_pipeline() -> Any | None:
     """Lazy-load the Whisper pipeline; None if unavailable (thread-safe). BLOCKING on first use.
 
@@ -366,7 +358,8 @@ def _call_pipe(
         return model_pipe(given, return_timestamps=timestamps, generate_kwargs=generate_kwargs or {})
 
     seconds = len(inputs["raw"]) / inputs["sampling_rate"] if isinstance(inputs, dict) else None  # for its budget
-    return _as_transcription(_on_engine(pipe, seconds, call))
+    with model_use.transcribing(pipe):  # its files are not removed under a transcription (#24022)
+        return _as_transcription(_on_engine(pipe, seconds, call))
 
 
 def transcribe_path(

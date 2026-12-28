@@ -28,10 +28,11 @@ _CHOOSE = ("PUT", "/speech-setup/choice")
 
 
 def _changing_routes() -> list[tuple[str, str]]:
-    """Read from the router, so a route added later is in the test without anyone remembering it."""
+    """Read from the routers, so a route added later is in the test without anyone remembering it."""
     found = []
-    for route in speech_setup.router.routes:
-        found += [(method, route.path) for method in route.methods - {"GET", "HEAD", "OPTIONS"}]
+    for router in (speech_setup.router, speech_setup.models_router):
+        for route in router.routes:
+            found += [(method, route.path) for method in route.methods - {"GET", "HEAD", "OPTIONS"}]
     return found
 
 
@@ -48,7 +49,7 @@ class _Spent:
 
 @pytest.fixture
 def backend(monkeypatch):
-    """The router behind the real login checks, nobody signed in, and a record of what was saved."""
+    """Both routers behind the real login checks, nobody signed in, and a record of what was saved."""
     real = load_real_auth_middleware()
     logins = no_user_middleware()
     monkeypatch.setattr(real, "get_auth_middleware", lambda: logins)
@@ -65,6 +66,7 @@ def backend(monkeypatch):
     monkeypatch.setattr(speech_setup, "audit_log_from_request", audit)
     app = FastAPI()
     app.include_router(speech_setup.router)
+    app.include_router(speech_setup.models_router)
     return app, saved, audit, logins
 
 
@@ -86,7 +88,7 @@ def _permission(action=slm_action.SPEECH_CHOOSE, body=_BODY) -> str:
 
 
 def test_there_are_changing_routes_to_walk():
-    assert _CHOOSE in _changing_routes() and len(_changing_routes()) >= 1
+    assert _CHOOSE in _changing_routes() and len(_changing_routes()) >= 3
 
 
 @pytest.mark.asyncio

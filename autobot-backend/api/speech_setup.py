@@ -17,6 +17,7 @@ import asyncio
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.schemas_speech_setup import SpeechChoice, SpeechSetup, SpeechSetupStatus
+from api.speech_models import router as speech_models_router  # #24022
 from auth_middleware import check_admin_permission, get_current_user
 from auth_service_opt_in import service_opt_in
 from autobot_shared.auth import slm_action
@@ -26,6 +27,8 @@ from security.slm_action_gate import speech_change_gate
 from voice_processing.providers import selection
 
 router = APIRouter(prefix="/speech-setup", tags=["voice", "speech-setup"])
+#: Mounted with ``router``, beside it: /voice/speech-models.
+models_router = speech_models_router
 
 _SLM = "slm-voice-proxy"
 

@@ -73,9 +73,27 @@ Realtime voice (speech to speech) is separate: it has its own provider setting a
 
 ## Speech models for single languages
 
+The speech model used on AutoBot's own servers (`openai/whisper-base`, Apache-2.0, about 0.3 GB) is fetched by
+install, update and container start only where recognition on this server is chosen, on the page above or as
+`TRANSCRIBER_ASR_PROVIDER`; a load never fetches it. A model already on the host stays. Where this server is chosen
+later and the model is missing, the page offers the download. For a host without internet: on a connected host run
+`HF_HOME=<empty folder> python -m autobot_shared.model_prefetch --speech`, then copy that folder's content into the
+backend's `HF_HOME` (with Docker Compose, the model cache volume) and check there with
+`python -m autobot_shared.model_prefetch --speech --check`.
+
 A language can have a speech model of its own (`autobot_shared/ssot_hf_models.py`, `LANGUAGE_SPEECH_MODELS`). Today
-that is Latvian: `AiLab-IMCS-UL/whisper-large-v3-lv-late-cv19` (Apache-2.0, about 3.2 GB to download). Install does not
-fetch it. Fetch it once on the backend host, as the service user and with the backend's `HF_HOME`:
+that is Latvian: `AiLab-IMCS-UL/whisper-large-v3-lv-late-cv19` (Apache-2.0, about 3.2 GB to download). No install,
+update or service start fetches it.
+
+An administrator downloads it on the SLM, under **Settings, Admin, Speech recognition**. The page shows size, licence and
+free disk space first. A download shows its progress, goes on when the page is left, can be stopped and continues where it
+was, and each file is checked against its pinned size and sha256 before it is used, and again at load.
+Download and stop are for administrators, on the SLM or in AutoBot (with sign-in switched off in AutoBot, that is
+everybody there). Each is in the audit log. On a
+bare-metal install, run `install-bare-metal.sh` again and then `systemctl restart autobot-backend`, so that the
+backend may write its model cache; until then the page says the cache cannot be written.
+
+Without the page, fetch it on the backend host, as the service user and with the backend's `HF_HOME`:
 
 ```bash
 python -m autobot_shared.model_prefetch --language lv

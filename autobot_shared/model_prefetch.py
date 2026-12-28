@@ -13,25 +13,37 @@ Run as the service user, with the same ``HF_HOME`` the backend runs with, so the
 backend reads. Every model is attempted; the exit status is 1 if any failed, and each failure is one line naming
 the model, its pinned revision, what went wrong and the room left in the cache. A model already in the cache
 costs no network.
+
+The speech model is fetched only where recognition on this host is chosen, on the SLM's speech page or as
+``TRANSCRIBER_ASR_PROVIDER``. ``--speech`` fetches it whatever is chosen: run so on a connected host, with
+``HF_HOME`` set to an empty folder, it gives the cache to copy to a host without internet.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import sys
 import time
 from pathlib import Path
 from typing import Callable, Sequence
 
+from autobot_shared.env_utils import env_str
 from autobot_shared.pinned_model_registry import (
     ModelIntegrityError,
     get_pinned_revision,
     pinned_weight_files,
     verify_cached_model,
 )
-from autobot_shared.ssot_constants import RetryConfig
-from autobot_shared.ssot_hf_models import PREFETCHED_HF_MODELS, language_speech_model
+from autobot_shared.ssot_constants import PATH, RetryConfig
+from autobot_shared.ssot_hf_models import (
+    PREFETCHED_HF_MODELS,
+    SPEECH_CHOICE_FILE,
+    SPEECH_TAKEN_OVER_FILE,
+    SPEECH_TO_TEXT_MODEL,
+    language_speech_model,
+)
 
 DEFAULT_RETRIES = RetryConfig.DEFAULT_RETRIES
 DEFAULT_RETRY_DELAY_S = 30.0
@@ -51,6 +63,34 @@ def free_space(path: Path) -> str:
     while not probe.exists() and probe != probe.parent:
         probe = probe.parent
     return f"{shutil.disk_usage(probe).free / 1024**3:.1f} GiB free in {path}"
+
+
+def _choice_file() -> Path:
+    return PATH.PROJECT_ROOT / "config" / SPEECH_CHOICE_FILE
+
+
+def _taken_over_record() -> Path:
+    from autobot_shared.ssot_config import config  # noqa: PLC0415 -- only this question needs it
+
+    return config.path.data_path / SPEECH_TAKEN_OVER_FILE
+
+
+def _local_recognition_chosen() -> bool:
+    """True when recognition on this host is saved, or is the default the environment names (#24187).
+
+    Reads the choice as the backend does: a damaged file, or one gone missing after it existed, chooses nothing.
+    """
+    try:
+        saved = json.loads(_choice_file().read_text(encoding="utf-8"))["asr_provider"]
+    except FileNotFoundError:
+        if _taken_over_record().exists():
+            return False
+        saved = None
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if saved is not None and not (isinstance(saved, str) and saved.strip()):
+        return False
+    return (saved or env_str("TRANSCRIBER_ASR_PROVIDER", "").strip().lower()) in ("none", "local")
 
 
 def _snapshot(repo_id: str, revision: str, *, local_only: bool) -> None:
@@ -102,8 +142,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--retries", type=int, default=DEFAULT_RETRIES)
     parser.add_argument("--delay", type=float, default=DEFAULT_RETRY_DELAY_S)
     parser.add_argument("--language", help="fetch the speech model of this language instead of the default set")
+    parser.add_argument("--speech", action="store_true", help="fetch the speech model whatever is chosen")
     args = parser.parse_args(argv)
     models = PREFETCHED_HF_MODELS
+    if not (args.speech or _local_recognition_chosen()):
+        models = tuple(model for model in models if model != SPEECH_TO_TEXT_MODEL)
     if args.language:
         if (own := language_speech_model(args.language)) is None:
             parser.error(f"language {args.language!r} has no speech model of its own")

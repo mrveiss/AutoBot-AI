@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_hf_models import SPEECH_CHOICE_FILE, SPEECH_TAKEN_OVER_FILE
 from voice_processing.providers.cloud.assemblyai_provider import AssemblyAIProvider
 from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
 from voice_processing.providers.cloud.google_provider import GoogleSpeechProvider
@@ -27,14 +28,10 @@ from voice_processing.saved_choice import SavedChoiceUnreadable, read_choice, re
 
 logger = get_logger(__name__)
 
-#: The one place the choice is read from. ``asr_provider`` in it is null while nothing was ever chosen.
-_CHOICE_FILE = "speech_recognition.json"
 #: The key in that file.
 _KEY = "asr_provider"
 #: Where the choice was kept before: a value in the general settings, read once to take it over.
 _EARLIER_SETTING = "transcriber.asr_provider"
-#: Kept with the data, not the settings: the earlier choice has been taken over, which happens once.
-_TAKEN_OVER_FILE = "speech_recognition.taken_over"
 _NONE = "none"
 _UNSET = "unconfigured"
 _UNREADABLE = "unreadable"
@@ -60,13 +57,13 @@ def _env_selected() -> Optional[str]:
 def _choice_path() -> Path:
     from config import config_manager
 
-    return Path(config_manager.config_dir) / _CHOICE_FILE
+    return Path(config_manager.config_dir) / SPEECH_CHOICE_FILE  # asr_provider is null while nothing was chosen
 
 
 def _record_path() -> Path:
     from autobot_shared.ssot_config import config
 
-    return config.path.data_path / _TAKEN_OVER_FILE
+    return config.path.data_path / SPEECH_TAKEN_OVER_FILE
 
 
 def _record_take_over() -> None:

@@ -77,6 +77,12 @@ class PinnedModel:
     no_weight_files: bool = False
     #: Files a load reads besides the weights; set for a model loaded strictly from the cache (#20110).
     load_files: tuple[str, ...] = ()
+    #: Set for a model a person can download from the interface (#24022): the size in bytes of every
+    #: weight and load file, and the licence it is published under.
+    file_sizes: dict[str, int] = field(default_factory=dict)
+    license: str = ""
+    #: sha256 of load files, checked when downloaded and at every load (#24022).
+    load_file_digests: dict[str, str] = field(default_factory=dict)
 
 
 # Bumped by: mrveiss, 2026-09-17, via the procedure in this module's docstring.
@@ -101,6 +107,54 @@ _REGISTRY: dict[str, PinnedModel] = {
         weight_digests={
             "model.safetensors": "07cadb9f25677c8d50df603e66a98fbd842cce45047139baeb16e6219a1e807b",
         },
+        load_files=(
+            "added_tokens.json",
+            "config.json",
+            "generation_config.json",
+            "merges.txt",
+            "normalizer.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.json",
+        ),
+        load_file_digests={
+            # pragma: allowlist nextline secret
+            "added_tokens.json": "9715fd2243b6f06a5858b5e32950d2853f73dd5bc201aafcf76f5082a2d8acd1",
+            # pragma: allowlist nextline secret
+            "config.json": "a153c53883a6799b6f056b4a8d1a515c9926d03994682ba88a7616618d7da0c1",
+            # pragma: allowlist nextline secret
+            "generation_config.json": "444b3f636d2fff89dd9ecf549e2a085b61f7ff0fa0246d4628bac6a3b8cc9ba4",
+            # pragma: allowlist nextline secret
+            "merges.txt": "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6",
+            # pragma: allowlist nextline secret
+            "normalizer.json": "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd",
+            # pragma: allowlist nextline secret
+            "preprocessor_config.json": "9b5cd03a36fbb8a627c64d98a5b5b126ead95a77720723944487311f0110b666",
+            # pragma: allowlist nextline secret
+            "special_tokens_map.json": "e67ae3a0aaa99abcd9f187138e12db1f65c16a14761c50ef10eef2c174a7a691",
+            # pragma: allowlist nextline secret
+            "tokenizer.json": "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566",
+            # pragma: allowlist nextline secret
+            "tokenizer_config.json": "2a4c4281cf9f51ac6ccc406fdc711a087afe6530f671fa7b80953edc498275ce",
+            # pragma: allowlist nextline secret
+            "vocab.json": "8f680bba319e01a653d2e8a5dbc17a9157179e0576e6ce74ce0c06356c6e24f9",
+        },
+        file_sizes={
+            "added_tokens.json": 34604,
+            "config.json": 1983,
+            "generation_config.json": 3807,
+            "merges.txt": 493869,
+            "model.safetensors": 290403936,
+            "normalizer.json": 52666,
+            "preprocessor_config.json": 184990,
+            "special_tokens_map.json": 2194,
+            "tokenizer.json": 2480466,
+            "tokenizer_config.json": 282683,
+            "vocab.json": 835550,
+        },
+        license="Apache-2.0",
     ),
     # Bumped by: mrveiss, 2026-12-23, via the procedure in this module's docstring (#23664).
     "openai/whisper-small": PinnedModel(
@@ -140,6 +194,42 @@ _REGISTRY: dict[str, PinnedModel] = {
             "tokenizer_config.json",
             "vocab.json",
         ),
+        load_file_digests={
+            # pragma: allowlist nextline secret
+            "added_tokens.json": "3c51f66c4c21f9e126970078f11ae77a78c74aee8df606ee9daba86e467108e0",
+            # pragma: allowlist nextline secret
+            "config.json": "020a83b547008eb2ecc975177ae8fd2ec433d11922758fcd027cbfdc2391b008",
+            # pragma: allowlist nextline secret
+            "generation_config.json": "1fa3a7174c4e41dfb0c5e53a8e8698827598c554415ed85467435aa579f5958e",
+            # pragma: allowlist nextline secret
+            "merges.txt": "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6",
+            # pragma: allowlist nextline secret
+            "normalizer.json": "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd",
+            # pragma: allowlist nextline secret
+            "preprocessor_config.json": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+            # pragma: allowlist nextline secret
+            "special_tokens_map.json": "1e1978667caa0fc7f70ac7186b1dec353ddbe1f4e832e153a8ca7ccdb4ea647d",
+            # pragma: allowlist nextline secret
+            "tokenizer.json": "67fad8f06f1ca34aecd0a271812bb085d551d30fa5f69c01813de1166f5d1814",
+            # pragma: allowlist nextline secret
+            "tokenizer_config.json": "33334581bdf1ec5e35daa45de0c6ef2735e5f9ee68bb7fdb6a6a18087f3b2bea",
+            # pragma: allowlist nextline secret
+            "vocab.json": "6788c80b082e9b0d1393147d3a3e62ba19285ac0c82ace8e5ef00f37ead58971",
+        },
+        file_sizes={
+            "added_tokens.json": 34648,
+            "config.json": 1268,
+            "generation_config.json": 3898,
+            "merges.txt": 493869,
+            "model.safetensors": 3219908024,
+            "normalizer.json": 52666,
+            "preprocessor_config.json": 340,
+            "special_tokens_map.json": 1751,
+            "tokenizer.json": 2481353,
+            "tokenizer_config.json": 282864,
+            "vocab.json": 835528,
+        },
+        license="Apache-2.0",
     ),
     "Salesforce/blip2-opt-2.7b": PinnedModel(
         repo_id="Salesforce/blip2-opt-2.7b",
@@ -277,6 +367,36 @@ def pinned_weight_files(repo_id: str) -> tuple[str, ...]:
     return tuple(_REGISTRY[repo_id].weight_digests)
 
 
+@dataclass(frozen=True)
+class PinnedFile:
+    """One file of a downloadable model: its size at the pin, and its sha256 where one is pinned."""
+
+    name: str
+    size: int
+    sha256: str | None = None
+
+
+def downloadable_files(repo_id: str) -> tuple[PinnedFile, ...]:
+    """Every file of *repo_id* to download, the weights last; empty when the registry has no sizes for it."""
+    get_pinned_revision(repo_id)
+    pinned = _REGISTRY[repo_id]
+    digests = {**pinned.load_file_digests, **pinned.weight_digests}
+    files = [PinnedFile(name, size, digests.get(name)) for name, size in pinned.file_sizes.items()]
+    return tuple(sorted(files, key=lambda item: (item.name in pinned.weight_digests, item.name)))
+
+
+def pinned_license(repo_id: str) -> str:
+    get_pinned_revision(repo_id)
+    return _REGISTRY[repo_id].license
+
+
+def file_matches_pin(path: Path, pinned: PinnedFile) -> bool:
+    """True when *path* holds *pinned*: its size, and its sha256 where one is pinned. BLOCKING."""
+    if not path.is_file() or path.stat().st_size != pinned.size:
+        return False
+    return pinned.sha256 is None or _sha256_file(path) == pinned.sha256
+
+
 def cached_snapshot(repo_id: str) -> str | None:
     """The local directory holding every weight and load file of *repo_id* at its pin, else None; no network.
 
@@ -372,6 +492,20 @@ def verify_cached_model(repo_id: str, *, cache_dir: str | None = None) -> None:
             f"({sorted(pinned.weight_digests)}) were found in the local cache -- verification did not "
             "run. Refusing to treat an unverified download as safe."
         )
+    _verify_load_files(pinned, cache_dir)
+
+
+def _verify_load_files(pinned: PinnedModel, cache_dir: str | None) -> None:
+    """Every load file with a pinned sha256 must be cached and match it (#24022)."""
+    from huggingface_hub import try_to_load_from_cache  # noqa: PLC0415 -- optional/heavy at import time
+
+    for filename, expected_digest in pinned.load_file_digests.items():
+        local_path = try_to_load_from_cache(pinned.repo_id, filename, revision=pinned.revision, cache_dir=cache_dir)
+        if not isinstance(local_path, str) or _sha256_file(Path(local_path)) != expected_digest:
+            raise ModelIntegrityError(
+                f"{pinned.repo_id!r} revision {pinned.revision}: {filename} is missing or does not match its "
+                "pinned sha256. Refusing to load it."
+            )
 
 
 def load_verified(repo_id: str, *loaders: Callable[[str], T]) -> tuple[T, ...]:

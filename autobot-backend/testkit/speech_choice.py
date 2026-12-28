@@ -4,6 +4,8 @@
 # Author: mrveiss
 """Tests recognise speech on this host unless they say otherwise; a real install starts not configured (#24187)."""
 
+import sys
+
 import pytest
 
 
@@ -15,3 +17,6 @@ def local_speech_recognition(monkeypatch, tmp_path):
     # One test's take-over is not the next one's.
     record = tmp_path / "speech_recognition.taken_over"
     monkeypatch.setattr("voice_processing.providers.selection._record_path", lambda: record)
+    # CI holds no model cache; a test about a missing default model patches this itself.
+    if gate := sys.modules.get("media.audio.model_gate"):
+        monkeypatch.setattr(gate, "default_model_here", lambda: True)

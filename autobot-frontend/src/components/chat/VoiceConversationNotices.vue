@@ -8,6 +8,7 @@
 -->
 <template>
   <div class="flex flex-col gap-2">
+    <SpeechRecognitionNotice v-if="modeUsesRecognitionChoice() && !browserSpeechInUse()" />
     <BaseAlert v-if="error" variant="error" size="compact" :message="error" data-testid="voice-error" />
     <RealtimePriceNotice v-if="error && error === realtimePriceNotice" @follow="$emit('follow-link')" />
     <BaseAlert
@@ -51,7 +52,8 @@
 import { BaseAlert } from '@autobot/ui'
 import RealtimePriceNotice from '@/components/chat/RealtimePriceNotice.vue'
 import { realtimePriceNotice } from '@/composables/realtimePriceNotice'
-import { browserSpeechInUse } from '@/composables/browserSpeech'
+import SpeechRecognitionNotice from '@/components/speech/SpeechRecognitionNotice.vue'
+import { browserSpeechInUse, modeUsesRecognitionChoice } from '@/composables/browserSpeech'
 import { recordingRoute, type TranscriptionNotice } from '@/composables/transcriber/queuedTranscription'
 
 defineProps<{

@@ -25,6 +25,8 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
     </label>
     <p :id="micHintId" class="m-0 px-[var(--spacing-md)] pb-[var(--spacing-sm)] text-sm text-secondary">{{ $t('voice.micProcessing.hint') }}</p>
 
+    <SpeechRecognitionNotice v-if="modeUsesRecognitionChoice()" show-state />
+
     <!-- The browser's own recogniser may send speech to its vendor: only on the user's choice (#20094) -->
     <label class="voice-item">
       <input
@@ -191,6 +193,8 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
 import Icon from '@/components/ui/Icon.vue'
 import VoiceBundleInfo from '@/views/voice/VoiceBundleInfo.vue'
 import VoiceCloneTryOut from '@/components/settings/VoiceCloneTryOut.vue'
+import SpeechRecognitionNotice from '@/components/speech/SpeechRecognitionNotice.vue'
+import { modeUsesRecognitionChoice } from '@/composables/browserSpeech'
 import { ref, computed, onMounted, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useVoiceProfiles, type ConsentAttestation } from '@/composables/useVoiceProfiles'

@@ -54,6 +54,11 @@ def language_speech_model(language: str | None) -> LanguageSpeechModel | None:
     return LANGUAGE_SPEECH_MODELS.get(_LANGUAGE_ALIASES.get(code, code))
 
 
+def language_codes(language: str) -> list[str]:
+    """*language* and the other codes it arrives as."""
+    return [language, *sorted(alias for alias, code in _LANGUAGE_ALIASES.items() if code == language)]
+
+
 def is_language_speech_model(model_id: str) -> bool:
     return any(model.model_id == model_id for model in LANGUAGE_SPEECH_MODELS.values())
 
@@ -83,7 +88,12 @@ WHISPER_MODEL_SIZES: frozenset[str] = frozenset(
 #: Code embeddings, loaded by ``autobot-backend/code_embedding_generator.py``.
 CODE_EMBEDDING_MODEL = "microsoft/codebert-base"
 
-#: What install fetches into the service user's cache, and checks is there afterwards.
+#: The file, beside the settings files, that holds what speech recognition was chosen (#24187).
+SPEECH_CHOICE_FILE = "speech_recognition.json"
+#: Kept with the data: an earlier choice has been taken over, so a missing choice file means nothing is chosen.
+SPEECH_TAKEN_OVER_FILE = "speech_recognition.taken_over"
+#: What install fetches into the service user's cache, and checks is there afterwards. The speech model is among
+#: them only where recognition on this host is chosen (#24187).
 PREFETCHED_HF_MODELS: tuple[str, ...] = (SPEECH_TO_TEXT_MODEL, CODE_EMBEDDING_MODEL)
 
 
