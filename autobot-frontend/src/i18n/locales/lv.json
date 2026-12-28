@@ -5386,6 +5386,9 @@
       "hide": "Paslēpt detaļas",
       "openToApprove": "Pirms apstiprināšanas atveriet detaļas.",
       "label": "Pieprasījuma detaļas"
+    },
+    "requester": {
+      "named": "{id} (dēvē sevi: {name})"
     }
   }
 }

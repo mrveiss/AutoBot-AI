@@ -27,9 +27,13 @@ export type DecisionOutcome = 'done' | DecisionFailure<unknown>['outcome']
 /** Mirrors the backend's DESTRUCTIVE_APPROVAL_TYPES. */
 export const DESTRUCTIVE_APPROVAL_TYPES: readonly string[] = ['destructive_action', 'project_disposal']
 
-/** A request that runs an action or destroys something is approved only after its details were opened. */
+/** Types the backend carries out on approval, by type alone: the keys of `_ON_APPROVED` in
+ * `llc/services/approval_hooks.py`. `repo_tests/approval_type_lists_parity_23882_test.py` holds the two equal. */
+export const TYPES_RUN_ON_APPROVAL: readonly string[] = ['hire', 'budget_override', 'sprint_close']
+
+/** A request that runs something or destroys something is approved only after its details were opened. */
 export function needsDetails(type: string, content: Record<string, unknown> | null | undefined): boolean {
-  return DESTRUCTIVE_APPROVAL_TYPES.includes(type) || Boolean(content?.action)
+  return TYPES_RUN_ON_APPROVAL.includes(type) || DESTRUCTIVE_APPROVAL_TYPES.includes(type) || Boolean(content?.action)
 }
 
 /** The part of a decision body naming the version read; nothing for a backend that sends none. */

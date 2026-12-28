@@ -6019,6 +6019,9 @@
       "hide": "Masquer les détails",
       "openToApprove": "Ouvrez les détails avant d’approuver.",
       "label": "Détails de la demande"
+    },
+    "requester": {
+      "named": "{id} (se présente comme : {name})"
     }
   }
 }

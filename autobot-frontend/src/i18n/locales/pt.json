@@ -5731,6 +5731,9 @@
       "hide": "Ocultar detalhes",
       "openToApprove": "Abra os detalhes antes de aprovar.",
       "label": "Detalhes do pedido"
+    },
+    "requester": {
+      "named": "{id} (identifica-se como: {name})"
     }
   }
 }

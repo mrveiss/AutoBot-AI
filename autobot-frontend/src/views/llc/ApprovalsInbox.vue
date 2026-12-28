@@ -234,10 +234,11 @@ function formatType(val: string) {
   return val.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
 }
 
-// A request may carry a display label for its requester (#20521); the requester id itself is the verified `user:<id>`.
+// The id is the verified requester (`user:<id>`); a label is only what the request called itself (#20521).
 function requesterText(a: Approval): string {
-  const label = a.payload?.requested_label
-  return typeof label === 'string' && label ? label : a.requested_by_agent_id
+  const id = a.requested_by_agent_id
+  const name = a.payload?.requested_label
+  return typeof name === 'string' && name ? t('approvals.requester.named', { id, name }) : id
 }
 
 function openDecisionNote(id: string, decision: string) {
@@ -245,7 +246,7 @@ function openDecisionNote(id: string, decision: string) {
   decisionNote.value = ''
 }
 
-/** False when the request was not the one on screen; the typed note is then kept. */
+/** False when nothing was decided and the request may still be there; the typed note is then kept. */
 async function decide(id: string, decision: string, note?: string): Promise<boolean> {
   const next = new Set(processing.value)
   next.add(id)
@@ -282,8 +283,10 @@ async function onRefusal(id: string, err: unknown): Promise<boolean> {
   if (failure.outcome === 'settled') {
     showToast(t('approvals.version.settled'), 'warning')
     await fetchApprovals()
-  } else showToast(t('llcBrowser.approvals.decideError'), 'error')
-  return true
+    return true
+  }
+  showToast(t('llcBrowser.approvals.decideError'), 'error')
+  return false
 }
 
 async function submitWithNote(id: string) {

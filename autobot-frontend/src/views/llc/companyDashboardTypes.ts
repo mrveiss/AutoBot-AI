@@ -32,22 +32,25 @@ export interface PendingApproval {
   created_at: string
   issue_id: string | null
   type?: string
-  /** The request carries `context.action`: approving it runs something. */
-  runs_action?: boolean
+  /** What approving would act on; read by `needsDetails`, not shown on the card. */
+  payload?: Record<string, unknown>
+  /** A name the request gave itself. Unverified, unlike `requested_by`. */
+  requested_label?: string
   content_version?: string | null
 }
 
 /** The list sends `ApprovalResponse`, which has no title; name the row from what it does carry. */
 export function mapApproval(row: Versioned<components['schemas']['ApprovalResponse']>): PendingApproval {
-  const { title, requested_label: label, action } = row.payload ?? {}
+  const { title, requested_label: label } = row.payload ?? {}
   return {
     id: row.id,
     title: typeof title === 'string' && title ? title : (row.type ?? '').replace(/_/g, ' '),
-    requested_by: typeof label === 'string' && label ? label : row.requested_by_agent_id,
+    requested_by: row.requested_by_agent_id,
+    requested_label: typeof label === 'string' && label ? label : undefined,
     created_at: row.created_at,
     issue_id: null,
     type: row.type,
-    runs_action: Boolean(action),
+    payload: row.payload,
     content_version: row.content_version,
   }
 }

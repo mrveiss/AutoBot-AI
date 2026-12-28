@@ -6530,6 +6530,9 @@
       "hide": "Ocultar detalles",
       "openToApprove": "Abre los detalles antes de aprobar.",
       "label": "Detalles de la solicitud"
+    },
+    "requester": {
+      "named": "{id} (se identifica como: {name})"
     }
   }
 }

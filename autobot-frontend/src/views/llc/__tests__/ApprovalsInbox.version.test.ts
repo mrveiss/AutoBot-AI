@@ -23,7 +23,7 @@ import ApprovalsInbox from '../ApprovalsInbox.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
 const ROW = {
-  id: 'a1', type: 'hire', status: 'pending', requested_by_agent_id: 'agent-1', decided_by_agent_id: null,
+  id: 'a1', type: 'strategy', status: 'pending', requested_by_agent_id: 'agent-1', decided_by_agent_id: null,
   payload: { name: 'first' }, created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', decided_at: null,
   content_version: 'v1',
 }
@@ -117,6 +117,18 @@ describe('ApprovalsInbox approval versions (#23882)', () => {
     refuse(refusal({ message: 'm', content_version: 'v2', approval: NEW }))
     await flushPromises()
     expect((cards()[0].get('textarea').element as HTMLTextAreaElement).value).toBe('for the first')
+    wrapper.unmount()
+  })
+
+  it('keeps the typed note when the decision fails outright', async () => {
+    post.mockRejectedValue(new HttpError(500, 'boom'))
+    const { wrapper, button } = await show()
+    await button(en.llc.approvals.reject).trigger('click')
+    await wrapper.get('textarea').setValue('keep me')
+    await button(en.llc.approvals.confirm).trigger('click')
+    await flushPromises()
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('keep me')
+    expect(post).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 

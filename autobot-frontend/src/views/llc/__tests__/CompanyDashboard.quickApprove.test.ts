@@ -33,7 +33,7 @@ const Grid = defineComponent({
   setup: (_props, { slots }) => () => h('div', slots.widget?.({ widget: { type: 'company-approvals' } })),
 })
 const ROW = {
-  id: 'a1', type: 'hire', status: 'pending', requested_by_agent_id: 'agent-1', payload: { title: 'First' },
+  id: 'a1', type: 'strategy', status: 'pending', requested_by_agent_id: 'agent-1', payload: { title: 'First' },
   created_at: '2026-12-01T00:00:00Z', content_version: 'v1',
 }
 

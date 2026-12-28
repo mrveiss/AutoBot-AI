@@ -6521,6 +6521,9 @@
       "hide": "Details ausblenden",
       "openToApprove": "Öffne die Details, bevor du genehmigst.",
       "label": "Details der Anfrage"
+    },
+    "requester": {
+      "named": "{id} (nennt sich: {name})"
     }
   }
 }

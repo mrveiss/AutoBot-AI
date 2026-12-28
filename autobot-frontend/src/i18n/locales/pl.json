@@ -5366,6 +5366,9 @@
       "hide": "Ukryj szczegóły",
       "openToApprove": "Przed zatwierdzeniem otwórz szczegóły.",
       "label": "Szczegóły prośby"
+    },
+    "requester": {
+      "named": "{id} (przedstawia się jako: {name})"
     }
   }
 }

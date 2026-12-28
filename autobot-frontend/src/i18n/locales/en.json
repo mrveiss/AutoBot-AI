@@ -7451,6 +7451,9 @@
       "hide": "Hide details",
       "openToApprove": "Open the details before you approve.",
       "label": "Request details"
+    },
+    "requester": {
+      "named": "{id} (calls itself: {name})"
     }
   },
   "research": {

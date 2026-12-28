@@ -16,16 +16,20 @@ import AgentRunBadge from '@/components/llc/AgentRunBadge.vue'
 import { agentLabelMap } from '@/composables/llc/agentLabels'
 import { agentStatusColor, type RunDisplayStatus } from '@/composables/llc/llcStatus'
 import type { CompanyWidgetType } from '@/composables/dashboard/companyOsDashboard'
-import { DESTRUCTIVE_APPROVAL_TYPES } from '@/utils/approvalVersion'
+import { needsDetails } from '@/utils/approvalVersion'
 import type { BudgetInfo, CompanyDashboardData, PendingApproval } from '@/views/llc/companyDashboardTypes'
 
 const props = defineProps<{ type: CompanyWidgetType; data: CompanyDashboardData; changedIds?: string[]; approvingIds?: string[] }>()
 const emit = defineEmits<{ approve: [approvalId: string]; review: [] }>()
 
 // #23882: this card shows a title and a requester only. That is not enough to approve a request that
-// runs an action, is destructive, or changed since it was listed: those are decided in the inbox.
+// runs something, is destructive, or changed since it was listed: those are decided in the inbox.
 const needsReview = (a: PendingApproval) =>
-  Boolean(a.runs_action) || DESTRUCTIVE_APPROVAL_TYPES.includes(a.type ?? '') || (props.changedIds?.includes(a.id) ?? false)
+  needsDetails(a.type ?? '', a.payload) || (props.changedIds?.includes(a.id) ?? false)
+
+// The id is the verified requester; a label is only what the request called itself.
+const requester = (a: PendingApproval) =>
+  a.requested_label ? t('approvals.requester.named', { id: a.requested_by, name: a.requested_label }) : a.requested_by
 
 const RUN_VARIANT: Record<RunDisplayStatus, BadgeVariant> = { done: 'success', running: 'info', failed: 'error' }
 const RUN_LABEL_KEY: Record<RunDisplayStatus, string> = {
@@ -83,7 +87,7 @@ const runRows = computed(() =>
         >
           <div>
             <p class="text-sm font-medium text-autobot-text-primary">{{ approval.title }}</p>
-            <p class="text-xs text-autobot-text-muted">{{ $t('llc.dashboard.requestedBy', { name: approval.requested_by }) }} · {{ formatTime(approval.created_at) }}</p>
+            <p class="text-xs text-autobot-text-muted">{{ $t('llc.dashboard.requestedBy', { name: requester(approval) }) }} · {{ formatTime(approval.created_at) }}</p>
             <p v-if="changedIds?.includes(approval.id)" role="status" class="text-xs text-autobot-warning" data-testid="approval-changed">
               {{ $t('approvals.version.changed') }}
             </p>
