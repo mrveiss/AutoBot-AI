@@ -16,10 +16,16 @@ import AgentRunBadge from '@/components/llc/AgentRunBadge.vue'
 import { agentLabelMap } from '@/composables/llc/agentLabels'
 import { agentStatusColor, type RunDisplayStatus } from '@/composables/llc/llcStatus'
 import type { CompanyWidgetType } from '@/composables/dashboard/companyOsDashboard'
-import type { BudgetInfo, CompanyDashboardData } from '@/views/llc/companyDashboardTypes'
+import { DESTRUCTIVE_APPROVAL_TYPES } from '@/utils/approvalVersion'
+import type { BudgetInfo, CompanyDashboardData, PendingApproval } from '@/views/llc/companyDashboardTypes'
 
-const props = defineProps<{ type: CompanyWidgetType; data: CompanyDashboardData }>()
-const emit = defineEmits<{ approve: [approvalId: string] }>()
+const props = defineProps<{ type: CompanyWidgetType; data: CompanyDashboardData; changedIds?: string[]; approvingIds?: string[] }>()
+const emit = defineEmits<{ approve: [approvalId: string]; review: [] }>()
+
+// #23882: this card shows a title and a requester only. That is not enough to approve a request that
+// runs an action, is destructive, or changed since it was listed: those are decided in the inbox.
+const needsReview = (a: PendingApproval) =>
+  Boolean(a.runs_action) || DESTRUCTIVE_APPROVAL_TYPES.includes(a.type ?? '') || (props.changedIds?.includes(a.id) ?? false)
 
 const RUN_VARIANT: Record<RunDisplayStatus, BadgeVariant> = { done: 'success', running: 'info', failed: 'error' }
 const RUN_LABEL_KEY: Record<RunDisplayStatus, string> = {
@@ -78,8 +84,14 @@ const runRows = computed(() =>
           <div>
             <p class="text-sm font-medium text-autobot-text-primary">{{ approval.title }}</p>
             <p class="text-xs text-autobot-text-muted">{{ $t('llc.dashboard.requestedBy', { name: approval.requested_by }) }} · {{ formatTime(approval.created_at) }}</p>
+            <p v-if="changedIds?.includes(approval.id)" role="status" class="text-xs text-autobot-warning" data-testid="approval-changed">
+              {{ $t('approvals.version.changed') }}
+            </p>
           </div>
-          <BaseButton size="sm" variant="primary" @click="emit('approve', approval.id)">
+          <BaseButton v-if="needsReview(approval)" size="sm" variant="secondary" data-testid="approval-review" @click="emit('review')">
+            {{ $t('approvals.version.reviewInInbox') }}
+          </BaseButton>
+          <BaseButton v-else size="sm" variant="primary" :disabled="approvingIds?.includes(approval.id)" @click="emit('approve', approval.id)">
             {{ $t('llc.dashboard.approve') }}
           </BaseButton>
         </div>

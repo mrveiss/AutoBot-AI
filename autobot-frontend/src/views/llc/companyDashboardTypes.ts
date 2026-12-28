@@ -4,6 +4,8 @@
  * Company dashboard display shapes and the mappers from the backend rows (#9861, #11395).
  * Shared by CompanyDashboard (fetch, live events) and CompanyDashboardWidget (render).
  */
+import type { components } from '@/types/generated/api'
+import type { Versioned } from '@/utils/approvalVersion'
 import {
   runStatusToAgentStatus,
   runStatusToRunDisplayStatus,
@@ -29,6 +31,25 @@ export interface PendingApproval {
   requested_by: string
   created_at: string
   issue_id: string | null
+  type?: string
+  /** The request carries `context.action`: approving it runs something. */
+  runs_action?: boolean
+  content_version?: string | null
+}
+
+/** The list sends `ApprovalResponse`, which has no title; name the row from what it does carry. */
+export function mapApproval(row: Versioned<components['schemas']['ApprovalResponse']>): PendingApproval {
+  const { title, requested_label: label, action } = row.payload ?? {}
+  return {
+    id: row.id,
+    title: typeof title === 'string' && title ? title : (row.type ?? '').replace(/_/g, ' '),
+    requested_by: typeof label === 'string' && label ? label : row.requested_by_agent_id,
+    created_at: row.created_at,
+    issue_id: null,
+    type: row.type,
+    runs_action: Boolean(action),
+    content_version: row.content_version,
+  }
 }
 
 export interface BudgetInfo {

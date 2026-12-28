@@ -5,17 +5,37 @@
   WaitingForYou — what is waiting for the signed-in person to decide, whatever page started it
   (#20917). The rows come from the approvals store and each is one ApprovalEnvelope, the frame
   every approval surface shares. Removal proposals (destructive_action) stay with the cleanup
-  panel, which shows them with the files they concern.
+  panel, which shows them with the files they concern. A decision names the version that was read, and
+  a row that changed on screen waits until the person says they have read it (#23882).
 -->
 <script setup lang="ts">
-import { computed } from 'vue'
+import { BaseAlert } from '@autobot/ui'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ApprovalChangedNotice from '@/components/approvals/ApprovalChangedNotice.vue'
+import ApprovalDetails from '@/components/approvals/ApprovalDetails.vue'
 import ApprovalEnvelope from '@/components/approvals/ApprovalEnvelope.vue'
-import { useApprovalGatesStore } from '@/stores/useApprovalGatesStore'
+import { focusCard, useApprovalDetails, useApprovalVersions } from '@/composables/useApprovalVersions'
+import { useNotificationBus } from '@/composables/useNotificationBus'
+import { useApprovalGatesStore, type ApprovalVerb } from '@/stores/useApprovalGatesStore'
+import { needsDetails } from '@/utils/approvalVersion'
 
 const { t } = useI18n()
 const store = useApprovalGatesStore()
 const rows = computed(() => store.pending.filter((row) => row.approval_type !== 'destructive_action'))
+const versions = useApprovalVersions(() => rows.value)
+const details = useApprovalDetails(versions)
+const approveBlocked = (row: (typeof rows.value)[number]) => needsDetails(row.approval_type, row.context) && !details.wasOpened(row.id)
+const { showToast } = useNotificationBus()
+const reloadNeeded = ref(false)
+
+async function decide(id: string, verb: ApprovalVerb): Promise<void> {
+  const outcome = await store.decide(id, verb, versions.versionOf(id))
+  if (outcome === 'changed') await focusCard(`waiting-card-${id}`)
+  else if (outcome === 'reload') reloadNeeded.value = true
+  else if (outcome === 'settled') showToast(t('approvals.version.settled'), 'warning')
+  else if (outcome === 'failed') showToast(t('llcBrowser.approvals.decideError'), 'error')
+}
 
 function command(row: (typeof rows.value)[number]): string | null {
   const value = row.context?.command
@@ -26,18 +46,32 @@ function command(row: (typeof rows.value)[number]): string | null {
 <template>
   <section v-if="rows.length > 0" class="space-y-3 mb-6" data-testid="waiting-for-you">
     <h3 class="text-lg font-semibold text-autobot-text-primary">{{ t('approvals.inbox.waitingForYou') }}</h3>
+    <BaseAlert v-if="reloadNeeded" variant="warning" :message="t('approvals.version.reload')" data-testid="approval-reload" />
     <ApprovalEnvelope
       v-for="row in rows"
       :key="row.id"
       :title="row.title"
       :risk="row.risk_tier ?? undefined"
-      :deciding="store.deciding.has(row.id)"
+      :deciding="store.deciding.has(row.id) || versions.changed(row)"
+      :approve-blocked="approveBlocked(row)"
+      :approve-describedby="`waiting-reason-${row.id}`"
+      :id="`waiting-card-${row.id}`"
+      data-approval-card
+      tabindex="-1"
       :reject-label="row.source === 'workflow_step' ? t('approvals.inbox.skipStep') : undefined"
-      @approve="store.decide(row.id, 'approve')"
-      @reject="store.decide(row.id, 'reject')"
+      @approve="decide(row.id, 'approve')"
+      @reject="decide(row.id, 'reject')"
     >
+      <ApprovalChangedNotice v-if="versions.changed(row)" class="mb-2" :fields="versions.changedFields(row)" @read="details.read(row)" />
       <p v-if="row.description" class="text-autobot-text-secondary">{{ row.description }}</p>
       <code v-if="command(row)" class="block mt-2 text-sm text-autobot-text-primary">{{ command(row) }}</code>
+      <ApprovalDetails
+        class="mt-2"
+        :open="details.isOpen(row)"
+        :content="{ approval_type: row.approval_type, risk_tier: row.risk_tier, context: row.context }"
+        @toggle="details.toggle(row.id)"
+      />
+      <p v-if="approveBlocked(row)" :id="`waiting-reason-${row.id}`" class="mt-1 text-sm text-autobot-text-secondary">{{ t('approvals.details.openToApprove') }}</p>
     </ApprovalEnvelope>
   </section>
 </template>

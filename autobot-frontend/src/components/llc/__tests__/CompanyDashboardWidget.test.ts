@@ -29,6 +29,21 @@ describe('CompanyDashboardWidget', () => {
     expect(wrapper.emitted('approve')).toEqual([['a1']])
   })
 
+  it.each([
+    ['a destructive type', { type: 'project_disposal' }, []],
+    ['a request that runs an action', { type: 'hire', runs_action: true }, []],
+    ['a request that changed', { type: 'hire' }, ['a1']],
+  ])('sends %s to the inbox instead of approving it here (#23882)', async (_name, extra, changedIds) => {
+    const approval = { id: 'a1', title: 'T', requested_by: 'ceo', created_at: '', issue_id: null, ...extra }
+    const wrapper = mount(CompanyDashboardWidget, {
+      props: { type: 'company-approvals', data: { ...EMPTY, approvals: [approval] }, changedIds },
+      global: { plugins: [i18n] },
+    })
+    await wrapper.find('button').trigger('click')
+    expect(wrapper.emitted('review')).toHaveLength(1)
+    expect(wrapper.emitted('approve')).toBeUndefined()
+  })
+
   it('colours a budget bar from tokens by how much is spent', () => {
     const bar = render('company-budget', { budgets: [{ label: 'x', spent: 95, total: 100 }] }).find('.h-2.rounded-full.transition-all')
     expect(bar.classes()).toContain('bg-autobot-error')
