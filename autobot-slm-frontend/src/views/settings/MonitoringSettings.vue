@@ -14,6 +14,7 @@ import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SettingConflictAlert from '@/components/common/SettingConflictAlert.vue'
 import { getGrafanaUrl, getPrometheusUrl } from '@/config/ssot-config'
+import { readMonitoringService } from '@/utils/monitoringServices'
 import { fillFromSettings, listSettings, StaleSettingError, upsertSetting } from '@/utils/slmSettingsApi'
 
 const logger = createLogger('MonitoringSettings')
@@ -89,11 +90,7 @@ async function deployMonitoringRole(): Promise<void> {
 
 async function testPrometheusConnection(): Promise<void> {
   try {
-    // Prometheus is a separate service, not the SLM or autobot backend: it has
-    // its own origin, no SLM bearer token applies, and its liveness endpoint is
-    // deliberately unauthenticated. Neither canonical client can address it.
-    // eslint-disable-next-line no-restricted-syntax
-    const response = await fetch(`${getPrometheusUrl()}/-/healthy`)
+    const response = await readMonitoringService(`${getPrometheusUrl()}/-/healthy`)
     if (response.ok) {
       success.value = t('settings.monitoringSettings.prometheusConnected')
       setTimeout(() => { success.value = null }, 3000)
@@ -108,10 +105,7 @@ async function testPrometheusConnection(): Promise<void> {
 
 async function testGrafanaConnection(): Promise<void> {
   try {
-    // Grafana, same reasoning as the Prometheus probe above: a different
-    // service on a different origin, outside both canonical clients' scope.
-    // eslint-disable-next-line no-restricted-syntax
-    const response = await fetch(`${getGrafanaUrl()}/api/health`)
+    const response = await readMonitoringService(`${getGrafanaUrl()}/api/health`)
     if (response.ok) {
       success.value = t('settings.monitoringSettings.grafanaConnected')
       setTimeout(() => { success.value = null }, 3000)
