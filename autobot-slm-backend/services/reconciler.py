@@ -1154,10 +1154,9 @@ class ReconcilerService:
     ) -> tuple[bool, str | None]:
         """Restart a systemd service on a remote node via Ansible playbook.
 
-        A timed-out run comes back `success=False` (#14524), so this always
-        returns False for it too -- what makes the timeout safe for both
-        callers (`_remediate_node`, `_remediate_failed_service`) to advance
-        their attempt counters toward escalation instead of resetting.
+        A timed-out run comes back `success=False` (#14524), so this returns False for it too, and both
+        callers (`_remediate_node`, `_remediate_failed_service`) advance their attempt counters toward
+        escalation instead of resetting. So does a restart refused because of a running copy (#23746).
 
         `timeout_s` is REQUIRED, not defaulted (review, round 2): the two
         callers restart very different shapes of unit -- `_remediate_node`
@@ -1169,15 +1168,14 @@ class ReconcilerService:
         """
         try:
             from services.playbook_executor import get_playbook_executor
+            from services.service_restart import refuse_blocked_action
 
+            refuse_blocked_action(None, "restart", [service_name])  # a node's ID does not say which machine it is
             executor = get_playbook_executor()
             result = await executor.execute_playbook(
                 playbook_name="manage-service.yml",
                 limit=[hostname],
-                extra_vars={
-                    "service_name": service_name,
-                    "service_action": "restarted",
-                },
+                extra_vars={"service_name": service_name, "service_action": "restarted"},
                 timeout_s=timeout_s,
             )
             return log_restart_result(service_name, hostname, timeout_s, result)

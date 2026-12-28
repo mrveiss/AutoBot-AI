@@ -7,7 +7,8 @@ halfway leaves files of two versions (#23741). Until it ends, this module knows 
 
 * a second sync into the directory is refused, and so is a snapshot of it;
 * a restore waits for it, and so does a restart of a service that runs from it;
-* our own restart waits for every copy, since systemd stops them together with this process.
+* our own restart waits for every copy, since systemd stops them together with this process;
+* a start or restart of such a service that a person or the reconciler asks for is refused.
 
 A snapshot and a restart take the directory in the same way, so no copy starts while they run.
 
@@ -20,12 +21,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-from typing import AsyncIterator, Awaitable, Callable, Dict, Iterable, List, Sequence, Tuple
+from typing import AsyncIterator, Awaitable, Callable, Dict, Iterable, List, Mapping, Sequence, Tuple
 
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.network_utils import is_local_ip
 from autobot_shared.subprocess_reap import GRACE_SECONDS, communicate_or_kill, kill_and_reap
 from services.deployed_dir_resolver import get_release_component_dir
+from services.service_restart import ServiceActionRefused, check_service_actions_with
 
 logger = get_logger(__name__)
 
@@ -102,10 +105,11 @@ class CopyInProgress(RuntimeError):
 
 
 class _Use:
-    """One use of a directory: what it is, its process if it has one, and whether it has ended."""
+    """One use of a directory: what it is, whether it writes, its process if it has one, whether it has ended."""
 
-    def __init__(self, what: str) -> None:
+    def __init__(self, what: str, writes: bool = False) -> None:
         self.what = what
+        self.writes = writes
         self.proc: asyncio.subprocess.Process | None = None
         self.ended = asyncio.Event()
 
@@ -136,10 +140,16 @@ def _end(tree: str, use: _Use) -> None:
     use.ended.set()
 
 
+def _user_of(tree: object) -> str | None:
+    """What uses *tree* now, or None."""
+    use = _IN_USE.get(_key(tree)) or _IN_USE.get(_EVERY_TREE)
+    return None if use is None else use.what
+
+
 def copy_in_progress(tree: object) -> str | None:
     """Why nothing else may write or read *tree* now, or None."""
-    use = _IN_USE.get(_key(tree)) or _IN_USE.get(_EVERY_TREE)
-    return None if use is None else f"{use.what} is still using this directory; try again when it has ended"
+    what = _user_of(tree)
+    return None if what is None else f"{what} is still using this directory; try again when it has ended"
 
 
 async def _to_the_end(proc: asyncio.subprocess.Process) -> Tuple[bytes, bytes]:
@@ -161,7 +171,7 @@ async def copy_tree(
     """
     if why := copy_in_progress(tree):
         raise CopyInProgress(f"not started: {why}")
-    key, use = _key(tree), _Use(what)
+    key, use = _key(tree), _Use(what, writes=runs_on)
     _IN_USE[key] = use
     try:
         use.proc = await asyncio.create_subprocess_exec(
@@ -188,7 +198,7 @@ async def _stopped(use: _Use) -> bool:
 
 
 def _how_it_ended(use: _Use) -> str:
-    if use.proc is None:
+    if not use.writes:
         return "ended"
     returncode = use.proc.returncode
     return "ended; files copied completely" if returncode == 0 else f"failed (rc={returncode}); {NOT_COMPLETE}"
@@ -215,7 +225,7 @@ async def end_running_copies(trees: Iterable[object] | None, steps: List[str]) -
                 stuck.append(use)
             how = "stopped" if stopped else "could not be stopped"
             logger.error("%s did not end within %ss: %s", use.what, COPY_WAIT_S, how)
-            steps.append(f"{use.what}: {how} after {COPY_WAIT_S}s; {NOT_COMPLETE}")
+            steps.append(f"{use.what}: {how} after {COPY_WAIT_S}s" + (f"; {NOT_COMPLETE}" if use.writes else ""))
 
 
 @contextlib.asynccontextmanager
@@ -235,3 +245,28 @@ async def restart_window(components: Iterable[str], restarts_us: bool, steps: Li
     finally:
         for tree in taken:
             _end(tree, use)
+
+
+def refuse_actions_during_copies(units_of: Mapping[str, Sequence[str]], own_unit: str) -> None:
+    """From now on, refuse a service action on this machine that would meet a running copy (#23746).
+
+    *units_of* names the units that run from each component. Stopping one is harmless to a copy, but anything that
+    ends *own_unit*, the unit of this process, ends every copy. A copy that starts later is not held back: the
+    deploy that makes it restarts the services itself.
+    """
+
+    def check(host: str | None, action: str, units: Sequence[str]) -> None:
+        if not _IN_USE:
+            return
+        names = {unit.removesuffix(".service") for unit in units}
+        ends_us = own_unit in names and action in ("stop", "restart")
+        if not ends_us and action not in ("start", "restart"):
+            return
+        if host is not None and not is_local_ip(host):
+            return
+        trees = [get_release_component_dir(name) for name, its_units in units_of.items() if names & set(its_units)]
+        in_use = [use.what for use in _IN_USE.values()] if ends_us else [w for t in trees if (w := _user_of(t))]
+        if in_use:
+            raise ServiceActionRefused(f"not done now: {in_use[0]} is still running; try again when it has ended")
+
+    check_service_actions_with(check)

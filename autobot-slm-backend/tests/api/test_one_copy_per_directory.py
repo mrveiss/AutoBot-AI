@@ -271,3 +271,158 @@ def test_a_transfer_from_another_machine_has_a_limit_of_its_own():
         assert _run(code_sync._rsync_component("user", "node", "/src", "autobot-backend", [], "/key")) == (True, "")
     assert f"--timeout={_tree_copies.COPY_STALL_S}" in seen
     assert f"ConnectTimeout={_tree_copies.COPY_STALL_S}" in seen[seen.index("-e") + 1]
+
+
+# --- a start or restart that somebody asks for ----------------------------------------------------------------------
+
+_UNITS = {"autobot-backend": ["unit-a"], "autobot-slm-backend": ["own-unit"], "autobot-frontend": ["nginx"]}
+
+
+class _Refused(RuntimeError):
+    """Stands in for ``ServiceActionRefused``: this directory's conftest stubs its module."""
+
+
+def _action_check(monkeypatch):
+    """The check that ``refuse_actions_during_copies`` registers with the restart executor."""
+    registered: list = []
+    monkeypatch.setattr(_tree_copies, "check_service_actions_with", registered.append)
+    monkeypatch.setattr(_tree_copies, "ServiceActionRefused", _Refused)
+    monkeypatch.setattr(_tree_copies, "is_local_ip", lambda host: host == "here")
+    _tree_copies.refuse_actions_during_copies(_UNITS, "own-unit")
+    (check,) = registered
+    return check
+
+
+@pytest.mark.parametrize(
+    ("host", "action", "unit", "refused"),
+    [
+        ("here", "restart", "unit-a", True),
+        ("here", "start", "unit-a.service", True),
+        (None, "restart", "unit-a", True),  # not known which machine it is
+        ("elsewhere", "restart", "unit-a", False),
+        ("here", "stop", "unit-a", False),
+        ("here", "status", "unit-a", False),
+        ("here", "restart", "nginx", False),  # runs from another directory
+        ("here", "restart", "own-unit", True),  # ends this process, and with it every copy
+        ("here", "stop", "own-unit", True),
+        ("elsewhere", "restart", "own-unit", False),
+    ],
+)
+def test_an_asked_for_restart_that_would_meet_a_copy_is_refused(tmp_path, monkeypatch, host, action, unit, refused):
+    check = _action_check(monkeypatch)
+
+    async def scenario():
+        go = await _start_copy(tmp_path, "autobot-backend")
+        try:
+            check(host, action, [unit])
+            return None
+        except _Refused as why:
+            return str(why)
+        finally:
+            go.touch()
+            await _drain()
+
+    said = _run(scenario())
+    assert (said is not None) is refused
+    if refused:
+        assert "rsync of autobot-backend is still running" in said
+    check(host, action, [unit])  # contrast: nothing is refused once the copy has ended
+
+
+# --- the callers in code_sync ---------------------------------------------------------------------------------------
+
+
+def test_a_restore_past_its_limit_is_waited_for_by_the_restart_of_its_component(tmp_path, monkeypatch):
+    """The real restore and the real component restart: no ``systemctl`` runs while the restore still writes."""
+    go, steps, restarts = tmp_path / "go", [], []
+
+    async def spawn(*cmd, **kwargs):
+        if "rsync" in str(cmd[0]):
+            return await _REAL_SUBPROCESS_EXEC(sys.executable, "-c", _CHILD, str(go), "0", **kwargs)
+        restarts.append((cmd, bool(_tree_copies._IN_USE)))
+        return AsyncMock(returncode=0, communicate=AsyncMock(return_value=(b"", b"")))
+
+    (tmp_path / "snap").mkdir()
+    restore = code_sync._restore_component_snapshot
+    monkeypatch.setitem(restore.__globals__, "_SNAPSHOT_RESTORE_TIMEOUT_S", 0.05)
+    monkeypatch.setitem(restore.__globals__, "get_release_component_dir", lambda component: str(tmp_path / component))
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(code_sync, "_COMPONENT_SERVICES", {"autobot-backend": ["unit-a"]})
+    monkeypatch.setattr(code_sync, "record_backend_start", AsyncMock())
+
+    async def scenario():
+        restored = await restore("autobot-backend", str(tmp_path / "snap"), steps)
+        restart = asyncio.ensure_future(code_sync._restart_component_services("autobot-backend", steps))
+        while not any("waiting for" in step for step in steps):
+            await asyncio.sleep(0)
+        before = list(restarts)
+        go.touch()
+        await restart
+        return restored, before
+
+    assert _run(scenario()) == (False, [])
+    assert restarts, "the restart runs once the restore has ended"
+
+
+def test_the_guard_against_new_jobs_is_armed_while_our_own_restart_waits(monkeypatch):
+    seen: list = []
+
+    @contextlib.asynccontextmanager
+    async def window(*_args):
+        seen.append(code_sync._restart_is_pending())
+        raise OSError("the wait failed")
+        yield
+
+    monkeypatch.setattr(code_sync, "restart_window", window)
+    with pytest.raises(OSError):
+        _run(code_sync._restart_component_services("autobot-slm-backend", [], services=["own-unit"]))
+    assert seen == [True]
+    assert code_sync._restart_is_pending() is False, "a failed restart must not block every later job"
+
+
+def test_the_full_update_of_this_machine_starts_after_the_running_copies(monkeypatch):
+    order: list = []
+
+    async def ended(trees, _steps):
+        order.append(("wait", trees))
+
+    async def update(*_args, **_kwargs):
+        order.append("update")
+        return {"success": True, "output": ""}
+
+    monkeypatch.setattr(code_sync, "end_running_copies", ended)
+    monkeypatch.setattr(code_sync, "run_update_all_nodes", update)
+    monkeypatch.setattr(code_sync, "_colocated_node_ids", AsyncMock(return_value=["n"]))
+    monkeypatch.setattr(code_sync, "restart_cut_the_wait", lambda *_args: True)
+    _run(code_sync._ansible_self_update("n"))
+    assert order == [("wait", None), "update"]
+
+
+def test_the_self_sync_restarts_inside_the_window_and_writes_what_it_waited_for_first(monkeypatch):
+    order: list = []
+
+    @contextlib.asynccontextmanager
+    async def window(components, restarts_us, steps):
+        steps.append("waiting for a copy")
+        order.append((tuple(components), restarts_us))
+        yield
+        order.append("over")
+
+    async def write(_job_id, _node_id, *, message):
+        order.append(message)
+
+    async def restart(unit):
+        order.append(unit)
+
+    monkeypatch.setattr(code_sync, "restart_window", window)
+    monkeypatch.setattr(code_sync, "_update_node_state_db", write)
+    monkeypatch.setattr(code_sync, "_restart_slm_service", restart)
+    connection = ("127.0.0.1", "svc", "/src")
+    monkeypatch.setattr(code_sync, "_fetch_code_source_connection_info", AsyncMock(return_value=connection))
+    monkeypatch.setattr(code_sync, "_rsync_slm_sources", AsyncMock(return_value=True))
+    monkeypatch.setattr(code_sync, "_install_slm_pip_dependencies", AsyncMock(return_value=False))
+    monkeypatch.setattr(code_sync, "_build_slm_frontend", AsyncMock(return_value=True))
+    monkeypatch.setattr(code_sync, "_mark_slm_node_up_to_date", AsyncMock())
+    with patch("autobot_shared.network_utils.is_local_ip", return_value=True):
+        _run(code_sync._sync_slm_from_code_source("n", "job"))
+    assert order == [((), True), "waiting for a copy", "autobot-slm-backend", "nginx", "over"]

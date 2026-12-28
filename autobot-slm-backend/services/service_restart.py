@@ -39,7 +39,7 @@ import logging
 import shlex
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Sequence, Tuple
+from typing import Callable, Sequence, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -154,6 +154,30 @@ def systemctl_remote_command(
     return f"{reset}{sudo} systemctl {action}{flags} -- {quoted}{tail}"
 
 
+class ServiceActionRefused(RuntimeError):
+    """The action may not run now. ``operator_message`` is the reason, written for the person who asked for it."""
+
+    @property
+    def operator_message(self) -> str:
+        return str(self)
+
+
+#: Checks that may refuse a service action, each called with (host or None, action, units). A layer above registers
+#: here what this one cannot know, such as a copy that is still writing the files a service runs from (#23746).
+_ACTION_CHECKS: list[Callable[[str | None, str, Sequence[str]], None]] = []
+
+
+def check_service_actions_with(check: Callable[[str | None, str, Sequence[str]], None]) -> None:
+    """Call *check* before every service action; it raises ``ServiceActionRefused`` to stop one."""
+    _ACTION_CHECKS.append(check)
+
+
+def refuse_blocked_action(host: str | None, action: str, units: Sequence[str]) -> None:
+    """Raise ``ServiceActionRefused`` when *action* may not run on *units* now (*host* None: not known)."""
+    for check in _ACTION_CHECKS:
+        check(host, action, units)
+
+
 async def run_systemctl_over_ssh(
     ssh_base_cmd: list,
     action: str,
@@ -173,6 +197,7 @@ async def run_systemctl_over_ssh(
     (the unification of the `-n` flag, the timeout and that contract is #17455's decision).
     `action` is allowlisted and each unit validated and `shlex.quote`d (#18359), so a bad value
     raises ValueError before anything is spawned. `tolerate_failure` appends exactly ` || true`.
+    A registered check can refuse the action with `ServiceActionRefused` (#23746).
     """
     remote_cmd = systemctl_remote_command(
         action,
@@ -181,6 +206,7 @@ async def run_systemctl_over_ssh(
         tolerate_failure=tolerate_failure,
         no_pager=no_pager,
     )
+    refuse_blocked_action(ssh_base_cmd[-1].rpartition("@")[2], action, units)
     ssh_cmd = [*ssh_base_cmd, remote_cmd]
     process = await asyncio.create_subprocess_exec(
         *ssh_cmd,
@@ -262,6 +288,9 @@ async def run_ansible_service_action(
 
     except asyncio.TimeoutError:
         return False, f"Timeout waiting for {action} to complete"
+    except ServiceActionRefused as refused:
+        logger.warning("Service %s %s on %s: %s", service_name, action, node.hostname, refused)
+        return False, refused.operator_message
     except Exception as e:
         logger.exception("Service action error: %s", e)
         return False, "Service action failed"

@@ -33,7 +33,7 @@ def test_a_sudo_command_is_ended_by_root_before_its_caller_gives_up(seconds):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("returncode", "timed_out"), [(124, True), (137, True), (1, False), (0, False)])
+@pytest.mark.parametrize(("returncode", "timed_out"), [(124, True), (137, True), (-9, True), (1, False), (0, False)])
 async def test_the_end_that_root_made_is_a_timeout_for_the_caller_too(returncode, timed_out):
     child = MagicMock(returncode=returncode, communicate=AsyncMock(return_value=(b"out", b"")))
     if timed_out:

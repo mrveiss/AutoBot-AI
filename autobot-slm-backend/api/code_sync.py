@@ -47,6 +47,8 @@ from api._tree_copies import (
     COPIED_COMPLETELY,
     NOT_COMPLETE,
     copy_tree,
+    end_running_copies,
+    refuse_actions_during_copies,
     remote_copy_args,
     restart_window,
 )
@@ -1734,6 +1736,7 @@ def _restart_is_pending() -> bool:
 #: #16025: read from the role manifests; services/manifest_units.py holds which roles each component restarts, in order.
 #: Restarts tolerate a unit the node does not have. The second table: roles whose units no loaded manifest names.
 _COMPONENT_SERVICES, _COMPONENT_UNIT_GAPS = component_restart_table(_SELF_SERVICE_NAME)
+refuse_actions_during_copies(_COMPONENT_SERVICES, _SELF_SERVICE_NAME)
 
 
 # _deploy_constraints_dir and _deploy_repo_root_requirements live in
@@ -2274,17 +2277,16 @@ async def _restart_component_services(component: str, steps: List[str], services
         services = _COMPONENT_SERVICES.get(component, [])
     # Every component a restarted unit runs from: the shared library's own list names other components' units.
     run_from = [name for name, units in _COMPONENT_SERVICES.items() if set(units) & set(services)]
-    async with restart_window([component, *run_from], _SELF_SERVICE_NAME in services, steps):
-        await record_backend_start(services)  # #17421: the new backend reads the old one's start time
-        if component in _SELF_KILLING_COMPONENTS:
-            _restart_pending = True  # #11437: this chain restarts autobot-slm-backend itself; reject new resolve jobs
-        await _restart_units(services, steps)
-
-    # #11460 review: reaching this line means the self-restart did NOT land
-    # (systemctl restart of our own unit blocks until this process dies, so a
-    # successful self-restart never returns here). Disarm the guard, or every
-    # future resolve would 409 forever after a failed restart chain.
-    _restart_pending = False
+    if component in _SELF_KILLING_COMPONENTS:
+        _restart_pending = True  # #11437: this chain restarts autobot-slm-backend itself; reject new resolve jobs
+    try:
+        async with restart_window([component, *run_from], _SELF_SERVICE_NAME in services, steps):
+            await record_backend_start(services)  # #17421: the new backend reads the old one's start time
+            await _restart_units(services, steps)
+    finally:
+        # #11460 review: reaching this line means the self-restart did NOT land (it blocks until this process
+        # dies). Disarm the guard, or every future resolve would 409 forever after a failed restart chain.
+        _restart_pending = False
 
 
 async def _restart_units(services: List[str], steps: List[str]) -> None:
@@ -2519,10 +2521,8 @@ async def _restart_dependents_with_health(component: str, snapshot: Optional[str
     dependents = _COMPONENT_SERVICES.get(component, [])
     others = await installed_units([s for s in dependents if s != _SELF_SERVICE_NAME], steps)
     await _restart_component_services(component, steps, services=others)
-    # The chain is still in flight — its final step (or a rollback) restarts our
-    # own unit. Keep the #11437 guard armed through the verification window (the
-    # surviving return above disarmed it, #11460) so resolve jobs accepted while
-    # we poll aren't killed mid-run by the upcoming self-restart.
+    # The chain is still in flight: its final step (or a rollback) restarts our own unit. Arm the #11437 guard again
+    # (the return above disarmed it, #11460), so no resolve job accepted while we poll is killed by that restart.
     self_restart_ahead = _SELF_SERVICE_NAME in dependents
     if self_restart_ahead:
         _restart_pending = True
@@ -2543,9 +2543,8 @@ async def _restart_dependents_with_health(component: str, snapshot: Optional[str
         steps.append(f"post-sync: unhealthy dependents after {component} restart: {', '.join(unhealthy)}")
         await _rollback_component(component, snapshot, steps, None)
         steps.append("post-sync: rolled back to last-known-good")
-        # Still alive ⇒ no self-restart landed (rollback restarted us last and
-        # failed, or errored before restarting). Disarm so recovery resolves
-        # aren't 409-blocked forever (#11460).
+        # Still alive ⇒ no self-restart landed (the rollback's failed, or it errored before it). Disarm, so
+        # recovery resolves aren't 409-blocked forever (#11460).
         _restart_pending = False
         return False
     if self_restart_ahead:
@@ -3031,7 +3030,9 @@ async def _sync_slm_from_code_source(node_id: str, job_id: str) -> None:
     await _mark_slm_node_up_to_date(db_service, node_id)
 
     # --- Phase 4: restart services ---
-    async with restart_window((), True, []):  # #23746: our restart would cut any running copy off
+    async with restart_window((), True, reconcile_steps):  # #23746: our restart would cut any running copy off
+        if reconcile_steps:
+            await _update_node_state_db(job_id, node_id, message="; ".join(reconcile_steps))
         await _restart_slm_service("autobot-slm-backend")
         await _restart_slm_service("nginx")
     logger.info("SLM self-sync complete and services restarted")
@@ -3208,6 +3209,7 @@ async def _ansible_self_update(node_id: str, on_failure: Optional[Callable[[str]
     executor = get_playbook_executor()
     limit = [ARCHIVE_BUILD_HOST, *await _colocated_node_ids(node_id)]
     try:
+        await end_running_copies(None, [])  # #23746: the run restarts this SLM, which would cut a copy off
         result = await run_update_all_nodes(
             executor, node_id, limit, True, resume_after_restart=True, detach=True, must_run=[node_id]
         )

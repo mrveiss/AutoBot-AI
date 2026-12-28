@@ -46,6 +46,7 @@ from services.journal_fetch import JournalFetchTimeout, build_journal_command, f
 from services.service_restart import (
     build_service_ssh_cmd,
     fetch_failure_diagnostics,
+    refuse_blocked_action,
     restart_service_list,
     restart_slm_services,
     run_ansible_service_action,
@@ -474,18 +475,17 @@ async def _perform_port_aware_restart(node: Node, service_name: str, port: int |
     For others: regular restart.
     """
     if port:
-        # Stop service first
+        try:  # asked before the stop, so that a refused start does not leave the service stopped (#23746)
+            refuse_blocked_action(node.ip_address, "start", [service_name])
+        except RuntimeError as refused:
+            return False, str(refused)
         await run_ansible_service_action(node, service_name, "stop")
         # Small delay to let port release
         await asyncio.sleep(1)
-        # Kill any orphan processes on the port
         await _kill_orphan_on_port(node, port)
-        # Small delay after kill
         await asyncio.sleep(1)
-        # Start the service
         return await run_ansible_service_action(node, service_name, "start")
     else:
-        # Regular restart for services without known ports
         return await run_ansible_service_action(node, service_name, "restart")
 
 

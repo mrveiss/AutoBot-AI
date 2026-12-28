@@ -31,7 +31,8 @@ _READ_CHUNK_BYTES = 64 * 1024
 #: Seconds between the two signals of the ``timeout`` that :func:`sudo_argv_within` runs as root.
 _ROOT_KILL_AFTER_S = 5
 #: The exit codes of that ``timeout`` when it ended the command: with SIGTERM, or with SIGKILL after it.
-_STOPPED_BY_ROOT_TIMEOUT = (124, 137)
+#: ``sudo`` passes the second on by ending itself with the same signal, which reads as -9 here.
+_STOPPED_BY_ROOT_TIMEOUT = (124, 137, -9)
 
 
 def sudo_argv_within(seconds: float, *command: str) -> list[str]:

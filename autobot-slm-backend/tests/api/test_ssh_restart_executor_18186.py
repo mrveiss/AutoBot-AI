@@ -14,6 +14,7 @@ import asyncio
 import importlib
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import create_autospec
 
 import pytest
@@ -181,3 +182,22 @@ def test_the_executor_no_longer_accepts_a_raw_shell_suffix():
     import inspect
 
     assert "shell_suffix" not in inspect.signature(service_restart.run_systemctl_over_ssh).parameters
+
+
+def test_a_check_can_refuse_an_action_before_anything_is_spawned(monkeypatch):
+    """#23746: the executor asks with the host, the action and the units, and the caller passes the reason on."""
+    seen, asked = _install(monkeypatch), []
+
+    def check(*question):
+        asked.append(question)
+        raise service_restart.ServiceActionRefused("a copy is running")
+
+    monkeypatch.setattr(service_restart, "_ACTION_CHECKS", [])
+    service_restart.check_service_actions_with(check)
+    monkeypatch.setattr(service_restart, "is_compose_node", lambda _node: False)
+    monkeypatch.setattr(service_restart, "build_service_ssh_base_cmd", lambda _node: _BASE)
+    node = SimpleNamespace(hostname="h")
+    answer = asyncio.run(service_restart.run_ansible_service_action(node, "unit-a", "restart"))
+    assert answer == (False, "a copy is running")
+    assert asked == [("h", "restart", ["unit-a"])]
+    assert "argv" not in seen, "nothing was spawned"

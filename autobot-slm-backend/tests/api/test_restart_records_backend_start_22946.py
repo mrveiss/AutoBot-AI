@@ -72,3 +72,25 @@ async def test_another_service_is_passed_to_the_recorder_which_skips_it(calls) -
     finally:
         sync_restart._probe_and_record = sync_restart_probe
     assert probed == [], "a non-backend service must not be probed"
+
+
+async def test_a_refused_start_does_not_leave_the_service_stopped(monkeypatch):
+    """#23746: a service with a known port is stopped and started again, so the start is asked about first."""
+
+    def refuse(host, action, units):
+        raise RuntimeError(f"{action} of {units[0]} on {host}: a copy is running")
+
+    ran: list = []
+
+    async def act(*_args):
+        ran.append(_args)
+        return True, "done"
+
+    monkeypatch.setattr(_services_api, "refuse_blocked_action", refuse)
+    monkeypatch.setattr(_services_api, "run_ansible_service_action", act)
+    node = SimpleNamespace(ip_address="node.example.test")
+
+    answer = await _services_api._perform_port_aware_restart(node, "unit-a", 1)
+
+    assert answer == (False, "start of unit-a on node.example.test: a copy is running")
+    assert ran == []
