@@ -37,9 +37,9 @@
       variant="info"
     >
       <template #actions>
-        <button @click="refreshData" class="btn-link" :disabled="loading">
+        <BaseButton variant="secondary" size="sm" @click="refreshData" :disabled="loading">
           {{ $t('analytics.codeQuality.refresh') }}
-        </button>
+        </BaseButton>
       </template>
     </EmptyState>
 

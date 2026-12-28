@@ -164,6 +164,7 @@ const getTabCount = (tabId: string): number => {
 }
 </script>
 
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
 <style scoped>
 .code-intelligence-section h3 {
   display: flex;
@@ -243,8 +244,8 @@ const getTabCount = (tabId: string): number => {
 }
 
 .code-intel-tabs .tab-btn.active {
-  color: var(--color-info-dark);
-  border-bottom-color: var(--color-info-dark);
+  color: var(--text-primary);
+  border-bottom-color: var(--info-fg);
 }
 
 .code-intel-tabs .tab-count {
@@ -255,8 +256,8 @@ const getTabCount = (tabId: string): number => {
 }
 
 .code-intel-tabs .tab-btn.active .tab-count {
-  background: rgba(99, 102, 241, 0.2);
-  color: var(--color-info-dark);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
 .code-intel-tabs .tabs-content {
