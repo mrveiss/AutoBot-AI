@@ -33,7 +33,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.partial_search import settle_search
 from constants.threshold_constants import CategoryDefaults
-from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_in_answer, one_place_per_text
+from knowledge.identical_passages import fetch_size, one_place_in_answer, one_place_per_text
 from knowledge.root_read import admin_read_audit
 from knowledge.schemas import KnowledgeSearchResponse
 from knowledge.search_filters import (
@@ -164,7 +164,7 @@ async def _execute_kb_search(
     #16665: results are filtered to what *user_id* may see before returning,
     an explicit admin read (is_admin) sees every fact.
     """
-    fetch = search_limit * VISIBILITY_OVERFETCH  # the fold and the page come after the read filter (#24060)
+    fetch = fetch_size(search_limit)  # the fold and the page come after the read filter (#24060)
     try:
         engine = await get_vector_search_engine()
         engine_results: list[VectorSearchResult] = await engine.search(
@@ -355,7 +355,7 @@ async def _search_with_all_queries(
     """Search all reformulated queries (#281); results are filtered to what *user_id* may see (#16665)."""
     all_results, seen_content, failure = [], set(), None
 
-    fetch = search_limit * VISIBILITY_OVERFETCH
+    fetch = fetch_size(search_limit)
     for search_query in reformulated_queries:
         try:
             kb_class_name = kb_to_use.__class__.__name__
@@ -662,7 +662,7 @@ async def _aistack_search(
     # Unified search() handles both enhanced and advanced params (#10666)
     if hasattr(kb_to_use, "search"):
         params = request.to_advanced_params() if request.uses_advanced_features() else request.to_legacy_params()
-        params.update(offset=0, limit=(request.offset + request.limit) * VISIBILITY_OVERFETCH)  # page after the fold
+        params.update(offset=0, limit=fetch_size(request.offset + request.limit))  # page after the fold
         answer = await readable_answer(await kb_to_use.search(**params), _filtered)
         return await one_place_in_answer(answer, request.offset, request.limit)
 

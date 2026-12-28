@@ -16,7 +16,12 @@ from api.chat import _enhance_with_knowledge_base
 from api.chat_citations import retrieve_citations
 from api.chat_knowledge_manager import ChatKnowledgeManager
 from api.knowledge_graph_facts import visible_facts_page
-from api.knowledge_mcp import mcp_search_knowledge_base, mcp_summarize_knowledge_topic, mcp_vector_similarity_search
+from api.knowledge_mcp import (
+    mcp_langchain_qa_chain,
+    mcp_search_knowledge_base,
+    mcp_summarize_knowledge_topic,
+    mcp_vector_similarity_search,
+)
 from api.knowledge_search import _aistack_search, _execute_kb_search, _rag_search
 from api.knowledge_search_aggregator import get_llm_context
 from api.knowledge_search_aggregator import search as multi_source_search
@@ -25,7 +30,7 @@ from api.schemas_knowledge import ContextRequest, SearchRequest
 from async_chat_workflow import AsyncChatWorkflow
 from autobot_shared.partial_search import mark_degraded, was_degraded
 from knowledge._composed import KnowledgeBase
-from knowledge.identical_passages import ALSO_IN, one_place_per_text
+from knowledge.identical_passages import ALSO_IN, SEARCH_FETCH_CEILING, one_place_per_text
 from knowledge.ownership import KnowledgeOwnership
 from knowledge.schemas.mcp import KnowledgeSearchRequest
 from knowledge.search_filters import SYSTEM_SCOPE, kb_principal
@@ -107,8 +112,11 @@ def test_a_degraded_mark_on_a_folded_copy_survives():
     first, second = _hit("a"), _hit("b")
     mark_degraded([second])
 
+    ranked = [_ranked(_hit("a")), _ranked(_hit("b"))]
+    mark_degraded([ranked[1]])
+
     assert was_degraded(one_place_per_text([first, second]))
-    assert was_degraded(one_place_ranked([_ranked(first), _ranked(second)], 5))
+    assert was_degraded(one_place_ranked(ranked, 5))
 
 
 @pytest.mark.asyncio
@@ -128,6 +136,34 @@ async def test_the_search_page_folds_copies_and_names_the_other():
         results = await _execute_kb_search(_kb(_hit("a"), _hit("b")), "queue", 5, "hybrid", "alice", None, [], False)
 
     assert len(results) == 1 and _named(results[0]) == ["b"]
+
+
+@pytest.mark.asyncio
+async def test_the_kept_hit_takes_the_best_score_of_its_copies():
+    low, high = _hit("a"), _hit("b")
+    low["score"], high["score"] = 0.2, 0.9
+
+    with patch("api.knowledge_search.get_vector_search_engine", AsyncMock(side_effect=RuntimeError("down"))):
+        [kept] = await _execute_kb_search(_kb(low, high), "queue", 5, "hybrid", "alice", None, [], False)
+
+    assert kept["metadata"]["document_id"] == "a" and kept["score"] == 0.9
+
+
+@pytest.mark.asyncio
+async def test_a_very_large_offset_asks_for_no_more_than_the_ceiling():
+    kb = _kb()
+    kb.search.side_effect = [[], {"results": [], "total_count": 0}]
+    request = SearchRequest(query="queue", limit=10, offset=10**9)
+
+    with (
+        patch("api.knowledge_search._check_empty_kb_for_rag", AsyncMock(return_value=None)),
+        patch("api.knowledge_search._reformulate_query_if_requested", AsyncMock(return_value=["queue"])),
+    ):
+        await _rag_search(request, kb, "alice", None, [], False)
+    await _aistack_search(request, kb, "alice", None, [], False)
+
+    asked = [call.kwargs.get("similarity_top_k") or call.kwargs.get("limit") for call in kb.search.await_args_list]
+    assert asked == [SEARCH_FETCH_CEILING, SEARCH_FETCH_CEILING]
 
 
 @pytest.mark.asyncio
@@ -157,7 +193,7 @@ async def test_a_grouped_answer_folds_across_groups_and_pages_each_group():
 
 
 @pytest.mark.asyncio
-async def test_the_rag_search_pages_one_order_and_keeps_the_best_score_of_a_copy():
+async def test_the_rag_search_pages_one_order():
     low, two, high = _hit("a"), _hit("c", "two"), _hit("b")
     low["score"], two["score"], high["score"] = 0.2, 0.8, 0.9
     kb = _kb()
@@ -208,6 +244,41 @@ async def test_the_multi_source_search_folds_facts_and_documents_together():
     assert _named(fact) == ["b", "guide.md"]
     assert got["documentation"] == [] and got["total_results"] == 1
     assert [c.args[0] for c in kb.get_fact_relations.await_args_list] == ["fact-a", "fact-b"]
+    assert threads and threads[0] is not threading.main_thread()
+
+
+@pytest.mark.asyncio
+async def test_a_related_fact_with_a_found_facts_text_takes_no_second_place():
+    kb = _kb(_hit("a"))
+    same = {"content": SAME, "metadata": {"owner_id": "alice", "visibility": "private"}}
+    relation = {"to": "t", "from": "fact-a", "type": "relates_to", "direction": "outgoing", "target_fact": same}
+    kb.get_fact_relations = AsyncMock(return_value={"success": True, "relations": [relation]})
+
+    with patch("api.knowledge_search_aggregator.get_or_create_knowledge_base", AsyncMock(return_value=kb)):
+        request = SearchRequest(query="queue", include_sources=["facts", "relations"])
+        got = await multi_source_search(MagicMock(), request, {"user_id": "alice", "role": "user"})
+
+    assert len(got["facts"]) == 1 and got["related_facts"] == []
+
+
+@pytest.mark.asyncio
+async def test_the_context_adds_no_document_text_a_fact_already_holds():
+    kb = _kb(_hit("a"))
+    threads = []
+
+    def documents(**_kwargs):
+        threads.append(threading.current_thread())
+        return [{"content": text, "metadata": {"source": "guide"}} for text in (SAME, "other page")]
+
+    searcher = SimpleNamespace(search=documents, is_documentation_query=lambda _query: True)
+    with (
+        patch("api.knowledge_search_aggregator.get_or_create_knowledge_base", AsyncMock(return_value=kb)),
+        patch("api.knowledge_search_documentation.get_documentation_searcher", return_value=searcher),
+    ):
+        request = ContextRequest(query="queue", include_relations=False)
+        got = await get_llm_context(MagicMock(), request, {"user_id": "alice", "role": "user"})
+
+    assert got["context"].count(SAME) == 1 and "other page" in got["context"]
     assert threads and threads[0] is not threading.main_thread()
 
 
@@ -322,6 +393,19 @@ async def test_the_mcp_vector_search_and_summary_fold_copies():
 
 
 @pytest.mark.asyncio
+async def test_the_mcp_question_answering_folds_copies():
+    kb = _kb(_hit("a"), _hit("b"))
+
+    with (
+        patch("api.knowledge_mcp._live_knowledge_base", AsyncMock(return_value=kb)),
+        patch("api.knowledge_mcp._get_chat_ollama", return_value=None),
+    ):
+        got = await mcp_langchain_qa_chain({"question": "queue"}, {"user_id": "alice"})
+
+    assert got["success"] and len(got["sources"]) == 1
+
+
+@pytest.mark.asyncio
 async def test_the_stdio_search_folds_copies():
     kb = _kb(_hit("a", visibility="system"), _hit("b", visibility="system"))
 
@@ -353,6 +437,33 @@ def test_hybrid_merging_joins_a_fact_and_keeps_equal_texts_of_two_facts():
     apart = _optimizer()._combine_hybrid_results([_ranked(_hit("a"))], [_ranked(_hit("b"))])
 
     assert len(joined) == 1 and len(apart) == 2
+
+
+def test_without_fact_ids_only_the_identical_text_is_joined():
+    opening = "x" * 100
+    meaning = RankedResult(opening + " first", {}, 0.9, 0.0, 0.9, 1, "")
+    other = RankedResult(opening + " second", {}, 0.0, 0.7, 0.0, 1, "")
+    again = RankedResult(opening + " first", {}, 0.0, 0.7, 0.0, 1, "")
+
+    assert len(_optimizer()._combine_hybrid_results([meaning], [other])) == 2
+    assert len(_optimizer()._combine_hybrid_results([meaning], [again])) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_renamed_documents_passage_is_still_found():
+    old = _ranked(_hit("old", file_path="old.md", visibility="system"))
+    new = _ranked(_hit("new", file_path="new.md", visibility="system"))
+    service = RAGService.__new__(RAGService)
+    service.config = SimpleNamespace(enable_reranking=False, enable_rlm_refinement=False)
+    service.optimizer = SimpleNamespace(advanced_search=AsyncMock(return_value=([old, new], RAGMetrics())))
+    service._ownership_manager = MagicMock(return_value=KnowledgeOwnership(None))
+    service._filter_stale_chunks = AsyncMock(
+        side_effect=lambda found: [hit for hit in found if hit.metadata["file_path"] != "old.md"]
+    )
+
+    results, _ = await service._execute_and_cache_search("queue", 5, False, 30.0, None, "", SYSTEM_SCOPE)
+
+    assert [result.metadata["file_path"] for result in results] == ["new.md"]
 
 
 @pytest.mark.asyncio

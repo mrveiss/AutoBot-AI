@@ -24,12 +24,20 @@ from knowledge.serving import readable_answer
 #: what is shown.
 VISIBILITY_OVERFETCH = 2
 
+#: The most rows one search asks its source for, as ``knowledge.search`` clamps its own fetch.
+SEARCH_FETCH_CEILING = 500
+
 #: Metadata key of the kept hit: ``[{"id", "title"}]`` of the other documents that hold the same text.
 #: Only this module sets it: a write drops it (``guard_caller_metadata``) and a stored value is stripped here.
 ALSO_IN = "also_in"
 
 #: Metadata keys that name the document a hit comes from, the most specific first.
 _DOCUMENT_KEYS = ("document_id", "fact_id", "file_path")
+
+
+def fetch_size(shown: int) -> int:
+    """How many rows to ask for so that *shown* are left, never more than the ceiling."""
+    return min(shown * VISIBILITY_OVERFETCH, SEARCH_FETCH_CEILING)
 
 
 def _metadata(hit: Dict[str, Any]) -> Dict[str, Any]:
@@ -69,7 +77,7 @@ def _naming(hit: Dict[str, Any], copies: List[Dict[str, Any]]) -> Dict[str, Any]
         if document and document != _document_id(hit):
             title = metadata.get("title") or metadata.get("filename") or metadata.get("file_path") or document
             named[document] = str(title)
-    if not named:
+    if not named or not isinstance(hit.get("metadata") or {}, dict):  # a related fact may carry stored JSON
         return hit
     also_in = [{"id": document, "title": title} for document, title in named.items()]
     return {**hit, "metadata": {**_metadata(hit), ALSO_IN: also_in}}
@@ -156,16 +164,18 @@ def same_fact(first: Dict[str, Any] | None, second: Dict[str, Any] | None) -> bo
 
 
 def hybrid_merge_key(result: Any) -> Tuple[Any, str]:
-    """``(fact id, opening words)``: equal texts of two facts stay apart until the read filter."""
-    return (result.metadata or {}).get("fact_id"), result.content[:100]
+    """``(fact id, opening words)``, or the whole text without an id: two facts stay apart until the read filter."""
+    found = (result.metadata or {}).get("fact_id")
+    return found, result.content[:100] if found else result.content
 
 
 def hybrid_match(merged: Dict[tuple, Any], result: Any) -> tuple:
-    """The key of *merged* for the fact of *result*; by its words when one search leg carries no fact id."""
-    key = found, words = hybrid_merge_key(result)
+    """The key of *merged* for *result*; when a search leg carries no fact id, only the identical text joins."""
+    key = found, _ = hybrid_merge_key(result)
     if key in merged:
         return key
-    return next((other for other in merged if other[1] == words and not (found and other[0])), key)
+    same = (k for k, other in merged.items() if other.content == result.content and not (found and k[0]))
+    return next(same, key)
 
 
 def copies_fact_ids(fact_ids: Iterable[str | None], hits: List[Dict[str, Any]]) -> List[str]:

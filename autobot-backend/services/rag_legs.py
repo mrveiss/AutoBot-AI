@@ -60,7 +60,8 @@ class RAGLegsMixin:
                 self.optimizer.advanced_search(query=query, max_results=fetch_limit, enable_reranking=reranking),
                 timeout=timeout_seconds,
             )
-        return await filter_ranked(results, principal, self._ownership_manager()), metrics
+        results = await filter_ranked(results, principal, self._ownership_manager())
+        return await self._filter_stale_chunks(results), metrics  # before any fold: a stale copy must not win (#24060)
 
     def _apply_category_filter(
         self,

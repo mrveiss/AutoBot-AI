@@ -358,7 +358,8 @@ async def search(req: Request, body: SearchRequest, current_user: Dict = Depends
             await _search_documentation(body.query, body.doc_results, body.min_score, result)
 
         # One place for each text over facts and documents together (#24060), then the totals
-        result.update(passages.one_place_across(result, {"facts": body.limit, "documentation": body.doc_results}))
+        limits = {"facts": body.limit, "related_facts": len(result["related_facts"]), "documentation": body.doc_results}
+        result.update(passages.one_place_across(result, limits))
         keys = ("facts", "related_facts", "documentation")
         found = [hit for key in keys for hit in result[key]]
         marked = iter(settle_search(found, "sources_failed" in result))  # #22373
@@ -509,13 +510,9 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
     # Get documentation (Issue #315: uses helper for reduced nesting)
     if body.include_documentation:
         try:
-            total_length = _process_documentation_context(
-                body.query,
-                body.max_context_length,
-                context_parts,
-                citations,
-                total_length,
-            )
+            shown = [f for f in readable if passages.hit_fact_id(f) in {c.get("id") for c in citations}]
+            args = (body.query, body.max_context_length, context_parts, citations, total_length, shown)
+            total_length = await asyncio.to_thread(_process_documentation_context, *args)
         except Exception as e:
             partial.record(e)
             logger.warning("Doc context failed: %s", e)

@@ -402,7 +402,7 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
         principal: KbPrincipal,
         plan: RetrievalPlan,
     ) -> Tuple[List[RankedResult], RAGMetrics]:
-        """The tiered search (cache, mesh, optimizer, docs, stale cut) under *plan*, then its feedback."""
+        """The tiered search (cache, mesh, optimizer, docs) under *plan*, then its feedback."""
         if not self.config.enable_advanced_rag:
             return await self._fallback_basic_search(query, max_results, categories, principal=principal)
 
@@ -467,12 +467,9 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
         scope: str | None,
         plan: RetrievalPlan,
     ) -> List[RankedResult]:
-        """Docs merge, stale cut, then the semantic and topic cache stores, all inside *scope*."""
+        """Docs merge, then the semantic and topic cache stores, all inside *scope*; every leg drops stale chunks."""
         if plan.docs:
             results = await self._merge_docs_leg(query, results, categories, max_results, principal)
-
-        # Issue #4689: drop doc chunks whose file has left the doc index (knowledge.stale_filter).
-        results = await self._filter_stale_chunks(results)
 
         # Store the filtered results in the semantic + topic caches, inside this scope.
         if scope is not None:
