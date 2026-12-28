@@ -6,8 +6,7 @@
 
 ``slm_backend_port`` lives only in ``inventory/group_vars/all.yml``; the retired ``slm_port``
 (which carried a second ``8000`` in the inventory and a ``default(8000)`` in two readers) is gone.
-``enroll-local.yml`` runs against localhost without the inventory's group_vars, so it loads the
-file itself.
+``enroll-local.yml`` may run against localhost without an inventory, so it loads the file itself then.
 
 Limits, stated: plain jinja2 rather than Ansible's templar; ``--syntax-check`` of the playbooks is
 a separate manual step and not part of this test.
@@ -62,7 +61,9 @@ def test_slm_backend_port_is_assigned_in_exactly_one_file() -> None:
 
 def test_enroll_local_resolves_the_port_without_the_inventory() -> None:
     play = yaml.safe_load((ANSIBLE / "playbooks" / "enroll-local.yml").read_text(encoding="utf-8"))[0]
-    assert "../inventory/group_vars/all.yml" in play["vars_files"]
+    load = play["pre_tasks"][0]
+    assert load["ansible.builtin.include_vars"]["file"] == "{{ playbook_dir }}/../inventory/group_vars/all.yml"
+    assert load["when"] == "autobot is not defined"
     port = yaml.safe_load(GROUP_VARS_ALL.read_text(encoding="utf-8"))["slm_backend_port"]
     env = jinja2.Environment(undefined=jinja2.StrictUndefined)
     env.globals["lookup"] = lambda kind, name: ""

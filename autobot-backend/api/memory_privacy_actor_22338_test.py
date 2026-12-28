@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Every audited memory-privacy action names the caller's principal id, never the username (#22338)."""
 
+from contextlib import nullcontext
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -55,10 +56,10 @@ _OWN = {"request": object(), "target_user_id": None, "current_user": _USER}
 )
 async def test_the_audited_actor_is_the_principal_id(route, args, dependency, fake, action):
     with patch(dependency, fake), patch("api.memory_privacy.audit_log", AsyncMock()) as audit:
-        try:
+        with pytest.raises(HTTPException) if fake.side_effect else nullcontext() as refusal:
             await route(**args, **_OWN)
-        except HTTPException as exc:
-            assert exc.status_code == 409  # the ambiguous id: refused, and still audited
 
+    if fake.side_effect:
+        assert refusal.value.status_code == 409  # the ambiguous id: refused, and still audited
     assert audit.await_args.args[0] == f"memory.privacy.{action}"
     assert audit.await_args.kwargs["user_id"] == "u-123"

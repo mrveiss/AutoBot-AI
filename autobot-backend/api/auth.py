@@ -11,7 +11,7 @@ from typing import Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from api.auth_introspection import _build_validate_claims, _extract_token_from_request
+from api.auth_introspection import _extract_token_from_request, _introspection_response
 from api.auth_me import router as me_router
 from api.schemas_agent import (
     AuthCheckResponse,
@@ -541,12 +541,7 @@ async def validate_token(
     payload = mw.verify_jwt_token(token)
     if payload is not None:
         revoked = _is_session_revoked(payload) or await revoked_by_password_change_for_introspection(payload)
-        return AuthValidateResponse(
-            valid=not revoked,
-            claims=_build_validate_claims(payload),
-            expired=False,
-            revoked=revoked,
-        )
+        return _introspection_response(payload, revoked=revoked, expired=False)
 
     # Step 2: try decode ignoring expiry to distinguish expired vs. invalid
     token_alg = _peek_alg(token)
@@ -559,12 +554,7 @@ async def validate_token(
         revoked = _is_session_revoked(expired_payload) or await revoked_by_password_change_for_introspection(
             expired_payload
         )
-        return AuthValidateResponse(
-            valid=False,
-            claims=_build_validate_claims(expired_payload),
-            expired=True,
-            revoked=revoked,
-        )
+        return _introspection_response(expired_payload, revoked=revoked, expired=True)
     except JWTDecodeError:
         # Signature verification failed — tampered or garbage token
         logger.debug("validate_token: token failed signature check (tampered or malformed)")

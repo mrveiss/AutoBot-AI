@@ -232,6 +232,14 @@ async def remove_endpoint_enforcement(
         if not success:
             raise HTTPException(status_code=500, detail="Failed to remove endpoint override")
 
+        await audit_log(
+            operation=AuditAction.CONFIG_UPDATE.value,
+            result="success",
+            user_id=resolve_audit_actor_id(admin) or "unknown",
+            resource=f"feature_flag:endpoint:{endpoint}",
+            details={"endpoint": endpoint, "new_mode": "global_mode"},
+        )
+
         return {
             "success": True,
             "message": f"Endpoint override removed for {endpoint}",

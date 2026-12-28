@@ -88,6 +88,7 @@ _DEDICATED = (
             "backup_embeddings_on_real_chroma_19647_test.py",
             "chromadb_missing_key_serving_where_18820_test.py",
             "knowledge_own_store_23775_test.py",
+            "transferred_file_kept_from_others_20669_test.py",
         )
     ),
     _dedicated(
