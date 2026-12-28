@@ -9,10 +9,13 @@ Endpoints for spawning background processes, querying their status,
 streaming logs, sending signals, and listing processes per agent.
 """
 
+import asyncio
+import codecs
 import os
+from collections.abc import Iterator
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 
 from api.schemas_common import DataResponse
 from api.schemas_system import (
@@ -23,10 +26,9 @@ from api.schemas_system import (
     SpawnRequest,
     SpawnResponse,
 )
-from api.ws_security import enforce_ws_authentication, enforce_ws_origin
-from auth_middleware import get_current_user
+from api.ws_security import enforce_ws_admin, enforce_ws_origin
+from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
-from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.websocket_subprotocol import accept_websocket
 from constants.threshold_constants import TimingConstants
@@ -34,6 +36,8 @@ from services.process_adapter_service import ProcessAdapterService
 
 logger = get_logger(__name__)
 router = APIRouter()
+
+_LOG_PART_MAX = 256 * 1024  # bytes of a log sent in one message
 
 # Module-level singleton; initialised by application lifespan or DI.
 _process_svc: ProcessAdapterService | None = None
@@ -63,7 +67,7 @@ def _get_service() -> ProcessAdapterService:
 )
 async def spawn_process(
     body: SpawnRequest,
-    current_user: dict = Depends(get_current_user),
+    _admin: bool = Depends(check_admin_permission),
 ) -> SpawnResponse:
     """Start a new background process for an agent (#1406)."""
     svc = _get_service()
@@ -90,7 +94,7 @@ async def spawn_process(
 )
 async def get_process_status(
     process_id: str,
-    current_user: dict = Depends(get_current_user),
+    _admin: bool = Depends(check_admin_permission),
 ) -> JSONResponse:
     """Return status and log excerpt for a process (#1406)."""
     svc = _get_service()
@@ -108,17 +112,18 @@ async def get_process_status(
 )
 async def get_process_logs(
     process_id: str,
-    current_user: dict = Depends(get_current_user),
-) -> PlainTextResponse:
-    """Return the full log output for a completed process (#1406)."""
+    _admin: bool = Depends(check_admin_permission),
+) -> Response:
+    """Return the log output of a process so far (#1406)."""
     svc = _get_service()
     data = await svc.get_process_status(process_id)
     if data is None:
         raise HTTPException(status_code=404, detail=f"Process {process_id!r} not found")
     log_path = data.get("log_path")
-    if not log_path or not os.path.isfile(log_path):
+    size = await asyncio.to_thread(_log_size, log_path)
+    if size is None:
         return PlainTextResponse(content=data.get("log_excerpt") or "", status_code=200)
-    return PlainTextResponse(content=_read_log_file(log_path), status_code=200)
+    return StreamingResponse(_log_parts(log_path, size), media_type="text/plain")
 
 
 @router.post("/processes/{process_id}/signal", response_model=DataResponse[ProcessSignalData])
@@ -130,7 +135,7 @@ async def get_process_logs(
 async def signal_process(
     process_id: str,
     body: SignalRequest,
-    current_user: dict = Depends(get_current_user),
+    _admin: bool = Depends(check_admin_permission),
 ) -> JSONResponse:
     """Send a POSIX signal to a running process (#1406)."""
     svc = _get_service()
@@ -159,7 +164,7 @@ async def list_agent_processes(
     agent_id: str,
     status: str | None = Query(default=None, description="Filter by status"),
     limit: int = Query(default=20, ge=1, le=200),
-    current_user: dict = Depends(get_current_user),
+    _admin: bool = Depends(check_admin_permission),
 ) -> JSONResponse:
     """List recent processes for an agent with optional status filter (#1406)."""
     svc = _get_service()
@@ -185,7 +190,7 @@ async def stream_process_logs(
     Tails the log file and pushes new lines to the client every 500ms.
     Closes when the process completes or the client disconnects.
 
-    #14965: the caller is asked for here, as on the other routes of this file. The
+    #14965, #24129: an administrator, as on the other routes of this file. The
     SLM's nginx checks the admin session first (#16374) and hands it on in
     ``Authorization``; the subprotocol it sends is the literal ``bearer``, which
     must be echoed on ``accept()``: RFC 6455 4.2.2 requires the server to
@@ -201,34 +206,28 @@ async def stream_process_logs(
     # The SLM origin is on the allowlist; a same-origin match alone still admits nobody here (#23205).
     if not await enforce_ws_origin(websocket, same_origin=False):
         return
-    if await enforce_ws_authentication(websocket) is None:
+    if not await enforce_ws_admin(websocket):
         return
-    import asyncio
-
     await accept_websocket(websocket)
     svc = _get_service()
-    offset = 0
+    tail, excerpt_sent = _LogTail(), False
     try:
         while True:
             data = await svc.get_process_status(process_id)
             if data is None:
                 await websocket.send_json({"error": "Process not found"})
                 break
+            ended = data.get("status") in ("completed", "failed", "timed_out", "cancelled")
             log_path = data.get("log_path")
-            if log_path and os.path.isfile(log_path):
-                content = _read_log_file(log_path)
-                if len(content) > offset:
-                    await websocket.send_text(content[offset:])
-                    offset = len(content)
-            elif data.get("log_excerpt") and offset == 0:
+            if log_path and await asyncio.to_thread(os.path.isfile, log_path):
+                while added := await asyncio.to_thread(tail.read_added, log_path):
+                    await websocket.send_text(added)
+                if ended and (rest := tail.finish()):
+                    await websocket.send_text(rest)
+            elif data.get("log_excerpt") and not excerpt_sent and not tail.position:
                 await websocket.send_text(data["log_excerpt"])
-                offset = len(data["log_excerpt"])
-            if data.get("status") in (
-                "completed",
-                "failed",
-                "timed_out",
-                "cancelled",
-            ):
+                excerpt_sent = True
+            if ended:
                 await websocket.send_json({"done": True, "status": data["status"]})
                 break
             await asyncio.sleep(TimingConstants.SHORT_DELAY)
@@ -244,11 +243,39 @@ async def stream_process_logs(
 # -- Internal helpers ------------------------------------------------------
 
 
-def _read_log_file(log_path: str) -> str:
-    """Read a log file from disk and return its content (#1406)."""
-    try:
-        with open(log_path, encoding="utf-8") as fh:
-            return fh.read()
-    except OSError as exc:
-        logger.warning("Could not read log file %s: %s", log_path, exc)
-        return safe_http_detail(exc, "Log file unavailable")
+class _LogTail:
+    """Reads what a log file gained since the last read, for one viewer (#24129)."""
+
+    def __init__(self) -> None:
+        self.position = 0
+        # Keeps the first half of a character that a read cut in two until the other half arrives.
+        self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+    def read_added(self, log_path: str) -> str:
+        """The next part of what was added since the last call, or "" when there is no more."""
+        try:
+            with open(log_path, "rb") as fh:
+                fh.seek(self.position)
+                added = fh.read(_LOG_PART_MAX)
+        except OSError as exc:
+            logger.warning("Could not read log file %s: %s", log_path, exc)
+            return ""
+        self.position += len(added)
+        return self._decoder.decode(added)
+
+    def finish(self) -> str:
+        """What stands for a character that stayed cut when the output ended."""
+        return self._decoder.decode(b"", True)
+
+
+def _log_size(log_path: str | None) -> int | None:
+    """How many bytes the log holds now, or None when there is no such file."""
+    return os.path.getsize(log_path) if log_path and os.path.isfile(log_path) else None
+
+
+def _log_parts(log_path: str, size: int) -> Iterator[str]:
+    """A log in parts, until *size* bytes are reached: it can be large, and may still grow (#24129)."""
+    tail = _LogTail()
+    while tail.position < size and (added := tail.read_added(log_path)):
+        yield added
+    yield tail.finish() if tail.position or not size else "Log file unavailable"
