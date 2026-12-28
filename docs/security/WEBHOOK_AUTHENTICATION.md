@@ -109,8 +109,8 @@ runs before the body is validated. The comparison is constant-time.
 ### Telegram Webhook Setup
 
 1. Configure bot token via `/api/telegram/config` endpoint (requires admin auth)
-2. Secret is auto-generated (32-byte URL-safe token) and stored in Redis
-3. Secret is automatically registered with Telegram API
+2. Secret is auto-generated (32-byte URL-safe token) and registered with the Telegram API
+3. Once Telegram has accepted it, the secret is stored in Redis (encrypted) together with the token and the ingest mode; when a step fails, the settings from before stay
 4. Telegram servers include the secret in `X-Telegram-Bot-Api-Secret-Token` header
 
 ### AlertManager Webhook Setup

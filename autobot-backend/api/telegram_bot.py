@@ -31,16 +31,10 @@ from services.telegram_bot_service import (
     get_telegram_bot_id,
     get_telegram_bot_token,
     get_telegram_webhook_secret,
-    save_telegram_bot_id,
-    save_telegram_bot_token,
-    save_telegram_webhook_secret,
+    seal_telegram_config,
+    store_telegram_config,
 )
-from services.telegram_polling import (
-    INGEST_MODE_POLLING,
-    delete_webhook,
-    get_ingest_mode,
-    save_ingest_mode,
-)
+from services.telegram_polling import INGEST_MODE_POLLING, delete_webhook, get_ingest_mode
 from utils.chat_utils import chat_history_manager_for, generate_request_id
 
 logger = get_logger(__name__)
@@ -376,6 +370,18 @@ async def telegram_webhook(
         return JSONResponse({"status": "ok"})
 
 
+# What the administrator reads when the bot could not be configured: what is stored now (#24100).
+_REFUSED = "Telegram refused the change. Nothing was saved, the settings from before still apply."
+_NO_ANSWER = (
+    "Telegram did not confirm the change, so nothing was saved. It may have made the change anyway: "
+    "save again, or messages may not arrive."
+)
+_NOT_STORED = (
+    "The new settings could not be stored, the ones from before are still stored. "
+    "Telegram may use the new ones already: save again, or messages may not arrive."
+)
+
+
 @router.post(
     "/telegram/config",
     response_model=TelegramBotConfigResponse,
@@ -400,71 +406,57 @@ async def configure_telegram_bot(
     Returns:
         Configuration status and bot info
     """
+    service = TelegramBotService(bot_token=request.bot_token)
+    bot_id = await _confirmed_bot_id(service)
+    webhook_secret = secrets.token_urlsafe(32) if request.webhook_url else None
     try:
-        # Create service with new token
-        service = TelegramBotService(bot_token=request.bot_token)
-
-        # Verify token is valid (also resolves the bot's own account info)
-        try:
-            bot_info = await service.get_me()
-        except TelegramRequestFailed as exc:  # no verdict on the token (#23989)
-            detail = "Telegram could not check the token. Try again later."
-            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail) from exc
-        if bot_info is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid Telegram bot token",
-            )
-
-        # Save token to Redis
-        await save_telegram_bot_token(request.bot_token)
-
-        # Persist the bot's own numeric id for the Gateway ingest self-filter
-        # (#14028) — without this, the filter has nothing to compare inbound
-        # authors against and silently never fires.
-        bot_id = bot_info.get("id")
-        if bot_id is not None:
-            await save_telegram_bot_id(str(bot_id))
-        else:
-            logger.warning("Telegram getMe() response missing 'id' — ingest self-filter left unconfigured")
-
-        webhook_url = await _apply_ingest_mode(service, request)
-
-        return TelegramBotConfigResponse(
-            status="success",
-            message="Telegram bot configured successfully",
-            webhook_url=webhook_url,
-            ingest_mode=request.ingest_mode,
-        )
-
+        settings = seal_telegram_config(request.bot_token, bot_id, request.ingest_mode, webhook_secret)
+        await _switch_ingest(service, request, webhook_secret)
+        await store_telegram_config(settings)
     except (HTTPException, PassThroughError):
         raise
     except Exception as exc:
         logger.error("Failed to configure Telegram bot: %s", describe_failure(exc))
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to configure Telegram bot",
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=_NOT_STORED) from exc
+
+    return TelegramBotConfigResponse(
+        status="success",
+        message="Telegram bot configured successfully",
+        webhook_url=request.webhook_url or None,
+        ingest_mode=request.ingest_mode,
+    )
 
 
-async def _apply_ingest_mode(service: TelegramBotService, request: TelegramBotConfigRequest) -> Optional[str]:
-    """Make the requested ingest mode the only live one; returns the webhook URL set.
+async def _confirmed_bot_id(service: TelegramBotService) -> str:
+    """The id of the bot that Telegram says the token belongs to, for the ingest self-filter (#14028)."""
+    try:
+        bot_info = await service.get_me()
+    except TelegramRequestFailed as exc:  # no verdict on the token (#23989)
+        detail = "Telegram could not check the token. Try again later."
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail) from exc
+    if bot_info is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Telegram bot token")
+    return str(bot_info["id"])
+
+
+async def _switch_ingest(
+    service: TelegramBotService, request: TelegramBotConfigRequest, webhook_secret: Optional[str]
+) -> None:
+    """Have Telegram deliver updates the requested way, before anything is stored (#24100).
 
     Polling deletes the webhook (Telegram refuses ``getUpdates`` while one is
     set); webhook mode stops the poller at its next tick via the stored mode.
     """
-    if request.ingest_mode == INGEST_MODE_POLLING:
-        await delete_webhook(service)
-        await save_ingest_mode(request.ingest_mode)
-        return None
-
-    await save_ingest_mode(request.ingest_mode)
-    if not request.webhook_url:
-        return None
-    secret_token = secrets.token_urlsafe(32)
-    await save_telegram_webhook_secret(secret_token)
-    await service.set_webhook(request.webhook_url, secret_token)
-    return request.webhook_url
+    try:
+        if request.ingest_mode == INGEST_MODE_POLLING:
+            await delete_webhook(service)
+        elif request.webhook_url and webhook_secret:
+            await service.set_webhook(request.webhook_url, webhook_secret)
+    except Exception as exc:
+        logger.error("Telegram did not switch the ingest mode: %s", describe_failure(exc))
+        refusal = getattr(exc, "status", None) or 500  # from 500 on, it is not known what Telegram did
+        code = status.HTTP_400_BAD_REQUEST if refusal == 400 else status.HTTP_503_SERVICE_UNAVAILABLE
+        raise HTTPException(status_code=code, detail=_REFUSED if refusal < 500 else _NO_ANSWER) from exc
 
 
 @router.get(
