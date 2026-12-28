@@ -118,7 +118,10 @@ def test_a_partly_downloaded_model_is_not_installed(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize(
     ("model_id", "source", "extra"),
-    [(_LATVIAN, "/cache/snapshot", {"torch_dtype": "float32"}), (SPEECH_TO_TEXT_MODEL, SPEECH_TO_TEXT_MODEL, {})],
+    [
+        (_LATVIAN, "/cache/snapshot", {"device": "cpu", "torch_dtype": "float32"}),
+        (SPEECH_TO_TEXT_MODEL, SPEECH_TO_TEXT_MODEL, {"device": "cpu"}),
+    ],
 )
 def test_the_language_model_is_loaded_from_the_cached_directory_only(monkeypatch, model_id, source, extra):
     built = MagicMock()

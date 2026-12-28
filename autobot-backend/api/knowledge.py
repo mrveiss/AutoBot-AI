@@ -52,6 +52,7 @@ from api.knowledge_audio import (
     audio_ingest_result,
     fetch_transcript,
     form_whisper_model,
+    require_audio_content,
     temp_media_file,
 )
 from api.knowledge_chunked_upload import router as chunked_upload_router
@@ -1400,8 +1401,6 @@ async def upload_audio_file(
         whisper_model: Whisper model size (default: the pinned pipeline size).
         language:      ISO-639-1 language hint (optional).
     """
-    import os as _os
-
     kb_to_use = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb_to_use is None:
         # Issue #5407: KB instance not initialized - emit counter before 500.
@@ -1417,11 +1416,10 @@ async def upload_audio_file(
         raise HTTPException(status_code=400, detail="Audio file is required")
 
     filename = require_safe_upload(getattr(file, "filename", None), _AUDIO_ALLOWED_EXTS)  # #19088: before the read
-    ext = _os.path.splitext(filename.lower())[1]
-
     file_bytes = await file.read()
     if len(file_bytes) > _AUDIO_MAX_BYTES:
         raise HTTPException(status_code=400, detail="Audio file exceeds 200 MB limit")
+    ext = await asyncio.to_thread(require_audio_content, file_bytes, filename)  # #17993: content, not only name
 
     title = form.get("title", "") or filename
     category = form.get("category", "audio")
