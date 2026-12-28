@@ -41,6 +41,7 @@ from .manifest_reading import refusal_entry
 from .package_grants import gated_resolver, grant_on_load
 from .package_order import switch_off_orphans
 from .registry import get_registry
+from .route_registry import RouteRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -339,6 +340,7 @@ class PluginLoader:
                 return False
 
             try:
+                await RouteRegistry().drain(name)  # no new request; the running ones end first (#18015)
                 await plugin.shutdown()
             finally:
                 plugin.status = PluginStatus.UNLOADED

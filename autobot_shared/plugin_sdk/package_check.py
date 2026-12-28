@@ -29,6 +29,7 @@ from .loader import PluginLoader
 from .manifest_reading import manifest_fault
 from .package_order import plugin_form_refusal
 from .point_catalog import CHAT_TOOL, CONTRACTS, EVENT_HOOK
+from .route_registry import RouteRegistry
 
 
 async def check_package(directory: Path) -> list[str]:
@@ -44,8 +45,8 @@ async def check_package(directory: Path) -> list[str]:
         unloaded = await loader.unload_plugin(name)
     if not unloaded:
         problems.append("did not unload; the log says why")
-    if HookRegistry().subscriptions(name) or _tool_names() - before:
-        problems.append("left hooks or tools registered after unload")
+    if HookRegistry().subscriptions(name) or _tool_names() - before or RouteRegistry().routes(name):
+        problems.append("left hooks, tools or routes registered after unload")
     return problems
 
 
@@ -128,9 +129,9 @@ async def _enabled_problems(plugin: BasePlugin, tools_before: set[str]) -> list[
         return [f"enable() raised {type(error).__name__}"]
     if plugin.status is not PluginStatus.ENABLED:
         return ["enable() did not call BasePlugin.enable()"]
-    problems = []
+    problems = _route_problems(plugin)
     subscriptions = HookRegistry().subscriptions(plugin.manifest.name)
-    if not subscriptions and not _tool_names() - tools_before:
+    if not subscriptions and not _tool_names() - tools_before and not plugin.manifest.routes:
         problems.append("registered no hook and no tool, so there is nothing it does")
     for subscription in subscriptions:
         needed = HOOK_CAPABILITIES.get(subscription[0])
@@ -142,6 +143,12 @@ async def _enabled_problems(plugin: BasePlugin, tools_before: set[str]) -> list[
         if why := CONTRACTS[CHAT_TOOL].check(get_tool_registry().get(name)):
             problems.append(f"{CHAT_TOOL} {name}: {why}")
     return problems
+
+
+def _route_problems(plugin: BasePlugin) -> list[str]:
+    """A declared route with no handler answers 404."""
+    filled = {entry.route for entry in RouteRegistry().routes(plugin.manifest.name)}
+    return [f"declares {r.method} {r.path} and registers no handler" for r in plugin.manifest.routes if r not in filled]
 
 
 async def _disabled_problems(plugin: BasePlugin, tools_before: set[str]) -> list[str]:

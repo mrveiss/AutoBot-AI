@@ -84,7 +84,7 @@ and `plugin.json`, whose `level` is `plugin` and `extends` is `base`:
   "author": "unknown",
   "level": "plugin",
   "extends": "base",
-  "base_version": "1.1",
+  "base_version": "1.2",
   "capabilities": [
     "agent:read"
   ],
@@ -136,6 +136,7 @@ A package lists in `capabilities` what it needs. A value the base does not know 
 | registers a model provider or a model-call observer | `llm:call` |
 | registers a file type | `kb:write` |
 | registers an approval handler or review | `agent:admin` |
+| registers an HTTP route, or answers a request on it | `network:inbound` |
 
 `HOOK_CAPABILITIES` is the hook table. A shipped plugin is granted what it declares. Any other package is granted
 what an administrator approves (`POST /api/plugins/{name}/approve-capabilities`); the approval is kept across
@@ -148,6 +149,55 @@ running), so a package that only works in the background keeps a revoked grant i
 next such dispatch or a restart.
 
 This records and checks a package's declared use. It is not a sandbox and does not contain code running in the process; install only code you trust.
+
+---
+
+## HTTP routes
+
+A package serves HTTP routes without a router. It declares each one in its manifest and fills it in `initialize()`
+with a handler; the base serves them all under `/api/packages/{name}/...`. Since SDK 1.2.
+
+```json
+"capabilities": ["network:inbound"],
+"routes": [{ "method": "GET", "path": "/items/{item}", "access": "user" }]
+```
+
+```python
+RouteRegistry().register("GET", "/items/{item}", self.item, plugin_name=self.manifest.name)
+
+async def item(self, request: PackageRequest) -> dict:
+    return {"item": request.path_params["item"]}
+```
+
+- **`access`** is `admin`, `user` (any signed-in user with a role) or an existing permission such as `knowledge.read`.
+  Left out, it is `admin`. There is no value that opens a route to someone who is not signed in.
+- **`path`** is `/`-separated plain names and `{parameters}`, each a whole segment. Two routes of one method that
+  could match the same request refuse the manifest. A trailing slash, an empty, `.` or `..` segment and an encoded
+  separator answer 404. Behind the Docker web server an encoded separator is decoded before the backend sees it,
+  and the access of the route that then matches applies.
+- **The handler** is a coroutine that takes one `PackageRequest`: `method`, `path_params`, `query` (one value per
+  name), `body` (parsed JSON of a POST, PUT or PATCH), `user_id` and `role`. It sees no header, cookie or token. It
+  returns JSON data; it cannot set a status or a header, stream or open a websocket. It runs as the package.
+- **Limits**, each with an `AUTOBOT_PACKAGE_ROUTE_*` setting: the request body limit of every API route, a number of
+  requests one package runs at once in a worker (503), a time limit (504) and a number of requests per user per
+  minute across all packages (429). There is no response size limit. The time limit interrupts a handler only
+  where it awaits: one that blocks the event loop cannot be interrupted and blocks the worker, and one that
+  swallows the cancel keeps its slot until it returns or the worker restarts.
+- **Answers:** 401 not signed in, 403 without the access, 404 for anything nothing serves (no such route, a package
+  that is disabled, not loaded or not granted `network:inbound`), and a fixed 500 when the handler fails; the log
+  names the package.
+- **Unload** takes no new request, waits for the running ones up to a limit and cancels the rest. A package that
+  declares routes is then recorded as disabled, and must be enabled before it can be loaded again. If that cannot
+  be confirmed in time, it is still unloaded and the answer says that other workers may still serve it.
+
+**With more than one worker**, a load, an unload and these routes act in the worker that handled them:
+
+- A disable, and the one an unload records, stops the other workers only within the enable-status TTL
+  (`AUTOBOT_PLUGIN_ENABLE_CACHE_TTL_S`), and not while the enable table cannot be read.
+- A load reaches one worker, so the others answer 404 until they are restarted.
+- After the package is enabled again, other workers that never unloaded it may serve the old instance.
+
+The paths are not part of the OpenAPI schema. `hello-plugin` serves `GET /api/packages/hello-plugin/greeting`.
 
 ---
 
@@ -226,7 +276,8 @@ Pydantic model defining plugin metadata:
     "hooks": ["hook_name"],            # Hooks provided
     "level": "plugin",                 # "module", "extension" or "plugin" (default)
     "extends": "base",                 # Parent package name, or "base" (default)
-    "base_version": "1.0",             # Optional: SDK contract written for, "MAJOR.MINOR"
+    "base_version": "1.2",             # Optional: SDK contract written for, "MAJOR.MINOR"
+    "routes": [],                      # Optional: HTTP routes it serves (see "HTTP routes")
     "owns": {                          # Optional; one entry has one enabled owner
         "routes": [], "pages": [], "settings": [],
         "permissions": [], "translations": [], "data_stores": []
@@ -245,7 +296,7 @@ loading a package whose entry an enabled package claims answers 409; disable the
 again after it is written, and taken back if another worker enabled a rival meanwhile (both may then be off). When the
 enable state cannot be read, a shared claim is not judged: 503, and nothing is switched on.
 
-**`base_version`** is the plugin SDK contract version (currently `1.0`), not the product release. It is supported
+**`base_version`** is the plugin SDK contract version (currently `1.2`), not the product release. It is supported
 when the major is the same and the minor is not newer. Absent means not declared.
 
 **Order and state.** Packages load after their `dependencies` and their parent, and unload in reverse. A package
@@ -448,7 +499,7 @@ Configuration is persisted in Redis at `plugin:config:{plugin_name}`.
 | Endpoint | Method | Description |
 |----------|--------|-------------|
 | `/api/plugins` | GET | List loaded plugins |
-| `/api/plugins/discover` | GET | Discover available plugins, and why any is refused or held |
+| `/api/plugins/discover` | GET | Discover available plugins, whether each is `enabled` (`null`: unknown), and why any is refused or held |
 | `/api/plugins/{name}/load` | POST | Load plugin |
 | `/api/plugins/{name}/unload` | POST | Unload plugin |
 | `/api/plugins/{name}/reload` | POST | Schedule a backend restart so the plugin loads its current code |
@@ -457,6 +508,7 @@ Configuration is persisted in Redis at `plugin:config:{plugin_name}`.
 | `/api/plugins/{name}` | GET | Get plugin info |
 | `/api/plugins/{name}/config` | GET | Get plugin config |
 | `/api/plugins/{name}/config` | PUT | Update plugin config |
+| `/api/packages/{name}/{path}` | as declared | A route the package declares (see "HTTP routes") |
 
 ---
 

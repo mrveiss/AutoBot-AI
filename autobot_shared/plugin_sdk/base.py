@@ -26,6 +26,7 @@ from typing import Any, Callable, Dict, List
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .capabilities import PluginCapability, TrustTier
+from .route_contract import PackageRoute, refuse_overlaps
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +48,7 @@ _SEMVER_PATTERN = re.compile(
 #: The name a package's ``extends`` uses for the base itself; no package may take it.
 BASE_PACKAGE = "base"
 #: The version of the plugin SDK's contract with packages, not the product's release number.
-BASE_CONTRACT_VERSION = "1.1"
+BASE_CONTRACT_VERSION = "1.2"
 _CONTRACT_PATTERN = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 
 
@@ -224,6 +225,7 @@ class PluginManifest(BaseModel):
     extends: str = Field(BASE_PACKAGE, description="Parent package name, or 'base'")
     base_version: str | None = Field(None, description="'MAJOR.MINOR' of the base contract it was written for")
     owns: PackageOwns = Field(default_factory=PackageOwns, description="What the package declares as its own")
+    routes: List[PackageRoute] = Field(default_factory=list, description="HTTP routes it serves (#18015)")
     provides: Dict[str, ProvidedPoint] = Field(default_factory=dict, description="Connection points it fills (#23844)")
 
     @field_validator("version")
@@ -253,6 +255,12 @@ class PluginManifest(BaseModel):
         if v is not None and not _CONTRACT_PATTERN.match(v):
             raise ValueError("base_version must be 'MAJOR.MINOR'")
         return v
+
+    @field_validator("routes")
+    @classmethod
+    def validate_routes(cls, value: List[PackageRoute]) -> List[PackageRoute]:
+        refuse_overlaps(value)
+        return value
 
     @model_validator(mode="after")
     def validate_something_to_load(self) -> "PluginManifest":

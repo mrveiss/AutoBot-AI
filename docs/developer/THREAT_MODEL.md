@@ -50,8 +50,8 @@ Two postures, one validator (#14016): the contract is the docstring of [`securit
 ## 3. Plugin loading
 
 **Boundary:** the install endpoint. Loading executes arbitrary Python by design
-([`loader.py`](../../autobot_shared/plugin_sdk/loader.py) — `import_module` (:483), then the
-`spec_from_file_location` (:533) fallback). No load-time sandbox exists or is intended.
+([`loader.py`](../../autobot_shared/plugin_sdk/loader.py) — `import_module` (:485), then the
+`spec_from_file_location` (:535) fallback). No load-time sandbox exists or is intended.
 
 **Canonical enforcement:** every route in
 [`autobot-backend/plugin_manager.py`](../../autobot-backend/plugin_manager.py) carries a
@@ -61,7 +61,7 @@ Archive safety lives in [`autobot-backend/archive_safety.py`](../../autobot-back
 — `validate_zip_metadata` (:29), `safe_extract` (:60), `MAX_UPLOAD_BYTES` (:21).
 
 **Invariants**
-- A plugin route without `Depends(check_admin_permission)` is remote code execution. This is the single highest-severity shape in this subsystem — check it first.
+- A plugin **management** route (install, load, enable, approve) without `Depends(check_admin_permission)` is remote code execution. This is the single highest-severity shape in this subsystem — check it first. A package's own routes are served by one dispatcher ([`package_routes.py`](../../autobot-backend/package_routes.py)): the base signs the caller in, applies the manifest's `access` (default admin) and hands the package data, never the request.
 - An `entry_point` is imported only if every module that import would newly execute lies in the package's own directory, symlinks followed (namespace packages execute none); a package with no known directory is not imported ([`entry_resolution.py`](../../autobot_shared/plugin_sdk/entry_resolution.py) `resolves_outside`).
 - Capabilities (`capabilities.py` `permits`) are checked where the base hands a package something: content hooks, its tools' runs, outbound HTTP, the credential resolver, the base's registries. This records and checks a package's declared use. It is not a sandbox and does not contain code running in the process; install only code you trust. Approvals: shipped plugins by trusted root (never the self-declared `trust_tier`), others by an admin, deleted on unload and reinstall only; a changed declaration is granted nothing until approved again, a disable keeps it.
 - Extraction goes through `archive_safety`; [`plugin_install.py`](../../autobot-backend/plugin_install.py) only re-exports `_validate_zip_metadata` and `_safe_extract`. A local `zf.extractall` reintroduces zip-slip and symlink escape.

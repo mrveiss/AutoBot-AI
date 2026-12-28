@@ -25,6 +25,7 @@ from .contracts import (
     text,
 )
 from .hooks import HOOK_REGISTRY, Hook
+from .route_registry import route_refusal
 
 #: Chat tools: ``{name: JSON schema}``, the system-prompt text, ``async (name, params, company_id, user_id)``
 #: and the exception class that dispatch raises for a refusal the model may read.
@@ -56,6 +57,8 @@ KNOWLEDGE_FILE_TYPE = "knowledge.file_type"
 MODEL_PROVIDER = "model.provider"
 CHAT_TOOL = "chat.tool"
 EVENT_HOOK = "event.hook"
+#: ``(method, path, handler)`` for a route the manifest declares (#18015); unfilled, the path answers 404.
+HTTP_ROUTES = "http.routes"
 
 #: Events that have a signature and no caller: a callback on one of them never runs.
 NOT_FIRED_HOOKS = frozenset(
@@ -76,6 +79,7 @@ PACKAGE_POINTS = "autobot_shared.plugin_sdk.connection_points:ConnectionPoints"
 _PROVIDERS = "llm_shared.provider_registry:ProviderRegistry"
 _TOOLS = "autobot_shared.tool_sdk.registry:ToolSDKRegistry"
 _HOOKS = "autobot_shared.plugin_sdk.hooks:HookRegistry"
+_ROUTES = "autobot_shared.plugin_sdk.route_registry:RouteRegistry"
 
 
 def _tool(value: Any) -> str | None:
@@ -157,6 +161,7 @@ _ALL = (
         check=_subscription,
         note=f"not fired: {', '.join(sorted(NOT_FIRED_HOOKS))}",
     ),
+    Contract(point=HTTP_ROUTES, registry=_ROUTES, unfilled=_EMPTY, check=route_refusal),
 )
 
 CONTRACTS: dict[str, Contract] = {contract.point: contract for contract in _ALL}

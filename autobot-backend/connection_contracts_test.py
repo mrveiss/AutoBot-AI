@@ -21,6 +21,7 @@ from autobot_shared.plugin_sdk.point_catalog import (
     CHAT_TOOL,
     CONTRACTS,
     EVENT_HOOK,
+    HTTP_ROUTES,
     KNOWLEDGE_FILE_TYPE,
     MODEL_PROVIDER,
     NOT_FIRED_HOOKS,
@@ -30,7 +31,7 @@ from module_connections import connections
 
 _CORE_PLUGINS = Path(__file__).resolve().parents[1] / "plugins" / "core-plugins"
 #: Filled through a registry, and for file types by several packages at once; not one module's target.
-_REGISTRY_POINTS = {MODEL_PROVIDER, CHAT_TOOL, EVENT_HOOK, KNOWLEDGE_FILE_TYPE}
+_REGISTRY_POINTS = {MODEL_PROVIDER, CHAT_TOOL, EVENT_HOOK, HTTP_ROUTES, KNOWLEDGE_FILE_TYPE}
 _MODULE_POINTS = sorted(set(CONTRACTS) - _REGISTRY_POINTS)
 
 

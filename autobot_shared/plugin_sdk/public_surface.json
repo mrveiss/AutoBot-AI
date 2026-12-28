@@ -73,6 +73,7 @@
       "field provides: dict[str, ProvidedPoint] = factory dict",
       "field python_dependencies: list[str] = factory list",
       "field required_env: list[RequiredEnvVar] = factory list",
+      "field routes: list[PackageRoute] = factory list",
       "field trust_tier: TrustTier = TrustTier.COMMUNITY",
       "field version: str (required)"
     ],
@@ -244,6 +245,7 @@
       "point company.member_companies 1.0 empty many=False",
       "point company.successor 1.0 refuse many=False",
       "point event.hook 1.0 empty many=False",
+      "point http.routes 1.0 empty many=False",
       "point knowledge.file_type 1.0 refuse many=True",
       "point knowledge.graph_code_count 1.0 empty many=False",
       "point knowledge.graph_code_nodes 1.0 empty many=False",
@@ -251,6 +253,25 @@
       "point model.provider 1.0 refuse many=False",
       "point security.agent_controls 1.0 refuse many=False",
       "point security.agent_not_found 1.0 refuse many=False"
+    ],
+    "autobot_shared.plugin_sdk.route_contract:PackageRequest": [
+      "class(object)",
+      "field body: Any (required)",
+      "field method: str (required)",
+      "field path_params: Mapping[str, str] (required)",
+      "field query: Mapping[str, str] (required)",
+      "field role: str (required)",
+      "field user_id: str (required)"
+    ],
+    "autobot_shared.plugin_sdk.route_contract:PackageRoute": [
+      "class(BaseModel)",
+      "field access: str = 'admin'",
+      "field method: Literal['DELETE', 'GET', 'PATCH', 'POST', 'PUT'] (required)",
+      "field path: str (required)"
+    ],
+    "autobot_shared.plugin_sdk.route_registry:RouteRegistry": [
+      "class(object)",
+      "method register(self, method: str, path: str, handler: Callable[[PackageRequest], Awaitable[Any]], plugin_name: None | str = None) -> None"
     ],
     "autobot_shared.tool_sdk.base:BaseTool": [
       "attribute input_schema: dict[str, Any]",
@@ -299,5 +320,5 @@
       "def () -> ToolSDKRegistry"
     ]
   },
-  "version": "1.1"
+  "version": "1.2"
 }

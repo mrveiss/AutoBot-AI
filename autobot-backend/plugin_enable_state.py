@@ -25,6 +25,7 @@ from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 
+from api.secrets_failure_log import describe_failure
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.plugin_sdk import PluginLoader, PluginRegistry
@@ -43,7 +44,14 @@ from autobot_shared.principal import resolve_audit_actor_id
 from autobot_shared.store_authority import system_of_record
 from plugin_approvals import approved_capabilities
 from plugin_content_checksum import checksum_async
-from plugin_refusals import enable_claim_fault, raise_missing, refuse_enable, refuse_load
+from plugin_refusals import (
+    PluginDiscoverResponse,
+    discovery_listing,
+    enable_claim_fault,
+    raise_missing,
+    refuse_enable,
+    refuse_load,
+)
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 from user_management.database import get_async_session_factory
@@ -53,7 +61,8 @@ logger = get_logger(__name__)
 
 SYSTEM_OF_RECORD = system_of_record("plugin_enable_state")
 
-#: Longest one read of the table may take on the dispatch path (#21944); a slower read counts as unreadable.
+#: Longest one read of the table may take on the dispatch path (#21944); a slower read counts as unreadable. It
+#: also bounds discovery's reads and the disable that unloading a package with routes records (#18015).
 PLUGIN_ENABLE_READ_TIMEOUT_S = env_float_clamped("AUTOBOT_PLUGIN_ENABLE_READ_TIMEOUT_S", 2.0, min_v=0.1, max_v=60.0)
 #: How long dispatch trusts its read of the table (#21944). Every worker converges on an admin's decision within
 #: this many seconds; the table stays the single source of truth, so there is no cross-worker channel.
@@ -356,6 +365,37 @@ async def require_enabled(
         )
     if loader is not None:
         await refuse_load(loader, plugin_name, store)
+
+
+async def with_enabled(listing: PluginDiscoverResponse, store: PluginEnableStore) -> PluginDiscoverResponse:
+    """Add ``enabled`` to each discovered manifest: the recorded decision, None while the table cannot be read.
+
+    For display. The load route asks :func:`require_enabled`, which never takes unknown for yes.
+    """
+    try:
+        enabled = await asyncio.wait_for(store.enabled_names(), PLUGIN_ENABLE_READ_TIMEOUT_S)
+    except Exception as error:  # noqa: BLE001 -- discovery still answers
+        logger.warning("Plugin enable state unreadable, discovery reports it as unknown: %s", describe_failure(error))
+        enabled = None
+    for entry in listing.discovered:
+        entry["enabled"] = None if enabled is None else entry["name"] in enabled
+    return listing
+
+
+class _BoundedNames:
+    """The store's ``enabled_names`` for the discovery listing: a slow read counts as unreadable."""
+
+    def __init__(self, store: PluginEnableStore) -> None:
+        self._store = store
+
+    async def enabled_names(self) -> set[str]:
+        return await asyncio.wait_for(self._store.enabled_names(), PLUGIN_ENABLE_READ_TIMEOUT_S)
+
+
+async def discovery_with_state(loader: PluginLoader, store: PluginEnableStore | None = None) -> PluginDiscoverResponse:
+    """What ``GET /plugins/discover`` answers: :func:`discovery_listing` with each package's ``enabled``."""
+    store = store or PluginEnableStore()
+    return await with_enabled(await discovery_listing(loader, _BoundedNames(store)), store)
 
 
 async def decide_plugin_enabled(

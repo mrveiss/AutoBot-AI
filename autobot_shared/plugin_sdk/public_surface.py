@@ -41,6 +41,8 @@ PUBLIC: Mapping[str, tuple[str, ...]] = {
     "autobot_shared.plugin_sdk.lifecycle": ("report_cleanup_failure",),
     "autobot_shared.plugin_sdk.point_catalog": ("CONTRACTS",),
     "autobot_shared.plugin_sdk.package_check": ("check_package", "enabled_package"),
+    "autobot_shared.plugin_sdk.route_contract": ("PackageRequest", "PackageRoute"),
+    "autobot_shared.plugin_sdk.route_registry": ("RouteRegistry",),
     "autobot_shared.file_types_contract": ("FileType",),
     "autobot_shared.tool_sdk.base": ("BaseTool", "ToolMetadata", "ToolPermission", "ToolResult"),
     "autobot_shared.tool_sdk.registry": ("ToolSDKRegistry", "get_tool_registry"),
@@ -51,6 +53,7 @@ PUBLIC: Mapping[str, tuple[str, ...]] = {
 DEPRECATED: Mapping[str, str] = {}
 #: A class a public one hands out, of which only these methods are promised.
 PROMISED: Mapping[str, tuple[str, ...]] = {
+    "autobot_shared.plugin_sdk.route_registry:RouteRegistry": ("register",),
     "autobot_shared.http_client_manager:HTTPClientManager": ("tracked_request",),
 }
 
@@ -108,7 +111,7 @@ def _shape(shape: Shape, name: str, value: Any) -> list[str]:
     if name.endswith(":HOOK_CAPABILITIES"):
         return [f"hook {hook} needs {needed and needed.value}" for hook, needed in value.items()]
     if isinstance(value, type):
-        return shape.of_class(value)
+        return _followed(shape, name, value)
     if callable(value):
         return [f"def {shape.signature(value)}"]
     return [f"value of type {type(value).__name__}"]

@@ -240,7 +240,8 @@ register_env_var(
         description=(
             "Longest seconds one read of the plugin enable table may take when dispatch refreshes plugin "
             "statuses; a slower read is treated as an unreadable table and plugin statuses stay as they are "
-            "until the next retry (#21944)."
+            "until the next retry (#21944). It also bounds the reads of plugin discovery and the disable that "
+            "unloading a package with routes records (#18015)."
         ),
         component="backend",
         range=(0.1, 60.0),
@@ -300,5 +301,53 @@ register_env_var(
         ),
         component="backend",
         range=(1, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PACKAGE_ROUTE_CONCURRENCY",
+        type=int,
+        default=8,
+        description=(
+            "Requests of one package's HTTP routes that may run at once in a worker; one more" " answers 503 (#18015)."
+        ),
+        component="backend",
+        range=(1, 256),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PACKAGE_ROUTE_TIMEOUT_S",
+        type=float,
+        default=30.0,
+        description=("Seconds a package route handler has to answer before the request answers 504 (#1" "8015)."),
+        component="backend",
+        range=(0.1, 600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PACKAGE_ROUTE_DRAIN_S",
+        type=float,
+        default=10.0,
+        description=("Seconds an unload waits for a package's running requests before cancelling them " "(#18015)."),
+        component="backend",
+        range=(0, 300),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PACKAGE_ROUTE_RATE_PER_MINUTE",
+        type=int,
+        default=120,
+        description=(
+            "Requests to package routes one user may make per minute; past it the request ans" "wers 429 (#18015)."
+        ),
+        component="backend",
+        range=(1, 10000),
     )
 )

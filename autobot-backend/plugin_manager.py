@@ -32,17 +32,17 @@ from autobot_shared.plugin_sdk.lifecycle import RestartRequired
 from autobot_shared.plugin_sdk.loader import validate_plugin_config
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from package_routes import disable_before_unload
 from plugin_approvals import APPROVAL_REMAINS, actor_of, forget_approval, save_approval
 from plugin_capability_audit_models import CapabilityAuditEntry, CapabilityAuditLogResponse
 from plugin_config_store import load_plugin_config as _load_plugin_config
 from plugin_config_store import save_plugin_config as _save_plugin_config
-from plugin_enable_state import PluginEnableStore, decide_plugin_enabled, plugin_decision_message, require_enabled
+from plugin_enable_state import decide_plugin_enabled, discovery_with_state, plugin_decision_message, require_enabled
 from plugin_install import install_from_git, install_from_zip
 from plugin_paths import plugin_search_dirs, trusted_plugin_roots
 from plugin_refusals import (
     PluginDiscoverResponse,
     declaring_manifest,
-    discovery_listing,
     enable_loaded,
     raise_missing,
     refuse_undeclared,
@@ -221,7 +221,7 @@ async def discover_plugins(
     Returns:
         The discovered plugin manifests, and every package refused or held back with its reason
     """
-    return await discovery_listing(get_plugin_loader(), PluginEnableStore())
+    return await discovery_with_state(get_plugin_loader())
 
 
 @router.post("/plugins/{plugin_name}/load")
@@ -296,6 +296,7 @@ async def unload_plugin(
     """
     loader = get_plugin_loader()
 
+    note = await disable_before_unload(plugin_name, user, loader)  # its routes stop on other workers (#18015)
     success = await loader.unload_plugin(plugin_name)  # its shutdown() still has its grants
     CapabilityChecker().revoke_capabilities(plugin_name)  # in memory first, whatever the store says (#17459)
     forgotten = await forget_approval(plugin_name, actor_of(user))
@@ -303,12 +304,12 @@ async def unload_plugin(
     if not success:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Plugin not found: {plugin_name}",
+            detail=f"Plugin not found: {plugin_name}{note}",
         )
 
     return {
         "status": "success",
-        "message": f"Plugin {plugin_name} unloaded successfully" + ("" if forgotten else APPROVAL_REMAINS),
+        "message": f"Plugin {plugin_name} unloaded successfully{note}" + ("" if forgotten else APPROVAL_REMAINS),
     }
 
 

@@ -12,6 +12,8 @@ Issue #730 - Plugin SDK example.
 import logging
 from typing import Dict, Optional
 
+from autobot_shared.plugin_sdk.route_contract import PackageRequest
+from autobot_shared.plugin_sdk.route_registry import RouteRegistry
 from plugin_sdk.base import BasePlugin, PluginManifest
 
 logger = logging.getLogger(__name__)
@@ -29,7 +31,12 @@ class HelloPlugin(BasePlugin):
         """Initialize plugin resources."""
         self._logger.info("Hello Plugin initializing...")
         self._logger.info("Greeting message: %s", self.greeting)
+        RouteRegistry().register("GET", "/greeting", self.greet, plugin_name=self.manifest.name)
         self._logger.info("Hello Plugin initialized successfully!")
+
+    async def greet(self, request: PackageRequest) -> Dict[str, str]:
+        """GET /api/packages/hello-plugin/greeting, for any signed-in user."""
+        return {"greeting": self.greeting}
 
     async def shutdown(self) -> None:
         """Clean up plugin resources."""

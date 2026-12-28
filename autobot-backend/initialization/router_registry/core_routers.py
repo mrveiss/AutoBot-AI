@@ -140,6 +140,7 @@ from api.voice_bundle_user import router as voice_bundle_user_router
 from api.voice_stream import router as voice_stream_router
 from api.wake_word import router as wake_word_router
 from api.websockets import router as websockets_router  # Issue #6229
+from package_routes import router as package_routes_router
 from plugin_manager import router as plugin_manager_router
 from services.knowledge_sync_service import router as knowledge_sync_router
 
@@ -528,15 +529,13 @@ def _get_agent_routers() -> list:
 
 
 def _get_plugin_routers() -> list:
-    """Get plugin management routers (Issue #730).
+    """Plugin management routers (#730), and the one dispatcher for every package's routes (#18015).
 
-    plugin_manager.py routes already include /plugins in their paths,
-    so registration prefix must be empty to avoid double-prefix (#1105).
-    themes_router carries a /themes prefix; the loop adds /api → /api/themes
-    (a /api/themes prefix here would wrongly yield /api/api/themes) (#10472).
+    Prefixes are empty: the paths carry /plugins, /packages and /themes, and the loop adds /api (#1105, #10472).
     """
     return [
         (plugin_manager_router, "", ["plugins"], "plugin_manager"),
+        (package_routes_router, "", ["packages"], "package_routes"),  # #18015: one dispatcher for every package
         (themes_router, "", ["themes"], "themes"),  # #10472
     ]
 
