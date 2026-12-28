@@ -8,7 +8,7 @@
 # venv every role-deployed node gets. No agent code lives in this playbook.
 #
 # Run by services/deployment.py (DeploymentService.enroll_node) as
-#   ansible-playbook playbooks/enroll-slm-agent.yml -i "<host>," \
+#   ansible-playbook playbooks/enroll-slm-agent.yml -i <inventory of the one host> \
 #     -e slm_node_id=... -e slm_admin_url=... -e slm_heartbeat_interval=... \
 #     -e '{"slm_server_pubkey": "<SLM server public key>"}'
 #
@@ -25,11 +25,14 @@
     slm_agent_group: autobot
     slm_server_pubkey: ""
 
-  # The service invokes this play with a bare `-i "<host>,"`, which loads no
-  # group_vars, so the slm_agent role's `autobot.base_dir` /
-  # `slm_manager_inventory_host` come from the single definition by name.
-  vars_files:
-    - ../inventory/group_vars/all.yml
+  pre_tasks:
+    # The service's inventory brings the shared settings; a run by hand with a bare `-i "<host>,"` has none.
+    # Loaded only then: include_vars would outrank the values that an inventory sets for a host or a group (#24074).
+    - name: "Load the shared settings when the inventory has none"
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../inventory/group_vars/all.yml"
+      when: autobot is not defined
+      tags: ['always']
 
   tasks:
     - name: Create autobot user
