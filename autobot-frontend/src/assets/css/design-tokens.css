@@ -1125,14 +1125,10 @@
    * VIDEO CELL TOKENS (#12046, umbrella #11515)
    * Scoped to artifact-cells/VideoCell.vue. Hex-only (deliberately NO OKLCH
    * override) so the cell renders pixel-identical to its previous hardcoded
-   * values across all browsers. --videocell-surface-2 is the literal fallback
-   * the badges, spinner track, progress track, error panel and button hover
-   * rendered because --color-surface-2 is never defined in any theme;
-   * preserved behind that intended token name via nested var().
-   * --videocell-video-bg is the pure-black letterbox fill behind the video
-   * element (--bg-dark carries an OKLCH override that would drift).
+   * values across all browsers. --videocell-video-bg is the pure-black
+   * letterbox fill behind the video element (--bg-dark carries an OKLCH
+   * override that would drift).
    * ============================================ */
-  --videocell-surface-2: #f3f4f6;  /* badge, track, error and hover fill (undefined --color-surface-2 fallback) */
   --videocell-video-bg: #000;      /* video wrapper letterbox fill */
 
   /* ============================================
