@@ -12,14 +12,17 @@ fleet-sync job in ``api/code_sync.py`` (``update-all-nodes.yml``, which deploys 
 before the agent). The rsync path that lived here wrote to a directory #1163 retired (#19352).
 """
 
+import asyncio
 import hashlib
 import io
 import logging
 import tarfile
+import threading
 from pathlib import Path
 
 from sqlalchemy import select
 
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.time_utils import utc_timestamp
 from config import settings
 from models.database import Setting
@@ -29,6 +32,8 @@ from services.git_tracker import DEFAULT_REPO_PATH
 logger = logging.getLogger(__name__)
 
 CODE_PACKAGE_DIR_NAME = "code-packages"
+#: How many finished packages stay, the newest first. More than one, so a node can still fetch the one before.
+CODE_PACKAGES_KEPT = env_int_clamped("SLM_CODE_PACKAGES_KEPT", 3, 1, 100)
 AGENT_CODE_PATH = "autobot-slm-backend/slm/agent"  # Relative to the code_source checkout
 
 
@@ -48,7 +53,9 @@ class CodeDistributor:
         # In the manager's own data directory: a finished package is served as it is found, so no other local
         # account may be able to put one there (#15334).
         self.package_dir = settings.data_dir / CODE_PACKAGE_DIR_NAME
-        self.package_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.package_dir.mkdir(parents=True, exist_ok=True)
+        self.package_dir.chmod(0o700)
+        self._writing = threading.Lock()
 
     async def get_current_commit(self) -> str | None:
         """Get current commit hash from database settings."""
@@ -84,37 +91,43 @@ class CodeDistributor:
             logger.error("Agent code path not found: %s", agent_path)
             return None
 
-        # Create package filename
-        package_name = f"slm-agent-{commit_hash[:12]}.tar.gz"
-        package_path = self.package_dir / package_name
-
-        # Check if already built
-        if package_path.exists():
-            logger.debug("Package already exists: %s", package_path)
-            return package_path
-
+        package_path = self.package_dir / f"slm-agent-{commit_hash[:12]}.tar.gz"
         try:
-            # Create tarball
-            with tarfile.open(package_path, "w:gz") as tar:
-                # Add agent code
-                tar.add(agent_path, arcname="agent")
-
-                # Create and add version.json
-                built_at = utc_timestamp()
-                version_content = f'{{"commit": "{commit_hash}", "built_at": "{built_at}"}}'
-                version_bytes = version_content.encode("utf-8")
-                version_info = tarfile.TarInfo(name="version.json")
-                version_info.size = len(version_bytes)
-                tar.addfile(version_info, io.BytesIO(version_bytes))
-
-            logger.info("Built code package: %s", package_path)
-            return package_path
-
+            # In a thread: reading and compressing the agent's files would hold up every other request.
+            await asyncio.to_thread(self._write_package, agent_path, package_path, commit_hash)
         except Exception as e:
             logger.error("Failed to build package: %s", e)
-            if package_path.exists():
-                package_path.unlink()
             return None
+        return package_path
+
+    def _write_package(self, agent_path: Path, package_path: Path, commit_hash: str) -> None:
+        """Write *package_path* unless it is there. It gets its name when complete, so no half package is served."""
+        with self._writing:
+            if package_path.exists():
+                logger.debug("Package already exists: %s", package_path)
+                return
+            partial = package_path.with_name(f"{package_path.name}.part")
+            with tarfile.open(partial, "w:gz") as tar:
+                tar.add(agent_path, arcname="agent")
+                version = f'{{"commit": "{commit_hash}", "built_at": "{utc_timestamp()}"}}'.encode()
+                version_info = tarfile.TarInfo(name="version.json")
+                version_info.size = len(version)
+                tar.addfile(version_info, io.BytesIO(version))
+            partial.replace(package_path)
+            logger.info("Built code package: %s", package_path)
+            self._drop_old_packages()
+
+    def _drop_old_packages(self) -> None:
+        """Keep the newest ``CODE_PACKAGES_KEPT`` packages; the rest can be built again from the checkout.
+
+        A ``.part`` file is what an interrupted build left: only the build that calls this may write one.
+        """
+        packages = sorted(self.package_dir.glob("slm-agent-*.tar.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in (*packages[CODE_PACKAGES_KEPT:], *self.package_dir.glob("slm-agent-*.part")):
+            try:
+                old.unlink(missing_ok=True)
+            except OSError as e:
+                logger.warning("Old code package %s stays: %s", old.name, e)
 
     def get_package_checksum(self, package_path: Path) -> str:
         """Calculate SHA256 checksum of package."""

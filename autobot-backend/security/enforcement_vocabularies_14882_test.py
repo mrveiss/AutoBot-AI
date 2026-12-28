@@ -72,7 +72,7 @@ def test_a_policy_mode_still_works_as_a_member_and_a_key() -> None:
     assert mode != None and pickle.loads(pickle.dumps(mode)) is mode  # noqa: E711
 
 
-@pytest.mark.parametrize("mode", [EnforcementMode.ENFORCED, EnforcementMode.LOG_ONLY, "enforced", None])
+@pytest.mark.parametrize("mode", [*EnforcementMode, "enforced", None])
 def test_an_unknown_mode_never_reads_as_allowed(mode) -> None:
     """It used to match no action, which left the answer at "allowed"."""
     manager = SecurityPolicyManager.__new__(SecurityPolicyManager)
@@ -81,7 +81,7 @@ def test_an_unknown_mode_never_reads_as_allowed(mode) -> None:
         manager._apply_enforcement_mode(result, SimpleNamespace(enforcement_mode=mode), object())
 
 
-@pytest.mark.parametrize("mode", [EnforcementMode.ENFORCED, "enforced"])
+@pytest.mark.parametrize("mode", [*EnforcementMode, "enforced"])
 def test_an_update_with_an_unknown_mode_changes_nothing(mode) -> None:
     manager = SecurityPolicyManager.__new__(SecurityPolicyManager)
     before = {"version": "1.0", "name": "old", "enforcement_mode": PolicyEnforcementMode.WARN}
@@ -90,3 +90,23 @@ def test_an_update_with_an_unknown_mode_changes_nothing(mode) -> None:
     with pytest.raises(ValueError):
         manager.update_policy("p", {"name": "new", "enforcement_mode": mode}, "someone")
     assert vars(policy) == before
+
+
+def test_a_stored_policy_with_an_unknown_mode_does_not_keep_the_others_out(tmp_path, monkeypatch) -> None:
+    """One failure used to end the loading, and what had not been read yet was not enforced."""
+    good = {
+        "name": "n", "description": "d", "policy_type": "access_control", "status": "active", "rules": [],
+        "metadata": {}, "created_at": "2026-01-01T00:00:00+00:00", "updated_at": "2026-01-01T00:00:00+00:00",
+        "version": "1.0", "author": "a", "approval_required": True,
+    }  # fmt: skip
+    for name, mode in (("a", "enforced"), ("b", "enforce"), ("c", "enforced"), ("d", "warn")):
+        stored = {**good, "policy_id": name, "enforcement_mode": mode}
+        (tmp_path / f"{name}.json").write_text(json.dumps(stored), encoding="utf-8")
+    manager = SecurityPolicyManager.__new__(SecurityPolicyManager)
+    manager.policies_path, manager.policies = tmp_path, {}
+    monkeypatch.setattr(manager, "_update_policy_statistics", lambda: None)
+    manager._load_policies()
+    assert {key: policy.enforcement_mode.value for key, policy in manager.policies.items()} == {
+        "b": "enforce",
+        "d": "warn",
+    }

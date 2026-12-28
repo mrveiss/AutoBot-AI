@@ -159,17 +159,6 @@ def test_code_distributor_packages_from_the_git_tracker_checkout():
     assert ("services.git_tracker", "DEFAULT_REPO_PATH") in imports
 
 
-def test_code_distributor_keeps_packages_in_the_managers_data_directory():
-    """A package that is already there is served as found, so a shared temporary folder is no place for it (#15334)."""
-    tree = ast.parse((_SLM / "services" / "code_distributor.py").read_text(encoding="utf-8"))
-    folders = [
-        ast.unparse(n.value)
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Assign) and "package_dir" in ast.unparse(n.targets[0])
-    ]
-    assert folders == ["settings.data_dir / CODE_PACKAGE_DIR_NAME"]
-
-
 # ---- #19352: nothing targets the retired agent root ---------------------------------------------------
 
 

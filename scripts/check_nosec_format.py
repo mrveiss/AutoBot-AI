@@ -70,7 +70,8 @@ stands before the suppression in the same comment counts too. A directive to ano
 ``pipeline-scripts/nosec_reason_baseline.txt`` by file and line text, not by line number, which every edit above
 would move. That list only shrinks: a suppression missing from it fails, and so does an entry that matches nothing.
 A listed line found in another file counts as moved, so the file named in an entry can be out of date. Deleting one
-listed line and adding the same line elsewhere therefore passes; the total still never grows.
+listed line and adding the same line elsewhere therefore passes; the total still never grows, which
+``repo_tests/nosec_reason_baseline_only_shrinks_15334_test.py`` holds against the merge base.
 
 What it covers: comments in tracked ``*.py`` files. Suppressions in other file types are not read, and it cannot
 tell whether a comment line above really speaks about the suppression.

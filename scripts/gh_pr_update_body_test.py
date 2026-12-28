@@ -20,6 +20,7 @@ if [[ "$*" == *PATCH* ]]; then
     for argument in "$@"; do
         [[ "$argument" == body=* ]] && printf '%s' "${argument#body=}" | sed 's/$/\\r/' > "$STORE"
     done
+    exit 0
 else
     cat "$STORE"
 fi

@@ -1,6 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""SLM code-sync subprocess-timeout environment variable registrations (#15710, #18056).
+"""SLM code-sync environment variable registrations: subprocess timeouts and kept packages (#15710, #18056).
 
 One home for the timeouts ``autobot-slm-backend/api/code_sync_paths.py`` reads, so a code-sync timeout and its
 registration sit together. Split out of ``env_registry_slm.py``, which sits just under the 600-line ceiling.
@@ -95,5 +95,16 @@ register_env_var(
             "below the browser's request limit (services/post_sync_timeouts.py, #23661)."
         ),
         component="slm",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="SLM_CODE_PACKAGES_KEPT",
+        type=int,
+        default=3,
+        description="Newest agent code packages the SLM keeps on disk (services/code_distributor.py, #15334).",
+        component="slm",
+        range=(1, 100),
     )
 )
