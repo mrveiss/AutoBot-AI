@@ -133,7 +133,17 @@ async def test_the_text_is_returned_when_the_card_cannot_release_its_memory(proc
     monkeypatch.setattr(cpu_fallback, "lazy_torch", lambda: broken)
     processor._embedder = SimpleNamespace(embed=MagicMock(return_value=np.ones((1, 4))), model=None)
     result = await _heard(processor)
+    await asyncio.get_running_loop().shutdown_default_executor()  # nobody waits for the release but this test
     broken.cuda.empty_cache.assert_called_once_with()
+    assert result["transcribed_text"] == "open the door" and "error" not in result
+
+
+@pytest.mark.asyncio
+async def test_the_text_is_returned_when_the_card_cannot_be_asked_for_its_memory(processor) -> None:
+    broken = MagicMock(**{"cuda.memory_allocated.side_effect": RuntimeError("CUDA error: driver")})
+    processor._embedder = SimpleNamespace(embed=MagicMock(return_value=np.ones((1, 4))), model=None)
+    with patch.object(voice_module, "_get_torch", return_value=broken):
+        result = await _heard(processor)
     assert result["transcribed_text"] == "open the door" and "error" not in result
 
 

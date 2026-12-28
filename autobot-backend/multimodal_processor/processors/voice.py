@@ -361,6 +361,11 @@ class VoiceProcessor(BaseModalProcessor):
             self.logger.error("No voice embedding for this clip: %s", type(e).__name__)
             return None
 
+    @staticmethod
+    def _release_card_memory() -> None:
+        """Hand cached card memory back without waiting: a stalled card must not cost the text (#24181)."""
+        asyncio.get_running_loop().run_in_executor(None, release_cached_memory)
+
     async def _process_audio(self, input_data: MultiModalInput) -> Dict[str, Any]:
         """Process audio input with GPU-accelerated Whisper and Wav2Vec2 models. Issue #620."""
         self._validate_audio_models_available()
@@ -383,7 +388,7 @@ class VoiceProcessor(BaseModalProcessor):
             # Determine command type from transcription
             command_type = self._classify_command(transcribed_text)
 
-            await asyncio.to_thread(release_cached_memory)  # a failing card must not cost the text (#24181)
+            self._release_card_memory()
 
             # Build and return result (Issue #620 - extracted method)
             return self._build_voice_result(
@@ -396,7 +401,7 @@ class VoiceProcessor(BaseModalProcessor):
 
         except Exception as e:
             self.logger.error("Error during GPU-accelerated audio processing: %s", e)
-            await asyncio.to_thread(release_cached_memory)
+            self._release_card_memory()
             # Return error result (Issue #620 - extracted method)
             return self._build_error_result(e)
 
@@ -472,9 +477,12 @@ class VoiceProcessor(BaseModalProcessor):
             result["audio_embedding_missing"] = True
 
         # Add GPU memory usage if CUDA is available
-        if torch.cuda.is_available():
-            result["gpu_memory_used_mb"] = torch.cuda.memory_allocated() / 1024 / 1024
-            result["gpu_memory_cached_mb"] = torch.cuda.memory_reserved() / 1024 / 1024
+        try:
+            if torch.cuda.is_available():
+                result["gpu_memory_used_mb"] = torch.cuda.memory_allocated() / 1024 / 1024
+                result["gpu_memory_cached_mb"] = torch.cuda.memory_reserved() / 1024 / 1024
+        except Exception as e:  # status figures only: the text is worth more than they are
+            self.logger.warning("No graphics memory figures for this clip: %s", type(e).__name__)
 
         return result
 
