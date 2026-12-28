@@ -42,7 +42,7 @@ def writing_for(metadata: Dict[str, Any], source_id: str) -> Iterator[str]:
         yield claim_for_writer(metadata, source_id)
 
 
-async def settle(kb: Any, fact_id: str, stored: Dict[str, Any], source_id: str) -> None:
+async def settle_stored_source(kb: Any, fact_id: str, stored: Dict[str, Any], source_id: str) -> None:
     """Raise when the source was not stored; drop its earlier text when the new one is found elsewhere (#23881)."""
     from knowledge.document_ingest import drop_replaced_by_duplicate  # lazy: pulls the KB stack in
 
