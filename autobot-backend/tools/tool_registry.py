@@ -53,8 +53,7 @@ class ToolRegistry(
         worker_node: "WorkerNode" | None = None,
         knowledge_base: "KnowledgeBase" | None = None,
     ):
-        """
-        Initialize the tool registry with required dependencies.
+        """Initialize the tool registry with required dependencies.
 
         Args:
             worker_node: Worker node for task execution; optional - the read-only
