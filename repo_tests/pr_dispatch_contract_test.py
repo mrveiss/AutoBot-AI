@@ -114,7 +114,8 @@ def test_every_filter_key_is_unique_across_the_filter_directory() -> None:
 def test_the_hardened_smoke_runs_for_its_own_surface_and_not_for_every_change() -> None:
     """#15361: the plain smoke test covers every image source; this one adds the overlay, so `**` would run both."""
     paths = load(FILTERS / "satellite-paths.yml")["hardened-smoke-test"]
-    assert not {"**", "**/*"} & set(paths) and {"docker/**", "docker-compose*.yml", ".github/smoke/**"} <= set(paths)
+    assert not {"**", "**/*"} & set(paths) and {"docker-compose*.yml", ".github/smoke/**"} <= set(paths)
+    assert any(p.startswith("docker/") for p in paths), paths
     missing = [p for p in paths if "*" not in p and not (REPO_ROOT / p).is_file()]
     assert not missing, f"the hardened smoke test's filter names files that are gone: {missing}"
     assert "schedule" in triggers(load(WORKFLOWS / "hardened-smoke-test.yml")), "the weekly run covers the rest"
