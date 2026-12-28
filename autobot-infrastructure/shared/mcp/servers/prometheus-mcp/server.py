@@ -12,7 +12,6 @@ import asyncio
 import os
 import sys
 from datetime import datetime, timedelta
-from functools import partial
 from pathlib import Path
 from typing import Any, List
 
@@ -43,8 +42,23 @@ from autobot_shared.network_constants import NetworkConstants  # noqa: E402
 # Prometheus configuration: the registry env var, else the SSOT monitoring node (#639, #17440).
 PROMETHEUS_URL = os.getenv("AUTOBOT_PROMETHEUS_URL", "") or NetworkConstants.PROMETHEUS_API
 
-_query_instant = partial(query_instant, base_url=PROMETHEUS_URL)
-_query_range_series = partial(query_range_series, base_url=PROMETHEUS_URL)
+
+def _answered(data: Any, query: str) -> Any:
+    """*data*, unless it is None: the shared client's word for "no answer", not "no data" (#24177)."""
+    if data is None:
+        raise RuntimeError(f"Prometheus did not answer the query: {query}")
+    return data
+
+
+async def _query_instant(query: str) -> dict[str, Any]:
+    """The current value of *query*; no answer is an error."""
+    return _answered(await query_instant(query, base_url=PROMETHEUS_URL), query)
+
+
+async def _query_range_series(query: str, hours: float, step: str) -> List[dict[str, Any]]:
+    """The series of *query* over the last *hours*; no answer is an error."""
+    return _answered(await query_range_series(query, hours, step, base_url=PROMETHEUS_URL), query)
+
 
 # Tool definitions extracted as module-level constant (#639)
 _PROMQL_QUERY_SCHEMA = {
@@ -228,6 +242,10 @@ async def render_query_range(query: str, duration: str, step: str) -> List[TextC
     ]
 
 
+def _percent(value: float | None) -> str:
+    return "N/A" if value is None else f"{value:.1f}%"
+
+
 async def get_system_metrics() -> List[TextContent]:
     """Get system metrics for all machines."""
 
@@ -273,8 +291,8 @@ async def get_system_metrics() -> List[TextContent]:
     for instance, metrics in sorted(vms.items()):
         output += f"VM: {instance}\n"
         output += f"  Load (1m): {metrics.get('load', 'N/A')}\n"
-        output += f"  CPU: {metrics.get('cpu', 'N/A'):.1f}%\n"
-        output += f"  Memory: {metrics.get('memory', 'N/A'):.1f}%\n\n"
+        output += f"  CPU: {_percent(metrics.get('cpu'))}\n"
+        output += f"  Memory: {_percent(metrics.get('memory'))}\n\n"
 
     return [TextContent(type="text", text=output)]
 
@@ -356,11 +374,11 @@ async def list_available_metrics(filter_pattern: str) -> List[TextContent]:
         async with aiohttp.ClientSession() as session:
             async with session.get(f"{PROMETHEUS_URL}/api/v1/label/__name__/values", timeout=10) as response:
                 if response.status != 200:
-                    return [TextContent(type="text", text="Failed to fetch metrics list")]
+                    raise RuntimeError("Prometheus did not return the list of metrics")
 
                 data = await response.json()
                 if data.get("status") != "success":
-                    return [TextContent(type="text", text="Failed to fetch metrics list")]
+                    raise RuntimeError("Prometheus did not return the list of metrics")
 
                 metrics = data.get("data", [])
 

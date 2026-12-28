@@ -3,8 +3,9 @@
 **Status: historical. This is the plan of August 2025, kept as the record of what was considered. Nothing here is an
 instruction, no version here is a current one, and the clean-up commands must not be run.**
 
-The libraries were not taken out of the backend: it still declares them in `autobot-backend/requirements.txt`, with
-versions in `constraints/shared.txt`. What runs in containers is defined in `docker/` and `docker-compose.yml`.
+The main libraries (LangChain, LlamaIndex, ChromaDB, transformers, torch) were not taken out of the backend: it still
+declares them in `autobot-backend/requirements.txt`, with versions in `constraints/shared.txt`. The AI stack has a list
+of its own in `autobot-infrastructure/shared/docker/ai-stack/requirements-ai.txt`. What runs in containers is defined in `docker/` and `docker-compose.yml`.
 
 ## What was to move to Docker
 
@@ -78,7 +79,7 @@ The plan was to move these dependencies to Docker and to remove them from the lo
 
 ## Cleanup commands of the plan (do not run)
 
-The backend needs these packages.
+The backend still needs most of these packages.
 
 ```bash
 # Remove AI stack dependencies

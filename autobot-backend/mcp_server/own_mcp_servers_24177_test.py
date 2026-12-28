@@ -92,6 +92,48 @@ async def test_the_prometheus_server_lists_and_runs_its_tools(prometheus, monkey
     query.assert_awaited_once_with("cpu")
 
 
+_PROMETHEUS_READS = {
+    "query_metric": {"query": "up"},
+    "query_range": {"query": "up"},
+    "get_system_metrics": {},
+    "get_service_health": {},
+    "get_vm_metrics": {"vm_ip": "192.0.2.7"},
+}
+
+
+@pytest.mark.parametrize("tool, arguments", _PROMETHEUS_READS.items(), ids=_PROMETHEUS_READS)
+async def test_no_answer_from_prometheus_is_a_failure_and_no_data_is_not(prometheus, monkeypatch, tool, arguments):
+    """The shared client answers None when Prometheus cannot be asked, and an empty result when it has nothing."""
+    for name, empty in (("query_instant", {"result": []}), ("query_range_series", [])):
+        monkeypatch.setattr(prometheus, name, AsyncMock(side_effect=[None, *[empty] * 9]))
+    async with Client(prometheus.app) as client:
+        unanswered = await client.call_tool(tool, arguments)
+        no_data = await client.call_tool(tool, arguments)
+    assert unanswered.is_error and "did not answer" in unanswered.content[0].text
+    assert not no_data.is_error
+
+
+@pytest.mark.parametrize("status, body", [(503, {}), (200, {"status": "error"})])
+async def test_a_refused_list_of_metrics_is_a_failure(prometheus, monkeypatch, status, body):
+    response = MagicMock(status=status, json=AsyncMock(return_value=body))
+    session = MagicMock()
+    session.get.return_value.__aenter__ = AsyncMock(return_value=response)
+    session.get.return_value.__aexit__ = AsyncMock(return_value=False)
+    opened = MagicMock(__aenter__=AsyncMock(return_value=session), __aexit__=AsyncMock(return_value=False))
+    monkeypatch.setattr(prometheus.aiohttp, "ClientSession", lambda: opened)
+    async with Client(prometheus.app) as client:
+        answer = await client.call_tool("list_available_metrics", {})
+    assert answer.is_error and "did not return the list" in answer.content[0].text
+
+
+async def test_a_machine_without_a_cpu_figure_is_still_listed(prometheus, monkeypatch):
+    load = {"result": [{"metric": {"instance": "node:9100"}, "value": [0, "0.5"]}]}
+    monkeypatch.setattr(prometheus, "query_instant", AsyncMock(side_effect=[load, {"result": []}, {"result": []}]))
+    async with Client(prometheus.app) as client:
+        answer = await client.call_tool("get_system_metrics", {})
+    assert not answer.is_error and "CPU: N/A" in answer.content[0].text
+
+
 async def test_the_prometheus_resource_can_be_read(prometheus, monkeypatch):
     metrics = AsyncMock(return_value=[TextContent(type="text", text="all quiet")])
     monkeypatch.setattr(prometheus, "get_system_metrics", metrics)
