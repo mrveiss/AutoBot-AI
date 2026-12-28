@@ -65,7 +65,7 @@ async def test_a_complete_chunked_upload_that_is_something_else_is_removed_and_r
     session = _session()
     with pytest.raises(HTTPException) as caught:
         await knowledge_chunked_upload._refuse_other_content(session)
-    assert caught.value.status_code == 415 and caught.value.detail["claimed"] == ".mp3"
+    assert caught.value.status_code == 415 and caught.value.detail["claimed"] == "MP3"
     cancel.assert_called_once_with(session)
     await knowledge_chunked_upload._refuse_other_content(_session("done"))  # already handed over: left alone
     assert cancel.call_count == 1

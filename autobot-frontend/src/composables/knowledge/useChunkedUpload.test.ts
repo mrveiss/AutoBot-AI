@@ -113,7 +113,7 @@ describe('uploadInChunks', () => {
 
   it('words a file whose content was refused when it was handed over', async () => {
     chunkReply.mockResolvedValueOnce(ok(4)).mockResolvedValueOnce(ok(8)).mockResolvedValueOnce(ok(10))
-    const detail = { code: 'upload.content_mismatch', claimed: '.mp4', content: '.ogg' }
+    const detail = { code: 'upload.content_mismatch', claimed: 'MP4', content: 'OGG' }
     post.mockRejectedValueOnce(HttpError.withDetail(415, 'Unsupported Media Type', detail))
     await expect(useChunkedUpload().uploadInChunks(file, { target: 'transcript' })).rejects.toThrow('knowledge.upload.chunked.contentMismatch')
   })
