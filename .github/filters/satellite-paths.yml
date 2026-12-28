@@ -239,6 +239,35 @@ frontend-codegen-drift:
   - 'constraints/shared.txt'
 # #23520: the frontend-typecheck-regression key is gone with its workflow (the same check at zero tolerance is
 # `npm run type-check` in _gate-frontend-test.yml); a key with no workflow file would 404 the fan-out dispatch.
+# #15361: only what the hardened overlay adds to the plain smoke test (`docker` in docker-paths.yml), which runs for every
+# image source: read-only root filesystems, PID limits, file secrets, the shared JWT secret and the SLM GUI alone.
+# Everything else is covered every Sunday by the workflow's own schedule.
+hardened-smoke-test:
+  - 'docker/**'
+  - 'docker-compose*.yml'
+  - '.dockerignore'
+  - '.env.example'
+  - '.github/smoke/**'
+  - '.github/workflows/hardened-smoke-test.yml'
+  - '.github/actions/build-smoke-images/**'
+  - '.github/actions/save-smoke-images-cache/**'
+  - '.github/actions/free-disk-space/**'
+  # Where a process puts its files: a new place outside the volumes meets the read-only root filesystem.
+  - 'autobot_shared/ssot_config.py'
+  - 'autobot_shared/log_dir.py'
+  - 'autobot_shared/logging_manager.py'
+  - 'autobot-backend/initialization/lifespan.py'
+  - 'autobot-backend/api/secrets.py'
+  # The secrets read from files, and both ends of the token slm_service_jwt_probe.py sends.
+  - 'autobot_shared/ssot_jwt_secret_file.py'
+  - 'autobot_shared/slm_rest_url.py'
+  - 'autobot_shared/ws_no_redirect.py'
+  - 'autobot_shared/auth/interactive_principal.py'
+  - 'autobot-backend/services/slm_client.py'
+  - 'autobot-slm-backend/config.py'
+  - 'autobot-slm-backend/services/admin_seed_password.py'
+  - 'autobot-slm-backend/services/auth.py'
+  - 'autobot-slm-backend/api/websocket.py'
 import-hermeticity-sweep:
   - 'autobot-backend/**'
   - 'autobot-slm-backend/**'

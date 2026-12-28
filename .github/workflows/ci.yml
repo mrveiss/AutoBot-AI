@@ -552,8 +552,7 @@ jobs:
           echo "CodeQL languages: ${langs}"
 
       # The path-filtered advisory workflows (#20825). Their `pull_request` triggers are gone, so the path
-      # filter is evaluated HERE, once, and `fan-out` dispatches what matched. Two filter files because a
-      # `paths-ignore` rule needs dorny's `every` quantifier, which applies to a whole step.
+      # filter is evaluated HERE, once, and `fan-out` dispatches what matched.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: sat_paths
         if: ${{ steps.pr.outputs.is-pr == 'true' || steps.pr.outputs.is-stack == 'true' }}
@@ -561,22 +560,13 @@ jobs:
           base: ${{ inputs.base_sha }}
           filters: .github/filters/satellite-paths.yml
 
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
-        id: sat_ignore
-        if: ${{ steps.pr.outputs.is-pr == 'true' || steps.pr.outputs.is-stack == 'true' }}
-        with:
-          base: ${{ inputs.base_sha }}
-          predicate-quantifier: every
-          filters: .github/filters/satellite-paths-ignore.yml
-
       - name: Select the satellite workflows
         id: sat
         env:
           MATCHED: ${{ steps.sat_paths.outputs.changes || '[]' }}
-          MATCHED_IGNORE: ${{ steps.sat_ignore.outputs.changes || '[]' }}
         run: |
           set -euo pipefail
-          echo "satellites=$(jq -cn --argjson a "${MATCHED}" --argjson b "${MATCHED_IGNORE}" '$a + $b | unique')" >> "$GITHUB_OUTPUT"
+          echo "satellites=$(jq -cn --argjson a "${MATCHED}" '$a | unique')" >> "$GITHUB_OUTPUT"
 
       # #22586/#22584: the guard subjects of this pull request's changed paths. Its one gating output is
       # `frontend_only`; a failure of either step is advisory and leaves it false (the full suite runs).
