@@ -1223,8 +1223,8 @@ watch(selectedPeriod, () => {
 }
 
 .stat-severity.high {
-  background: var(--chart-orange-bg);
-  color: var(--chart-orange);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
 }
 
 .stat-severity.medium {
@@ -1550,8 +1550,8 @@ watch(selectedPeriod, () => {
 }
 
 .severity-badge.high {
-  background: var(--chart-orange-bg);
-  color: var(--chart-orange);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
 }
 
 .severity-badge.medium {

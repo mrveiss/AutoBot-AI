@@ -62,7 +62,7 @@
               :aria-label="`${virtualItem.data.severity} severity finding in ${virtualItem.data.file_path}, click to expand details`"
               @keydown.enter="toggleExpand(virtualItem.index)"
               @keydown.space.prevent="toggleExpand(virtualItem.index)"
-              :style="{ transform: `translateY(${virtualItem.offset}px)` }"
+              :style="rowPosition"
             >
               <td class="col-severity">
                 <span :class="['severity-badge', virtualItem.data.severity]">
@@ -76,7 +76,7 @@
               <td class="col-message">{{ truncateMessage(virtualItem.data.message) }}</td>
             </tr>
             <!-- Expanded detail card -->
-            <tr v-if="isRowExpanded(virtualItem.index)" class="detail-row">
+            <tr v-if="isRowExpanded(virtualItem.index)" class="detail-row" :style="rowPosition">
               <td colspan="4">
                 <div class="detail-card">
                   <div class="detail-section">
@@ -171,6 +171,10 @@ const filteredFindings = computed<(Finding & { id: string })[]>(() => {
 // Each finding row is approximately 50px, expanded detail rows are ~300px
 // Use a conservative estimate to avoid layout shift
 const { containerRef, visibleItems, totalHeight } = useVirtualList(filteredFindings, 50, 3)
+
+// The rows follow each other in the table, so all of them move by the height of the rows left out above the
+// first one. Each moved by its own offset as well, and stood twice as far down (#24015).
+const rowPosition = computed(() => ({ transform: `translateY(${visibleItems.value[0]?.offset ?? 0}px)` }))
 
 function getSeverityIcon(severity: Severity): string {
   const icons: Record<Severity, string> = {
@@ -278,28 +282,28 @@ function copyPath(finding: Finding): void {
 }
 
 .severity-badge.critical {
-  background: var(--color-error-bg);
-  color: var(--alert-text);
+  background: var(--bad-bg);
+  color: var(--bad-fg);
 }
 
 .severity-badge.high {
-  background: var(--color-warning-bg);
+  background: var(--warn-bg);
   color: var(--warn-fg);
 }
 
 .severity-badge.medium {
-  background: rgba(234, 179, 8, 0.1);
-  color: rgb(161, 98, 7);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
 }
 
 .severity-badge.low {
-  background: var(--color-info-bg);
+  background: var(--info-bg);
   color: var(--info-fg);
 }
 
 .severity-badge.info {
-  background: var(--bg-tertiary);
-  color: var(--text-tertiary);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
 }
 
 .loading-state, .empty-state {
@@ -396,7 +400,7 @@ code {
 .owasp-tag {
   display: inline-block;
   padding: var(--spacing-0-5) var(--spacing-2);
-  background: var(--color-info-bg);
+  background: var(--info-bg);
   color: var(--info-fg);
   border-radius: var(--radius-xs);
   font-size: var(--text-xs);

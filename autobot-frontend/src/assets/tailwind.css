@@ -217,6 +217,14 @@
   ::file-selector-button {
     border-color: var(--color-gray-200, currentcolor);
   }
+
+  /* The design's tick boxes are the browser's own in the primary colour; the browser picks the tick's colour,
+     so it can be seen on a pale fill as well (#24015). */
+  input[type='checkbox'],
+  input[type='radio'] {
+    appearance: auto;
+    accent-color: var(--color-primary);
+  }
 }
 
 @utility btn {

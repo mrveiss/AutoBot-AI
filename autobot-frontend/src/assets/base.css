@@ -223,7 +223,8 @@ label:has(> input:not(.aui-input__field):disabled) {
  * FORM ELEMENTS
  * ============================================ */
 
-input,
+/* A tick box keeps the browser's own look: this fill would paint over its tick (#24015). */
+input:where(:not([type='checkbox'], [type='radio'])),
 textarea,
 select {
   font-family: inherit;

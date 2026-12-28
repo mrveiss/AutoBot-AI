@@ -157,7 +157,7 @@
 
   /* Border colors (light theme variants) */
   --border-light: #e9ecef;
-  --border-primary: #333333;
+  --border-primary: var(--border-default);
   --border-secondary: #374151;
 
   /* ============================================
@@ -1598,7 +1598,6 @@
 
     /* Border colors */
     --border-light: oklch(94.2% 0.005 247.9);
-    --border-primary: oklch(32.1% 0 0);
     --border-secondary: oklch(37.3% 0.031 259.7);
 
     /* Text Colors — TASK 15: tertiary/muted lightened to meet WCAG AA (4.5:1)

@@ -1,12 +1,52 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 
+import { shallowRef } from 'vue'
 import { ownValue } from '@autobot/ui'
+
+/** Changes with every change of what decides the tokens on <html>: theme, variant, accent, own values. */
+const themeVersion = shallowRef(0)
+let watchingTheme = false
+
+function watchTheme(): void {
+  if (watchingTheme || typeof MutationObserver === 'undefined') return
+  watchingTheme = true
+  new MutationObserver(() => {
+    themeVersion.value += 1
+  }).observe(document.documentElement, {
+    attributeFilter: ['class', 'style', 'data-theme', 'data-theme-variant', 'data-accent'],
+  })
+}
+
+/** Colour notations the drawing libraries (ApexCharts, Cytoscape, Three) cannot read. */
+const MODERN_COLOR = /^(?:oklch|oklab|lch|lab|color|color-mix)\(/i
+const plainColors = new Map<string, string>()
+
+/** *value* as hex, or as `rgba()` when it is see-through; the browser works it out on one pixel. */
+function plainColor(value: string): string {
+  const known = plainColors.get(value)
+  if (known) return known
+  const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+  if (!pixel) return value
+  pixel.fillStyle = value
+  pixel.fillRect(0, 0, 1, 1)
+  const [red, green, blue, alpha] = pixel.getImageData(0, 0, 1, 1).data
+  const opaque = alpha === 255
+  const plain = opaque
+    ? `#${[red, green, blue].map((part) => part.toString(16).padStart(2, '0')).join('')}`
+    : `rgba(${red}, ${green}, ${blue}, ${(alpha / 255).toFixed(2)})`
+  plainColors.set(value, plain)
+  return plain
+}
 
 /**
  * Shared CSS variable accessor for JavaScript-side color/font values.
  * Issue #704: CSS-to-JS bridge used by charts, Cytoscape, D3, etc.
  * Issue #1602: Extracted from component-local duplicates.
+ *
+ * Read inside a `computed` or a template, the value follows a change of theme. A colour comes back in a
+ * notation every drawing library reads: the tokens are `oklch()` where the browser knows it, and ApexCharts
+ * and Cytoscape drew those grey (#24014, #24015).
  *
  * @param name - CSS custom property name (e.g., '--chart-blue')
  * @param fallback - Default value for SSR/testing or missing property
@@ -14,7 +54,10 @@ import { ownValue } from '@autobot/ui'
  */
 export function getCssVar(name: string, fallback = ''): string {
   if (typeof document === 'undefined') return fallback
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback
+  watchTheme()
+  void themeVersion.value
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return MODERN_COLOR.test(value) ? plainColor(value) : value || fallback
 }
 
 /**

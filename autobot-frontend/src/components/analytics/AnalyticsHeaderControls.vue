@@ -13,7 +13,7 @@
           {{ $t('analytics.codebase.buttons.backToProjects') }}
         </router-link>
 
-        <BaseButton variant="success" @click="emit('index-codebase')" :disabled="analyzing">
+        <BaseButton variant="primary" @click="emit('index-codebase')" :disabled="analyzing">
           <Icon :name="analyzing ? 'spinner' : 'database'" :spin="analyzing" />
           {{ analyzing ? $t('analytics.codebase.buttons.indexing') : $t('analytics.codebase.buttons.indexCodebase') }}
         </BaseButton>
@@ -26,7 +26,7 @@
           <Icon name="stop-circle" />
           {{ $t('analytics.codebase.actions.stop') }}
         </BaseButton>
-        <BaseButton @click="emit('run-full-analysis')" :disabled="analyzing || (!rootPath && !selectedSource)">
+        <BaseButton variant="secondary" @click="emit('run-full-analysis')" :disabled="analyzing || (!rootPath && !selectedSource)">
           <Icon :name="analyzing ? 'spinner' : 'chart-bar'" :spin="analyzing" />
           {{ analyzing ? $t('analytics.codebase.buttons.analyzing') : $t('analytics.codebase.buttons.analyzeAll') }}
         </BaseButton>

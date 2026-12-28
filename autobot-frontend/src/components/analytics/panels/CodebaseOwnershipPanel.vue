@@ -473,7 +473,7 @@ function formatFactorName(factor: string): string {
 }
 
 .ownership-section h3 .icon {
-  color: var(--chart-purple-light);
+  color: var(--text-secondary);
 }
 
 /* Ownership Tabs */

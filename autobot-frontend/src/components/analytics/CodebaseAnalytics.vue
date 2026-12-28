@@ -80,7 +80,7 @@
         :message="$t('analytics.codebase.empty.description')"
       >
         <template #actions>
-          <BaseButton variant="success" @click="indexCodebase">
+          <BaseButton variant="primary" @click="indexCodebase">
             <Icon name="database" />
             {{ $t('analytics.codebase.buttons.indexNow') }}
           </BaseButton>
@@ -1049,7 +1049,7 @@ onUnmounted(() => {
 }
 
 .refresh-all-btn {
-  background: var(--chart-indigo);
+  background: var(--color-primary);
   color: var(--text-on-primary);
   border: none;
   padding: var(--spacing-2) var(--spacing-4);
@@ -1062,7 +1062,7 @@ onUnmounted(() => {
 }
 
 .refresh-all-btn:hover {
-  background: var(--chart-indigo-dark);
+  background: var(--color-primary-hover);
 }
 
 /* Issue #3436: Per-project sub-tab bar */
@@ -1102,14 +1102,14 @@ onUnmounted(() => {
 }
 
 .project-sub-tab-active {
-  color: var(--info-fg);
-  border-bottom-color: var(--color-info);
+  color: var(--text-primary);
+  border-bottom-color: var(--color-primary);
   background-color: transparent;
 }
 
 .project-sub-tab-active:hover {
-  color: var(--info-fg);
-  background-color: var(--color-info-bg);
+  color: var(--text-primary);
+  background-color: var(--bg-tertiary);
 }
 
 .sub-tab-icon {

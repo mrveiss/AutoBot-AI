@@ -884,7 +884,7 @@ onUnmounted(() => {
 .tree-container {
   display: flex;
   flex-direction: column;
-  flex: 1;
+  flex: none; /* its height is set on the element; `flex: 1` shrank it to nothing (#24015) */
   overflow: hidden;
   position: relative;
 }
@@ -1153,7 +1153,7 @@ onUnmounted(() => {
 }
 
 .detail-value.node-type-imported {
-  color: var(--chart-purple);
+  color: var(--info-fg);
   font-weight: var(--font-semibold);
 }
 
@@ -1234,7 +1234,7 @@ onUnmounted(() => {
 }
 
 .imports-in {
-  color: var(--chart-purple);
+  color: var(--info-fg);
   font-weight: var(--font-medium);
 }
 

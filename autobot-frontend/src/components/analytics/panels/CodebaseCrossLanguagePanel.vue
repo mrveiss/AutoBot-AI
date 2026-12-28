@@ -414,7 +414,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 }
 
 .cross-language-section h3 .icon {
-  color: var(--chart-purple);
+  color: var(--text-secondary);
 }
 
 /* Language Breakdown */

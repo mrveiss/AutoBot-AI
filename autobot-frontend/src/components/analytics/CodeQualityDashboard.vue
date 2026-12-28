@@ -1182,7 +1182,7 @@ watch(selectedPeriod, () => {
 .grade-A { background: var(--color-success-bg); color: var(--ok-fg); }
 .grade-B { background: var(--color-info-bg); color: var(--info-fg); }
 .grade-C { background: var(--color-warning-bg); color: var(--warn-fg); }
-.grade-D { background: var(--chart-orange-bg); color: var(--chart-orange); }
+.grade-D { background: var(--warn-bg); color: var(--warn-fg); }
 .grade-F { background: var(--color-error-bg); color: var(--alert-text); }
 
 .health-details {

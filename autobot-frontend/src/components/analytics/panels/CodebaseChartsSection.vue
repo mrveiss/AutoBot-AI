@@ -347,7 +347,7 @@ function getCategoryIcon(categoryId: string): IconName {
 }
 
 .stats-section h3 .icon {
-  color: var(--chart-green);
+  color: var(--ok-fg);
 }
 
 .stats-grid {
@@ -403,7 +403,7 @@ function getCategoryIcon(categoryId: string): IconName {
 }
 
 .charts-section .section-header h3 .icon {
-  color: var(--chart-blue);
+  color: var(--info-fg);
 }
 
 .section-header-actions {

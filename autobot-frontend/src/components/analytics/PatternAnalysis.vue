@@ -477,7 +477,7 @@ defineExpose({
 }
 
 .pattern-analysis-section h3 .icon {
-  color: var(--color-purple);
+  color: var(--text-secondary);
 }
 
 .total-count {
@@ -489,7 +489,7 @@ defineExpose({
 .section-action-btn {
   margin-left: auto;
   padding: var(--spacing-1-5) var(--spacing-3);
-  background: var(--color-purple);
+  background: var(--color-primary);
   color: var(--text-on-primary);
   border: none;
   border-radius: var(--radius-default);
@@ -502,7 +502,7 @@ defineExpose({
 }
 
 .section-action-btn:hover:not(:disabled) {
-  background: var(--color-purple-dark);
+  background: var(--color-primary-hover);
 }
 
 .section-action-btn:disabled {
@@ -552,7 +552,7 @@ defineExpose({
 
 .rerun-btn {
   padding: var(--spacing-1) var(--spacing-2-5);
-  background: var(--color-purple);
+  background: var(--color-primary);
   color: var(--text-on-primary);
   border: none;
   border-radius: var(--radius-default);
@@ -564,7 +564,7 @@ defineExpose({
 }
 
 .rerun-btn:hover:not(:disabled) {
-  background: var(--color-purple-dark);
+  background: var(--color-primary-hover);
 }
 
 .rerun-btn:disabled {
@@ -646,11 +646,11 @@ defineExpose({
   font-weight: var(--font-medium);
 }
 
-.severity-badge.severity-critical { background: var(--color-error-bg); color: var(--alert-text); }
-.severity-badge.severity-high { background: var(--color-warning-bg); color: var(--chart-orange); }
-.severity-badge.severity-medium { background: var(--color-warning-bg); color: var(--warn-fg); }
-.severity-badge.severity-low { background: var(--color-success-bg); color: var(--ok-fg); }
-.severity-badge.severity-info { background: var(--color-info-bg); color: var(--info-fg); }
+.severity-badge.severity-critical { background: var(--bad-bg); color: var(--bad-fg); }
+.severity-badge.severity-high { background: var(--warn-bg); color: var(--warn-fg); }
+.severity-badge.severity-medium { background: var(--warn-bg); color: var(--warn-fg); }
+.severity-badge.severity-low { background: var(--ok-bg); color: var(--ok-fg); }
+.severity-badge.severity-info { background: var(--info-bg); color: var(--info-fg); }
 
 /* Accordion */
 .accordion-group {
@@ -717,8 +717,8 @@ defineExpose({
 
 .pattern-badge {
   padding: var(--spacing-0-5) var(--spacing-2);
-  background: var(--color-purple);
-  color: var(--text-on-primary);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
   border-radius: var(--radius-full);
   font-size: var(--text-xs);
 }
@@ -823,7 +823,7 @@ defineExpose({
 
 .metric-good { color: var(--ok-fg); }
 .metric-moderate { color: var(--warn-fg); }
-.metric-warning { color: var(--chart-orange); }
+.metric-warning { color: var(--warn-fg); }
 .metric-critical { color: var(--alert-text); }
 
 /* Refactoring Items */
@@ -853,10 +853,10 @@ defineExpose({
   font-size: var(--text-xs);
 }
 
-.effort-low { background: var(--color-success-bg); color: var(--ok-fg); }
-.effort-medium { background: var(--color-warning-bg); color: var(--warn-fg); }
-.effort-high { background: var(--color-warning-bg); color: var(--chart-orange); }
-.effort-very-high { background: var(--color-error-bg); color: var(--alert-text); }
+.effort-low { background: var(--ok-bg); color: var(--ok-fg); }
+.effort-medium { background: var(--warn-bg); color: var(--warn-fg); }
+.effort-high { background: var(--warn-bg); color: var(--warn-fg); }
+.effort-very-high { background: var(--bad-bg); color: var(--bad-fg); }
 
 .refactoring-description {
   font-size: var(--text-sm);
@@ -873,7 +873,7 @@ defineExpose({
 
 .benefit-tag {
   padding: var(--spacing-0-5) var(--spacing-2);
-  background: var(--color-success-bg);
+  background: var(--ok-bg);
   color: var(--ok-fg);
   border-radius: var(--radius-full);
   font-size: var(--text-xs);

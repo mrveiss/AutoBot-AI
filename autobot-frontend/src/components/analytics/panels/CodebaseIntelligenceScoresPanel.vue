@@ -561,7 +561,7 @@ function getHealthGrade(score: number): string {
 }
 
 .code-intelligence-scores-section h3 > .icon {
-  color: var(--chart-blue);
+  color: var(--info-fg);
 }
 
 /* Score Cards Grid */
@@ -617,9 +617,9 @@ function getHealthGrade(score: number): string {
 
 .score-card.security-card .score-header > .icon { color: var(--alert-text); }
 .score-card.performance-card .score-header > .icon { color: var(--warn-fg); }
-.score-card.redis-card .score-header > .icon { color: var(--chart-green); }
+.score-card.redis-card .score-header > .icon { color: var(--ok-fg); }
 .score-card.health-card .score-header > .icon { color: var(--alert-text); }
-.score-card.quality-card .score-header > .icon { color: var(--chart-indigo); }
+.score-card.quality-card .score-header > .icon { color: var(--info-fg); }
 
 .score-card .score-loading {
   display: flex;
@@ -865,7 +865,7 @@ function getHealthGrade(score: number): string {
 }
 
 .suggestion-impact .icon {
-  color: var(--chart-green);
+  color: var(--ok-fg);
   margin-right: var(--spacing-1);
 }
 
@@ -888,7 +888,7 @@ function getHealthGrade(score: number): string {
   font-weight: 600;
 }
 
-.analysis-history-section :deep(h4 .icon) { color: var(--chart-blue); }
+.analysis-history-section :deep(h4 .icon) { color: var(--info-fg); }
 
 .analysis-history-section :deep(.history-list) {
   display: flex;
@@ -1046,7 +1046,7 @@ function getHealthGrade(score: number): string {
 }
 
 .findings-empty .icon {
-  color: var(--chart-green);
+  color: var(--ok-fg);
   width: 1.2em; height: 1.2em;
 }
 

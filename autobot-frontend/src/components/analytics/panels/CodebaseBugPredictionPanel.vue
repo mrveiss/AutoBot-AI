@@ -681,7 +681,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 .risk-factor-card .factor-icon { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; background: var(--bg-tertiary); border-radius: var(--radius-lg); }
 .risk-factor-card .factor-icon .icon { width: 1.1em; height: 1.1em; color: var(--text-muted); }
 .risk-factor-card.critical .factor-icon .icon { color: var(--alert-text); }
-.risk-factor-card.high .factor-icon .icon { color: var(--chart-orange-light); }
+.risk-factor-card.high .factor-icon .icon { color: var(--warn-fg); }
 .risk-factor-card .factor-details { flex: 1; }
 .risk-factor-card .factor-name { color: var(--text-primary); font-weight: 600; font-size: 0.95em; margin-bottom: var(--spacing-1); }
 .risk-factor-card .factor-count { color: var(--warn-fg); font-size: 0.85em; font-weight: 500; margin-bottom: var(--spacing-1); }
@@ -746,7 +746,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 .tips-list li, .tests-list li { display: flex; align-items: flex-start; gap: var(--spacing-2-5); padding: var(--spacing-2-5) var(--spacing-3); background: var(--bg-secondary); border-radius: var(--radius-md); margin-bottom: var(--spacing-1-5); font-size: 0.85em; line-height: 1.4; }
 .tips-list li .icon { color: var(--warn-fg); margin-top: var(--spacing-0-5); }
 .tips-list li { color: var(--text-secondary); border-left: 3px solid var(--color-warning-light); }
-.tests-list li .icon { color: var(--chart-purple-light); margin-top: var(--spacing-0-5); }
+.tests-list li .icon { color: var(--text-secondary); margin-top: var(--spacing-0-5); }
 .tests-list li { color: var(--text-secondary); border-left: 3px solid var(--chart-purple-light); }
 
 /* Issue #538: Code Intelligence Scores Section */

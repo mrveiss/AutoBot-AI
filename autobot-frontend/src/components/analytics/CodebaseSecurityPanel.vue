@@ -195,17 +195,17 @@ const getTabCount = (tabId: string): number => {
 
 .code-intelligence-section .action-btn:hover:not(:disabled) {
   background: var(--bg-card);
-  border-color: var(--color-info-dark);
+  border-color: var(--border-strong);
 }
 
 .code-intelligence-section .action-btn.primary {
-  background: var(--color-info-dark);
-  border-color: var(--color-info-dark);
-  color: white;
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--text-on-primary);
 }
 
 .code-intelligence-section .action-btn.primary:hover:not(:disabled) {
-  background: var(--color-info-hover);
+  background: var(--color-primary-hover);
 }
 
 .code-intelligence-section .action-btn:disabled {

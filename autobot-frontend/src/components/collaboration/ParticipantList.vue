@@ -241,7 +241,7 @@ watch(
               : 'bg-autobot-bg-tertiary/50 hover:bg-autobot-bg-tertiary',
             removingUserId === virtualItem.data.userId && 'opacity-50'
           ]"
-          :style="{ transform: `translateY(${virtualItem.offset}px)` }"
+          :style="{ position: 'absolute', width: '100%', transform: `translateY(${virtualItem.offset}px)` }"
         >
           <div class="flex items-start gap-3">
             <!-- Avatar -->

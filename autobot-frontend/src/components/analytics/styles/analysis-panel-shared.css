@@ -285,6 +285,7 @@
 
 /* Unified List Items */
 .list-item {
+  display: block; /* Tailwind's utility of this name makes it a bulleted item (#24015) */
   background: var(--bg-card);
   border-radius: var(--radius-lg);
   padding: var(--spacing-3-5) var(--spacing-4);
