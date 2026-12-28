@@ -325,7 +325,7 @@ def go():
 """
 
 _STANDALONE_COMMENT = """
-# nosec B615 -- explaining the call below
+# nosec B615  # explaining the call below
 x = 1
 """
 
