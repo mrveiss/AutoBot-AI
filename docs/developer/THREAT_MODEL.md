@@ -109,8 +109,9 @@ caller is logged in — so a missing check reads as a working feature, which is 
 [#17054](https://github.com/mrveiss/AutoBot-AI/issues/17054) survived.
 
 **Canonical enforcement:** [`autobot-backend/api/ws_security.py`](../../autobot-backend/api/ws_security.py)
-`enforce_ws_desktop_auth` — the one gate; `api/vnc_proxy.py`'s websockify route calls it before
-proxying. A paired device is judged on its own grants (`DESKTOP_VIEW`+`DESKTOP_INPUT`, #15146); a
+`enforce_ws_desktop_auth` — the rule; `api/vnc_proxy.py`'s websockify route calls it before
+proxying, and `require_ws_desktop` applies the same rule to every socket of the routers it guards, a
+route added later included (#14963). A paired device is judged on its own grants (`DESKTOP_VIEW`+`DESKTOP_INPUT`, #15146); a
 user credential must hold `mcp.desktop.control` via `role_has_permission`; everyone else is
 refused `1008` before any RFB byte. Full reasoning is in that function's docstring.
 

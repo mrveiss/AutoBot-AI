@@ -144,10 +144,28 @@ async def _close_code(router: APIRouter, route: APIWebSocketRoute) -> "int | Non
 
 
 @pytest.fixture(autouse=True)
-def _login_is_required(monkeypatch) -> None:
-    """The switches that open a socket without a login on a developer's machine are off."""
+def asked(monkeypatch) -> AsyncMock:
+    """Nobody is signed in, and this says whether a route asked. The backend's test set-up would answer with an admin.
+
+    The switches that open a socket without a login on a developer's machine are off.
+    """
+    who = AsyncMock(return_value=None)
+    monkeypatch.setattr("auth_middleware.resolve_human_user", who)
+    monkeypatch.setattr("auth_middleware.authenticate_websocket", who)
     monkeypatch.delenv("AUTOBOT_REQUIRE_WS_AUTH", raising=False)
     monkeypatch.setattr("api.live_events._auth_required", lambda: True)
+    # Built before the route asks who calls, and no business of this test.
+    monkeypatch.setattr("services.workflow_automation.routes.get_workflow_manager", MagicMock())
+    return who
+
+
+async def _refused_for_want_of_a_login(router: APIRouter, route: APIWebSocketRoute, asked: AsyncMock) -> bool:
+    """Whether the socket was closed with a login code after the route asked who calls.
+
+    The code alone is not enough: a route may close with the same one because it does not know the id it was given.
+    """
+    asked.reset_mock()
+    return await _close_code(router, route) in _LOGIN_REFUSED and asked.await_count > 0
 
 
 def test_every_module_that_opens_a_socket_is_named_here() -> None:
@@ -163,12 +181,15 @@ def test_a_module_that_is_not_mounted_is_in_no_registry() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", _MODULES)
-async def test_a_caller_without_a_login_is_refused_on_every_socket(name: str) -> None:
-    router = importlib.import_module(name).router
-    routes = _socket_routes(router)
+async def test_a_caller_without_a_login_is_refused_on_every_socket(name: str, asked, monkeypatch) -> None:
+    module = importlib.import_module(name)
+    if hasattr(module, "authenticate_websocket"):  # imported by name, so replaced where it is used
+        monkeypatch.setattr(module, "authenticate_websocket", asked)
+    routes = _socket_routes(module.router)
     assert len(routes) == _MODULES[name]
-    codes = {route.path: await _close_code(router, route) for route in routes if (name, route.path) not in _PUBLIC}
-    assert {path: code for path, code in codes.items() if code not in _LOGIN_REFUSED} == {}
+    private = [route for route in routes if (name, route.path) not in _PUBLIC]
+    let_in = [route.path for route in private if not await _refused_for_want_of_a_login(module.router, route, asked)]
+    assert let_in == []
 
 
 @pytest.mark.asyncio
@@ -180,30 +201,35 @@ async def test_a_public_socket_exists_and_is_open(name: str, path: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_shipped_route_that_loses_its_check_is_seen(monkeypatch) -> None:
+async def test_a_shipped_route_that_loses_its_check_is_seen(asked, monkeypatch) -> None:
     from api import process_management
 
     service = MagicMock(get_process_status=AsyncMock(return_value=None))
     monkeypatch.setattr(process_management, "_process_svc", service)
     (route,) = _socket_routes(process_management.router)
-    assert await _close_code(process_management.router, route) in _LOGIN_REFUSED
+    assert await _refused_for_want_of_a_login(process_management.router, route, asked)
     service.get_process_status.assert_not_awaited()
     monkeypatch.setattr(process_management, "enforce_ws_authentication", AsyncMock(return_value={"username": "x"}))
-    assert await _close_code(process_management.router, route) not in _LOGIN_REFUSED
+    assert not await _refused_for_want_of_a_login(process_management.router, route, asked)
     service.get_process_status.assert_awaited()
 
 
 @pytest.mark.asyncio
-async def test_a_new_route_without_a_check_is_seen() -> None:
+@pytest.mark.parametrize("knows_the_id", [True, False])
+async def test_a_new_route_without_a_check_is_seen(asked, knows_the_id: bool) -> None:
+    """Also when it closes with the code of a refused login for a reason of its own."""
     router = APIRouter()
 
     @router.websocket("/new/{item}")
     async def new_socket(websocket: WebSocket, item: str) -> None:
+        if not knows_the_id:
+            await websocket.close(code=1008)
+            return
         await websocket.accept()
         await websocket.receive()
 
     (route,) = _socket_routes(router)
-    assert await _close_code(router, route) not in _LOGIN_REFUSED
+    assert not await _refused_for_want_of_a_login(router, route, asked)
 
 
 @pytest.mark.parametrize(
