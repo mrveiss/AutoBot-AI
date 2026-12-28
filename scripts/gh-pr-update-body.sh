@@ -4,7 +4,8 @@
 # gh-pr-update-body.sh — update a PR body via the REST API
 #
 # Replaces `gh pr edit --body` which silently fails on repos with classic
-# Projects attached (GraphQL deprecation error, exit 1, body unchanged).
+# Projects attached (GraphQL deprecation error, body unchanged, at times exit 0).
+# Reads the body back afterwards and exits 1 when it is not the one sent (#14493).
 #
 # Usage:
 #   scripts/gh-pr-update-body.sh <PR_NUMBER> "<body text>"
@@ -33,4 +34,13 @@ if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
     exit 1
 fi
 
-gh api "repos/${REPO}/pulls/${PR_NUMBER}" -X PATCH -f body="${BODY}"
+gh api "repos/${REPO}/pulls/${PR_NUMBER}" -X PATCH -f body="${BODY}" --silent
+
+# The server may store CRLF line ends, and $(...) drops trailing newlines on both sides.
+sent="$(printf '%s' "${BODY//$'\r'/}")"
+stored="$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq '.body // ""')"
+if [[ "${stored//$'\r'/}" != "${sent}" ]]; then
+    echo "error: the body of PR ${PR_NUMBER} is not the one that was sent" >&2
+    exit 1
+fi
+echo "updated the body of PR ${PR_NUMBER}"
