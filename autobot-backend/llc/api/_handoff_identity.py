@@ -27,15 +27,20 @@ async def handing_off_agent(session: AsyncSession, item: LLCWorkItem, current_us
     """
     if not is_interactive_human(current_user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Only a person can hand this off here")
-    actor_id = current_user.get("user_id") or current_user.get("id")
-    role = await resolve_actor_role(session, str(actor_id) if actor_id else None, str(item.company_id))
-    if is_admin_role(current_user.get("role") or "member"):
-        role = "admin"
-    if coworking_denial(role) is not None:
+    if not await manages_work(session, item.company_id, current_user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Only an owner, lead or admin can hand this off")
     if item.assignee_agent_id is None:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="This work item has no assigned agent to hand off for")
     return str(item.assignee_agent_id)
+
+
+async def manages_work(session: AsyncSession, company_id: Any, current_user: Mapping[str, Any]) -> bool:
+    """Whether the caller is an owner, lead or admin of the company (or a platform admin)."""
+    actor_id = current_user.get("user_id") or current_user.get("id")
+    role = await resolve_actor_role(session, str(actor_id) if actor_id else None, str(company_id))
+    if is_admin_role(current_user.get("role") or "member"):
+        role = "admin"
+    return coworking_denial(role) is None
 
 
 async def member_reviewer(session: AsyncSession, company_id: Any, reviewer_user_id: str) -> str:

@@ -52,8 +52,8 @@ async def store(tmp_path, monkeypatch):
     await db.close()
 
 
-def _half_written(part: Path) -> None:
-    part.write_bytes(b"half")
+def _half_written(part: Path, data: bytes = b"half") -> None:
+    part.write_bytes(data)
 
 
 async def _linked(store) -> int:
@@ -64,7 +64,7 @@ async def _linked(store) -> int:
 async def _fetch(store, recording_id):
     async def download(_url, dest_dir):
         with open(f"{dest_dir}/a.mp3", "wb") as fh:
-            fh.write(b"ID3 data")
+            fh.write(b"\xff\xfb\x90\x00data")
         return f"{dest_dir}/a.mp3", {}
 
     with patch("knowledge.connectors.audio_connector.download_source", download):
@@ -211,7 +211,7 @@ async def test_a_copy_to_another_volume_keeps_the_disk_reserve_there(store, monk
     monkeypatch.setattr(handover_run, "require_disk_reserve", reserve)
     with pytest.raises(DiskReserveError):
         await _fetch(store, recording_id)
-    reserve.assert_called_once_with(str(store.uploads), len(b"ID3 data"))
+    reserve.assert_called_once_with(str(store.uploads), len(b"\xff\xfb\x90\x00data"))
     assert list(store.uploads.iterdir()) == []
 
 
@@ -224,7 +224,7 @@ async def test_a_copy_left_half_done_is_overwritten_by_the_next_run(store, monke
     _half_written(left)
     path = await _fetch(store, recording_id)
     with open(path, "rb") as fh:
-        assert fh.read() == b"ID3 data"
+        assert fh.read() == b"\xff\xfb\x90\x00data"
     assert not left.exists()
 
 
@@ -437,7 +437,7 @@ async def test_a_recording_deleted_while_its_link_is_fetched_leaves_no_file(stor
         return path
 
     async def download(_url, dest_dir):
-        _half_written(Path(dest_dir) / "a.mp3")
+        _half_written(Path(dest_dir) / "a.mp3", b"\xff\xfb\x90\x00data")  # accepted by content
         if moment == "downloading":
             await delete()
         return f"{dest_dir}/a.mp3", {}

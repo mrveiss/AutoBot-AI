@@ -67,7 +67,7 @@ class _FailingNPU:
     def __init__(self, kb: _FakeKB) -> None:
         self._real = _engine_for(kb)
 
-    async def search(self, query, similarity_top_k, filters, **_kwargs):
+    async def search_store(self, query, similarity_top_k, filters, **_kwargs):
         return await self._real._handle_search_error(RuntimeError("npu down"), query, similarity_top_k, filters, 0.0)
 
 

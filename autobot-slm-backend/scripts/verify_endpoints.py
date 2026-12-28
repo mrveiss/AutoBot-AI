@@ -90,7 +90,6 @@ def main():
         ("Certificate", "PKI certificate management"),
         ("UpdateInfo", "Update tracking and management"),
         ("NodeEventType", "Event type enumeration (13 types)"),
-        ("EventSeverity", "Event severity levels (4 levels)"),
     ]
 
     for model, description in models:

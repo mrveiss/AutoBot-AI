@@ -462,7 +462,7 @@ async function onResolve(errorId: string): Promise<void> {
   border-radius: var(--radius-md, 0.375rem);
   background: var(--color-error-bg);
   border: 1px solid var(--color-error-border);
-  color: var(--color-error-text, var(--errmon-error-text));
+  color: var(--alert-text);
   font-size: var(--text-sm, 0.875rem);
 }
 
@@ -518,13 +518,13 @@ async function onResolve(errorId: string): Promise<void> {
 /* Health / severity colouring */
 .em-health-excellent .em-card-status,
 .em-health-healthy .em-card-status { color: var(--color-success); }
-.em-health-warning .em-card-status  { color: var(--color-warning); }
-.em-health-degraded .em-card-status { color: var(--color-warning); }
-.em-health-critical .em-card-status { color: var(--color-error); }
+.em-health-warning .em-card-status  { color: var(--warn-fg); }
+.em-health-degraded .em-card-status { color: var(--warn-fg); }
+.em-health-critical .em-card-status { color: var(--alert-text); }
 
 .em-sev-critical { border-color: var(--color-error); }
-.em-sev-critical .em-card-value { color: var(--color-error); }
-.em-sev-high .em-card-value { color: var(--color-warning); }
+.em-sev-critical .em-card-value { color: var(--alert-text); }
+.em-sev-high .em-card-value { color: var(--warn-fg); }
 
 /* Metrics summary strip */
 .em-summary-strip {
@@ -733,9 +733,9 @@ async function onResolve(errorId: string): Promise<void> {
   background: var(--color-green-100, var(--errmon-badge-resolved-bg));
   color: var(--color-green-700, var(--errmon-badge-resolved-text));
 }
-.em-sev-critical { background: var(--color-red-100, var(--errmon-sev-critical-bg)); color: var(--color-red-700, var(--errmon-sev-critical-text)); }
-.em-sev-high { background: var(--color-orange-100, var(--errmon-sev-high-bg)); color: var(--color-orange-700, var(--errmon-sev-high-text)); }
-.em-sev-warning { background: var(--color-yellow-100, var(--errmon-sev-warning-bg)); color: var(--color-yellow-700, var(--errmon-sev-warning-text)); }
+.em-badge.em-sev-critical { /* the badge only: a severity card has this class too */ background: var(--color-red-100, var(--errmon-sev-critical-bg)); color: var(--color-red-700, var(--errmon-sev-critical-text)); }
+.em-badge.em-sev-high { background: var(--color-orange-100, var(--errmon-sev-high-bg)); color: var(--color-orange-700, var(--errmon-sev-high-text)); }
+.em-badge.em-sev-warning { background: var(--color-yellow-100, var(--errmon-sev-warning-bg)); color: var(--color-yellow-700, var(--errmon-sev-warning-text)); }
 
 .em-error-message {
   font-size: var(--text-sm, 0.875rem);
