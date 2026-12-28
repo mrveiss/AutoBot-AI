@@ -29,12 +29,14 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import LOG_MASK, redact_text
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.security.redaction import redact_cloud_identifiers
+from autobot_shared.ssot_config import config
 from services.secrets_audit_store import (
     REASON_LOOKUP_ERROR,
     REASON_MALFORMED_VALUE,
     REASON_TYPE_MISMATCH,
 )
 from services.secrets_service import get_secrets_service
+from utils.secrets_store_migration import secrets_db_exists
 
 logger = get_logger(__name__)
 
@@ -247,8 +249,10 @@ def load_credentials_from_vault() -> tuple[str | None, str | None, str | None]:
 
 
 def _vault_holds_credentials() -> bool:
-    """Whether the vault has a live Bedrock entry; no value is read and no access is audited."""
+    """Whether the vault has a live Bedrock entry; no value is read, no access is audited, no store is created."""
     try:
+        if not secrets_db_exists(config.path.data_path):
+            return False
         rows = get_secrets_service().list_secrets(scope="general", secret_type=BEDROCK_VAULT_ENTRY_TYPE)
     except Exception as exc:  # noqa: BLE001 - the AWS chain is still to be asked
         logger.warning("Bedrock: could not list the vault entries: %s", describe_failure(exc))
