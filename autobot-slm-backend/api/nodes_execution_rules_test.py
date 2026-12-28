@@ -176,7 +176,7 @@ async def test_a_file_is_read_where_its_path_leads() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("target", ["/etc/shadow", "/home/a/notes.txt", "/srv/app/.env", "/dev/sda"])
+@pytest.mark.parametrize("target", ["/etc/shadow", "/home/user/notes.txt", "/srv/app/.env", "/dev/sda"])
 async def test_a_link_to_a_restricted_file_is_not_read(target: str) -> None:
     run = AsyncMock(return_value=(0, f"{target}\n", ""))
     with patch.object(_mod, "_run_on_node", run), pytest.raises(HTTPException) as exc_info:
