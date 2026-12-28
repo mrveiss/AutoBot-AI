@@ -4,7 +4,7 @@
 # Author: mrveiss
 """#14839: capability indexing must actually reach the KB.
 
-`_fetch_agent_row` imported `get_async_session_factory` from `llc.db`, a module
+`_fetch_agent_rows` imported `get_async_session_factory` from `llc.db`, a module
 that does not exist. The import is *function-local*, so nothing failed at import
 time and `from llc.kb import AgentCapabilityIndexer` succeeded normally — it
 raised `ModuleNotFoundError` on every call instead. All four call sites
@@ -15,7 +15,7 @@ documents were never written, on any path, and the only trace was a log line.
 The whole surface existed — an indexer class, a real SQL query, four wired call
 sites — and the sink was unreachable.
 
-This test therefore drives the **real** `_fetch_agent_row`. Stubbing it, or
+This test therefore drives the **real** `_fetch_agent_rows`. Stubbing it, or
 stubbing `index_from_db`, would reproduce exactly the blind spot that let this
 survive: every existing caller already tolerates the failure, so a test that
 tolerates it too asserts nothing. Only the database and the KB are stubbed, at
@@ -49,12 +49,13 @@ _ROW = {
 def _factory_returning(row):
     """Stands in for `get_async_session_factory` at the database boundary.
 
-    Two levels of callable, matching production: `_fetch_agent_row` does
+    Two levels of callable, matching production: `_fetch_agent_rows` does
     `factory = get_async_session_factory()` and then `async with factory()`.
     Returning the session directly makes the second call fail with
     "'FakeAsyncSession' object is not callable".
     """
-    session_factory = lambda: FakeAsyncSession(default_result=[row])  # noqa: E731 - a one-line stub reads better inline
+    rows = [row] if row else []
+    session_factory = lambda: FakeAsyncSession(default_result=rows)  # noqa: E731 - a one-line stub reads better inline
     return lambda: session_factory
 
 

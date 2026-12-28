@@ -11,7 +11,7 @@ collection ``company:{company_id}:agents`` so they can be discovered via RAG que
 On agent capability update or termination, documents are updated or deleted.
 """
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from knowledge import get_knowledge_base
@@ -20,26 +20,29 @@ from .collections import KbCollectionManager, company_collection
 
 logger = get_logger(__name__)
 
+#: The id, text and metadata of one document.
+Document = Tuple[str, str, Dict[str, Any]]
 
-async def _fetch_agent_row(agent_id: str, company_id: str) -> Optional[Dict[str, Any]]:
-    """Read agent data from agent_org_nodes for capability indexing."""
-    from sqlalchemy import text
+
+async def _fetch_agent_rows(agent_ids: Sequence[str], company_id: str) -> List[Dict[str, Any]]:
+    """Read the agents' data from agent_org_nodes, in one query. An agent that is not there has no row."""
+    from sqlalchemy import bindparam, text
 
     from user_management.database import get_async_session_factory
 
-    factory = get_async_session_factory()
-    async with factory() as session:
-        result = await session.execute(text("""
+    query = text("""
                 SELECT aon.agent_id, aon.name, aon.title, aon.org_role,
                        aon.capabilities, aon.reports_to,
                        mgr.name AS manager_name
                 FROM agent_org_nodes aon
                 LEFT JOIN agent_org_nodes mgr ON mgr.agent_id = aon.reports_to
-                WHERE aon.agent_id = :agent_id
+                WHERE aon.agent_id IN :agent_ids
                   AND aon.company_id = :company_id
-            """).bindparams(agent_id=agent_id, company_id=company_id))
-        row = result.mappings().first()
-        return dict(row) if row else None
+            """).bindparams(bindparam("agent_ids", value=list(agent_ids), expanding=True), company_id=company_id)
+    factory = get_async_session_factory()
+    async with factory() as session:
+        result = await session.execute(query)
+        return [dict(row) for row in result.mappings().all()]
 
 
 class AgentCapabilityIndexer:
@@ -83,52 +86,55 @@ class AgentCapabilityIndexer:
         Returns:
             The document ID inserted (format: ``agent:{agent_id}``).
         """
-        doc_id = self._doc_id(agent_id)
+        document = self._document(
+            company_id,
+            {
+                "agent_id": agent_id,
+                "name": agent_name,
+                "title": title,
+                "org_role": role,
+                "capabilities": capabilities,
+                "manager_name": manager_name,
+            },
+        )
+        await self._upsert(company_id, *document)
+        return document[0]
 
-        # Compose capability document text
-        doc_text = f"Agent {agent_name} ({title}) handles: {capabilities}."
-        if manager_name:
-            doc_text += f" Reports to: {manager_name}."
-
-        meta: Dict[str, Any] = {
-            "agent_id": agent_id,
+    @classmethod
+    def _document(cls, company_id: str, row: Dict[str, Any]) -> Document:
+        """The id, text and metadata of one agent's capability document."""
+        name, title, manager_name = row.get("name") or "", row.get("title") or "", row.get("manager_name")
+        content = f"Agent {name} ({title}) handles: {row.get('capabilities') or ''}."
+        metadata: Dict[str, Any] = {
+            "agent_id": row["agent_id"],
             "company_id": company_id,
-            "agent_name": agent_name,
+            "agent_name": name,
             "title": title,
-            "role": role,
+            "role": row.get("org_role") or "",
         }
         if manager_name:
-            meta["manager_name"] = manager_name
+            content += f" Reports to: {manager_name}."
+            metadata["manager_name"] = manager_name
+        return cls._doc_id(row["agent_id"]), content, metadata
 
-        await self._upsert(company_id, doc_id, doc_text, meta)
-        return doc_id
+    async def index_many(self, agent_ids: Sequence[str], company_id: str) -> List[str]:
+        """Index agents of one company from agent_org_nodes: one query and one write, however many there are.
+
+        Returns the ids of the documents written. An agent that is not in the table is logged and left out.
+        Raises what the database or the vector store raises, so the caller can record that nothing was written.
+        """
+        rows = await _fetch_agent_rows(agent_ids, company_id)
+        for missing in sorted(set(agent_ids) - {row["agent_id"] for row in rows}):
+            logger.warning("Agent %s not found in agent_org_nodes; skipping capability index", missing)
+        documents = [self._document(company_id, row) for row in rows]
+        if documents:
+            await self._write(company_id, documents)
+        return [doc_id for doc_id, _content, _metadata in documents]
 
     async def index_from_db(self, agent_id: str, company_id: str) -> Optional[str]:
-        """Index agent capabilities by reading from agent_org_nodes.
-
-        Convenience method for post-save hooks — fetches all required fields
-        from the DB and delegates to :meth:`index`.
-
-        Args:
-            agent_id: Agent to index
-            company_id: Company that owns the agent
-
-        Returns:
-            Document ID if indexed, or None if agent not found in DB.
-        """
-        row = await _fetch_agent_row(agent_id, company_id)
-        if not row:
-            logger.warning("Agent %s not found in agent_org_nodes; skipping capability index", agent_id)
-            return None
-        return await self.index(
-            agent_id=agent_id,
-            company_id=company_id,
-            agent_name=row.get("name") or "",
-            title=row.get("title") or "",
-            role=row.get("org_role") or "",
-            capabilities=row.get("capabilities") or "",
-            manager_name=row.get("manager_name"),
-        )
+        """Index one agent from agent_org_nodes; None if it is not there. Raises like :meth:`index_many`."""
+        written = await self.index_many([agent_id], company_id)
+        return written[0] if written else None
 
     async def remove(self, agent_id: str, company_id: str) -> None:
         """Remove agent capability document from the company agents collection.
@@ -142,6 +148,17 @@ class AgentCapabilityIndexer:
         doc_id = self._doc_id(agent_id)
         await self._delete(company_id, doc_id)
 
+    async def _write(self, company_id: str, documents: Sequence[Document]) -> None:
+        """Write the documents into the company agents collection in one call."""
+        kb = await get_knowledge_base()
+        collection = await kb._async_chroma_client.get_or_create_collection(
+            name=self._collection_name(company_id),
+            metadata={"entity_type": "company", "entity_id": company_id},
+        )
+        ids, contents, metadatas = (list(column) for column in zip(*documents))
+        await collection.upsert(ids=ids, documents=contents, metadatas=metadatas)
+        logger.info("Indexed %d agent capability document(s) of company %s", len(ids), company_id)
+
     async def _upsert(
         self,
         company_id: str,
@@ -151,18 +168,7 @@ class AgentCapabilityIndexer:
     ) -> None:
         """Upsert document into the company agents collection."""
         try:
-            kb = await get_knowledge_base()
-            collection_name = self._collection_name(company_id)
-            collection = await kb._async_chroma_client.get_or_create_collection(
-                name=collection_name,
-                metadata={"entity_type": "company", "entity_id": company_id},
-            )
-            await collection.upsert(
-                ids=[doc_id],
-                documents=[content],
-                metadatas=[metadata],
-            )
-            logger.info("Indexed agent capability: doc_id=%s, company_id=%s", doc_id, company_id)
+            await self._write(company_id, [(doc_id, content, metadata)])
         except Exception as e:
             logger.exception(
                 "Failed to upsert agent capability %s for company %s: %s",

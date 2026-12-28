@@ -31,6 +31,7 @@ from ..exceptions import PublicMessageMixin, refusal_text_keeping_public_reason
 from .activity_log import LLCActivityLogService
 from .actor import resolve_actor
 from .base import LLCServiceBase
+from .capability_index import index_after_commit
 
 logger = get_logger(__name__)
 
@@ -228,6 +229,7 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
             agent_id_map = await mint_agent_ids(self.session, template, company_id)
             await self._import_agents(template, company_id, secret_mapping or {}, agent_id_map, run)
             await self._link_reporting_lines(template.get("agents", []), run.landed, run.dropped_links, company_id)
+            index_after_commit(self.session, run.created_entities["agents"], company_id)  # one run for all (#14864)
             await settle_imported_ceo(self.session, template, company_id, run.landed, actor_user_id=actor_user_id)
             await self._import_goals(template, company_id, run)
             skipped_items = await self._import_work(template, company_id, run, actor_user_id)
@@ -507,17 +509,6 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
                 context_mode=agent.get("context_mode", "thin"),
             )
         )
-
-        # Index capabilities into company KB (GH#8244)
-        try:
-            from llc.kb import AgentCapabilityIndexer
-
-            await AgentCapabilityIndexer().index_from_db(new_agent_id, str(company_id))
-        except Exception:
-            logger.exception(
-                "Capability index failed for imported agent %s (non-fatal)",
-                new_agent_id,
-            )
         return new_agent_id
 
     # ------------------------------------------------------------------

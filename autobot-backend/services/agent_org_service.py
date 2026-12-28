@@ -333,16 +333,19 @@ class AgentOrgService:
             node.org_role,
         )
 
-        effective_company_id = company_id or (str(node.company_id) if node.company_id else None)
-        if effective_company_id:
-            try:
-                from llc.kb import AgentCapabilityIndexer
-
-                await AgentCapabilityIndexer().index_from_db(agent_id, effective_company_id)
-            except Exception:
-                logger.exception("Capability re-index failed for agent %s (non-fatal)", agent_id)
-
+        self._index_capabilities_after_commit(agent_id, company_id or node.company_id)
         return node
+
+    def _index_capabilities_after_commit(self, agent_id: str, company_id: "str | uuid.UUID | None") -> None:
+        """Queue the company's capability search to be brought up to date once this change commits (#8244, #14864)."""
+        if not company_id:
+            return
+        try:
+            from llc.services.capability_index import index_after_commit  # noqa: PLC0415 -- llc layer
+
+            index_after_commit(self.session, [agent_id], company_id)
+        except Exception:
+            logger.exception("Capability index could not be queued for agent %s (non-fatal)", agent_id)
 
     # -- Role defaults -----------------------------------------------------
 
@@ -432,13 +435,5 @@ class AgentOrgService:
 
         await self.session.flush()
 
-        effective_company_id = company_id or (str(node.company_id) if node.company_id else None)
-        if effective_company_id:
-            try:
-                from llc.kb import AgentCapabilityIndexer
-
-                await AgentCapabilityIndexer().index_from_db(agent_id, effective_company_id)
-            except Exception:
-                logger.exception("Capability index failed for agent %s (non-fatal)", agent_id)
-
+        self._index_capabilities_after_commit(agent_id, company_id or node.company_id)
         return node
