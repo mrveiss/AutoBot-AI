@@ -15,11 +15,14 @@ from collections import Counter
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import base_text
 
+from tools.lint._comment_syntax import strip_trailing_comment
+
 _BASELINE_REL = "pipeline-scripts/nosec_reason_baseline.txt"
 
 
 def _line_texts(baseline: str) -> Counter[str]:
-    entries = (line for line in baseline.splitlines() if line and not line.startswith("#"))
+    # Only a whole-line comment goes: an entry quotes a suppression, so the text after its `#` is part of the entry.
+    entries = (line for line in baseline.splitlines() if strip_trailing_comment(line, ("#",)).strip())
     return Counter(entry.partition(": ")[2] for entry in entries)
 
 
@@ -40,3 +43,8 @@ def test_an_added_entry_and_a_second_equal_one_are_seen_and_a_moved_one_is_not()
     assert _gained("a.py: x()\nb.py: y()\n", base) == ["y()"]
     assert _gained("a.py: x()\nb.py: x()\n", base) == ["x()"]
     assert _gained("moved.py: x()\n", base) == [] and _gained("", base) == []
+
+
+def test_the_text_after_the_comment_mark_of_an_entry_is_compared() -> None:
+    base = "a.py: x()  # nosec B101\n"
+    assert _gained("a.py: x()  # nosec B102\n", base) == ["x()  # nosec B102"]

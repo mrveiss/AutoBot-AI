@@ -109,13 +109,12 @@ _SUPPRESSED: dict[str, Suppression] = {
         ),
     ),
     "autobot-npu-worker/resources/windows-npu-worker/app/model_manager.py": Suppression(
-        count=2,
+        count=1,
         registry_backed=False,
         reason=(
             "`str(model_path)` is a LOCAL directory ensure_model_downloaded() already populated "
             "and verified against its pin (#17087). No Hub resolution happens, so `revision=` "
-            "would be a no-op, not a guarantee. The second occurrence is the explanatory comment "
-            "immediately above the call."
+            "would be a no-op, not a guarantee."
         ),
     ),
 }
@@ -358,9 +357,9 @@ def test_an_error_message_mentioning_the_marker_is_not_counted() -> None:
 def test_a_standalone_explanatory_comment_is_counted() -> None:
     """Counted deliberately: it is a COMMENT, and the allowlist counts it.
 
-    `model_manager.py` has exactly this shape -- an explanation on its own line
-    above the call -- which is why its recorded count is 2 for one load. Scoring
-    it zero would make the recorded count unverifiable against the file.
+    An explanation on its own line above the call that carries the marker counts
+    next to the call's own marker, so one load can be recorded as 2. Scoring it
+    zero would make the recorded count unverifiable against the file.
     """
     assert comment_markers(_STANDALONE_COMMENT) == [2]
 
