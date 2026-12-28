@@ -1350,7 +1350,7 @@
     },
     "browserSpeech": {
       "label": "Use the browser's speech recognition",
-      "hint": "Off: AutoBot recognises your speech itself and the recording stays within AutoBot. On: walkie-talkie, full-duplex and dictation use the browser's recognition, which may send your speech to the browser maker's servers on the internet."
+      "hint": "Off: AutoBot recognises your speech as your administrator set it up, on its own server or through the chosen external provider, which then receives the recording. On: walkie-talkie, full-duplex and dictation use the browser's recognition, which may send your speech to the browser maker's servers on the internet."
     },
     "costUnknown": "Unknown",
     "costUnknownSessions": "Not counted: {count} of unknown cost",

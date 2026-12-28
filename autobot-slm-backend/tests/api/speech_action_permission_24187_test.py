@@ -113,3 +113,9 @@ async def test_without_the_database_or_the_secret_nothing_is_sent(world, monkeyp
 
     assert refused.value.status_code == 503
     forwarded.assert_not_awaited()
+
+
+def test_the_choice_route_declares_the_body_it_passes_on():
+    route = next(r for r in voice_proxy.router.routes if r.path.endswith("/speech-setup/choice"))
+
+    assert "choice" in route.openapi_extra["requestBody"]["content"]["application/json"]["schema"]["properties"]

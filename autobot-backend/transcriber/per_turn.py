@@ -5,6 +5,7 @@
 """The per-turn path: separate first, then transcribe each speaker turn (#23662)."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
 from autobot_shared.env_registry import env
@@ -79,12 +80,23 @@ def engine_hung_in(exc: TranscriptionUnavailableError) -> bool:
     return whisper_engine_hung() or any(r.endswith(f": {TranscriptionEngineHung.__name__}") for r in exc.reasons)
 
 
+@asynccontextmanager
+async def _slice_off_loop(wav_path: str, turn):
+    """:func:`turn_slice` of *turn*, cut and removed off the event loop."""
+    piece = turn_slice(wav_path, turn.start_time, turn.end_time)
+    entered = await asyncio.to_thread(piece.__enter__)
+    try:
+        yield entered
+    finally:
+        await asyncio.to_thread(piece.__exit__, None, None, None)
+
+
 async def _transcribe_turn(registry, wav_path: str, turn, route, session: ExternalSession, tally: _Tally) -> None:
     """One turn: transcribed, dropped as noise with a reason, or counted as failed. Never silently lost.
 
     A hung engine ends the run instead: the earlier transcript stays the one shown.
     """
-    with turn_slice(wav_path, turn.start_time, turn.end_time) as (path, rms):
+    async with _slice_off_loop(wav_path, turn) as (path, rms):
         if rms < hallucination_filter.SILENCE_RMS_THRESHOLD:
             tally.drop_as_noise(turn, f"peak audio RMS {rms:.5f} is below the silence floor")
             return
@@ -138,7 +150,9 @@ async def draft_per_turn(
     if tally.failed and not tally.heard:
         codes = {code for _start, _end, code in tally.unrecognised}
         code = codes.pop() if len(codes) == 1 else ENGINE_FAILED
-        raise TranscriptionUnavailableError(route.recording_route, sorted(set(tally.reasons)), code=code)
+        error = TranscriptionUnavailableError(route.recording_route, sorted(set(tally.reasons)), code=code)
+        error.unrecognised = tally.unrecognised  # kept in the run's failure reason
+        raise error
     regions = overlap_regions(separation.turns)
     min_overlap = env("AUTOBOT_TRANSCRIBER_OVERLAP_MIN_SECONDS")
     for row in tally.rows:

@@ -10,6 +10,8 @@ API:     Deepgram Listen REST API with diarize=true
 Privacy: Audio is sent off-box, only while it is the chosen provider; a stored key is not a choice (#18233).
 """
 
+import asyncio
+from pathlib import Path
 from typing import List, Optional
 
 from autobot_shared.logging_manager import get_logger
@@ -29,8 +31,7 @@ class DeepgramProvider(CloudSpeechProvider):
         """Transcribe audio via Deepgram Listen API."""
         key = await self._ready_key(audio_path)
         with failures_as_provider_failed(self.provider_name):
-            with open(audio_path, "rb") as fh:
-                audio_bytes = fh.read()
+            audio_bytes = await asyncio.to_thread(Path(audio_path).read_bytes)
             language = None if language == AUTO_LANGUAGE else language
             return await self._call_api(audio_bytes, language, key)
 

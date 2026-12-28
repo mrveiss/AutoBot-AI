@@ -4,6 +4,8 @@
 # Author: mrveiss
 """#24187: nothing recognises speech until someone chose, and this server and a provider never replace each other."""
 
+import threading
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -66,11 +68,12 @@ async def test_nothing_runs_while_recognition_is_not_configured():
 @pytest.mark.parametrize("choice", ["local", "cloud"])
 async def test_a_failing_engine_is_never_replaced_by_the_other_kind(choice):
     registry, local, cloud = _registry(choice, local_fails=True, cloud_fails=True)
-    other = cloud if choice == "local" else local
+    chosen, other = (local, cloud) if choice == "local" else (cloud, local)
 
     with pytest.raises(TranscriptionUnavailableError):
         await registry.transcribe_with_fallback("a.wav", "en")
 
+    chosen.transcribe.assert_awaited_once()
     other.transcribe.assert_not_awaited()
 
 
@@ -116,3 +119,43 @@ def test_the_local_engine_is_not_loaded_while_not_configured(monkeypatch):
 
     assert pipeline.get_whisper_pipeline() is None
     assert load == []
+
+
+@pytest.mark.parametrize(("saved", "environment"), [("unheard-of", ""), (None, "unheard-of")])
+def test_a_name_that_is_no_providers_chooses_nothing(monkeypatch, saved, environment):
+    monkeypatch.setattr(selection, "_stored", lambda: saved)
+    monkeypatch.setenv("TRANSCRIBER_ASR_PROVIDER", environment)
+
+    assert selection.recognition_choice() is None
+
+
+@pytest.mark.parametrize(("choice", "asked"), [("local", "openai/whisper-base"), ("deepgram", "/cache/snapshot")])
+def test_only_a_chosen_server_engine_may_load_by_name(monkeypatch, choice, asked):
+    """With a provider chosen the model loads from its cached directory, which asks the hub nothing."""
+    from media.audio import pipeline
+
+    built = []
+    monkeypatch.setattr(selection, "recognition_choice", lambda: choice)
+    monkeypatch.setattr(pipeline, "_local_copy", lambda model_id: "/cache/snapshot")
+    monkeypatch.setattr(pipeline.cpu_fallback, "load_kwargs", lambda detect: {"device": "cpu"})
+    monkeypatch.setattr(pipeline.cpu_fallback, "build_with_fallback", lambda build, again: build())
+    monkeypatch.setattr(pipeline, "hf_pipeline", lambda task, **kwargs: built.append(kwargs["model"]))
+
+    pipeline.build_speech_pipeline("openai/whisper-base", "a-revision")
+
+    assert built == [asked]
+
+
+@pytest.mark.asyncio
+async def test_the_audio_a_provider_is_sent_is_read_off_the_event_loop(tmp_path, monkeypatch):
+    from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
+
+    seen: list[int] = []
+    provider = DeepgramProvider()
+    monkeypatch.setattr(provider, "_ready_key", AsyncMock(return_value="key"))
+    monkeypatch.setattr(provider, "_call_api", AsyncMock(return_value=[]))
+    monkeypatch.setattr(Path, "read_bytes", lambda path: seen.append(threading.get_ident()) or b"sound")
+
+    await provider.transcribe(str(tmp_path / "a.wav"), "en")
+
+    assert seen and threading.get_ident() not in seen

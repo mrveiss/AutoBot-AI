@@ -11,6 +11,7 @@ Privacy: Audio is sent off-box, only while it is the chosen provider; a stored k
 """
 
 import asyncio
+from pathlib import Path
 from typing import List, Optional
 
 from autobot_shared.http_client import get_http_client
@@ -48,8 +49,7 @@ class AssemblyAIProvider(CloudSpeechProvider):
         language = None if language == AUTO_LANGUAGE else language
         key = await self._ready_key(audio_path)
         with failures_as_provider_failed(self.provider_name):
-            with open(audio_path, "rb") as fh:
-                audio_bytes = fh.read()
+            audio_bytes = await asyncio.to_thread(Path(audio_path).read_bytes)
             upload_url = await self._upload(audio_bytes, key)
             transcript_id = await self._submit(upload_url, language, key)
             return await self._poll(transcript_id, language, key)

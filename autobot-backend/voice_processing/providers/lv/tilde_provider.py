@@ -11,6 +11,7 @@ Part of Issue MVA-2185.
 
 import asyncio
 import os
+from pathlib import Path
 from typing import List, Optional, Tuple
 
 import aiohttp
@@ -98,8 +99,7 @@ class TildeProvider(SpeechProvider):
         if not os.path.exists(audio_path):
             raise ProviderFailed("Tilde: audio file not found")
         with failures_as_provider_failed(self.provider_name):
-            with open(audio_path, "rb") as f:
-                audio_data = f.read()
+            audio_data = await asyncio.to_thread(Path(audio_path).read_bytes)
             segments = await self._call_tilde_api(audio_data, audio_path, api_key)
         logger.info("Tilde transcription completed: %d segments", len(segments))
         return segments

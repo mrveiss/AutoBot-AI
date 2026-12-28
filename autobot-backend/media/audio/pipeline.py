@@ -268,10 +268,13 @@ def build_speech_pipeline(model_id: str, revision: str) -> Any:
 
     def build() -> Any:
         kwargs, model = cpu_fallback.load_kwargs(whisper_device_kwargs), model_id  # #20095
-        if is_language_speech_model(model_id):
-            model = _local_copy(model_id)
-            if kwargs["device"] == "cpu":
-                kwargs = {**kwargs, "torch_dtype": "float32"}  # stored as float16, which a CPU computes badly
+        from voice_processing.providers import selection  # here: it loads the cloud providers
+
+        language = is_language_speech_model(model_id)
+        if language or selection.recognition_choice() != selection.LOCAL:
+            model = _local_copy(model_id)  # then the hub is asked nothing (#24187)
+        if language and kwargs["device"] == "cpu":
+            kwargs = {**kwargs, "torch_dtype": "float32"}  # stored as float16, which a CPU computes badly
         return hf_pipeline("automatic-speech-recognition", model=model, revision=revision, **kwargs)
 
     return cpu_fallback.build_with_fallback(build, partial(cpu_fallback.load_again, model_id, build_speech_pipeline))
@@ -310,10 +313,8 @@ def _attempt_load() -> None:
     """One load attempt; the caller holds ``_whisper_pipeline_lock``. Records failure state."""
     global _whisper_pipeline, _whisper_retry_at, _whisper_integrity_error  # noqa: PLW0603
     try:
-        # #17780: pinned and integrity-verified through `load_verified`, the
-        # canonical path. #17124: assigning the model before
-        # `verify_cached_model` ran left a tampered model reachable when a
-        # broad `except` swallowed `ModelIntegrityError`.
+        # #17780: pinned and verified through `load_verified`. #17124: assigning the model before it was
+        # verified left a tampered one reachable when a broad `except` swallowed `ModelIntegrityError`.
         from autobot_shared.pinned_model_registry import ModelIntegrityError, load_verified
 
         (_whisper_pipeline,) = load_verified(
