@@ -19,6 +19,7 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from api import advanced_control, terminal, vnc_proxy, ws_security
+from autobot_shared.auth.device_capabilities import DeviceCapability
 
 _POLICY_VIOLATION = 1008
 _DEVICE = {"device_id": "dev-1", "username": "device:dev-1", "role": "device"}
@@ -35,15 +36,18 @@ def _user(role: str) -> dict:
 
 @pytest.fixture
 def caller(monkeypatch):
-    """Say who calls: a user, a paired device with or without its capabilities, or nobody."""
+    """Say who calls: a user, a paired device with or without its capabilities, or nobody.
 
-    def set_caller(user: dict | None = None, device: dict | None = None, granted: bool = False) -> None:
+    The returned mock is the question about the device's capabilities.
+    """
+
+    def set_caller(user: dict | None = None, device: dict | None = None, granted: bool = False) -> AsyncMock:
         decision = SimpleNamespace(granted=granted, describe=lambda: "missing_capability")
         monkeypatch.setattr(ws_security, "_resolve_ws_user", AsyncMock(return_value=user))
         monkeypatch.setattr(ws_security, "_resolve_ws_device_credential", AsyncMock(return_value=device))
-        monkeypatch.setattr(
-            "services.device_capabilities.evaluate_device_capabilities", AsyncMock(return_value=decision)
-        )
+        evaluated = AsyncMock(return_value=decision)
+        monkeypatch.setattr("services.device_capabilities.evaluate_device_capabilities", evaluated)
+        return evaluated
 
     set_caller()
     return set_caller
@@ -138,6 +142,21 @@ def test_the_desktop_guard_asks_for_the_role_permission(caller, role: str, opene
 def test_a_paired_device_needs_the_capabilities_of_the_router(caller, granted: bool) -> None:
     caller(device=_DEVICE, granted=granted)
     assert _opened(_client([Depends(ws_security.require_ws_desktop)])) is granted
+
+
+@pytest.mark.parametrize(
+    ("guard", "capabilities"),
+    [
+        (ws_security.require_ws_terminal, {DeviceCapability.TERMINAL}),
+        (ws_security.require_ws_desktop, {DeviceCapability.DESKTOP_VIEW, DeviceCapability.DESKTOP_INPUT}),
+    ],
+    ids=["terminal", "desktop"],
+)
+def test_each_guard_asks_for_its_own_capabilities(caller, guard, capabilities: set) -> None:
+    evaluated = caller(device=_DEVICE, granted=True)
+    assert _opened(_client([Depends(guard)]))
+    (device_id, asked), _kwargs = evaluated.await_args
+    assert (device_id, set(asked)) == (_DEVICE["device_id"], capabilities)
 
 
 def test_a_guard_that_names_no_capability_admits_no_device(caller) -> None:

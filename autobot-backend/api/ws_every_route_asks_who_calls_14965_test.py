@@ -210,6 +210,7 @@ async def test_a_public_socket_exists_and_is_open(name: str, path: str) -> None:
     answers = await _answers(route)
     assert answers and answers[0]["type"] == "websocket.accept"
     assert not _is_a_refusal(answers)
+    assert any(answer["type"] == "websocket.send" for answer in answers)  # it says something before it reads
 
 
 @pytest.mark.asyncio
