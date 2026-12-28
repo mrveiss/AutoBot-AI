@@ -146,6 +146,7 @@ _REAL_SERVICE_MODULES = (
     "hf_token_validator",
     "service_extra_data",
     "ansible_utils",
+    "temp_inventory",  # #15348: playbook_executor imports it, also where a test swaps `services` for a mock
     "provision_progress",
     "process_divergence",
     "unit_names",  # #18359: stdlib-only validators; journal_fetch imports it
@@ -218,6 +219,9 @@ _REAL_SERVICE_MODULES = (
     "role_manifest_shape",
     "manifest_loader",
     "manifest_units",
+    "node_health_status",  # #24073: role_removal_dir reads a report's time with it
+    "role_removal_dir",  # #24073: a mock here would call every report fresh
+    "deploy_inventory",  # #24073: deployment and blue_green import it
     "purge_playbook",
 )
 

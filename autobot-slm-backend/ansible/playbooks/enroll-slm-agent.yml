@@ -27,8 +27,7 @@
 
   # The service invokes this play with a bare `-i "<host>,"`, which loads no
   # group_vars, so the slm_agent role's `autobot.base_dir` /
-  # `slm_manager_inventory_host` come from the single definition by name -- the
-  # same load deploy.yml does for the same reason (#15348).
+  # `slm_manager_inventory_host` come from the single definition by name.
   vars_files:
     - ../inventory/group_vars/all.yml
 
