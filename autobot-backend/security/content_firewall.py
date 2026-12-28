@@ -400,6 +400,11 @@ def _delimited_frames(content: str) -> Iterator[tuple[int, int, int, int]]:
             yield start, source_end + len(opener_end), text_end, end
 
 
+def holds_frame(content: str) -> bool:
+    """Whether *content* carries a frame of ``_delimit``: such text is for a model to read, never to store (#23753)."""
+    return next(_delimited_frames(content), None) is not None
+
+
 def trim_framed(content: str, max_chars: int) -> str:
     """Cut *content* to *max_chars* from the end without opening a frame of ``_delimit`` (#23796).
 
