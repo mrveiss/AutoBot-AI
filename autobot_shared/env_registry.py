@@ -598,8 +598,8 @@ register_env_var(
         description=(
             "Require approval before the Gateway hands an agent-authored message "
             "to a channel adapter. Off means audit-only: every governed send is "
-            "recorded, none is blocked. On fails closed — no registered approver, "
-            "a denial, or an approver error all deny the send."
+            "recorded, none is blocked. On fails closed: no approver, a denial or an "
+            "approver error deny the send. Operational alerts never wait for approval."
         ),
         component="gateway",
     )

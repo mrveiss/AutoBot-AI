@@ -958,7 +958,7 @@ class Orchestrator(_DeprecatedRequestMixin):
                     "global",
                     "settings_update",
                     {"phi2_enabled": enabled},
-                    persist=PersistStrategy.NONE,
+                    persist=PersistStrategy.BOTH,
                 )
             )
         except RuntimeError:
