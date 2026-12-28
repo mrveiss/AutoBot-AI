@@ -41,7 +41,8 @@ async def _fetch_agent_rows(agent_ids: Sequence[str], company_id: str) -> List[D
                        aon.capabilities, aon.reports_to,
                        mgr.name AS manager_name
                 FROM agent_org_nodes aon
-                LEFT JOIN agent_org_nodes mgr ON mgr.agent_id = aon.reports_to
+                LEFT JOIN agent_org_nodes mgr
+                       ON mgr.agent_id = aon.reports_to AND mgr.company_id = aon.company_id
                 WHERE aon.company_id = :company_id
                   AND (aon.agent_id IN :agent_ids OR aon.reports_to IN :agent_ids)
             """).bindparams(

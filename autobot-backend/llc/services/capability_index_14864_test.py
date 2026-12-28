@@ -208,6 +208,7 @@ async def test_the_company_is_compared_as_a_uuid_when_agents_are_read() -> None:
         await capability_indexer._fetch_agent_rows(["a", "b"], _COMPANY)
     sql = _on_postgres(asked.execute.await_args.args[0])
     assert re.search(r"company_id = \$\d+::UUID", sql), sql
+    assert "mgr.agent_id = aon.reports_to AND mgr.company_id = aon.company_id" in sql  # the manager is a colleague
     assert "aon.reports_to IN (" in sql  # a renamed manager is named in the documents of its direct reports
 
 
