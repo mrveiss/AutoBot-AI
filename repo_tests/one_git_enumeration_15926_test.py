@@ -540,9 +540,9 @@ def test_the_call_execution_apis_are_covered(source: str) -> None:
 def test_a_name_merely_containing_an_executor_word_is_not_matched() -> None:
     """Exact attribute match, not substring — the flaw already found in the argv test.
 
-    Without this, adding `call` to the set flags `recall(...)`, `caller(...)` and
-    anything else whose name contains the word.
+    Asked of the name, not of `invokes_ls_files`: that one reports any function handed
+    `ls-files`, because it may be a file's own wrapper around git.
     """
     for source in ('recall(["git", "ls-files"])', 'my.caller(["git", "ls-files"])'):
         node = next(n for n in ast.walk(parse_cache.parse(source)) if isinstance(n, ast.Call))
-        assert not invokes_ls_files(node), source
+        assert _executor_name(node.func) not in _EXECUTORS, source
