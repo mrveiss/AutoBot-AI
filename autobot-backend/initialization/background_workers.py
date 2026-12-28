@@ -123,6 +123,9 @@ async def start_background_workers(app: FastAPI) -> None:
     from services.approval_expiry_scheduler import start_approval_expiry_scheduler
 
     await start_approval_expiry_scheduler(app)
+    from services.conversation_file_cleanup_scheduler import start_conversation_file_cleanup_scheduler
+
+    await start_conversation_file_cleanup_scheduler(app)
     await adopt_chat_shares()
     from initialization.code_graph_backfill import start_code_graph_backfill
 
