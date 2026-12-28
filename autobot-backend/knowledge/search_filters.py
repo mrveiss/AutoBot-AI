@@ -409,7 +409,7 @@ class _SystemScopeSentinel:
 
     A plain string sentinel would equal a username that spells it. A non-``str``
     singleton compared with ``is`` can never equal anything a caller supplies
-    (the same shape as ``memory.verbatim_store.UNSCOPED_ALL_USERS``).
+    (the same shape as ``autobot_memory_graph.owner_scope.UNSCOPED_ALL_USERS``).
     """
 
     def __repr__(self) -> str:

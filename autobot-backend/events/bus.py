@@ -39,12 +39,9 @@ logger = get_logger(__name__)
 class PersistStrategy(Enum):
     """Controls which storage backend(s) receive the event."""
 
-    # In-process listeners plus channel fan-out.  Historically "EventManager
-    # only", but its WebSocket delivery was a single global slot; see #14822.
-    NONE = "none"
-    MEMORY = "memory"  # LiveEventManager (WebSocket fan-out, channel-scoped)
-    BOTH = "both"  # EventManager + LiveEventManager (old workaround, now explicit)
-    REDIS = "redis"  # RedisEventStreamManager (durable, task-scoped history)
+    MEMORY = "memory"  # LiveEventManager only: the channel's connected clients
+    BOTH = "both"  # EventManager and LiveEventManager: in-process listeners and the channel's clients
+    REDIS = "redis"  # LiveEventManager, durable: the channel's clients and its Redis replay window
 
 
 class EventBus:
@@ -82,16 +79,10 @@ class EventBus:
             # channel's Redis replay window.
             await get_live_event_manager().publish(channel, event_type, payload, durable=True)
             return
-        if persist in (PersistStrategy.NONE, PersistStrategy.BOTH):
+        if persist is PersistStrategy.BOTH:
             await get_event_manager().publish(event_type, {"channel": channel, **payload})
-        if persist in (PersistStrategy.NONE, PersistStrategy.MEMORY, PersistStrategy.BOTH):
-            # #14822: NONE now fans out to the channel too.  This is
-            # behaviour-preserving, not a widening: NONE events already reached
-            # WebSocket clients, via the single global broadcast slot inside
-            # EventManager.  That slot only ever served one client (#14814), so
-            # routing the same events through the channel model is what lets the
-            # frontend converge on one socket without losing anything.
-            await get_live_event_manager().publish(channel, event_type, payload)
+        # Every strategy reaches the channel: it is the one socket the frontend listens on (#14822).
+        await get_live_event_manager().publish(channel, event_type, payload)
 
     async def subscribe_ws(self, ws: WebSocket, channel: str) -> bool:
         """Subscribe a WebSocket client to a channel in LiveEventManager."""

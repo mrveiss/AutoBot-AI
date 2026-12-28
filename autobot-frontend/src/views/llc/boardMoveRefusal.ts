@@ -25,3 +25,8 @@ export function moveFailureText(err: unknown, t: (key: string) => string): strin
   const key = moveRefusalKey(err)
   return t(key ?? 'llc.board.moveFailed')
 }
+
+/** Whether a drop into the column moves the card into review: the server takes the column's first status. */
+export function entersReview(column: { status_filter?: string[] } | undefined): boolean {
+  return column?.status_filter?.[0] === 'in_review'
+}

@@ -29,10 +29,12 @@ from api.schemas_code import (
 )
 from auth_middleware import get_current_user
 from auth_rbac import check_dispatched_tool_permission
+from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_constants import QueryDefaults
+from knowledge.organization_write import require_writable_organization
 from knowledge.ownership_index import refuses_platform_wide
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, with_quarantine
 from knowledge.schemas.mcp import (
@@ -105,14 +107,7 @@ async def _knowledge_stats(kb, include_details: bool = False) -> Metadata:
 
 
 def _create_search_tool() -> McpToolsResponse:
-    """
-    Create MCP tool for knowledge base search.
-
-    Issue #665: Extracted from _get_knowledge_search_tools to reduce function length.
-
-    Returns:
-        McpToolsResponse definition for search_knowledge_base operation
-    """
+    """The definition of the ``search_knowledge_base`` tool (#665)."""
     return McpToolsResponse(
         name="search_knowledge_base",
         description="Search the AutoBot knowledge base using LlamaIndex and Redis vector store",
@@ -517,6 +512,8 @@ async def mcp_add_to_knowledge_base(
     writer = writer_for(current_user)  # a model call never writes as an admin
     if refuses_platform_wide(request.metadata, writer.get("role")):  # before the try: it swallows errors
         raise HTTPException(status_code=403, detail="Only admins can make knowledge visible to every signed-in user")
+    if is_admin_role(writer.get("role")):  # anyone else's is dropped below (#24050)
+        await require_writable_organization(writer, (request.metadata or {}).get("organization_id"))
     kb = await _live_knowledge_base()
     try:
         result = await add_document_as(  # #19517: drops the caller's ownership, stamps their own id
@@ -539,10 +536,7 @@ async def mcp_get_knowledge_stats(
     request: KnowledgeStatsRequest,
     current_user: dict = Depends(get_current_user),
 ):
-    """MCP tool: Get knowledge base statistics.
-
-    Issue #744: Requires authenticated user.
-    """
+    """MCP tool: Get knowledge base statistics, for a signed-in user (#744)."""
     kb = await _live_knowledge_base()
     try:
         stats = await _knowledge_stats(kb, request.include_details)

@@ -33,13 +33,13 @@ from autobot_shared.install_paths import safe_relative_dir
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
+from autobot_shared.status_enums import Severity
 from autobot_shared.subprocess_reap import communicate_or_kill
 from models.database import (
     Certificate,
     CodeStatus,
     Deployment,
     DeploymentStatus,
-    EventSeverity,
     Node,
     NodeCodeVersion,
     NodeConfig,
@@ -149,7 +149,7 @@ async def _handle_enrollment_started(db: AsyncSession, node_id: str, ssh_passwor
         db,
         node_id,
         NodeEventType.DEPLOYMENT_STARTED,
-        EventSeverity.INFO,
+        Severity.INFO,
         f"Enrollment started for node {node_id}",
         auth_method_details,
     )
@@ -174,7 +174,7 @@ async def _handle_enrollment_failed(db: AsyncSession, node_id: str, message: str
         db,
         node_id,
         NodeEventType.DEPLOYMENT_FAILED,
-        EventSeverity.ERROR,
+        Severity.ERROR,
         f"Enrollment failed for node {node_id}: {message}",
         enrollment_details(error_details),
     )
@@ -225,7 +225,7 @@ async def _handle_enrollment_completed(db: AsyncSession, node_id: str) -> dict:
         db,
         node_id,
         NodeEventType.DEPLOYMENT_COMPLETED,
-        EventSeverity.INFO,
+        Severity.INFO,
         f"Enrollment completed for node {node_id}",
         enrollment_details(completion_details),
     )
@@ -328,7 +328,7 @@ async def _create_registration_event(
         db,
         node_id,
         NodeEventType.STATE_CHANGE,
-        EventSeverity.INFO,
+        Severity.INFO,
         event_msg,
         {
             "status": initial_status,
@@ -1587,7 +1587,7 @@ async def reenroll_node(
         db,
         node_id,
         NodeEventType.STATE_CHANGE,
-        EventSeverity.INFO,
+        Severity.INFO,
         f"Node reset to pending for re-enrollment by {current_user.get('username', 'unknown')}",
     )
     await db.commit()
@@ -2109,7 +2109,7 @@ async def _emit_reboot_event(db: AsyncSession, node_id: str, node) -> None:
         db,
         node_id,
         NodeEventType.MANUAL_ACTION,
-        EventSeverity.WARNING,
+        Severity.WARNING,
         f"Reboot initiated for {node.hostname}",
         {"action": "reboot", "initiated_by": "api"},
     )
@@ -2211,7 +2211,7 @@ async def acknowledge_remediation(
         db,
         node_id,
         NodeEventType.MANUAL_ACTION,
-        EventSeverity.INFO,
+        Severity.INFO,
         f"Remediation tracker reset for {node.hostname}",
         {"action": "acknowledge_remediation"},
     )

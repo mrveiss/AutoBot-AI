@@ -38,7 +38,7 @@ import numpy as np
 
 from autobot_shared.logging_manager import get_logger
 from media.document.extraction import DocumentExtractionError, extract_docx, extract_pdf
-from media.document.provenance import TABLE_SECTION_MARKER, render_tables, render_text_and_tables
+from media.document.ingest_text import TABLE_SECTION_MARKER, render_tables, render_text_and_tables
 from media.document.zip_formats import SUFFIX_BY_FORMAT, sniff_zip_format
 from utils.file_categorization import HTML_EXTENSIONS
 from utils.file_types import DOCX_EXTENSIONS

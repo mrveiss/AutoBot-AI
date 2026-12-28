@@ -40,6 +40,7 @@ from knowledge.ingest_sanitize import (
     sanitize_update_metadata,
 )
 from knowledge.long_fact_embedding import embed_in_windows, window_metadata, with_window_metadata
+from knowledge.organization_write import own_organization
 from knowledge.ownership_index import index_ownership, ownership_changed, reindex_ownership
 from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
 from knowledge.serving import SUPERSEDED_WHERE
@@ -693,7 +694,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 to `content` (post-redaction) when not given.
             is_new: False when *fact_id* had a text before, so that it is not counted twice (#23881).
         """
-        # Lazy: fact_store pulls SQLAlchemy, absent from the startup-import smoke env.
+        # Lazy: see knowledge/fact_projection.py on why fact_store is not imported at module scope.
         from knowledge import fact_store
 
         # #13708: content is already redacted -- store_fact() (this method's one
@@ -726,11 +727,10 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         self.ensure_initialized()
         if error := reserved_fact_id_error(fact_id):  # #17530: the only rejected ids; other colon ids are valid
             return error
-        # #13708: the dedup hash keys on what the caller SUBMITTED, not the redacted text (redaction masks every
-        # credential to one placeholder, so two different secrets would collide). Storage and embedding use the
-        # redacted `content`.
+        # #13708: the dedup hash keys on what the caller SUBMITTED: redaction masks every credential to one
+        # placeholder, so two different secrets would collide. Storage and embedding use the redacted `content`.
         raw_content = content
-        content, metadata = sanitize_fact_content(content, guard_caller_metadata(metadata))  # #16770
+        content, metadata = sanitize_fact_content(content, guard_caller_metadata(await own_organization(metadata)))
 
         if not content or not content.strip():
             return {"status": "error", "message": "Empty content, or nothing left after injection sanitizing"}
@@ -1042,11 +1042,11 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
             decoded, current_metadata = current
             previous = await guard_update(self, fact_id, current_metadata)  # #16663 filed-under now; #19517
+            await own_organization(metadata)  # #24050: before the first write
             if refused := reserved_category_error(metadata, current_metadata):  # #22348
                 return refused
-            # #13708 round 4 review (BLOCK 2): stays None for a metadata-only update, so
-            # _durable_update_or_adopt/fact_store fall back to hashing the (unchanged)
-            # stored content instead.
+            # #13708 round 4 review (BLOCK 2): stays None for a metadata-only update, so that
+            # _durable_update_or_adopt/fact_store hash the (unchanged) stored content instead.
             raw_new_content = None
             if content is not None:
                 # #13708 round 4: same reasoning as store_fact -- the new dedup hash must
@@ -1147,26 +1147,26 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 e,
             )
 
-    async def get_facts_by_session(self, session_id: str) -> List[str]:
-        """
-        Get all fact IDs created during a specific session.
+    async def get_facts_by_session(self, session_id: str, raise_on_error: bool = False) -> List[str]:
+        """Get all fact IDs created during a specific session.
 
         Issue #547: Used for orphan cleanup when session is deleted.
 
         Args:
             session_id: Chat session ID
+            raise_on_error: Raise when the list cannot be read, for a caller that must tell that from an empty one
 
         Returns:
             List of fact IDs created in this session
         """
         try:
             fact_ids = await asyncio.to_thread(self.redis_client.smembers, "session:facts:%s" % session_id)
-
-            # Decode bytes to strings
             return [decode_redis_value(fid) for fid in (fact_ids or [])]
 
         except Exception as e:
             logger.error("Failed to get facts by session %s: %s", session_id, e)
+            if raise_on_error:  # #24142
+                raise
             return []
 
     async def get_session_for_fact(self, fact_id: str) -> str | None:
@@ -1260,10 +1260,10 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             if _fact_is_protected(meta):
                 continue
             try:
-                quality = float(meta.get("quality_score", 0.0) or 0.0)
+                quality = float(meta["quality_score"])  # none when the stored metadata could not be read
                 access = int(meta.get("access_count", 0) or 0)
-            except (TypeError, ValueError):
-                continue  # unparseable usage -> keep (fail-safe)
+            except (KeyError, TypeError, ValueError):
+                continue  # unknown or unparseable usage -> keep (fail-safe)
             if access != 0 or quality >= quality_floor:
                 continue
             created = _parse_iso(fact.get("timestamp") or meta.get("timestamp"))
@@ -1325,14 +1325,14 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             )
             return {"scanned": 0, "candidates": 0, "pruned": 0, "remaining": 0, "dry_run": dry_run, "epoch_unset": True}
         try:
-            facts = await self.get_all_facts(limit=_FACTS_PRUNE_SCAN_LIMIT)
+            facts = await self.get_all_facts(limit=_FACTS_PRUNE_SCAN_LIMIT, raise_on_error=True)
         except Exception as exc:
             logger.warning("consolidate_facts: scan failed (non-fatal): %s", exc)
-            return {"scanned": 0, "candidates": 0, "pruned": 0, "remaining": 0, "dry_run": dry_run}
+            return {"scanned": 0, "candidates": 0, "pruned": 0, "remaining": 0, "dry_run": dry_run, "scan_failed": True}
 
         candidate_details = self._prune_candidate_details(facts, quality_floor, cutoff, epoch)
         candidates = [c["fact_id"] for c in candidate_details]
-        pruned = 0
+        pruned = kept = 0
         # Circuit breaker: an unexpectedly large candidate set means the signals
         # are wrong (mis-set epoch, instrumentation gap). Refuse and shout.
         if not dry_run and len(candidates) > _FACTS_PRUNE_MAX_PER_RUN:
@@ -1351,13 +1351,9 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 "circuit_broken": True,
             }
         if not dry_run:
-            for fid in candidates:
-                try:
-                    res = await self.delete_fact(fid, _skip_bm25_refresh=True)
-                    if res.get("status") == "success":
-                        pruned += 1
-                except Exception:
-                    logger.debug("consolidate_facts: delete failed for %s (non-fatal)", fid)
+            pruned, kept = await self._prune_chosen_facts(
+                candidates, lambda fact: bool(self._prune_candidate_details([fact], quality_floor, cutoff, epoch))
+            )
             if pruned:
                 self._schedule_bm25_refresh()
 
@@ -1365,6 +1361,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             "scanned": len(facts),
             "candidates": len(candidates),
             "pruned": pruned,
+            "kept_changed": kept,  # chosen, but changed since the scan (#24188)
             "remaining": len(facts) - pruned,
             "dry_run": dry_run,
         }
@@ -1382,10 +1379,11 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             summary["candidate_details"] = candidate_details[:_FACTS_PRUNE_MAX_PER_RUN]
             summary["candidate_details_truncated"] = len(candidate_details) > _FACTS_PRUNE_MAX_PER_RUN
         logger.info(
-            "consolidate_facts: scanned=%d candidates=%d pruned=%d dry_run=%s",
+            "consolidate_facts: scanned=%d candidates=%d pruned=%d kept_changed=%d dry_run=%s",
             len(facts),
             len(candidates),
             pruned,
+            kept,
             dry_run,
         )
         return summary
@@ -1399,7 +1397,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         that flattened differently is how two views of the same fact come to
         disagree.
         """
-        facts = await self.get_all_facts(limit=limit)
+        facts = await self.get_all_facts(limit=limit, raise_on_error=True)
         flattened: List[Dict[str, Any]] = []
         for fact in facts:
             meta = fact.get("metadata") or {}

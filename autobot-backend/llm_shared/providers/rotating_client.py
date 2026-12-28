@@ -97,6 +97,19 @@ def retire_client(owner: Any, client: Any) -> None:
     _close_best_effort(client)
 
 
+async def models_endpoint_answers(provider: Any) -> bool:
+    """Whether *provider*'s client can be built and its models endpoint responds."""
+    client = None
+    try:
+        client = acquire_client(provider, provider._ensure_client())
+        await client.models.list()
+        return True
+    except Exception:
+        return False
+    finally:
+        release_client(provider, client)
+
+
 class KeyRotatingClientMixin:
     """Put before ``OpenAICompatibleProvider`` in the bases; overrides only ``_ensure_client``."""
 

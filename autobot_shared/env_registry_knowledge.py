@@ -146,6 +146,20 @@ register_env_var(
     )
 )
 
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_BACKUP_RETRY_SECONDS",
+        type=int,
+        default=900,
+        description=(
+            "Seconds between a daily knowledge backup that failed and the next attempt to make it "
+            "(autobot-backend/backup/daily_run.py, #24142)."
+        ),
+        component="knowledge",
+        range=(60, 86400),
+    )
+)
+
 # Where the knowledge indexers (and every other regenerable cache) keep their caches (#19553).
 register_env_var(
     EnvVarSpec(
@@ -511,5 +525,18 @@ register_env_var(
         description="Seconds one team-membership lookup may take before it counts as failed.",
         component="knowledge",
         range=(0.1, 30.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CONNECTOR_READ_WAIT_SECONDS",
+        type=float,
+        default=1.0,
+        description=(
+            "Seconds a connector read waits for a change in progress before it answers that the connector "
+            "is being changed. At most 5 (#23093)."
+        ),
+        component="knowledge",
     )
 )
