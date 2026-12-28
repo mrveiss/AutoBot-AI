@@ -246,14 +246,14 @@ def ocr_availability() -> Tuple[bool, str]:
     """
     try:
         import pytesseract
-    except (ImportError, OSError):  # OSError: a system library it needs cannot be loaded
+    except Exception:  # whatever a broken installation raises: the rest of the system works without it
         return False, "pytesseract is not installed or cannot be loaded"
 
     _apply_tesseract_cmd(pytesseract)
 
     try:
         import pypdfium2  # noqa: F401
-    except (ImportError, OSError):
+    except Exception:
         return False, "pypdfium2 is not installed or cannot be loaded, so PDF pages cannot be rasterized"
 
     try:

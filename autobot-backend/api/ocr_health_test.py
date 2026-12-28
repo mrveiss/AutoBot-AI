@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import builtins
 import sys
 import threading
 import types
@@ -84,6 +85,23 @@ def test_a_program_without_its_language_data_cannot_read(monkeypatch, languages,
     available, reason = ocr.ocr_availability()
     assert available is expected
     assert ("language data" in reason) is not expected
+
+
+@pytest.mark.parametrize("package", ["pytesseract", "pypdfium2"])
+@pytest.mark.parametrize("error", [ImportError, OSError, RuntimeError])
+def test_a_package_that_cannot_be_loaded_degrades_and_is_named(monkeypatch, package, error) -> None:
+    """Raised out of the look, any of them would turn the whole system's status to "down"."""
+    real_import = builtins.__import__
+
+    def broken(name, *args, **kwargs):
+        if name == package:
+            raise error("broken installation")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setitem(sys.modules, "pytesseract", types.SimpleNamespace(pytesseract=types.SimpleNamespace()))
+    monkeypatch.setattr(builtins, "__import__", broken)
+    available, reason = ocr.ocr_availability()
+    assert available is False and package in reason
 
 
 def test_the_running_application_registers_the_probe() -> None:

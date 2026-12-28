@@ -1205,7 +1205,7 @@ async def ingest_uploaded_document(
 ) -> UploadFileResponse:
     """Extract, clean and store a document whose bytes have passed the size gate; *whole* as in ``ingest_upload``."""
     content, extracted_doc = await extract_within_deadline(_extract_file_content, filename, file_content)
-    if not _has_usable_content(content, extracted_doc):
+    if not await asyncio.to_thread(_has_usable_content, content, extracted_doc):
         # #13884: "could not read it" isn't "it is empty". A scanned PDF parses fine and yields nothing,
         # and a generic message left the user no way to tell that OCR, not another file, is what's needed.
         raise _no_text_rejection(extracted_doc)
