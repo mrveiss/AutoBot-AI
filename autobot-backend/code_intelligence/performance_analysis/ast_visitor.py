@@ -12,7 +12,7 @@ Contains the AST visitor that analyzes code for performance patterns.
 import ast
 from typing import Dict, List, Set
 
-from autobot_shared.logging_manager import get_logger
+from code_intelligence.shared.ast_names import get_call_name, get_source_segment
 
 from .patterns import (
     BLOCKING_IO_OPERATIONS,
@@ -31,8 +31,6 @@ from .types import (
     PerformanceIssueType,
     PerformanceSeverity,
 )
-
-logger = get_logger(__name__)
 
 
 class PerformanceASTVisitor(ast.NodeVisitor):
@@ -652,20 +650,7 @@ class PerformanceASTVisitor(ast.NodeVisitor):
             return True
         return False
 
-    def _get_call_name(self, node: ast.Call) -> str | None:
-        """Get the name of a function call."""
-        if isinstance(node.func, ast.Name):
-            return node.func.id
-        elif isinstance(node.func, ast.Attribute):
-            parts = []
-            current = node.func
-            while isinstance(current, ast.Attribute):
-                parts.append(current.attr)
-                current = current.value
-            if isinstance(current, ast.Name):
-                parts.append(current.id)
-            return ".".join(reversed(parts))
-        return None
+    _get_call_name = staticmethod(get_call_name)
 
     def _get_call_module(self, node: ast.Call) -> str | None:
         """Get the module of a function call."""
@@ -716,10 +701,4 @@ class PerformanceASTVisitor(ast.NodeVisitor):
 
     def _get_source_segment(self, start: int, end: int) -> str:
         """Get source code for line range."""
-        try:
-            if start > 0 and start <= len(self.source_lines):
-                lines = self.source_lines[start - 1 : end]
-                return "\n".join(lines)
-        except Exception:
-            logger.debug("Suppressed exception in try block", exc_info=True)
-        return ""
+        return get_source_segment(self.source_lines, start, end)
