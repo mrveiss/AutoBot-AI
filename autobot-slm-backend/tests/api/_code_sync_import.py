@@ -40,6 +40,10 @@ A stand-in without fields silently dropped everything an endpoint gave it, so no
 test could assert what an endpoint returns. The names and plain defaults are now
 read from the source under ``models/``. The types are not: a test may pass a mock
 for a value, and a required field left out is ``None``.
+
+A test that reads an answer calls ``bind_stand_ins`` first: several test files put
+``dict`` in place of the models before they import ``api.code_sync``, and the module
+stays cached with what its first importer gave it.
 """
 
 from __future__ import annotations
@@ -188,8 +192,17 @@ def import_code_sync() -> types.ModuleType:
         restored_schemas = sys.modules.get("models.schemas")
         if restored is not None and restored_schemas is not None and not isinstance(restored, MagicMock):
             restored.schemas = restored_schemas  # type: ignore[attr-defined]
+        elif restored is models and restored_schemas is None:
+            del models.schemas  # a real package must not keep the stand-in as its attribute
 
     return module
+
+
+def bind_stand_ins(monkeypatch: "pytest.MonkeyPatch", module: types.ModuleType) -> None:
+    """Give ``api.code_sync`` the stand-ins with fields for one test, whichever file imported it first (#14006)."""
+    classes = _model_classes()
+    for class_name in _schema_class_names():
+        monkeypatch.setattr(module, class_name, _stand_in(class_name, classes))
 
 
 def patch_real_deployed_root(monkeypatch: "pytest.MonkeyPatch", root: "Path | None" = None) -> None:

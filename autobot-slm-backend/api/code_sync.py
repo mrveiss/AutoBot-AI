@@ -3376,6 +3376,12 @@ async def _sync_slm_self_node(executor, job: FleetSyncJobState, slm_self_node: N
         await _sync_single_node(executor, slm_self_node, restart=False, job_id=job.job_id)
 
 
+def start_fleet_sync_job(job: FleetSyncJobState) -> asyncio.Task:
+    """Run *job* in its own task and register it: a silent job without a live task counts as dead (#14863)."""
+    task = _running_tasks[job.job_id] = asyncio.create_task(_run_fleet_sync_job(job))
+    return task
+
+
 async def _run_fleet_sync_job(job: FleetSyncJobState) -> None:
     """Background task to execute fleet sync job using Ansible playbooks.
 
@@ -3662,8 +3668,7 @@ async def sync_fleet(
         await _persist_fleet_sync_job(job)
 
     if request.strategy != "manual":
-        task = asyncio.create_task(_run_fleet_sync_job(job))
-        _running_tasks[job.job_id] = task
+        start_fleet_sync_job(job)
 
     logger.info("Fleet sync job %s queued for %d nodes", job.job_id, len(nodes))
 
@@ -4116,7 +4121,7 @@ async def run_schedule(
         )
 
     job = await queue_schedule_job(db, schedule, nodes)
-    _running_tasks[job.job_id] = asyncio.create_task(_run_fleet_sync_job(job))
+    start_fleet_sync_job(job)
 
     # Update schedule last_run
     schedule.last_run = datetime.now(timezone.utc)

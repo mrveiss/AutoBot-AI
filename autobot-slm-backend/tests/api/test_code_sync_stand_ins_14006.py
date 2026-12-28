@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import sys
+import types
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -49,3 +50,12 @@ def test_a_field_removed_from_the_source_is_gone_from_the_stand_in(tmp_path) -> 
 @pytest.mark.parametrize("name", helper._schema_class_names())
 def test_every_model_that_code_sync_imports_has_its_fields(name) -> None:
     assert helper._stand_in(name, helper._model_classes()).model_fields, f"{name} was not found under models/"
+
+
+def test_a_test_gets_the_stand_ins_whatever_the_module_was_imported_with(monkeypatch) -> None:
+    """Other test files import it with ``dict`` for every model, and it stays cached that way."""
+    module = types.ModuleType("api.code_sync")
+    for name in helper._schema_class_names():
+        setattr(module, name, dict)
+    helper.bind_stand_ins(monkeypatch, module)
+    assert module.FileDriftReport(source_dir="/s").source_dir == "/s"

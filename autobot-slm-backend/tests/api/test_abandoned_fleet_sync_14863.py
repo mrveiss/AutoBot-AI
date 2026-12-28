@@ -8,6 +8,7 @@ It now looks at the live task and at the nodes' stamps, against a real database.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import sys
 from datetime import datetime, timedelta, timezone
@@ -48,8 +49,10 @@ def _no_advisory_lock(monkeypatch) -> None:
     monkeypatch.setattr(_guard, "text", lambda _sql: text("SELECT :lock_id"))
 
 
-async def _check(tasks: dict, node_started: int | None = _LONG_AGO, created: int = _LONG_AGO) -> tuple:
-    """Run the guard on one running job; its status and reason afterwards, and whether the guard refused."""
+async def _check(
+    tasks: dict, node_started: int | None = _LONG_AGO, created: int = _LONG_AGO, status: str = "running"
+) -> tuple:
+    """Run the guard on one job; its status and reason afterwards, and whether the guard refused."""
     with real_modules_swapped():
         engine = create_async_engine("sqlite+aiosqlite:///:memory:")  # canonical: ignore py-adhoc-db-engine (test)
     try:
@@ -57,7 +60,7 @@ async def _check(tasks: dict, node_started: int | None = _LONG_AGO, created: int
             tables = [_models.FleetSyncJob.__table__, _models.FleetSyncNodeState.__table__]
             await connection.run_sync(_models.Base.metadata.create_all, tables=tables)
         async with AsyncSession(engine) as db:  # canonical: ignore py-adhoc-db-engine (test-local)
-            db.add(_models.FleetSyncJob(job_id="j1", strategy="rolling", status="running", created_at=_before(created)))
+            db.add(_models.FleetSyncJob(job_id="j1", strategy="rolling", status=status, created_at=_before(created)))
             db.add(
                 _models.FleetSyncNodeState(
                     job_id="j1", node_id="n1", status="syncing", started_at=_before(node_started)
@@ -108,3 +111,33 @@ async def test_a_silent_job_whose_task_still_lives_is_left_alone() -> None:
 async def test_recent_progress_keeps_the_job(node_started, created) -> None:
     """Judged on progress, not on age."""
     assert await _check({}, node_started, created) == (True, "running", None)
+
+
+@pytest.mark.asyncio
+async def test_a_queued_job_counts_as_soon_as_its_task_lives() -> None:
+    """Between queueing a job and its first step it says "pending"; a second request must not slip in there."""
+    working = asyncio.create_task(asyncio.Event().wait())
+    try:
+        assert await _check({"j1": working}, status="pending") == (True, "pending", None)
+    finally:
+        working.cancel()
+
+
+@pytest.mark.asyncio
+async def test_a_job_that_waits_for_a_person_blocks_nothing_and_stays() -> None:
+    """The strategy "manual" queues a job and starts nothing."""
+    assert await _check({}, status="pending") == (False, "pending", None)
+
+
+@pytest.mark.parametrize("rel", ["api/code_sync.py", "services/schedule_executor.py"])
+def test_every_fleet_sync_is_started_through_the_function_that_registers_it(rel) -> None:
+    """The scheduled run used to await the job directly: silent on one slow node, it would have counted as dead."""
+    tree = ast.parse((SLM_ROOT / rel).read_text(encoding="utf-8"))
+    starters = {
+        function.name
+        for function in ast.walk(tree)
+        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
+        for call in ast.walk(function)
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "_run_fleet_sync_job"
+    }
+    assert starters == ({"start_fleet_sync_job"} if rel == "api/code_sync.py" else set())

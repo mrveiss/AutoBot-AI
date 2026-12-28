@@ -34,7 +34,7 @@ import pytest
 from fastapi import HTTPException
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _code_sync_import import import_code_sync  # noqa: E402
+from _code_sync_import import bind_stand_ins, import_code_sync  # noqa: E402
 
 code_sync = import_code_sync()
 
@@ -126,6 +126,7 @@ def test_both_resolve_paths_share_one_guard():
 
 
 def _patch_endpoint(monkeypatch) -> None:
+    bind_stand_ins(monkeypatch, code_sync)
     monkeypatch.setattr(code_sync, "VISIBILITY_COMPONENTS", {"autobot-slm-backend"})
     monkeypatch.setattr(code_sync, "get_default_source_dir", lambda c: "/s")
     monkeypatch.setattr(code_sync, "get_live_dir", lambda c: "/d")

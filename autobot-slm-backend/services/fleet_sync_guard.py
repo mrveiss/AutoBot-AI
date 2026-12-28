@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.job_liveness import JOB_SILENCE_LIMIT_SECONDS, shows_no_sign_of_life
@@ -87,9 +87,12 @@ async def assert_no_running_sync(db: AsyncSession, tasks: Mapping[str, asyncio.T
     # in the table, closing the zero-row TOCTOU window identified in #2401.
     await db.execute(text("SELECT pg_advisory_xact_lock(:lock_id)").bindparams(lock_id=_FLEET_SYNC_ADVISORY_LOCK_ID))
 
+    # A pending job counts once its task lives: it is about to start. One with the strategy "manual" stays pending.
+    started = [job_id for job_id, task in tasks.items() if not task.done()]
+    about_to_run = and_(FleetSyncJobModel.status == "pending", FleetSyncJobModel.job_id.in_(started))
     running_result = await db.execute(
         select(FleetSyncJobModel)
-        .where(FleetSyncJobModel.status == "running")
+        .where(or_(FleetSyncJobModel.status == "running", about_to_run))
         .with_for_update()  # Defence-in-depth: row-level lock when rows exist (#1937)
     )
     if [job for job in running_result.scalars().all() if await _still_blocks(db, job, tasks)]:
