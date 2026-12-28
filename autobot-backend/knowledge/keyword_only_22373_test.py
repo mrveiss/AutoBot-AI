@@ -114,7 +114,7 @@ async def test_a_degraded_graph_search_carries_the_note_and_the_flag():
 
 @pytest.mark.asyncio
 async def test_the_claim_classifier_reads_the_hits_a_knowledge_base_returns():
-    hit = {"content": "the service runs", "score": 0.9, "metadata": {}, "node_id": "n1"}
+    hit = {"content": "the service runs", "score": 0.9, "metadata": {"visibility": "public"}, "node_id": "n1"}
     kb = SimpleNamespace(search=AsyncMock(return_value=[hit]))
 
     results = await ClaimClassifier(kb)._search_knowledge_base("the service runs")

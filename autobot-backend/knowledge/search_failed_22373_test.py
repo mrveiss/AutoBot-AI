@@ -26,9 +26,10 @@ from autobot_shared.embedding_model import (
 )
 from knowledge.long_fact_embedding import embed_in_windows
 from knowledge.search import SearchMixin
+from knowledge.search_filters import SYSTEM_SCOPE
 from npu_semantic_search import NPUSemanticSearch
 
-_HIT = [{"content": "hit", "metadata": {"fact_id": "f1"}, "score": 0.9}]
+_HIT = [{"content": "hit", "metadata": {"fact_id": "f1", "visibility": "public"}, "score": 0.9}]
 
 
 class _KB(SearchMixin):
@@ -113,7 +114,7 @@ async def test_a_transient_failure_in_the_npu_search_reaches_the_retry(monkeypat
     engine._get_cached_result = lambda _key: None
     engine._execute_search_pipeline = AsyncMock(side_effect=TransientEmbeddingError("blip"))
     with _wired(kb):
-        results, metrics = await engine.search("autobot", similarity_top_k=5)
+        results, metrics = await engine.search("autobot", similarity_top_k=5, principal=SYSTEM_SCOPE)
     assert [r.content for r in results] == ["hit"] and not metrics.error
 
 

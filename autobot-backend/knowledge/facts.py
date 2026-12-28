@@ -43,6 +43,7 @@ from knowledge.long_fact_embedding import embed_in_windows, window_metadata, wit
 from knowledge.ownership_index import index_ownership, ownership_changed, reindex_ownership
 from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
 from knowledge.serving import SUPERSEDED_WHERE
+from knowledge.vector_metadata_sync import carry_update_to_vectors
 from knowledge.where_combine import and_where
 from knowledge.write_scope import guard_caller_metadata
 
@@ -1042,28 +1043,26 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         await self._mark_vectorization_succeeded(fact_id)
         logger.info("Re-vectorized updated fact %s", fact_id)
 
-    async def _sync_fact_metadata_in_chromadb(self, fact_id: str, metadata: Dict[str, Any]) -> None:
-        """Push a metadata-only change through to the ChromaDB vector store.
+    async def _sync_fact_metadata_in_chromadb(self, fact_id: str, metadata: Dict[str, Any]) -> bool:
+        """Push a metadata-only change through to the ChromaDB vector store; ``False`` if its rows were not written.
 
-        Issue #12623: ``update_fact`` previously only synced ChromaDB when
-        *content* changed (via ``_revectorize_fact``); a metadata-only update
-        (e.g. the promotion gate flipping ``collection``) silently left the
-        stale metadata in the vector store, so a ChromaDB-filtered search
-        (like the chat-RAG quarantine filter, #12622) would never see the
-        change. Uses ``collection.update()`` directly — no re-embedding
-        needed since the text is unchanged, so this is cheap.
+        Issue #12623: a metadata-only update (e.g. the promotion gate flipping ``collection``) used to
+        leave the stale metadata in the vector store (#12622). No re-embedding.
         """
         if not self.vector_store:
-            return
+            return True
         from knowledge.utils import sanitize_metadata_for_chromadb as _sanitize
+        from knowledge.vector_metadata_sync import update_fact_rows
 
         sanitized = _sanitize(metadata)
         sanitized["fact_id"] = fact_id
         try:
-            await asyncio.to_thread(self.vector_store._collection.update, ids=[fact_id], metadatas=[sanitized])
+            written = await asyncio.to_thread(update_fact_rows, self.vector_store._collection, fact_id, sanitized)
             logger.debug("Synced metadata-only update to ChromaDB for fact %s", fact_id)
         except Exception as exc:
             logger.warning("Could not sync metadata-only update to ChromaDB for fact %s: %s", fact_id, exc)
+            return False
+        return written
 
     @invalidates_fact_rows
     async def update_fact(
@@ -1118,13 +1117,9 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             if ownership_changed(previous, current_metadata) and getattr(self, "ownership_manager", None):
                 await reindex_ownership(self.ownership_manager, fact_id, previous, current_metadata)
 
-            if content is not None and self.vector_store:
-                await self._revectorize_fact(fact_id, decoded["content"], current_metadata)
-            elif metadata is not None and self.vector_store:
-                # Issue #12623: content unchanged but metadata changed (e.g. the
-                # promotion gate) — still must propagate to ChromaDB or a
-                # metadata-filtered search never observes the change.
-                await self._sync_fact_metadata_in_chromadb(fact_id, current_metadata)
+            new_content = None if content is None else decoded["content"]
+            if stale := await carry_update_to_vectors(self, fact_id, new_content, current_metadata, metadata):
+                return stale
 
             return {"status": "success", "fact_id": fact_id, "action": "updated"}
 

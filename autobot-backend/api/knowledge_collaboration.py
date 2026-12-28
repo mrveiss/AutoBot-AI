@@ -138,7 +138,9 @@ async def _write_fact_metadata(kb, fact_id: str, metadata: Dict) -> None:
     """
     result = await kb.update_fact(fact_id=fact_id, metadata=metadata)
     if result.get("status") != "success":
-        raise HTTPException(status_code=500, detail="Failed to update the fact's permissions")
+        # ``search_stale`` marks update_fact's own fixed text; any other message stays hidden
+        detail = result["message"] if result.get("search_stale") else "Failed to update the fact's permissions"
+        raise HTTPException(status_code=500, detail=detail)
 
 
 async def _fetch_fact_metadata(fact_id: str, redis) -> Dict:

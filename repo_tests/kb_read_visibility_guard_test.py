@@ -23,8 +23,7 @@ how the raw explorer and the summary routes bypassed fact visibility (#16666, #1
 **What counts as filtering.** The enclosing function (anywhere in its body) calls one of
 :data:`FILTER_HELPERS`.
 
-**Scope.** Git-tracked production Python under :data:`SCAN_ROOTS`; tests and scripts are
-excluded.
+**Scope.** Git-tracked production Python under :data:`SCAN_ROOTS`; tests and scripts are excluded.
 
 **Blind spots -- declared, not silent.** This detector cannot see: a KB method stored as a
 bound method and called later (``HybridSearcher`` keeps ``self.search``); polymorphic
@@ -98,10 +97,11 @@ KB_RECEIVERS = frozenset(
         "self.knowledge_base_adapter",
     }
 )
-RAG_METHODS = frozenset({"advanced_search"})
+RAG_METHODS = frozenset({"advanced_search", "cross_modal_search"})
 RAG_RECEIVERS = frozenset(
     {"rag_service", "self.rag_service", "self.rag", "self._rag", "self.optimizer", "optimizer", "self._rag_service"}
 )
+RAG_RECEIVERS |= {"search_engine"}  # cross_modal_search's callers (#16654)
 FILTER_HELPERS = frozenset(
     {
         "filter_search_results_by_permission",
@@ -223,8 +223,8 @@ MIN_READS_FOUND = 40
 #: classified _SCOPED_ADMIN_ROUTER: ``get_knowledge_categories``, ``get_knowledge_entries``, ``get_detailed_stats``,
 #: ``get_man_pages_summary``. A measured widening, not new debt.
 #: Then 70 -> 72 (#20028): knowledge_sync_removal_proposals live_fact_ids and _remove_one, both NOT_USER_FACING.
-#: Then 72 -> 73 (#22384): knowledge_sync_removal_proposals _set_mark, NOT_USER_FACING.
-UNFILTERED_READ_CEILING = 73
+#: Then 73 (#22384, _set_mark, NOT_USER_FACING); 71 (#16654: the GPU search and claim classifier filter).
+UNFILTERED_READ_CEILING = 71
 
 _REASON_PREFIXES = ("TRACKED_GAP #", "SCOPED: ", "NOT_USER_FACING: ", "IMPL: ", "ADMIN_ONLY: ")
 _NESTED = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)

@@ -34,7 +34,6 @@ def mock_knowledge_base():
     """Create a mock knowledge base exposing ONLY ``search``, async like ``KnowledgeBase.search`` (#12839).
 
     ClaimClassifier._search_kb prefers ``search_async`` when the KB has it:
-
         if hasattr(self.kb, "search_async"): results = await self.kb.search_async(...)
         elif hasattr(self.kb, "search"):     results = await self.kb.search(...)
 
@@ -373,6 +372,7 @@ class TestIndividualClassification:
                     "score": 0.9,
                     "age_days": 1.0,
                     "url": "http://example.com",
+                    "metadata": {"visibility": "public"},
                 }
             ]
         )

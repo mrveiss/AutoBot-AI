@@ -1397,7 +1397,7 @@ def _handle_update_fact_result(result: dict, fact_id: str) -> dict:
     Raises:
         HTTPException: If update failed
     """
-    if result.get("success"):
+    if result.get("status") == "success":
         return {
             "status": "success",
             "fact_id": fact_id,
