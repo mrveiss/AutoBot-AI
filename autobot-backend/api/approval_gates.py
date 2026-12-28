@@ -49,6 +49,7 @@ from services.approval_gate_service import ApprovalGateService
 from services.chat_company_assignment_action import register_chat_company_assignment_action
 from services.claude_md_reindex_action import register_claude_md_reindex_action
 from services.conversation_file_cleanup_action import register_conversation_file_cleanup_action
+from services.conversation_file_gone_chat_action import register_gone_chat_cleanup
 from services.conversation_file_quota_owner_action import register_quota_owner_assign
 from services.kb_cleanup_proposals import refuse_duplicate_pending
 from services.kb_collection_delete_action import register_collection_delete_actions
@@ -68,6 +69,7 @@ register_project_backfill_action()  # #18978: a person's approval is what back-f
 register_chat_company_assignment_action()  # #16905: approving a legacy chat's company needs its handler
 register_conversation_file_cleanup_action()  # approving a pending file cleanup after a restart needs its handler
 register_quota_owner_assign()  # same, and until then the request counts as one anybody may refuse (#21123)
+register_gone_chat_cleanup()  # same, for the files of a chat that is gone (#24033)
 register_source_run_record_cleanup_action()  # same, for a deleted source's run record (#21417)
 register_source_code_graph_cleanup_action()  # same, for a deleted source's orphaned code graph (#23514)
 register_claude_md_reindex_action()  # #21383: approving the CLAUDE.md chunk deletion after a restart needs its handler
@@ -229,9 +231,6 @@ async def _require_visible(svc: ApprovalGateService, approval_id: uuid.UUID, cur
     if visible is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Approval {approval_id} not found")
     return visible
-
-
-# -- Endpoints ---------------------------------------------------------
 
 
 @router.post(

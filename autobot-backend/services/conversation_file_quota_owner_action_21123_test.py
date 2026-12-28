@@ -88,7 +88,7 @@ async def world(tmp_path, monkeypatch, approval_chain):  # noqa: F811
         seen.audit.append((event.operation, result, failure or details))
         return True
 
-    approval_chain.capture_audit(f"{action.__name__}.audit_log", "services.kb_cleanup_proposals.audit_log")
+    approval_chain.capture_audit("services.kb_cleanup_proposals.audit_log")
     monkeypatch.setattr("services.approval_execution._DECLINED_HANDLERS", {})
     monkeypatch.setattr(action, "ChatHistoryManager", lambda: _Chats(seen.owners))
     monkeypatch.setattr(action, "record_control_attempt", attempt)

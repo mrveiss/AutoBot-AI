@@ -9,7 +9,8 @@ refused ``AUTOBOT_CONVERSATION_FILE_CLEANUP_MAX_ATTEMPTS`` times is no longer pr
 without this module nothing showed it to anyone. Mounted at ``/api/conversation-files/cleanup`` and
 shown by ``components/llc/StuckFileCleanupPanel.vue``.
 
-* ``GET /cleanup/status`` -- pending and stuck counts, bytes, and the stuck list. Read only.
+* ``GET /cleanup/status`` -- pending and stuck counts, bytes, the stuck list, and how many files belong to
+  chats that are gone (#24033). Read only.
 * ``POST /cleanup/{file_id}/reset`` -- a person lets a stuck file be proposed again. It zeroes the
   refusal counter and audits who did it. It removes no bytes: the new proposal still needs an approval.
 """
@@ -25,7 +26,9 @@ from auth_middleware import check_admin_permission, resolve_human_user
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import require_audit_actor_id
 from conversation_file_cleanup import cleanup_status, reset_cleanup_attempts
+from conversation_file_gone_chat import gone_chat_files
 from services.audit_logger import audit_log
+from utils.chat_utils import get_chat_history_manager
 
 logger = get_logger(__name__)
 
@@ -41,8 +44,14 @@ def _manager(request: Request):
 
 @router.get("/status")
 async def get_cleanup_status(request: Request) -> Dict[str, Any]:
-    """Deleted files whose bytes still await removal, and those stuck after repeated refusals."""
-    return await cleanup_status(_manager(request))
+    """Deleted files whose bytes still await removal, those stuck after repeated refusals, and those of gone chats."""
+    manager = _manager(request)
+    left = (await gone_chat_files(manager, lambda: get_chat_history_manager(request))).files
+    return {
+        **await cleanup_status(manager),
+        "gone_chat_files": len(left),
+        "gone_chat_bytes": sum(item["size"] for item in left),
+    }
 
 
 @router.post("/{file_id}/reset")

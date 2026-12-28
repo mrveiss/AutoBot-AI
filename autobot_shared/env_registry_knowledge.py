@@ -343,6 +343,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_CONVERSATION_FILE_GONE_CHAT_MIN_AGE_SECONDS",
+        type=int,
+        default=86400,
+        range=(0, None),
+        description=(
+            "Seconds a file must be stored before it can count as left behind by a deleted chat, so that a chat "
+            "that is not written yet is not taken for a deleted one (conversation_file_gone_chat.py, #24033)."
+        ),
+        component="conversation_files",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_CONVERSATION_FILE_CLEANUP_COOLDOWN_SECONDS",
         type=int,
         default=86400,

@@ -28,12 +28,12 @@ from models.approval import ApprovalComment
 from services.approval_execution import register_post_approval_action
 from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
 from services.audit.taxonomy import AuditAction
-from services.audit_logger import audit_log
 from services.kb_approved_delete import require_approved, the_only_proposer
 from services.kb_cleanup_proposals import (
     cleanup_proposal,
     propose_logged,
     record_cleanup_proposed,
+    record_cleanup_refused,
     require_context,
     standing_contexts,
 )
@@ -187,16 +187,9 @@ async def execute_quota_owner_assign(approval: "Approval", session: "AsyncSessio
 
 async def record_quota_owner_refusal(approval: "Approval", _session: "AsyncSession") -> None:
     """The durable audit entry of a request that ended without a yes; every row stays as it is."""
-    written = await audit_log(
-        AuditAction.CONVERSATION_FILE_QUOTA_OWNER_ASSIGN.value,
-        result="denied",
-        user_id=approval.decided_by_user,
-        resource=_RESOURCE,
-        details={"approval_id": str(approval.id), "decision": approval.status},
-        durable=True,
+    await record_cleanup_refused(
+        approval, operation=AuditAction.CONVERSATION_FILE_QUOTA_OWNER_ASSIGN.value, resource=_RESOURCE
     )
-    if not written:
-        raise RuntimeError(f"the audit entry for the refusal of approval {approval.id} was not written")
 
 
 def register_quota_owner_assign() -> None:

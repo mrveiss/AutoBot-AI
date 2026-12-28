@@ -27,6 +27,9 @@ from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
 
+#: The reason of a removal that found nothing left to remove; its queue entry is done with.
+BYTES_ABSENT = "bytes were already absent"
+
 # Refusals per file, durable beside the queue (#20234). CREATE IF NOT EXISTS: an existing install gains
 # an empty table and no row of any other table is rewritten.
 _ATTEMPTS_DDL = """
@@ -221,7 +224,7 @@ async def _remove_validated(connection, manager, file_id: str, row) -> Dict[str,
     )
     await connection.commit()
     removed = outcome == "removed"
-    return {"removed": removed, "reason": None if removed else "bytes were already absent", "size": row["file_size"]}
+    return {"removed": removed, "reason": None if removed else BYTES_ABSENT, "size": row["file_size"]}
 
 
 async def remove_approved_file(manager, file_id: str) -> Dict[str, Any]:
@@ -243,7 +246,7 @@ async def remove_approved_file(manager, file_id: str) -> Dict[str, Any]:
             except OSError as exc:
                 await _record_failure(connection, file_id, f"unlink failed: {exc}")
                 raise
-            if not result["removed"] and result["reason"] != "bytes were already absent":
+            if not result["removed"] and result["reason"] != BYTES_ABSENT:
                 await _record_failure(connection, file_id, result["reason"])
             return result
         finally:

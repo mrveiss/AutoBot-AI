@@ -133,6 +133,20 @@ async def record_cleanup_proposed(approval_id: uuid.UUID, current_user: dict, *,
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _NOT_RECORDED)
 
 
+async def record_cleanup_refused(approval: "Approval", *, operation: str, resource: str) -> None:
+    """The durable audit row of a proposal that ended without a yes; raises when it was not written."""
+    written = await audit_log(
+        operation,
+        result="denied",
+        user_id=approval.decided_by_user,
+        resource=resource,
+        details={"approval_id": str(approval.id), "decision": approval.status},
+        durable=True,
+    )
+    if not written:
+        raise RuntimeError(f"the audit entry for the refusal of approval {approval.id} was not written")
+
+
 def require_context(approval: "Approval", *keys: str) -> list[Any]:
     """The named context values; raises when one is missing so the dispatcher records the failure (#17141)."""
     context = approval.context or {}

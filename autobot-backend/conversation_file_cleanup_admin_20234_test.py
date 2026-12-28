@@ -74,6 +74,19 @@ async def test_status_lists_the_stuck_file(manager, request_for):
     assert status["stuck_cleanup"][0]["file_id"] == file_id
 
 
+async def test_status_counts_the_files_whose_chat_is_gone(manager, request_for, tmp_path, monkeypatch):
+    req, _ = request_for
+    (tmp_path / "s-kept_chat.json").touch()
+    req.app.state.chat_history_manager = SimpleNamespace(
+        chats_directory=lambda: str(tmp_path), session_exists=AsyncMock(side_effect=lambda sid: sid == "s-kept")
+    )
+    monkeypatch.setenv("AUTOBOT_CONVERSATION_FILE_GONE_CHAT_MIN_AGE_SECONDS", "0")
+    await manager.add_file("s-gone", b"12345", "left.txt", uploaded_by="u")
+    await manager.add_file("s-kept", b"123", "kept.txt", uploaded_by="u")
+    status = await admin.get_cleanup_status(req)
+    assert (status["gone_chat_files"], status["gone_chat_bytes"]) == (1, 5)
+
+
 async def test_reset_clears_the_count_audits_and_removes_no_bytes(manager, request_for):
     req, audit = request_for
     file_id = await _stuck_file(manager)
