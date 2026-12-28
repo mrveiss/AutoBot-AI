@@ -222,7 +222,7 @@ onMounted(() => { fetchDefaults() })
               {{ cfg.config_value }}
             </td>
             <td class="px-4 py-3">
-              <span class="px-2 py-1 text-xs rounded-full bg-autobot-bg-tertiary text-autobot-text-secondary">{{ cfg.value_type }}</span>
+              <span class="px-2 py-1 text-xs rounded-full bg-autobot-pill-idle-bg text-autobot-pill-idle-fg">{{ cfg.value_type }}</span>
             </td>
             <td class="px-4 py-3 text-sm text-autobot-text-tertiary">{{ formatFleetDateTime(cfg.updated_at) }}</td>
             <td class="px-4 py-3 text-right">
