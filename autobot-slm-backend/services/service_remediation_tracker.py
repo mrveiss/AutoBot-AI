@@ -34,8 +34,9 @@ _ZERO_TRACKER = {"count": 0, "last_attempt": None, "exhausted": False, "last_cau
 # heartbeats: one healthy beat alone must never be enough.
 SERVICE_RESTART_SETTLE_S = env_int_clamped("AUTOBOT_SERVICE_RESTART_SETTLE_S", 600, min_v=60, max_v=86400)
 _UP_STATES = frozenset({SystemdState.RUNNING.value, SystemdState.COMPLETED.value})
-#: The cause of a restart that never started, because another run kept the code checkout (#14570).
-NOT_STARTED = "the restart did not start: the code checkout was in use by another run"
+#: The cause of a restart that never started, because another run kept the code checkout (#14570) or a copy was
+#: writing the service's directory (#23746).
+NOT_STARTED = "the restart did not start: the code was in use by another run"
 CRASHED_AFTER_START = "the restart succeeded, but the unit failed again within {settle}s of starting"
 
 

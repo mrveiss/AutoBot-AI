@@ -47,7 +47,7 @@ from api._tree_copies import (
     COPIED_COMPLETELY,
     NOT_COMPLETE,
     copy_tree,
-    end_running_copies,
+    full_update_window,
     refuse_actions_during_copies,
     remote_copy_args,
     restart_window,
@@ -1736,7 +1736,7 @@ def _restart_is_pending() -> bool:
 #: #16025: read from the role manifests; services/manifest_units.py holds which roles each component restarts, in order.
 #: Restarts tolerate a unit the node does not have. The second table: roles whose units no loaded manifest names.
 _COMPONENT_SERVICES, _COMPONENT_UNIT_GAPS = component_restart_table(_SELF_SERVICE_NAME)
-refuse_actions_during_copies(_COMPONENT_SERVICES, _SELF_SERVICE_NAME)
+refuse_actions_during_copies(_COMPONENT_SERVICES, (_SELF_SERVICE_NAME, "slm-backend"))
 
 
 # _deploy_constraints_dir and _deploy_repo_root_requirements live in
@@ -2284,9 +2284,8 @@ async def _restart_component_services(component: str, steps: List[str], services
             await record_backend_start(services)  # #17421: the new backend reads the old one's start time
             await _restart_units(services, steps)
     finally:
-        # #11460 review: reaching this line means the self-restart did NOT land (it blocks until this process
-        # dies). Disarm the guard, or every future resolve would 409 forever after a failed restart chain.
-        _restart_pending = False
+        if component in _SELF_KILLING_COMPONENTS:  # #11460: still alive, so our own restart did not land; disarm, or
+            _restart_pending = False  # every later resolve is refused. Another component's restart leaves it armed.
 
 
 async def _restart_units(services: List[str], steps: List[str]) -> None:
@@ -3209,10 +3208,10 @@ async def _ansible_self_update(node_id: str, on_failure: Optional[Callable[[str]
     executor = get_playbook_executor()
     limit = [ARCHIVE_BUILD_HOST, *await _colocated_node_ids(node_id)]
     try:
-        await end_running_copies(None, [])  # #23746: the run restarts this SLM, which would cut a copy off
-        result = await run_update_all_nodes(
-            executor, node_id, limit, True, resume_after_restart=True, detach=True, must_run=[node_id]
-        )
+        async with full_update_window():  # #23746: the run restarts this SLM, which would cut a copy off
+            result = await run_update_all_nodes(
+                executor, node_id, limit, True, resume_after_restart=True, detach=True, must_run=[node_id]
+            )
         if restart_cut_the_wait(result, node_id):  # #19139: the restarted process owns the plan now
             return
         failure = None if result["success"] else summarize_playbook_failure(result["output"])

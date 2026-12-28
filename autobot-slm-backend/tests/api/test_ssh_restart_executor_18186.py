@@ -11,6 +11,7 @@ passes on the tree from before the executor existed. These tests need the execut
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib
 import sys
 from pathlib import Path
@@ -184,16 +185,16 @@ def test_the_executor_no_longer_accepts_a_raw_shell_suffix():
     assert "shell_suffix" not in inspect.signature(service_restart.run_systemctl_over_ssh).parameters
 
 
-def test_a_check_can_refuse_an_action_before_anything_is_spawned(monkeypatch):
+def test_a_guard_can_refuse_an_action_before_anything_is_spawned(monkeypatch):
     """#23746: the executor asks with the host, the action and the units, and the caller passes the reason on."""
     seen, asked = _install(monkeypatch), []
 
-    def check(*question):
+    def guard(*question):
         asked.append(question)
         raise service_restart.ServiceActionRefused("a copy is running")
 
-    monkeypatch.setattr(service_restart, "_ACTION_CHECKS", [])
-    service_restart.check_service_actions_with(check)
+    monkeypatch.setattr(service_restart, "_ACTION_GUARDS", [])
+    service_restart.guard_service_actions_with(guard)
     monkeypatch.setattr(service_restart, "is_compose_node", lambda _node: False)
     monkeypatch.setattr(service_restart, "build_service_ssh_base_cmd", lambda _node: _BASE)
     node = SimpleNamespace(hostname="h")
@@ -201,3 +202,30 @@ def test_a_check_can_refuse_an_action_before_anything_is_spawned(monkeypatch):
     assert answer == (False, "a copy is running")
     assert asked == [("h", "restart", ["unit-a"])]
     assert "argv" not in seen, "nothing was spawned"
+
+
+def test_an_action_of_several_calls_is_agreed_to_once_and_held_to_its_end(monkeypatch):
+    """A restart that stops, frees the port and starts: the guard is asked once and lasts until the start is over."""
+    _install(monkeypatch)
+    log: list = []
+
+    @contextlib.contextmanager
+    def guard(_host, action, _units):
+        log.append(action)
+        yield
+        log.append("over")
+
+    async def scenario():
+        with service_restart.agreed_action("h", "restart", ["unit-a"]):
+            for action in ("stop", "start"):
+                await service_restart.run_systemctl_over_ssh(
+                    _BASE, action, ["unit-a"], use_noninteractive_sudo=True, timeout=1
+                )
+            assert log == ["restart"]
+        await service_restart.run_systemctl_over_ssh(
+            _BASE, "start", ["unit-a"], use_noninteractive_sudo=True, timeout=1
+        )
+
+    monkeypatch.setattr(service_restart, "_ACTION_GUARDS", [guard])
+    asyncio.run(scenario())
+    assert log == ["restart", "over", "start", "over"]

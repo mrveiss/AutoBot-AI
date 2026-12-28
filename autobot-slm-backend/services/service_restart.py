@@ -35,11 +35,13 @@ importing the router.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import shlex
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Callable, Sequence, Tuple
+from typing import Callable, Iterator, Sequence, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -162,20 +164,38 @@ class ServiceActionRefused(RuntimeError):
         return str(self)
 
 
-#: Checks that may refuse a service action, each called with (host or None, action, units). A layer above registers
-#: here what this one cannot know, such as a copy that is still writing the files a service runs from (#23746).
-_ACTION_CHECKS: list[Callable[[str | None, str, Sequence[str]], None]] = []
+#: What has to agree to a service action, given (host or None, action, units): the context manager it returns raises
+#: ``ServiceActionRefused`` on entry, or lasts as long as the action. A layer above registers here what this one
+#: cannot know, such as a copy that is still writing the files a service runs from (#23746).
+ActionGuard = Callable[[str | None, str, Sequence[str]], contextlib.AbstractContextManager]
+_ACTION_GUARDS: list[ActionGuard] = []
+
+#: Set while an action that consists of several calls is agreed to as a whole.
+_ACTION_AGREED: ContextVar[bool] = ContextVar("service_action_agreed", default=False)
 
 
-def check_service_actions_with(check: Callable[[str | None, str, Sequence[str]], None]) -> None:
-    """Call *check* before every service action; it raises ``ServiceActionRefused`` to stop one."""
-    _ACTION_CHECKS.append(check)
+def guard_service_actions_with(guard: ActionGuard) -> None:
+    """Ask *guard* about every service action from now on."""
+    _ACTION_GUARDS.append(guard)
 
 
-def refuse_blocked_action(host: str | None, action: str, units: Sequence[str]) -> None:
-    """Raise ``ServiceActionRefused`` when *action* may not run on *units* now (*host* None: not known)."""
-    for check in _ACTION_CHECKS:
-        check(host, action, units)
+@contextlib.contextmanager
+def agreed_action(host: str | None, action: str, units: Sequence[str]) -> Iterator[None]:
+    """Do *action* on *units* inside this block; ``ServiceActionRefused`` if it may not run now (*host* None: unknown).
+
+    The calls inside the block belong to the same action and are not asked about again.
+    """
+    if _ACTION_AGREED.get():
+        yield
+        return
+    with contextlib.ExitStack() as guards:
+        for guard in _ACTION_GUARDS:
+            guards.enter_context(guard(host, action, units))
+        token = _ACTION_AGREED.set(True)
+        try:
+            yield
+        finally:
+            _ACTION_AGREED.reset(token)
 
 
 async def run_systemctl_over_ssh(
@@ -197,7 +217,7 @@ async def run_systemctl_over_ssh(
     (the unification of the `-n` flag, the timeout and that contract is #17455's decision).
     `action` is allowlisted and each unit validated and `shlex.quote`d (#18359), so a bad value
     raises ValueError before anything is spawned. `tolerate_failure` appends exactly ` || true`.
-    A registered check can refuse the action with `ServiceActionRefused` (#23746).
+    A registered guard can refuse the action with `ServiceActionRefused` (#23746).
     """
     remote_cmd = systemctl_remote_command(
         action,
@@ -206,14 +226,14 @@ async def run_systemctl_over_ssh(
         tolerate_failure=tolerate_failure,
         no_pager=no_pager,
     )
-    refuse_blocked_action(ssh_base_cmd[-1].rpartition("@")[2], action, units)
     ssh_cmd = [*ssh_base_cmd, remote_cmd]
-    process = await asyncio.create_subprocess_exec(
-        *ssh_cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT if merge_stderr else asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await communicate_or_kill(process, timeout=timeout)
+    with agreed_action(ssh_base_cmd[-1].rpartition("@")[2], action, units):
+        process = await asyncio.create_subprocess_exec(
+            *ssh_cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT if merge_stderr else asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await communicate_or_kill(process, timeout=timeout)
     return SystemctlResult(process.returncode, stdout, stderr)
 
 

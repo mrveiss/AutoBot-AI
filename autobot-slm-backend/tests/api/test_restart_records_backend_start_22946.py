@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -74,23 +75,36 @@ async def test_another_service_is_passed_to_the_recorder_which_skips_it(calls) -
     assert probed == [], "a non-backend service must not be probed"
 
 
-async def test_a_refused_start_does_not_leave_the_service_stopped(monkeypatch):
-    """#23746: a service with a known port is stopped and started again, so the start is asked about first."""
-
-    def refuse(host, action, units):
-        raise RuntimeError(f"{action} of {units[0]} on {host}: a copy is running")
-
+async def test_a_restart_that_stops_and_starts_is_one_action(monkeypatch):
+    """#23746: it is agreed to before the stop, so a refusal cannot leave the service stopped."""
     ran: list = []
 
-    async def act(*_args):
-        ran.append(_args)
+    async def act(_node, _unit, action):
+        ran.append((action, holding[-1]))
         return True, "done"
 
-    monkeypatch.setattr(_services_api, "refuse_blocked_action", refuse)
+    async def at_once(*_args):
+        return None
+
+    @contextlib.contextmanager
+    def agreed(host, action, units):
+        if refuses:
+            raise RuntimeError(f"{action} of {units[0]} on {host}: a copy is running")
+        holding.append(True)
+        yield
+        holding.append(False)
+
+    monkeypatch.setattr(_services_api, "agreed_action", agreed)
     monkeypatch.setattr(_services_api, "run_ansible_service_action", act)
+    monkeypatch.setattr(_services_api, "_kill_orphan_on_port", at_once)
+    monkeypatch.setattr(_services_api.asyncio, "sleep", at_once)
     node = SimpleNamespace(ip_address="node.example.test")
 
+    refuses, holding = True, [False]
     answer = await _services_api._perform_port_aware_restart(node, "unit-a", 1)
-
-    assert answer == (False, "start of unit-a on node.example.test: a copy is running")
+    assert answer == (False, "restart of unit-a on node.example.test: a copy is running")
     assert ran == []
+
+    refuses = False
+    assert await _services_api._perform_port_aware_restart(node, "unit-a", 1) == (True, "done")
+    assert ran == [("stop", True), ("start", True)] and holding[-1] is False

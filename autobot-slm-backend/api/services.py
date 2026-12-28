@@ -44,9 +44,9 @@ from services.auth import get_current_user, get_current_user_or_registry_service
 from services.database import get_db
 from services.journal_fetch import JournalFetchTimeout, build_journal_command, fetch_service_journal
 from services.service_restart import (
+    agreed_action,
     build_service_ssh_cmd,
     fetch_failure_diagnostics,
-    refuse_blocked_action,
     restart_service_list,
     restart_slm_services,
     run_ansible_service_action,
@@ -467,26 +467,23 @@ async def stop_service(
 
 
 async def _perform_port_aware_restart(node: Node, service_name: str, port: int | None) -> Tuple[bool, str]:
-    """Perform port-aware restart sequence.
-
-    Helper for restart_service (Issue #665).
-
-    For services with known ports: stop, kill orphans, start.
-    For others: regular restart.
-    """
+    """Restart the service; one with a known port is stopped, its orphans ended, then started (#665)."""
     if port:
-        try:  # asked before the stop, so that a refused start does not leave the service stopped (#23746)
-            refuse_blocked_action(node.ip_address, "start", [service_name])
+        try:  # one action: nothing comes between the stop and the start, which would leave it stopped (#23746)
+            with agreed_action(node.ip_address, "restart", [service_name]):
+                return await _stop_free_port_start(node, service_name, port)
         except RuntimeError as refused:
             return False, str(refused)
-        await run_ansible_service_action(node, service_name, "stop")
-        # Small delay to let port release
-        await asyncio.sleep(1)
-        await _kill_orphan_on_port(node, port)
-        await asyncio.sleep(1)
-        return await run_ansible_service_action(node, service_name, "start")
-    else:
-        return await run_ansible_service_action(node, service_name, "restart")
+    return await run_ansible_service_action(node, service_name, "restart")
+
+
+async def _stop_free_port_start(node: Node, service_name: str, port: int) -> Tuple[bool, str]:
+    """Stop the service, end whatever still holds its port, and start it."""
+    await run_ansible_service_action(node, service_name, "stop")
+    await asyncio.sleep(1)  # let the port go
+    await _kill_orphan_on_port(node, port)
+    await asyncio.sleep(1)
+    return await run_ansible_service_action(node, service_name, "start")
 
 
 async def _update_service_after_restart(db: AsyncSession, node_id: str, service_name: str) -> None:

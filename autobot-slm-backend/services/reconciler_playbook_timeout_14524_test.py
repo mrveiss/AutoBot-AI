@@ -199,7 +199,9 @@ def test_remediate_failed_service_uses_its_own_playbook_timeout_constant():
     real_playbook_executor_module.get_playbook_executor = lambda: fake_executor
     try:
         service = reconciler.ReconcilerService()
-        node = SimpleNamespace(node_id="node-14524", hostname="node-14524", ansible_target="node-14524")
+        node = SimpleNamespace(
+            node_id="node-14524", hostname="node-14524", ansible_target="node-14524", ip_address="node.example.test"
+        )
         service_row = SimpleNamespace(service_name="autobot-pg-backup", extra_data=None)
         # The row is already persisted (the reconciler loaded it); a real session refuses to refresh anything else.
         db = FakeAsyncSession(rows={(SimpleNamespace, "autobot-pg-backup"): service_row})
@@ -274,7 +276,9 @@ class _Clock:
 
 
 def _degraded_node() -> SimpleNamespace:
-    return SimpleNamespace(node_id="node-14524", hostname="node-14524", ansible_target="node-14524")
+    return SimpleNamespace(
+        node_id="node-14524", hostname="node-14524", ansible_target="node-14524", ip_address="node.example.test"
+    )
 
 
 def _gap_after_one_attempt(work_duration_s: int) -> int:
@@ -413,3 +417,27 @@ def test_floor_extension_matters_once_an_operator_raises_the_playbook_timeout():
     assert (
         tracker.get("exhausted") is True
     ), f"escalation failed once the playbook timeout was raised past the pre-#14524 margin -- got {tracker}"
+
+
+def test_a_restart_refused_because_of_a_running_copy_does_not_count_as_an_attempt(monkeypatch):
+    """#23746: it never started. The guard gets the node's address, so that other machines are not concerned."""
+    asked: list = []
+
+    class _Refused(RuntimeError):
+        operator_message = "a copy is running"
+
+    def refuse(*question):
+        asked.append(question)
+        raise _Refused
+
+    executor = MagicMock()
+    monkeypatch.setitem(sys.modules, "services.service_restart", SimpleNamespace(agreed_action=refuse))
+    monkeypatch.setitem(
+        sys.modules, "services.playbook_executor", SimpleNamespace(get_playbook_executor=lambda: executor)
+    )
+    restart = reconciler.ReconcilerService()._restart_service_via_ansible("n1", "unit-a", 1, "node.example.test")
+
+    assert asyncio.run(restart) == (False, reconciler.NOT_STARTED)
+    assert asked == [("node.example.test", "restart", ["unit-a"])]
+    executor.execute_playbook.assert_not_called()
+    assert reconciler.attempts_after_failure(2, reconciler.NOT_STARTED) == 2

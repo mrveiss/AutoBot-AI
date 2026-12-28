@@ -69,6 +69,7 @@ from services.remediation_pass import (
 from services.self_model_store import apply_heartbeat_extra_data
 from services.service_extra_data import engine_degraded_fields, is_managed_autobot_service
 from services.service_remediation_tracker import (
+    NOT_STARTED,
     attempts_after_failure,
     clear_service_remediation,
     log_restart_result,
@@ -1089,9 +1090,7 @@ class ReconcilerService:
 
         # Restart the SLM agent via Ansible. The run's inventory lists nodes by ID (#23972).
         restarted, cause = await self._restart_service_via_ansible(
-            node.node_id,
-            "slm-agent",
-            timeout_s=REMEDIATION_PLAYBOOK_TIMEOUT_S,
+            node.node_id, "slm-agent", address=node.ip_address, timeout_s=REMEDIATION_PLAYBOOK_TIMEOUT_S
         )
 
         # #14344: the restart exiting 0 is not remediation. A node whose agent
@@ -1151,12 +1150,14 @@ class ReconcilerService:
         hostname: str,
         service_name: str,
         timeout_s: int,
+        address: str | None = None,
     ) -> tuple[bool, str | None]:
         """Restart a systemd service on a remote node via Ansible playbook.
 
         A timed-out run comes back `success=False` (#14524), so this returns False for it too, and both
         callers (`_remediate_node`, `_remediate_failed_service`) advance their attempt counters toward
-        escalation instead of resetting. So does a restart refused because of a running copy (#23746).
+        escalation instead of resetting. A restart refused because of a running copy never started (#23746), so
+        it does not count; `address` says whether the node is this machine, where such copies run.
 
         `timeout_s` is REQUIRED, not defaulted (review, round 2): the two
         callers restart very different shapes of unit -- `_remediate_node`
@@ -1168,21 +1169,20 @@ class ReconcilerService:
         """
         try:
             from services.playbook_executor import get_playbook_executor
-            from services.service_restart import refuse_blocked_action
+            from services.service_restart import agreed_action
 
-            refuse_blocked_action(None, "restart", [service_name])  # a node's ID does not say which machine it is
-            executor = get_playbook_executor()
-            result = await executor.execute_playbook(
-                playbook_name="manage-service.yml",
-                limit=[hostname],
-                extra_vars={"service_name": service_name, "service_action": "restarted"},
-                timeout_s=timeout_s,
-            )
+            with agreed_action(address, "restart", [service_name]):
+                result = await get_playbook_executor().execute_playbook(
+                    playbook_name="manage-service.yml",
+                    limit=[hostname],
+                    extra_vars={"service_name": service_name, "service_action": "restarted"},
+                    timeout_s=timeout_s,
+                )
             return log_restart_result(service_name, hostname, timeout_s, result)
 
         except Exception as e:
             logger.warning("Error restarting %s on %s: %s", service_name, hostname, e)
-            return False, str(e)
+            return False, NOT_STARTED if hasattr(e, "operator_message") else str(e)
 
     def reset_remediation_tracker(self, node_id: str) -> None:
         """Reset remediation tracker for a node (e.g., after manual intervention)."""
@@ -1407,6 +1407,7 @@ class ReconcilerService:
         success, cause = await self._restart_service_via_ansible(
             node.node_id,
             service.service_name,
+            address=node.ip_address,
             timeout_s=SERVICE_RESTART_PLAYBOOK_TIMEOUT_S,
         )
 

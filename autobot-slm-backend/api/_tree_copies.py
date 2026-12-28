@@ -21,14 +21,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-from typing import AsyncIterator, Awaitable, Callable, Dict, Iterable, List, Mapping, Sequence, Tuple
+from typing import AsyncIterator, Awaitable, Callable, Dict, Iterable, Iterator, List, Mapping, Sequence, Set, Tuple
 
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.network_utils import is_local_ip
+from autobot_shared.network_utils import get_local_ips, is_local_ip
 from autobot_shared.subprocess_reap import GRACE_SECONDS, communicate_or_kill, kill_and_reap
 from services.deployed_dir_resolver import get_release_component_dir
-from services.service_restart import ServiceActionRefused, check_service_actions_with
+from services.service_restart import ServiceActionRefused, guard_service_actions_with
 
 logger = get_logger(__name__)
 
@@ -107,9 +107,10 @@ class CopyInProgress(RuntimeError):
 class _Use:
     """One use of a directory: what it is, whether it writes, its process if it has one, whether it has ended."""
 
-    def __init__(self, what: str, writes: bool = False) -> None:
+    def __init__(self, what: str, writes: bool = False, only_reads: bool = False) -> None:
         self.what = what
         self.writes = writes
+        self.only_reads = only_reads
         self.proc: asyncio.subprocess.Process | None = None
         self.ended = asyncio.Event()
 
@@ -140,16 +141,10 @@ def _end(tree: str, use: _Use) -> None:
     use.ended.set()
 
 
-def _user_of(tree: object) -> str | None:
-    """What uses *tree* now, or None."""
-    use = _IN_USE.get(_key(tree)) or _IN_USE.get(_EVERY_TREE)
-    return None if use is None else use.what
-
-
 def copy_in_progress(tree: object) -> str | None:
     """Why nothing else may write or read *tree* now, or None."""
-    what = _user_of(tree)
-    return None if what is None else f"{what} is still using this directory; try again when it has ended"
+    use = _IN_USE.get(_key(tree)) or _IN_USE.get(_EVERY_TREE)
+    return None if use is None else f"{use.what} is still using this directory; try again when it has ended"
 
 
 async def _to_the_end(proc: asyncio.subprocess.Process) -> Tuple[bytes, bytes]:
@@ -171,7 +166,7 @@ async def copy_tree(
     """
     if why := copy_in_progress(tree):
         raise CopyInProgress(f"not started: {why}")
-    key, use = _key(tree), _Use(what, writes=runs_on)
+    key, use = _key(tree), _Use(what, writes=runs_on, only_reads=not runs_on)
     _IN_USE[key] = use
     try:
         use.proc = await asyncio.create_subprocess_exec(
@@ -198,7 +193,7 @@ async def _stopped(use: _Use) -> bool:
 
 
 def _how_it_ended(use: _Use) -> str:
-    if not use.writes:
+    if not use.writes or use.proc is None:  # nothing was written; without a process it never began
         return "ended"
     returncode = use.proc.returncode
     return "ended; files copied completely" if returncode == 0 else f"failed (rc={returncode}); {NOT_COMPLETE}"
@@ -228,6 +223,32 @@ async def end_running_copies(trees: Iterable[object] | None, steps: List[str]) -
             steps.append(f"{use.what}: {how} after {COPY_WAIT_S}s" + (f"; {NOT_COMPLETE}" if use.writes else ""))
 
 
+@contextlib.contextmanager
+def _taken(trees: Set[str], what: str) -> Iterator[None]:
+    """Hold those of *trees* that nothing uses, until the block ends."""
+    use = _Use(what)
+    taken = [tree for tree in trees if tree not in _IN_USE]
+    _IN_USE.update(dict.fromkeys(taken, use))
+    try:
+        yield
+    finally:
+        for tree in taken:
+            _end(tree, use)
+
+
+@contextlib.asynccontextmanager
+async def full_update_window() -> AsyncIterator[None]:
+    """Wait for every copy, then let none start while the update of this machine runs, which restarts us (#23746).
+
+    Raises ``CopyInProgress`` when a copy cannot be ended: the update would cut it off half way.
+    """
+    await end_running_copies(None, [])
+    if _IN_USE:
+        raise CopyInProgress(f"not started: {next(iter(_IN_USE.values())).what} could not be ended")
+    with _taken({_EVERY_TREE}, "the full update of this machine"):
+        yield
+
+
 @contextlib.asynccontextmanager
 async def restart_window(components: Iterable[str], restarts_us: bool, steps: List[str]) -> AsyncIterator[None]:
     """Wait for the copies a restart must not meet, and let no new one start while the block restarts (#23746).
@@ -237,36 +258,38 @@ async def restart_window(components: Iterable[str], restarts_us: bool, steps: Li
     """
     trees = {_key(get_release_component_dir(component)) for component in {*components, "autobot_shared"}}
     await end_running_copies(None if restarts_us else trees, steps)
-    use = _Use("a restart of its services")
-    taken = [tree for tree in ({_EVERY_TREE} if restarts_us else trees) if tree not in _IN_USE]
-    _IN_USE.update(dict.fromkeys(taken, use))  # no await since the wait ended, so nothing came between
-    try:
-        yield
-    finally:
-        for tree in taken:
-            _end(tree, use)
+    with _taken({_EVERY_TREE} if restarts_us else trees, "a restart of its services"):
+        yield  # no await since the wait ended, so nothing came between
 
 
-def refuse_actions_during_copies(units_of: Mapping[str, Sequence[str]], own_unit: str) -> None:
+def _is_this_machine(host: str) -> bool:
+    """Whether *host* may be this machine. Unlike ``is_local_ip`` it counts overlay and bridge addresses too."""
+    return host in get_local_ips() or is_local_ip(host)
+
+
+def refuse_actions_during_copies(units_of: Mapping[str, Sequence[str]], own_units: Sequence[str]) -> None:
     """From now on, refuse a service action on this machine that would meet a running copy (#23746).
 
-    *units_of* names the units that run from each component. Stopping one is harmless to a copy, but anything that
-    ends *own_unit*, the unit of this process, ends every copy. A copy that starts later is not held back: the
-    deploy that makes it restarts the services itself.
+    *units_of* names the units that run from each component. Stopping one is harmless to a copy, but whatever ends
+    one of *own_units*, the names of this process's unit, ends every copy. The directories stay taken while the
+    action runs, so no copy starts meanwhile.
     """
 
-    def check(host: str | None, action: str, units: Sequence[str]) -> None:
-        if not _IN_USE:
-            return
+    @contextlib.contextmanager
+    def guard(host: str | None, action: str, units: Sequence[str]) -> Iterator[None]:
         names = {unit.removesuffix(".service") for unit in units}
-        ends_us = own_unit in names and action in ("stop", "restart")
-        if not ends_us and action not in ("start", "restart"):
+        ends_us = action in ("stop", "restart") and not names.isdisjoint(own_units)
+        components = [name for name, its_units in units_of.items() if not names.isdisjoint(its_units)]
+        concerned = ends_us or (action in ("start", "restart") and components)
+        if not concerned or not (host is None or _is_this_machine(host)):
+            yield
             return
-        if host is not None and not is_local_ip(host):
-            return
-        trees = [get_release_component_dir(name) for name, its_units in units_of.items() if names & set(its_units)]
-        in_use = [use.what for use in _IN_USE.values()] if ends_us else [w for t in trees if (w := _user_of(t))]
-        if in_use:
-            raise ServiceActionRefused(f"not done now: {in_use[0]} is still running; try again when it has ended")
+        trees = {_EVERY_TREE} if ends_us else {_key(get_release_component_dir(name)) for name in components}
+        in_the_way = (use for tree, use in _IN_USE.items() if tree in {_EVERY_TREE, *trees} and not use.only_reads)
+        users = [use.what for use in (_IN_USE.values() if ends_us else in_the_way)]
+        if users:
+            raise ServiceActionRefused(f"not done now: {users[0]} is still running; try again when it has ended")
+        with _taken(trees, f"the {action} of {', '.join(sorted(names))}"):
+            yield
 
-    check_service_actions_with(check)
+    guard_service_actions_with(guard)
