@@ -61,7 +61,7 @@ _BASELINE = Path(__file__).parent / "store_authority_baseline.txt"
 #: `python_file_size_ratchet_test.py` grew this exact ceiling test after a
 #: change slipped 509 entries in that way. Lower it when an entry leaves; never
 #: raise it to admit a new one.
-MAX_BASELINE_ENTRIES = 8
+MAX_BASELINE_ENTRIES = 7
 
 
 # Methods that put bytes somewhere outliving the process, per store. Paired with

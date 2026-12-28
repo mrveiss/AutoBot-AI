@@ -11,7 +11,7 @@
   become: true
 
 - name: restart backend
-  when: inventory_hostname in groups['backend']
+  when: inventory_hostname in groups.get('backend', [])
   ansible.builtin.include_tasks: ../../../_shared/tasks/restart_unit.yml  # #20772: reset-failed, then restart
   vars:
     restart_unit_name: autobot-backend
