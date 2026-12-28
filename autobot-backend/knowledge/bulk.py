@@ -30,7 +30,13 @@ from knowledge.backup_audit import audit_backup_action, resolve_backup_name, run
 from knowledge.backup_embeddings import fetch_backup_embeddings, has_embedding, restore_backup_embedding
 from knowledge.backup_stream import write_backup
 from knowledge.export_fields import filter_fact_fields
-from knowledge.quarantine import BACKUP_AUDIT_ACTOR, EXPORT_AUDIT_ACTOR, QuarantineAuditFailed, read_every_fact
+from knowledge.quarantine import (
+    BACKUP_AUDIT_ACTOR,
+    EXPORT_AUDIT_ACTOR,
+    QuarantineAuditFailed,
+    apply_quarantine,
+    read_every_fact,
+)
 from knowledge.write_scope import retention_exempt_writes
 from services.audit.taxonomy import AuditAction
 
@@ -153,8 +159,12 @@ class BulkOperationsMixin:
         date_to: str | None,
         audit_actor: str,
     ) -> List[Dict[str, Any]]:
-        """Get and filter facts for export (Issue #398: extracted)."""
-        facts = await self._get_facts_by_ids(fact_ids) if fact_ids else await read_every_fact(self, audit_actor)
+        """Get and filter facts for export; both reads keep quarantined facts and audit it (#19163, #24169)."""
+        if fact_ids:
+            chosen = await self._get_facts_by_ids(fact_ids)
+            facts = await apply_quarantine(chosen, True, audit_actor, surface="kb.export_facts")
+        else:
+            facts = await read_every_fact(self, audit_actor)
         facts = self._apply_category_filter(facts, category)
         facts = self._apply_categories_filter(facts, categories)
         facts = self._apply_tags_filter(facts, tags)
@@ -235,20 +245,7 @@ class BulkOperationsMixin:
         date_from: str | None,
         date_to: str | None,
     ) -> List[Dict[str, Any]]:
-        """
-        Filter facts by date range.
-
-        Issue #415: Date filtering for export.
-        Issue #398: Refactored using extracted helpers.
-
-        Args:
-            facts: List of facts to filter
-            date_from: Start date (YYYY-MM-DD), inclusive
-            date_to: End date (YYYY-MM-DD), inclusive
-
-        Returns:
-            Filtered list of facts
-        """
+        """Those of *facts* from *date_from* to *date_to* (YYYY-MM-DD), both days included."""
         if not date_from and not date_to:
             return facts
 

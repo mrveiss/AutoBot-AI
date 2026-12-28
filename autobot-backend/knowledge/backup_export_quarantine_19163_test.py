@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -84,6 +84,22 @@ async def test_export_facts_keeps_the_marker_even_when_metadata_is_dropped(inclu
     facts = exported["facts"] if isinstance(exported, dict) else exported
     assert _marked(facts)["held"] == _RESEARCH
     audit.assert_awaited_once_with(EXPORT_AUDIT_ACTOR, "kb.get_all_facts", ["held"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chosen, held", [(["good", "held"], ["held"]), (["good"], [])])
+async def test_an_export_of_chosen_facts_keeps_the_marker_and_audits_once(chosen, held):
+    """#24169: the facts are read one by one there, so ``get_all_facts`` does not write the entry for them."""
+    kb = _KB()
+    kb.redis_client = MagicMock()
+    kb.redis_client.hgetall.side_effect = kb._rows.get
+    with patch(_AUDIT, AsyncMock(return_value=True)) as audit:
+        result = await kb.export_facts(fact_ids=chosen, audit_actor="bob")
+
+    exported = json.loads(result["content"] if "content" in result else result["data"])
+    facts = exported["facts"] if isinstance(exported, dict) else exported
+    assert _marked(facts) == {one: _RESEARCH if one in held else None for one in chosen}
+    audit.assert_awaited_once_with("bob", "kb.export_facts", held)
 
 
 @pytest.mark.asyncio

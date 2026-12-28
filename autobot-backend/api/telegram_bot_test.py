@@ -18,7 +18,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 from api import telegram_bot
 from initialization.router_registry.integration_routers import INTEGRATION_ROUTER_CONFIGS
@@ -248,6 +249,23 @@ class TestConfigurationIsAllOrNothing:
         assert telegram.calls == ["getMe", "deleteWebhook", "stored"]
         assert answer.webhook_url is None and telegram.stored[tbs.TELEGRAM_INGEST_MODE_KEY] == "polling"
         assert tbs.TELEGRAM_WEBHOOK_SECRET_KEY not in telegram.stored
+
+    @pytest.mark.parametrize("before", ["polling", "webhook"])
+    @pytest.mark.parametrize("address", [None, "", "  "])
+    def test_webhook_mode_without_an_address_is_refused_and_changes_nothing(self, telegram, before, address):
+        """#24134: Telegram got no address and the poller stopped, so the bot received nothing."""
+        telegram.stored[tbs.TELEGRAM_INGEST_MODE_KEY] = before
+        kept = dict(telegram.stored)
+        app = FastAPI()
+        app.include_router(telegram_bot.router)
+        app.dependency_overrides[telegram_bot.check_admin_permission] = lambda: True
+
+        # The token may be another bot's: the rule asks for the address whatever was set before.
+        body = {"bot_token": "new", "ingest_mode": "webhook", "webhook_url": address}
+        answer = TestClient(app).post("/telegram/config", json=body)
+
+        assert answer.status_code == 422 and "webhook_url is required" in answer.text
+        assert telegram.calls == [] and telegram.stored == kept
 
     @pytest.mark.asyncio
     async def test_no_verdict_on_the_token_is_a_503_and_stores_nothing(self, telegram):
