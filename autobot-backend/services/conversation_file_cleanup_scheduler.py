@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.poll_loop_scheduler import PollLoopScheduler
-from services.conversation_file_quota_owner_action import propose_quota_owners_logged  # registers its executor
+from services.conversation_file_quota_owner_action import propose_quota_owners_logged
 
 logger = get_logger(__name__)
 

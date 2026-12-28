@@ -49,6 +49,7 @@ from services.approval_gate_service import ApprovalGateService
 from services.chat_company_assignment_action import register_chat_company_assignment_action
 from services.claude_md_reindex_action import register_claude_md_reindex_action
 from services.conversation_file_cleanup_action import register_conversation_file_cleanup_action
+from services.conversation_file_quota_owner_action import register_quota_owner_assign
 from services.kb_cleanup_proposals import refuse_duplicate_pending
 from services.kb_collection_delete_action import register_collection_delete_actions
 from services.knowledge.collection_space_stamp_action import register_stamp_action
@@ -66,6 +67,7 @@ register_ai_line_change_action()  # #18430: a person's approval is what changes 
 register_project_backfill_action()  # #18978: a person's approval is what back-fills work item projects
 register_chat_company_assignment_action()  # #16905: approving a legacy chat's company needs its handler
 register_conversation_file_cleanup_action()  # approving a pending file cleanup after a restart needs its handler
+register_quota_owner_assign()  # same, and until then the request counts as one anybody may refuse (#21123)
 register_source_run_record_cleanup_action()  # same, for a deleted source's run record (#21417)
 register_source_code_graph_cleanup_action()  # same, for a deleted source's orphaned code graph (#23514)
 register_claude_md_reindex_action()  # #21383: approving the CLAUDE.md chunk deletion after a restart needs its handler
@@ -73,9 +75,6 @@ register_collection_delete_actions()  # #21383: approving a collection delete af
 register_legacy_email_rewrite_action()  # #18395: approving the legacy email rewrite after a restart needs its handler
 register_log_env_override_purge_action()  # #23456: approving the log purge after a restart needs its handler
 register_workflow_step_resume()  # #20917: a person's approval is what releases a waiting workflow step
-
-
-# -- Helpers -----------------------------------------------------------
 
 
 def _build_comments(approval) -> List[ApprovalCommentResponse]:

@@ -196,7 +196,10 @@ async def record_refusal(approval: "Approval", _session: "AsyncSession") -> None
 
 
 def register_quota_owner_assign() -> None:
-    """Idempotent. Server-only and admin-decided: this approves rewriting what stored files are charged to."""
+    """Idempotent; ``api.approval_gates`` calls it, so that the executor is there before anyone can decide.
+
+    Server-only and admin-decided: this approves rewriting what stored files are charged to.
+    """
     register_post_approval_action(
         ACTION,
         execute_quota_owner_assign,
@@ -205,8 +208,3 @@ def register_quota_owner_assign() -> None:
         admin_only=True,
         on_declined=record_refusal,
     )
-
-
-# At import: the executor must be in place before any approve() can reach a request this module raised, and
-# services.conversation_file_cleanup_scheduler imports this module when the server starts.
-register_quota_owner_assign()
