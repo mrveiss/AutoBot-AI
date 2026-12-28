@@ -64,10 +64,13 @@ short enough that it no longer pushes the statement past the line limit.
 A suppression states its reason (#15334)
 ----------------------------------------
 
-The reason stands after a second ``#`` or in the comment line directly above, the two forms shown first. A directive
-to another tool (``noqa``, ``type: ignore``) is no reason. Suppressions that had none when this began are listed in
+The reason stands after a second ``#`` or in the comment line directly above, the two forms shown first. One that
+stands before the suppression in the same comment counts too. A directive to another tool (``noqa``,
+``type: ignore``) is no reason. Suppressions that had none when this began are listed in
 ``pipeline-scripts/nosec_reason_baseline.txt`` by file and line text, not by line number, which every edit above
 would move. That list only shrinks: a suppression missing from it fails, and so does an entry that matches nothing.
+A listed line found in another file counts as moved, so the file named in an entry can be out of date. Deleting one
+listed line and adding the same line elsewhere therefore passes; the total still never grows.
 
 What it covers: comments in tracked ``*.py`` files. Suppressions in other file types are not read, and it cannot
 tell whether a comment line above really speaks about the suppression.
@@ -125,12 +128,14 @@ _ORPHANED_HINT = (
 REASON_BASELINE = REPO_ROOT / "pipeline-scripts" / "nosec_reason_baseline.txt"
 _SUPPRESSION = re.compile(r"#\s*nosec\b")
 # Comments addressed to a tool. They say what is switched off, not why.
-# What follows a dash is for the reader again: ``pragma: allowlist secret -- an action name``.
+# What follows a dash is for the reader again: ``pragma: allowlist secret -- an action name``,
+# ``noqa: S603 - fixed argv``.
 _DIRECTIVE = re.compile(
     r"^(?:nosec\b.*"
-    r"|(?:(?:noqa|nosemgrep)\b|(?:type|pragma|pylint|mypy|fmt|isort|ruff|canonical)\s*:).*?(?: (?:--|—) |$))"
+    r"|(?:(?:noqa|nosemgrep)\b|(?:type|pragma|pylint|pyright|mypy|fmt|isort|ruff|canonical)\s*:).*?(?: (?:--|—|-) |$))",
+    re.IGNORECASE,
 )
-_WORD = re.compile(r"[A-Za-z]{2,}")
+_WORD = re.compile(r"[^\W\d_]{2,}")  # letters of any language
 _NO_REASON_HINT = "the suppression gives no reason. Add one: '# nosec <IDS>  # <why this is safe>'."
 _STALE_HINT = f"matches no suppression without a reason any more. Delete this line from {REASON_BASELINE.name}."
 

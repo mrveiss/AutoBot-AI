@@ -141,6 +141,8 @@ def _without_reason(source: str) -> list[str]:
         f"x = 1  {_N}\n",
         f"x = 1  {_N} B608  # noqa: E501\n",
         f"x = 1  {_N} B608  # nosemgrep: python.lang.security.audit\n",
+        f"x = 1  {_N} B608  # NOQA: E501\n",
+        f"x = 1  {_N} B608  # pyright: ignore[reportGeneralTypeIssues]\n",
         f"# noqa: E501\nx = 1  {_N} B105\n",
         f"# ------\nx = 1  {_N} B105\n",
         f"# A reason one line too far away.\n\nx = 1  {_N} B105\n",
@@ -157,6 +159,9 @@ def test_a_suppression_without_a_reason_is_found(source) -> None:
         f"x = 1  {_N} B105  # type names, not secrets\n",
         f"x = 1  {_N} B608  # noqa: E501  # constants only\n",
         f"x = 1  {_N} B105  # pragma: allowlist secret -- an action name\n",
+        f"x = 1  # a key prefix  {_N} B105\n",
+        f"x = 1  {_N} B603  # noqa: S603 - fixed argv\n",
+        f"x = 1  {_N} B105  # atslēgas sākums\n",
         f"# A key prefix.\nx = 1  {_N} B105\n",
         f"def f():\n    # A key prefix.\n    return 1  {_N} B105\n",
         f'x = "{_N} B105"\n',  # in a string, not a comment

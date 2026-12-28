@@ -13,10 +13,12 @@ from __future__ import annotations
 import json
 import operator
 import pickle
+from types import SimpleNamespace
 
 import pytest
 
 from security.enterprise.policy_enforcement_mode import PolicyEnforcementMode
+from security.enterprise.security_policy_manager import SecurityPolicyManager
 from services import feature_flags
 from services.feature_flags import EnforcementMode
 
@@ -40,9 +42,10 @@ def test_a_policy_mode_is_not_compared_with_a_string(compare) -> None:
 
 
 @pytest.mark.parametrize("compare", _COMPARISONS)
+@pytest.mark.parametrize("mode", list(EnforcementMode))
 @pytest.mark.parametrize("word", ["enforce", "warn", "monitor"])
-def test_an_access_mode_is_not_compared_with_a_policy_word(compare, word) -> None:
-    for left, right in ((EnforcementMode.ENFORCED, word), (word, EnforcementMode.ENFORCED)):
+def test_an_access_mode_is_not_compared_with_a_policy_word(compare, mode, word) -> None:
+    for left, right in ((mode, word), (word, mode)):
         with pytest.raises(TypeError, match="cannot be compared"):
             compare(left, right)
 
@@ -67,3 +70,23 @@ def test_a_policy_mode_still_works_as_a_member_and_a_key() -> None:
     assert mode == PolicyEnforcementMode.WARN and mode != PolicyEnforcementMode.MONITOR
     assert {member: member.value for member in PolicyEnforcementMode}[mode] == "warn"
     assert mode != None and pickle.loads(pickle.dumps(mode)) is mode  # noqa: E711
+
+
+@pytest.mark.parametrize("mode", [EnforcementMode.ENFORCED, EnforcementMode.LOG_ONLY, "enforced", None])
+def test_an_unknown_mode_never_reads_as_allowed(mode) -> None:
+    """It used to match no action, which left the answer at "allowed"."""
+    manager = SecurityPolicyManager.__new__(SecurityPolicyManager)
+    result = {"allowed": True, "violations": [], "warnings": []}
+    with pytest.raises(ValueError):
+        manager._apply_enforcement_mode(result, SimpleNamespace(enforcement_mode=mode), object())
+
+
+@pytest.mark.parametrize("mode", [EnforcementMode.ENFORCED, "enforced"])
+def test_an_update_with_an_unknown_mode_changes_nothing(mode) -> None:
+    manager = SecurityPolicyManager.__new__(SecurityPolicyManager)
+    before = {"version": "1.0", "name": "old", "enforcement_mode": PolicyEnforcementMode.WARN}
+    policy = SimpleNamespace(**before)
+    manager.policies = {"p": policy}
+    with pytest.raises(ValueError):
+        manager.update_policy("p", {"name": "new", "enforcement_mode": mode}, "someone")
+    assert vars(policy) == before

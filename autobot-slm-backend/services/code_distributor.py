@@ -21,14 +21,14 @@ from pathlib import Path
 from sqlalchemy import select
 
 from autobot_shared.time_utils import utc_timestamp
+from config import settings
 from models.database import Setting
 from services.database import db_service
 from services.git_tracker import DEFAULT_REPO_PATH
 
 logger = logging.getLogger(__name__)
 
-# Configuration
-CODE_PACKAGE_DIR = Path("/tmp/slm-code-packages")  # nosec B108
+CODE_PACKAGE_DIR_NAME = "code-packages"
 AGENT_CODE_PATH = "autobot-slm-backend/slm/agent"  # Relative to the code_source checkout
 
 
@@ -45,8 +45,10 @@ class CodeDistributor:
             repo_path: Path to the git repository
         """
         self.repo_path = Path(repo_path)
-        self.package_dir = CODE_PACKAGE_DIR
-        self.package_dir.mkdir(parents=True, exist_ok=True)
+        # In the manager's own data directory: a finished package is served as it is found, so no other local
+        # account may be able to put one there (#15334).
+        self.package_dir = settings.data_dir / CODE_PACKAGE_DIR_NAME
+        self.package_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     async def get_current_commit(self) -> str | None:
         """Get current commit hash from database settings."""

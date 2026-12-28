@@ -37,7 +37,7 @@ def _run(tmp_path: Path, body: str, **extra: str) -> subprocess.CompletedProcess
     return subprocess.run(command, env=env, capture_output=True, text=True, check=False)  # nosec B603  # fixed argv
 
 
-@pytest.mark.parametrize("body", ["one line", "## Heading\n\ntwo lines\n"])
+@pytest.mark.parametrize("body", ["one line", "## Heading\n\ntwo lines\n", "ends in empty lines\n\n\n"])
 def test_a_stored_body_is_a_success(tmp_path, body) -> None:
     done = _run(tmp_path, body)
     assert done.returncode == 0, done.stderr

@@ -512,6 +512,8 @@ class SecurityPolicyManager:
             return False
 
         policy = self.policies[policy_id]
+        if "enforcement_mode" in updates:  # an unknown mode raises here, before anything is changed
+            updates = {**updates, "enforcement_mode": PolicyEnforcementMode(updates["enforcement_mode"])}
 
         # Create new version
         version_parts = policy.version.split(".")
@@ -606,7 +608,7 @@ class SecurityPolicyManager:
         policy: "SecurityPolicy",
         violation: "PolicyViolation",
     ):
-        """Apply enforcement mode to result (Issue #315 - extracted helper)."""
+        """Apply enforcement mode to result; an unknown mode raises, it never reads as "allowed" (#14882)."""
         mode_actions = {
             PolicyEnforcementMode.ENFORCE: lambda: (
                 enforcement_result.update({"allowed": False}),
@@ -615,7 +617,7 @@ class SecurityPolicyManager:
             PolicyEnforcementMode.WARN: lambda: enforcement_result["warnings"].append(violation),
             PolicyEnforcementMode.MONITOR: lambda: None,  # Log only, no action
         }
-        action = mode_actions.get(policy.enforcement_mode)
+        action = mode_actions.get(PolicyEnforcementMode(policy.enforcement_mode))
         if action:
             action()
 

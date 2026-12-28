@@ -36,10 +36,10 @@ fi
 
 gh api "repos/${REPO}/pulls/${PR_NUMBER}" -X PATCH -f body="${BODY}" --silent
 
-# The server may store CRLF line ends, and $(...) drops trailing newlines on both sides.
-sent="$(printf '%s' "${BODY//$'\r'/}")"
-stored="$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq '.body // ""')"
-if [[ "${stored//$'\r'/}" != "${sent}" ]]; then
+# The server may store CRLF line ends. They go before $(...) drops the trailing newlines, on both sides.
+sent="$(printf '%s' "${BODY}" | tr -d '\r')"
+stored="$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq '.body // ""' | tr -d '\r')"
+if [[ "${stored}" != "${sent}" ]]; then
     echo "error: the body of PR ${PR_NUMBER} is not the one that was sent" >&2
     exit 1
 fi
