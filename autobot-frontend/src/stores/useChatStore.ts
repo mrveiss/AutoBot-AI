@@ -1,6 +1,6 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
-import { ref, computed, watch } from 'vue'
+import { ref, computed, reactive, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { generateChatId, generateMessageId } from '@/utils/ChatIdGenerator.js'
 import { createLogger } from '@/utils/debugUtils'
@@ -11,7 +11,7 @@ import { buildVncClientUrl, type VncClientHost } from '@/config/vnc-client'
 import apiClient from '@/utils/ApiClient'
 import type { SecretType } from '@/types/secretKind'
 import { markListed, refreshExistingCompany } from './chatSessionCompany'
-import { chatStoreSerializer, currentSurfaceKey, initialCurrentSessionId, writeSurfaceSession } from './chatSurfaceSession'
+import { chatStoreSerializer, closeOpenChatIfCompanyTagged, currentSurfaceKey, initialCurrentSessionId, writeSurfaceSession } from './chatSurfaceSession'
 import { usePendingApproval } from './chatPendingApproval'
 import { debugPersistenceState as debugPersistenceStateCheck } from './chatPersistenceDebug'
 
@@ -588,8 +588,8 @@ export const useChatStore = defineStore('chat', () => {
     // Remove session from array
     sessions.value.splice(sessionIndex, 1)
 
-    // CRITICAL FIX: Reset typing indicator to prevent stuck "AI is typing..." state
-    isTyping.value = false
+    // The indicator is the open chat's: deleting another one leaves it (#24051)
+    if (currentSessionId.value === sessionId) setTyping(false)
 
     // Verify deletion occurred
     const afterCount = sessions.value.length
@@ -694,6 +694,7 @@ export const useChatStore = defineStore('chat', () => {
    * - Explicit empty (intentionalEmpty=true): Clear all local sessions (logout), except the `unlisted` ones and
    *   those not in `heldWhenAsked`, the ids held when the backend was asked: it may not know them yet (#24031)
    * This prevents accidental data loss when backend returns incomplete results.
+   * The indicator of a running answer is not decided here: only the controller knows which answers run (#24051).
    *
    * @param backendSessions - Sessions returned by the backend
    * @param intentionalEmpty - When true, backend confirmed user has 0 sessions (explicit logout).
@@ -717,14 +718,7 @@ export const useChatStore = defineStore('chat', () => {
       sessions.value = [...backendSessions, ...sessions.value.filter(s => s.unlisted || (heldWhenAsked && !heldWhenAsked.has(s.id)))]
       if (!currentSession.value) currentSessionId.value = null
     }
-
-    // Issue #709: Reset typing state after sync to clear any stale state
-    // Issue #820: Only reset if not actively streaming to prevent interrupting active streams
-    const isActivelyStreaming = isTyping.value && streamingPreview.value.length > 0
-    if (!hasPendingApproval.value && !isActivelyStreaming) {
-      isTyping.value = false
-      streamingPreview.value = ''
-    }
+    closeOpenChatIfCompanyTagged(reactive({ currentSessionId }), backendSessions) // #23167: a company chat is not a personal one
 
     logger.debug(`✅ Session sync complete: ${sessions.value.length} sessions in store`)
   }
