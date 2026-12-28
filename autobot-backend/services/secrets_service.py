@@ -94,8 +94,7 @@ class SecretsService:
             #    and persisted if missing via the helper SecretsManager uses,
             #    cross-process-locked so racing first boots can't each mint
             #    a key. The classes can still DISAGREE on the key: this one
-            #    prefers AUTOBOT_SECRETS_KEY (1),
-            #    api/secrets.py reads only the key file. See #10088.
+            #    prefers AUTOBOT_SECRETS_KEY (1), api/secrets.py reads only the key file. See #10088.
             #    Replaces the previous fallback, which generated a key on a
             #    WARNING and never wrote it to disk -- undecryptable by any
             #    other process or the next restart.
@@ -250,9 +249,10 @@ class SecretsService:
         expires_at: str | None = None,
         metadata: Dict | None = None,
         created_by: str | None = None,
+        secret_id: str | None = None,
     ) -> Metadata:
         """Create a new secret with encryption"""
-        secret_id = str(uuid4())
+        secret_id = secret_id or str(uuid4())
         encrypted_value = self._encrypt_value(value)
         now = now_utc().isoformat()
 

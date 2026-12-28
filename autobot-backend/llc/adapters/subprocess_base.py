@@ -39,6 +39,7 @@ from .subprocess_support import (
     check_output_stall,
     probe_pid,
     probe_pid_identity,
+    spawn_create_time,
     terminate_pid,
 )
 
@@ -284,6 +285,38 @@ def resolve_stall_deadline(cfg: dict, default: int = STALL_DEADLINE_SECONDS) -> 
     return default
 
 
+def build_run_state(
+    proc,
+    session_id: str,
+    agent_id: str,
+    output_file: str,
+    stderr_file: str | None,
+    timeout_sec: int,
+    first_output_sec: int,
+    stall_sec: int,
+) -> dict:
+    """Assemble a CLI run's persisted state, shared by the Claude and Copilot adapters.
+
+    ``create_time`` (PR#16284 review) is the PID-reuse guard that every later
+    signal or status check verifies before acting on this PID. ``stderr_file=None``
+    (no stderr sidecar file) omits that key.
+    """
+    state = {
+        "pid": proc.pid,
+        "session_id": session_id,
+        "agent_id": agent_id,
+        "output_file": output_file,
+        "started_at": time.time(),
+        "create_time": spawn_create_time(proc.pid),  # PR#16284 review
+        "timeout_seconds": timeout_sec,
+        "first_output_deadline_seconds": first_output_sec,  # GH#13099
+        "stall_deadline_seconds": stall_sec,  # GH#13099
+    }
+    if stderr_file is not None:
+        state["stderr_file"] = stderr_file  # GH#9992
+    return state
+
+
 def _stall_reason(state: dict, started_at: float) -> Optional[str]:
     """GH#13099: the run's stall/first-output failure reason, or None if healthy.
 
@@ -495,6 +528,7 @@ __all__ = [
     "adapter_transcript_helpers",
     "resolve_transcript_path",
     "placeholder_run_id",
+    "build_run_state",
     "session_id_from_run_id",
     "PLACEHOLDER_PID",
 ]

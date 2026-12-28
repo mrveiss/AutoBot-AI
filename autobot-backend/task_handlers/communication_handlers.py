@@ -27,7 +27,7 @@ class RespondConversationallyHandler(TaskHandler):
         """Execute conversational response task and publish via event manager."""
         response_text = ctx.get_payload_value("response_text", "No response provided.")
 
-        await publish_event("global", "llm_response", {"response": response_text}, persist=PersistStrategy.NONE)
+        await publish_event("global", "llm_response", {"response": response_text}, persist=PersistStrategy.BOTH)
 
         result = task_success(
             "Responded conversationally.",
@@ -59,7 +59,7 @@ class AskUserForManualHandler(TaskHandler):
                 "program_name": program_name,
                 "question_text": question_text,
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
         result = task_success(f"Asked user for manual for {program_name}.")
@@ -84,7 +84,7 @@ class AskUserCommandApprovalHandler(TaskHandler):
             "global",
             "ask_user_command_approval",
             {"task_id": ctx.task_id, "command": command_to_approve},
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
         result = task_pending_approval(f"Requested user approval for command: {command_to_approve}")

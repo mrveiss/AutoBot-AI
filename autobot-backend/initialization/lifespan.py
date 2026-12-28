@@ -1929,6 +1929,7 @@ async def initialize_background_services(app: FastAPI):
     happens in the background while the app serves requests.
     """
     try:
+        await start_pricing_cache_scheduler(app)  # first: costs are refused until the list is read (#24192)
         await update_app_state_multi(
             initialization_status="phase2",
             initialization_message="Loading knowledge base and AI models...",
@@ -1983,7 +1984,6 @@ async def initialize_background_services(app: FastAPI):
         await _start_community_clustering_loop(app)
         await _start_llc_notification_router(app)
         await _init_content_reach_registry(app)
-        await start_pricing_cache_scheduler(app)  # #16230, wrapper lives beside the scheduler
         await update_app_state_multi(
             initialization_status="ready",
             initialization_message="All services initialized",
