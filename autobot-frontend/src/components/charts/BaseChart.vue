@@ -517,11 +517,11 @@ watch(
 }
 
 .chart-error {
-  color: var(--color-error-light);
+  color: var(--alert-text);
 }
 
 .chart-error .icon {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .chart-no-data .icon {

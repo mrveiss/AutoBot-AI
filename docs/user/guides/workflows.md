@@ -81,7 +81,7 @@ Common step types include:
 | Notification      | Send an alert via email, webhook, or in-app message            |
 | Condition         | Branch the workflow based on a yes/no check                    |
 | Delay             | Wait for a specified time before continuing                    |
-| Distributed Shell | Run a shell script across multiple fleet nodes simultaneously  |
+| Distributed Shell | Run one read-only command on several fleet nodes at once  |
 
 ## Running a Workflow
 
@@ -222,7 +222,7 @@ every node returns exit code 0.
 
 1. The DAG executor calls `POST /api/nodes/{node_id}/execute` on the SLM
    backend for each node in the `nodes` list simultaneously.
-2. Each call is validated server-side against an executable allowlist before
+2. Each call is validated server-side against a rule for each program before
    the command is run (see [Security](#security)).
 3. Per-node results (exit code, stdout, stderr, duration) are collected and
    stored in the step output.
@@ -238,7 +238,6 @@ every node returns exit code 0.
   "data": {
     "nodes":    ["node-001", "node-002", "node-003"],
     "script":   "systemctl is-active autobot-agent",
-    "language": "bash",
     "timeout":  120
   }
 }
@@ -247,8 +246,7 @@ every node returns exit code 0.
 | Field      | Type               | Default  | Description                              |
 |------------|--------------------|----------|------------------------------------------|
 | `nodes`    | list of node IDs   | required | Fleet nodes to target                    |
-| `script`   | string             | required | One allowlisted command, run without a shell |
-| `language` | `"bash"` or `"sh"` | `"bash"` | Ignored by the SLM: no shell runs        |
+| `script`   | string             | required | One read-only diagnostic command, run without a shell |
 | `timeout`  | integer (seconds)  | 300      | Per-node execution timeout (1–3600)      |
 
 ### Step output shape
@@ -281,10 +279,17 @@ every node returns exit code 0.
 
 ### Security
 
-The SLM runs one command per node, and no shell interprets it.  A standalone
-operator (`&&`, `||`, `|`, `;`, `&`, a redirection) is refused; `$(...)`,
-`$VAR`, `~` and file name patterns reach the program as plain text.  The first word must be on the SLM's executable allowlist, and `cat`,
-`head` and `tail` cannot read restricted paths or secret files.
+The SLM runs one command per node, and no shell interprets it. A script that needs a shell is refused before
+it is sent.
+The route runs read-only diagnostics. Each program it runs has a rule for its subcommands and options,
+and a word without a rule is refused: `systemctl` (status and list verbs), `journalctl`, `service NAME status`,
+`ping`, `ss`, `netstat`, `ip` (show, list, get), `ps`, `top`, `uptime`, `free`, `df`, `du`, `lsof`, `ls`, `cat`,
+`head`, `tail`, `stat`, `file`, `dpkg` and `rpm` (package queries), `autobot-status`, `autobot-health`.
+`curl`, `wget`, `git`, `find`, `apt`, `yum`, `dnf`, `nmap` and `htop` are not run.
+`ping` needs `-c` (at most 100). `ps` takes BSD words (`ps aux`) or dash options (`ps -ef`), not both, and not full format with a column list.
+Only the first 8 MiB of each output stream is kept.
+`cat`, `head` and `tail` take absolute paths; links are followed on the node, and restricted paths and secret
+files are not read. The rules are in `autobot-slm-backend/services/node_command_rules.py`.
 
 For a complete runnable example see
 [`docs/examples/parallel_fleet_workflow.py`](../../examples/parallel_fleet_workflow.py).
