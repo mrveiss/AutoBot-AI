@@ -29,6 +29,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import BackupsView from './BackupsView.vue'
+import { useAuthStore } from '@/stores/auth'
 import en from '@/locales/en.json'
 
 const i18n = createI18n({ legacy: true, locale: 'en', fallbackLocale: 'en', messages: { en } })
@@ -186,5 +187,15 @@ describe('BackupsView (#13307)', () => {
 
     const deleteCalls = fetchMock.mock.calls.filter((c) => (c[1] as RequestInit)?.method === 'DELETE')
     expect(deleteCalls.length, 'a declined confirm still issued the DELETE').toBe(0)
+  })
+
+  it('shows the knowledge backup to administrators only, whom alone its route answers (#22665)', async () => {
+    const asked = () => fetchMock.mock.calls.some((c) => String(c[0]).includes('/system/backup/status'))
+    expect((await mountBackups()).find('[data-testid="knowledge-backup"]').exists()).toBe(false)
+    expect(asked()).toBe(false)
+
+    useAuthStore().user = { username: 'admin', isAdmin: true }
+    expect((await mountBackups()).find('[data-testid="knowledge-backup"]').exists()).toBe(true)
+    expect(asked()).toBe(true)
   })
 })

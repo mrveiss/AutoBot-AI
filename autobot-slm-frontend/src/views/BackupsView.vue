@@ -16,6 +16,8 @@
 
 import { ref, computed, onMounted } from 'vue'
 import { useSlmApi } from '@/composables/useSlmApi'
+import KnowledgeBackupCard from '@/components/backups/KnowledgeBackupCard.vue'
+import { useAuthStore } from '@/stores/auth'
 import { useFleetStore } from '@/stores/fleet'
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import { errorText } from '@/utils/errorText'
@@ -28,6 +30,7 @@ const { showToast } = useToast()
 const { t } = useI18n()
 
 const api = useSlmApi()
+const authStore = useAuthStore()
 const fleetStore = useFleetStore()
 
 // Backups state
@@ -147,6 +150,9 @@ function getNodeHostname(nodeId: string): string {
         </p>
       </div>
     </div>
+
+    <!-- #22665: the main backend's own daily backup; its route takes administrators only -->
+    <KnowledgeBackupCard v-if="authStore.isAdmin" class="mb-6" />
 
     <!-- Backups Header -->
     <div class="flex items-center justify-between mb-4">
