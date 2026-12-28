@@ -495,7 +495,7 @@ onMounted(() => {
   padding: 0.5rem 0.75rem;
   border-radius: var(--radius-md);
   background: var(--color-danger-bg);
-  color: var(--color-danger);
+  color: var(--alert-text);
   font-size: 0.8rem;
 }
 

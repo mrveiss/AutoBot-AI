@@ -833,7 +833,7 @@ export default {
 }
 
 .error .icon {
-  color: var(--color-error);
+  color: var(--alert-text);
   width: var(--text-2xl); height: var(--text-2xl);
 }
 
@@ -1189,9 +1189,9 @@ export default {
 
 /* Connection status icons and text */
 .connected-icon { color: var(--color-success); }
-.disconnected-icon { color: var(--color-error); }
+.disconnected-icon { color: var(--alert-text); }
 .connected-text { color: var(--color-success-hover); }
-.disconnected-text { color: var(--color-error-hover); }
+.disconnected-text { color: var(--alert-text); }
 
 /* Custom scrollbar styling for better UX */
 .man-page-manager::-webkit-scrollbar {

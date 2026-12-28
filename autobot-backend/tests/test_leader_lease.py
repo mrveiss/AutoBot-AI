@@ -235,6 +235,30 @@ async def test_work_is_cancelled_when_redis_stays_silent_for_the_life_of_the_lea
         await asyncio.wait_for(lease.run_while_held(asyncio.Event().wait), timeout=5)
 
 
+async def _never_answers(*_args):
+    await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+async def test_work_is_cancelled_when_redis_accepts_the_renewal_and_never_answers():
+    """#24142: the renewal was waited for without a limit, and the work went on after the lease had ended."""
+    redis = AsyncMock()
+    redis.set.return_value = True
+    lease = await _held(redis, ttl_ms=200)
+    redis.eval.side_effect = _never_answers
+    with pytest.raises(LeaderLeaseLost):
+        await asyncio.wait_for(lease.run_while_held(asyncio.Event().wait), timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_the_result_is_not_held_back_by_a_release_without_an_answer():
+    redis = AsyncMock()
+    redis.set.return_value = True
+    lease = await _held(redis, ttl_ms=200)
+    redis.eval.side_effect = _never_answers
+    assert await asyncio.wait_for(lease.run_while_held(AsyncMock(return_value="done")), timeout=5) == "done"
+
+
 @pytest.mark.asyncio
 async def test_the_error_of_the_work_reaches_the_caller_and_the_lease_is_free():
     redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
