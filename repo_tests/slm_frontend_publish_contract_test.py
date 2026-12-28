@@ -29,17 +29,16 @@ from tools.lint._comment_syntax import code_text
 from tools.lint._scan_helpers import tracked_paths
 
 #: What makes a file a *publisher* is that it flips the served pointer, not that
-#: it builds. `npm run build:slm` alone is a builder: `role_registry.py` and
-#: `role.json.j2` both run it, and neither publishes -- vite's default `outDir`
-#: is `dist`, a sibling of the served `current` symlink, so they produce a
+#: it builds. `npm run build:slm` alone is a builder: vite's default `outDir`
+#: is `dist`, a sibling of the served `current` symlink, so it produces a
 #: bundle nothing serves (#15889). Keying the search on the build command
-#: reported those as unregistered publishers, which they are not.
+#: reported plain builders as unregistered publishers, which they are not.
 #:
 #: The search runs over the tree rather than over the registry, or it could only
 #: ever find what it already knew about.
 _PUBLISHER_HINTS = (
     # Any staged name, not just the one in use: a copy that stages under another name still flips `current`.
-    re.compile(r"\bmv\s+-\w*T\w*\s+\S+\s+\S*\bcurrent\b"),
+    re.compile(r"\bmv\s+(?:-\w+\s+)*-\w*T\w*\s+(?:-\w+\s+)*\S+\s+\S*\bcurrent\b"),
     # The Python spelling. Without it this search could only find publishers
     # written in a shell dialect -- which is how `services/slm_frontend_build.py`
     # sat unregistered while the guard reported a complete registry. A detector
@@ -51,13 +50,15 @@ _PUBLISHER_HINTS = (
 #: The contract module states the flip idiom and the shell publisher's path; it neither publishes nor delegates.
 _CONTRACT = "repo_tests/slm_frontend_publish_contract.py"
 
-_INCLUDE_TASKS_RE = re.compile(r"include_tasks:\s*\S*build_publish_slm_frontend\.yml\s*$", re.MULTILINE)
+_INCLUDE_TASKS_RE = re.compile(r"include_tasks:\s*\S*build_publish_slm_frontend\.yml[\"']?\s*(?:#.*)?$", re.MULTILINE)
 
-#: How code hands the publish to an implementation: the Ansible task, the shell script by its path, the Python module.
+#: How code hands the publish to an implementation: the Ansible task, the shell script by its path or by the function
+#: that builds its command line, the Python module.
 _DELEGATION = (
     _INCLUDE_TASKS_RE,
     re.compile(r"autobot-slm-frontend/templates/build-publish-slm-frontend\.sh"),
-    re.compile(r"from services\.slm_frontend_build import"),
+    re.compile(r"\bstaged_frontend_publish\("),
+    re.compile(r"from services\.slm_frontend_build import|from services import [^\n]*\bslm_frontend_build\b"),
 )
 
 #: Files that hand the publish to an implementation instead of doing it (#15904). One line per file, on purpose: a new
@@ -73,6 +74,7 @@ _DELEGATORS = {
     "autobot-slm-backend/ansible/roles/slm_manager/tasks/main.yml",
     "autobot-slm-backend/api/code_sync.py",
     "autobot-slm-backend/services/deploy_artifacts.py",
+    "autobot-slm-backend/services/role_registry.py",
     "sync-frontend.sh",
 }
 
@@ -248,6 +250,7 @@ def test_a_file_that_builds_without_publishing_says_why() -> None:
     [
         ("new.sh", "mv -T .staged /srv/ui/current", "publisher"),
         ("new.sh", "mv -fT .current.next current", "publisher"),
+        ("new.sh", "mv -f -T .current.next current", "publisher"),
         ("new.py", "os.replace(link, root / link_name)", "publisher"),
         ("new.yml", "    include_tasks: ../tasks/build_publish_slm_frontend.yml", "delegator"),
         (
@@ -255,7 +258,10 @@ def test_a_file_that_builds_without_publishing_says_why() -> None:
             "bash autobot-infrastructure/autobot-slm-frontend/templates/build-publish-slm-frontend.sh",
             "delegator",
         ),
+        ("new.yml", '    include_tasks: "../tasks/build_publish_slm_frontend.yml"  # why', "delegator"),
         ("new.py", "from services.slm_frontend_build import build_slm_frontend", "delegator"),
+        ("new.py", "from services import slm_frontend_build", "delegator"),
+        ("new.py", 'cmd = staged_frontend_publish(base, "autobot-slm-frontend")', "delegator"),
         ("new.sh", "npm run build:slm", "build"),
     ],
 )

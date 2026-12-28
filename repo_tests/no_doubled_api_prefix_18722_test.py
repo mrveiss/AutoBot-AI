@@ -27,6 +27,7 @@ from __future__ import annotations
 import ast
 import functools
 import re
+from collections.abc import Iterator
 
 import pytest
 from repo_tests._paths import repo_root
@@ -88,19 +89,33 @@ def _bound_names(tree: ast.AST, ctor: str) -> frozenset[str]:
             continue
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
         names.update(t.id for t in targets if isinstance(t, ast.Name))
-    names.update(_annotated_params(tree, ctor))
     return frozenset(names)
 
 
-def _annotated_params(tree: ast.AST, ctor: str) -> set[str]:
-    """Parameters annotated ``<ctor>`` (``def mount(app: FastAPI)``): the same object, handed in (#23533)."""
-    return {
+def _annotated_params(fn: ast.AST, ctor: str) -> frozenset[str]:
+    """Parameters of the def *fn* annotated ``<ctor>`` (``def mount(app: FastAPI)``): the object, handed in (#23533)."""
+    if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return frozenset()
+    return frozenset(
         a.arg
-        for fn in ast.walk(tree)
-        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
         for a in [*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs]
         if (_str_const(a.annotation) or getattr(a.annotation, "id", getattr(a.annotation, "attr", None))) == ctor
-    }
+    )
+
+
+def _calls_with_names(tree: ast.AST) -> Iterator[tuple[ast.Call, frozenset[str], frozenset[str]]]:
+    """Every call with the names that are a router and the names that are the app where it stands.
+
+    A parameter counts inside its own function only, so ``app: FastAPI`` in one function says nothing about an
+    ``app`` in another one (#23578).
+    """
+    stack = [(tree, _bound_names(tree, "APIRouter"), _bound_names(tree, "FastAPI"))]
+    while stack:
+        node, routers, apps = stack.pop()
+        routers, apps = routers | _annotated_params(node, "APIRouter"), apps | _annotated_params(node, "FastAPI")
+        if isinstance(node, ast.Call):
+            yield node, routers, apps
+        stack.extend((child, routers, apps) for child in ast.iter_child_nodes(node))
 
 
 def _decorator_calls(tree: ast.AST) -> frozenset[int]:
@@ -149,12 +164,9 @@ def _is_router_include(call: ast.Call, apps: set[str]) -> bool:
 def doubled_paths(source: str) -> list[str]:
     """Every route path and ``APIRouter(prefix=...)`` in `source` that starts with ``/api``."""
     tree = parse_cache.parse(source)
-    routers, apps = _bound_names(tree, "APIRouter"), _bound_names(tree, "FastAPI")
     decorators = _decorator_calls(tree)
     found: list[str] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
+    for node, routers, apps in _calls_with_names(tree):
         if _is_route_call(node, routers, apps, decorators):
             path = _declared_path(node)
         elif _is_router_ctor(node) or _is_router_include(node, apps):
@@ -183,6 +195,11 @@ _PLANTED = (
     ('@router.get("/api/cache/stats")\nasync def f(): ...\n', ["/api/cache/stats"]),
     # Contrast: an unannotated parameter is not known to be the app.
     ('def mount(app):\n    app.include_router(sub, prefix="/api")\n', ["/api"]),
+    # An annotation in one function says nothing about the same name in another (#23578).
+    (
+        'def a(app: FastAPI): ...\ndef mount(app):\n    app.include_router(sub, prefix="/api")\n',
+        ["/api"],
+    ),
     (
         '@router.post("/api/knowledge/facts/{fact_id}/share")\nasync def f(): ...\n',
         ["/api/knowledge/facts/{fact_id}/share"],

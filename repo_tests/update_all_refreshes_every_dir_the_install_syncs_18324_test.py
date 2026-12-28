@@ -13,7 +13,9 @@ of on a host.
 """
 
 import re
+from typing import Any, Iterator
 
+import yaml
 from repo_tests._paths import repo_root
 
 _ANSIBLE = repo_root() / "autobot-slm-backend" / "ansible"
@@ -24,6 +26,35 @@ _SRC = re.compile(r'src:\s*"\{\{\s*code_source_dir\s*\}\}/([A-Za-z0-9_.-]+)/')
 _INCLUDE_LOCAL = re.compile(r"include_tasks:\s*(?:file:\s*)?([A-Za-z0-9_.-]+\.yml)")
 _TASKS_FROM = re.compile(r"tasks_from:\s*([A-Za-z0-9_.-]+?)(?:\.yml)?\s*$", re.M)
 _BACKEND_ROLE_BLOCK = re.compile(r"name:\s*backend\s*\n\s*tasks_from:\s*([A-Za-z0-9_.-]+?)(?:\.yml)?\s*$", re.M)
+
+
+#: ``{ name: backend, path: autobot-backend/ }``: what the pre-flight packs into ``<name>.tar.gz``.
+_ARCHIVE = re.compile(r"\{\s*name:\s*([\w-]+),\s*path:\s*\"?([^\"}]+?)\"?\s*\}")
+_UNPACKED = re.compile(r"\{\{\s*deploy_tmp\s*\}\}/([\w-]+)\.tar\.gz")
+
+
+def _mappings(node: Any) -> Iterator[dict]:
+    """Every mapping in *node*, tasks in nested blocks included."""
+    if isinstance(node, dict):
+        yield node
+    for child in node.values() if isinstance(node, dict) else node if isinstance(node, list) else ():
+        yield from _mappings(child)
+
+
+def _unpacked_on_backends(playbook: str) -> set[str]:
+    """Top-level dirs of the archives that a task unpacks on the backend machines.
+
+    Only an ``unarchive`` task brings code to a machine. The clean-up tasks name the same directories as the source
+    they compare with, and they copy nothing (#19777).
+    """
+    packed = {name: {part.strip("/") for part in paths.split()} for name, paths in _ARCHIVE.findall(playbook)}
+    found: set[str] = set()
+    for task in _mappings(yaml.safe_load(playbook)):
+        unpack = task.get("ansible.builtin.unarchive", task.get("unarchive"))
+        if isinstance(unpack, dict) and "'backend' in group_names" in str(task.get("when", "")):
+            for name in _UNPACKED.findall(str(unpack.get("src", ""))):
+                found |= packed.get(name, set())
+    return found
 
 
 def _fresh_install_dirs() -> set[str]:
@@ -38,18 +69,14 @@ def _fresh_install_dirs() -> set[str]:
 
 
 def _update_all_dirs() -> set[str]:
-    """Top-level code_source dirs update-all reaches: its own, plus backend tasks_from files."""
+    """Top-level dirs update-all brings to a backend: from its archives, and through backend tasks_from files."""
     playbook = _PLAYBOOK.read_text(encoding="utf-8")
     texts = [playbook]
     for name in _BACKEND_ROLE_BLOCK.findall(playbook):
         path = _ROLE_TASKS / f"{name}.yml"
         if path.is_file():
             texts.append(path.read_text(encoding="utf-8"))
-    found: set[str] = set()
-    for text in texts:
-        found.update(_SRC.findall(text))
-        found.update(re.findall(r"code_source[^\n]*?\}\}/([A-Za-z0-9_.-]+)[\"'\s]", text))
-    return found
+    return _unpacked_on_backends(playbook) | {d for text in texts for d in _SRC.findall(text)}
 
 
 def test_the_fresh_install_role_syncs_docs():
@@ -74,3 +101,32 @@ def test_src_detector_has_a_contrast_pair():
     """Positive and negative fixture for the extractor itself (#18324)."""
     assert _SRC.findall('src: "{{ code_source_dir }}/covered/"') == ["covered"]
     assert not _SRC.findall('src: "{{ other_source_dir }}/uncovered/"')
+
+
+_PLAYBOOK_TEXT = """
+- hosts: all
+  tasks:
+    - name: pack
+      shell: archive
+      loop:
+        - {{ name: backend, path: autobot-backend/ }}
+        - {{ name: shared, path: "autobot_shared/ .python-version" }}
+    - name: step
+      {task}
+      when: "'{group}' in group_names"
+"""
+_UNPACK = "unarchive: {src: '{{ deploy_tmp }}/shared.tar.gz', dest: /srv}"
+_CLEAN_UP = (
+    "include_tasks: sync_deletions.yml\n      vars: {sync_deletions_source_dir: '{{ code_source_dir }}/autobot_shared'}"
+)
+
+
+def test_only_a_task_that_unpacks_on_a_backend_counts():
+    """#19777: a directory that update-all only cleans up is not refreshed by it."""
+
+    def dirs(task: str, group: str = "backend") -> set[str]:
+        return _unpacked_on_backends(_PLAYBOOK_TEXT.format(task=task, group=group))
+
+    assert dirs(_UNPACK) == {"autobot_shared", ".python-version"}
+    assert dirs(_CLEAN_UP) == set()
+    assert dirs(_UNPACK, group="frontend") == set()
