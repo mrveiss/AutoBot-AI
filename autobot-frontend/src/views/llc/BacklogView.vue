@@ -9,7 +9,7 @@
         <span class="item-count">{{ t('llc.backlog.itemCount', { count: filteredItems.length }) }}</span>
       </div>
       <div class="header-actions">
-        <button class="btn-primary" @click="openCreateForm">
+        <button v-if="!backlogEmpty" class="btn-primary" @click="openCreateForm">
           <svg class="btn-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
           </svg>
@@ -67,8 +67,18 @@
       </template>
     </BaseAlert>
 
+    <ListEmptyState
+      v-if="backlogEmpty"
+      icon="tasks"
+      :title="t('llc.backlog.empty')"
+      :message="t('llc.backlog.emptyHint')"
+      :action-label="t('llc.backlog.createWorkItem')"
+      data-testid="backlog-empty"
+      @action="openCreateForm"
+    />
+
     <!-- Table -->
-    <div class="backlog-table-wrapper">
+    <div v-else class="backlog-table-wrapper">
       <table class="backlog-table">
         <thead>
           <tr>
@@ -182,6 +192,7 @@ import WorkItemDetail from './WorkItemDetail.vue'
 import WorkItemBadge from '@/components/llc/WorkItemBadge.vue'
 import BacklogCreateModal from '@/components/llc/BacklogCreateModal.vue'
 import BacklogBulkAssignModal from '@/components/llc/BacklogBulkAssignModal.vue'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import BacklogHierarchyPanel from '@/components/llc/BacklogHierarchyPanel.vue'
 import { BaseAlert, BaseAvatar, BaseButton } from '@autobot/ui'
 
@@ -211,6 +222,11 @@ const showBulkAssign = ref(false)
 
 const { projects, isLoadingProjects, projectsFailed, loadProjects } = useAssignableProjects(companyId)
 const { items, isLoading, loadFailed, fetchBacklog } = useBacklogItems(companyId, projectFilterId)
+
+// Nothing in the backlog at all, which is not "nothing matches the filters" (#12707).
+const backlogEmpty = computed(
+  () => !isLoading.value && !loadFailed.value && !projectFilterId.value && items.value.length === 0,
+)
 
 const filteredItems = computed(() => {
   return items.value.filter(item => {

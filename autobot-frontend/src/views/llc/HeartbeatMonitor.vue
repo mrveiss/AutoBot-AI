@@ -8,8 +8,11 @@
       <span class="refresh-note">{{ $t('llc.heartbeat.autoRefresh') }}</span>
     </div>
 
+    <BaseAlert v-if="loadFailed" variant="error" :message="$t('llc.heartbeat.loadFailed')" data-testid="agents-failed">
+      <template #actions><BaseButton size="sm" variant="secondary" data-testid="retry-agents" @click="fetchAgents">{{ $t('common.retry') }}</BaseButton></template>
+    </BaseAlert>
     <div v-if="isLoading && agents.length === 0" class="state-msg">{{ $t('llc.heartbeat.loadingAgents') }}</div>
-    <div v-else-if="heartbeatAgents.length === 0" class="state-msg">{{ $t('llc.heartbeat.noAgents') }}</div>
+    <template v-else-if="heartbeatAgents.length === 0"><ListEmptyState v-if="!loadFailed" icon="heartbeat" :title="$t('llc.heartbeat.noAgents')" data-testid="agents-empty" /></template>
 
     <div v-else class="agent-grid-wrapper">
       <table class="agent-grid">
@@ -62,7 +65,8 @@
           <button class="btn-close" @click="selectedAgent = null">✕</button>
         </div>
         <div v-if="historyLoading" class="state-msg">{{ $t('llc.heartbeat.loadingRuns') }}</div>
-        <div v-else-if="runHistory.length === 0" class="state-msg">{{ $t('llc.heartbeat.noRuns') }}</div>
+        <BaseAlert v-else-if="historyFailed" variant="error" :message="$t('llc.heartbeat.runsLoadFailed')" data-testid="runs-failed" />
+        <ListEmptyState v-else-if="runHistory.length === 0" icon="history" :title="$t('llc.heartbeat.noRuns')" data-testid="runs-empty" />
         <div v-else class="run-list">
           <div v-for="run in runHistory" :key="run.id" class="run-item">
             <div class="run-meta">
@@ -162,8 +166,10 @@
 </template>
 
 <script setup lang="ts">
-import { saveBlob } from '@autobot/ui'
+import { BaseAlert, BaseButton, saveBlob } from '@autobot/ui'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
+import { useHeartbeatAgents, type AgentRun, type HeartbeatAgent } from '@/composables/llc/useHeartbeatAgents'
 import { useApiClient } from '@/plugins/api'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { getApiBase } from '@/config/ssot-config'
@@ -177,27 +183,6 @@ const companyId = computed(() => props.companyId ?? '')
 const logger = createLogger('HeartbeatMonitor')
 const api = useApiClient()
 const { t } = useI18n()
-
-interface Agent {
-  id: string
-  name: string
-  adapter_type?: string
-  heartbeat_enabled: boolean
-  last_heartbeat_at?: string
-  last_run_status?: string
-  current_run_started_at?: string
-}
-
-interface AgentRun {
-  id: string
-  status: string
-  /** Skip reason for SKIPPED runs, failure text for FAILED ones (#12681). */
-  error?: string | null
-  started_at: string
-  finished_at?: string
-  completed_at?: string
-  context_snapshot?: Record<string, unknown>
-}
 
 interface ReplayLog {
   id: string
@@ -219,12 +204,10 @@ interface RunDiff {
   identical: boolean
 }
 
-const agents = ref<Agent[]>([])
-const isLoading = ref(false)
+const { agents, isLoading, loadFailed, fetchAgents, runHistory, historyLoading, historyFailed, fetchRuns } =
+  useHeartbeatAgents(companyId)
 const triggering = ref<Set<string>>(new Set())
-const selectedAgent = ref<Agent | null>(null)
-const runHistory = ref<AgentRun[]>([])
-const historyLoading = ref(false)
+const selectedAgent = ref<HeartbeatAgent | null>(null)
 const expandedRuns = ref<Set<string>>(new Set())
 
 // Replay state
@@ -355,23 +338,7 @@ async function downloadFixture(run: AgentRun) {
   }
 }
 
-async function fetchAgents() {
-  isLoading.value = true
-  try {
-    // company_id passed as a query param; backend defaults to the caller's
-    // org when omitted (companyId is always present via the :companyId route).
-    const data = await api.get<Agent[] | { items: Agent[] }>(
-      `/api/llc/agents?company_id=${companyId.value}`,
-    )
-    agents.value = Array.isArray(data) ? data : (data as { items: Agent[] }).items ?? []
-  } catch (err) {
-    logger.error('Failed to fetch agents', err)
-  } finally {
-    isLoading.value = false
-  }
-}
-
-async function triggerHeartbeat(agent: Agent) {
+async function triggerHeartbeat(agent: HeartbeatAgent) {
   const next = new Set(triggering.value)
   next.add(agent.id)
   triggering.value = next
@@ -387,19 +354,10 @@ async function triggerHeartbeat(agent: Agent) {
   }
 }
 
-async function openHistory(agent: Agent) {
+async function openHistory(agent: HeartbeatAgent) {
   selectedAgent.value = agent
   expandedRuns.value = new Set()
-  historyLoading.value = true
-  try {
-    const data = await api.get<AgentRun[] | { items: AgentRun[] }>(`/api/llc/agents/${agent.id}/runs`)
-    runHistory.value = Array.isArray(data) ? data : (data as { items: AgentRun[] }).items ?? []
-  } catch (err) {
-    logger.error('Failed to fetch run history', err)
-    runHistory.value = []
-  } finally {
-    historyLoading.value = false
-  }
+  await fetchRuns(agent.id)
 }
 
 let refreshInterval: ReturnType<typeof setInterval> | null = null

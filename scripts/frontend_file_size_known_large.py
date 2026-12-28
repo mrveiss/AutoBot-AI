@@ -133,7 +133,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/views/llc/CompanyPortabilityView.vue": 755,
     "autobot-frontend/src/views/llc/CostDashboard.vue": 1001,  # #20123: 1015 -> 1012; #22824: 1007
     "autobot-frontend/src/views/llc/GanttTimelineView.vue": 815,
-    "autobot-frontend/src/views/llc/HeartbeatMonitor.vue": 800,
+    "autobot-frontend/src/views/llc/HeartbeatMonitor.vue": 758,
     # #21469: 1435 -> 1362 (the People sources moved to a composable)
     "autobot-frontend/src/views/llc/OrgChart.vue": 1362,  # #14780: 1527 -> 1522 (kit BaseDrawer); #20682: -75
     "autobot-frontend/src/views/llc/ProjectBrowserView.vue": 1369,  # #18819 1379->1374; #18849 -1; #14778 BaseInput -1

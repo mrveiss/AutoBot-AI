@@ -75,12 +75,13 @@ describe('BacklogView load failure and company change (#21032)', () => {
 
     expect(wrapper.text()).toContain(en.llc.backlog.fetchFailed)
     expect(wrapper.text()).not.toContain(en.llc.backlog.noMatch)
+    expect(wrapper.text()).not.toContain(en.llc.backlog.empty)
 
     serve(() => Promise.resolve({ items: [] }))
     await wrapper.get('[data-testid="retry-load"]').trigger('click')
     await flushPromises()
     expect(wrapper.text()).not.toContain(en.llc.backlog.fetchFailed)
-    expect(wrapper.text()).toContain(en.llc.backlog.noMatch)
+    expect(wrapper.text()).toContain(en.llc.backlog.empty)
   })
 
   it('drops the create-refresh warning when the company changes', async () => {

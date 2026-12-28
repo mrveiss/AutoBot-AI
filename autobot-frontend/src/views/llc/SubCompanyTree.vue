@@ -10,6 +10,7 @@ import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { useRouter } from 'vue-router'
 import { markExpanded, mapTree } from '@/composables/llc/useLlcTree'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import CompanyTreeNode from './CompanyTreeNode.vue'
 import type { CompanyNode } from './CompanyTreeNode.vue'
 
@@ -95,7 +96,7 @@ onMounted(fetchTree)
 
     <div v-if="isLoading" class="text-center py-12 text-autobot-text-muted">{{ t('llc.companyTree.loading') }}</div>
 
-    <div v-else-if="tree.length === 0 && !error" class="text-center py-12 text-autobot-text-muted">{{ t('llc.companyTree.empty') }}</div>
+    <ListEmptyState v-else-if="tree.length === 0 && !error" icon="sitemap" :title="t('llc.companyTree.empty')" data-testid="company-tree-empty" />
 
     <div v-else class="space-y-2">
       <CompanyTreeNode
