@@ -545,9 +545,8 @@ class ValidationDashboardGenerator:
 
         # Phase completion alerts
         phases = validation_results["phases"]
-        stalled_phases = [
-            name for name, data in phases.items() if (phase_figure(data) or 100.0) < 25.0  # unscored is not stalled
-        ]
+        figures = {name: phase_figure(data) for name, data in phases.items()}
+        stalled_phases = [name for name, v in figures.items() if v is not None and v < 25.0]  # unscored: not stalled
 
         if len(stalled_phases) > 3:
             alerts.append(

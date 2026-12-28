@@ -643,10 +643,9 @@ _real_load_and_bind("code_intelligence.code_generation.types", _cg / "types.py")
 # deps not needed here), same pattern as code_intelligence.code_generation.diff above.
 if "code_intelligence.shared" not in sys.modules:
     sys.modules["code_intelligence.shared"] = _make_pkg_stub("code_intelligence.shared")
-_real_load_and_bind(
-    "code_intelligence.shared.scoring",
-    backend_root / "code_intelligence" / "shared" / "scoring.py",
-)
+# ast_names too (#18132): redis_optimizer and two ast_visitor modules import it at module level
+for _leaf in ("scoring", "ast_names"):
+    _real_load_and_bind(f"code_intelligence.shared.{_leaf}", backend_root / f"code_intelligence/shared/{_leaf}.py")
 
 # code_intelligence.fingerprinting.* real-load (#13509) — services/knowledge/code_indexer.py
 # imports compute_graph_shape_fingerprint/shape_matches to decide whether a changed file

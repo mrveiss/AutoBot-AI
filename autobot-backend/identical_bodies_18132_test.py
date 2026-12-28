@@ -55,6 +55,7 @@ async def test_override_mixin_returns_none_while_redis_is_unavailable():
 
 def test_nmap_parser_keeps_open_tcp_lines_only():
     output = "PORT STATE SERVICE\n22/tcp open ssh\n53/udp open domain\n80/tcp closed http\n"
+    output += "443/tcp open|filtered https\n1194/tcp closed openvpn\n"
     assert parse_open_tcp_ports(output) == [{"port": "22", "state": "open", "service": "ssh"}]
 
 
