@@ -76,19 +76,24 @@ def _task_flags() -> list[str]:
 def test_the_task_pins_the_index_from_the_role_default() -> None:
     assert _pip_task()["extra_args"] == "--upgrade --index-url {{ backend_torch_cuda_index_url }}"
     group_vars = yaml.safe_load((repo_root() / _GROUP_VARS).read_text(encoding="utf-8"))
-    assert "https://download.pytorch.org/whl/cu130" in group_vars["backend_torch_cuda_index_url"]
+    assert "https://download.pytorch.org/whl/cu132" in group_vars["backend_torch_cuda_index_url"]
 
 
 def test_a_cpu_build_is_replaced(tmp_path: Path) -> None:
-    assert _installed_after(tmp_path, _task_flags(), "2.14.1+cpu", "2.14.1+cu130") == "2.14.1+cu130"
+    assert _installed_after(tmp_path, _task_flags(), "2.14.1+cpu", "2.14.1+cu132") == "2.14.1+cu132"
 
 
 def test_contrast_without_the_flags_pip_keeps_the_cpu_build(tmp_path: Path) -> None:
-    assert _installed_after(tmp_path, [], "2.14.1+cpu", "2.14.1+cu130") == "2.14.1+cpu"
+    assert _installed_after(tmp_path, [], "2.14.1+cpu", "2.14.1+cu132") == "2.14.1+cpu"
 
 
 def test_a_cuda_build_already_installed_is_left_alone(tmp_path: Path) -> None:
-    assert _installed_after(tmp_path, _task_flags(), "2.14.1+cu130", "2.14.1+cu130") == "2.14.1+cu130"
+    assert _installed_after(tmp_path, _task_flags(), "2.14.1+cu132", "2.14.1+cu132") == "2.14.1+cu132"
+
+
+def test_a_build_from_the_earlier_index_is_replaced(tmp_path: Path) -> None:
+    """A host set up from cu130 gets the matching build of the same version (#23757)."""
+    assert _installed_after(tmp_path, _task_flags(), "2.14.1+cu130", "2.14.1+cu132") == "2.14.1+cu132"
 
 
 def test_a_failed_install_retries_then_stops_naming_the_room_left() -> None:

@@ -175,8 +175,8 @@ async def test_theme_install_refuses_a_bad_name(name):
 
 # Real callers: (caller, allow-list the route uses, names that caller actually sends).
 LEGITIMATE = [
-    # autobot-frontend/src/composables/useVoiceConversation.ts:648 -- blob named speech.wav (voice/transcribe)
-    ("voice transcribe", policy.AUDIO_EXTENSIONS, ["speech.wav"]),
+    # autobot-frontend/src/composables/localSpeech.ts -- named after the recording's type (voice/transcribe)
+    ("voice transcribe", policy.AUDIO_EXTENSIONS, ["speech.wav", "speech.webm", "speech.mp4", "speech.ogg"]),
     # autobot-frontend/src/composables/useVoiceProfiles.ts:123 via VoiceSettingsPanel.vue:221 -- recording.webm or a picked audio/* file
     ("voice create", policy.AUDIO_EXTENSIONS, ["recording.webm", "ref.wav", "me.mp3", "me.m4a", "me.ogg", "me.flac"]),
     # autobot-frontend/src/components/transcriber/UploadModal.vue:20 ACCEPT list
@@ -221,7 +221,7 @@ async def test_a_real_wav_clears_the_voice_gate_and_reaches_the_audio_read(monke
 
 
 # What the frontend producers really name their audio (#19088 follow-up):
-#   useVoiceConversation.ts:648/668   -> "speech.wav" (also for the webm/opus fallback recorder's blob)
+#   localSpeech.ts                    -> "speech.wav", ".webm", ".mp4" or ".ogg", after the recording's type
 #   VoiceSettingsPanel.vue:221        -> "recording.webm" (MediaRecorder blob, every browser), or the picked file's own name
 #   UploadModal.vue:20 ACCEPT         -> wav mp3 mp4 m4a ogg flac webm
 _FRONTEND_AUDIO_NAMES = [

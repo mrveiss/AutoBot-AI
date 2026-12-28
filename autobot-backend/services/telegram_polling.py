@@ -41,14 +41,13 @@ from autobot_shared.redis_client import get_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.security.redaction import safe_log_text
-from services.telegram_bot_service import TelegramBotService
+from services.telegram_bot_service import TELEGRAM_INGEST_MODE_KEY, TelegramBotService, TelegramRequestFailed
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
 logger = get_logger(__name__)
 
-TELEGRAM_INGEST_MODE_KEY = "autobot:settings:telegram_ingest_mode"
 TELEGRAM_POLL_OFFSET_KEY = "autobot:telegram:poll_offset"
 TELEGRAM_POLL_LEASE_KEY = "autobot:telegram:poll_leader"
 
@@ -102,16 +101,6 @@ async def get_ingest_mode() -> str:
     return mode if mode in INGEST_MODES else INGEST_MODE_WEBHOOK
 
 
-async def save_ingest_mode(mode: str) -> None:
-    """Persist the ingest mode. Raises ValueError for an unknown mode."""
-    if mode not in INGEST_MODES:
-        raise ValueError(f"Unknown Telegram ingest mode: {mode!r}")
-    redis = await get_redis_client(async_client=True)
-    if redis is None:
-        raise RuntimeError("Redis client not available")
-    await redis.set(TELEGRAM_INGEST_MODE_KEY, mode)
-
-
 def offset_key(bot_token: str) -> str:
     """The offset key for one bot: ``update_id`` sequences are per bot.
 
@@ -146,7 +135,7 @@ async def _call_bot_api(service: TelegramBotService, method: str, payload: Dict[
         # the lease loop logs whatever propagates, so only the type leaves here.
         raise RuntimeError(f"Telegram {method} request failed: {type(exc).__name__}") from None
     if not body.get("ok"):
-        raise RuntimeError(f"Telegram {method} failed: {body.get('description')}")
+        raise TelegramRequestFailed(body.get("error_code"), f"Telegram {method} failed: {body.get('description')}")
     return body.get("result")
 
 
@@ -295,6 +284,5 @@ __all__ = [
     "get_ingest_mode",
     "offset_key",
     "poll_once",
-    "save_ingest_mode",
     "start_polling",
 ]
