@@ -17,13 +17,15 @@ dropped only when a store may have changed: a refused delete changed nothing, so
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 
 from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX
 from autobot_shared.logging_manager import get_logger
 from knowledge.category_quarantine import unindex_deleted_fact
 from knowledge.fact_aggregate import invalidate_fact_rows
+from knowledge.quarantine import not_quarantined
+from knowledge.serving import not_superseded
 
 logger = get_logger(__name__)
 
@@ -49,6 +51,7 @@ async def delete_fact_vector(vector_store: Any, fact_id: str) -> None:
 
     The inline and buffered writers key the row by the fact id and record no ``document_id``, so LlamaIndex's
     ``delete(ref_doc_id)`` alone matches nothing. Rows the reconciler wrote under fresh ids carry ``document_id``.
+    No fact writer stores a row under another id with the fact in ``fact_id`` alone.
     Those id-less rows store ``document_id="None"``, so an empty or ``"None"`` id would match every one of them.
     """
     if fact_id in _NO_FACT_IDS:
@@ -148,6 +151,29 @@ class FactDeleteMixin:
             return {"status": "error", "message": _ROW_FAILED_AFTER_VECTOR}
         finally:
             invalidate_fact_rows(self)
+
+    async def _prune_chosen_facts(
+        self, fact_ids: List[str], still_qualifies: Callable[[Dict[str, Any]], bool]
+    ) -> tuple[int, int]:
+        """Delete the facts a clean-up chose, each only if it still qualifies as it stands now (#24188).
+
+        One that is held back by now (in quarantine, or waiting for a person to approve its removal) is kept, as the
+        scan would leave it out. Returns how many were deleted, and how many were kept because they changed.
+        A fact without its Redis hash is left alone and counted as neither: its usage counters are unknown.
+        """
+        pruned = kept = 0
+        for fact_id in fact_ids:
+            try:
+                current = await asyncio.to_thread(self.get_fact, fact_id)
+                if current is None:
+                    logger.info("Clean-up: fact %s has no hash any more; left as it is", fact_id)
+                elif not (not_quarantined(current) and not_superseded(current) and still_qualifies(current)):
+                    kept += 1
+                elif (await self.delete_fact(fact_id, _skip_bm25_refresh=True)).get("status") == "success":
+                    pruned += 1
+            except Exception as exc:
+                logger.warning("Clean-up: fact %s was not deleted: %s", fact_id, exc)
+        return pruned, kept
 
     async def _delete_single_fact_for_session(
         self,

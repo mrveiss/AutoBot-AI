@@ -61,9 +61,9 @@ async def attested_reference(upload: UploadFile, user: dict, consent_self: bool,
     consent (400); only then the conversion, so an unattested clone is never decoded.
     """
     # Function-local: the media package import chain is not inert (see api/voice.py _whisper_sync).
-    from media.audio.reference_wav import to_reference_wav  # noqa: PLC0415
+    from media.audio.reference_wav import UNSUPPORTED_AUDIO_CODE, to_reference_wav  # noqa: PLC0415
     from media.audio.upload_limits import read_capped_audio  # noqa: PLC0415
 
-    raw = await read_capped_audio(upload)
+    raw = await read_capped_audio(upload, content_code=UNSUPPORTED_AUDIO_CODE)
     consent = voice_consent(user, consent_self, speaker)
     return await to_reference_wav(raw, upload.filename), consent
