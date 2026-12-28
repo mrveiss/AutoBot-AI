@@ -11,6 +11,7 @@ FastAPI routers for the SLM backend.
 from .agent_ledger import router as agent_ledger_router
 from .agents import router as agents_router
 from .api_keys import router as api_keys_router
+from .app_logs import router as app_logs_router
 from .auth import router as auth_router
 from .autobot_teams import router as autobot_teams_router
 from .autobot_users import router as autobot_users_router
@@ -86,6 +87,10 @@ monitoring_router.include_router(gpu_router)
 # monitoring_router, plus the router's own admin-only `ADMIN_SYSTEM` dependency
 # on every route. Mounted here because main.py is at its file-size ceiling.
 monitoring_router.include_router(agent_ledger_router)
+
+# #11302, #22159: the application logs of a node, served as /api/monitoring/app-logs. Guard = main.py's include-level
+# `_SM` on monitoring_router, plus `ADMIN_SYSTEM` on every route of the router.
+monitoring_router.include_router(app_logs_router)
 
 # #15495: a node's capability profile belongs on the node resource itself, so
 # it is served as /api/nodes/{node_id}/capability-profile, inheriting
