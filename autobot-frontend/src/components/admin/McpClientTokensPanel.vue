@@ -15,7 +15,7 @@
 
     <BaseAlert v-if="loadFailed" class="m-4" variant="error" :message="t(`${NS}.loadFailed`)" data-testid="mcp-tokens-failed" />
     <BaseTable
-      v-if="tokens || !loadFailed"
+      v-if="!loadFailed || tokens?.length"
       row-key="token_id"
       :columns="columns"
       :rows="tokens ?? []"
@@ -45,11 +45,11 @@
     >
       <div v-if="created" class="flex flex-col gap-4" data-testid="mcp-token-created">
         <BaseAlert variant="warning" :message="t(`${NS}.shownOnce`)" />
-        <BaseInput :model-value="created.token" readonly autocomplete="off" :label="t(`${NS}.token`)" />
-        <BaseButton variant="secondary" data-testid="mcp-token-copy" @click="copy(created.token)">
+        <BaseInput ref="tokenField" :model-value="created.token" readonly autocomplete="off" :label="t(`${NS}.token`)" />
+        <BaseButton variant="secondary" data-testid="mcp-token-copy" @click="copyToken(created.token)">
           {{ copied ? t('common.copied') : t('common.copy') }}
         </BaseButton>
-        <BaseAlert v-if="copyError" variant="error" :message="t(`${NS}.copyFailed`)" />
+        <BaseAlert v-if="copyFailed" variant="error" :message="t(`${NS}.copyFailed`)" data-testid="mcp-token-copy-failed" />
       </div>
       <form v-else id="mcp-token-form" class="flex flex-col gap-4" @submit.prevent="submit">
         <BaseInput v-model="label" required :label="t(`${NS}.label`)" :helper-text="t(`${NS}.labelHint`)" />
@@ -84,7 +84,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseAlert, BaseBadge, BaseButton, BaseCard, BaseCheckbox, BaseInput, BaseModal, BaseTable, createDateFormatter } from '@autobot/ui'
 import { useClipboard } from '@/composables/useClipboard'
@@ -100,7 +100,7 @@ const NS = 'admin.mcpServers.tokens'
 const { t } = useI18n()
 const logger = createLogger('McpClientTokensPanel')
 const { tokens, loading, loadFailed, load, create } = useMcpClientTokens()
-const { copy, copied, error: copyError, resetCopied } = useClipboard()
+const { copy, copied, resetCopied } = useClipboard()
 
 const formatTime = createDateFormatter({ unit: 'seconds', emptyText: () => t(`${NS}.never`) })
 const asTime = (value: unknown): string => formatTime(value as number | null)
@@ -114,6 +114,8 @@ const columns = computed(() => [
 const isOpen = ref(false)
 const saving = ref(false)
 const createFailed = ref(false)
+const copyFailed = ref(false)
+const tokenField = ref<InstanceType<typeof BaseInput> | null>(null)
 const label = ref('')
 const scopes = ref<McpTokenScope[]>([])
 /** Holds the full token only while its dialog is open. */
@@ -132,6 +134,7 @@ function open(): void {
   label.value = ''
   scopes.value = []
   createFailed.value = false
+  copyFailed.value = false
   isOpen.value = true
 }
 
@@ -141,18 +144,25 @@ function close(): void {
   resetCopied()
 }
 
+async function copyToken(token: string): Promise<void> {
+  copyFailed.value = !(await copy(token))
+}
+
 async function submit(): Promise<void> {
+  if (saving.value) return
   saving.value = true
   createFailed.value = false
   try {
     created.value = await create(label.value.trim(), scopes.value)
-    await load()
   } catch (err) {
     createFailed.value = true
     logger.error('Could not create the MCP client token', err)
   } finally {
     saving.value = false
   }
+  void load() // also after a failure: the token may exist although its answer was lost
+  await nextTick()
+  tokenField.value?.focus() // the button that had the focus is gone
 }
 
 onMounted(load)

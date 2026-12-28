@@ -10988,7 +10988,7 @@
         },
         "noExpiry": "The token does not expire. It works until it is revoked.",
         "create": "Create token",
-        "createFailed": "The token could not be created. Try again.",
+        "createFailed": "The token could not be created. Look in the list before you try again.",
         "createdTitle": "Token created",
         "shownOnce": "Copy the token now and keep it in a safe place. It is not shown again.",
         "token": "Token",

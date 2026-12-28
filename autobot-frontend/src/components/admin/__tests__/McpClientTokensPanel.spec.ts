@@ -31,7 +31,7 @@ const listed = (...tokens: unknown[]) => ({ tokens, count: tokens.length })
 let wrapper: VueWrapper
 
 async function open() {
-  wrapper = mount(McpClientTokensPanel, { global: { plugins: [i18n], stubs: { teleport: true } } })
+  wrapper = mount(McpClientTokensPanel, { global: { plugins: [i18n], stubs: { teleport: true } }, attachTo: document.body })
   await flushPromises()
 }
 const at = (id: string) => wrapper.find(`[data-testid="${id}"]`)
@@ -41,6 +41,13 @@ async function fillIn() {
   await at('mcp-token-new').trigger('click')
   await wrapper.get('form input[type="text"]').setValue(' New one ')
   await wrapper.get('input[name="kb"]').setValue(true)
+}
+
+async function makeOne() {
+  await fillIn()
+  post.mockResolvedValue(MADE)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
 }
 
 describe('McpClientTokensPanel.vue', () => {
@@ -78,11 +85,9 @@ describe('McpClientTokensPanel.vue', () => {
 
   it('makes a token, lists it, and shows its full text once', async () => {
     await open()
-    await fillIn()
-    post.mockResolvedValue(MADE)
+    copy.mockResolvedValue(true)
     get.mockResolvedValue(listed(TOKEN, { ...TOKEN, token_id: 'id-2', label: 'New one' }))
-    await wrapper.get('form').trigger('submit')
-    await flushPromises()
+    await makeOne()
 
     expect(post).toHaveBeenCalledWith('/api/mcp/tokens', { label: 'New one', scopes: ['kb'] })
     expect(at('mcp-token-created').get('input').element.value).toBe(MADE.token)
@@ -105,5 +110,50 @@ describe('McpClientTokensPanel.vue', () => {
     expect(at('mcp-token-create-failed').text()).toContain(L.createFailed)
     expect(wrapper.get<HTMLInputElement>('form input[type="text"]').element.value).toBe(' New one ')
     expect(submitButton().attributes('disabled')).toBeUndefined()
+    expect(get).toHaveBeenCalledTimes(2) // the token may exist although its answer was lost
+  })
+
+  it('sends one request however often the form is submitted', async () => {
+    await open()
+    await fillIn()
+    post.mockReturnValue(new Promise(() => {}))
+    await wrapper.get('form').trigger('submit')
+    expect(submitButton().attributes('disabled')).toBeDefined()
+    await wrapper.get('form').trigger('submit')
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('moves the focus to the new token, and Escape does not throw it away', async () => {
+    await open()
+    await makeOne()
+    const field = at('mcp-token-created').get('input')
+    expect(document.activeElement).toBe(field.element)
+    await field.trigger('keydown', { key: 'Escape' })
+    expect(at('mcp-token-created').exists()).toBe(true)
+  })
+
+  it('says that copying failed, but not in the dialog of the next token', async () => {
+    await open()
+    await makeOne()
+    copy.mockResolvedValue(false)
+    await at('mcp-token-copy').trigger('click')
+    await flushPromises()
+    expect(at('mcp-token-copy-failed').text()).toContain(L.copyFailed)
+
+    await at('mcp-token-done').trigger('click')
+    await makeOne()
+    expect(at('mcp-token-created').exists()).toBe(true)
+    expect(at('mcp-token-copy-failed').exists()).toBe(false)
+  })
+
+  it('an older answer does not replace a newer list', async () => {
+    let answerFirst: (value: unknown) => void = () => {}
+    get.mockReturnValueOnce(new Promise((resolve) => { answerFirst = resolve }))
+    await open()
+    get.mockResolvedValue(listed(TOKEN, { ...TOKEN, token_id: 'id-2' }))
+    await makeOne()
+    answerFirst(listed())
+    await flushPromises()
+    expect(wrapper.text()).toContain('id-2')
   })
 })

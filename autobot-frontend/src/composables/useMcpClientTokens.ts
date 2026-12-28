@@ -46,8 +46,7 @@ export function useMcpClientTokens() {
   }
 
   async function create(label: string, scopes: McpTokenScope[]): Promise<CreatedMcpClientToken> {
-    const body: Schemas['CreateTokenRequest'] = { label, scopes }
-    return await apiClient.post('/api/mcp/tokens', body)
+    return await apiClient.post('/api/mcp/tokens', { label, scopes } satisfies Schemas['CreateTokenRequest'])
   }
 
   return { tokens, loading, loadFailed, load, create }
