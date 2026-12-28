@@ -9,8 +9,7 @@ Stage 1 declared a permission per tool. Stage 2 (below, the `_would_deny` unit
 tests) reported what canonical RBAC would decide without acting on it, to
 answer the question the flip needed answered first: *which working calls
 would it break?* Stage 3 (#14523) promotes that same verdict to the actual
-decision `dispatch()` enforces, replacing the retired `_ADMIN_ONLY_TOOLS`
-substring blocklist.
+decision `dispatch()` enforces, replacing the retired substring blocklist.
 
 The `_would_deny` unit tests below are unchanged by the flip — they test the
 decision function, not who acts on it. The `dispatch()` integration tests in
@@ -208,7 +207,7 @@ async def test_an_undeclared_tool_is_refused_even_for_admin():
 
 @pytest.mark.asyncio
 async def test_flushall_still_denies_non_admin_via_canonical_rbac():
-    """#14523: replaces `_ADMIN_ONLY_TOOLS` — flushall's real declaration
+    """#14523: replaces the old blocklist — flushall's real declaration
     (`mcp.manage`, `_DECLARED_AHEAD_OF_TIME` in mcp_tool_permissions.py) is
     admin-exclusive, so the canonical path denies a non-admin exactly like the
     retired substring blocklist did."""

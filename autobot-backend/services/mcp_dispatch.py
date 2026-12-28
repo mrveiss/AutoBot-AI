@@ -70,9 +70,9 @@ class MCPDispatcher:
 
     Cache refreshes automatically after CACHE_TTL_SECONDS (#2598).
 
-    #14523: the original admin gate was ``_ADMIN_ONLY_TOOLS`` — a frozenset of
-    seven Redis command substrings (#2598) — checked before every real tool
-    lookup. It is retired here: ``dispatch()`` now denies on the same
+    #14523: the original admin gate was a blocklist of seven Redis command
+    substrings (#2598), checked before every real tool lookup. It is retired
+    here: ``dispatch()`` now denies on the same
     canonical-RBAC verdict ``_would_deny`` already computed for stage 2's
     shadow log, rather than a second, hand-maintained pattern list. Proven
     equivalent for the blocklist's real targets before removal — every live
