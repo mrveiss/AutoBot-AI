@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import builtins
 import threading
 from pathlib import Path
@@ -37,14 +38,21 @@ def test_a_character_cut_in_half_arrives_whole(tmp_path, cut: int) -> None:
     log.write_bytes(whole[:cut])
     first = tail.read_added(str(log))
     log.write_bytes(whole)
-    assert first + tail.read_added(str(log), last=True) == "ž…😀"
+    assert first + tail.read_added(str(log)) + tail.finish() == "ž…😀"
 
 
 def test_a_character_that_stays_cut_is_replaced_at_the_end(tmp_path) -> None:
     log, tail = tmp_path / "run.log", _LogTail()
     log.write_bytes("ž".encode("utf-8")[:1])
     assert tail.read_added(str(log)) == ""
-    assert tail.read_added(str(log), last=True) == "\N{REPLACEMENT CHARACTER}"
+    assert tail.finish() == "\N{REPLACEMENT CHARACTER}"
+
+
+def test_a_large_log_comes_in_parts(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(process_management, "_LOG_PART_MAX", 5)
+    log, tail = tmp_path / "run.log", _LogTail()
+    log.write_text("abcdžefg", encoding="utf-8")
+    assert [tail.read_added(str(log)) for _ in range(3)] == ["abcd", "žefg", ""]
 
 
 def test_a_file_that_is_gone_adds_nothing(tmp_path) -> None:
@@ -83,19 +91,28 @@ async def test_the_live_log_sends_each_part_once_and_reads_in_a_thread(log, read
     path = str(log)
     _process(monkeypatch, *({"status": status, "log_path": path} for status in ("running", "running", "completed")))
     monkeypatch.setattr(process_management, "enforce_ws_origin", AsyncMock(return_value=True))
-    monkeypatch.setattr(process_management, "enforce_ws_authentication", AsyncMock(return_value={"username": "a"}))
+    monkeypatch.setattr(process_management, "enforce_ws_admin", AsyncMock(return_value=True))
     monkeypatch.setattr(process_management, "accept_websocket", AsyncMock())
     monkeypatch.setattr(process_management.TimingConstants, "SHORT_DELAY", 0)
     socket = AsyncMock()
     await stream_process_logs(socket, "p1")
     assert [call.args[0] for call in socket.send_text.await_args_list] == [_TEXT]
     socket.send_json.assert_awaited_once_with({"done": True, "status": "completed"})
-    assert len(readers) == 3 and threading.get_ident() not in readers
+    assert len(readers) == 4 and threading.get_ident() not in readers
 
 
 @pytest.mark.asyncio
 async def test_the_stored_log_is_read_in_a_thread(log, readers, monkeypatch) -> None:
     _process(monkeypatch, {"status": "completed", "log_path": str(log)})
-    answer = await get_process_logs("p1", current_user={"username": "a"})
+    answer = await get_process_logs("p1", _admin=True)
     assert answer.body.decode("utf-8") == _TEXT
     assert len(readers) == 1 and threading.get_ident() not in readers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("printed", [b"ok \xff\n", "ok ž".encode("utf-8")[:-1]])
+async def test_output_that_is_no_text_is_still_shown(log, monkeypatch, printed: bytes) -> None:
+    await asyncio.to_thread(log.write_bytes, printed)
+    _process(monkeypatch, {"status": "running", "log_path": str(log)})
+    answer = await get_process_logs("p1", _admin=True)
+    assert answer.body.decode("utf-8").startswith("ok \N{REPLACEMENT CHARACTER}")

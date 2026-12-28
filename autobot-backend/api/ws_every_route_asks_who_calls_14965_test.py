@@ -222,7 +222,7 @@ async def test_a_shipped_route_that_loses_its_check_is_seen(asked, monkeypatch) 
     (route,) = _socket_routes(process_management.router)
     assert await _refused_for_want_of_a_login(route, asked)
     service.get_process_status.assert_not_awaited()
-    monkeypatch.setattr(process_management, "enforce_ws_authentication", AsyncMock(return_value={"username": "x"}))
+    monkeypatch.setattr(process_management, "enforce_ws_admin", AsyncMock(return_value=True))
     assert not await _refused_for_want_of_a_login(route, asked)
     service.get_process_status.assert_awaited()
 

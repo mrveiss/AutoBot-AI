@@ -25,8 +25,8 @@ from api.schemas_system import (
     SpawnRequest,
     SpawnResponse,
 )
-from api.ws_security import enforce_ws_authentication, enforce_ws_origin
-from auth_middleware import get_current_user
+from api.ws_security import enforce_ws_admin, enforce_ws_origin
+from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
@@ -36,6 +36,8 @@ from services.process_adapter_service import ProcessAdapterService
 
 logger = get_logger(__name__)
 router = APIRouter()
+
+_LOG_PART_MAX = 256 * 1024  # bytes of a log sent in one message
 
 # Module-level singleton; initialised by application lifespan or DI.
 _process_svc: ProcessAdapterService | None = None
@@ -65,7 +67,7 @@ def _get_service() -> ProcessAdapterService:
 )
 async def spawn_process(
     body: SpawnRequest,
-    current_user: dict = Depends(get_current_user),
+    _admin: bool = Depends(check_admin_permission),
 ) -> SpawnResponse:
     """Start a new background process for an agent (#1406)."""
     svc = _get_service()
@@ -92,7 +94,7 @@ async def spawn_process(
 )
 async def get_process_status(
     process_id: str,
-    current_user: dict = Depends(get_current_user),
+    _admin: bool = Depends(check_admin_permission),
 ) -> JSONResponse:
     """Return status and log excerpt for a process (#1406)."""
     svc = _get_service()
@@ -110,7 +112,7 @@ async def get_process_status(
 )
 async def get_process_logs(
     process_id: str,
-    current_user: dict = Depends(get_current_user),
+    _admin: bool = Depends(check_admin_permission),
 ) -> PlainTextResponse:
     """Return the log output of a process so far (#1406)."""
     svc = _get_service()
@@ -132,7 +134,7 @@ async def get_process_logs(
 async def signal_process(
     process_id: str,
     body: SignalRequest,
-    current_user: dict = Depends(get_current_user),
+    _admin: bool = Depends(check_admin_permission),
 ) -> JSONResponse:
     """Send a POSIX signal to a running process (#1406)."""
     svc = _get_service()
@@ -161,7 +163,7 @@ async def list_agent_processes(
     agent_id: str,
     status: str | None = Query(default=None, description="Filter by status"),
     limit: int = Query(default=20, ge=1, le=200),
-    current_user: dict = Depends(get_current_user),
+    _admin: bool = Depends(check_admin_permission),
 ) -> JSONResponse:
     """List recent processes for an agent with optional status filter (#1406)."""
     svc = _get_service()
@@ -187,7 +189,7 @@ async def stream_process_logs(
     Tails the log file and pushes new lines to the client every 500ms.
     Closes when the process completes or the client disconnects.
 
-    #14965: the caller is asked for here, as on the other routes of this file. The
+    #14965, #24129: an administrator, as on the other routes of this file. The
     SLM's nginx checks the admin session first (#16374) and hands it on in
     ``Authorization``; the subprotocol it sends is the literal ``bearer``, which
     must be echoed on ``accept()``: RFC 6455 4.2.2 requires the server to
@@ -203,7 +205,7 @@ async def stream_process_logs(
     # The SLM origin is on the allowlist; a same-origin match alone still admits nobody here (#23205).
     if not await enforce_ws_origin(websocket, same_origin=False):
         return
-    if await enforce_ws_authentication(websocket) is None:
+    if not await enforce_ws_admin(websocket):
         return
     await accept_websocket(websocket)
     svc = _get_service()
@@ -217,8 +219,10 @@ async def stream_process_logs(
             ended = data.get("status") in ("completed", "failed", "timed_out", "cancelled")
             log_path = data.get("log_path")
             if log_path and os.path.isfile(log_path):
-                if added := await asyncio.to_thread(tail.read_added, log_path, ended):
+                while added := await asyncio.to_thread(tail.read_added, log_path):
                     await websocket.send_text(added)
+                if ended and (rest := tail.finish()):
+                    await websocket.send_text(rest)
             elif data.get("log_excerpt") and not excerpt_sent and not tail.position:
                 await websocket.send_text(data["log_excerpt"])
                 excerpt_sent = True
@@ -246,23 +250,27 @@ class _LogTail:
         # Keeps the first half of a character that a read cut in two until the other half arrives.
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
-    def read_added(self, log_path: str, last: bool = False) -> str:
-        """The text added since the last call; on the *last* one a character that stays cut is replaced."""
+    def read_added(self, log_path: str) -> str:
+        """The next part of what was added since the last call, or "" when there is no more."""
         try:
             with open(log_path, "rb") as fh:
                 fh.seek(self.position)
-                added = fh.read()
+                added = fh.read(_LOG_PART_MAX)
         except OSError as exc:
             logger.warning("Could not read log file %s: %s", log_path, exc)
             return ""
         self.position += len(added)
-        return self._decoder.decode(added, last)
+        return self._decoder.decode(added)
+
+    def finish(self) -> str:
+        """What stands for a character that stayed cut when the output ended."""
+        return self._decoder.decode(b"", True)
 
 
 def _read_log_file(log_path: str) -> str:
     """Read a log file from disk and return its content (#1406)."""
     try:
-        with open(log_path, encoding="utf-8") as fh:
+        with open(log_path, encoding="utf-8", errors="replace") as fh:  # a program may print any bytes
             return fh.read()
     except OSError as exc:
         logger.warning("Could not read log file %s: %s", log_path, exc)
