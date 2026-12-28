@@ -28,8 +28,9 @@ from .actor import audit
 from .base import LLCServiceBase
 from .commit_publish import publish_after_commit, run_after_commit
 from .company_os.errors import CompanyOsNotFound
+from .handoff_person import PersonReviewHandoff
 from .wake_events import wake_for_item_changes
-from .work_item_own_task import InvalidTransition, checkout_fence_key, release_agent_fence
+from .work_item_own_task import InvalidTransition, checkout_fence_key, locked_item_query, release_agent_fence
 
 try:
     from user_management.database import get_async_session_factory
@@ -76,7 +77,7 @@ class HandoffResult:
     review_brief: Dict[str, Any] = field(default_factory=dict)
 
 
-class HandoffService(LLCServiceBase):
+class HandoffService(PersonReviewHandoff, LLCServiceBase):
     """Bi-directional work item handoff (human↔agent)."""
 
     _DRAIN_TIMEOUT_SECONDS = 10
@@ -165,7 +166,8 @@ class HandoffService(LLCServiceBase):
         company_id: str,
         agent_notes: Optional[str] = None,
     ) -> LLCWorkItem:
-        item = await self._get_agent_held(session, work_item_id, agent_id)
+        item = await self._get_agent_held(session, work_item_id, agent_id, company_id)
+        self._refuse_finished(item)
         await self._assert_reviewer_holds_role(session, item, company_id, reviewer_user_id)
         brief = self._generate_brief(item, agent_notes)
         run_id = self._stamp_in_review(item, reviewer_user_id, brief)
@@ -182,11 +184,12 @@ class HandoffService(LLCServiceBase):
         await self._queue_a2h_brief(session, item, work_item_id, agent_id, company_id, agent_notes)
         return item
 
-    async def _get_agent_held(self, session: AsyncSession, work_item_id: str, agent_id: str) -> LLCWorkItem:
+    async def _get_agent_held(
+        self, session: AsyncSession, work_item_id: str, agent_id: str, company_id: str
+    ) -> LLCWorkItem:
         """Lock the item's row; refuse unless *agent_id* holds it."""
-        result = await session.execute(
-            select(LLCWorkItem).where(LLCWorkItem.id == uuid.UUID(work_item_id)).with_for_update()
-        )
+        await session.flush()  # the webhook's PR link is still pending, and the fresh read would drop it
+        result = await session.execute(locked_item_query(work_item_id, company_id))
         item = result.scalar_one_or_none()
         if item is None:
             raise CompanyOsNotFound(f"Work item {work_item_id} not found")
