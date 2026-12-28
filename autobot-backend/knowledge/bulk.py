@@ -15,6 +15,7 @@ import asyncio
 import csv
 import json
 import os
+import uuid
 from datetime import datetime, timezone
 from io import StringIO
 from typing import TYPE_CHECKING, Any, Dict, List
@@ -1434,13 +1435,10 @@ class BulkOperationsMixin:
         return resolve_backup_name(self._get_backup_dir(None), backup_file)
 
     def _generate_backup_path(self, backup_dir: str, compression: bool) -> tuple:
-        """
-        Generate backup filename and path.
-
-        Issue #398: Extracted from create_backup.
-        """
+        """The filename and path of a new backup (Issue #398: extracted from create_backup)."""
         timestamp = datetime.now(tz=timezone.utc).strftime("%Y%m%d_%H%M%S")
-        backup_name = f"kb_backup_{timestamp}"
+        # Of its own also within one second: two backups never share a file, finished or not (#24082)
+        backup_name = f"kb_backup_{timestamp}_{uuid.uuid4().hex[:8]}"
         ext = ".jsongz" if compression else ".json"
         backup_file = os.path.join(backup_dir, f"{backup_name}{ext}")
         return backup_name, backup_file

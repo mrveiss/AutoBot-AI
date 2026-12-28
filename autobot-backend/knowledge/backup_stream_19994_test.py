@@ -4,13 +4,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
-from knowledge import backup_stream
+from knowledge import backup_stream, bulk
 from knowledge.bulk import BulkOperationsMixin
 
 _VECTOR = {"embedding": [0.5, 0.25], "embedding_model": "m"}
@@ -137,3 +139,26 @@ def _write_old_form(path: Path, compression: bool) -> None:
 async def test_restore_reads_a_backup_in_the_old_form(tmp_path: Path, compression: bool, name: str):
     _write_old_form(tmp_path / name, compression)
     assert (await _KB()._read_backup_file(str(tmp_path / name)))["facts"][0]["embedding"] == [0.5, 0.25]
+
+
+async def test_two_backups_in_the_same_second_are_two_readable_files(tmp_path: Path, monkeypatch):
+    """They had one name, so both wrote into one file and one of them failed (#24082)."""
+
+    class _OneSecond(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 28, 2, tzinfo=timezone.utc)
+
+    async def _facts(_kb, _actor):
+        return _doc(5)["facts"]
+
+    monkeypatch.setattr(bulk, "datetime", _OneSecond)
+    monkeypatch.setattr(bulk, "read_every_fact", _facts)
+    kb = _KB()
+    made = await asyncio.gather(*(kb.create_backup(str(tmp_path), include_metadata=False) for _ in range(2)))
+
+    assert [one["status"] for one in made] == ["success", "success"]
+    files = {one["backup_file"] for one in made}
+    assert {Path(one).name for one in files} == {one.name for one in tmp_path.iterdir()} and len(files) == 2
+    for one in files:
+        assert len((await kb._read_backup_file(one))["facts"]) == 5

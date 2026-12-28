@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,6 +23,18 @@ from backup.scheduler import BackupScheduler
 
 def _utc(*parts: int) -> datetime:
     return datetime(*parts, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def last_run(monkeypatch) -> dict:
+    """What the workers share about the last run; empty before the first one."""
+    record: dict = {}
+
+    async def _read() -> dict:
+        return record
+
+    monkeypatch.setattr(module, "read_last_run", _read)
+    return record
 
 
 @pytest.mark.parametrize(
@@ -36,7 +49,6 @@ def _utc(*parts: int) -> datetime:
 )
 def test_the_next_run_is_the_next_time_the_clock_shows_the_hour(now: datetime, expected: datetime) -> None:
     assert module._next_run(now, 2) == expected
-    assert module._seconds_until_hour(now, 2) == (expected - now).total_seconds()
 
 
 class _LastDayOfTheMonth(datetime):
@@ -47,6 +59,7 @@ class _LastDayOfTheMonth(datetime):
 
 async def test_the_loop_and_the_status_work_on_the_last_day_of_a_month(monkeypatch) -> None:
     waits: list[float] = []
+    made: list[datetime] = []
     ran = asyncio.Event()
 
     async def _sleep(seconds: float) -> None:
@@ -54,22 +67,24 @@ async def test_the_loop_and_the_status_work_on_the_last_day_of_a_month(monkeypat
         if len(waits) > 1:
             await asyncio.Event().wait()  # the second wait is the one after a run: stay in it
 
-    async def _run_backup(self: BackupScheduler) -> None:
+    async def _make(due: datetime, backup) -> None:
+        made.append(due)
         ran.set()
 
     monkeypatch.setattr(module, "datetime", _LastDayOfTheMonth)
     monkeypatch.setattr(module.asyncio, "sleep", _sleep)
-    monkeypatch.setattr(BackupScheduler, "_run_backup", _run_backup)
+    monkeypatch.setattr(module, "make_daily_backup", _make)
     scheduler = BackupScheduler()
     scheduler._schedule_hour = 2
     await scheduler.start()
     await asyncio.wait_for(ran.wait(), timeout=5)
 
-    status = scheduler.get_status()
+    status = await scheduler.get_status()
     assert (status["status"], status["next_run_at"]) == ("running", "2027-01-01T02:00:00+00:00")
     await scheduler.stop()
     assert waits == [24 * 3600 - 7] * 2  # before the run and after it
-    assert scheduler.get_status()["status"] == "stopped"
+    assert made == [_utc(2027, 1, 1, 2)]
+    assert (await scheduler.get_status())["status"] == "stopped"
 
 
 async def test_a_loop_that_died_is_not_running_and_can_be_started_again(monkeypatch) -> None:
@@ -83,27 +98,40 @@ async def test_a_loop_that_died_is_not_running_and_can_be_started_again(monkeypa
     scheduler = BackupScheduler()
     await scheduler.start()
     await scheduler._task
-    assert scheduler.get_status()["status"] == "stopped"
+    assert (await scheduler.get_status())["status"] == "stopped"
 
     monkeypatch.setattr(BackupScheduler, "_loop", _waits)
     await scheduler.start()
     second = scheduler._task
-    assert scheduler.get_status()["status"] == "running"
+    assert (await scheduler.get_status())["status"] == "running"
     await scheduler.start()
     assert scheduler._task is second  # one that runs is not started twice
     await scheduler.stop()
 
 
-async def test_the_time_and_the_result_are_of_the_same_run(monkeypatch) -> None:
+async def test_the_status_tells_of_the_last_run_of_any_worker(last_run) -> None:
+    status = await BackupScheduler().get_status()
+    assert (status["last_backup_at"], status["last_backup_result"]) == (None, None)
+    last_run.update(at="2026-12-28T02:00:09+00:00", result={"status": "success"})
+    status = await BackupScheduler().get_status()
+    assert status["last_backup_at"] == "2026-12-28T02:00:09+00:00"
+    assert status["last_backup_result"] == {"status": "success"}
+
+
+async def test_a_backup_that_raises_is_a_failed_one(monkeypatch) -> None:
     import knowledge._composed as composed
 
     async def _no_knowledge_base():
         raise RuntimeError("down")
 
     monkeypatch.setattr(composed, "get_knowledge_base", _no_knowledge_base)
-    scheduler = BackupScheduler()
-    assert scheduler.get_status()["last_backup_at"] is None
-    await scheduler._run_backup()
-    status = scheduler.get_status()
-    assert status["last_backup_at"] is not None
-    assert status["last_backup_result"]["status"] == "error"
+    assert (await BackupScheduler()._run_backup())["status"] == "error"
+
+
+async def test_the_route_answers_with_the_status_of_the_scheduler(last_run) -> None:
+    from api.system import get_backup_status
+
+    last_run["result"] = {"status": "success"}
+    state = SimpleNamespace(backup_scheduler=BackupScheduler())
+    answer = await get_backup_status(request=SimpleNamespace(app=SimpleNamespace(state=state)), _=None)
+    assert (answer["status"], answer["last_backup_result"]) == ("stopped", {"status": "success"})

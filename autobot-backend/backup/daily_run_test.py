@@ -1,0 +1,122 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""One worker makes the daily knowledge backup, and all of them know how it ended (#24082).
+
+Each of a backend's workers made it, in the same second, into the same file.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
+
+import fakeredis
+import pytest
+
+from autobot_shared import leader_lease
+from backup import daily_run
+
+_DONE = {"status": "success", "facts_count": 3}
+_SOON_MS = 100
+
+
+@pytest.fixture
+def redis(monkeypatch):
+    fake = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    for module in (daily_run, leader_lease):
+        monkeypatch.setattr(module, "get_async_redis_client", AsyncMock(return_value=fake))
+    return fake
+
+
+def _lease(worker: str) -> leader_lease.LeaderLease:
+    return leader_lease.LeaderLease(daily_run.LEASE_KEY, database="knowledge", worker_id=worker, poll_s=0.01)
+
+
+def _now() -> datetime:
+    return datetime.now(tz=timezone.utc)
+
+
+async def _within(seconds: float, *work) -> None:
+    await asyncio.wait_for(asyncio.gather(*work), timeout=seconds)
+
+
+async def test_of_four_workers_one_makes_the_backup_and_all_know_of_it(redis) -> None:
+    made: list[str] = []
+
+    def _worker(name: str):
+        async def _backup():
+            made.append(name)
+            await asyncio.sleep(0.05)
+            return _DONE
+
+        return daily_run.make_daily_backup(due, _backup, _lease(name))
+
+    due = _now()
+    await _within(5, *(_worker(name) for name in "abcd"))
+    assert len(made) == 1
+    last = await daily_run.read_last_run()
+    assert (last["due"], last["result"]) == (due.isoformat(), _DONE)
+    assert await redis.get(daily_run.LEASE_KEY) is None
+
+    due += timedelta(seconds=1)  # the next one is made again
+    await _within(5, _worker("e"))
+    assert made[1:] == ["e"]
+
+
+async def test_another_worker_takes_over_when_the_first_one_is_stopped(redis) -> None:
+    due, begun, second = _now(), asyncio.Event(), AsyncMock(return_value=_DONE)
+
+    async def _never_ends():
+        begun.set()
+        await asyncio.Event().wait()
+
+    first = asyncio.create_task(daily_run.make_daily_backup(due, _never_ends, _lease("a")))
+    await asyncio.wait_for(begun.wait(), timeout=5)
+    waiting = asyncio.create_task(daily_run.make_daily_backup(due, second, _lease("b")))
+    await asyncio.sleep(0.05)
+    second.assert_not_awaited()
+    first.cancel()
+    await _within(5, waiting)
+    second.assert_awaited_once()
+
+
+async def test_another_worker_takes_over_when_the_first_one_died(redis) -> None:
+    await redis.set(daily_run.LEASE_KEY, "dead", px=_SOON_MS)  # nobody renews or releases it
+    backup = AsyncMock(return_value=_DONE)
+    await _within(5, daily_run.make_daily_backup(_now(), backup, _lease("b")))
+    backup.assert_awaited_once()
+
+
+async def test_a_failed_backup_is_recorded_and_not_made_again(redis) -> None:
+    due, backup = _now(), AsyncMock(return_value={"status": "error", "message": "down"})
+    for worker in "ab":
+        await _within(5, daily_run.make_daily_backup(due, backup, _lease(worker)))
+    backup.assert_awaited_once()
+    assert (await daily_run.read_last_run())["result"]["status"] == "error"
+
+
+async def test_a_backup_that_cannot_be_recorded_is_not_made_again_by_the_same_worker(redis, monkeypatch) -> None:
+    write = redis.set
+
+    async def _set(key, *args, **kwargs):
+        if key == daily_run.LAST_RUN_KEY:
+            raise ConnectionError("gone")
+        return await write(key, *args, **kwargs)
+
+    monkeypatch.setattr(redis, "set", _set)
+    backup = AsyncMock(return_value=_DONE)
+    await _within(5, daily_run.make_daily_backup(_now(), backup, _lease("a")))
+    backup.assert_awaited_once()
+
+
+async def test_without_redis_no_worker_makes_one_and_the_last_run_is_not_known(monkeypatch) -> None:
+    for module in (daily_run, leader_lease):
+        monkeypatch.setattr(module, "get_async_redis_client", AsyncMock(return_value=None))
+    backup, a_day_ago = AsyncMock(return_value=_DONE), _now() - timedelta(days=1)
+    await _within(5, daily_run.make_daily_backup(a_day_ago + timedelta(seconds=0.1), backup, _lease("a")))
+    backup.assert_not_awaited()
+    with pytest.raises(ConnectionError):
+        await daily_run.read_last_run()
