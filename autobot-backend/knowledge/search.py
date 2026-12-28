@@ -56,7 +56,7 @@ from knowledge.search_components.helpers import (
     matches_category,
     score_fact_by_terms,
 )
-from knowledge.search_components.hybrid_search import HybridSearcher
+from knowledge.search_components.hybrid_search import ContributionMap, HybridSearcher
 
 # Issue #3828: canonical vector search engine — SearchMixin.search() delegates here.
 from models.task_context import SearchContext
@@ -681,25 +681,23 @@ class SearchMixin(BasicVectorSearchMixin):
         result_map: Dict[str, Dict[str, Any]],
         k: int,
         prefix: str,
+        contributions: ContributionMap | None = None,
     ) -> None:
         """Process results for RRF scoring. Issue #281: Extracted helper."""
-        self._get_hybrid_searcher().process_rrf_results(results, rrf_scores, result_map, k, prefix)
+        self._get_hybrid_searcher().process_rrf_results(results, rrf_scores, result_map, k, prefix, contributions)
 
     def _build_rrf_results(
         self,
         rrf_scores: Dict[str, float],
         result_map: Dict[str, Dict[str, Any]],
         limit: int,
+        contributions: ContributionMap | None = None,
     ) -> List[Dict[str, Any]]:
         """Build final RRF-ranked results. Issue #281: Extracted helper."""
-        return self._get_hybrid_searcher().build_rrf_results(rrf_scores, result_map, limit)
+        return self._get_hybrid_searcher().build_rrf_results(rrf_scores, result_map, limit, contributions)
 
     async def _hybrid_search(
-        self,
-        query: str,
-        limit: int,
-        category: str | None = None,
-        board_filter: Dict[str, Any] | None = None,
+        self, query: str, limit: int, category: str | None = None, board_filter: Dict[str, Any] | None = None
     ) -> List[Dict[str, Any]]:
         """Perform hybrid search combining semantic and keyword results.
 

@@ -628,7 +628,7 @@ onMounted(async () => {
 }
 
 .trend-value.improving { color: var(--color-success); }
-.trend-value.declining { color: var(--color-error); }
+.trend-value.declining { color: var(--alert-text); }
 .trend-value.stable { color: var(--text-primary); }
 
 .trend-change {
@@ -642,7 +642,7 @@ onMounted(async () => {
 }
 
 .trend-change.improving { color: var(--color-success); }
-.trend-change.declining { color: var(--color-error); }
+.trend-change.declining { color: var(--alert-text); }
 .trend-change.stable { color: var(--text-secondary); }
 
 .trend-label {
@@ -743,7 +743,7 @@ onMounted(async () => {
   background: var(--color-error-bg);
   border: 1px solid var(--color-error-border);
   border-radius: var(--radius-md);
-  color: var(--color-error);
+  color: var(--alert-text);
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
