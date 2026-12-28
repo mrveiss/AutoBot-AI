@@ -71,6 +71,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.partial_search import PartialSearch
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import CategoryDefaults
 from autobot_shared.time_utils import utc_timestamp
 from chat_history.deduplication import parse_message_timestamp, timestamp_sort_key
 from chat_history.message_schema import llm_role, message_text, message_type
@@ -208,8 +209,7 @@ def _get_message_signature(msg: Dict) -> tuple:
     Previously, streaming messages with same content but different IDs would
     both be kept, causing duplicate "Hello there!" type issues.
 
-    For user messages, use sender + content for deduplication.
-    For assistant messages, use sender + content (truncated) for deduplication.
+    For user and assistant messages, use sender + content (truncated) for deduplication.
     For terminal/system messages, use ID if available, else timestamp + content prefix.
     """
     msg_type = message_type(msg)
@@ -217,16 +217,14 @@ def _get_message_signature(msg: Dict) -> tuple:
     text_content = msg.get("text", "") or msg.get("content", "")
 
     # For USER messages: deduplicate by sender + content
-    if sender == "user":
-        return ("user", text_content[:200])
+    if sender == CategoryDefaults.ROLE_USER:
+        return (CategoryDefaults.ROLE_USER, text_content[:200])
 
-    # Issue #716: For ASSISTANT messages, use content for deduplication
-    # This prevents duplicate messages with same content but different IDs
-    if sender == "assistant":
-        # Use first 300 chars of content - enough to identify unique messages
-        # while handling minor whitespace differences
+    # Issue #716: ASSISTANT messages by content, so one with the same content and another ID is a duplicate
+    if sender == CategoryDefaults.ROLE_ASSISTANT:
+        # The first 300 chars are enough to identify a message, whitespace at its ends aside
         normalized_content = text_content.strip()[:300]
-        return ("assistant", msg_type, normalized_content)
+        return (CategoryDefaults.ROLE_ASSISTANT, msg_type, normalized_content)
 
     # For TERMINAL/SYSTEM messages: use ID if available
     msg_id = msg.get("id") or msg.get("messageId")
@@ -403,7 +401,7 @@ def _to_persisted_message(api_data: Dict[str, Any], default_type: str) -> Dict[s
         + sources ← [] (RAG citations; populated elsewhere)
         authorId → authorId (preserved for shared-session attribution, #3282)
     """
-    sender = api_data.get("role") or api_data.get("sender") or "system"
+    sender = api_data.get("role") or api_data.get("sender") or CategoryDefaults.ROLE_SYSTEM
     persisted: Dict[str, Any] = {
         "id": api_data["id"],
         "sender": sender,
@@ -635,13 +633,14 @@ async def _generate_ai_response(
             return refusal, None
         if response.error:
             logger.warning("LLM returned error for request %s: %s", request_id, response.error)
-            return {"content": user_error_text(response.error), "role": "assistant"}, None
-        return {"content": response.content, "role": "assistant", "metadata": reply_metadata_of(response)}, response
+            return {"content": user_error_text(response.error), "role": CategoryDefaults.ROLE_ASSISTANT}, None
+        metadata = reply_metadata_of(response)
+        return {"content": response.content, "role": CategoryDefaults.ROLE_ASSISTANT, "metadata": metadata}, response
     except Exception as e:
         logger.error("LLM generation failed: %s", e)
         return {
             "content": "I encountered an error processing your message. Please try again.",
-            "role": "assistant",
+            "role": CategoryDefaults.ROLE_ASSISTANT,
         }, None
 
 
@@ -669,7 +668,7 @@ async def _store_and_log_ai_response(
     ai_message_data = {
         "id": ai_message_id,
         "content": ai_response.get("content", ""),
-        "role": "assistant",
+        "role": CategoryDefaults.ROLE_ASSISTANT,
         "timestamp": utc_timestamp(),
         "metadata": ai_response.get("metadata", {}),
         "session_id": session_id,
@@ -862,7 +861,7 @@ async def process_chat_message(
 
     return ChatMessageData(
         content=ai_response.get("content", ""),
-        role="assistant",
+        role=CategoryDefaults.ROLE_ASSISTANT,
         session_id=session_id,
         message_id=ai_message_id,
         timestamp=utc_timestamp(),
@@ -1930,7 +1929,7 @@ async def _generate_ai_stack_chat_response(
 
         return {
             "content": ai_stack_response.get("response", ai_stack_response.get("content", "")),
-            "role": "assistant",
+            "role": CategoryDefaults.ROLE_ASSISTANT,
             "metadata": ai_stack_reply_metadata(ai_stack_response, bool(preferences and preferences.include_reasoning)),
         }
 
@@ -1941,7 +1940,7 @@ async def _generate_ai_stack_chat_response(
                 "I apologize, but I'm experiencing technical difficulties with my "
                 "enhanced AI capabilities. Please try again in a moment."
             ),
-            "role": "assistant",
+            "role": CategoryDefaults.ROLE_ASSISTANT,
             "metadata": {"source": "fallback", "error": "ai_stack_unavailable"},
         }
 
@@ -1952,7 +1951,7 @@ def _create_basic_chat_response() -> Metadata:
         "content": (
             "Thank you for your message. I'm currently running in basic mode " "without enhanced AI capabilities."
         ),
-        "role": "assistant",
+        "role": CategoryDefaults.ROLE_ASSISTANT,
         "metadata": {"source": "basic_chat"},
     }
 
@@ -1987,7 +1986,7 @@ async def _store_ai_stack_ai_response(
     ai_message_data = {
         "id": ai_message_id,
         "content": ai_response.get("content", ""),
-        "role": "assistant",
+        "role": CategoryDefaults.ROLE_ASSISTANT,
         "timestamp": utc_timestamp(),
         "metadata": ai_response.get("metadata", {}),
         "session_id": session_id,
@@ -2051,7 +2050,7 @@ async def _execute_ai_stack_chat_pipeline(
 
     return ChatData(
         content=ai_response.get("content", ""),
-        role="assistant",
+        role=CategoryDefaults.ROLE_ASSISTANT,
         session_id=session_id,
         message_id=ai_message_id,
         timestamp=utc_timestamp(),

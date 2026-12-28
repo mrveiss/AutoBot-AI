@@ -121,8 +121,8 @@ _KNOWN_TENANT_KEYS_ON_GLOBAL = frozenset(
         "orchestration/workflow_runner.py:691",
         "task_handlers/communication_handlers.py:54",
         "task_handlers/communication_handlers.py:83",
-        "worker_node.py:396",
-        "worker_node.py:412",
+        "worker_node.py:393",
+        "worker_node.py:409",
         "services/autoresearch/auto_research_agent.py:1093",
         "agent_loop/loop.py:1760",
     }

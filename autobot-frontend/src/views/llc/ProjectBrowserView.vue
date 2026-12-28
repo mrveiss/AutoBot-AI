@@ -1213,7 +1213,7 @@ onMounted(async () => {
 }
 
 .create-help-error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* GH#11129: repo linkage styles */
@@ -1281,7 +1281,7 @@ onMounted(async () => {
 }
 
 .repo-status-error {
-  color: var(--color-error);
+  color: var(--alert-text);
   background: var(--color-error-bg);
 }
 
@@ -1345,7 +1345,7 @@ onMounted(async () => {
 }
 
 .lifecycle-pending_disposal {
-  color: var(--color-error);
+  color: var(--alert-text);
   background: var(--color-error-bg);
 }
 
