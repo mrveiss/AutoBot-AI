@@ -285,6 +285,19 @@ describe('useWorkflowBuilder progress index base (#21171)', () => {
     expect(b.progress.value).toBe(50);
   });
 
+  it('leaves the entry as a refetch would have read it, with the status of each step (#17477)', async () => {
+    const steps = (first: string, second: string) => [{ step_id: 's1', status: first }, { step_id: 's2', status: second }];
+    const b = await setup({ ...started, current_step: 0, steps: steps('pending', 'pending') });
+    b.applyWorkflowProgress({ ...legacy(0), step_id: 's1' });
+    b.applyWorkflowProgress({ workflow_id: 'wf-p', event_type: 'workflow_step_completed', step_id: 's1' });
+    b.applyWorkflowProgress({ ...legacy(1), step_id: 's2' });
+    const patched = JSON.parse(JSON.stringify(b.activeWorkflows.value));
+
+    http.get.mockResolvedValue({ workflows: [{ ...started, current_step: 2, steps: steps('completed', 'executing') }] });
+    await b.loadActiveWorkflows();
+    expect(patched).toEqual(b.activeWorkflows.value);
+  });
+
   it('progress never exceeds 100 after the last step and is not 100 for a cancelled run', async () => {
     const b = await setup({ ...started, current_step: 3 });
     expect(b.progress.value).toBeLessThan(100);

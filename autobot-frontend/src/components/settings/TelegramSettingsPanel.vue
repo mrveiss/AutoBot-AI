@@ -96,7 +96,7 @@ TelegramSettingsPanel.vue - Telegram Bot Configuration (MVA-2074)
       </div>
 
       <!-- Error message -->
-      <div v-if="errorMessage" class="error-box">
+      <div v-if="errorMessage" class="error-box" role="alert">
         <Icon name="exclamation-triangle" />
         <span>{{ errorMessage }}</span>
       </div>
@@ -171,6 +171,11 @@ async function loadConfig(): Promise<void> {
 
 async function save(): Promise<void> {
   if (!botToken.value) return
+  const address = webhookUrl.value.trim()
+  if (ingestMode.value === 'webhook' && !address) {
+    errorMessage.value = t('settings.telegramPanel.webhookMissing') // the server refuses it as well (#24134)
+    return
+  }
   saving.value = true
   errorMessage.value = null
   try {
@@ -178,8 +183,8 @@ async function save(): Promise<void> {
       bot_token: botToken.value,
       ingest_mode: ingestMode.value,
     }
-    if (ingestMode.value === 'webhook' && webhookUrl.value) {
-      const base = webhookUrl.value.replace(/\/$/, '')
+    if (ingestMode.value === 'webhook') {
+      const base = address.replace(/\/$/, '')
       payload.webhook_url = `${base}/api/telegram/webhook`
     }
     const data = await api.post<TelegramConfig>('/api/telegram/config', payload)

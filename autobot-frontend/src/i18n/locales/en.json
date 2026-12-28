@@ -1276,6 +1276,7 @@
       "webhookLabel": "Webhook URL",
       "webhookHint": "Public HTTPS URL where Telegram will deliver updates. AutoBot registers /api/telegram/webhook at this base URL.",
       "webhookAria": "Webhook base URL",
+      "webhookMissing": "Enter the webhook URL, or choose polling. Without it Telegram has no address to deliver messages to.",
       "activeWebhook": "Active webhook: {url}",
       "activePolling": "Polling for messages",
       "saveFailed": "Failed to save configuration",
