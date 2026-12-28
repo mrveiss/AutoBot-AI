@@ -175,7 +175,7 @@ onMounted(load)
 }
 
 .asr-selector-error {
-  color: var(--color-error, var(--color-error));
+  color: var(--alert-text);
 }
 
 .asr-selector-control {
