@@ -1941,6 +1941,16 @@
     # runs (#19930). Never the full role: the account, the venv and the model download stay provisioning.
     # become is not inherited here (no play-level become), and the worker's folder belongs to its own
     # account (#12872), so `apply` hands privilege to the included tasks.
+    - name: "[PLAY 2] TTS | Put back a venv an interrupted update left (#19930)"
+      ansible.builtin.include_role:
+        name: tts-worker
+        tasks_from: recover
+        apply:
+          become: true
+          tags: [always]  # every run that can restart the worker recovers first
+      when: "'npu' in group_names"
+      tags: [always]
+
     - name: "[PLAY 2] TTS | Refresh deployed TTS worker service files (#12886)"
       ansible.builtin.include_role:
         name: tts-worker

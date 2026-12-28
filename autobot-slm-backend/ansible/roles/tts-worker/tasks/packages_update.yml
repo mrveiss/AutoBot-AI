@@ -10,16 +10,10 @@
 # Everything is inside one block, so that an unrescued step cannot stop the update of every host.
 - name: "TTS Worker | Bring the packages to what a new install has"
   tags: ['tts', 'packages', 'deps']
+  vars:
+    # recover.yml ran first. A venv it, or the install below, could not put back is left as it is.
+    _tts_venv_blocked: "{{ (tts_install_dir ~ '/venv') in (venv_unrecovered_paths | default([])) }}"
   block:
-    - name: "TTS Worker | Put back a venv an interrupted update left"
-      ansible.builtin.include_tasks:
-        file: ../../_shared/tasks/venv_recover_interrupted.yml
-        apply:
-          tags: [tts, packages, deps]
-      vars:
-        venv_path: "{{ tts_install_dir }}/venv"
-      tags: ['tts', 'packages', 'deps']
-
     - name: "TTS Worker | Find the worker venv"
       ansible.builtin.stat:
         path: "{{ tts_install_dir }}/venv/bin/python"
@@ -31,15 +25,15 @@
     - name: "TTS Worker | Say that there is no venv to update"
       ansible.builtin.set_fact:
         tts_packages_report: >-
-          {{ inventory_hostname }}: speech is not installed there (no speech venv), so no packages were installed;
-          a full run of the tts-worker role installs it{{
-          '. FAILED to put back an interrupted update: ' ~ venv_recover_error if venv_recover_error else '' }}
+          {{ inventory_hostname }}: {{ 'FAILED to put back an interrupted update, so no packages were installed and
+          the worker was not restarted' if _tts_venv_blocked | bool else 'speech is not installed there (no speech
+          venv), so no packages were installed; a full run of the tts-worker role installs it' }}
         tts_venv_missing: true  # read by the restart: there is nothing to restart the worker on
-      when: not _tts_update_venv.stat.exists
+      when: not _tts_update_venv.stat.exists or _tts_venv_blocked | bool
       tags: ['tts', 'packages', 'deps']
 
     - name: "TTS Worker | Update the venv"
-      when: _tts_update_venv.stat.exists
+      when: _tts_update_venv.stat.exists and not _tts_venv_blocked | bool
       tags: ['tts', 'packages', 'deps']
       block:
         # The update restarts the worker itself, after this file, so the package tasks' notification is not acted on.
@@ -64,6 +58,7 @@
         - name: "TTS Worker | Report what the update did to the speech packages"
           ansible.builtin.set_fact:
             tts_venv_imports: "{{ venv_imports }}"
+            tts_venv_missing: "{{ _tts_venv_blocked }}"  # the install's own put-back can fail too
             tts_packages_report: >-
               {{ inventory_hostname }}:
               {% if venv_install_error %}FAILED at {{ venv_install_error }}; {{ 'the speech venv imports'
@@ -91,6 +86,7 @@
     - name: "TTS Worker | Report that the package step failed"
       ansible.builtin.set_fact:
         tts_venv_imports: "{{ _tts_after_failure.rc | default(1) == 0 }}"
+        tts_venv_missing: "{{ _tts_venv_blocked }}"
         tts_packages_report: >-
           {{ inventory_hostname }}: FAILED at "{{ ansible_failed_task.name }}", see the step's output{{
           '' if _tts_after_failure.rc | default(1) == 0

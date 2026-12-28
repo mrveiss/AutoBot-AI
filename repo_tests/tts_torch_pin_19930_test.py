@@ -349,12 +349,25 @@ def test_every_step_of_the_update_is_inside_the_rescued_block() -> None:
 
 
 def test_an_interrupted_update_is_put_back_before_anything_else_touches_the_venv() -> None:
-    update = [task["name"] for task in _all_tasks(_task_file("packages_update.yml"))]
+    update = _UPDATE.read_text(encoding="utf-8")
     main = [task["name"] for task in _task_file("main.yml")]
-    recover = "TTS Worker | Put back a venv an interrupted update left"
+    recover = main.index("TTS Worker | Put back a venv an interrupted update left")
 
-    assert update.index(recover) < update.index("TTS Worker | Find the worker venv")
-    assert main.index(recover) < main.index("TTS Worker | Enforce venv target Python version (env-drift fix)")
+    assert update.index("tasks_from: recover") < update.index("tasks_from: code_only")
+    assert recover < main.index("TTS Worker | Enforce venv target Python version (env-drift fix)")
+    assert _task_file("main.yml")[recover]["tags"] == ["always"]
+    assert _task_file("main.yml")[recover + 1]["ansible.builtin.assert"]["that"] == "venv_recover_error | length == 0"
+
+
+def test_a_venv_that_was_not_put_back_is_neither_installed_into_nor_restarted() -> None:
+    first = _task_file("recover.yml")
+    missing = first[-1]["ansible.builtin.set_fact"]["tts_venv_missing"]
+    top = _task_file("packages_update.yml")[0]
+
+    assert [task["tags"] for task in first] == [["always"]] * 3
+    assert "venv_unrecovered_paths" in missing and "_tts_interpreter.stat.exists" in missing
+    assert "venv_unrecovered_paths" in top["vars"]["_tts_venv_blocked"]
+    assert "not _tts_venv_blocked" in _update_task("TTS Worker | Update the venv")["when"]
 
 
 def test_a_provision_with_a_working_venv_removes_the_update_copies() -> None:

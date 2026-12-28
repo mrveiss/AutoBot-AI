@@ -1,0 +1,33 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# The builtin update's first step for the speech worker (#19930), before anything syncs into its folder or restarts
+# it. A file of the role, so that the folder comes from the role's defaults. Never fails.
+
+- name: "TTS Worker | Put back a venv an interrupted update left"
+  ansible.builtin.include_tasks:
+    file: ../../_shared/tasks/venv_recover_interrupted.yml
+    apply:
+      tags: [always]
+  vars:
+    venv_path: "{{ tts_install_dir }}/venv"
+  tags: [always]
+
+- name: "TTS Worker | Find the worker interpreter"
+  ansible.builtin.stat:
+    path: "{{ tts_install_dir }}/venv/bin/python"
+    follow: true
+  register: _tts_interpreter
+  failed_when: false
+  become: true
+  tags: [always]
+
+# Read by the restart task and the restart handler, on every run that reaches either.
+- name: "TTS Worker | Leave the worker alone without a usable venv"
+  ansible.builtin.set_fact:
+    tts_venv_missing: >-
+      {{ not (_tts_interpreter.stat.exists | default(false))
+         or (tts_install_dir ~ '/venv') in (venv_unrecovered_paths | default([])) }}
+  tags: [always]

@@ -190,10 +190,16 @@
   ansible.builtin.include_tasks:
     file: ../../_shared/tasks/venv_recover_interrupted.yml
     apply:
-      tags: [tts, venv]
+      tags: [always]
   vars:
     venv_path: "{{ tts_install_dir }}/venv"
-  tags: ['tts', 'venv']
+  tags: [always]
+
+- name: "TTS Worker | Stop this host while an interrupted update cannot be put back"
+  ansible.builtin.assert:
+    that: venv_recover_error | length == 0
+    fail_msg: "{{ venv_recover_error }}. Fix the cause and run again; the copy is kept."
+  tags: [always]
 
 - name: "TTS Worker | Enforce venv target Python version (env-drift fix)"
   ansible.builtin.include_role:
