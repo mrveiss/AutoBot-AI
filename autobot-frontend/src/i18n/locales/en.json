@@ -4646,7 +4646,8 @@
       "everyoneReads": "Every signed-in user can read this entry.",
       "moreResults": "Only the first {count} matches are shown. Type more of the name.",
       "resultCount": "{count} found",
-      "noOrganisation": "You need to belong to an organisation to share with people."
+      "noOrganisation": "You need to belong to an organisation to share with people.",
+      "teamNotFound": "This team cannot be shared with. You can only share with teams of your own organisation."
     },
     "systemDocs": {
       "copied": "Copied",

@@ -3,7 +3,9 @@
   SPDX-License-Identifier: Apache-2.0
 
   ShareKnowledgeDialog — who a knowledge entry is shared with (#679, #18906). Each add and remove
-  is sent at once. People are found by search; the teams offered are the person's own.
+  is sent at once. People are found by search; the teams offered are the person's own. Only the
+  names the visibility puts in force are listed (#24137), and nothing can be added to an entry that
+  everyone in its audience already reads: the server would store a name that changes nothing.
 -->
 <template>
   <BaseModal
@@ -15,44 +17,46 @@
     @close="emit('close')"
   >
     <div class="flex flex-col gap-4">
-      <BaseAlert v-if="error" variant="error">{{ error }}</BaseAlert>
+      <BaseAlert v-if="failure" variant="error">{{ failure }}</BaseAlert>
 
-      <BaseInput
-        :model-value="searchQuery"
-        :label="t('knowledge.share.shareWith')"
-        :placeholder="t('knowledge.share.searchPlaceholder')"
-        @update:model-value="search"
-      />
+      <template v-if="canAdd">
+        <BaseInput
+          :model-value="searchQuery"
+          :label="t('knowledge.share.shareWith')"
+          :placeholder="t('knowledge.share.searchPlaceholder')"
+          @update:model-value="search"
+        />
 
-      <BaseAlert v-if="searchError" variant="error">{{ searchError }}</BaseAlert>
-      <div role="status" class="text-sm text-[var(--muted)]">
-        <p v-if="searching" class="m-0">{{ t('knowledge.share.searching') }}</p>
-        <template v-else-if="searched">
-          <p v-if="capped" class="m-0">{{ t('knowledge.share.moreResults', { count: USER_SEARCH_LIMIT }) }}</p>
-          <p v-else-if="candidates.length === 0" class="m-0">{{ t('knowledge.share.noResults') }}</p>
-          <span v-if="candidates.length" class="sr-only">
-            {{ t('knowledge.share.resultCount', { count: candidates.length }) }}
-          </span>
-        </template>
-      </div>
-      <ul v-if="candidates.length" class="m-0 flex list-none flex-col gap-1 p-0">
-        <li v-for="user in candidates" :key="user.id">
-          <BaseButton variant="ghost" size="sm" :disabled="loading" data-testid="share-add" @click="add(user.id)">
-            <Icon name="user" aria-hidden="true" />{{ user.name }}
-          </BaseButton>
-        </li>
-      </ul>
-
-      <section v-if="teamCandidates.length">
-        <h4 class="mb-2 mt-0 text-[var(--text)]">{{ t('knowledge.share.yourTeams') }}</h4>
-        <ul class="m-0 flex list-none flex-col gap-1 p-0">
-          <li v-for="team in teamCandidates" :key="team.id">
-            <BaseButton variant="ghost" size="sm" :disabled="loading" data-testid="share-add-team" @click="addTeam(team.id)">
-              <Icon name="users" aria-hidden="true" />{{ team.name }}
+        <BaseAlert v-if="searchError" variant="error">{{ searchError }}</BaseAlert>
+        <div role="status" class="text-sm text-[var(--muted)]">
+          <p v-if="searching" class="m-0">{{ t('knowledge.share.searching') }}</p>
+          <template v-else-if="searched">
+            <p v-if="capped" class="m-0">{{ t('knowledge.share.moreResults', { count: USER_SEARCH_LIMIT }) }}</p>
+            <p v-else-if="candidates.length === 0" class="m-0">{{ t('knowledge.share.noResults') }}</p>
+            <span v-if="candidates.length" class="sr-only">
+              {{ t('knowledge.share.resultCount', { count: candidates.length }) }}
+            </span>
+          </template>
+        </div>
+        <ul v-if="candidates.length" class="m-0 flex list-none flex-col gap-1 p-0">
+          <li v-for="user in candidates" :key="user.id">
+            <BaseButton variant="ghost" size="sm" :disabled="loading" data-testid="share-add" @click="add(user.id)">
+              <Icon name="user" aria-hidden="true" />{{ user.name }}
             </BaseButton>
           </li>
         </ul>
-      </section>
+
+        <section v-if="teamCandidates.length">
+          <h4 class="mb-2 mt-0 text-[var(--text)]">{{ t('knowledge.share.yourTeams') }}</h4>
+          <ul class="m-0 flex list-none flex-col gap-1 p-0">
+            <li v-for="team in teamCandidates" :key="team.id">
+              <BaseButton variant="ghost" size="sm" :disabled="loading" data-testid="share-add-team" @click="addTeam(team.id)">
+                <Icon name="users" aria-hidden="true" />{{ team.name }}
+              </BaseButton>
+            </li>
+          </ul>
+        </section>
+      </template>
 
       <section>
         <h4 class="mb-2 mt-0 text-[var(--text)]">{{ t('knowledge.share.currentAccess') }}</h4>
@@ -118,28 +122,45 @@ const searchError = ref<string | null>(null)
 const searched = ref(false)
 const capped = ref(false)
 const myTeams = ref<Named[]>([])
+const teamRefused = ref(false)
+
+const failure = computed(() => (teamRefused.value ? t('knowledge.share.teamNotFound') : error.value))
+
+// The server's rule (#24137): `shared` reads both lists, `group` the teams only, any other
+// visibility neither. A stored name outside that gives no access.
+const peopleInForce = computed(() => (access.value?.visibility === 'shared' ? access.value.shared_with : []))
+const teamsInForce = computed(() =>
+  access.value && ['shared', 'group'].includes(access.value.visibility) ? access.value.group_ids : [],
+)
 
 const shares = computed<Share[]>(() => {
   const named = (type: Share['type']) => (id: string) => ({ id, type, name: names.value[id] || id })
   return [
-    ...(access.value?.shared_with ?? []).map(named('user')),
-    ...(access.value?.group_ids ?? []).map(named('group')),
+    ...peopleInForce.value.map(named('user')),
+    ...teamsInForce.value.map(named('group')),
   ]
 })
 const candidates = computed(() =>
-  found.value.filter((user) => user.id !== access.value?.owner_id && !access.value?.shared_with.includes(user.id)),
+  found.value.filter((user) => user.id !== access.value?.owner_id && !peopleInForce.value.includes(user.id)),
 )
 
 const teamCandidates = computed(() =>
-  access.value ? myTeams.value.filter((team) => !access.value?.group_ids.includes(team.id)) : [],
+  myTeams.value.filter((team) => !teamsInForce.value.includes(team.id)),
+)
+const openToAll = computed(
+  () =>
+    OPEN_ACCESS_LEVELS.includes(access.value?.access_level ?? '') ||
+    ['public', 'system'].includes(access.value?.visibility ?? ''),
+)
+const canAdd = computed(
+  () => !!access.value && !openToAll.value && access.value.visibility !== 'organization',
 )
 /** Who reads the entry beyond the shares listed below it, or that nobody else does. */
 const audience = computed(() => {
   const visibility = access.value?.visibility
   if (!visibility) return null
-  if (OPEN_ACCESS_LEVELS.includes(access.value?.access_level ?? '')) return t('knowledge.share.everyoneReads')
+  if (openToAll.value) return t('knowledge.share.everyoneReads')
   if (visibility === 'organization') return t('knowledge.share.organisationReads')
-  if (visibility === 'public' || visibility === 'system') return t('knowledge.share.everyoneReads')
   return shares.value.length ? null : t('knowledge.share.noAccess')
 })
 
@@ -179,6 +200,7 @@ async function loadNames(): Promise<void> {
 
 /** Run one change or read; the composable holds the message of a failure and the dialog shows it. */
 async function attempt(action: () => Promise<unknown>): Promise<void> {
+  teamRefused.value = false
   try {
     await action()
     access.value = await getAccessInfo(props.factId)
@@ -188,7 +210,16 @@ async function attempt(action: () => Promise<unknown>): Promise<void> {
 }
 
 const add = (userId: string) => attempt(() => shareKnowledge(props.factId, { user_ids: [userId] }))
-const addTeam = (teamId: string) => attempt(() => shareKnowledge(props.factId, { group_ids: [teamId] }))
+// A team outside the caller's organisation, or a caller without one, is refused as not found.
+const addTeam = (teamId: string) =>
+  attempt(async () => {
+    try {
+      await shareKnowledge(props.factId, { group_ids: [teamId] })
+    } catch (err) {
+      teamRefused.value = isHttpError(err) && err.status === 404 && err.detail === 'Team not found'
+      throw err
+    }
+  })
 const remove = (share: Share) => attempt(() => unshareKnowledge(props.factId, share.id, share.type))
 
 async function search(query: string): Promise<void> {

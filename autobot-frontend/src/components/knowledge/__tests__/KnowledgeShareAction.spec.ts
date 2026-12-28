@@ -152,6 +152,46 @@ describe('KnowledgeShareAction', () => {
     expect(wrapper.get('[data-testid="share-audience"]').text()).toBe(en.knowledge.share.everyoneReads)
   })
 
+  it.each([
+    ['private', []],
+    ['group', ['Ops']],
+  ])('lists only the names a %s entry puts in force, and offers the others', async (visibility, listed) => {
+    api.get.mockResolvedValue(accessInfo({ visibility, shared_with: ['u-ada'], group_ids: ['t-ops'] }))
+    const wrapper = await openDialog()
+    await wrapper.get('input').setValue('ad')
+    await flushPromises()
+
+    const labels = wrapper.findAll('[data-testid="share-remove"]').map((button) => button.attributes('aria-label'))
+    expect(labels).toEqual(listed.map((name) => `Remove access for ${name}`))
+    expect(wrapper.findAll('[data-testid="share-add"]').map((button) => button.text())).toContain('Ada')
+    expect(wrapper.find('[data-testid="share-add-team"]').exists()).toBe(listed.length === 0)
+  })
+
+  it.each([
+    { visibility: 'organization' },
+    { visibility: 'public' },
+    { visibility: 'system' },
+    { visibility: 'private', access_level: 'general' },
+  ])('offers nothing to add where the audience already reads: %o', async (state) => {
+    api.get.mockResolvedValue(accessInfo({ ...state, group_ids: ['t-ops'] }))
+    const wrapper = await openDialog()
+
+    expect(wrapper.find('input').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="share-add-team"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="share-remove"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="share-audience"]').exists()).toBe(true)
+  })
+
+  it('says why a team was refused', async () => {
+    api.post.mockRejectedValue(new HttpError(404, 'Team not found', { detail: 'Team not found' }))
+    const wrapper = await openDialog()
+
+    await wrapper.get('[data-testid="share-add-team"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(en.knowledge.share.teamNotFound)
+  })
+
   it('says when the search has more matches than it shows', async () => {
     answerWith(Array.from({ length: 50 }, (_, index) => ({ id: `u-${index}`, name: `User ${index}` })))
     const wrapper = await openDialog()
