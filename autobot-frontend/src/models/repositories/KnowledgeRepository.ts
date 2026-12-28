@@ -257,14 +257,14 @@ export class KnowledgeRepository extends ApiRepository {
 
   // RAG-enhanced search — migrated from /rag_search to /search (#10666)
   async ragSearch(request: RagSearchRequest): Promise<RagSearchResponse> {
-    const { data } = await this.post<RagSearchResponse>(`${getApiBase()}/knowledge_base/search`, {
+    const response = await this.post<RagSearchResponse>(`${getApiBase()}/knowledge_base/search`, {
       query: request.query,
       limit: request.limit || request.top_k || 10,
       enable_rag: true,
       reformulate_query: request.reformulate_query !== false
     })
-    const hits = (data.results || []) as unknown as BackendSearchResult[]
-    return { ...data, results: hits.map(hit => toSearchResult(hit, hit.score)) } // #24174
+    const hits = (response.data.results || []) as unknown as BackendSearchResult[]
+    return { ...response.data, results: hits.map(hit => toSearchResult(hit, hit.score)) } // #24174
   }
 
   // Legacy search method for backward compatibility
