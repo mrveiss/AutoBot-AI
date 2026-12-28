@@ -15,6 +15,7 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any, Dict, List
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.runtime_data_paths import chromadb_data_dir
@@ -260,6 +261,9 @@ class DocumentationSearcher:
 
         Returns:
             List of search result dictionaries with content and metadata
+
+        Raises:
+            SearchFailedError: the search could not run, which is not "nothing found" (#22373).
         """
         if not self._initialized and not self.initialize():
             return []
@@ -273,7 +277,7 @@ class DocumentationSearcher:
                     self.collection_name,
                     self._space.dim,
                 )
-                return []
+                raise SearchFailedError("the documentation query does not fit its index")
             results = self._query_chromadb(embedding, n_results)
 
             if not results:
@@ -293,9 +297,11 @@ class DocumentationSearcher:
 
             return formatted
 
+        except SearchFailedError:
+            raise
         except Exception as e:
             logger.error("Documentation search failed: %s", e)
-            return []
+            raise SearchFailedError("documentation search failed") from e
 
     def format_as_context(self, results: List[Dict[str, Any]]) -> str:
         """
