@@ -47,6 +47,7 @@ _PENDING_KEY = "doc_sync:queue:pending"
 _FAILED_KEY = "doc_sync:queue:failed"
 _DONE_KEY = "doc_sync:queue:done"
 _PENDING_PATH_KEY_PREFIX = "doc_sync:pending_paths:"
+_AGAIN_KEY_PREFIX = "doc_sync:again:"
 
 MAX_ATTEMPTS = 3
 DONE_TTL_SECONDS = 7 * 24 * 3600  # 7 days
@@ -195,7 +196,8 @@ class DocumentSyncQueue:
         pending (or currently being processed), returns that entry instead
         of creating a duplicate.  The secondary key is cleared when the
         entry reaches a terminal state via :meth:`mark_done` or
-        :meth:`mark_failed` (permanent failure only).
+        :meth:`mark_failed` (permanent failure only).  A document that is
+        being processed is queued once more when that ends (#21781).
         """
         redis = await self._redis()
         path_key = self._pending_path_key(document_path)
@@ -204,32 +206,39 @@ class DocumentSyncQueue:
             existing_id = decode_redis_value(existing_id)
             raw = await redis.hgetall(self._entry_key(existing_id))
             if raw:
-                logger.debug(
-                    "enqueue_sync dedup: path=%s already queued as id=%s",
-                    document_path,
-                    existing_id,
-                )
-                return SyncQueueEntry.from_redis_mapping(raw)
+                queued = SyncQueueEntry.from_redis_mapping(raw)
+                if queued.status != SyncStatus.PROCESSING or await self._runs_again(redis, queued):
+                    logger.debug("enqueue_sync dedup: path=%s already queued as id=%s", document_path, existing_id)
+                    return queued
+                return await self.enqueue_sync(document_path, reason)  # its work has just ended
             # Stale secondary key — entry hash was pruned; fall through.
             await redis.delete(path_key)
 
-        entry = SyncQueueEntry(
-            id=str(uuid.uuid4()),
-            document_path=document_path,
-            reason=reason,
-        )
+        entry = SyncQueueEntry(id=str(uuid.uuid4()), document_path=document_path, reason=reason)
         pipe = redis.pipeline()
         pipe.hset(self._entry_key(entry.id), mapping=entry.to_redis_mapping())
         pipe.zadd(_PENDING_KEY, {entry.id: self._priority_score(reason)})
         pipe.set(path_key, entry.id)
         await pipe.execute()
-        logger.info(
-            "enqueued sync: path=%s reason=%s id=%s",
-            document_path,
-            reason.value,
-            entry.id,
-        )
+        logger.info("enqueued sync: path=%s reason=%s id=%s", document_path, reason.value, entry.id)
         return entry
+
+    async def _runs_again(self, redis: Any, entry: SyncQueueEntry) -> bool:
+        """Ask for one more run of a document in work, whose newest content may not have been read (#21781).
+
+        Its end takes the note away after it has set the final status. So if the entry is still in work after the
+        note is written, its end will find it; if not, whoever takes the note away queues the document again.
+        """
+        note = _AGAIN_KEY_PREFIX + entry.document_path
+        await redis.set(note, entry.id)
+        raw = await redis.hgetall(self._entry_key(entry.id))
+        if raw and SyncQueueEntry.from_redis_mapping(raw).status in (SyncStatus.PROCESSING, SyncStatus.PENDING):
+            return True
+        return not await redis.delete(note)
+
+    async def _queue_again_if_asked(self, redis: Any, path: str) -> None:
+        if await redis.delete(_AGAIN_KEY_PREFIX + path):
+            await self.enqueue_sync(path, SyncReason.CONTENT_CHANGED)
 
     async def get_next_pending(self) -> SyncQueueEntry | None:
         """Return the highest-priority pending entry without dequeuing it.
@@ -330,6 +339,8 @@ class DocumentSyncQueue:
         if path:
             pipe.delete(self._pending_path_key(path))
         await pipe.execute()
+        if path:
+            await self._queue_again_if_asked(redis, path)
 
     async def mark_failed(self, entry_id: str, error_msg: str) -> SyncQueueEntry:
         """Record a failure; requeue if under :data:`MAX_ATTEMPTS`, else park.
@@ -354,12 +365,7 @@ class DocumentSyncQueue:
             # Terminal failure — free the dedup key so the path can be
             # re-enqueued by a future edit (#5080).
             pipe.delete(self._pending_path_key(entry.document_path))
-            logger.error(
-                "sync entry %s permanently failed after %d attempts: %s",
-                entry_id,
-                entry.attempts,
-                error_msg,
-            )
+            logger.error("sync entry %s permanently failed after %d attempts: %s", entry_id, entry.attempts, error_msg)
         else:
             # Re-queue with the same priority class so it retries ahead of
             # lower-priority work.
@@ -374,6 +380,8 @@ class DocumentSyncQueue:
                 error_msg,
             )
         await pipe.execute()
+        if entry.status == SyncStatus.FAILED:
+            await self._queue_again_if_asked(redis, entry.document_path)
         return entry
 
     # ------------------------------------------------------------------
@@ -550,8 +558,6 @@ class SyncQueueWorker:
 
     async def run(self) -> None:
         """Process entries until stopped.  Intended to be scheduled as a task."""
-        import asyncio
-
         self._running = True
         logger.info("SyncQueueWorker started")
         try:

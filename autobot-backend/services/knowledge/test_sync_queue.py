@@ -228,6 +228,49 @@ class TestPathDedup:
         assert second.id != first.id
 
 
+class TestEditedWhileInWork:
+    """#21781: a document that changes while it is indexed is indexed once more, with its newest content."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("end", ["done", "failed"])
+    async def test_it_is_queued_again_when_the_work_ends(self, queue: DocumentSyncQueue, end: str) -> None:
+        first = await queue.enqueue_sync("a.md", SyncReason.MANUAL)
+        for _ in range(MAX_ATTEMPTS if end == "failed" else 1):
+            assert (await queue.claim_next_pending()).id == first.id
+            same = [await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED) for _ in range(2)]
+            assert [entry.id for entry in same] == [first.id] * 2
+            await (queue.mark_failed(first.id, "boom") if end == "failed" else queue.mark_done(first.id))
+
+        again = await queue.claim_next_pending()
+        assert again is not None and again.id != first.id and again.document_path == "a.md"
+        await queue.mark_done(again.id)
+        assert (await queue.stats())["pending"] == 0, "two edits need one more run, not two"
+
+    @pytest.mark.asyncio
+    async def test_an_edit_before_the_work_begins_needs_no_second_run(self, queue: DocumentSyncQueue) -> None:
+        first = await queue.enqueue_sync("a.md", SyncReason.MANUAL)
+        await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
+        await queue.claim_next_pending()
+        await queue.mark_done(first.id)
+        assert (await queue.stats())["pending"] == 0
+
+    @pytest.mark.asyncio
+    async def test_work_that_ends_during_the_request_loses_no_edit(self, queue: DocumentSyncQueue, monkeypatch) -> None:
+        """The end comes after the request saw the document in work and before it left its note."""
+        first = await queue.enqueue_sync("a.md", SyncReason.MANUAL)
+        await queue.claim_next_pending()
+        ask = queue._runs_again
+
+        async def ended_meanwhile(redis, entry):
+            await queue.mark_done(first.id)
+            return await ask(redis, entry)
+
+        monkeypatch.setattr(queue, "_runs_again", ended_meanwhile)
+        again = await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
+        assert again.id != first.id and again.status == SyncStatus.PENDING
+        assert (await queue.stats())["pending"] == 1
+
+
 # ---------------------------------------------------------------------------
 # State transitions
 # ---------------------------------------------------------------------------
