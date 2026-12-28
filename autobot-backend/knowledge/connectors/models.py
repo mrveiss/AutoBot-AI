@@ -119,7 +119,7 @@ class ConnectorStatus:
 
 
 class SourceLeftOut(Exception):
-    """Raised by ``fetch_content`` for a source that must not be taken in: a decision, not a failure (#24146)."""
+    """Raised for a source that must not be taken in, when it is read or stored: a decision, not a failure (#24146)."""
 
 
 @dataclass

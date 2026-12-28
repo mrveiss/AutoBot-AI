@@ -15,6 +15,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from knowledge.category_quarantine import rebuild_category_quarantine_index
 from services.category_stale_ids_proposals import propose_stale_category_ids_logged
+from services.connector_key_proposals import propose_key_removal
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -116,6 +117,7 @@ async def _adopt_then_backfill(kb) -> None:
         "rebuilding the category quarantine index": lambda: rebuild_category_quarantine_index(kb.redis()),  # #21957
         # #22223: proposes only; removal waits for a human
         "proposing stale category ids": lambda: propose_stale_category_ids_logged(kb.redis()),
+        "proposing the removal of stored private keys": propose_key_removal,  # #24170: proposes only, too
     }
     for what, step in steps.items():
         try:

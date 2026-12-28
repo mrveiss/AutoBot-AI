@@ -53,6 +53,7 @@ from knowledge.connectors.models import (
     ConnectorConfig,
     ContentResult,
     SourceInfo,
+    SourceLeftOut,
     SyncResult,
 )
 from knowledge.connectors.registry import ConnectorRegistry
@@ -385,6 +386,9 @@ class ExternalConnectorAdapter(AbstractConnector):
         try:
             await self._ingest_content(content)
             result.added += 1
+        except SourceLeftOut as left_out:
+            self.logger.warning("A record of stream %s is left out: %s", stream_name, left_out)
+            result.sources_left_out += 1
         except Exception as exc:
             self.logger.error("Record ingestion failed for stream %s: %s", stream_name, exc)
             result.errors.append("stream=%s: %s" % (stream_name, exc))

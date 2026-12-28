@@ -26,7 +26,7 @@ from autobot_shared.datetime_utils import datetime_now
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.time_utils import parse_utc_iso
-from knowledge.connectors.claim import settle_stored_source, writing_for
+from knowledge.connectors.claim import leave_out_key_material, settle_stored_source, writing_for
 from knowledge.connectors.job_state import job_key
 from knowledge.connectors.models import (
     ChangeInfo,
@@ -503,6 +503,7 @@ class AbstractConnector(SyncMarks, ABC):
         if not (text := content.content).strip():
             self.logger.debug("Skipping empty content for source %s", content.source_id)
             return "empty"
+        await leave_out_key_material(text, content.source_id)
 
         with writing_for(ingest_metadata, content.source_id) as fact_id:  # #16693 / #18122: owner and id
             stored = await kb.store_fact(text, ingest_metadata, fact_id=fact_id)

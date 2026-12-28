@@ -35,6 +35,7 @@ from knowledge.connectors.models import (
     ConnectorConfig,
     ContentResult,
     SourceInfo,
+    SourceLeftOut,
     SyncResult,
 )
 from knowledge.connectors.registry import ConnectorRegistry
@@ -166,6 +167,9 @@ async def _ingest_results_to_kb(
                 sync_result.duplicates += 1
             elif status != "empty":
                 sync_result.added += 1
+        except SourceLeftOut as left_out:
+            logger.warning("web_crawler: %s is left out: %s", fetch_result.url, left_out)
+            sync_result.sources_left_out += 1
         except Exception as exc:
             logger.error("Ingest failed for %s: %s", fetch_result.url, exc)
             sync_result.errors.append("%s: %s" % (fetch_result.url, exc))
