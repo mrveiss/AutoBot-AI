@@ -16,7 +16,7 @@ import os
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import ClassVar, FrozenSet, List
+from typing import Any, Callable, ClassVar, FrozenSet, List
 
 from pydantic import Field
 from pydantic_settings import SettingsConfigDict
@@ -26,6 +26,11 @@ from autobot_shared.env_registry_tls import DEFAULT_TLS_CERT_DIR, DEFAULT_TLS_RE
 from autobot_shared.secret_redaction import RedactedReprMixin
 from autobot_shared.ssot_paths import ssot_env_file, ssot_project_root
 from autobot_shared.ssot_ssh import SSHIdentitySettings
+
+
+def _in_ca_dir(name: str) -> Callable[[dict[str, Any]], str]:
+    """Default of a CA file's path: under the configured ``cert_dir``, wherever that points (#19772)."""
+    return lambda settings: f"{settings['cert_dir'] or DEFAULT_TLS_CERT_DIR}/ca/{name}"
 
 
 class TLSMode(str, Enum):
@@ -81,13 +86,13 @@ class TLSConfig(RedactedReprMixin, SSHIdentitySettings):
     )
 
     ca_cert: str = Field(
-        default=f"{DEFAULT_TLS_CERT_DIR}/ca/ca-cert.pem",
+        default_factory=_in_ca_dir("ca-cert.pem"),
         alias="AUTOBOT_TLS_CA_CERT",
         description="Path to CA certificate",
     )
 
     ca_key: str = Field(
-        default=f"{DEFAULT_TLS_CERT_DIR}/ca/ca-key.pem",
+        default_factory=_in_ca_dir("ca-key.pem"),
         alias="AUTOBOT_TLS_CA_KEY",
         description="Path to CA private key",
     )

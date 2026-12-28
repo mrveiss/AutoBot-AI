@@ -665,6 +665,9 @@ slm_systemd_unit_dir: /etc/systemd/system
 # #19317/#19366: the node's flat TLS directory (server-cert.pem, server-key.pem,
 # ca-cert.pem). Python's home is DEFAULT_TLS_REMOTE_CERT_DIR in
 # autobot_shared/env_registry_tls.py; this is the ONE Ansible spelling of it.
+# #19774: it is also the ONE override. To move a node's TLS files, set it in the inventory (or with -e); no
+# playbook reads AUTOBOT_TLS_REMOTE_CERT_DIR from the environment. backend.env.j2 writes that variable from it,
+# so the backend looks where the playbooks put the files.
 # Plays that do not see group_vars (enable-tls.yml via api/tls.py's static
 # inventory.yml, inline `-i "<ip>,"` runs) fall back per file to
 # `autobot_tls_remote_cert_dir | default('/etc/autobot/certs')`, spelled once

@@ -106,10 +106,14 @@ REAL_MODULES = build_real_modules()
 
 
 @contextlib.contextmanager
-def real_modules_swapped():
-    """Temporarily put the real sqlalchemy/models modules into sys.modules."""
-    saved = {name: sys.modules.get(name) for name in REAL_MODULES}
-    sys.modules.update(REAL_MODULES)
+def real_modules_swapped(modules: dict | None = None):
+    """Temporarily put the real sqlalchemy/models modules into sys.modules.
+
+    ``modules`` is the caller's own :func:`build_real_modules` snapshot; without it, ``REAL_MODULES``.
+    """
+    modules = REAL_MODULES if modules is None else modules
+    saved = {name: sys.modules.get(name) for name in modules}
+    sys.modules.update(modules)
     try:
         yield
     finally:
