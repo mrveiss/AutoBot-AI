@@ -348,7 +348,6 @@ async def _run_sync_background(connector_id: str, incremental: bool) -> None:
         sync_result = None
 
     if sync_result is not None and await record_last_sync(instance, _connector_key(connector_id), sync_result):
-
         completed_at = sync_result.completed_at
         duration_seconds = None
         if completed_at is not None:
@@ -366,6 +365,7 @@ async def _run_sync_background(connector_id: str, incremental: bool) -> None:
             "duration_seconds": duration_seconds,
             "sources_total": sync_result.sources_total,
             "sources_done": sync_result.sources_done,
+            "sources_left_out": sync_result.sources_left_out,
         }
         await _append_history(connector_id, history_entry)
 
