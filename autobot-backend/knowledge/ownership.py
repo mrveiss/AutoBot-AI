@@ -633,9 +633,9 @@ class KnowledgeOwnership:
             if await self.check_access(fact_id, user_id, metadata, user_org_id, user_group_ids)
         ]
 
-    async def filter_facts_by_visibility(self, fact_ids: List[str], visibility: VisibilityLevel) -> List[str]:
-        """The facts of *fact_ids* stored with *visibility*, in the same order; no access decision."""
-        return [fid async for fid, meta in self._stored_metadata(fact_ids) if meta.get("visibility") == visibility]
+    async def filter_stored_facts(self, fact_ids: List[str], visibility: VisibilityLevel | None = None) -> List[str]:
+        """The facts of *fact_ids* that have a record, with *visibility* if given, in order; no access decision."""
+        return [f async for f, meta in self._stored_metadata(fact_ids) if visibility in (None, meta.get("visibility"))]
 
     async def get_indexed_facts(
         self, user_id: str, user_org_id: str | None = None, user_group_ids: List[str] | None = None
