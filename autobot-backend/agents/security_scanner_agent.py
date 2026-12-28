@@ -10,6 +10,7 @@ Provides defensive security scanning and analysis capabilities
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
+from agents.nmap_output import parse_open_tcp_ports
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
@@ -228,7 +229,7 @@ class SecurityScannerAgent(StandardizedAgent):
 
             if result["status"] == "success":
                 # Parse nmap output
-                open_ports = self._parse_nmap_output(result["output"])
+                open_ports = parse_open_tcp_ports(result["output"])
 
                 return {
                     "status": "success",
@@ -423,24 +424,6 @@ class SecurityScannerAgent(StandardizedAgent):
 
     # _run_command moved to src/utils/agent_command_helpers.py (Issue #292)
     # Use run_agent_command() directly
-
-    def _parse_nmap_output(self, output: str) -> List[Dict[str, Any]]:
-        """Parse nmap XML output for open ports"""
-        # For simplicity, doing basic text parsing
-        # In production, use python-nmap or parse XML properly
-        open_ports = []
-        lines = output.split("\n")
-        for line in lines:
-            if "open" in line and "/tcp" in line:
-                parts = line.split()
-                if len(parts) >= 3:
-                    port_info = {
-                        "port": parts[0].split("/")[0],
-                        "state": "open",
-                        "service": parts[2] if len(parts) > 2 else "unknown",
-                    }
-                    open_ports.append(port_info)
-        return open_ports
 
     def _parse_nmap_services(self, output: str) -> List[Dict[str, Any]]:
         """Parse nmap service detection output"""
