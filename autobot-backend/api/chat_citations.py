@@ -11,6 +11,7 @@ receives are already filtered to what the message author may read.
 from typing import Any, Dict, List
 
 from api.schemas_chat import Citation
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_logger
 from knowledge.chunk_identity import resolve_chunk_id
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
@@ -43,7 +44,8 @@ async def retrieve_citations(message, knowledge_base, author_id: str | None, ses
     """Search the KB for *message* and build citations from the hits the author may read.
 
     Uses the knowledge_base dependency already on the chat path (no re-retrieval). #16665: hits are
-    filtered to what *author_id* may read; no author means no citations. Never raises.
+    filtered to what *author_id* may read; no author means no citations. A failed search raises
+    ``SearchFailedError`` for the caller to flag (#22373); nothing else raises.
     """
     if not (message.use_knowledge_base and knowledge_base):
         return []
@@ -56,6 +58,8 @@ async def retrieve_citations(message, knowledge_base, author_id: str | None, ses
         if citations:
             logger.debug("[#10548] Attached %d citations to response in session %s", len(citations), session_id)
         return citations
+    except SearchFailedError:
+        raise
     except Exception as _cit_err:
         logger.warning("[#10548] Citation retrieval failed (non-fatal): %s", _cit_err)
         return []
