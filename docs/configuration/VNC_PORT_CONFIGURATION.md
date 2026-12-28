@@ -19,6 +19,13 @@ get `AUTOBOT_VNC_PORT` and `AUTOBOT_VNC_SERVER_PORT` from `autobot-infrastructur
 
 The path of the noVNC page is `AUTOBOT_VNC_CLIENT_PATH` (default `/vnc.html`).
 
+## Login methods
+
+`AUTOBOT_VNC_SECURITY_TYPES` (default `VncAuth,TLSVnc`) is the list a VNC server is started with. The backend, the shell
+scripts and the VNC role all read it. It must name `VncAuth`, and AutoBot refuses a list with a method that asks for no
+password. The role adds `X509Vnc`, because it installs the certificate that method needs. `VNC_SECURITY_TYPE` on the
+control node replaces the role's whole list.
+
 ## Usage in code
 
 ```python

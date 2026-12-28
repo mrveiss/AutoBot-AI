@@ -283,6 +283,19 @@ fi
 : "${AUTOBOT_VNC_WEB_PORT:=${AUTOBOT_VNC_PORT}}"
 : "${AUTOBOT_VNC_SERVER_HOST:=${AUTOBOT_BACKEND_HOST}}"
 : "${AUTOBOT_VNC_SERVER_PORT:=5901}"
+# Login methods of a VNC server (TigerVNC -SecurityTypes); home: autobot_shared/ssot_vnc.py (#13148).
+: "${AUTOBOT_VNC_SECURITY_TYPES:=VncAuth,TLSVnc}"
+# The same rule as there: VncAuth is named, and no method that asks for no password (None, TLSNone, X509None).
+case ",${AUTOBOT_VNC_SECURITY_TYPES}," in
+    *[Nn][Oo][Nn][Ee],* | *[!A-Za-z0-9,]*) _vnc_types_ok=false ;;
+    *,VncAuth,*) _vnc_types_ok=true ;;
+    *) _vnc_types_ok=false ;;
+esac
+if [ "$_vnc_types_ok" = false ]; then
+    echo "FATAL: AUTOBOT_VNC_SECURITY_TYPES must name VncAuth and no type without a password, got '${AUTOBOT_VNC_SECURITY_TYPES}'" >&2
+    return 1 2>/dev/null || exit 1
+fi
+unset _vnc_types_ok
 
 # NodeSource: the base URL and the Node major each have one home (#19662). The major is
 # the repo-root .nvmrc; a checkout that does not ship it leaves NODE_MAJOR unset and the
@@ -303,7 +316,8 @@ export AUTOBOT_BACKEND_HOST AUTOBOT_FRONTEND_HOST AUTOBOT_NPU_WORKER_HOST \
     AUTOBOT_API_TIMEOUT \
     AUTOBOT_NOVNC_PATH NETWORK_SUBNET \
     AUTOBOT_SSH_KEY AUTOBOT_SSH_USER AUTOBOT_SLM_NODE_ID \
-    AUTOBOT_VNC_WEB_HOST AUTOBOT_VNC_WEB_PORT AUTOBOT_VNC_SERVER_HOST AUTOBOT_VNC_SERVER_PORT
+    AUTOBOT_VNC_WEB_HOST AUTOBOT_VNC_WEB_PORT AUTOBOT_VNC_SERVER_HOST AUTOBOT_VNC_SERVER_PORT \
+    AUTOBOT_VNC_SECURITY_TYPES
 
 # ssot_load_env_files FILE... -- load more env files after this library. .env.base ships its
 # hosts blank, to be filled per deployment: a blank AUTOBOT_*_HOST keeps the address already

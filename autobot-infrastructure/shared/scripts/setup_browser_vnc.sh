@@ -69,7 +69,7 @@ echo "  Cleanup complete"
 echo "[4/7] Starting VNC server on display :1 (VncAuth)..."
 run_on_browser_vm "/usr/bin/vncserver :1 \
     -localhost no \
-    -SecurityTypes VncAuth,TLSVnc \
+    -SecurityTypes ${AUTOBOT_VNC_SECURITY_TYPES} \
     -rfbport ${AUTOBOT_VNC_SERVER_PORT} \
     -geometry 1920x1080 \
     -depth 24"

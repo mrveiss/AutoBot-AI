@@ -110,7 +110,11 @@ novnc_install_root: "/opt/noVNC-{{ novnc_version }}"
 #
 # VncAuth on the raw RFB hop is safe here: websockify terminates TLS for the
 # browser (see vnc-websockify.service.j2) and connects to VNC over loopback.
-vnc_security_type: "{{ lookup('env', 'VNC_SECURITY_TYPE') | default('VncAuth,TLSVnc,X509Vnc', true) }}"
+#
+# The list has one home, AUTOBOT_VNC_SECURITY_TYPES (autobot_shared/ssot_vnc.py, #13148). X509Vnc comes on top here
+# and only here, because this role installs the certificate it needs. VNC_SECURITY_TYPE replaces the whole list.
+vnc_shared_security_types: "{{ lookup('env', 'AUTOBOT_VNC_SECURITY_TYPES') | default('VncAuth,TLSVnc', true) }}"
+vnc_security_type: "{{ lookup('env', 'VNC_SECURITY_TYPE') | default(vnc_shared_security_types ~ ',X509Vnc', true) }}"
 vnc_always_shared: "{{ lookup('env', 'VNC_ALWAYS_SHARED') | default('0', true) }}"
 
 # #13060: dedicated VNC keypair, read by BOTH the X509Vnc security type (Xvnc,

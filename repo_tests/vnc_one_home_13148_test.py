@@ -1,0 +1,88 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The noVNC pin and the VNC login methods have one home each (#13148).
+
+Both were kept in step by hand. A copy that cannot read its home is held equal to it here: Compose replaces ``${...}``
+before the container sees it, and a unit file is no template.
+"""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+from pydantic import ValidationError
+from repo_tests._paths import repo_root
+
+from autobot_shared.ssot_vnc import VncSettings
+from tools.lint._comment_syntax import code_lines
+
+_ROOT = repo_root()
+_ROLE = "autobot-slm-backend/ansible/roles/vnc/defaults/main.yml"
+_COMPOSE = "autobot-infrastructure/shared/docker/compose/docker-compose.playwright-vnc.yml"
+_SCRIPTS = "autobot-infrastructure/shared/scripts"
+_DEFAULT = VncSettings.model_fields["vnc_security_types"].default
+#: Every file that starts a VNC server or configures one, and how the login methods stand there.
+_STARTS = {
+    "autobot-backend/api/vnc_manager.py": "config.misc.vnc_security_types",
+    f"{_SCRIPTS}/setup_browser_vnc.sh": "-SecurityTypes ${AUTOBOT_VNC_SECURITY_TYPES} ",
+    f"{_SCRIPTS}/utilities/start-isolated-vnc.sh": "-SecurityTypes ${AUTOBOT_VNC_SECURITY_TYPES} ",
+    f"{_SCRIPTS}/utilities/fix-vnc-desktop.sh": "-SecurityTypes ${AUTOBOT_VNC_SECURITY_TYPES} ",
+    f"{_SCRIPTS}/infrastructure/deploy_browser_vnc_services.sh": "-SecurityTypes ${AUTOBOT_VNC_SECURITY_TYPES}|",
+    "autobot-slm-backend/ansible/roles/vnc/templates/vnc-config.j2": "SecurityTypes={{ vnc_security_type }}",
+    # Copies of the default: the deploy script above puts the configured list into the installed unit.
+    f"{_SCRIPTS}/infrastructure/browser-vnc.service": f"-SecurityTypes {_DEFAULT} ",
+    f"{_SCRIPTS}/lib/ssot-config.sh": f': "${{AUTOBOT_VNC_SECURITY_TYPES:={_DEFAULT}}}"',
+    _ROLE: f"lookup('env', 'AUTOBOT_VNC_SECURITY_TYPES') | default('{_DEFAULT}', true)",
+    ".env.example": f"AUTOBOT_VNC_SECURITY_TYPES={_DEFAULT}",
+}
+
+
+def _text(rel: str) -> str:
+    return (_ROOT / rel).read_text(encoding="utf-8")
+
+
+def _novnc_pins(compose: str) -> tuple[set[str], set[str]]:
+    """Every noVNC version and archive checksum the Compose file names."""
+    versions = re.findall(r"tags/v([\d.]+)\.tar\.gz|/opt/noVNC-([\d.]+)", compose)
+    return {a or b for a, b in versions}, set(re.findall(r"\b([0-9a-f]{64})\s+/tmp/novnc", compose))
+
+
+def test_the_compose_file_installs_the_novnc_release_the_role_pins() -> None:
+    role = _text(_ROLE)
+    version = re.search(r'^novnc_version: "([\d.]+)"$', role, re.MULTILINE).group(1)
+    checksum = re.search(r"^novnc_archive_sha256: ([0-9a-f]{64})$", role, re.MULTILINE).group(1)
+    assert _novnc_pins(_text(_COMPOSE)) == ({version}, {checksum})
+
+
+def test_a_version_left_behind_is_seen() -> None:
+    old = "tags/v1.6.0.tar.gz\necho '" + "a" * 64 + "  /tmp/novnc.tar.gz'\nln -sfn /opt/noVNC-1.7.0 /opt/novnc\n"
+    assert _novnc_pins(old) == ({"1.6.0", "1.7.0"}, {"a" * 64})
+
+
+@pytest.mark.parametrize(("rel", "expected"), _STARTS.items(), ids=list(_STARTS))
+def test_each_place_takes_the_login_methods_from_their_home(rel: str, expected: str) -> None:
+    assert _text(rel).count(expected) == 1
+
+
+@pytest.mark.parametrize("rel", [rel for rel, expected in _STARTS.items() if _DEFAULT not in expected])
+def test_no_place_that_reads_the_home_names_a_method_itself(rel: str) -> None:
+    code = "\n".join(line.text for line in code_lines(_ROOT / rel))
+    assert not re.search(r"SecurityTypes[=\s\"',]+(VncAuth|TLS|X509|None|VeNCrypt)", code)
+
+
+@pytest.mark.parametrize(
+    "types", ["None", "VncAuth,None", "VncAuth,TLSNone", "VncAuth,x509none", "TLSVnc", "VncAuth, TLSVnc", "VncAuth;id"]
+)
+def test_a_list_that_asks_for_no_password_is_refused(types: str, monkeypatch) -> None:
+    monkeypatch.setenv("AUTOBOT_VNC_SECURITY_TYPES", types)
+    with pytest.raises(ValidationError):
+        VncSettings()
+
+
+@pytest.mark.parametrize(("given", "used"), [("TLSVnc,VncAuth,X509Vnc", "TLSVnc,VncAuth,X509Vnc"), (" ", _DEFAULT)])
+def test_a_list_with_a_password_is_taken_and_a_blank_one_is_the_default(given: str, used: str, monkeypatch) -> None:
+    monkeypatch.setenv("AUTOBOT_VNC_SECURITY_TYPES", given)
+    assert VncSettings().vnc_security_types == used

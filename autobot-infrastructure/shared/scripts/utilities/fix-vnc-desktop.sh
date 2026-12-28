@@ -6,6 +6,13 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    exit 1
+}
+
 # #14036: resolve the VNC user ONCE, here, in the shell.
 #
 # The unit heredocs below are quoted (<< 'EOF'), which disables parameter
@@ -99,7 +106,7 @@ User=${VNC_USER}
 Group=${VNC_USER}
 Environment=HOME=/home/${VNC_USER}
 WorkingDirectory=/home/${VNC_USER}
-ExecStart=/usr/bin/tigervncserver -fg -geometry 1920x1080 -depth 24 -SecurityTypes VncAuth -passwd ${VNC_HOME}/.vnc/passwd -xstartup ${VNC_HOME}/.vnc/xstartup :1
+ExecStart=/usr/bin/tigervncserver -fg -geometry 1920x1080 -depth 24 -SecurityTypes ${AUTOBOT_VNC_SECURITY_TYPES} -passwd ${VNC_HOME}/.vnc/passwd -xstartup ${VNC_HOME}/.vnc/xstartup :1
 ExecStop=/usr/bin/tigervncserver -kill :1
 Restart=on-failure
 RestartSec=5

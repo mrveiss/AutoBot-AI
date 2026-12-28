@@ -1,0 +1,43 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""What a VNC server of this project accepts as a login: one home for every place that starts one (#13148).
+
+Python reads ``config.misc.vnc_security_types``; shell scripts get the same setting from
+``autobot-infrastructure/shared/scripts/lib/ssot-config.sh``, and the Ansible role ``vnc`` reads it on the control
+node. ``repo_tests/vnc_one_home_13148_test.py`` holds the copies of the default together.
+"""
+
+from __future__ import annotations
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings
+
+#: The type whose password file ``vncpasswd`` writes, and the only one the desktop proxy can answer.
+_PROXY_LOGIN = "VncAuth"
+
+
+class VncSettings(BaseSettings):
+    """The ``config.misc.vnc_security_types`` field."""
+
+    #: TigerVNC's ``-SecurityTypes``: ``TLSVnc`` is the same password inside an encrypted connection.
+    vnc_security_types: str = Field(default="VncAuth,TLSVnc", alias="AUTOBOT_VNC_SECURITY_TYPES")
+
+    @field_validator("vnc_security_types", mode="before")
+    @classmethod
+    def _blank_is_the_default(cls, value: object) -> object:
+        """A blank setting reads as unset, as it does in the shell library and in the role."""
+        blank = isinstance(value, str) and not value.strip()
+        return cls.model_fields["vnc_security_types"].default if blank else value
+
+    @field_validator("vnc_security_types")
+    @classmethod
+    def _asks_for_a_password(cls, value: str) -> str:
+        """Refuse a list that lets anybody in (``None``, ``TLSNone``, ``X509None``) or locks the proxy out."""
+        types = value.split(",")
+        if _PROXY_LOGIN not in types or any(not name.isalnum() or name.lower().endswith("none") for name in types):
+            raise ValueError(
+                f"AUTOBOT_VNC_SECURITY_TYPES must name {_PROXY_LOGIN} and no type without a password, got {value!r}"
+            )
+        return value

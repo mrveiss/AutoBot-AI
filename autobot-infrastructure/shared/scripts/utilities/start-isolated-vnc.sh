@@ -9,6 +9,13 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    exit 1
+}
+
 # Verify VNC password exists
 if [ ! -f "$HOME/.vnc/passwd" ]; then
     echo "VNC password not set. Run 'vncpasswd' first."
@@ -32,7 +39,7 @@ env -i \
     vncserver :2 \
     -geometry 1920x1080 \
     -depth 24 \
-    -SecurityTypes VncAuth,TLSVnc \
+    -SecurityTypes ${AUTOBOT_VNC_SECURITY_TYPES} \
     -localhost no
 
 echo "VNC server started on display :2 (password-protected)"
