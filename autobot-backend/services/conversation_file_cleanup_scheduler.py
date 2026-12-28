@@ -7,6 +7,8 @@
 A deleted file waits for its retention time before its removal is proposed. The start of the server and the next
 deletion raise proposals too, but a server that runs on with no deletion would never come to it. A proposal only
 asks: a person decides in the Approvals inbox, and nothing here approves or removes.
+
+The same sweep raises the one request to charge older agent-written files to the owners of their conversations (#21123).
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from fastapi import FastAPI
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.poll_loop_scheduler import PollLoopScheduler
+from services.conversation_file_quota_owner_action import propose_quota_owners_logged  # registers its executor
 
 logger = get_logger(__name__)
 
@@ -45,6 +48,7 @@ class ConversationFileCleanupScheduler(PollLoopScheduler):
 
         # Two workers can both sweep: a unique index lets one pending proposal per file through.
         await propose_due_cleanups_logged(manager)
+        await propose_quota_owners_logged(manager)
 
 
 async def start_conversation_file_cleanup_scheduler(app: FastAPI) -> None:

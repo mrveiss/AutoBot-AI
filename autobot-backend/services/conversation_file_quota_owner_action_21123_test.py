@@ -1,0 +1,226 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Older agent-written files are charged to the owner of their conversation only after a person said yes (#21123).
+
+Real SQLite with the real schema, the real proposer, gate and executor. The approval session is a fake that keeps
+what was added, and the owners of the conversations are a dictionary.
+"""
+
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+import conversation_file_quota as quota
+from conversation_file_manager import ConversationFileManager
+from models.approval import Approval, ApprovalComment
+from security.session_owner_errors import SessionOwnerUnreadable
+from services import conversation_file_cleanup_scheduler as scheduler
+from services import conversation_file_quota_owner_action as action
+from services.approval_execution import action_needs_elevated_approver, is_server_only_action
+from services.approval_gate_service import ApprovalGateService
+from services.kb_cleanup_proposals import BLOCKING_STATUSES
+from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
+from testkit.fake_approval_session import ApprovalClaimSession
+from testkit.fake_result import FakeResult
+
+pytestmark = pytest.mark.asyncio
+
+_UNREADABLE = object()
+
+
+class _Session(ApprovalClaimSession):
+    """Also answers the question which requests stand already."""
+
+    async def execute(self, statement, params=None, **kw):
+        columns = [c.key for c in statement.selected_columns] if getattr(statement, "is_select", False) else []
+        if columns != ["context"]:
+            return await super().execute(statement, params, **kw)
+        return FakeResult([a.context for a in _requests(self) if a.status in BLOCKING_STATUSES])
+
+
+def _requests(session) -> list[Approval]:
+    return [o for o in session.added if isinstance(o, Approval)]
+
+
+class _Chats:
+    """The owners of the conversations, as the chat files record them."""
+
+    def __init__(self, owners: dict) -> None:
+        self.owners = owners
+
+    async def get_session_owner(self, session_id: str):
+        owner = self.owners.get(session_id)
+        if owner is _UNREADABLE:
+            raise SessionOwnerUnreadable(session_id)
+        return owner
+
+
+@pytest.fixture
+async def world(tmp_path, monkeypatch, approval_chain):  # noqa: F811
+    manager = ConversationFileManager(storage_dir=tmp_path / "storage", db_path=tmp_path / "files.db")
+    manager._initialize_schema()
+    manager._invalidate_session_cache = AsyncMock()
+    session = _Session()
+    seen = SimpleNamespace(manager=manager, session=session, chain=approval_chain, audit=[], audit_ok=True)
+    seen.owners = {"s-a": "alice", "s-b": "bob", "s-c": None, "s-d": _UNREADABLE}
+
+    @asynccontextmanager
+    async def opened():
+        yield session
+
+    async def attempt(operation, **fields):
+        seen.audit.append((operation, "attempted", fields))
+        return SimpleNamespace(operation=operation) if seen.audit_ok else None
+
+    async def outcome(event, result, failure=None, details=None):
+        seen.audit.append((event.operation, result, failure or details))
+        return True
+
+    approval_chain.capture_audit(f"{action.__name__}.audit_log", "services.kb_cleanup_proposals.audit_log")
+    monkeypatch.setattr("services.approval_execution._DECLINED_HANDLERS", {})
+    monkeypatch.setattr(action, "ChatHistoryManager", lambda: _Chats(seen.owners))
+    monkeypatch.setattr(action, "record_control_attempt", attempt)
+    monkeypatch.setattr(action, "record_control_outcome", outcome)
+    monkeypatch.setattr("conversation_file_manager.get_conversation_file_manager", AsyncMock(return_value=manager))
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: opened)
+    action.register_quota_owner_assign()
+    return seen
+
+
+async def _sql(manager, sql, args=()):
+    connection = await manager._get_async_db_connection()
+    try:
+        async with connection.execute(sql, args) as cursor:
+            rows = await cursor.fetchall()
+        await connection.commit()
+        return [tuple(row) for row in rows]
+    finally:
+        await connection.close()
+
+
+async def _older_files(world) -> None:
+    """Files as they were stored before #20678: none of them names who is charged."""
+    manager = world.manager
+    await manager.create_file("s-a", "a1.txt", "x" * 10, created_by="scribe", metadata={"agent_name": "scribe"})
+    await manager.create_file("s-a", "a2.txt", "y" * 5, created_by="agent")  # by the tool, which names no agent
+    await manager.create_file("s-b", "b.txt", "z" * 20, created_by="scribe", metadata={"agent_name": "scribe"})
+    await manager.create_file("s-c", "c.txt", "c" * 7, created_by="scribe", metadata={"agent_name": "scribe"})
+    await manager.create_file("s-d", "d.txt", "d" * 7, created_by="scribe", metadata={"agent_name": "scribe"})
+    await manager.create_file("s-a", "mine.txt", "m" * 3, created_by="alice", file_type="created")
+    await manager.add_file("s-a", b"uploaded", "up.txt", uploaded_by="agent")  # a person of that name
+    await _sql(manager, "UPDATE conversation_files SET quota_owner = NULL")
+
+
+async def _charged(world) -> dict:
+    rows = await _sql(world.manager, "SELECT original_filename, quota_owner FROM conversation_files")
+    return {name: owner for name, owner in rows if owner is not None}
+
+
+async def _decide(world, decision: str):
+    service = ApprovalGateService(world.session)
+    decide = getattr(service, decision)
+    await decide(world.session.approval.id, decided_by="root", author_type="human", comment=None)
+
+
+async def test_the_request_names_the_files_of_agents_with_their_owner_and_changes_nothing(world):
+    await _older_files(world)
+
+    assert await action.propose_quota_owners(world.manager)
+
+    request = world.session.approval
+    assert (request.status, request.approval_type) == ("pending", "destructive_action")
+    assert request.context == {"action": action.ACTION, "files": 3, "owners": {"s-a": "alice", "s-b": "bob"}}
+    assert "3 files in 2 conversations." in request.description
+    assert "2 files in conversations without a known owner stay as they are." in request.description
+    assert "- alice: 15 B more" in request.description and "- bob: 20 B more" in request.description
+    assert "- s-b: 1 by scribe, 20 B, charged to bob" in request.description
+    assert await _charged(world) == {}, "asking changes nothing"
+    assert world.chain.operations == ["conversation_file.quota_owner_proposed"]
+
+
+async def test_an_owner_who_would_be_over_the_limit_is_pointed_out(world, monkeypatch):
+    await _older_files(world)
+    monkeypatch.setattr(quota, "USER_QUOTA_BYTES", 18)
+    await action.propose_quota_owners(world.manager)
+    lines = world.session.approval.description.splitlines()
+    assert [line for line in lines if "over the limit" in line] == [
+        "- bob: 20 B more (over the limit then: nothing new can be stored until files are deleted)"
+    ]
+
+
+async def test_nobody_is_asked_twice_and_a_refusal_stands(world):
+    await _older_files(world)
+    assert await action.propose_quota_owners(world.manager)
+    assert await action.propose_quota_owners(world.manager) is None
+    await _decide(world, "reject")
+    assert await action.propose_quota_owners(world.manager) is None
+    assert len(_requests(world.session)) == 1
+    assert await _charged(world) == {}
+    assert ("conversation_file.quota_owner_assign", "denied") in [(o, k["result"]) for o, k in world.chain.audited]
+
+
+async def test_a_yes_charges_the_files_of_the_agents_and_no_others(world):
+    await _older_files(world)
+    await action.propose_quota_owners(world.manager)
+    await _decide(world, "approve")
+
+    assert await _charged(world) == {"a1.txt": "alice", "a2.txt": "alice", "b.txt": "bob"}
+    writers = await _sql(world.manager, "SELECT DISTINCT uploaded_by FROM conversation_files ORDER BY uploaded_by")
+    assert writers == [("agent",), ("alice",), ("scribe",)], "who wrote a file stays recorded"
+    assert [(operation, result) for operation, result, _ in world.audit] == [
+        ("conversation_file.quota_owner_assign", "attempted"),
+        ("conversation_file.quota_owner_assign", "success"),
+    ]
+    assert world.audit[0][2]["user_id"] == "root"
+    comments = [o.body for o in world.session.added if isinstance(o, ApprovalComment)]
+    assert any("3 files in 2 conversations are charged" in body for body in comments)
+
+
+async def test_a_conversation_with_another_owner_since_is_left_out(world):
+    await _older_files(world)
+    await action.propose_quota_owners(world.manager)
+    world.owners["s-b"] = "carol"
+    await _decide(world, "approve")
+    assert await _charged(world) == {"a1.txt": "alice", "a2.txt": "alice"}
+
+
+async def test_more_files_than_were_approved_change_nothing(world):
+    await _older_files(world)
+    await action.propose_quota_owners(world.manager)
+    await world.manager.create_file("s-b", "new.txt", "n", created_by="scribe", metadata={"agent_name": "scribe"})
+    await _sql(world.manager, "UPDATE conversation_files SET quota_owner = NULL")
+    await _decide(world, "approve")
+    assert await _charged(world) == {}
+    assert world.audit[-1][:2] == ("conversation_file.quota_owner_assign", "failed")
+
+
+async def test_without_an_audit_entry_nothing_is_changed(world):
+    await _older_files(world)
+    await action.propose_quota_owners(world.manager)
+    world.audit_ok = False
+    await _decide(world, "approve")
+    assert await _charged(world) == {}
+
+
+async def test_files_that_already_name_an_owner_raise_no_request(world):
+    await world.manager.create_file(
+        "s-a", "a.txt", "x", created_by="scribe", metadata={"agent_name": "scribe"}, quota_owner="alice"
+    )
+    assert await action.propose_quota_owners(world.manager) is None
+    assert _requests(world.session) == []
+
+
+async def test_the_sweep_of_the_server_raises_the_request(world, monkeypatch):
+    await _older_files(world)
+    monkeypatch.setattr("services.scheduler_toggles.is_scheduler_enabled", AsyncMock(return_value=True))
+    app = SimpleNamespace(state=SimpleNamespace(conversation_file_manager=world.manager))
+    await scheduler.ConversationFileCleanupScheduler(app, poll_interval=60)._tick()
+    assert world.session.approval.context["action"] == action.ACTION
+
+
+async def test_only_an_admin_decides_and_no_route_can_create_it(world):
+    assert is_server_only_action(action.ACTION) and action_needs_elevated_approver(action.ACTION)
