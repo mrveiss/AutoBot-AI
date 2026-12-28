@@ -60876,6 +60876,11 @@ export interface components {
             sources_searched: string[];
             /** Total Results */
             total_results: number;
+            /**
+             * Sources Failed
+             * @default []
+             */
+            sources_failed: string[];
         } & {
             [key: string]: unknown;
         };
@@ -70952,6 +70957,8 @@ export interface components {
              * @default 0
              */
             facts_stored: number;
+            /** Not Checked */
+            not_checked?: string[];
         } & {
             [key: string]: unknown;
         };
@@ -72290,6 +72297,11 @@ export interface components {
              * @default 0
              */
             items_stored: number;
+            /**
+             * Items Failed
+             * @default 0
+             */
+            items_failed: number;
             /**
              * Parsed Count
              * @default 0

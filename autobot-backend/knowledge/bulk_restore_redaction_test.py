@@ -47,6 +47,9 @@ class _RestoreFakeKB(FactsMixin, BulkOperationsMixin):
     async def _check_for_duplicates(self, content, metadata, **_kwargs):
         return None
 
+    async def _fact_to_replace(self, _fact_id):
+        return None
+
 
 async def _restore(content: str, fact_id: str) -> tuple[dict, dict]:
     """Run the restore, the persisted fact being what store_fact handed to the vectorizer."""
