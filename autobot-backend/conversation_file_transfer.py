@@ -72,6 +72,11 @@ async def _to_shared(info: Dict, target_path: str | None) -> Dict[str, str]:
     return {"file_id": info["file_id"], "destination": "shared", "path": path, "sent_sha256": sent}
 
 
+def _decode_and_hash(raw: bytes) -> tuple[str, str]:
+    """The text as a text-mode read gives it (newlines), and the SHA-256 of the raw bytes."""
+    return io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8").read(), hashlib.sha256(raw).hexdigest()
+
+
 async def _to_knowledge_base(
     info: Dict, tags: List[str] | None, user_id: str | None, owner_id: str | None
 ) -> Dict[str, str]:
@@ -83,7 +88,7 @@ async def _to_knowledge_base(
     try:
         async with aiofiles.open(info["file_path"], "rb") as handle:
             raw = await handle.read()
-        text = io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8").read()  # newlines as a text-mode read gives them
+        text, digest = await asyncio.to_thread(_decode_and_hash, raw)  # up to 50 MiB: not on the loop
     except UnicodeDecodeError:
         raise ValueError("Only text files can be added to the knowledge base")
     if not owner_id:
@@ -102,7 +107,7 @@ async def _to_knowledge_base(
     result = await kb.add_document(text, metadata, info["file_id"])
     if result.get("status") != "success":
         raise RuntimeError(result.get("message") or f"Knowledge base ingest {result.get('status')}")
-    return {"file_id": info["file_id"], "destination": "kb", "sent_sha256": hashlib.sha256(raw).hexdigest()}
+    return {"file_id": info["file_id"], "destination": "kb", "sent_sha256": digest}
 
 
 async def transfer_one(

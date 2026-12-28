@@ -207,7 +207,7 @@ class ConversationFileManager(ConversationFileRouteApi):
         Returns:
             Dict with file information
         """
-        file_content = content.encode("utf-8")
+        file_content = await asyncio.to_thread(content.encode, "utf-8")
         combined_metadata = {"file_type": file_type}
         if metadata:
             combined_metadata.update(metadata)
@@ -315,8 +315,8 @@ class ConversationFileManager(ConversationFileRouteApi):
         Helper for update_file_content (Issue #70).
         """
         file_path = Path(row["file_path"])
-        encoded = content.encode("utf-8")
-        new_hash = self._compute_file_hash(encoded)
+        encoded = await asyncio.to_thread(content.encode, "utf-8")
+        new_hash = await self.hash_content(encoded)
 
         await resize_within_quota(connection, row, len(encoded), new_hash)  # before the write: a refusal writes nothing
         await finish_through_cancel(
@@ -766,7 +766,8 @@ class ConversationFileManager(ConversationFileRouteApi):
         file_hash: str | None = None,
     ) -> Dict[str, Any]:
         """Add a file to the conversation file system; *file_hash* is its SHA-256 if the caller already computed it."""
-        async with self._lock:
+        file_hash = file_hash or await self.hash_content(file_content)
+        async with self._storing_into(session_id):
             file_info = self._prepare_file_info(
                 session_id,
                 file_content,

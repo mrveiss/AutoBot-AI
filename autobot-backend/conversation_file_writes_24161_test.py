@@ -9,6 +9,7 @@ import hashlib
 import os
 import sqlite3
 import threading
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -17,6 +18,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 
 import conversation_file_manager
 import conversation_file_route_api as route_api
+import conversation_file_transfer
 from autobot_shared.generated_file_output import fit_filename, write_atomically
 from conversation_file_manager import ConversationFileManager
 
@@ -202,3 +204,65 @@ def test_a_name_with_surrogate_escapes_is_cut_and_written(tmp_path):
     assert len(os.fsencode(cut)) <= 255 and cut.endswith(".txt")
     write_atomically(tmp_path / cut, "body")
     assert (tmp_path / cut).read_text(encoding="utf-8") == "body"
+
+
+@pytest.mark.parametrize("how", ["add", "copy"])
+@pytest.mark.asyncio
+async def test_a_second_cancel_does_not_interrupt_the_clean_up(manager, tmp_path, monkeypatch, how):
+    source = await _add(manager) if how == "copy" else None
+    held = _stored(tmp_path)
+    writing, cleaning, go = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def stuck(*_args):
+        writing.set()
+        await asyncio.Event().wait()
+
+    connect = manager._get_async_db_connection
+
+    async def slow_rollback():
+        connection = await connect()
+        rollback = connection.rollback
+
+        async def paused():
+            cleaning.set()
+            await go.wait()
+            await rollback()
+
+        connection.rollback = paused
+        return connection
+
+    monkeypatch.setattr(manager, "_insert_file_record", stuck)
+    monkeypatch.setattr(manager, "_get_async_db_connection", slow_rollback)
+    work = asyncio.create_task(manager.copy_file(_SESSION, source) if source else _add(manager))
+    await asyncio.wait_for(writing.wait(), 10)
+    work.cancel()
+    await asyncio.wait_for(cleaning.wait(), 10)
+    work.cancel()
+    go.set()
+    with pytest.raises(asyncio.CancelledError):
+        await work
+    assert _stored(tmp_path) == held
+
+
+@pytest.mark.asyncio
+async def test_whole_files_are_hashed_and_decoded_off_the_event_loop(manager, tmp_path, monkeypatch):
+    loop_thread, seen = threading.get_ident(), []
+
+    def noting(name, real):
+        def wrapper(*args):
+            seen.append((name, threading.get_ident() != loop_thread))
+            return real(*args)
+
+        return wrapper
+
+    kb = SimpleNamespace(add_document=AsyncMock(return_value={"status": "success"}))
+    monkeypatch.setattr(conversation_file_transfer, "get_knowledge_base_async", AsyncMock(return_value=kb))
+    decode = noting("decode", conversation_file_transfer._decode_and_hash)
+    monkeypatch.setattr(conversation_file_transfer, "_decode_and_hash", decode)
+    monkeypatch.setattr(manager, "_compute_file_hash", noting("hash", manager._compute_file_hash))
+    made = (await manager.create_file(_SESSION, "made.txt", "text"))["file_id"]
+    await manager.copy_file(_SESSION, made)
+    await manager.update_file_content(_SESSION, made, "changed")
+    await manager.transfer_files(_SESSION, [made], "kb", copy=True, principal={"username": "a", "user_id": "u-a"})
+    assert [name for name, _off in seen] == ["hash", "hash", "hash", "decode"]
+    assert all(off for _name, off in seen), seen
