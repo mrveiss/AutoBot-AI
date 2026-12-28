@@ -61,6 +61,14 @@
         - backend_gpu_available | bool
         - _gpu_torch_venv.stat.exists
 
+    # The check's own finding counts, also where no install follows. torchcodec is not the backend's torch.
+    - name: "Backend | Count a build that does not import as not importing (#23757)"
+      ansible.builtin.set_fact:
+        backend_venv_imports: false
+      when: >-
+        _gpu_torch_before.stdout | default('')
+        is search('(; torch(vision|audio)? does not import|: torch not installed)')
+
     # vLLM pins another torch (#19682), installed by a provision after this step: an update must not move it off.
     - name: "Backend | Decide whether the CUDA torch install is needed (#23757)"
       ansible.builtin.set_fact:
@@ -116,7 +124,9 @@
         - name: "Backend | Keep what the CUDA torch install left"
           ansible.builtin.set_fact:
             gpu_torch_error: "{{ venv_install_error }}"
-            backend_venv_imports: "{{ venv_imports }}"
+            # A venv put back asks for torch alone: what did not import before the failed install still does not.
+            backend_venv_imports: >-
+              {{ venv_imports | bool and (venv_install_error | length == 0 or backend_venv_imports | bool) }}
 
         # An import refusal only: a download or a full disk is tried again by the next update.
         - name: "Backend | Remember a build that was refused"
@@ -210,6 +220,7 @@
       {%- elif _gpu_torch_before.stdout.startswith('fits') %}unchanged, {{ _gpu_torch_before.stdout }}
       {%- elif 'refused here' in _gpu_torch_before.stdout %}not tried again, {{ _gpu_torch_before.stdout }}
       {%- else %}left as vLLM pins them, {{ _gpu_torch_before.stdout }}{% endif %}
+      {{- '; the backend was not restarted' if not gpu_torch_error and not backend_venv_imports | bool else '' }}
   when:
     - gpu_torch_update | bool
     - backend_gpu_available | default(false) | bool or gpu_torch_error | length > 0
