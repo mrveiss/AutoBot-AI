@@ -449,7 +449,8 @@ async function onHandoffDone() {
   handoffDirection.value = null
   // Re-fetch the item so status/assignee/reviewer reflect the handoff.
   try {
-    Object.assign(localItem.value, await api.get<WorkItem>(`/api/llc/work-items/${props.item.id}`))
+    const path = { work_item_id: props.item.id }
+    Object.assign(localItem.value, await api.call('get', '/api/llc/work-items/{work_item_id}', { path }))
   } catch (err) {
     logger.error('Failed to reload the item after its handoff', err)
   }
