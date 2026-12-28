@@ -33,7 +33,7 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _CANONICAL = "pipeline-scripts/github_api.py"
 _NAMES = frozenset({"GitHubApi", "build_api"})
-_ACTIONS_ADDRESS = re.compile(r"/repos/\0/actions/")
+_ACTIONS_ADDRESS = re.compile(r"/repos/\0(?:/\0)?/actions/")
 
 
 def _defined_names(source: str) -> set[str]:
@@ -76,6 +76,7 @@ def _actions_addresses(source: str) -> int:
     [
         ("the runs of a workflow", 'x = f"/repos/{repo}/actions/workflows/{file}/runs?per_page=1"\n', 1),
         ("one job", 'x = f"/repos/{api.repository}/actions/jobs/{job}"\n', 1),
+        ("owner and name apart", 'x = f"/repos/{owner}/{name}/actions/runs/{run}/cancel"\n', 1),
         ("the gh program's spelling", 'x = f"repos/{repo}/actions/runs/{run}/jobs"\n', 0),
         ("the web page of a run", 'x = f"{server}/{repo}/actions/runs/{run}"\n', 0),
         ("another call", 'x = f"/repos/{repo}/pulls/{number}"\n', 0),
