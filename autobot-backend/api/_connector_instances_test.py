@@ -143,7 +143,7 @@ async def test_an_instance_built_after_its_record_went_is_not_kept(redis):
 async def test_a_scheduled_sync_is_skipped_while_the_connector_is_changing(redis):
     _seed(redis, _cfg())
     await instances.load_or_create_instance(await mod._load_connector("c1"))
-    async with claims.write_lease("c1"):
+    async with claims.connector_write_lease("c1"):
         assert await _scheduled_run() == []
 
 

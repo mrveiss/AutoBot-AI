@@ -179,8 +179,8 @@ async def _create_via_api(request: CreateConnectorRequest, http_client_patch_tar
     with (
         patch.object(mod, "get_credential_store", return_value=store),
         patch.object(cav, "get_credential_store", return_value=store),  # create writes the credential here
-        patch.object(cav, "read_record", AsyncMock(return_value=None)),
-        patch("api._connector_sync_claim.write_lease", lambda _connector_id: nullcontext()),
+        patch.object(cav, "read_connector_record", AsyncMock(return_value=None)),
+        patch("api._connector_sync_claim.connector_write_lease", lambda _connector_id: nullcontext()),
         patch.object(mod, "_save_connector", _fake_save),
         patch(http_client_patch_target, return_value=fake_client),
     ):

@@ -63,7 +63,7 @@ def record_data(cfg: Any) -> dict:
     }
 
 
-async def read_record(connector_id: str) -> dict | None:
+async def read_connector_record(connector_id: str) -> dict | None:
     """The stored record, or None when there is none."""
     redis = get_redis_client(database="knowledge")
     raw = await asyncio.to_thread(redis.get, _connector_key(connector_id))

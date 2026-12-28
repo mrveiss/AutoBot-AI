@@ -391,7 +391,7 @@ def _tested_with(on_test):
 async def test_a_test_or_manual_sync_is_refused_while_the_connector_is_changing(store, redis, call):
     _seed(redis, _record(await _existing_secret(store)))
     tasks = BackgroundTasks()
-    async with claims.write_lease("c1"):
+    async with claims.connector_write_lease("c1"):
         if call == "test":
             await _refused(mod.test_connector_connection("c1"), 409)
         else:
@@ -404,7 +404,7 @@ async def test_the_write_lease_is_free_again_before_the_connector_is_reached(sto
     _seed(redis, _record(await _existing_secret(store)))
 
     async def claim_it(cfg):
-        async with claims.write_lease("c1"):
+        async with claims.connector_write_lease("c1"):
             return cfg.config["key"] == _OLD
 
     with _tested_with(claim_it):

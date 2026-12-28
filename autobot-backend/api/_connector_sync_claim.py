@@ -64,7 +64,7 @@ class ConnectorChangeRefused(HTTPException):
 
 
 @asynccontextmanager
-async def write_lease(connector_id: str) -> AsyncIterator[None]:
+async def connector_write_lease(connector_id: str) -> AsyncIterator[None]:
     """One change at a time per connector, so a delete cannot fall between a record and its credential (#23093)."""
     try:
         lease = await claim_connector_write(connector_id)
@@ -98,7 +98,7 @@ async def read_pair(connector_id: str, load: Callable, merge: Callable) -> Any:
 
 
 async def _read_once(connector_id: str, load: Callable, merge: Callable) -> Any:
-    async with write_lease(connector_id):
+    async with connector_write_lease(connector_id):
         cfg = await load(connector_id)
         if cfg is None:
             return None
@@ -110,7 +110,7 @@ async def _read_once(connector_id: str, load: Callable, merge: Callable) -> Any:
 
 
 async def _pass_write_lease(connector_id: str) -> None:
-    async with write_lease(connector_id):
+    async with connector_write_lease(connector_id):
         pass
 
 
@@ -124,11 +124,11 @@ async def refuse_while_changing(connector_id: str, lease: LeaderLease) -> None:
 
 
 def one_write_per_connector(route):
-    """Run a route that takes ``connector_id`` under :func:`write_lease`."""
+    """Run a route that takes ``connector_id`` under :func:`connector_write_lease`."""
 
     @functools.wraps(route)
     async def wrapper(connector_id: str, *args, **kwargs):
-        async with write_lease(connector_id):
+        async with connector_write_lease(connector_id):
             return await route(connector_id, *args, **kwargs)
 
     return wrapper

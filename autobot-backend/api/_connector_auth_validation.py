@@ -21,7 +21,7 @@ from typing import Any, Awaitable, Callable
 from fastapi import HTTPException
 
 from api import _connector_sync_claim
-from api._connector_keys import read_record, record_data, set_record_config, undo_record_write
+from api._connector_keys import read_connector_record, record_data, set_record_config, undo_record_write
 from autobot_shared.auth import validate_config_against_schema
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
@@ -278,9 +278,9 @@ async def save_with_credential(cfg: Any, pending: PendingCredentialWrite | None,
     if pending is None:
         await save(cfg)
         return
-    previous = await read_record(cfg.connector_id)
+    previous = await read_connector_record(cfg.connector_id)
     # An edit's route already holds the lease. A new connector can be deleted as soon as it is saved.
-    async with nullcontext() if previous else _connector_sync_claim.write_lease(cfg.connector_id):
+    async with nullcontext() if previous else _connector_sync_claim.connector_write_lease(cfg.connector_id):
         await save(cfg)
         written = record_data(cfg)
         try:

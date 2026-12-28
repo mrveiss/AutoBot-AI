@@ -454,7 +454,7 @@ async def test_a_credential_change_with_a_refused_host_leaves_the_store_and_reco
     with (
         patch.object(cav, "get_credential_store", return_value=store),
         patch.object(mod, "_load_connector", load),
-        patch("api._connector_sync_claim.write_lease", lambda _connector_id: nullcontext()),
+        patch("api._connector_sync_claim.connector_write_lease", lambda _connector_id: nullcontext()),
         patch("knowledge.connectors.base.instance_host_egress", return_value=False),
     ):
         with pytest.raises(HTTPException) as err:

@@ -100,7 +100,7 @@ async def _finish_a_sync(recorded: bool):
     instance.sync.return_value = _SyncResult()
     with (
         patch.object(route, "_load_connector", AsyncMock(return_value=stored)),
-        patch("api._connector_sync_claim.write_lease", lambda _connector_id: nullcontext()),
+        patch("api._connector_sync_claim.connector_write_lease", lambda _connector_id: nullcontext()),
         patch.object(route, "_cfg_with_credentials", AsyncMock(return_value=merged)),
         patch.object(route, "_load_or_create_instance", AsyncMock(return_value=instance)),
         patch.object(route, "_save_connector", AsyncMock()) as save,

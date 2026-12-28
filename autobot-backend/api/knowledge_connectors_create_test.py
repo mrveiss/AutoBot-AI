@@ -296,7 +296,7 @@ async def test_a_failed_sync_leaves_a_history_entry(failing: str, stage: str):
         ),
         "_append_history": AsyncMock(),
     }
-    lease = patch("api._connector_sync_claim.write_lease", lambda _connector_id: nullcontext())
+    lease = patch("api._connector_sync_claim.connector_write_lease", lambda _connector_id: nullcontext())
     with patch.multiple(mod, **patches), lease:
         # The body under the lease (#20556), as the route runs it once its claim is held.
         await mod._run_sync_background.__wrapped__("c1", False)
