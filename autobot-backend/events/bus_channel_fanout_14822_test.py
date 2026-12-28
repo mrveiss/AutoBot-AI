@@ -85,4 +85,4 @@ async def test_every_strategy_reaches_a_different_set_of_backends(buses):
         PersistStrategy.BOTH: (1, 1, False),
         PersistStrategy.REDIS: (0, 1, True),
     }
-    assert len(set(reach.values())) == len(PersistStrategy)
+    assert len(set(reach.values())) == len(PersistStrategy.__members__), "a second name for one strategy"

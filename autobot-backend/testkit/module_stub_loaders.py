@@ -51,8 +51,8 @@ def make_pkg_stub(name: str, real_dir: Path | None = None) -> types.ModuleType:
     result does not depend on whether the real package happened to be imported
     before the stub was installed (#17850).
 
-    The catch-all answers names with two underscores as well: ``__version__`` or ``__spec__`` of a stub is a
-    mock, never missing. ``__file__`` is the one exception (#13234). A stub has no file, so
+    The catch-all answers names with two underscores as well: ``__version__`` of a stub is a mock, never missing.
+    ``__file__`` is the one exception (#13234). A stub has no file, so
     ``getattr(mod, "__file__", None) is None`` tells a stub from a real module. With a mock there, that check
     called every stub real, and 68 tests ran against mocks unnoticed (#13233).
     """

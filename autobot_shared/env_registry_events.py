@@ -111,7 +111,10 @@ register_env_var(
         name="AUTOBOT_EVENT_STREAM_TASK_TTL_SECONDS",
         type=int,
         default=86400,
-        description=("Seconds a per-task Redis event stream lives after its last event (#14894)."),
+        description=(
+            "Seconds a per-task Redis event stream lives after its last event (#14894). An event is readable only "
+            "while its payload lives as well, see AUTOBOT_EVENT_STREAM_DATA_TTL_SECONDS."
+        ),
         component="events",
         range=(1, 31536000),
     )

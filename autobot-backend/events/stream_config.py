@@ -14,7 +14,8 @@ from autobot_shared.env_utils import env_int_clamped
 
 #: Approximate MAXLEN of the main Redis stream, which holds the events of all tasks.
 MAIN_STREAM_MAX_LENGTH = env_int_clamped("AUTOBOT_EVENT_STREAM_MAX_LENGTH", 10000, 1, 10_000_000)
-#: Seconds a per-task stream lives after its last event (24 hours by default).
+#: Seconds a per-task stream lives after its last event (24 hours by default). An event is readable only while its
+#: payload lives as well, so a longer value than EVENT_DATA_TTL_SECONDS adds nothing.
 TASK_STREAM_TTL_SECONDS = env_int_clamped("AUTOBOT_EVENT_STREAM_TASK_TTL_SECONDS", 86400, 1, 31_536_000)
 #: Approximate MAXLEN of each per-task Redis stream, mirroring ``max_stream_length`` on the global one.
 TASK_STREAM_MAX_LENGTH = env_int_clamped("AUTOBOT_EVENT_STREAM_TASK_MAX_LENGTH", 1000, 1, 1_000_000)
