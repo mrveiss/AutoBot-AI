@@ -22,6 +22,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.helpers._voice_realtime_fakes import saved_switch_in_memory
+
 # ---------------------------------------------------------------------------
 # Minimal test app — avoids importing the full AutoBot stack
 # ---------------------------------------------------------------------------
@@ -62,6 +64,7 @@ def client() -> TestClient:
 def _operator_chose_openai(monkeypatch):
     """There is no default provider (#17736): these tests run as a deployment that chose OpenAI."""
     monkeypatch.setattr("voice_processing.realtime.registry._config_selected", lambda: "openai")
+    saved_switch_in_memory(monkeypatch)
 
 
 # ---------------------------------------------------------------------------
@@ -74,7 +77,7 @@ _SDP_ANSWER = b"v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n"
 
 
 def _form(sdp: str = _SDP_OFFER, session: str = _SESSION_JSON) -> dict:
-    return {"sdp": (None, sdp), "session": (None, session)}
+    return {"sdp": (None, sdp), "session": (None, session), "provider": (None, "openai")}
 
 
 def _mock_upstream(status: int = 200, body: bytes = _SDP_ANSWER):
@@ -122,7 +125,7 @@ class TestHappyPath:
         ):
             resp = client.post(
                 "/api/voice/realtime/session",
-                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON},
+                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON, "provider": "openai"},
             )
 
         assert resp.status_code == 200
@@ -139,7 +142,7 @@ class TestHappyPath:
         ):
             resp = client.post(
                 "/api/voice/realtime/session",
-                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON},
+                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON, "provider": "openai"},
             )
 
         assert "application/sdp" in resp.headers.get("content-type", "")
@@ -156,7 +159,7 @@ class TestHappyPath:
         ):
             resp = client.post(
                 "/api/voice/realtime/session",
-                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON},
+                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON, "provider": "openai"},
             )
 
         assert resp.content == _SDP_ANSWER
@@ -173,7 +176,7 @@ class TestHappyPath:
         ):
             resp = client.post(
                 "/api/voice/realtime/session",
-                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON},
+                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON, "provider": "openai"},
             )
 
         assert resp.status_code == 200
@@ -191,7 +194,7 @@ class TestMissingApiKey:
         with patch("voice_processing.realtime.openai_provider.OpenAIRealtimeProvider._api_key", return_value=""):
             resp = client.post(
                 "/api/voice/realtime/session",
-                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON},
+                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON, "provider": "openai"},
             )
 
         assert resp.status_code == 503
@@ -200,7 +203,7 @@ class TestMissingApiKey:
         with patch("voice_processing.realtime.openai_provider.OpenAIRealtimeProvider._api_key", return_value=""):
             resp = client.post(
                 "/api/voice/realtime/session",
-                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON},
+                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON, "provider": "openai"},
             )
 
         body = resp.json()
@@ -227,7 +230,7 @@ class TestUpstream401:
         ):
             resp = client.post(
                 "/api/voice/realtime/session",
-                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON},
+                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON, "provider": "openai"},
             )
 
         assert resp.status_code == 502
@@ -244,7 +247,7 @@ class TestUpstream401:
         ):
             resp = client.post(
                 "/api/voice/realtime/session",
-                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON},
+                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON, "provider": "openai"},
             )
 
         body = resp.json()
@@ -272,7 +275,7 @@ class TestUpstream5xx:
         ):
             resp = client.post(
                 "/api/voice/realtime/session",
-                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON},
+                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON, "provider": "openai"},
             )
 
         assert resp.status_code == 502, f"Expected 502 for upstream {status}, got {resp.status_code}"
@@ -289,7 +292,7 @@ class TestUpstream5xx:
         ):
             resp = client.post(
                 "/api/voice/realtime/session",
-                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON},
+                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON, "provider": "openai"},
             )
 
         body = resp.json()
@@ -316,7 +319,7 @@ class TestProviderDispatch:
         ):
             resp = client.post(
                 "/api/voice/realtime/session",
-                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON},
+                data={"sdp": _SDP_OFFER, "session": _SESSION_JSON, "provider": "openai"},
             )
         assert resp.status_code == 200
         assert resp.headers.get("x-realtime-provider") == "openai"

@@ -113,7 +113,7 @@ def test_a_session_start_records_the_caller_as_owner(redis):
     negotiation = MagicMock(answer=b"answer", media_type="application/sdp", headers={})
     provider = MagicMock(provider_id="openai", negotiate=AsyncMock(return_value=negotiation))
     with patch("api.realtime_session.get_active_realtime_provider", return_value=provider):
-        response = _client(_ALICE).post(f"{_BASE}/session", data={"sdp": "v=0", "session": "{}"})
+        response = _client(_ALICE).post(f"{_BASE}/session", data={"sdp": "v=0", "session": "{}", "provider": "openai"})
 
     assert _load(redis, response.headers["x-realtime-session-id"])["user_id"] == "alice"
 

@@ -8,7 +8,7 @@ Tests for the multi-provider realtime voice registry + selection (#9025).
 Scenarios:
   - nothing selected, an unknown id and an unconfigured selection are refused
     and never reach OpenAI, even with an OpenAI key present (#17736)
-  - config / override selects a provider
+  - config / the saved switch selects a provider
   - the OpenAI provider's negotiate() proxies the SDP offer (provider I/O mocked)
   - an unconfigured provider's negotiate() raises 503
   - seam providers report configured state honestly and refuse cleanly (503)
@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.helpers._voice_realtime_fakes import saved_switch_in_memory
 from voice_processing.realtime import registry
 from voice_processing.realtime.base import RealtimeProviderError, RealtimeTransport
 from voice_processing.realtime.openai_provider import OpenAIRealtimeProvider
@@ -27,11 +28,9 @@ from voice_processing.realtime.seam import GeminiLiveProvider
 
 
 @pytest.fixture(autouse=True)
-def _clear_override():
-    """Each test starts with no in-process override."""
-    registry.set_active_provider(None)
-    yield
-    registry.set_active_provider(None)
+def _no_saved_switch(monkeypatch):
+    """Each test starts with no saved switch, kept in memory."""
+    saved_switch_in_memory(monkeypatch)
 
 
 # ── selection / registry resolution ───────────────────────────────────────────
@@ -69,7 +68,7 @@ async def test_no_usable_choice_sends_nothing_anywhere(selected):
         patch.object(get_http_client(), "tracked_request") as sent,
     ):
         with pytest.raises(HTTPException) as refused:
-            await create_realtime_session(sdp="v=0", session="{}", current_user={"user_id": "u1"})
+            await create_realtime_session(sdp="v=0", session="{}", provider=selected, current_user={"user_id": "u1"})
     assert refused.value.status_code == 503
     sent.assert_not_called()
 

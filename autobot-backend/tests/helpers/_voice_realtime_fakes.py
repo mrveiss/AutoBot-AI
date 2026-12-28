@@ -78,3 +78,11 @@ class FakeRedis:
 
     def pipeline(self, transaction=True):
         return FakeAsyncPipeline(self, transaction=transaction, detect_watch_conflicts=True)
+
+
+def saved_switch_in_memory(monkeypatch) -> dict[str, str]:
+    """Keep the realtime provider switch in memory, so a test never writes the real settings file (#23708)."""
+    saved: dict[str, str] = {}
+    monkeypatch.setattr("voice_processing.realtime.registry.read_choice", saved.get)
+    monkeypatch.setattr("voice_processing.realtime.registry.write_choice", saved.__setitem__)
+    return saved

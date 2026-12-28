@@ -43053,6 +43053,8 @@ export interface components {
             sdp: string;
             /** Session */
             session: string;
+            /** Provider */
+            provider: string;
         } & {
             [key: string]: unknown;
         };

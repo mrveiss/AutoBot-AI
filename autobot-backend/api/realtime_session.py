@@ -9,8 +9,9 @@ Cost + duration telemetry wired in (GH#7421).
 Accepts a WebRTC SDP offer (or websocket handshake blob) from the browser and
 dispatches it to the *selected* realtime voice provider via the provider
 registry (#9025). There is no default provider: AUTOBOT_VOICE_REALTIME_PROVIDER
-or an administrator's override has to choose one (#17736). Upstream credentials
-never reach the browser.
+or an administrator's saved switch has to choose one (#17736), and the client
+has to name the same one it showed the user (#23708). Upstream credentials never
+reach the browser.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from api.user_management.dependencies import get_current_user
 from api.voice_bundle_helpers import voice_bundle_user_id
 from auth_middleware import check_admin_permission
 from autobot_shared.auth.permissions import Role, is_admin_role
+from autobot_shared.error_boundaries import PassThroughError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.realtime_headers import REALTIME_PROVIDER_HEADER, REALTIME_SESSION_ID_HEADER
 from autobot_shared.ssot_config import get_config
@@ -54,6 +56,7 @@ _MAX_SESSION_LIST_LIMIT = 100
 #: What the client is told when a negotiation fails, by status; the provider's own words are only logged.
 _NEGOTIATION_FAILURES = {503: "Voice service is not available"}
 _NEGOTIATION_FAILED = "Could not reach the voice service"
+_PROVIDER_CHANGED = "The voice provider changed; reload and try again"
 
 #: What the client is told when a usage cap ends a session, by reason; the exact limit is only logged.
 _CAP_BREACH_ANSWERS = {
@@ -130,6 +133,13 @@ async def _select_provider() -> Any:
         raise HTTPException(status_code=503, detail={"success": False, "message": _NEGOTIATION_FAILURES[503]})
 
 
+def _require_shown_provider(provider: Any, shown: str) -> None:
+    """409 unless the chosen provider is the one the interface named to this user (#23708)."""
+    if provider.provider_id != shown:
+        logger.warning("Realtime voice refused: the chosen provider is not the one the client showed")
+        raise HTTPException(status_code=409, detail={"success": False, "message": _PROVIDER_CHANGED})
+
+
 async def _negotiate(provider: Any, offer: str, session_config: str, session_id: str) -> Any:
     """The provider's answer to the offer; a provider failure becomes its HTTP error."""
     try:
@@ -150,6 +160,7 @@ async def _negotiate(provider: Any, offer: str, session_config: str, session_id:
 async def create_realtime_session(
     sdp: str = Form(..., media_type="text/plain"),
     session: str = Form(..., media_type="application/json"),
+    provider: str = Form(...),
     current_user: dict = Depends(get_current_user),
 ) -> Response:
     """
@@ -159,18 +170,21 @@ async def create_realtime_session(
       - sdp (text/plain): WebRTC SDP offer from the browser
       - session (application/json): required; a provider decides which of it to honour
         (OpenAI: none, the server builds the session configuration)
+      - provider: the id of the provider the interface named to the user
 
     Returns the provider's negotiation answer. For WebRTC providers this is the
     SDP answer with Content-Type: application/sdp. Provider errors map to 503
-    (not configured) or 502 (upstream failure).
+    (not configured) or 502 (upstream failure); 409 when the chosen provider is
+    not the one named to the user, before anything is sent to it.
     """
     session_id = str(uuid.uuid4())
-    provider = await _select_provider()
+    chosen = await _select_provider()
+    _require_shown_provider(chosen, provider)
 
-    negotiation = await _negotiate(provider, sdp, session, session_id)
+    negotiation = await _negotiate(chosen, sdp, session, session_id)
     await _start_telemetry(session_id, voice_bundle_user_id(current_user))
 
-    headers = {REALTIME_SESSION_ID_HEADER: session_id, REALTIME_PROVIDER_HEADER: provider.provider_id}
+    headers = {REALTIME_SESSION_ID_HEADER: session_id, REALTIME_PROVIDER_HEADER: chosen.provider_id}
     headers.update(negotiation.headers)
     return Response(content=negotiation.answer, media_type=negotiation.media_type, headers=headers)
 
@@ -181,28 +195,32 @@ async def create_realtime_session(
 @router.get("/providers", response_model=RealtimeProvidersResponse)
 async def list_providers() -> dict:
     """List realtime voice providers + the active selection (never returns keys)."""
-    return {"selected": get_active_provider_id(), "providers": await asyncio.to_thread(list_realtime_providers)}
+    selected = await asyncio.to_thread(get_active_provider_id)  # reads the settings file
+    return {"selected": selected, "providers": await asyncio.to_thread(list_realtime_providers)}
 
 
-# Admin, not just authenticated: set_active_provider mutates the in-process
-# selection for every session, not the caller's own.
+# Admin, not just authenticated: set_active_provider changes the selection for
+# every session, not the caller's own.
 @router.patch(
     "/providers",
     response_model=RealtimeProvidersResponse,
     dependencies=[Depends(check_admin_permission)],
 )
 async def set_provider(body: SetRealtimeProviderRequest) -> dict:
-    """Set the active realtime provider (in-process; doc'd restart limitation).
+    """Set the active realtime provider, saved for every worker and across restarts.
 
-    Pass {"provider": null} to clear the override and fall back to the
+    Pass {"provider": null} to clear the switch and fall back to the
     configured choice (none when AUTOBOT_VOICE_REALTIME_PROVIDER is unset).
     """
     try:
-        set_active_provider(body.provider)
+        await asyncio.to_thread(set_active_provider, body.provider)
+    except PassThroughError:
+        raise  # a refused settings write is a ValueError too, and not a bad provider (#23738)
     except ValueError as exc:
         logger.warning("Realtime provider selection refused: %s", exc)
         raise HTTPException(status_code=422, detail="Unknown realtime provider") from exc
-    return {"selected": get_active_provider_id(), "providers": await asyncio.to_thread(list_realtime_providers)}
+    selected = await asyncio.to_thread(get_active_provider_id)
+    return {"selected": selected, "providers": await asyncio.to_thread(list_realtime_providers)}
 
 
 # ── Telemetry endpoints (Issue #7421) ─────────────────────────────────────────

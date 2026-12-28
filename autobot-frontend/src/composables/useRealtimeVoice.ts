@@ -17,6 +17,11 @@ import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { canOpenMic, openMicStream } from '@/composables/micCapture'
 import { playRemoteStream, releaseRemoteAudio } from '@/composables/realtimeRemoteAudio'
+import {
+  refreshRealtimeProvider,
+  realtimeProviderLookup,
+  shownRealtimeProvider,
+} from '@/composables/useRealtimeProvider'
 
 const logger = createLogger('useRealtimeVoice')
 
@@ -331,9 +336,25 @@ function _micFailedText(): string {
   return i18n.global.t('chat.voice.micUnavailable', { mode, origin: window.location.origin })
 }
 
+/** A handshake not made, or refused, with the text the user is to read. */
+class HandshakeNotice extends Error {}
+
+// #23708: audio goes only to a provider the user was shown. The list is loaded again, the one chosen now is
+// named, and the next click is the knowing choice.
+async function _refuseNaming(key: string): Promise<never> {
+  await refreshRealtimeProvider()
+  const { shown, unusable, failed } = realtimeProviderLookup()
+  if (shown) throw new HandshakeNotice(i18n.global.t(key, { name: shown }))
+  // why none is named: no list, a chosen one that cannot be used, or nothing chosen
+  if (failed) throw new HandshakeNotice(i18n.global.t('chat.voice.realtimeListUnavailable'))
+  if (unusable) throw new HandshakeNotice(i18n.global.t('chat.voice.realtimeUnavailableFor', { name: unusable }))
+  throw new HandshakeNotice(i18n.global.t('chat.voice.realtimeNotShown'))
+}
+
 // Offer and answer through the backend proxy: form fields out, the provider's SDP text back.
 // `stale` is asked after every await; a stale attempt neither posts nor touches the current call.
 async function _negotiate(peer: RTCPeerConnection, stale: () => boolean): Promise<void> {
+  if (!shownRealtimeProvider()) await _refuseNaming('chat.voice.realtimeProviderNamed') // nothing is sent
   const offer = await peer.createOffer()
   if (stale()) return
   await peer.setLocalDescription(offer)
@@ -342,6 +363,7 @@ async function _negotiate(peer: RTCPeerConnection, stale: () => boolean): Promis
   const form = new FormData()
   form.append('sdp', offer.sdp ?? '')
   form.append('session', '{}') // required by the route; the server decides the session configuration
+  form.append('provider', shownRealtimeProvider()) // the one the user was shown; the server refuses another
   const res = await apiClient.callRaw('post', '/api/voice/realtime/session', {
     body: form,
     timeout: appConfig.getTimeout('long'), // the default is no longer than the backend's own wait for the provider
@@ -352,6 +374,7 @@ async function _negotiate(peer: RTCPeerConnection, stale: () => boolean): Promis
     return
   }
   if (!res.ok) {
+    if (res.status === 409) await _refuseNaming('chat.voice.realtimeProviderChanged')
     throw new Error(`SDP proxy returned ${res.status}`)
   }
 
@@ -435,7 +458,8 @@ export function useRealtimeVoice() {
       if (stale()) return // torn down or replaced while connecting; nothing to report
       const err = e instanceof Error ? e : new Error(String(e))
       logger.error('Realtime connect failed:', err)
-      errorMessage.value = _localStream ? _connectionFailedText() : _micFailedText()
+      const failed = _localStream ? _connectionFailedText() : _micFailedText()
+      errorMessage.value = e instanceof HandshakeNotice ? e.message : failed
       connectionState.value = 'failed'
       _cleanup('error')
     }

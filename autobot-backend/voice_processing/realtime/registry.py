@@ -8,12 +8,15 @@ Realtime voice provider registry + config-driven selection (Issue #9025).
 Mirrors ``voice_processing.providers.selection`` for the ASR tier:
 
 - A provider map keyed by stable id.
-- The active provider id comes from an in-process override (an administrator's
-  choice) falling back to ``AUTOBOT_VOICE_REALTIME_PROVIDER`` (ssot_config).
+- The active provider id is an administrator's saved switch, else
+  ``AUTOBOT_VOICE_REALTIME_PROVIDER`` (ssot_config). The switch is kept in the
+  shared settings file, so every worker reads the same one and it survives a
+  restart (#23708). When it cannot be read, no provider is selected.
 - Audio leaves the host only for a cloud provider somebody explicitly chose
   (#17736): there is no default and no fallback, and a stored key is not a
   choice. ``get_active_realtime_provider`` refuses (503) when nothing is
-  selected, the id is unknown or the selected provider is unconfigured.
+  selected, the id is unknown, the selected provider is unconfigured or the
+  saved switch cannot be read.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ from voice_processing.realtime.seam import (
     GeminiLiveProvider,
     UltravoxProvider,
 )
+from voice_processing.saved_choice import SavedChoiceUnreadable, read_choice, write_choice
 
 logger = get_logger(__name__)
 
@@ -40,8 +44,8 @@ _PROVIDER_MAP: dict[str, type[RealtimeVoiceProvider]] = {
     "ultravox": UltravoxProvider,
 }
 
-# In-process per-conversation override (lost on restart; env is source of truth).
-_active_override: Optional[str] = None
+#: Where an administrator's switch is saved; empty means cleared, so the configured choice applies.
+_SETTING = "voice_realtime.provider"
 
 
 def _config_selected() -> str:
@@ -51,25 +55,27 @@ def _config_selected() -> str:
 
 
 def get_active_provider_id() -> str:
-    """The chosen provider id (override > config), or "" when nobody chose one."""
-    return (_active_override or _config_selected()).lower()
+    """The chosen provider id (saved switch > config), or "" when nobody chose one or the switch is unreadable.
+
+    BLOCKING file read.
+    """
+    try:
+        saved = read_choice(_SETTING)
+    except SavedChoiceUnreadable as exc:
+        logger.error("The saved realtime voice provider could not be read; none is used: %s", exc)
+        return ""
+    return (saved or _config_selected()).strip().lower()
 
 
 def set_active_provider(provider_id: Optional[str]) -> None:
-    """Set the in-process active realtime provider override.
-
-    Pass ``None`` to clear the override and fall back to the configured choice.
-    Process-local — configure AUTOBOT_VOICE_REALTIME_PROVIDER for persistence.
-    """
-    global _active_override
+    """Save an administrator's switch for every worker; None clears it, back to the configured choice. BLOCKING."""
+    normalized = ""
     if provider_id is not None:
         normalized = provider_id.strip().lower()
         if normalized not in _PROVIDER_MAP:
             raise ValueError(f"Unknown realtime provider: {provider_id!r}. Valid: {list(_PROVIDER_MAP)}")
-        _active_override = normalized
-    else:
-        _active_override = None
-    logger.info("Active realtime voice provider set to: %s", _active_override or "(configured choice)")
+    write_choice(_SETTING, normalized)
+    logger.info("Active realtime voice provider set to: %s", normalized or "(configured choice)")
 
 
 def get_provider_by_id(provider_id: str) -> Optional[RealtimeVoiceProvider]:
