@@ -6,8 +6,8 @@ issue: 4069
 
 # CausalInferenceEngine - Production Root-Cause Analysis Service
 
-**Issue:** #4069  
-**Status:** Complete  
+**Issue:** #4069
+**Status:** Complete
 **Lines of Code:** 2,309 (engine 780, tests 802, API 163, examples 564)
 
 ## Overview
@@ -48,7 +48,7 @@ The **CausalInferenceEngine** is a production-grade causal inference service tha
 # Output: Confounding strength (0.0-1.0), list of confounding events
 ```
 
-**Example:** 
+**Example:**
 - Primary cause: database code change
 - Confounder 1: simultaneous traffic spike
 - Confounder 2: suboptimal query plan
@@ -116,22 +116,22 @@ class CausalAnalysisReport:
     task_id: str
     error_description: str
     timestamp: str
-    
+
     # Analysis results
     root_cause: Optional[CausalEvent]  # Oldest/deepest cause identified
     causal_chain: List[CausalEvent]    # Full chain: root → immediate error
     confounders: List[CausalEvent]     # Multi-factor contributors
-    
+
     # Interventions & recommendations
     interventions: List[Intervention]   # Ranked by impact
     recommendations: List[str]          # Human-readable action items
-    
+
     # Confidence & severity
     confidence: float                   # 0.0-1.0 overall confidence
     severity: Severity                  # CRITICAL, DEGRADED, WARNING
     chain_depth: int                    # Number of events in chain
     confounding_strength: float         # 0.0-1.0 multi-factor strength
-    
+
     # Diagnostics
     analysis_duration_ms: float         # Time spent in analysis
     analysis_status: str                # success, partial, failed
@@ -226,7 +226,7 @@ Intervention(
   "severity": "critical",
   "confidence": 0.88,
   "chain_depth": 4,
-  
+
   "root_cause": {
     "event_id": "root-1",
     "event_type": "code_change",
@@ -235,19 +235,19 @@ Intervention(
     "confidence": 0.85,
     "depth": 3
   },
-  
+
   "causal_chain": [
     { "depth": 0, "name": "Request timeout", "confidence": 0.95 },
     { "depth": 1, "name": "Connection pool exhausted", "confidence": 0.98 },
     { "depth": 2, "name": "Slow database query", "confidence": 0.92 },
     { "depth": 3, "name": "N+1 query pattern introduced", "confidence": 0.85 }
   ],
-  
+
   "confounders": [
     { "name": "Simultaneous traffic spike", "confidence": 0.9 }
   ],
   "confounding_strength": 0.35,
-  
+
   "interventions": [
     {
       "name": "Increase connection pool size",
@@ -268,12 +268,12 @@ Intervention(
       "mechanism": "Fewer queries per request, shorter connection hold time"
     }
   ],
-  
+
   "recommendations": [
     "[URGENT] SHORT-TERM: Increase connection pool size (85% success). Reason: More connections available reduces queueing",
     "LONG-TERM: Optimize N+1 query pattern (95% success). Reason: Fewer queries per request, shorter hold time"
   ],
-  
+
   "analysis_duration_ms": 125.4
 }
 ```
