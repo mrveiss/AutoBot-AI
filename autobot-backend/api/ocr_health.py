@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Health probe: can scanned pages be read here? (#14511)
+"""Health probe: is everything here that reading scanned pages needs? (#14511)
 
 Text recognition needs two Python packages and a system program, and each is allowed to be missing (#13885): the
 document then keeps its scanned pages unread. "degraded", not "down": everything else works. Text recognition that is
@@ -25,7 +25,7 @@ _looks: SingleFlight[KnownProbes, dict] = SingleFlight()
 
 @register_health_probe(KnownProbes.OCR)
 async def probe_ocr(request: Request | None = None) -> ComponentHealth:
-    """What ``ocr_environment_report`` found, read in a thread: it starts the program to ask for its version."""
+    """What ``ocr_environment_report`` found, read in a thread: it starts the program to ask for its languages."""
     if not ocr_enabled():
         detail = "text recognition is switched off by configuration"
         return ComponentHealth(name=KnownProbes.OCR, status="not_applicable", detail=detail)

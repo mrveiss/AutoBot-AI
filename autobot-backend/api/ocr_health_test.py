@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import builtins
+import subprocess
 import sys
 import threading
 import types
@@ -62,26 +63,36 @@ def test_requests_during_a_look_that_hangs_start_no_second_one(monkeypatch) -> N
     assert len(begun) == 1
 
 
-@pytest.mark.parametrize("error", [PermissionError, SystemExit])
-def test_a_program_that_fails_is_named_by_its_error_class_only(monkeypatch, error) -> None:
-    def version() -> str:
-        raise error(f"cannot start {_PROGRAM}")
-
-    fake = types.SimpleNamespace(get_tesseract_version=version, pytesseract=types.SimpleNamespace())
-    monkeypatch.setitem(sys.modules, "pytesseract", fake)
+def _program(monkeypatch, *arguments: str) -> None:
+    """Install stand-ins for both packages, and this interpreter with *arguments* as the program."""
+    monkeypatch.setattr(ocr, "tesseract_cmd", lambda: "")
+    program = types.SimpleNamespace(tesseract_cmd=sys.executable)
+    monkeypatch.setitem(sys.modules, "pytesseract", types.SimpleNamespace(pytesseract=program))
     monkeypatch.setitem(sys.modules, "pypdfium2", types.ModuleType("pypdfium2"))
+    real_run = subprocess.run
+
+    def run(command, **kwargs):
+        assert command == [sys.executable, "--list-langs"]
+        return real_run([sys.executable, *arguments], **kwargs)
+
+    monkeypatch.setattr(ocr.subprocess, "run", run)
+
+
+@pytest.mark.parametrize(
+    ("code", "error"),
+    [("raise SystemExit(3)", "CalledProcessError"), ("import time; time.sleep(60)", "TimeoutExpired")],
+)
+def test_a_program_that_fails_or_hangs_is_named_by_its_error_class_only(monkeypatch, code, error) -> None:
+    _program(monkeypatch, "-c", code)
+    monkeypatch.setattr(ocr, "ocr_page_timeout", lambda: 1)
     available, reason = ocr.ocr_availability()
     assert available is False
-    assert error.__name__ in reason and _PROGRAM not in reason
+    assert error in reason and sys.executable not in reason
 
 
 @pytest.mark.parametrize(("languages", "expected"), [(["eng", "osd"], True), (["osd"], False)])
 def test_a_program_without_its_language_data_cannot_read(monkeypatch, languages, expected) -> None:
-    fake = types.SimpleNamespace(
-        get_tesseract_version=lambda: "5.0", get_languages=lambda: languages, pytesseract=types.SimpleNamespace()
-    )
-    monkeypatch.setitem(sys.modules, "pytesseract", fake)
-    monkeypatch.setitem(sys.modules, "pypdfium2", types.ModuleType("pypdfium2"))
+    _program(monkeypatch, "-c", f"print('List of available languages (2):', *{languages}, sep=chr(10))")
     available, reason = ocr.ocr_availability()
     assert available is expected
     assert ("language data" in reason) is not expected

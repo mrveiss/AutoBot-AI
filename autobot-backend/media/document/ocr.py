@@ -23,6 +23,7 @@ report what was not done rather than return an empty success.
 from __future__ import annotations
 
 import os
+import subprocess  # nosec B404  # one fixed query to the configured program
 from dataclasses import dataclass, field
 from typing import Dict, List, Sequence, Tuple
 
@@ -236,6 +237,19 @@ class OcrUnavailableError(RuntimeError):
     """Raised only by :func:`require_ocr`; the normal path degrades instead."""
 
 
+def _installed_languages(program: str) -> List[str]:
+    """The languages tesseract can read, which also shows that the program starts.
+
+    Asked here and not through ``pytesseract``, whose queries have no time limit: a program that hangs would keep
+    the calling thread. ``subprocess.run`` kills it at the limit.
+    """
+    query = [program, "--list-langs"]
+    answer = subprocess.run(  # nosec B603  # no shell; the program is the operator's setting
+        query, capture_output=True, encoding="utf-8", errors="replace", check=True, timeout=ocr_page_timeout()
+    )
+    return [line.strip() for line in (answer.stdout + answer.stderr).splitlines()]
+
+
 def ocr_availability() -> Tuple[bool, str]:
     """Report whether OCR can run here, and what is missing if not.
 
@@ -257,9 +271,8 @@ def ocr_availability() -> Tuple[bool, str]:
         return False, "pypdfium2 is not installed or cannot be loaded, so PDF pages cannot be rasterized"
 
     try:
-        pytesseract.get_tesseract_version()
-        languages = pytesseract.get_languages()
-    except (Exception, SystemExit) as exc:  # SystemExit: pytesseract's answer to a version it cannot read
+        languages = _installed_languages(pytesseract.pytesseract.tesseract_cmd)
+    except Exception as exc:
         logger.info("tesseract did not answer: %s", exc)
         return False, f"the tesseract binary is not usable ({type(exc).__name__})"
 
