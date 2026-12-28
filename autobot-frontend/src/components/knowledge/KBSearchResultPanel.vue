@@ -69,6 +69,9 @@
             <span><Icon name="folder" aria-hidden="true" /> {{ result.document?.category || $t('knowledge.searchPanel.general') }}</span>
             <span><Icon name="file-alt" aria-hidden="true" /> {{ result.document?.type || $t('knowledge.searchPanel.text') }}</span>
           </div>
+          <div v-if="alsoInOf(result)" class="result-item-meta" data-testid="result-also-in">
+            <span>{{ $t('knowledge.searchPanel.alsoIn', { titles: alsoInOf(result) }) }}</span>
+          </div>
           <p class="result-snippet" v-html="snippetOf(result)"></p>
         </li>
       </ul>
@@ -152,6 +155,8 @@ const activeResult = computed<SearchResult | null>(() =>
 const percent = (score: number) => Math.round(score * 100)
 const titleOf = (r: SearchResult) =>
   formatManPageTitle(r.document?.title, r.document?.metadata?.factType, t) || t('knowledge.searchPanel.untitled')
+const alsoInOf = (r: SearchResult) =>
+  (r.also_in ?? r.metadata?.also_in ?? []).map((d) => d.title).join(', ')
 const snippetOf = (r: SearchResult) =>
   highlightSnippet(r.highlights?.[0] ?? r.document?.content?.substring(0, 200) ?? '', props.query)
 

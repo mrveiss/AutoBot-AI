@@ -221,6 +221,7 @@ function toSearchResult(result: BackendSearchResult, score: number): SearchResul
       metadata: { factType: meta?.type },
     } as KnowledgeDocument,
     score,
+    also_in: meta?.also_in as SearchResult['also_in'],
     highlights: [result.content?.substring(0, 200) + '...' || ''],
   }
 }
@@ -272,8 +273,7 @@ export class KnowledgeRepository extends ApiRepository {
       query,
       n_results: limit
     })
-    // Backend returns { results: [...], total_results: N, ... }
-    // Extract just the results array
+    // Backend returns { results: [...], total_results: N, ... }; extract just the array
     return response.data.results || []
   }
 

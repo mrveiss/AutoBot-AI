@@ -33,6 +33,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.partial_search import settle_search
 from constants.threshold_constants import CategoryDefaults
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
 from knowledge.root_read import admin_read_audit
 from knowledge.schemas import KnowledgeSearchResponse
 from knowledge.search_filters import (
@@ -168,7 +169,7 @@ async def _execute_kb_search(
         engine = await get_vector_search_engine()
         engine_results: list[VectorSearchResult] = await engine.search(
             query=query,
-            top_k=search_limit,
+            top_k=search_limit * VISIBILITY_OVERFETCH,
             hardware_backend="auto",
         )
         results = [
@@ -189,11 +190,14 @@ async def _execute_kb_search(
         # Legacy per-implementation fallback
         kb_class_name = kb_to_use.__class__.__name__
         if kb_class_name == "KnowledgeBaseV2":
-            results = await kb_to_use.search(query=query, top_k=search_limit)
+            results = await kb_to_use.search(query=query, top_k=search_limit * VISIBILITY_OVERFETCH)
         else:
-            results = await kb_to_use.search(query=query, similarity_top_k=search_limit, mode=mode)
+            fetch = search_limit * VISIBILITY_OVERFETCH
+            results = await kb_to_use.search(query=query, similarity_top_k=fetch, mode=mode)
 
-    return await _readable_fresh(servable_response(results), kb_to_use, user_id, user_org_id, user_group_ids, is_admin)
+    hits = servable_response(results)
+    readable = await _readable_fresh(hits, kb_to_use, user_id, user_org_id, user_group_ids, is_admin)
+    return one_place_per_text(readable, search_limit)
 
 
 async def _apply_reranking(query: str, results: list, kb_to_use) -> dict | None:
@@ -362,15 +366,16 @@ async def _search_with_all_queries(
             kb_class_name = kb_to_use.__class__.__name__
 
             if kb_class_name == "KnowledgeBaseV2":
-                query_results = await kb_to_use.search(query=search_query, top_k=search_limit)
+                query_results = await kb_to_use.search(query=search_query, top_k=search_limit * VISIBILITY_OVERFETCH)
             else:
-                query_results = await kb_to_use.search(query=search_query, similarity_top_k=search_limit)
+                fetch = search_limit * VISIBILITY_OVERFETCH
+                query_results = await kb_to_use.search(query=search_query, similarity_top_k=fetch)
 
-            # Deduplicate results
+            # One entry per stored hit here; equal texts are folded after the read filter (#24060)
             for result in query_results:
                 content = result.get("content", "")
-                if content and content not in seen_content:
-                    seen_content.add(content)
+                if content and (result.get("node_id"), content) not in seen_content:
+                    seen_content.add((result.get("node_id"), content))
                     result["source_query"] = search_query
                     all_results.append(result)
 
@@ -380,7 +385,7 @@ async def _search_with_all_queries(
 
     all_results = settle_search(all_results, failure)  # #22373: every query failing is not "no results"
     all_results = await _readable_fresh(all_results, kb_to_use, user_id, user_org_id, user_group_ids, is_admin)
-    return all_results[:search_limit]
+    return one_place_per_text(all_results, search_limit)
 
 
 def _convert_results_to_documents(results: List[Metadata], original_query: str) -> List[Metadata]:
@@ -660,16 +665,11 @@ async def _aistack_search(
         return await _readable_fresh(results, kb_to_use, user_id, user_org_id, user_group_ids, is_admin)
 
     # Unified search() handles both enhanced and advanced params (#10666)
-    if request.uses_advanced_features() and hasattr(kb_to_use, "search"):
-        result = await kb_to_use.search(**request.to_advanced_params())
-        result["results"] = await _filtered(result.get("results", []))
-        result["total_results"] = len(result["results"])
-        return result
-
-    # Use search() with legacy params when advanced features not needed
     if hasattr(kb_to_use, "search"):
-        result = await kb_to_use.search(**request.to_legacy_params())
-        result["results"] = await _filtered(result.get("results", []))
+        params = request.to_advanced_params() if request.uses_advanced_features() else request.to_legacy_params()
+        params["limit"] = request.limit * VISIBILITY_OVERFETCH
+        result = await kb_to_use.search(**params)
+        result["results"] = one_place_per_text(await _filtered(result.get("results", [])), request.limit)
         result["total_results"] = len(result["results"])
         return result
 

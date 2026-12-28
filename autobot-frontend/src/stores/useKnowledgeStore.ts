@@ -46,11 +46,19 @@ export interface KnowledgeCategory {
   updatedAt: Date
 }
 
+/** Another document that holds the same text as a search hit (#24060). */
+export interface OtherDocument {
+  id: string
+  title: string
+}
+
 export interface SearchResult {
   document: KnowledgeDocument
   score: number
   highlights: string[]
   rerank_score?: number  // Neural reranking score (when enable_reranking=true)
+  also_in?: OtherDocument[]
+  metadata?: { also_in?: OtherDocument[] } // a RAG-mode hit arrives as the backend sends it
 }
 
 export interface RagSearchResult {

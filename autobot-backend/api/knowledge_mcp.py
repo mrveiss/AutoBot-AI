@@ -33,6 +33,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_constants import QueryDefaults
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
 from knowledge.ownership_index import refuses_platform_wide
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, with_quarantine
 from knowledge.schemas.mcp import (
@@ -471,11 +472,11 @@ async def mcp_search_knowledge_base(
         # #13009/#18946: quarantined facts excluded; caller filter AND-ed in. #18820: KB.search withholds the rest.
         results = await kb.search(
             query=request.query,
-            top_k=request.top_k,
+            top_k=request.top_k * VISIBILITY_OVERFETCH,
             filters=with_quarantine(request.filters),
         )
         require_searched(results, kb)
-        results = await visible_to_caller(results, kb, current_user)  # #16665
+        results = one_place_per_text(await visible_to_caller(results, kb, current_user), request.top_k)  # #16665
 
         # Format results for MCP
         formatted_results = []
@@ -565,7 +566,6 @@ async def mcp_summarize_knowledge_topic(
     current_user: dict = Depends(get_current_user),
 ):
     """MCP tool: Summarize knowledge on a topic.
-
     Issue #744: Requires authenticated user. #16665: only the caller's visible facts are summarised.
     """
     caller_principal(current_user)  # 401 before the try below, which would swallow it
@@ -629,14 +629,13 @@ async def mcp_vector_similarity_search(
     current_user: dict = Depends(get_current_user),
 ):
     """MCP tool: Perform vector similarity search in Redis.
-
     Issue #744: Requires authenticated user. #16665: only the caller's visible facts are returned.
     """
     caller_principal(current_user)  # 401 before the try below, which would swallow it
     kb = await _live_knowledge_base()
     try:
         query = request.get("query")
-        top_k = request.get("top_k", QueryDefaults.DEFAULT_TOP_K)
+        top = int(request.get("top_k", QueryDefaults.DEFAULT_TOP_K))
         threshold = request.get("threshold", 0.7)
 
         # Use the vector store directly for similarity search
@@ -645,9 +644,11 @@ async def mcp_vector_similarity_search(
             # Note: kb.search() handles embedding generation internally
             results = []
             # Issue #13009: exclude quarantined research facts (#12622).
-            search_results = await kb.search(query, top_k, filters=RESEARCH_QUARANTINE_FILTER)
+            search_results = await kb.search(query, top * VISIBILITY_OVERFETCH, filters=RESEARCH_QUARANTINE_FILTER)
             require_searched(search_results, kb)
-            search_results = await visible_to_caller(search_results, kb, current_user)  # #16665
+            search_results = one_place_per_text(
+                await visible_to_caller(search_results, kb, current_user), top
+            )  # #16665
 
             for result in search_results:
                 if result.get("score", 0) >= threshold:
@@ -684,7 +685,6 @@ async def mcp_langchain_qa_chain(
     current_user: dict = Depends(get_current_user),
 ):
     """MCP tool: Use LangChain QA chain for comprehensive answers.
-
     Issue #744: Requires authenticated user. #16665: only the caller's visible facts reach the prompt.
     """
     caller_principal(current_user)  # 401 before the try below, which would swallow it

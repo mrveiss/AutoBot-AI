@@ -44,6 +44,7 @@ from chat_history import ChatHistoryManager
 from chat_history.context_overflow import ConversationSummarizer
 from chat_history.message_schema import NOTICE_MESSAGE_TYPES, message_type
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
 from knowledge.ownership_index import drop_ownership_unless_admin
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.search_filters import filter_for_user_id
@@ -459,14 +460,13 @@ class ChatKnowledgeManager:
         # Issue #13009: exclude quarantined research facts (#12622).
         kb = await self._resolve_kb()
         partial = PartialSearch()  # #22373: temporary knowledge is searched even when this leg fails
-        search = kb.search(query, top_k=QueryDefaults.DEFAULT_TOP_K, filters=RESEARCH_QUARANTINE_FILTER)
+        fetch = QueryDefaults.DEFAULT_TOP_K * VISIBILITY_OVERFETCH
+        search = kb.search(query, top_k=fetch, filters=RESEARCH_QUARANTINE_FILTER)
         kb_results = await filter_for_user_id(await partial.leg(search), kb, user_id)  # #16665
 
-        for result in kb_results:
-            # Filter by chat if specified
-            if chat_id and result.get("metadata", {}).get("source") != f"chat_{chat_id}":
-                continue
-
+        if chat_id:  # before the fold, so this chat's copy is not folded into another source's
+            kb_results = [r for r in kb_results if r.get("metadata", {}).get("source") == f"chat_{chat_id}"]
+        for result in one_place_per_text(kb_results, QueryDefaults.DEFAULT_TOP_K):
             results.append(
                 {
                     "type": "persistent",

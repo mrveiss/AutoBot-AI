@@ -14,6 +14,7 @@ from typing import Any, Dict
 
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.tool_spec import LOCATION_BACKEND, declares_tool
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, also_in_note, one_place_per_text
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.search_filters import filter_for_user_id
 
@@ -39,9 +40,9 @@ class KnowledgeReadToolsMixin:
         try:
             # Issue #13024/#13027: canonical search() has no n_results kwarg.
             # Issue #13009: exclude quarantined research facts (#12622).
-            results = await kb.search(query, top_k=n_results, filters=RESEARCH_QUARANTINE_FILTER)
+            results = await kb.search(query, top_k=n_results * VISIBILITY_OVERFETCH, filters=RESEARCH_QUARANTINE_FILTER)
             # #16665: the agent reads as the user it runs for; no user means no facts.
-            results = await filter_for_user_id(results or [], kb, user_id)
+            results = one_place_per_text(await filter_for_user_id(results or [], kb, user_id), n_results)
 
             if results:
                 formatted_results = []
@@ -52,7 +53,9 @@ class KnowledgeReadToolsMixin:
                     metadata = result.get("metadata", {})
                     filename = metadata.get("filename", "N/A")
                     chunk_index = metadata.get("chunk_index", "N/A")
-                    formatted_results.append(f"[{filename} - Chunk {chunk_index}]: " f"{content_preview}")
+                    formatted_results.append(
+                        f"[{filename} - Chunk {chunk_index}]{also_in_note(result)}: {content_preview}"
+                    )
 
                 result_text = f"Found {len(results)} relevant results:\n" + "\n".join(formatted_results)
             else:
@@ -94,18 +97,19 @@ class KnowledgeReadToolsMixin:
                 results = [result] if result else []
             elif query:
                 # Issue #13009: exclude quarantined research facts (#12622).
-                results = await kb.search(query, top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
+                results = await kb.search(query, top_k=5 * VISIBILITY_OVERFETCH, filters=RESEARCH_QUARANTINE_FILTER)
             else:
                 results = []
             # #16665: the agent reads as the user it runs for; no user means no facts.
             results = await filter_for_user_id(results, kb, user_id)
+            results = one_place_per_text(results, 5)  # a fact read by id is one hit and stays itself
 
             if results:
                 formatted_results = []
                 for result in results:
                     rid = result.get("id", "N/A")
                     content = result.get("content", "No content")
-                    formatted_results.append(f"Fact {rid}: {content}")
+                    formatted_results.append(f"Fact {rid}{also_in_note(result)}: {content}")
 
                 result_text = "\n".join(formatted_results)
             else:

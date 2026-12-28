@@ -42,7 +42,9 @@ FOUND_IN_KB = "knowledge_base"
 
 def kb_source(citation: Dict[str, Any]) -> Dict[str, Any]:
     """The source entry of one retrieved knowledge-base passage."""
+    also_in = {"also_in": citation["also_in"]} if citation.get("also_in") else {}  # #24060
     return {
+        **also_in,
         "type": SourceKind.KNOWLEDGE_BASE.value,
         "reliability": SourceReliability.HIGH.value,
         "id": citation.get("id", ""),

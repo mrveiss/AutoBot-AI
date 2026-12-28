@@ -45,6 +45,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.partial_search import PartialSearch, settle_search, with_partial_note
 from constants.threshold_constants import CategoryDefaults
 from knowledge.graph_limits import GRAPH_MAX_OFFSET
+from knowledge.identical_passages import ALSO_IN, VISIBILITY_OVERFETCH, one_place_per_text
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, is_quarantined_hash
 from knowledge.relations import relations_by_direction
 from knowledge.root_read import admin_read_audit
@@ -158,7 +159,7 @@ def _process_fact_results(
     total_length: int,
 ) -> int:
     """Process fact search results into context. (Issue #315 - extracted)"""
-    results = fact_results.get("results")
+    results = one_place_per_text(fact_results.get("results") or [], 5)
     if not results:
         return total_length
 
@@ -174,6 +175,7 @@ def _process_fact_results(
                 "source": "knowledge_base",
                 "id": fact.get("id") or fact.get("fact_id"),
                 "category": fact.get("category"),
+                "also_in": (fact.get("metadata") or {}).get(ALSO_IN),
             }
         )
     context_parts.append("\n")
@@ -261,7 +263,9 @@ async def _search_facts(
     """Search facts via KnowledgeBase (#620); only what *user_id* may see is stored (#16665)."""
     try:
         # Issue #13009: exclude quarantined research facts (#12622).
-        fact_results = as_search_response(await kb.search(query, top_k=top_k, filters=RESEARCH_QUARANTINE_FILTER))
+        fact_results = as_search_response(
+            await kb.search(query, top_k=top_k * VISIBILITY_OVERFETCH, filters=RESEARCH_QUARANTINE_FILTER)
+        )
         if fact_results.get("results"):
             filtered = await filter_search_results_by_permission(
                 fact_results["results"],
@@ -273,7 +277,7 @@ async def _search_facts(
             )
             for fact in filtered:
                 fact["source"] = "knowledge_base"
-            result["facts"] = filtered
+            result["facts"] = one_place_per_text(filtered, top_k)
         result["sources_searched"].append("facts")
     except Exception as e:
         if not isinstance(e, SearchFailedError):
@@ -284,11 +288,7 @@ async def _search_facts(
 async def _search_relations(
     kb, result: dict, user_id: str, user_org_id: str | None, user_group_ids: List[str], is_admin: bool
 ) -> None:
-    """
-    Expand facts with graph relations.
-
-    Issue #620: Extracted from multi-source search.
-    """
+    """Expand facts with graph relations (#620)."""
     try:
         related_ids: Set[str] = set()
         fact_ids = [f.get("id") or f.get("fact_id") for f in result["facts"]]
@@ -304,22 +304,18 @@ async def _search_relations(
 
 
 def _search_documentation(query: str, doc_results_count: int, score_threshold: float, result: dict) -> None:
-    """
-    Search documentation collection into *result*.
-
-    Issue #620: Extracted from multi-source search.
-    """
+    """Search documentation collection into *result* (#620)."""
     try:
         doc_searcher = get_documentation_searcher()
         if doc_searcher:
             doc_results = doc_searcher.search(
                 query=query,
-                n_results=doc_results_count,
+                n_results=doc_results_count * VISIBILITY_OVERFETCH,
                 score_threshold=score_threshold,
             )
             for doc in doc_results:
                 doc["source"] = "documentation"
-            result["documentation"] = doc_results
+            result["documentation"] = one_place_per_text(doc_results, doc_results_count)
             result["sources_searched"].append("documentation")
     except Exception as e:
         _mark_failed(result, "documentation", e)
@@ -473,7 +469,7 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
     if kb is not None:
         try:
             # Issue #13009: exclude quarantined research facts (#12622).
-            search = kb.search(body.query, top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
+            search = kb.search(body.query, top_k=5 * VISIBILITY_OVERFETCH, filters=RESEARCH_QUARANTINE_FILTER)
             fact_results = as_search_response(await partial.leg(search))
             fact_results["results"] = await filter_search_results_by_permission(
                 fact_results.get("results", []),
