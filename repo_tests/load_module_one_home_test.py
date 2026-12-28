@@ -90,7 +90,16 @@ def test_no_undocumented_load_module_copy_exists() -> None:
     )
 
 
-_PRODUCTION_ROOTS = ("autobot-backend/", "autobot-slm-backend/", "autobot_shared/", "autobot-infrastructure/")
+_PRODUCTION_ROOTS = (
+    "autobot-backend/",
+    "autobot-browser-worker/",
+    "autobot-infrastructure/",
+    "autobot-npu-worker/",
+    "autobot-slm-backend/",
+    "autobot-tts-worker/",
+    "autobot_shared/",
+    "plugins/",
+)
 _TEST_DIRS = frozenset({"tests", "testkit", "fixtures"})
 
 

@@ -58,6 +58,7 @@ _DELEGATION = (
     _INCLUDE_TASKS_RE,
     re.compile(r"autobot-slm-frontend/templates/build-publish-slm-frontend\.sh"),
     re.compile(r"\bstaged_frontend_publish\("),
+    re.compile(r"\bimport services\.slm_frontend_build\b"),
     re.compile(r"from services\.slm_frontend_build import|from services import [^\n]*\bslm_frontend_build\b"),
 )
 
@@ -260,6 +261,7 @@ def test_a_file_that_builds_without_publishing_says_why() -> None:
         ),
         ("new.yml", '    include_tasks: "../tasks/build_publish_slm_frontend.yml"  # why', "delegator"),
         ("new.py", "from services.slm_frontend_build import build_slm_frontend", "delegator"),
+        ("new.py", "import services.slm_frontend_build as publisher", "delegator"),
         ("new.py", "from services import slm_frontend_build", "delegator"),
         ("new.py", 'cmd = staged_frontend_publish(base, "autobot-slm-frontend")', "delegator"),
         ("new.sh", "npm run build:slm", "build"),

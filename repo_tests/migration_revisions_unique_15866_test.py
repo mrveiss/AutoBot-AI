@@ -62,16 +62,17 @@ def _git(root: Path, *args: str) -> str | None:
 
 
 def new_on_main(root: Path, main: str = _MAIN) -> dict[str, str] | None:
-    """``{path: id}`` of the migrations ``main`` got since this branch left it; None if history cannot say."""
+    """``{path: id}`` of the migrations ``main`` got or changed since this branch left it; None if history is short."""
     fork = _git(root, "merge-base", "HEAD", main)
     if fork is None:
         return None
-    listings = [_git(root, "ls-tree", "--name-only", ref, f"{_MIGRATIONS}/") for ref in (main, fork.strip())]
+    listings = [_git(root, "ls-tree", ref, f"{_MIGRATIONS}/") for ref in (main, fork.strip())]
     if None in listings:
         return None
-    on_main, at_fork = (set(text.split()) for text in listings)
+    on_main, at_fork = (set(text.splitlines()) for text in listings)  # "mode type blob<TAB>path"
     assert on_main, f"{main} lists no migration: the path is wrong"
-    added = sorted(path for path in on_main - at_fork if path.endswith(".py"))
+    changed = sorted(line.partition("\t")[2] for line in on_main - at_fork)
+    added = [path for path in changed if path.endswith(".py") and not path.endswith("__init__.py")]
     return {path: revision_of(_git(root, "show", f"{main}:{path}") or "") or "" for path in added}
 
 
@@ -84,6 +85,8 @@ def test_no_revision_id_is_taken_on_main_already() -> None:
     added = new_on_main(repo_root())
     if added is None:
         pytest.skip("cannot read main's migrations in this checkout")
+    unread = sorted(path for path, revision in added.items() if not revision)
+    assert not unread, f"no `revision` read from {_MAIN} in {unread}"
     shared = shared_ids({**_here(), **added})
     assert not shared, f"#15866: main got a migration with the same id since this branch left it: {shared}"
 
@@ -123,3 +126,7 @@ def test_an_id_taken_on_main_after_the_fork_is_seen(tmp_path: Path) -> None:
     mine = {f"{_MIGRATIONS}/002_mine.py": "1_002"}
     assert shared_ids(mine) == {} and shared_ids({**mine, **added}) == {"1_002": sorted([*mine, *added])}
     assert new_on_main(tmp_path, "no-such-ref") is None
+    git(tmp_path, "switch", "--quiet", "trunk")
+    commit("001_first.py", "1_003")
+    git(tmp_path, "switch", "--quiet", "branch")
+    assert new_on_main(tmp_path, "trunk")[f"{_MIGRATIONS}/001_first.py"] == "1_003", "a changed id counts as well"

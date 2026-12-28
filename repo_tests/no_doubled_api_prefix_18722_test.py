@@ -92,15 +92,19 @@ def _bound_names(tree: ast.AST, ctor: str) -> frozenset[str]:
     return frozenset(names)
 
 
-def _annotated_params(fn: ast.AST, ctor: str) -> frozenset[str]:
-    """Parameters of the def *fn* annotated ``<ctor>`` (``def mount(app: FastAPI)``): the object, handed in (#23533)."""
-    if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        return frozenset()
-    return frozenset(
-        a.arg
-        for a in [*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs]
-        if (_str_const(a.annotation) or getattr(a.annotation, "id", getattr(a.annotation, "attr", None))) == ctor
-    )
+def _inside(node: ast.AST, names: frozenset[str], ctor: str) -> frozenset[str]:
+    """*names* as they stand inside *node*: a def's parameter hides an outer name, unless it is annotated ``<ctor>``.
+
+    ``def mount(app: FastAPI)`` hands the app in (#23533).
+    """
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return names
+    params = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
+    kinds = {
+        a.arg: _str_const(a.annotation) or getattr(a.annotation, "id", getattr(a.annotation, "attr", None))
+        for a in params
+    }
+    return (names - kinds.keys()) | {name for name, kind in kinds.items() if kind == ctor}
 
 
 def _calls_with_names(tree: ast.AST) -> Iterator[tuple[ast.Call, frozenset[str], frozenset[str]]]:
@@ -112,7 +116,7 @@ def _calls_with_names(tree: ast.AST) -> Iterator[tuple[ast.Call, frozenset[str],
     stack = [(tree, _bound_names(tree, "APIRouter"), _bound_names(tree, "FastAPI"))]
     while stack:
         node, routers, apps = stack.pop()
-        routers, apps = routers | _annotated_params(node, "APIRouter"), apps | _annotated_params(node, "FastAPI")
+        routers, apps = _inside(node, routers, "APIRouter"), _inside(node, apps, "FastAPI")
         if isinstance(node, ast.Call):
             yield node, routers, apps
         stack.extend((child, routers, apps) for child in ast.iter_child_nodes(node))
@@ -198,6 +202,11 @@ _PLANTED = (
     # An annotation in one function says nothing about the same name in another (#23578).
     (
         'def a(app: FastAPI): ...\ndef mount(app):\n    app.include_router(sub, prefix="/api")\n',
+        ["/api"],
+    ),
+    # Nor does one of an outer function, when the inner one has a parameter of that name.
+    (
+        'def a(app: FastAPI):\n    def mount(app: APIRouter):\n        app.include_router(sub, prefix="/api")\n',
         ["/api"],
     ),
     (

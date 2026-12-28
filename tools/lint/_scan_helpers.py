@@ -237,7 +237,7 @@ def _ls_files(repo_root: Path, git_args: Sequence[str], described: str) -> List[
     prefix for the caller to split.
     """
     result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
-        ["git", "ls-files", *git_args],
+        ["git", "-c", "core.quotepath=off", "ls-files", *git_args],  # a name with é comes back as it is
         cwd=str(repo_root),
         capture_output=True,
         text=True,

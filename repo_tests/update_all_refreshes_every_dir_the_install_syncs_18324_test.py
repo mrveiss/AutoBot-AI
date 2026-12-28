@@ -28,8 +28,6 @@ _TASKS_FROM = re.compile(r"tasks_from:\s*([A-Za-z0-9_.-]+?)(?:\.yml)?\s*$", re.M
 _BACKEND_ROLE_BLOCK = re.compile(r"name:\s*backend\s*\n\s*tasks_from:\s*([A-Za-z0-9_.-]+?)(?:\.yml)?\s*$", re.M)
 
 
-#: ``{ name: backend, path: autobot-backend/ }``: what the pre-flight packs into ``<name>.tar.gz``.
-_ARCHIVE = re.compile(r"\{\s*name:\s*([\w-]+),\s*path:\s*\"?([^\"}]+?)\"?\s*\}")
 _UNPACKED = re.compile(r"\{\{\s*deploy_tmp\s*\}\}/([\w-]+)\.tar\.gz")
 
 
@@ -47,9 +45,12 @@ def _unpacked_on_backends(playbook: str) -> set[str]:
     Only an ``unarchive`` task brings code to a machine. The clean-up tasks name the same directories as the source
     they compare with, and they copy nothing (#19777).
     """
-    packed = {name: {part.strip("/") for part in paths.split()} for name, paths in _ARCHIVE.findall(playbook)}
+    mappings = list(_mappings(yaml.safe_load(playbook)))
+    # ``{ name: backend, path: autobot-backend/ }``: what the pre-flight packs into ``<name>.tar.gz``
+    archives = (entry for entry in mappings if entry.keys() == {"name", "path"})
+    packed = {entry["name"]: {part.strip("/") for part in str(entry["path"]).split()} for entry in archives}
     found: set[str] = set()
-    for task in _mappings(yaml.safe_load(playbook)):
+    for task in mappings:
         unpack = task.get("ansible.builtin.unarchive", task.get("unarchive"))
         if isinstance(unpack, dict) and "'backend' in group_names" in str(task.get("when", "")):
             for name in _UNPACKED.findall(str(unpack.get("src", ""))):
@@ -110,6 +111,7 @@ _PLAYBOOK_TEXT = """
       shell: archive
       loop:
         - {{ name: backend, path: autobot-backend/ }}
+        # - {{ name: docs, path: docs/ }}
         - {{ name: shared, path: "autobot_shared/ .python-version" }}
     - name: step
       {task}
@@ -128,5 +130,6 @@ def test_only_a_task_that_unpacks_on_a_backend_counts():
         return _unpacked_on_backends(_PLAYBOOK_TEXT.format(task=task, group=group))
 
     assert dirs(_UNPACK) == {"autobot_shared", ".python-version"}
+    assert dirs(_UNPACK.replace("shared.", "docs.")) == set(), "an archive that is commented out is not packed"
     assert dirs(_CLEAN_UP) == set()
     assert dirs(_UNPACK, group="frontend") == set()
