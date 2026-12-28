@@ -97,7 +97,7 @@ async def test_a_held_tool_raises_a_card_naming_the_tool_and_its_params():
 
     def fake_interrupt(payload):
         seen["payload"] = payload
-        return {"approved": True, "reason": ""}
+        return {"approved": True, "reason": "", "card_id": payload["id"]}
 
     with patch.object(graph, "interrupt", fake_interrupt):
         out = await graph.request_approval(_state([held, await _planned(graph, READ)]), {"configurable": {}})

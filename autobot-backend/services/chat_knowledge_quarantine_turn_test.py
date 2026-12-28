@@ -9,6 +9,7 @@ ChatKnowledgeService and the real firewall.
 ``MARK`` is what the default thresholds rate medium: an invisible character.
 """
 
+import asyncio
 import contextlib
 import dataclasses
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -18,6 +19,7 @@ import pytest
 import security.content_firewall as firewall
 import security.prompt_injection_detector as detector
 from advanced_rag_optimizer import RAGMetrics
+from autobot_shared.embedding_model import failed_search_note
 from chat_workflow.llm_handler import LLMHandlerMixin
 from context_window_manager import ContextWindowManager
 from knowledge.search_filters import SYSTEM_SCOPE
@@ -81,24 +83,21 @@ def _chat(mock_rag_service, template, *texts):
     mock_rag_service.advanced_search.return_value = (results, RAGMetrics())
     handler = LLMHandlerMixin.__new__(LLMHandlerMixin)
     handler.knowledge_service = ChatKnowledgeService(mock_rag_service, enable_doc_search=False)
-    stale = [{"content": "a previous turn's source"}]
-    session = MagicMock(session_id="s-1", conversation_history=[], metadata={"last_citations": stale})
+    session = MagicMock(session_id="s-1", conversation_history=[], metadata={})
     return handler, session
 
 
 async def _turn(mock_rag_service, template, *texts):
-    """The retrieval step of one chat turn. Returns (context, citations, session metadata)."""
+    """The retrieval step of one chat turn. Returns (context, citations, used_knowledge)."""
     handler, session = _chat(mock_rag_service, template, *texts)
-    context, citations = await handler._retrieve_prompt_knowledge(
-        session, QUESTION, "test-model", True, False, SYSTEM_SCOPE
-    )
-    return context, citations, session.metadata
+    return await handler._retrieve_prompt_knowledge(session, QUESTION, "test-model", True, False, SYSTEM_SCOPE)
 
 
-async def _request_params(handler, session, budget=None):
+async def _request_params(handler, session, budget=None, message=QUESTION, trajectory=None):
     """``_prepare_llm_request_params`` with everything but retrieval and prompt assembly stubbed.
 
-    With *budget* the real allocator runs too, at that many prompt tokens.
+    With *budget* the real allocator runs too, at that many prompt tokens. *trajectory* replaces the trajectory lookup,
+    which the turn awaits between retrieval and prompt assembly.
     """
     handler._select_turn_model = AsyncMock(return_value="test-model")
     handler._resolve_ollama_endpoint = AsyncMock(return_value="http://test")
@@ -119,17 +118,17 @@ async def _request_params(handler, session, budget=None):
         patch(f"{module}.note_chat_turn_endpoint", AsyncMock()),
         patch(f"{module}._emit_before_prompt_build", AsyncMock()),
         patch(f"{module}.prompt_summary", AsyncMock(return_value="")),
-        patch(f"{module}._retrieve_trajectory_block", AsyncMock(return_value="")),
+        patch(f"{module}._retrieve_trajectory_block", trajectory or AsyncMock(return_value="")),
         patch(f"{module}._emit_prompt_hooks", AsyncMock(side_effect=lambda prompt, *_: prompt)),
     ):
-        return await handler._prepare_llm_request_params(session, QUESTION)
+        return await handler._prepare_llm_request_params(session, message)
 
 
 @pytest.mark.asyncio
 async def test_the_model_reads_the_cleaned_text_and_citations_stay_scrubbed(
     mock_rag_service, sample_search_results, compressed, inspected
 ):
-    context, citations, metadata = await _turn(mock_rag_service, sample_search_results[0], MARKED, DROPPED)
+    context, citations, used = await _turn(mock_rag_service, sample_search_results[0], MARKED, DROPPED)
 
     ((text, verdict),) = inspected  # inspected once, and that text is what was cleaned
     assert verdict.action == firewall.FirewallAction.QUARANTINE
@@ -138,7 +137,7 @@ async def test_the_model_reads_the_cleaned_text_and_citations_stay_scrubbed(
     assert CLEAN in context and MARK not in context and QUARANTINE_MESSAGE not in context
     assert len(citations) == (1 if compressed else 2)
     assert [c["content"] for c in citations] == [QUARANTINE_MESSAGE] * len(citations)
-    assert metadata["last_citations"] == citations
+    assert used is True
 
 
 @pytest.mark.asyncio
@@ -148,34 +147,30 @@ async def test_a_withheld_verdict_gives_the_model_nothing_and_no_citations(
 ):
     monkeypatch.setattr(firewall, "_ESCALATE_INSTEAD_OF_BLOCK", escalate)
 
-    context, citations, metadata = await _turn(mock_rag_service, sample_search_results[0], POISON, DROPPED)
+    context, citations, used = await _turn(mock_rag_service, sample_search_results[0], POISON, DROPPED)
 
     ((_, verdict),) = inspected
     assert (verdict.escalated if escalate else verdict.blocked) is True
-    assert (context, citations) == ("", [])
-    assert "last_citations" not in metadata and metadata["used_knowledge"] is False
+    assert (context, citations, used) == ("", [], False)
 
 
 @pytest.mark.asyncio
 async def test_an_inspection_that_raises_gives_the_model_nothing(mock_rag_service, sample_search_results, compressed):
     with patch("services.knowledge.rag_firewall.inspect_rag_context", AsyncMock(side_effect=RuntimeError("down"))):
-        context, citations, metadata = await _turn(mock_rag_service, sample_search_results[0], MARKED)
+        context, citations, used = await _turn(mock_rag_service, sample_search_results[0], MARKED)
 
-    assert (context, citations) == ("", [])
-    assert "last_citations" not in metadata and metadata["used_knowledge"] is False
+    assert (citations, used) == ([], False)
+    assert context == ""
 
 
 @pytest.mark.asyncio
-async def test_a_turn_that_retrieves_nothing_drops_the_previous_sources(mock_rag_service, sample_search_results):
-    context, citations, metadata = await _turn(mock_rag_service, sample_search_results[0])
-
-    assert (context, citations) == ("", [])
-    assert "last_citations" not in metadata
+async def test_a_turn_that_retrieves_nothing_lists_no_sources(mock_rag_service, sample_search_results):
+    assert await _turn(mock_rag_service, sample_search_results[0]) == ("", [], False)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("use_knowledge", "lightweight"), [(False, False), (True, True)], ids=["off", "lightweight"])
-async def test_a_turn_that_skips_retrieval_drops_the_previous_sources(
+async def test_a_turn_that_skips_retrieval_lists_no_sources(
     mock_rag_service, sample_search_results, use_knowledge, lightweight
 ):
     handler, session = _chat(mock_rag_service, sample_search_results[0], MARKED)
@@ -184,8 +179,7 @@ async def test_a_turn_that_skips_retrieval_drops_the_previous_sources(
         session, QUESTION, "test-model", use_knowledge, lightweight, SYSTEM_SCOPE
     )
 
-    assert result == ("", [])
-    assert "last_citations" not in session.metadata
+    assert result == ("", [], False)
     mock_rag_service.advanced_search.assert_not_awaited()
 
 
@@ -229,7 +223,6 @@ async def test_citations_list_only_the_sources_the_budget_left_in_the_prompt(
     prompt = params["prompt"]
     assert "alpha" in prompt and "bravo" in prompt and "delta" not in prompt
     assert [c["id"] for c in params["citations"]] == ["f0", "f1"]
-    assert session.metadata["last_citations"] == params["citations"]
     assert params["used_knowledge"] is True
     if mark:
         assert [c["content"] for c in params["citations"]] == [QUARANTINE_MESSAGE] * 2
@@ -242,8 +235,7 @@ async def test_a_dropped_knowledge_section_lists_no_sources(mock_rag_service, sa
     params = await _request_params(handler, session, budget=60)
 
     assert "alpha" not in params["prompt"] and "[Source" not in params["prompt"]
-    assert params["citations"] == [] and session.metadata["last_citations"] == []
-    assert params["used_knowledge"] is False and session.metadata["used_knowledge"] is False
+    assert params["citations"] == [] and params["used_knowledge"] is False
 
 
 @pytest.mark.asyncio
@@ -267,10 +259,66 @@ async def test_knowledge_left_with_no_source_is_dropped_whole(mock_rag_service, 
 def test_a_source_that_imitates_a_label_cannot_keep_a_cut_source_listed():
     citations = [{"content": "one [Source 2] not really"}, {"content": ""}, {"content": "two"}]
     context = build_grounded_context([c["content"] for c in citations if c["content"]])
-    metadata = {"last_citations": citations}
+    knowledge = {"citations": citations, "used_knowledge": True}
     quarantine_citations(citations)
     assert citations[1]["content"] == ""  # still unnumbered
 
-    keep_cited_sources(context, context[: context.rindex("[Source 2]")], metadata)
+    keep_cited_sources(context, context[: context.rindex("[Source 2]")], knowledge)
 
     assert citations == [{"content": QUARANTINE_MESSAGE}]
+
+
+# --- #23903: two turns of one chat at the same time ---
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second_finds", [True, False], ids=["other-sources", "nothing"])
+async def test_two_turns_of_one_chat_each_return_only_their_own_sources(
+    mock_rag_service, sample_search_results, second_finds
+):
+    template = sample_search_results[0]
+    handler, session = _chat(mock_rag_service, template)
+    first, second = (
+        [
+            dataclasses.replace(
+                template, content=text, metadata={**template.metadata, "id": f"{turn}{n}"}, rerank_score=0.9 - n / 100
+            )
+            for n, text in enumerate(LONG_SOURCES)
+        ]
+        for turn in ("a", "b")
+    )
+    mock_rag_service.advanced_search.side_effect = [
+        (first, RAGMetrics()),
+        (second if second_finds else [], RAGMetrics()),
+    ]
+    retrieved, resume = asyncio.Event(), asyncio.Event()
+
+    async def held(*_args):
+        retrieved.set()
+        await resume.wait()
+        return ""
+
+    turn_a = asyncio.create_task(_request_params(handler, session, budget=1500, trajectory=held))
+    await retrieved.wait()  # the first turn has its sources and has not built its prompt yet
+    second_params = await _request_params(handler, session, budget=1500, message=f"{QUESTION} And the TLS port?")
+    resume.set()
+    first_params = await turn_a
+
+    assert [c["id"] for c in first_params["citations"]] == ["a0", "a1"]
+    assert first_params["used_knowledge"] is True
+    assert [c["id"] for c in second_params["citations"]] == (["b0", "b1"] if second_finds else [])
+    assert second_params["used_knowledge"] is second_finds
+
+
+@pytest.mark.asyncio
+async def test_a_failed_retrieval_tells_the_model_and_the_turn_used_no_knowledge(
+    mock_rag_service, sample_search_results
+):
+    handler, session = _chat(mock_rag_service, sample_search_results[0])
+    failure = RuntimeError("down")
+    handler.knowledge_service.conversation_aware_retrieve = AsyncMock(side_effect=failure)
+
+    params = await _request_params(handler, session)
+
+    assert failed_search_note(failure) in params["prompt"]
+    assert params["used_knowledge"] is False and params["citations"] == []

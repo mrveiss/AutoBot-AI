@@ -64,6 +64,12 @@ async def _stall(compiled):
     return await compiled.aget_state(CFG)
 
 
+async def _answer(text: str) -> Command:
+    """The resume an answer to the waiting question posts: the text and the question it names."""
+    question = await stall_pending.pending_stall_question(MagicMock(), "s1")
+    return Command(resume={"answer": text, "question_id": question["question_id"]})
+
+
 async def test_a_stalled_production_turn_pauses_at_the_question(prod):
     compiled, _ = prod
     snapshot = await _stall(compiled)
@@ -75,7 +81,7 @@ async def test_a_stalled_production_turn_pauses_at_the_question(prod):
 async def test_the_answer_resumes_the_production_graph_into_generation_with_history(prod):
     compiled, seen = prod
     await _stall(compiled)
-    await compiled.ainvoke(Command(resume={"answer": "use the other host"}), CFG)
+    await compiled.ainvoke(await _answer("use the other host"), CFG)
     state = seen["generate"]
     assert "use the other host" in state["tool_loop_warning"]
     assert state["execution_history"] == HISTORY and state["tool_loop_count"] == 0
@@ -85,7 +91,7 @@ async def test_the_answer_resumes_the_production_graph_into_generation_with_hist
 async def test_an_empty_answer_stops_and_the_stop_message_reaches_persistence(prod):
     compiled, seen = prod
     await _stall(compiled)
-    await compiled.ainvoke(Command(resume={"answer": ""}), CFG)
+    await compiled.ainvoke(await _answer(""), CFG)
     assert "generate" not in seen
     assert any("stopped the loop" in str(m) for m in seen["persist"]["workflow_messages"])
 
@@ -111,7 +117,7 @@ async def test_the_answer_and_the_tool_results_share_the_resumed_prompt():
 async def _resumed_update(answer: str) -> dict:
     """What the real ``ask_human`` node returns once the person has answered."""
     state = {**STALLED, "stall_question": {"question_id": "q"}}
-    with patch.object(stall_escalation, "interrupt", return_value={"answer": answer}):
+    with patch.object(stall_escalation, "interrupt", return_value={"answer": answer, "question_id": "q"}):
         with patch.object(stall_escalation, "_bus_publish_event", AsyncMock()):
             return await stall_escalation.ask_human(state, CFG)
 
@@ -151,12 +157,14 @@ async def test_an_answer_or_an_approval_with_nothing_pending_is_refused_with_409
     assert approval.value.status_code == 409
 
 
-async def test_an_unreadable_checkpoint_refuses_an_answer_but_not_an_approval(monkeypatch):
+async def test_an_unreadable_checkpoint_refuses_an_answer_and_an_approval(monkeypatch):
     monkeypatch.setattr(stall_pending, "read_pause", AsyncMock(side_effect=RuntimeError("redis down")))
     with pytest.raises(HTTPException) as err:
         await stall_pending.check_resume_binding(MagicMock(), "s1", {"answer": "x", "question_id": "q1"})
     assert err.value.status_code == 503
-    await stall_pending.check_resume_binding(MagicMock(), "s1", {"approved": True})  # control
+    with pytest.raises(HTTPException) as approval:  # nothing to compare the named card with
+        await stall_pending.check_resume_binding(MagicMock(), "s1", {"approved": True, "card_id": "approval-1"})
+    assert approval.value.status_code == 503
 
 
 @pytest.mark.parametrize("field", ["reason", "answer"])
@@ -240,6 +248,7 @@ async def test_a_reload_restores_the_open_approval_card_once(monkeypatch):
     shown = restored[-1]
     assert shown["type"] == "command_approval_request" and shown["text"] == "run it?"
     assert shown["metadata"]["requires_approval"] is True and shown["metadata"]["calls"]
+    assert shown["metadata"]["card_id"] == restored[-1]["id"].removeprefix("approval-")  # the interrupt's own id
     again = await stall_pending.with_pending_question(_request(MagicMock()), "s1", restored)
     assert again == restored
 
@@ -273,8 +282,9 @@ async def test_reloading_mid_approval_interrupt_restores_the_card_and_the_resume
     card = reloaded[-1]
     assert card["type"] == "command_approval_request" and card["metadata"]["requires_approval"] is True
     assert card["metadata"]["calls"][0]["tool"] == "execute_command" and card["metadata"]["session_id"] == "s1"
-    await stall_pending.check_resume_binding(MagicMock(), "s1", {"approved": True, "reason": ""})  # the route's gate
+    decision = {"approved": True, "reason": "", "card_id": card["metadata"]["card_id"]}  # what the restored card posts
+    await stall_pending.check_resume_binding(MagicMock(), "s1", decision)  # the route's gate
 
-    await compiled.ainvoke(Command(resume={"approved": True, "reason": ""}), CFG)
+    await compiled.ainvoke(Command(resume=decision), CFG)
     assert seen["decision"]["approved"] is True and len(seen["decision"]["bound"]) == 1
     assert (await compiled.aget_state(CFG)).next == ()

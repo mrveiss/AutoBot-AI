@@ -67,18 +67,19 @@ def _sources_within(context: str, length: int, numbers: int) -> int:
     return 0
 
 
-def keep_cited_sources(retrieved: str, in_prompt: str, metadata: Dict[str, Any] | None) -> str:
+def keep_cited_sources(retrieved: str, in_prompt: str, knowledge: Dict[str, Any] | None) -> str:
     """After the prompt budget cut *retrieved* to *in_prompt*, keep only the sources still in it (#23796).
 
-    ``metadata["last_citations"]`` is cut down in place: the turn returns that same list. A source cut part-way stays.
+    *knowledge* is the turn's own ``citations`` and ``used_knowledge``, never the shared session's (#23903). The list is
+    cut down in place: the turn returns that same list. A source cut part-way stays.
     Numbering is ``build_grounded_context``'s: the Nth citation that has content.
 
     Returns the knowledge to send: ``""`` when the cut left none of its sources, so that the prompt never asks
     for an answer from sources it does not hold.
     """
-    if metadata is None or in_prompt == retrieved:
+    if knowledge is None or in_prompt == retrieved:
         return in_prompt
-    citations = metadata.get("last_citations")
+    citations = knowledge.get("citations")
     if citations:
         numbered = [c for c in citations if c.get("content")]
         length = len(commonprefix([retrieved, in_prompt]))
@@ -86,7 +87,7 @@ def keep_cited_sources(retrieved: str, in_prompt: str, metadata: Dict[str, Any] 
         if not citations:
             in_prompt = ""
     if not (in_prompt and citations):
-        metadata["used_knowledge"] = False
+        knowledge["used_knowledge"] = False
     return in_prompt
 
 

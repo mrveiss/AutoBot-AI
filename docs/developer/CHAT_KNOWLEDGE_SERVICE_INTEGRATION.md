@@ -112,9 +112,7 @@ async def _prepare_llm_request_params(
         + f"\n**Current user message:** {message}\n\nAssistant:"
     )
 
-    # Store citations in session for frontend
-    session.last_citations = citations
-
+    # Citations belong to this turn: return them, never store them on the shared session
     return {
         "endpoint": ollama_endpoint,
         "model": selected_model,

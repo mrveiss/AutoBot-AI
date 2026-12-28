@@ -32,14 +32,16 @@ async def test_an_approval_resume_with_nothing_pending_is_a_409_with_the_nothing
     assert err.value.detail["code"] == stall_pending.NOTHING_TO_RESUME_CODE
 
 
-async def test_a_graph_with_nodes_still_to_run_is_not_refused(monkeypatch):
+async def test_an_approval_resume_with_no_card_waiting_does_not_continue_a_graph_with_nodes_to_run(monkeypatch):
     _pause(monkeypatch, [], ("execute_tools",))
-    await stall_pending.check_resume_binding(MagicMock(), "s1", {"approved": True})
+    with pytest.raises(HTTPException) as err:
+        await stall_pending.check_resume_binding(MagicMock(), "s1", {"approved": True, "card_id": "approval-1"})
+    assert err.value.detail == stall_pending.NOT_WAITING
 
 
 async def test_control_an_approval_resume_with_an_approval_interrupt_pending_passes(monkeypatch):
-    _pause(monkeypatch, [{"type": "command_approval_request"}])
-    await stall_pending.check_resume_binding(MagicMock(), "s1", {"approved": True})
+    _pause(monkeypatch, [{"type": "command_approval_request", "id": "approval-1"}])
+    await stall_pending.check_resume_binding(MagicMock(), "s1", {"approved": True, "card_id": "approval-1"})
 
 
 async def test_the_entry_node_on_an_empty_state_reports_instead_of_raising_key_error():

@@ -98,8 +98,11 @@ async def announce_stall(state: Dict[str, Any], config: RunnableConfig) -> dict:
     return {"stall_question": question}
 
 
-def _answer_text(decision: Any) -> str:
-    return str(decision.get("answer") or "").strip() if isinstance(decision, dict) else ""
+def _answer_text(decision: Any, question_id: Any) -> str:
+    """The answer in *decision*, if it names this question; otherwise ``""``, which stops the turn."""
+    if not isinstance(decision, dict) or decision.get("question_id") != question_id:
+        return ""
+    return str(decision.get("answer") or "").strip()
 
 
 async def ask_human(state: Dict[str, Any], config: RunnableConfig) -> dict:
@@ -107,7 +110,8 @@ async def ask_human(state: Dict[str, Any], config: RunnableConfig) -> dict:
     from chat_workflow.tool_call_loop import _append_loop_abort_message
 
     question = state.get("stall_question") or {}
-    answer = _answer_text(interrupt({"type": "human_question", **question}))  # pure before this line: reruns on resume
+    decision = interrupt({"type": "human_question", **question})  # pure before this line: reruns on resume
+    answer = _answer_text(decision, question.get("question_id"))
     session_id = state["session_id"]
     await _bus_publish_event(
         _channel(session_id),

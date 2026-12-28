@@ -191,6 +191,7 @@
       "showFallbackChip": "Mostrar selo de reserva"
     },
     "interface": {
+      "approvalNotWaiting": "Este pedido já não é o que aguarda resposta. Nada foi aprovado.",
       "loadFailed": "Falha ao carregar a interface de bate-papo",
       "voiceOutputOn": "Saída de voz ativada",
       "voiceOutputOff": "Saída de voz desativada",

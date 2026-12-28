@@ -17,7 +17,7 @@ from langgraph.types import Command
 
 import chat_workflow
 from async_chat_workflow import WorkflowMessage
-from chat_workflow import delegation, final_pass, graph, plan_runner, turn_control
+from chat_workflow import delegation, final_pass, graph, plan_runner, stall_pending, turn_control
 from chat_workflow.manager import ChatWorkflowManager
 from llm_shared.run_credentials import RunCredentialContext, set_run_credentials
 from services import llm_provider_switch
@@ -152,7 +152,9 @@ async def test_a_turn_resumed_after_the_switch_changed_posts_nothing(monkeypatch
 
     _switched(monkeypatch, "openai")
     compiled = await graph.get_compiled_graph(manager)
-    turn = turn_control.stream_graph_turn(manager, compiled, "s", Command(resume={"approved": True}))
+    (card,) = (await stall_pending.read_pause(manager, "s")).interrupts
+    decision = {"approved": True, "card_id": card["id"]}
+    turn = turn_control.stream_graph_turn(manager, compiled, "s", Command(resume=decision))
     resumed = [message async for message in turn]
 
     (shown,) = _errors(resumed)
@@ -247,7 +249,9 @@ async def test_a_delegate_refused_after_a_resume_is_said_and_stored_once(monkeyp
     http.post.reset_mock()
     _switched(monkeypatch, "openai")
     compiled = await graph.get_compiled_graph(manager)
-    turn = turn_control.stream_graph_turn(manager, compiled, "s", Command(resume={"approved": True}))
+    (card,) = (await stall_pending.read_pause(manager, "s")).interrupts
+    decision = {"approved": True, "card_id": card["id"]}
+    turn = turn_control.stream_graph_turn(manager, compiled, "s", Command(resume=decision))
     resumed = [message async for message in turn]
 
     (shown,) = _errors(resumed)

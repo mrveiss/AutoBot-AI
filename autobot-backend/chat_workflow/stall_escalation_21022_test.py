@@ -90,7 +90,8 @@ async def test_ask_interrupts_publishes_on_the_task_channel_and_resumes_with_the
     assert (channel, event_type) == ("task:s1", HUMAN_QUESTION)
     assert payload["question_id"] and sent[0]["type"] == "human_question"
 
-    done = await g.ainvoke(Command(resume={"answer": "use the other host"}), _cfg(sent))
+    answer = {"answer": "use the other host", "question_id": payload["question_id"]}
+    done = await g.ainvoke(Command(resume=answer), _cfg(sent))
     assert "use the other host" in done["tool_loop_warning"]
     assert done["workflow_messages"] == ["generated"] and done["tool_loop_count"] == 0
     assert [c.args[1] for c in bus.await_args_list] == [HUMAN_QUESTION, HUMAN_ANSWER_RECEIVED]  # asked once, not twice
@@ -99,7 +100,8 @@ async def test_ask_interrupts_publishes_on_the_task_channel_and_resumes_with_the
 async def test_control_an_empty_answer_stops_the_turn(bus):
     g, sent = _mini_graph(), []
     await g.ainvoke({"session_id": "s1", "context": {}}, _cfg(sent))
-    done = await g.ainvoke(Command(resume={"approved": True, "answer": "  "}), _cfg(sent))
+    question_id = bus.await_args_list[0].args[2]["question_id"]
+    done = await g.ainvoke(Command(resume={"approved": True, "answer": "  ", "question_id": question_id}), _cfg(sent))
     assert done["should_continue"] is False
     assert any("stopped the loop" in m.get("content", "") for m in sent if isinstance(m, dict))
     assert "generated" not in done.get("workflow_messages", [])

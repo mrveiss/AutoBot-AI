@@ -143,6 +143,58 @@ describe('graph-interrupt approval cards', () => {
   })
 })
 
+describe('an answer names the card it answers', () => {
+  beforeEach(() => {
+    showToast.mockClear()
+    fakeStore.setPendingApproval.mockClear()
+    fetchWithAuth.mockReset()
+    fetchWithAuth.mockResolvedValue({ ok: true })
+  })
+
+  const card = (id: string, cardId: string) => ({
+    id,
+    metadata: {
+      terminal_session_id: 'term-1',
+      session_id: 'chat-1',
+      requires_approval: true,
+      calls: [{ tool: 'crm' }],
+      card_id: cardId,
+    } as Record<string, unknown>,
+  })
+
+  it('sends the card id of the message whose button was pressed, not of an older card', async () => {
+    fakeStore.currentMessages = [card('m1', 'approval-old'), card('m2', 'approval-new')]
+    await useApprovalRouting(vi.fn())('term-1', true, undefined, undefined, undefined, 'm2')
+    expect(JSON.parse(fetchWithAuth.mock.calls[0][1].body)).toEqual({ approved: true, reason: '', card_id: 'approval-new' })
+    expect(fakeStore.currentMessages[0].metadata.approval_status).toBeUndefined()
+  })
+
+  it('answers a terminal card next to an older graph card on its own route', async () => {
+    const terminalCard = { id: 'm2', metadata: { terminal_session_id: 'term-1', requires_approval: true } as Record<string, unknown> }
+    fakeStore.currentMessages = [card('m1', 'approval-old'), terminalCard]
+    const terminal = vi.fn()
+    await useApprovalRouting(terminal)('term-1', true, undefined, 'c2', undefined, 'm2')
+    expect(fetchWithAuth).not.toHaveBeenCalled()
+    expect(terminal.mock.calls[0][3]).toBe('c2')
+    terminal.mock.calls[0][4]('term-1', 'approved')
+    expect(terminalCard.metadata.approval_status).toBe('approved')
+    expect(fakeStore.currentMessages[0].metadata.approval_status).toBeUndefined()
+  })
+
+  it('says a card is no longer the waiting one and leaves it undecided', async () => {
+    fakeStore.currentMessages = [card('m1', 'approval-old')]
+    fetchWithAuth.mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({ detail: { code: 'not_the_waiting_request' } }),
+    })
+    await expect(useApprovalRouting(vi.fn())('term-1', true, undefined, undefined, undefined, 'm1')).resolves.toBeUndefined()
+    expect(fakeStore.currentMessages[0].metadata.approval_status).toBeUndefined()
+    expect(showToast).toHaveBeenCalledWith('chat.interface.approvalNotWaiting', 'warning', 5000)
+    expect(fakeStore.setPendingApproval.mock.calls).toEqual([[false, 'chat-1'], [true, 'chat-1']])
+  })
+})
+
 describe('other 409s of the resume route are not "already handled" (#21939)', () => {
   it('restores the card and rejects when the 409 is not the nothing-to-resume code', async () => {
     const { store, id } = seedCard({ session_id: 'chat-1', calls: [{ tool: 'crm' }], approval_status: 'pending' })

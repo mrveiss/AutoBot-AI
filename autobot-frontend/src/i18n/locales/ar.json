@@ -86,6 +86,9 @@
     "logsLoadFailed": "فشل تحميل السجلات: {error}"
   },
   "chat": {
+    "interface": {
+      "approvalNotWaiting": "لم يعد هذا الطلب هو الذي ينتظر الرد. لم تتم الموافقة على أي شيء."
+    },
     "sendMessage": "أرسل رسالة...",
     "newChat": "محادثة جديدة",
     "clearChat": "مسح المحادثة",

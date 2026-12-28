@@ -8,13 +8,15 @@ The interrupt used to show the FIRST call needing approval while a single "yes" 
 and the decision outlived the batch in the checkpointed state. Now the interrupt shows every such call,
 and the stored decision carries the HMAC fingerprints of exactly those calls; the dispatch seam lets a call
 through line 2 only if its fingerprint is among them. The client's resume payload contributes only
-``approved`` and ``reason`` -- never the bound set.
+``approved`` and ``reason`` -- never the bound set. It also names the card it answers, which is only compared
+(``for_this_card``).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from typing import Any, Dict, FrozenSet, List, Mapping, Sequence, Tuple
 
 from autobot_shared.secret_redaction import redact_nested
@@ -28,6 +30,13 @@ TARGET_NOTE_KEY = "target_note"
 _TARGET_NOTE = "The target of this value does not show whether it is a password field."
 _HIDDEN_NOTE = "A value is hidden because the target looks like a password field."
 _HIDDEN_FLAG = "(its explanation is hidden, as it could repeat a typed password)"
+#: Starts every plan id whose card id needs no key. A plan without it raised its card before that was so.
+_PLAN_PREFIX = "p2-"
+
+
+def new_plan_id() -> str:
+    """The ``approval_plan_id`` of a newly planned pass."""
+    return _PLAN_PREFIX + uuid.uuid4().hex
 
 
 def _params(tool_call: Mapping[str, Any]) -> Dict[str, Any]:
@@ -93,19 +102,20 @@ def card_id(state: Mapping[str, Any], shown: Sequence[Mapping[str, Any]]) -> str
     ``approval_plan_id`` is minted per planned pass (never the planner's ``plan_id``) and checkpointed, so a resume
     re-derives the same id while the same calls held in another pass or turn get a new one (the pass counter alone
     restarts every turn). The stream keeps it as the message id, so a decided card is never shown again.
+    A plain digest of the redacted shown calls, with no per-process key: every worker derives the same id.
     """
-    prints = sorted(shown_call_fingerprint(tc.get("name", ""), _params(tc)) for tc in shown)
-    seed = json.dumps([state["session_id"], state.get("approval_plan_id", ""), prints])
+    calls = sorted(json.dumps(c, sort_keys=True, default=str) for c in ai_line_calls_shown(shown))
+    seed = json.dumps([state["session_id"], state.get("approval_plan_id", ""), calls])
     return "approval-" + hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
 
 
 def approval_card(state: Mapping[str, Any], shown: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
     """The interrupt payload the chat UI renders: every shown call, and a one-line command for a non-shell tool."""
-    pending, calls = shown[0], ai_line_calls_shown(shown)
+    pending, calls, cid = shown[0], ai_line_calls_shown(shown), card_id(state, shown)
     own = mask_typed(pending.get("name", ""), _params(pending)).secrets  # empty unless it typed a password
     texts = (scrub_own(pending.get("description", ""), own), _flag_lines(calls), _note_lines(calls))
     return {
-        "id": card_id(state, shown),
+        "id": cid,
         "type": "command_approval_request",
         "content": "\n".join(t for t in texts if t),
         "metadata": {
@@ -115,16 +125,35 @@ def approval_card(state: Mapping[str, Any], shown: Sequence[Mapping[str, Any]]) 
             "session_id": state["session_id"],
             "terminal_session_id": state["terminal_session_id"],
             "calls": calls,
+            "card_id": cid,  # what the page sends back; a restored card's message id is not this
         },
     }
 
 
-def bind_decision(decision: Any, shown: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
-    """The decision to keep in state: the client's yes/no, bound to the fingerprints of ``shown``."""
+def for_this_card(decision: Any, state: Mapping[str, Any], shown: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """*decision* when it names the card of *shown*; otherwise the same without its yes, under that card's id.
+
+    A card raised before plan ids were prefixed carries an id that cannot be derived again. The resume route has
+    compared the answer's id with the waiting card's, and no plan made since lacks the prefix, so it need only name one.
+    """
+    answer = decision if isinstance(decision, Mapping) else {}
+    named, own = answer.get("card_id"), card_id(state, shown)
+    before_prefix = not str(state.get("approval_plan_id") or "").startswith(_PLAN_PREFIX)
+    if named == own or (named and before_prefix):
+        return dict(answer)
+    return {**answer, "approved": False, "card_id": own}  # a denial keeps its reason (the eval harness has no card)
+
+
+def bind_decision(decision: Any, shown: Sequence[Mapping[str, Any]], card: str = "") -> Dict[str, Any]:
+    """The decision to keep in state: the client's yes/no, bound to the fingerprints of ``shown``.
+
+    *card* is the id of the card answered, as ``for_this_card`` accepted it: a continued run may repeat only its answer.
+    """
     answer = decision if isinstance(decision, Mapping) else {}
     approved = answer.get("approved") is True
     return {
         "approved": approved,
+        "card_id": card,
         "reason": str(answer.get("reason") or ""),
         "bound": [shown_call_fingerprint(tc.get("name", ""), _params(tc)) for tc in shown] if approved else [],
         # #21843: the yes given on a card that displayed the verifier's flag; a yes without it never lifts a flag.
@@ -134,6 +163,12 @@ def bind_decision(decision: Any, shown: Sequence[Mapping[str, Any]]) -> Dict[str
             else []
         ),
     }
+
+
+def bound_answer(decision: Any, state: Mapping[str, Any], shown: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """The decision ``request_approval`` keeps: the answer for this card, bound to the calls it showed."""
+    answer = for_this_card(decision, state, shown)
+    return bind_decision(answer, shown, str(answer.get("card_id") or ""))
 
 
 def decision_fingerprints(decision: Mapping[str, Any]) -> Tuple[FrozenSet[str], FrozenSet[str]]:

@@ -190,6 +190,7 @@
       "showFallbackChip": "Pokaż odznakę awaryjną"
     },
     "interface": {
+      "approvalNotWaiting": "Ta prośba nie jest już tą, która czeka na odpowiedź. Nic nie zostało zatwierdzone.",
       "loadFailed": "Nie udało się załadować interfejsu czatu",
       "voiceOutputOn": "Wyjście głosowe włączone",
       "voiceOutputOff": "Wyjście głosowe wyłączone",

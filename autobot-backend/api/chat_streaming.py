@@ -67,6 +67,8 @@ def _text_field(request_data: dict, key: str) -> str:
 def resume_decision(request_data: dict, chat_id: str) -> dict:
     """What ``POST /chats/{id}/resume`` hands the paused graph: the verdict, plus a stall question's answer (#21022).
 
+    ``card_id`` / ``question_id`` name the request being answered; the graph accepts an answer only for that one.
+
     Free text is scanned before it reaches the model (#16561); ``answer`` is present only when the person gave one.
     """
     from security.chat_message_safety import scan_chat_message
@@ -76,6 +78,9 @@ def resume_decision(request_data: dict, chat_id: str) -> dict:
         "approved": request_data.get("approved", False),
         "reason": scan_chat_message(reason, chat_id),  # #16561
     }
+    for key in ("card_id", "question_id"):
+        if value := _text_field(request_data, key):
+            decision[key] = value
     if answer:
         from autobot_shared.ssot_config import config
 

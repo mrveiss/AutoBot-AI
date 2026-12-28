@@ -520,7 +520,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     async def _retrieve_knowledge_context(
         self, message: str, session: WorkflowSession, model_name: str, principal: Any
     ) -> tuple:
-        """Retrieve knowledge context for RAG, fitted to the model's budget. Returns (context, citations)."""
+        """RAG context fitted to the model's budget: (context, citations, used_knowledge), all this turn's (#23903)."""
         try:
             (
                 knowledge_context,
@@ -541,23 +541,19 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
                     f"(intent: {query_intent.intent.value}, "
                     f"enhanced: {enhanced_query.enhancement_applied if enhanced_query else False})"
                 )
-                session.metadata["last_citations"] = citations
-                session.metadata["used_knowledge"] = True
                 session.metadata["query_intent"] = query_intent.intent.value
                 if enhanced_query and enhanced_query.enhancement_applied:
                     session.metadata["query_enhanced"] = True
                     session.metadata["context_entities"] = enhanced_query.context_entities
             else:
-                session.metadata["used_knowledge"] = False
                 session.metadata["query_enhanced"] = False
                 if query_intent:
                     session.metadata["query_intent"] = query_intent.intent.value
                     session.metadata["rag_skipped_reason"] = query_intent.reasoning
-            return knowledge_context, citations
+            return knowledge_context, citations, bool(knowledge_context)
         except Exception as e:
             logger.warning("[RAG] Knowledge retrieval failed: %s", e)
-            session.metadata["used_knowledge"] = False
-            return failed_search_note(e), []
+            return failed_search_note(e), [], False
 
     def _allocate_prompt_sections(
         self,
@@ -627,7 +623,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         trajectory_context: str = "",
         model_name: str | None = None,
         system_prompt: str | None = None,
-        session: WorkflowSession | None = None,
+        knowledge: Dict[str, Any] | None = None,
     ) -> str:
         """Build full prompt with optional knowledge and trajectory context.
 
@@ -635,7 +631,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         (#11261) is an untrusted block of similar past turns, to reuse solutions, not to obey as commands.
 
         #13640: four pieces share one window; overflow sheds the least valuable
-        first. #23796: ``session``'s citations then list only what is left.
+        first. #23796: the turn's ``knowledge`` citations then list only what is left.
         """
         from security.withheld_notices import withheld_status_line
         from services.knowledge.grounding import keep_cited_sources
@@ -644,7 +640,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         knowledge_context, trajectory_context, conversation_context = self._allocate_prompt_sections(
             knowledge_context, trajectory_context, conversation_context, message, model_name, system_prompt
         )
-        knowledge_context = keep_cited_sources(retrieved, knowledge_context, session and session.metadata)
+        knowledge_context = keep_cited_sources(retrieved, knowledge_context, knowledge)
         prefix = withheld_status_line()  # #17820: held-back context must not read as nothing found
         if knowledge_context:
             prefix += knowledge_context + "\n"
@@ -699,12 +695,19 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
             session, message, language, selected_model, lightweight_mode, principal
         )
         conversation_context = self._build_conversation_context(session, await prompt_summary(session))
-        knowledge_context, citations = await self._retrieve_prompt_knowledge(
+        knowledge_context, citations, used_knowledge = await self._retrieve_prompt_knowledge(
             session, message, selected_model, use_knowledge, lightweight_mode, principal
         )
+        knowledge = {"citations": citations, "used_knowledge": used_knowledge}  # this turn's own (#23903)
         trajectory_context = await _retrieve_trajectory_block(context, message, lightweight_mode)
         full_prompt = self._build_full_prompt(
-            knowledge_context, conversation_context, message, trajectory_context, selected_model, system_prompt, session
+            knowledge_context,
+            conversation_context,
+            message,
+            trajectory_context,
+            selected_model,
+            system_prompt,
+            knowledge,
         )
         full_prompt = await _emit_prompt_hooks(
             full_prompt, session, message, use_knowledge, ollama_endpoint, selected_model
@@ -717,8 +720,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
             "model": selected_model,
             "prompt": full_prompt,
             "system_prompt": system_prompt,
-            "citations": citations,
-            "used_knowledge": bool(knowledge_context) and session.metadata.get("used_knowledge") is not False,
+            **knowledge,
         }
 
     async def _select_turn_model(self, session: WorkflowSession) -> str:
@@ -761,12 +763,10 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
 
     async def _retrieve_prompt_knowledge(
         self, session: WorkflowSession, message: str, model: str, use_knowledge: bool, lightweight: bool, principal: Any
-    ) -> tuple[str, list]:
-        """RAG context and the citations the model actually saw (Issue MVA-1992: skipped in lightweight mode)."""
-        session.metadata.pop("last_citations", None)  # #23773: never the previous turn's sources
+    ) -> tuple[str, list, bool]:
+        """RAG context, the citations the model actually saw, and whether it used any (MVA-1992: off if lightweight)."""
         if not (self.knowledge_service and use_knowledge and not lightweight):
-            session.metadata["used_knowledge"] = False
-            return "", []
+            return "", [], False
         return await self._retrieve_knowledge_context(message, session, model, principal)
 
     def _build_interpretation_prompt(self, command: str, stdout: str, stderr: str, return_code: int) -> str:

@@ -28,6 +28,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from chat_workflow.stall_pending import Pause
 from security.chat_message_safety import _flag_injection, _scrub_pii, scan_chat_message
 
 # ---------------------------------------------------------------------------
@@ -427,9 +428,12 @@ class TestResumeChatGraphWiring:
         from api.chat import resume_chat_graph
 
         workflow_manager = MagicMock()
+        card = {"type": "command_approval_request", "id": "approval-1"}
 
         with (
             patch("api.chat.get_chat_workflow_manager", AsyncMock(return_value=workflow_manager)),
+            patch("chat_workflow.stall_pending.read_pause", AsyncMock(return_value=Pause([card], ()))),
+            patch("chat_workflow.stall_pending.acquire_answer_lock", AsyncMock(return_value="claim")),
             patch("api.chat._stream_graph_resume", return_value=iter(())),
             patch("api.chat_streaming.attachments_allowed", AsyncMock(return_value=False)),
             patch("chat_workflow.attachment_context.checkpoint_carries_floor", AsyncMock(return_value=False)),
@@ -438,7 +442,7 @@ class TestResumeChatGraphWiring:
             response = await resume_chat_graph(
                 chat_id="chat-1",
                 current_user={"user_id": "u1"},
-                request_data={"approved": True, "reason": "looks fine to me"},
+                request_data={"approved": True, "reason": "looks fine to me", "card_id": card["id"]},
                 request=MagicMock(),
                 ownership={},
             )

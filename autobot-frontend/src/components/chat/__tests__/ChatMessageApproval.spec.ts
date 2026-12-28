@@ -84,15 +84,23 @@ describe('ChatMessageApproval', () => {
     expect(render({ ...pending, approval_status: 'approved' }).find('.approval-request').exists()).toBe(false)
   })
 
-  it('Approve and Deny call the routed approveCommand with the session, command id and summary', async () => {
+  it('Approve and Deny call the routed approveCommand with the session, command id, summary and message', async () => {
     const ctx = context()
     const w = render(pending, ctx)
     const [deny, , approve] = w.findAll('.approval-actions button')
     await approve.trigger('click')
     await deny.trigger('click')
     const summary = { command: 'ls -la', risk_level: 'MEDIUM' }
-    expect(ctx.approveCommand).toHaveBeenNthCalledWith(1, 's1', true, undefined, 'c1', summary)
-    expect(ctx.approveCommand).toHaveBeenNthCalledWith(2, 's1', false, undefined, 'c1', summary)
+    expect(ctx.approveCommand).toHaveBeenNthCalledWith(1, 's1', true, undefined, 'c1', summary, 'm1')
+    expect(ctx.approveCommand).toHaveBeenNthCalledWith(2, 's1', false, undefined, 'c1', summary, 'm1')
+  })
+
+  it('a graph card names its own message too, so the answer goes to the card pressed', async () => {
+    const ctx = context()
+    const w = render({ ...pending, calls: [{ tool: 'crm' }] }, ctx)
+    const buttons = w.findAll('.approval-actions button')
+    await buttons[buttons.length - 1].trigger('click')
+    expect(ctx.approveCommand).toHaveBeenCalledWith('s1', true, undefined, 'c1', { command: 'ls -la', risk_level: 'MEDIUM' }, 'm1')
   })
 
   it('Comment opens the comment box for that session and is hidden for a graph approval', async () => {

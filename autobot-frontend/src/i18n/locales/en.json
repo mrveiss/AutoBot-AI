@@ -348,6 +348,7 @@
       "feedbackSent": "Feedback sent",
       "alreadyDecided": "This command was already decided",
       "approvalAlreadyHandled": "This approval has already been handled",
+      "approvalNotWaiting": "This request is no longer the one waiting for an answer. Nothing was approved.",
       "feedbackFailed": "Failed to send feedback",
       "toolApprovalTitle": "Agent Tool Approval Required",
       "toolApprovalTool": "Tool",

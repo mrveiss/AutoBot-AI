@@ -695,7 +695,9 @@ GET /api/chats
 GET /api/chat/chats
 Authorization: Bearer {token}
 
-# Resume a chat
+# Answer the approval or stall question the chat is waiting on (409: the id is not the waiting one)
+# Body: {"approved": true, "card_id": "<metadata.card_id of the card>"}
+#   or: {"answer": "...", "question_id": "<metadata.question_id of the question>"}
 POST /api/chats/{chat_id}/resume
 Authorization: Bearer {token}
 
@@ -937,7 +939,7 @@ Sent to Ollama
 async def _retrieve_knowledge_context(
     self, message: str, session: WorkflowSession
 ) -> tuple:
-    """Retrieve knowledge context for RAG. Returns (context, citations)."""
+    """Retrieve knowledge context for RAG. Returns (context, citations, used_knowledge)."""
     knowledge_context, citations, query_intent, enhanced_query = (
         await self.knowledge_service.conversation_aware_retrieve(
             query=message,
@@ -948,10 +950,9 @@ async def _retrieve_knowledge_context(
         )
     )
     if knowledge_context:
-        session.metadata["last_citations"] = citations
-        session.metadata["used_knowledge"] = True
         session.metadata["query_intent"] = query_intent.intent.value
-    return knowledge_context, citations
+    # Citations and the flag belong to this turn: they are returned, never kept on the session.
+    return knowledge_context, citations, bool(knowledge_context)
 
 def _build_full_prompt(
     self,
@@ -1001,8 +1002,7 @@ Pass `use_knowledge=false` in the request body or context to skip knowledge retr
 ```
 
 When `knowledge_service` is `None` (e.g., knowledge base failed to initialize),
-RAG is automatically skipped and `session.metadata["used_knowledge"]` is set to
-`False`.
+RAG is automatically skipped and the turn's `used_knowledge` is `False`.
 
 ---
 

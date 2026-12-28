@@ -186,6 +186,7 @@
       "showFallbackChip": "Fallback-Badge anzeigen"
     },
     "interface": {
+      "approvalNotWaiting": "Diese Anfrage ist nicht mehr die, die auf eine Antwort wartet. Es wurde nichts genehmigt.",
       "loadFailed": "Die Chat-Oberfläche konnte nicht geladen werden",
       "voiceOutputOn": "Sprachausgabe an",
       "voiceOutputOff": "Sprachausgabe aus",

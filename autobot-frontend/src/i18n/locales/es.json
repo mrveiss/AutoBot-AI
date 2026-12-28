@@ -191,6 +191,7 @@
       "showFallbackChip": "Mostrar insignia de reserva"
     },
     "interface": {
+      "approvalNotWaiting": "Esta solicitud ya no es la que espera una respuesta. No se ha aprobado nada.",
       "loadFailed": "No se pudo cargar la interfaz de chat",
       "voiceOutputOn": "Salida de voz activada",
       "voiceOutputOff": "Salida de voz apagada",

@@ -208,10 +208,9 @@ const locked = computed(() => processingApproval.value || showCommentInput.value
 const decisionWord = computed(() => (pendingApprovalDecision.value ? t('chat.approval.approval') : t('chat.approval.denial')))
 
 function decide(approved: boolean) {
-  approveCommand(sessionId.value, approved, undefined, meta.value.command_id, {
-    command: meta.value.command as string,
-    risk_level: meta.value.risk_level as string,
-  })
+  const info = { command: meta.value.command as string, risk_level: meta.value.risk_level as string }
+  // The card names itself, so the answer goes to the card pressed and not to an older one of the same session.
+  approveCommand(sessionId.value, approved, undefined, meta.value.command_id, info, props.message.id)
 }
 
 function submitComment() {

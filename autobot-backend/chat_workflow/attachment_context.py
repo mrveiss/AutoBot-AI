@@ -431,10 +431,24 @@ async def checkpoint_carries_floor(manager, session_id: str) -> bool:
 
 
 async def resume_command(graph, session_id: str, decision: Dict[str, Any], allowed: bool, scope: dict | None = None):
-    """The ``Command`` that resumes *session_id* with *decision* and the resumer's own attachment verdict (#20195)."""
+    """The ``Command`` that resumes *session_id* with *decision* and the resumer's own attachment verdict (#20195).
+
+    A run that stopped partway (#21939) is continued without a resume value: its stored decision stands, and a value
+    nobody is waiting for would be taken as the answer to the next card. Only an answer repeating that decision
+    continues it; continuing at all would run the pending nodes, so any other one raises.
+    """
     from langgraph.types import Command
 
-    return Command(resume=decision, update=await resume_context(graph, session_id, allowed, scope))
+    from .stall_pending import NOT_WAITING_CODE, pause_of, repeats_stored
+
+    update = await resume_context(graph, session_id, allowed, scope)
+    snapshot = await graph.aget_state({"configurable": {"thread_id": session_id}})
+    pause = pause_of(snapshot)
+    if not pause.unfinished:
+        return Command(resume=decision, update=update)
+    if not repeats_stored(pause.stored_decision, decision):
+        raise RuntimeError(f"{NOT_WAITING_CODE}: the unfinished run does not hold this answer")
+    return Command(update=update)
 
 
 async def attachment_prompt(manager, ctx) -> str:

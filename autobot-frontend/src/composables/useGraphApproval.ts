@@ -11,6 +11,8 @@
  * terminal approval route (`/agent-terminal/sessions/{id}/approve`, `useCommandApproval`) cannot reach the
  * graph. So a card with `metadata.calls` posts its decision to resume and feeds the SSE reply through the chat
  * controller's one stream consumer, into the same chat. Terminal cards keep their path unchanged.
+ *
+ * An answer names the card it answers (`metadata.card_id`; a message id differs between a live and a restored card).
  */
 
 import { getApiBase } from '@/config/ssot-config'
@@ -40,7 +42,7 @@ type TerminalApprove = (
 ) => Promise<unknown> | unknown
 
 /** What a paused chat graph is resumed with: an approval decision, or the answer to a stall question (#21022). */
-export type ResumeBody = { approved: boolean; reason: string } | { answer: string; question_id?: string }
+export type ResumeBody = { approved: boolean; reason: string; card_id?: string } | { answer: string; question_id?: string }
 
 /** The server refused the resume request; `status` tells the card why (400: blocked by policy, 409: no longer pending). */
 export class ResumeRejectedError extends Error {
@@ -55,6 +57,9 @@ export class ResumeRejectedError extends Error {
 
 /** The `detail.code` the resume route puts on its "nothing to resume" 409 (backend: `NOTHING_TO_RESUME_CODE`). Its other 409s differ. */
 export const NOTHING_TO_RESUME_CODE = 'nothing_to_resume'
+
+/** The `detail.code` of the 409 for an answer to a card that is not the waiting one (backend: `NOT_WAITING_CODE`). */
+export const NOT_WAITING_CODE = 'not_the_waiting_request'
 
 /**
  * The refusal's machine-readable code, or the failure to read it: a body that cannot be parsed is kept as the error's `cause`.
@@ -150,8 +155,9 @@ export function useApprovalRouting(terminalApprove: TerminalApprove) {
     const wasPending = store.isPendingApproval(cardChat)
     store.updateMessageMetadata(message.id, { approval_status: approved ? 'approved' : 'denied', approval_comment: comment }, cardChat)
     store.setPendingApproval(false, cardChat) // #21357: the card's chat, whichever is open
+    const cardId = typeof before?.card_id === 'string' ? { card_id: before.card_id } : {}
     try {
-      await postResume(message, { approved, reason: comment || '' })
+      await postResume(message, { approved, reason: comment || '', ...cardId })
     } catch (error) {
       if (error instanceof ResumeRejectedError && error.code === NOTHING_TO_RESUME_CODE) {
         // #21939: nothing is waiting on this card (a double click, a stale card, a turn that ended): not a failure.
@@ -162,22 +168,30 @@ export function useApprovalRouting(terminalApprove: TerminalApprove) {
       // The graph is still waiting: give the person the controls back so the decision can be retried (#21022).
       store.updateMessageMetadata(message.id, previous, cardChat)
       store.setPendingApproval(wasPending, cardChat)
+      if (error instanceof ResumeRejectedError && error.code === NOT_WAITING_CODE) {
+        showToast(i18n.global.t('chat.interface.approvalNotWaiting'), 'warning', 5000) // nothing was decided
+        return
+      }
       throw error
     }
   }
 
-  /** Same signature as the terminal approve; a graph card goes to resume, any other card to the terminal route. */
+  /**
+   * The terminal approve's arguments, plus the id of the message whose button was pressed: a chat can hold several
+   * cards of one terminal session. A graph card goes to resume, any other card to the terminal route.
+   */
   return (
     terminalSessionId: string,
     approved: boolean,
     comment?: string,
     commandId?: string,
-    commandInfo?: { command: string; risk_level: string }
+    commandInfo?: { command: string; risk_level: string },
+    messageId?: string
   ) => {
-    const pending = findPending(terminalSessionId)
+    const pending = messageId ? store.currentMessages.find((msg) => msg.id === messageId) : findPending(terminalSessionId)
     if (pending && isGraphApproval(pending.metadata)) return resumeGraph(pending, approved, comment)
     const onUpdate = (sessionId: string, status: string, updateComment?: string) => {
-      const target = findPending(sessionId)
+      const target = messageId ? store.currentMessages.find((msg) => msg.id === messageId) : findPending(sessionId)
       if (target?.metadata) {
         target.metadata.approval_status = status
         target.metadata.approval_comment = updateComment

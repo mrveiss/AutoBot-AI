@@ -32,7 +32,7 @@ import chat_workflow.limits as limits
 from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
-from chat_workflow.approval_binding import approval_card, bind_decision, decision_fingerprints
+from chat_workflow.approval_binding import approval_card, bound_answer, decision_fingerprints, new_plan_id
 from chat_workflow.attachment_context import attachment_prompt, deliver_notices, without_block
 from chat_workflow.checkpointer_connection import describe_connection, describe_error, get_checkpointer_connection
 from chat_workflow.graph_hooks import (
@@ -527,7 +527,7 @@ async def _generate_response_planned(
             # #18430: a yes belongs to the batch it was given for; a new plan starts with none.
             "approval_decision": None,
             "pending_approval": None,
-            "approval_plan_id": uuid.uuid4().hex,
+            "approval_plan_id": new_plan_id(),
             "verifier_verdicts": ctx.verifier_verdicts,  # #21843: one reading per call, planned and dispatched
         },
         stream_cb,
@@ -711,10 +711,7 @@ async def request_approval(state: ChatState, config: RunnableConfig) -> dict:
     # resume, so emitting here would show an already-decided card a second time.
     decision = interrupt(approval_card(state, shown))  # graph pauses here, resumes with Command(resume=decision)
 
-    return {
-        "pending_approval": pending,
-        "approval_decision": bind_decision(decision, shown),
-    }
+    return {"pending_approval": pending, "approval_decision": bound_answer(decision, state, shown)}
 
 
 async def execute_tools(state: ChatState, config: RunnableConfig) -> dict:

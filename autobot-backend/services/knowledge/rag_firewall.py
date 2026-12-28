@@ -31,7 +31,7 @@ def quarantine_citations(*citation_lists: List[Dict[str, Any]]) -> None:
     Each dict's ``"content"`` key is overwritten with QUARANTINE_MESSAGE --
     the combined prompt string was already sanitized by the firewall, but
     citations carry the untrusted original separately (the Sources UI reads
-    them from ``session.metadata["last_citations"]``).
+    them from the turn's ``citations``).
     """
     for citations in citation_lists:
         for citation in citations:

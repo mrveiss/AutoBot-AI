@@ -187,6 +187,7 @@
       "showFallbackChip": "Afficher le badge de secours"
     },
     "interface": {
+      "approvalNotWaiting": "Cette demande n'est plus celle qui attend une réponse. Rien n'a été approuvé.",
       "loadFailed": "Échec du chargement de l'interface de discussion",
       "voiceOutputOn": "Sortie vocale activée",
       "voiceOutputOff": "Sortie vocale désactivée",

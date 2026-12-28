@@ -16,8 +16,13 @@ def _graph(context=None, broken=False, paused=True):
     if broken:
         graph.aget_state = AsyncMock(side_effect=ConnectionError("down"))
     else:
+        card = SimpleNamespace(value={"type": "command_approval_request", "id": "approval-1"})
         graph.aget_state = AsyncMock(
-            return_value=SimpleNamespace(values={"context": context or {}}, next=("execute_tools",) if paused else ())
+            return_value=SimpleNamespace(
+                values={"context": context or {}},
+                next=("request_approval",) if paused else (),
+                tasks=(SimpleNamespace(interrupts=(card,)),) if paused else (),
+            )
         )  # #21939
     return graph
 
@@ -31,12 +36,13 @@ async def _resume(strict: bool, graph):
         patch("api.chat_streaming.attachments_allowed", AsyncMock(return_value=strict)),
         patch("chat_workflow.graph.get_compiled_graph", AsyncMock(return_value=graph)),
         patch("api.chat._stream_graph_resume", streamed),
+        patch("chat_workflow.stall_pending.acquire_answer_lock", AsyncMock(return_value="claim")),
     ):
         try:
             response = await resume_chat_graph(
                 chat_id="chat-1",
                 current_user={"user_id": "u1"},
-                request_data={"approved": True},
+                request_data={"approved": True, "card_id": "approval-1"},
                 request=MagicMock(),
                 ownership={},
             )

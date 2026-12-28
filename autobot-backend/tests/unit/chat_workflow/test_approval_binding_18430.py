@@ -78,7 +78,7 @@ async def test_request_approval_shows_every_call_and_binds_the_yes_to_them():
 
     def fake_interrupt(payload):
         seen["payload"] = payload
-        return {"approved": True, "reason": ""}
+        return {"approved": True, "reason": "", "card_id": payload["id"]}
 
     state = {
         "tool_calls": [dict(SEND_A, needs_approval=True), dict(SEND_B, needs_approval=True), {"name": "get_text"}],

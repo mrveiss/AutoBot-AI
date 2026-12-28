@@ -193,6 +193,7 @@
       "showFallbackChip": "Rādīt rezerves atzīmi"
     },
     "interface": {
+      "approvalNotWaiting": "Šis pieprasījums vairs nav tas, kas gaida atbildi. Nekas netika apstiprināts.",
       "loadFailed": "Neizdevās ielādēt tērzēšanas saskarni",
       "voiceOutputOn": "Balss izvade ieslēgta",
       "voiceOutputOff": "Balss izvade izslēgta",

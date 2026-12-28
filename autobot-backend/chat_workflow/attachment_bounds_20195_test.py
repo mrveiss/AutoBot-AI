@@ -26,6 +26,7 @@ import pytest
 from autobot_shared.ai_lines import VERIFIED_ATTACHMENT_ACCESS_KEY
 from chat_workflow import attachment_context, attachment_extract, attachment_guards, limits
 from chat_workflow.attachment_context_20195_test import _ALICE, _BASE, _FACT, _codes, _seed, _turn, world  # noqa: F401
+from chat_workflow.stall_pending import Pause
 
 
 @pytest.fixture(autouse=True)
@@ -86,6 +87,7 @@ def test_the_resume_route_runs_the_strict_check_and_hands_the_verdict_to_the_gra
     from api.chat import resume_chat_graph
 
     seen = {}
+    waiting = Pause([{"type": "command_approval_request", "id": "approval-1"}], ())
 
     def _stream(manager, chat_id, decision, request_id, attachment_access=False, auth_scope=None):
         seen["access"] = attachment_access
@@ -96,6 +98,8 @@ def test_the_resume_route_runs_the_strict_check_and_hands_the_verdict_to_the_gra
             patch("api.chat.get_chat_workflow_manager", AsyncMock(return_value=MagicMock())),
             patch("api.chat_streaming.attachments_allowed", AsyncMock(return_value=verdict)) as strict,
             patch("api.chat._stream_graph_resume", side_effect=_stream),
+            patch("chat_workflow.stall_pending.read_pause", AsyncMock(return_value=waiting)),
+            patch("chat_workflow.stall_pending.acquire_answer_lock", AsyncMock(return_value="claim")),
             patch("chat_workflow.attachment_context.checkpoint_carries_floor", AsyncMock(return_value=False)),
             patch("chat_workflow.attachment_floor.chat_used_attachment", AsyncMock(return_value=False)),
         ):
@@ -103,7 +107,7 @@ def test_the_resume_route_runs_the_strict_check_and_hands_the_verdict_to_the_gra
                 resume_chat_graph(
                     chat_id="chat-1",
                     current_user={"username": "bob"},
-                    request_data={"approved": True},
+                    request_data={"approved": True, "card_id": "approval-1"},
                     request=MagicMock(),
                     ownership={},
                 )

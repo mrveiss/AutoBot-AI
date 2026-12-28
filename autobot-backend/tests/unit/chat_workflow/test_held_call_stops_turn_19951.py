@@ -108,7 +108,8 @@ class Turn:
         return await self._run(None)
 
     async def decide(self, decision):
-        return await self._run(Command(resume=decision))
+        card = self.interrupts[-1]["id"]  # an answer names the card it answers
+        return await self._run(Command(resume={"card_id": card, **decision}))
 
     async def _run(self, graph_input):
         result = await self.compiled.ainvoke(graph_input, self.cfg)
@@ -223,7 +224,8 @@ async def test_through_the_turn_stream_exactly_one_card_reaches_the_client(turn,
     with ai_line_world():
         await turn.compiled.aupdate_state(turn.cfg, _input(), as_node="create_plan")
         initial = await through_the_stream(None)
-        resumed = await through_the_stream(Command(resume={"approved": True}))
+        (card,) = [m for m in initial if m.get("type") == "command_approval_request"]
+        resumed = await through_the_stream(Command(resume={"approved": True, "card_id": card["id"]}))
 
     cards = [m for m in initial + resumed if m.get("type") == "command_approval_request"]
     assert len(cards) == 1 and cards[0]["id"].startswith("approval-")
