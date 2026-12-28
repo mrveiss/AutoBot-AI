@@ -25,7 +25,7 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List
 
-from autobot_shared.embedding_model import raise_if_embedding_refused
+from autobot_shared.embedding_model import SearchFailedError, raise_if_embedding_refused
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import QueryDefaults
@@ -121,7 +121,7 @@ class _NPUBackend:
         filters: Dict[str, Any] | None,
     ) -> List[VectorSearchResult]:
         engine = await self._get_engine()
-        npu_results, metrics = await engine.search(
+        npu_results, metrics = await engine.search_store(  # KB.search's own backend: its callers filter
             query=query,
             similarity_top_k=top_k,
             filters=filters,
@@ -306,7 +306,9 @@ class VectorSearchEngine:
                 results = await self._cpu.search(query=query, top_k=top_k, filters=filters)
             except Exception as cpu_exc:
                 logger.error("VectorSearchEngine: CPU fallback also failed: %s", cpu_exc)
-                return []
+                if isinstance(cpu_exc, SearchFailedError):
+                    raise
+                raise SearchFailedError("vector search failed on every backend") from cpu_exc
 
         if reranker is not None and results:
             try:

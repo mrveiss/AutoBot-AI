@@ -23,19 +23,12 @@
   # already-combined host reclaimed the unit from redis on every run, even though
   # redis was never touched (#4090).
   #
-  # #14678/#18514: inventory/group_vars/all.yml (never a group_vars/all/ directory,
-  # which would shadow it) holds the ONLY definition of the role-active facts. Inventories with a group_vars/
-  # directory beside them (every dynamic-inventory builder links one,
-  # #11781, #14286) discover it on their own; this play cannot rely on
-  # that: its only two callers, services/deployment.py
-  # (_build_ansible_base_command) and services/blue_green.py
-  # (_deploy_roles_to_node), invoke it with a bare `-i "<host>,"` string,
-  # not a directory, so the vars_files load below is the only way the facts
-  # reach this play. It names the single definition itself -- it is not a
-  # copy. Dropping it needs those callers to write a real inventory first
-  # (#15348).
-  vars_files:
-    - inventory/group_vars/all.yml
+  # #14678/#15348: the role-active facts have ONE definition, inventory/group_vars/all.yml, and reach this
+  # play as inventory variables: both callers, services/deployment.py and services/blue_green.py, write an
+  # inventory with group_vars/ linked beside it and the host's own roles and groups in it
+  # (services/deploy_inventory.py, #24073). A run by hand needs such an inventory too, never a bare
+  # `-i "<host>,"`: without the host's roles every fact is false, and the clean-up tasks act on that. Load no
+  # variables file here: vars_files outranks every inventory value and play variable (#18516).
 
   tasks:
     - name: Parse target roles

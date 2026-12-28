@@ -564,7 +564,7 @@ watch([selectedGranularity, selectedDays, sourceId], () => {
 }
 
 .trend-change .declining {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .trend-change .percent {
@@ -577,7 +577,7 @@ watch([selectedGranularity, selectedDays, sourceId], () => {
 }
 
 .trend-down {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .chart-container {
@@ -736,7 +736,7 @@ watch([selectedGranularity, selectedDays, sourceId], () => {
 }
 
 .pattern-count.increasing {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .pattern-sparkline {

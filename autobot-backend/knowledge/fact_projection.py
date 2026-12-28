@@ -476,6 +476,8 @@ class FactProjectionMixin:
         if current is None or system_backfill_class(current[1]) != kind:
             return "skipped", kind
         result = await self.update_fact(fact_id, metadata=dict(BACKFILL_MARK))
+        if result.get("search_stale"):
+            logger.warning("Fact %s needs a metadata resync: backfill saved, vector rows not written", fact_id)
         return ("updated" if result.get("status") == "success" else "failed"), kind
 
 

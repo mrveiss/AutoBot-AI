@@ -125,7 +125,7 @@ PINNED_BY_DESIGN: dict[str, str] = {
         "owner 2026-12-14: pinned, not computed, never lowered (#23154, #22110); 82 measured 2026-12-14"
     ),
     "double-load-static-sources": (
-        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 4160 measured 2026-12-24"
+        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 4312 measured 2026-12-28"
     ),
     "import-cycle-edges": (
         "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 34558 measured 2026-12-27"

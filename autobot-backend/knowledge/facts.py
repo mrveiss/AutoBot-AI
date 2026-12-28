@@ -43,6 +43,7 @@ from knowledge.long_fact_embedding import embed_in_windows, window_metadata, wit
 from knowledge.ownership_index import index_ownership, ownership_changed, reindex_ownership
 from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
 from knowledge.serving import SUPERSEDED_WHERE
+from knowledge.vector_metadata_sync import carry_update_to_vectors, context_outdated
 from knowledge.where_combine import and_where
 from knowledge.write_scope import guard_caller_metadata, reserved_category_error
 
@@ -207,15 +208,14 @@ async def _generate_embedding_with_npu_fallback(
             (fast-fail) so inline user-facing paths never stall behind a downed
             backend; the background reconcile path passes a higher count to retry.
 
-    Returns:
-        Embedding vector. Empty list if all backends fail (callers downstream
-        in this module already tolerate empty/None embeddings via try/except).
+    Raises:
+        EmbeddingUnavailableError: all backends failed (#22373); ``embed_in_windows`` turns it into the
+            empty result the write paths record.
     """
     from services.npu_client import generate_embedding_with_fallback
 
     # #19379: callers pass the model of the space the KB is bound to; None means the active model.
-    embedding = await generate_embedding_with_fallback(text, model_name=model_name, max_attempts=max_attempts)
-    return embedding or []
+    return await generate_embedding_with_fallback(text, model_name=model_name, max_attempts=max_attempts)
 
 
 async def _generate_embeddings_batch_with_npu_fallback(
@@ -802,37 +802,34 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
 
         Returns:
             Dict with fact data or None if not found
+
+        A store error propagates (#22373): it is not "not found".
         """
-        try:
-            fact_key = "fact:%s" % fact_id
-            fact_data = self.redis_client.hgetall(fact_key)
+        fact_key = "fact:%s" % fact_id
+        fact_data = self.redis_client.hgetall(fact_key)
 
-            if not fact_data:
-                return None
-
-            # Decode data
-            decoded = {decode_redis_value(k): decode_redis_value(v) for k, v in fact_data.items()}
-
-            # Parse metadata
-            metadata = {}
-            if "metadata" in decoded:
-                try:
-                    raw = decoded["metadata"]
-                    metadata = raw if isinstance(raw, dict) else json.loads(raw)
-                except (json.JSONDecodeError, TypeError):
-                    pass
-
-            _apply_usage_fields(decoded, metadata)
-            return {
-                "fact_id": fact_id,
-                "content": decoded.get("content", ""),
-                "metadata": metadata,
-                "timestamp": decoded.get("timestamp", ""),
-            }
-
-        except Exception as e:
-            logger.error("Error retrieving fact %s: %s", fact_id, e)
+        if not fact_data:
             return None
+
+        # Decode data
+        decoded = {decode_redis_value(k): decode_redis_value(v) for k, v in fact_data.items()}
+
+        # Parse metadata
+        metadata = {}
+        if "metadata" in decoded:
+            try:
+                raw = decoded["metadata"]
+                metadata = raw if isinstance(raw, dict) else json.loads(raw)
+            except (json.JSONDecodeError, TypeError):
+                pass
+
+        _apply_usage_fields(decoded, metadata)
+        return {
+            "fact_id": fact_id,
+            "content": decoded.get("content", ""),
+            "metadata": metadata,
+            "timestamp": decoded.get("timestamp", ""),
+        }
 
     async def record_fact_access(self, fact_ids: List[str]) -> None:
         """Schedule a non-blocking usage bump for surfaced facts (A1, #12552).
@@ -923,6 +920,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         collection: str | None = None,
         include_quarantined: bool = False,
         audit_actor: str | None = None,
+        raise_on_error: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Retrieve facts from Redis with optional pagination and filtering.
@@ -953,6 +951,8 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             raise  # fail closed: an unaudited privileged read is refused, not turned into []
         except Exception as e:
             logger.error("Error retrieving all facts: %s", e)
+            if raise_on_error:  # #22373: for a caller that must tell a failed read from an empty one
+                raise
             return []
 
     def _decode_fact_data(self, fact_data: Dict) -> Dict[str, str]:
@@ -987,28 +987,26 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         await self._mark_vectorization_succeeded(fact_id)
         logger.info("Re-vectorized updated fact %s", fact_id)
 
-    async def _sync_fact_metadata_in_chromadb(self, fact_id: str, metadata: Dict[str, Any]) -> None:
-        """Push a metadata-only change through to the ChromaDB vector store.
+    async def _sync_fact_metadata_in_chromadb(self, fact_id: str, metadata: Dict[str, Any]) -> bool:
+        """Push a metadata-only change through to the ChromaDB vector store; ``False`` if its rows were not written.
 
-        Issue #12623: ``update_fact`` previously only synced ChromaDB when
-        *content* changed (via ``_revectorize_fact``); a metadata-only update
-        (e.g. the promotion gate flipping ``collection``) silently left the
-        stale metadata in the vector store, so a ChromaDB-filtered search
-        (like the chat-RAG quarantine filter, #12622) would never see the
-        change. Uses ``collection.update()`` directly — no re-embedding
-        needed since the text is unchanged, so this is cheap.
+        Issue #12623: a metadata-only update (e.g. the promotion gate flipping ``collection``) used to
+        leave the stale metadata in the vector store (#12622). No re-embedding.
         """
         if not self.vector_store:
-            return
+            return True
         from knowledge.utils import sanitize_metadata_for_chromadb as _sanitize
+        from knowledge.vector_metadata_sync import update_fact_rows
 
         sanitized = _sanitize(metadata)
         sanitized["fact_id"] = fact_id
         try:
-            await asyncio.to_thread(self.vector_store._collection.update, ids=[fact_id], metadatas=[sanitized])
+            written = await asyncio.to_thread(update_fact_rows, self.vector_store._collection, fact_id, sanitized)
             logger.debug("Synced metadata-only update to ChromaDB for fact %s", fact_id)
         except Exception as exc:
             logger.warning("Could not sync metadata-only update to ChromaDB for fact %s: %s", fact_id, exc)
+            return False
+        return written
 
     @invalidates_fact_rows
     async def update_fact(
@@ -1065,11 +1063,10 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             if ownership_changed(previous, current_metadata) and getattr(self, "ownership_manager", None):
                 await reindex_ownership(self.ownership_manager, fact_id, previous, current_metadata)
 
-            if content is not None and self.vector_store:
-                await self._revectorize_fact(fact_id, decoded["content"], current_metadata)
-            elif metadata is not None and self.vector_store:
-                # #12623: a metadata-only change must reach ChromaDB too, or a filtered search never observes it.
-                await self._sync_fact_metadata_in_chromadb(fact_id, current_metadata)
+            embed_again = content is not None or context_outdated(previous, current_metadata)  # #23802
+            new_content = decoded["content"] if embed_again else None
+            if stale := await carry_update_to_vectors(self, fact_id, new_content, current_metadata, metadata):
+                return stale
 
             return {"status": "success", "fact_id": fact_id, "action": "updated"}
 

@@ -64,6 +64,7 @@ from api.schemas_knowledge import (
     AddUrlRequest,
     DocsBrowseRequest,
     OrgKnowledgeConfigPayload,
+    SearchRequest,
     WatchFolderControlRequest,
     WatchFolderCreateRequest,
     WatchFolderListResponse,
@@ -127,6 +128,7 @@ from knowledge.schemas.stats import (
     KnowledgeMainCategoriesResponse,
     KnowledgeStatsBasic,
 )
+from knowledge.search_filters import filter_for_caller
 from knowledge.upload_limit import MAX_FILE_SIZE_BYTES, MAX_FILE_SIZE_MB, reject_oversize_file, reject_oversize_request
 from knowledge.upload_pages import clean_upload_text
 from knowledge.upload_rejections import (
@@ -1857,6 +1859,7 @@ async def search_man_pages(
     req: Request = None,
     query: str = None,
     limit: int = QueryDefaults.DEFAULT_SEARCH_LIMIT,
+    current_user: dict = Depends(get_current_user),
 ):
     """Search specifically for man pages in knowledge base
 
@@ -1888,6 +1891,7 @@ async def search_man_pages(
         metadata = result.get("metadata", {})
         if metadata.get("type") in MANUAL_PAGE_TYPES:  # Issue #326
             man_page_results.append(result)
+    man_page_results = await filter_for_caller(man_page_results, kb_to_use, current_user)  # #16654
 
     return {
         "results": man_page_results,
@@ -1944,18 +1948,18 @@ async def add_document_to_knowledge(
     error_code_prefix="KNOWLEDGE",
 )
 async def query_knowledge(
+    request: SearchRequest,
+    req: Request,
     admin_check: bool = Depends(check_admin_permission),
-    request: dict = None,
-    req: Request = None,
+    current_user: dict = Depends(get_current_user),
 ):
     """Legacy endpoint - redirects to search (now in knowledge_search.py)
 
     Issue #744: Requires admin authentication.
     """
-    # Import search function from knowledge_search module
-    from api.knowledge_search import search_knowledge
+    from api.knowledge_search import search as search_knowledge
 
-    return await search_knowledge(request, req)
+    return await search_knowledge(request, req, current_user)
 
 
 # NOTE: _enhance_search_with_rag helper moved to knowledge_search.py (Issue #209)

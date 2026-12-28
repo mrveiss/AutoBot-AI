@@ -24,6 +24,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from knowledge.facts import FactsMixin
+from knowledge.vector_metadata_sync import SEARCH_FILTER_KEYS, stale_access
 
 
 @pytest.fixture(autouse=True)
@@ -102,10 +103,98 @@ async def test_no_vector_store_skips_sync_without_error():
 
 @pytest.mark.asyncio
 async def test_chromadb_sync_failure_does_not_fail_the_update():
-    """A ChromaDB error during the metadata sync must not surface as an update failure."""
+    """A ChromaDB error during the sync of a field no search filters on is not an update failure."""
     kb = _KB({"collection": "research"})
     kb.vector_store._collection.update.side_effect = RuntimeError("chroma unreachable")
 
-    result = await kb.update_fact("fact-1", metadata={"collection": "general"})
+    result = await kb.update_fact("fact-1", metadata={"title": "renamed"})
 
     assert result["status"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_access_change_is_reported_to_the_caller_each_time_it_is_sent():
+    """#16654: search decides access from the vector row, so the caller must not be told the change applies."""
+    kb = _KB({"visibility": "system"})
+    kb.vector_store._collection.update.side_effect = RuntimeError("chroma unreachable")
+
+    first = await kb.update_fact("fact-1", metadata={"visibility": "private"})
+    resent = await kb.update_fact("fact-1", metadata={"visibility": "private"})
+
+    assert [first["status"], resent["status"]] == ["error", "error"]
+
+    kb.vector_store._collection.update.side_effect = None
+    assert (await kb.update_fact("fact-1", metadata={"visibility": "private"}))["status"] == "success"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "key", ["visibility", "collection", "verification_status", "superseded_pending", "valid_until", "owner_id"]
+)
+async def test_a_failed_write_of_any_field_search_filters_on_is_reported(key):
+    assert key in SEARCH_FILTER_KEYS
+    assert stale_access(False, "f", {key: "x"})["search_stale"] is True
+    assert stale_access(True, "f", {key: "x"}) is None
+
+
+@pytest.mark.asyncio
+async def test_rows_that_only_name_the_fact_as_a_document_count_as_not_written():
+    kb = _KB({"visibility": "system"})
+    found = {"ids": ["uuid-1"], "metadatas": [{"document_id": "fact-1"}]}
+    kb.vector_store._collection.get.side_effect = lambda ids=None, where=None, include=None: (
+        found if where and "$or" in where else {"ids": [], "metadatas": []}
+    )
+
+    result = await kb.update_fact("fact-1", metadata={"visibility": "private"})
+
+    assert result["status"] == "error" and result["search_stale"]
+
+
+@pytest.mark.asyncio
+async def test_an_access_change_with_new_content_is_reported_when_the_old_row_stays():
+    kb = _KB({"visibility": "system"})
+    kb._revectorize_fact = AsyncMock(side_effect=RuntimeError("delete refused"))
+
+    access = await kb.update_fact("fact-1", content="new", metadata={"visibility": "private"})
+    plain = await kb.update_fact("fact-1", content="newer", metadata={"title": "t"})
+
+    assert access["search_stale"] is True
+    assert plain == {"status": "error", "message": "Knowledge operation failed"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change",
+    [{"visibility": "private"}, {"document_id": "doc-2"}, {"shared_with": ["u2"]}],
+    ids=lambda c: next(iter(c)),
+)
+async def test_a_document_chunk_that_leaves_its_group_is_embedded_again_from_its_own_text(change):
+    """#23802: the context in its embedding was written for the document and the readers it had before."""
+    kb = _KB({"visibility": "system", "document_id": "doc-1"})
+    kb._revectorize_fact = AsyncMock()
+
+    assert (await kb.update_fact("fact-1", metadata=change))["status"] == "success"
+
+    kb._revectorize_fact.assert_awaited_once()
+    assert kb._revectorize_fact.await_args.args[1] == "unchanged content"
+    assert change.items() <= kb._revectorize_fact.await_args.args[2].items()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stored, change",
+    [
+        ({"visibility": "system", "document_id": "doc-1"}, {"title": "renamed"}),
+        ({"visibility": "system"}, {"visibility": "private"}),
+        ({"visibility": "system", "document_id": "None"}, {"visibility": "private"}),
+    ],
+    ids=["same group", "no document", "document id of a fact without one"],
+)
+async def test_an_update_that_leaves_the_context_valid_embeds_nothing(stored, change):
+    kb = _KB(stored)
+    kb._revectorize_fact = AsyncMock()
+
+    assert (await kb.update_fact("fact-1", metadata=change))["status"] == "success"
+
+    kb._revectorize_fact.assert_not_awaited()
+    kb.vector_store._collection.update.assert_called_once()

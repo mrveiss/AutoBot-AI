@@ -9,8 +9,6 @@ Integrates Intel NPU acceleration with ChromaDB and Redis vector store
 """
 
 import asyncio
-import hashlib
-import json
 import os
 import time
 import uuid
@@ -26,7 +24,11 @@ from ai_hardware_accelerator import (
     accelerated_embedding_generation,
     get_ai_accelerator,
 )
-from autobot_shared.embedding_model import EmbeddingUnavailableError, raise_if_embedding_refused
+from autobot_shared.embedding_model import (
+    EmbeddingUnavailableError,
+    TransientEmbeddingError,
+    raise_if_embedding_refused,
+)
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.redis_client import get_async_redis_client
@@ -44,8 +46,10 @@ from knowledge.index_embedding_space import (
     require_query_dim,
 )
 from knowledge.quarantine import servable_unquarantined, with_quarantine
+from knowledge.search_filters import KbPrincipal, KbReader
 from knowledge_factory import get_knowledge_base_async
 from npu_cpu_fallback import cpu_search, cpu_search_or_error
+from npu_search_scope import ReaderScopedSearchMixin
 
 # Issue #387: GPU-accelerated vector search
 from utils.gpu_vector_search import (
@@ -149,11 +153,6 @@ def _convert_chroma_results(
 ) -> List[MultiModalSearchResult]:
     """Convert ChromaDB search results to MultiModalSearchResult objects (Issue #315).
 
-    Args:
-        search_results: Raw ChromaDB query results
-        modality: Target modality name
-        threshold: Minimum similarity threshold
-
     Returns:
         List of MultiModalSearchResult objects above threshold
     """
@@ -188,7 +187,7 @@ def _convert_chroma_results(
     return results
 
 
-class NPUSemanticSearch:
+class NPUSemanticSearch(ReaderScopedSearchMixin):
     """
     NPU-Enhanced Semantic Search Engine for AutoBot.
 
@@ -444,15 +443,17 @@ class NPUSemanticSearch:
         self._log_search_completion(results, total_time, 0.0, search_time, device)
         return results, metrics
 
-    async def search(
+    async def search_store(
         self,
         query: str,
         similarity_top_k: int = 10,
         filters: Dict[str, Any] | None = None,
         enable_npu_acceleration: bool = True,
         force_device: HardwareDevice | None = None,
+        *,
+        partition: str = "",
     ) -> Tuple[List[NpuSearchResult], SearchMetrics]:
-        """Semantic search in the searched index's own space, or a refusal in metrics.error. #281, #620, #18185.
+        """The store's rows, unfiltered, in the searched index's own space; a refusal is in metrics.error. #18185.
 
         ``enable_npu_acceleration`` and ``force_device`` are device hints: no index searched here is
         in a space the accelerator produces (#18217), so they never choose the query's space.
@@ -464,7 +465,7 @@ class NPUSemanticSearch:
 
         logger.info("🔍 Enhanced search: '%s...' (top_k=%s)", query[:50], similarity_top_k)
 
-        cache_key = self._generate_cache_key(query, similarity_top_k, filters)
+        (cache_key,) = await self._cache_keys([query], similarity_top_k, filters, partition)
         cached_result = self._get_cached_result(cache_key)
         if cached_result:
             logger.info("⚡ Returning cached search result")
@@ -472,9 +473,9 @@ class NPUSemanticSearch:
 
         try:
             return await self._execute_search_pipeline(query, similarity_top_k, filters, start_time, cache_key)
-        except EmbeddingUnavailableError as e:
-            return [], self._failed_metrics(str(e), start_time)
         except Exception as e:
+            if isinstance(e, EmbeddingUnavailableError) and not isinstance(e, TransientEmbeddingError):
+                return [], self._failed_metrics(str(e), start_time)  # a transient one gets the retry (#22373)
             return await self._handle_search_error(e, query, similarity_top_k, filters, start_time)
 
     def _failed_metrics(self, reason: str, start_time: float) -> SearchMetrics:
@@ -598,39 +599,6 @@ class NPUSemanticSearch:
 
         return {}
 
-    def _generate_cache_key(self, query: str, top_k: int, filters: Dict[str, Any] | None) -> str:
-        """Generate cache key for search results."""
-        cache_data = {
-            "query": query.strip().lower(),
-            "top_k": top_k,
-            "filters": filters or {},
-        }
-
-        cache_string = json.dumps(cache_data, sort_keys=True)
-        return hashlib.md5(cache_string.encode(), usedforsecurity=False).hexdigest()
-
-    def _get_cached_result(self, cache_key: str) -> Tuple[List[NpuSearchResult], SearchMetrics] | None:
-        """Cached result if unexpired, re-filtered: serving validity depends on the read time (#18820)."""
-        if cache_key in self.search_results_cache:
-            (results, metrics), timestamp = self.search_results_cache[cache_key]
-            if time.time() - timestamp < self.cache_ttl_seconds:
-                return servable_unquarantined(results), metrics
-            del self.search_results_cache[cache_key]  # expired cache entry
-        return None
-
-    def _cache_result(self, cache_key: str, result: Tuple[List[NpuSearchResult], SearchMetrics]):
-        """Cache search result with TTL."""
-        # Implement simple LRU eviction
-        if len(self.search_results_cache) >= self.cache_max_size:
-            # Remove oldest entry
-            oldest_key = min(
-                self.search_results_cache.keys(),
-                key=lambda k: self.search_results_cache[k][1],
-            )
-            del self.search_results_cache[oldest_key]
-
-        self.search_results_cache[cache_key] = (result, time.time())
-
     def _create_error_search_result(self, reason: str = "search failed") -> Tuple[List[NpuSearchResult], SearchMetrics]:
         """Empty result tuple for a failed batch query; metrics.error records why. Issue #620, #18185."""
         return [], SearchMetrics(0, 0, 0, 0, "error", {}, error=reason)
@@ -729,6 +697,22 @@ class NPUSemanticSearch:
         similarity_top_k: int = 10,
         filters: Dict[str, Any] | None = None,
         enable_npu_acceleration: bool = True,
+        *,
+        principal: KbPrincipal | KbReader,
+    ) -> List[Tuple[List[NpuSearchResult], SearchMetrics]]:
+        """Batch search for *principal*, each query's rows filtered for that reader (#16654)."""
+        partition = self._cache_partition(principal)
+        fetch = self._fetch_size(similarity_top_k, principal)
+        found = await self._batch_store(queries, fetch, filters, enable_npu_acceleration, partition)
+        return [await self._readable(one, principal, similarity_top_k) for one in found]
+
+    async def _batch_store(
+        self,
+        queries: List[str],
+        similarity_top_k: int,
+        filters: Dict[str, Any] | None,
+        enable_npu_acceleration: bool,
+        partition: str,
     ) -> List[Tuple[List[NpuSearchResult], SearchMetrics]]:
         """Batch semantic search — uses a single ChromaDB call for all queries.
 
@@ -746,7 +730,7 @@ class NPUSemanticSearch:
 
         logger.info("🔍 Batch search: %s queries (top_k=%s)", len(queries), similarity_top_k)
 
-        cache_keys = [self._generate_cache_key(q, similarity_top_k, filters) for q in queries]
+        cache_keys = await self._cache_keys(queries, similarity_top_k, filters, partition)
         output: List[Tuple[List[NpuSearchResult], SearchMetrics] | None] = [None] * len(queries)
 
         miss_indices = [i for i, k in enumerate(cache_keys) if self._get_cached_result(k) is None]
@@ -796,11 +780,8 @@ class NPUSemanticSearch:
 
             async def _search_with_semaphore(idx: int) -> Tuple[int, Any]:
                 async with semaphore:
-                    result = await self.search(
-                        query=queries[idx],
-                        similarity_top_k=similarity_top_k,
-                        filters=filters,
-                        enable_npu_acceleration=enable_npu_acceleration,
+                    result = await self.search_store(
+                        queries[idx], similarity_top_k, filters, enable_npu_acceleration, partition=partition
                     )
                     return idx, result
 
@@ -849,6 +830,7 @@ class NPUSemanticSearch:
         device: HardwareDevice,
         test_queries: List[str],
         iterations: int,
+        principal: KbPrincipal | KbReader,
     ) -> List[Dict[str, Any]]:
         """Benchmark a single device with all queries and iterations (Issue #665: extracted helper)."""
         device_results = []
@@ -867,6 +849,7 @@ class NPUSemanticSearch:
                         similarity_top_k=5,
                         enable_npu_acceleration=True,
                         force_device=device,
+                        principal=principal,
                     )
 
                     raise_if_embedding_refused(metrics)
@@ -895,7 +878,9 @@ class NPUSemanticSearch:
 
         return device_results
 
-    async def benchmark_search_performance(self, test_queries: List[str], iterations: int = 3) -> Dict[str, Any]:
+    async def benchmark_search_performance(
+        self, test_queries: List[str], iterations: int = 3, *, principal: KbPrincipal | KbReader
+    ) -> Dict[str, Any]:
         """Benchmark search performance across different hardware configurations."""
         logger.info(f"🏃 Starting search performance benchmark with {len(test_queries)} queries")
 
@@ -909,7 +894,7 @@ class NPUSemanticSearch:
         devices_to_test = [HardwareDevice.NPU, HardwareDevice.GPU, HardwareDevice.CPU]
 
         for device in devices_to_test:
-            device_results = await self._benchmark_single_device(device, test_queries, iterations)
+            device_results = await self._benchmark_single_device(device, test_queries, iterations, principal)
             results["device_performance"][device.value] = device_results
 
         # Calculate summary statistics
@@ -1376,7 +1361,7 @@ class NPUSemanticSearch:
             if modality in self.collections:
                 index_embedding_space(self.collection_names[modality])
 
-    async def cross_modal_search(
+    async def _cross_modal_store(
         self,
         query: Any,
         query_modality: str,
@@ -1385,7 +1370,7 @@ class NPUSemanticSearch:
         similarity_threshold: float | None = None,
     ) -> Dict[str, List[MultiModalSearchResult]]:
         """
-        Perform cross-modal similarity search.
+        Cross-modal similarity search, unfiltered: ``cross_modal_search`` filters for its reader.
 
         Args:
             query: Query content (text, image, audio)
