@@ -14,7 +14,7 @@ import pytest
 from media.audio.diarization_service import SpeakerSegment
 from media.audio.pipeline import LanguageGuess, transcribe_path
 from transcriber.draft import SeparationResult
-from transcriber.orchestrator import TranscriberOrchestrator
+from transcriber.orchestrator import TranscriberOrchestrator, _failure_reason
 from transcriber.per_turn import draft_per_turn
 from transcriber.turn_language import TurnLanguageRoute
 from voice_processing import language_detection
@@ -259,3 +259,33 @@ async def test_a_default_language_nobody_heard_sends_no_turn_out(tmp_path, monke
         with pytest.raises(TranscriptionUnavailableError):
             await draft_per_turn(registry, wav, separation, turns)
     assert (external.transcribe.await_count, local.transcribe.await_count) == ((1, 0) if heard else (0, 0))
+
+
+@pytest.mark.asyncio
+async def test_a_provider_that_drops_out_gets_no_later_turn(tmp_path):
+    external = _provider("cloud", external=True)
+    external.is_available.side_effect = [True, False, True]
+    external.transcribe = AsyncMock(return_value=[TranscriptSegment("said", 0.0, 0.0, 0.9)])
+    registry, _local = _registry("lv", external=external)
+    wav = _audio(tmp_path / "a.wav", [(9, 9000)])
+    ear = _Ear([("lv", 0.9)], [("lv", 0.9)], [("lv", 0.9)])
+
+    draft = await _draft(registry, wav, [("A", 0, 3), ("B", 3, 6), ("C", 6, 9)], ear)
+
+    external.transcribe.assert_awaited_once()
+    assert draft.unrecognised == [[3, 6, "provider_unavailable"], [6, 9, "provider_unavailable"]]
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_recognises_no_turn_keeps_why_each_one_was_not(tmp_path):
+    external = _provider("cloud", external=True)
+    external.transcribe = AsyncMock(side_effect=RuntimeError("down"))
+    registry, _local = _registry("lv", external=external)
+    wav = _audio(tmp_path / "a.wav", [(6, 9000)])
+
+    with pytest.raises(TranscriptionUnavailableError) as caught:
+        await _draft(registry, wav, [("A", 0, 3), ("B", 3, 6)], _Ear([("lv", 0.9)], [("lv", 0.9)]))
+
+    reason = _failure_reason(caught.value)
+    assert "0.00-3.00s provider_failed; 3.00-6.00s provider_failed" in reason
+    assert reason.endswith("[provider_failed]")

@@ -61,3 +61,10 @@ describe('SpeechRecognitionNotice', () => {
     expect((await mountNotice()).text()).toBe('')
   })
 })
+
+describe('the browser speech setting', () => {
+  it('does not say that the recording stays here when a provider may be chosen', () => {
+    expect(en.voice.browserSpeech.hint).not.toContain('stays within AutoBot')
+    expect(en.voice.browserSpeech.hint).toContain('external provider')
+  })
+})

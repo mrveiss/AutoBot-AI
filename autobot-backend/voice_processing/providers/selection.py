@@ -69,17 +69,27 @@ def _record_path() -> Path:
     return config.path.data_path / _TAKEN_OVER_FILE
 
 
+def _beside_path() -> Path:
+    """The second record, beside the choice file: written wherever the choice itself could be."""
+    return _choice_path().with_name("speech_recognition.saved")
+
+
 def _record_take_over() -> None:
-    """Called once the choice file is written. A record that cannot be written is logged: the choice applies."""
-    try:
-        record = _record_path()
-        if not record.exists():
-            record.parent.mkdir(parents=True, exist_ok=True)
-            write_atomically(record, "taken over\n")
-    except OSError as exc:
-        logger.error(
-            "The take-over record could not be written; the saved choice applies and the next start writes it: %s", exc
-        )
+    """Called once the choice file is written. Either record is enough to keep an earlier value from returning.
+
+    A record that cannot be written is logged: the choice applies.
+    """
+    for locate in (_beside_path, _record_path):
+        try:
+            record = locate()
+            if not record.exists():
+                record.parent.mkdir(parents=True, exist_ok=True)
+                write_atomically(record, "taken over\n")
+        except OSError as exc:
+            logger.error(
+                "A take-over record could not be written; the saved choice applies and the next start writes it: %s",
+                exc,
+            )
 
 
 #: Set when an earlier choice could not be taken over: nothing is chosen until a start-up or a save succeeds.
@@ -89,9 +99,9 @@ _take_over_failed = False
 def take_over_earlier_choice() -> None:
     """Once per installation: move a choice saved in the general settings into the choice file. BLOCKING.
 
-    A choice written there by hand counts. That this has happened is recorded beside the data, so a choice file
-    that goes missing later reads as not configured. A settings file that cannot be read records nothing, and
-    the next start tries again. The general settings are left as they are.
+    A choice written there by hand counts. That this has happened is recorded beside the choice file and beside
+    the data, so a choice file that goes missing later reads as not configured. A settings file that cannot be
+    read records nothing, and the next start tries again. The general settings are left as they are.
     """
     global _take_over_failed
     path = _choice_path()
@@ -99,7 +109,7 @@ def take_over_earlier_choice() -> None:
     try:
         with exclusive_file_lock(path):  # every process starting at once waits here
             if not path.exists():
-                if _record_path().exists():
+                if _beside_path().exists() or _record_path().exists():
                     return
                 earlier = read_choice(_EARLIER_SETTING) or None  # an empty value chose nothing
                 write_choice_file(path, _KEY, earlier)
@@ -153,13 +163,18 @@ def get_active_asr_provider_id() -> Optional[str]:
 def recognition_choice() -> Optional[str]:
     """What was chosen for speech recognition: None (not configured), ``LOCAL`` or a provider id. BLOCKING.
 
-    The saved choice, else TRANSCRIBER_ASR_PROVIDER.
+    The saved choice, else TRANSCRIBER_ASR_PROVIDER. A name that is no provider's chooses nothing.
     """
     saved = _stored()
     chosen = saved or _env_selected()
     if chosen in (_NONE, LOCAL):
         return LOCAL
-    return None if chosen in (_UNSET, _UNREADABLE) else chosen
+    if chosen in (None, _UNSET, _UNREADABLE):
+        return None
+    if chosen not in (*_PROVIDER_MAP, *_OTHER_EXTERNAL):
+        logger.error("Speech recognition names no known provider (%r); treating it as not configured", chosen)
+        return None
+    return chosen
 
 
 def set_recognition_choice(choice: Optional[str]) -> None:
@@ -174,7 +189,7 @@ def set_recognition_choice(choice: Optional[str]) -> None:
 def set_active_asr_provider(provider_id: Optional[str]) -> None:
     """Save the choice for every process; None saves "none", which the environment cannot override. BLOCKING."""
     valid = [*_PROVIDER_MAP, *_OTHER_EXTERNAL]
-    if provider_id and provider_id not in valid:
+    if provider_id is not None and provider_id not in valid:
         raise ValueError(f"Unknown provider: {provider_id!r}. Valid: {valid}")
     _store(provider_id or _NONE)
     logger.info("Active cloud ASR provider set to: %s", provider_id or "(none)")

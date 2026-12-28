@@ -55,7 +55,23 @@ async def speech_setup(request: Request, current_user: Annotated[dict, Depends(g
     return await forward_to_main_backend(request, "voice/speech-setup", "Voice")
 
 
-@router.put("/speech-setup/choice")
+#: The body is passed on as it is; declared here so that the generated client types carry it.
+_CHOICE_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "properties": {"choice": {"anyOf": [{"type": "string"}, {"type": "null"}]}},
+                }
+            }
+        },
+    }
+}
+
+
+@router.put("/speech-setup/choice", openapi_extra=_CHOICE_BODY)
 async def speech_setup_choice(request: Request, current_user: Annotated[dict, Depends(get_current_user)]) -> Response:
     """Choose how speech is recognised (admin)."""
     return await _send_change(

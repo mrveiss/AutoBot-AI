@@ -220,3 +220,15 @@ def test_an_empty_earlier_value_is_stored_as_nothing_chosen(tmp_path, monkeypatc
 
     saved = json.loads((tmp_path / "speech_recognition.json").read_text(encoding="utf-8"))
     assert saved == {"asr_provider": None}
+
+
+def test_an_earlier_value_does_not_return_after_a_save_whose_data_record_failed(tmp_path, monkeypatch):
+    _earlier(tmp_path, monkeypatch, settings=json.dumps(_KEYS))
+    (tmp_path / "a-file").write_text("", encoding="utf-8")
+    monkeypatch.setattr(selection, "_record_path", lambda: tmp_path / "a-file" / "record")  # cannot be made
+    selection.set_recognition_choice("local")
+    (tmp_path / "speech_recognition.json").unlink()
+
+    selection.take_over_earlier_choice()
+
+    assert selection.recognition_choice() is None

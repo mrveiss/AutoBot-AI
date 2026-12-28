@@ -9,6 +9,7 @@ import threading
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
 
 from api import speech_setup
 from auth_service_opt_in import SERVICE_OPT_IN_ATTR
@@ -70,3 +71,16 @@ async def test_the_key_state_is_read_off_the_event_loop(monkeypatch):
     await speech_setup.read_speech_setup()
 
     assert seen and threading.get_ident() not in seen
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["", "unheard-of"])
+async def test_a_name_that_is_no_providers_is_refused_and_nothing_is_saved(monkeypatch, name):
+    saved = []
+    monkeypatch.setattr(selection, "_store", saved.append)
+
+    with pytest.raises(HTTPException) as refused:
+        await speech_setup.choose_speech_recognition(speech_setup.SpeechChoice(choice=name), MagicMock())
+
+    assert refused.value.status_code == 422
+    assert saved == []

@@ -317,7 +317,9 @@ def _failure_reason(exc: Exception) -> str:
     if isinstance(exc, (MediaLimitError, SpeechModelStalledError)):
         return str(exc)
     if isinstance(exc, TranscriptionUnavailableError):
-        return "No speech provider could transcribe this recording — " + "; ".join(exc.reasons)
+        turns = "".join(f"; {start:.2f}-{end:.2f}s {code}" for start, end, code in exc.unrecognised)
+        reasons = "; ".join(exc.reasons) + turns
+        return f"No speech provider could transcribe this recording — {reasons} [{exc.code}]"  # the page reads the code
     return "Processing failed — see backend logs"
 
 

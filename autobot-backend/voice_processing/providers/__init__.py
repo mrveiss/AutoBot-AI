@@ -146,6 +146,8 @@ class TranscriptionUnavailableError(RuntimeError):
         self.language = language
         self.reasons = list(reasons)
         self.code = code
+        #: ``[start, end, code]`` of each turn, when a run that went turn by turn recognised none.
+        self.unrecognised: List[list] = []
         message = f"No speech provider could transcribe language {language!r}: " + "; ".join(self.reasons)
         super().__init__(f"{message}. {hint}" if hint else message)
 
@@ -165,19 +167,22 @@ class ExternalSession:
     provider: Optional[SpeechProvider] = None
     #: Set once single turns are sent: a provider may refuse a whole file and still take short turns.
     by_turn: bool = False
-    #: A turn failed there, so the rest of the recording stays on this host.
-    given_up: bool = False
+    #: How the turn that did not run ended, once one did not: the rest of the recording is not sent.
+    given_up: str = ""
 
     def refuses(self, candidate: SpeechProvider) -> bool:
-        """True for a second external provider, and for the one that already failed a turn."""
+        """True for a second external provider, and for any once a turn did not run there."""
         if not candidate.is_external:
             return False
-        return self.given_up or (self.provider is not None and candidate is not self.provider)
+        return bool(self.given_up) or (self.provider is not None and candidate is not self.provider)
 
     def note(self, candidate: SpeechProvider, status: str) -> None:
-        if candidate.is_external and status != _UNAVAILABLE:
+        if not candidate.is_external:
+            return
+        if status != _UNAVAILABLE:
             self.provider = candidate
-            self.given_up = self.given_up or (self.by_turn and status == _RAISED)
+        if self.by_turn and status != _RAN:
+            self.given_up = status
 
 
 _ONE_READ: ContextVar[Optional[dict]] = ContextVar("speech_choice_read", default=None)
@@ -400,6 +405,8 @@ class SpeechProviderRegistry:
             second = external_attempted or (session is not None and session.refuses(provider))
             if provider.is_external and second:
                 reasons.append(f"{provider.provider_name}: external fallthrough refused")
+                if session is not None and session.given_up:
+                    statuses.append(session.given_up)  # marked like the turn that did not run
                 continue
             status, segments = await self._attempt(provider, audio_path, language, reasons, self._withdrawn)
             statuses.append(status)
