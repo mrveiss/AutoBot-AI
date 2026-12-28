@@ -25,6 +25,7 @@ from services.auth import get_current_user
 from services.database import get_db
 from services.frontend_bundle_health import frontend_bundle_status
 from services.role_manifest_errors import manifest_errors
+from user_management.database import users_databases_health
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["health"])
@@ -82,6 +83,8 @@ async def health_check(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> HealthResponse:
     """Public health check endpoint."""
+    # #23431: before the first query below, so that a slow answer here keeps no connection of the SLM database waiting.
+    users = {name: found["status"] for name, found in (await users_databases_health()).items()}
     try:
         online_count = await db.execute(select(func.count(Node.id)).where(Node.status == NodeStatus.ONLINE.value))
         total_count = await db.execute(select(func.count(Node.id)))
@@ -105,13 +108,16 @@ async def health_check(
     # is not.
     frontend_ok = frontend_status.startswith(("healthy", "not_applicable"))
     role_errors = manifest_errors()  # #22067
-    healthy = db_status == "healthy" and redis_status == "healthy" and frontend_ok and not role_errors
+    stores_ok = db_status == redis_status == users["slm_users"] == "healthy"
+    healthy = stores_ok and frontend_ok and not role_errors
     return HealthResponse(
         status="healthy" if healthy else "degraded",
         version=VERSION,
         uptime_seconds=time.time() - START_TIME,
         database=db_status,
         redis=redis_status,
+        slm_users_database=users["slm_users"],
+        autobot_users_database=users["autobot_users"],
         frontend=frontend_status,
         manifests="unhealthy" if role_errors else "healthy",
         manifest_errors=role_errors,
@@ -153,10 +159,14 @@ async def liveness_check() -> dict:
 
 @router.get("/health/database")
 async def database_health_check() -> dict:
-    """Detailed database health check endpoint (#786)."""
+    """The SLM database (#786) and both users databases (#23431); ``degraded`` when nobody can sign in to the SLM."""
     from services.database import db_service
 
-    return await db_service.health_check()
+    users = await users_databases_health()
+    found = {**await db_service.health_check(), **users}
+    if found["status"] == "healthy" and users["slm_users"]["status"] != "healthy":
+        found["status"] = "degraded"
+    return found
 
 
 @router.get("/recovery", include_in_schema=False)

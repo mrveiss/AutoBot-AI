@@ -54,6 +54,9 @@ Response (`TranscriptKBPushResponse`): `{ success, doc_id, message }`.
 Errors: `404` unknown/foreign recording id · `503` transcriber storage unavailable
 (`TRANSCRIBER_ENABLED != true` or init failure).
 
+The entry belongs to the caller, who finds it by search; other users don't.
+A segment that is already stored is answered as stored, with the id of its entry.
+
 KB metadata is system-controlled: `source_type=transcript`,
 `transcript_id`, `source=transcript:{id}`, `verification_status=unverified`,
-`user_id` of the caller. Client-supplied fields cannot override these.
+`owner_id` of the caller. Client-supplied fields cannot override these.

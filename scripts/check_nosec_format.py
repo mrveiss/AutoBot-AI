@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Fail when a ``# nosec`` annotation is unusable to bandit (#13521, #13528).
+"""Fail when a ``# nosec`` annotation is unusable to bandit, or gives no reason (#13521, #13528, #15334).
 
-Two shapes are rejected. The first puts prose where bandit expects test IDs; the
+Two shapes are unusable. The first puts prose where bandit expects test IDs; the
 second strands the annotation on a line that carries no expression.
 
 Bandit parses **everything** after ``nosec`` as a whitespace-separated list of
@@ -61,17 +61,36 @@ The fix keeps both halves where they cannot drift apart::
 A comment already on its own line is not reflowed, and the bare annotation is
 short enough that it no longer pushes the statement past the line limit.
 
+A suppression states its reason (#15334)
+----------------------------------------
+
+The reason stands after a second ``#`` or in the comment line directly above, the two forms shown first. One that
+stands before the suppression in the same comment counts too. A directive to another tool (``noqa``,
+``type: ignore``) is no reason. Suppressions that had none when this began are listed in
+``pipeline-scripts/nosec_reason_baseline.txt`` by file and line text, not by line number, which every edit above
+would move. That list only shrinks: a suppression missing from it fails, and so does an entry that matches nothing.
+A listed line found in another file counts as moved, so the file named in an entry can be out of date. Deleting one
+listed line and adding the same line elsewhere therefore passes; the total still never grows, which
+``repo_tests/nosec_reason_baseline_only_shrinks_15334_test.py`` holds against the merge base.
+
+What it covers: comments in tracked ``*.py`` files. Suppressions in other file types are not read, and it cannot
+tell whether a comment line above really speaks about the suppression.
+
 Exit code:
-  0 — every annotation is well-formed
-  1 — at least one carries prose where IDs belong, or sits on a closing bracket
+  0 — every annotation is well-formed and gives a reason, or is listed as an old one without
+  1 — at least one carries prose where IDs belong, sits on a closing bracket, gives no reason, or an entry is stale
   2 — git could not enumerate the tracked files; nothing was checked (#14896)
 """
 
 from __future__ import annotations
 
+import io
 import logging
 import re
 import sys
+import tokenize
+from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -93,7 +112,7 @@ logger = logging.getLogger(__name__)
 # what distinguishes this from a legitimate multi-ID annotation (``# nose<c> B603
 # B607``), and from the accepted ``# nose<c> B105  # prose`` form, where the second
 # ``#`` ends bandit's parse.
-_MALFORMED = re.compile(r"#\s*nosec\s+(?:[A-Z]\d+)(?:[,\s]+[A-Z]\d+)*\s*[-–—:]\s+\S")
+_MALFORMED = re.compile(r"#\s*nosec\s+(?:[A-Z]\d+)(?:[,\s]+[A-Z]\d+)*\s*[-–—:]+\s+\S")
 
 # A bare suppression token with prose and no IDs at all — same failure, no ID to keep.
 _MALFORMED_BARE = re.compile(r"#\s*nosec\s+(?![A-Z]\d+\b)(?!#)[A-Za-z]")
@@ -106,6 +125,20 @@ _ORPHANED_HINT = (
     "annotation sits on closing punctuation, not on the flagged expression. Put the prose on its own "
     "line above the statement and a bare '# nosec <IDS>' on the line bandit reports."
 )
+
+REASON_BASELINE = REPO_ROOT / "pipeline-scripts" / "nosec_reason_baseline.txt"
+_SUPPRESSION = re.compile(r"#\s*nosec\b")
+# Comments addressed to a tool. They say what is switched off, not why.
+# What follows a dash is for the reader again: ``pragma: allowlist secret -- an action name``,
+# ``noqa: S603 - fixed argv``.
+_DIRECTIVE = re.compile(
+    r"^(?:nosec\b.*"
+    r"|(?:(?:noqa|nosemgrep)\b|(?:type|pragma|pylint|pyright|mypy|fmt|isort|ruff|canonical)\s*:).*?(?: (?:--|—|-) |$))",
+    re.IGNORECASE,
+)
+_WORD = re.compile(r"[^\W\d_]{2,}")  # letters of any language
+_NO_REASON_HINT = "the suppression gives no reason. Add one: '# nosec <IDS>  # <why this is safe>'."
+_STALE_HINT = f"matches no suppression without a reason any more. Delete this line from {REASON_BASELINE.name}."
 
 _MAX_REPORTED = 15
 
@@ -147,9 +180,74 @@ def find_orphaned() -> list[str]:
     return _scan(_is_orphaned, _ORPHANED_HINT)
 
 
+def _is_reason(comment: str) -> bool:
+    """Whether one of the ``#`` parts of *comment* says something to a reader."""
+    return any(_WORD.search(_DIRECTIVE.sub("", part.strip())) for part in comment.split("#"))
+
+
+def suppressions_without_reason(source: str) -> Iterator[str]:
+    """The text of each line of *source* whose suppression comment gives no reason, on it or directly above."""
+    lines = source.splitlines()
+    own_line: dict[int, str] = {}  # a comment token with nothing before it, so not a "#" inside a string
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type == tokenize.COMMENT and not token.line[: token.start[1]].strip():
+            own_line[token.start[0]] = token.string
+        if token.type != tokenize.COMMENT or not _SUPPRESSION.search(token.string) or _is_reason(token.string):
+            continue
+        if not _is_reason(own_line.get(token.start[0] - 1, "")):
+            yield lines[token.start[0] - 1].strip()
+
+
+def _found_without_reason() -> Counter[str]:
+    found: Counter[str] = Counter()
+    for path in _tracked_python_files():
+        if not path.is_file():
+            continue  # deleted in the working tree, or a link to a directory
+        source = path.read_text(encoding="utf-8")
+        if _SUPPRESSION.search(source):
+            found.update(f"{path.relative_to(REPO_ROOT)}: {line}" for line in suppressions_without_reason(source))
+    return found
+
+
+def _line_texts(entries: Counter[str]) -> Counter[str]:
+    return Counter(entry.partition(": ")[2] for entry in entries.elements())
+
+
+def _beyond(entries: list[str], moved: Counter[str]) -> list[str]:
+    """*entries* without the ones whose line only *moved* to another file."""
+    left = Counter(moved)
+    kept = []
+    for entry in entries:
+        text = entry.partition(": ")[2]
+        if left[text]:
+            left[text] -= 1
+        else:
+            kept.append(entry)
+    return kept
+
+
+def compare_with_baseline(found: Counter[str], listed: Counter[str]) -> list[str]:
+    """One message per suppression that is not listed, and per listed one that is gone.
+
+    A listed line that turns up in another file was moved. That is neither, so moving code needs no edit here.
+    """
+    new, stale = sorted((found - listed).elements()), sorted((listed - found).elements())
+    moved = _line_texts(Counter(new)) & _line_texts(Counter(stale))
+    return [f"{entry}\n    {_NO_REASON_HINT}" for entry in _beyond(new, moved)] + [
+        f"{entry}\n    {_STALE_HINT}" for entry in _beyond(stale, moved)
+    ]
+
+
+def find_without_reason() -> list[str]:
+    """Return one message per difference between the tree and the list of old suppressions without a reason."""
+    entries = REASON_BASELINE.read_text(encoding="utf-8").splitlines()
+    listed = Counter(entry for entry in entries if entry and not entry.startswith("#"))
+    return compare_with_baseline(_found_without_reason(), listed)
+
+
 def main() -> int:
     try:
-        problems = find_malformed() + find_orphaned()
+        problems = find_malformed() + find_orphaned() + find_without_reason()
     except (EmptyEnumeration, GitEnumerationFailed) as exc:
         # git failing used to read as "no files" and pass (#14896).
         configure_logging(logger)
@@ -160,7 +258,7 @@ def main() -> int:
     if len(problems) > _MAX_REPORTED:
         print(f"... and {len(problems) - _MAX_REPORTED} more")
     if problems:
-        print(f"\n{len(problems)} unusable '# nosec' annotation(s) (#13521, #13528)")
+        print(f"\n{len(problems)} problem(s) with '# nosec' annotations (#13521, #13528, #15334)")
         return 1
     return 0
 

@@ -2663,12 +2663,12 @@ function runContextMenuAction(action: CanvasContextMenuAction): void {
 
 .branch-labels { display: flex; justify-content: space-between; font-size: var(--text-xs); margin-top: var(--spacing-1); }
 .branch-true { color: var(--color-success); font-weight: 600; }
-.branch-false { color: var(--color-error); font-weight: 600; }
+.branch-false { color: var(--alert-text); font-weight: 600; }
 .switch-cases { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .switch-case-row { display: flex; gap: var(--spacing-1); align-items: center; }
 .switch-case-row input { flex: 1; }
 .delete-case-btn { padding: 2px 6px; background: var(--bg-tertiary); border: 1px solid var(--border-default); border-radius: var(--radius-default); color: var(--text-secondary); cursor: pointer; font-size: var(--text-xs); line-height: 1; }
-.delete-case-btn:hover { color: var(--color-error); }
+.delete-case-btn:hover { color: var(--alert-text); }
 .add-case-btn { padding: var(--spacing-1) var(--spacing-2); background: transparent; border: 1px dashed var(--border-default); border-radius: var(--radius-default); color: var(--text-secondary); cursor: pointer; font-size: var(--text-xs); text-align: left; }
 .add-case-btn:hover { border-color: var(--color-primary); color: var(--color-primary); }
 

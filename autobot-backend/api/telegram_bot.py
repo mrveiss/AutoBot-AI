@@ -27,6 +27,7 @@ from services.gateway.gateway_manager import GatewayManager
 from services.gateway.ingest_governor import ingest_governor
 from services.telegram_bot_service import (
     TelegramBotService,
+    TelegramRequestFailed,
     get_telegram_bot_id,
     get_telegram_bot_token,
     get_telegram_webhook_secret,
@@ -404,7 +405,11 @@ async def configure_telegram_bot(
         service = TelegramBotService(bot_token=request.bot_token)
 
         # Verify token is valid (also resolves the bot's own account info)
-        bot_info = await service.get_me()
+        try:
+            bot_info = await service.get_me()
+        except TelegramRequestFailed as exc:  # no verdict on the token (#23989)
+            detail = "Telegram could not check the token. Try again later."
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail) from exc
         if bot_info is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

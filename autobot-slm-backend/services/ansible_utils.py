@@ -180,6 +180,11 @@ def bare_inventory_args(host: str) -> list[str]:
     return ["-i", f"{host},", "-e", json.dumps(port_vars(config))]
 
 
+def linked_inventory_args(inventory: Path) -> list[str]:
+    """``-i <file>`` for a ``temp_inventory.single_host_inventory`` file, plus the same ports as extra vars (#15348)."""
+    return ["-i", str(inventory), "-e", json.dumps(port_vars(config))]
+
+
 async def run_single_host_playbook(
     ansible_dir,
     playbook_path,
@@ -188,6 +193,7 @@ async def run_single_host_playbook(
     ssh_port: int,
     *,
     extra_vars: tuple[str, ...] = (),
+    inventory: Path | None = None,
     timeout: float,
     **env: str,
 ) -> str | None:
@@ -196,9 +202,11 @@ async def run_single_host_playbook(
     The single-host callers (blue/green deploy and purge, replication setup and promotion) each
     built this argv, subprocess and recap check by hand (#19475). A timeout or cancellation kills
     the whole process group before re-raising, so no ansible run outlives its caller. *env* reaches the playbook
-    through the subprocess environment only, never argv or disk.
+    through the subprocess environment only, never argv or disk. *inventory*, a file naming only *host*,
+    replaces the bare host string for a play that reads group_vars (#15348).
     """
-    cmd = ["ansible-playbook", str(playbook_path), *bare_inventory_args(host)]
+    where = bare_inventory_args(host) if inventory is None else linked_inventory_args(inventory)
+    cmd = ["ansible-playbook", str(playbook_path), *where]
     for var in (*extra_vars, f"ansible_user={ssh_user}", f"ansible_port={ssh_port}", _HOST_KEY_ARGS):
         cmd += ["-e", var]
     process = await asyncio.create_subprocess_exec(
