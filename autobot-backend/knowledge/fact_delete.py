@@ -49,6 +49,7 @@ async def delete_fact_vector(vector_store: Any, fact_id: str) -> None:
 
     The inline and buffered writers key the row by the fact id and record no ``document_id``, so LlamaIndex's
     ``delete(ref_doc_id)`` alone matches nothing. Rows the reconciler wrote under fresh ids carry ``document_id``.
+    No fact writer stores a row under another id with the fact in ``fact_id`` alone.
     Those id-less rows store ``document_id="None"``, so an empty or ``"None"`` id would match every one of them.
     """
     if fact_id in _NO_FACT_IDS:
