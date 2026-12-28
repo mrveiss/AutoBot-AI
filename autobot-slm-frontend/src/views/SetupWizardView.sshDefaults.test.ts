@@ -113,10 +113,12 @@ describe('SetupWizardView leaves the SSH defaults to the backend (#23436)', () =
     api.getNodes.mockResolvedValue([plainNode])
     const view = await open(SetupWizardView)
     api.testConnection.mockResolvedValueOnce({ success })
+    expect(view.allConnectionsTested).toBe(false)
 
     await view.testAllConnections()
 
     expect((view.connectionResults as Record<string, string>).n1).toBe(shown)
+    expect(view.allConnectionsTested).toBe(true)
   })
 
   it.each([

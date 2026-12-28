@@ -3896,6 +3896,7 @@
   },
   "setupWizardView": {
     "aPIKeysAmpTokens": "API Keys & Tokens",
+    "failedTestDoesNotStop": "The test signs in with the server's key, so a node that only takes a password fails here. You can go on after a failed test.",
     "keyAlreadySetHint": "A token is already set. Leave blank to keep it, or enter a new one to replace it.",
     "keyAlreadySetPlaceholder": "Already set (leave blank to keep)",
     "acceptLicense": "Accept license",

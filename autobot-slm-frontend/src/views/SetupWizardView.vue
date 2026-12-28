@@ -159,6 +159,7 @@
       <div v-if="currentStep === 'test_connections'" class="step-panel">
         <h2>{{ $t('setupWizardView.testConnections') }}</h2>
         <p>{{ $t('setupWizardView.verifySSHConnectivityTo') }}</p>
+        <p>{{ $t('setupWizardView.failedTestDoesNotStop') }}</p>
 
         <div class="nodes-list">
           <div v-for="node in nodes" :key="node.node_id" class="node-card">
@@ -593,10 +594,8 @@ const addingNode = ref(false)
 
 const connectionResults = ref<Record<string, string>>({})
 const testingConnections = ref(false)
-const allConnectionsTested = computed(() =>
-  nodes.value.length > 0 &&
-  nodes.value.every(n => connectionResults.value[n.node_id] === 'success')
-)
+const isTested = (node: Node) => ['success', 'failed'].includes(connectionResults.value[node.node_id])
+const allConnectionsTested = computed(() => nodes.value.length > 0 && nodes.value.every(isTested))
 
 // ── Enrollment ────────────────────────────────────────────────────────────
 
