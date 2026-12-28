@@ -56,13 +56,17 @@ log() {
     esac
 }
 
+source "$SCRIPT_DIR/backup-backend-data.sh"
+
 # Create backup directory with timestamp
 create_backup_dir() {
     local backup_type="$1"
     local timestamp=$(date +%Y%m%d-%H%M%S)
     local backup_dir="$BACKUP_BASE_DIR/$backup_type-$timestamp"
 
+    # A backup holds the data of users: only its owner may look inside (#24204).
     mkdir -p "$backup_dir"
+    chmod 700 "$backup_dir"
     echo "$backup_dir"
 }
 
@@ -192,13 +196,9 @@ backup_app_data() {
 
     local data_backup_dir="$backup_dir/data"
     mkdir -p "$data_backup_dir"
+    local failed=0
 
-    # Backup backend data
-    if rsync -av --compress "autobot@$BACKEND_HOST:/var/lib/autobot/data/" "$data_backup_dir/backend/"; then
-        log "INFO" "✅ Backend data backup completed"
-    else
-        log "WARN" "⚠️ Backend data backup failed or no data found"
-    fi
+    backup_backend_data "$data_backup_dir" || failed=1
 
     # Backup logs from all VMs
     local logs_backup_dir="$data_backup_dir/logs"
@@ -210,8 +210,12 @@ backup_app_data() {
         rsync -av --compress --exclude="*.tmp" "autobot@$host:/var/log/autobot/" "$logs_backup_dir/$vm_name/" 2>/dev/null || true
     done
 
-    log "INFO" "✅ Application data backup completed"
-    return 0
+    if [[ "$failed" -eq 0 ]]; then
+        log "INFO" "✅ Application data backup completed"
+    else
+        log "ERROR" "❌ Application data backup is incomplete"
+    fi
+    return "$failed"
 }
 
 # Create system inventory
@@ -258,13 +262,14 @@ full_backup() {
 
     local start_time=$(date +%s)
     local success=0
+    local app_data="Yes"
 
     # Perform all backup types
-    backup_redis "$backup_dir" || ((success++))
-    backup_models "$backup_dir" || ((success++))
-    backup_configs "$backup_dir" || ((success++))
-    backup_app_data "$backup_dir" || ((success++))
-    create_inventory "$backup_dir" || ((success++))
+    backup_redis "$backup_dir" || success=$((success + 1))
+    backup_models "$backup_dir" || success=$((success + 1))
+    backup_configs "$backup_dir" || success=$((success + 1))
+    backup_app_data "$backup_dir" || { success=$((success + 1)); app_data="Incomplete, see $LOG_FILE"; }
+    create_inventory "$backup_dir" || success=$((success + 1))
 
     # Create backup manifest
     cat > "$backup_dir/backup-manifest.txt" << EOF
@@ -278,7 +283,7 @@ Components Backed Up:
 - Redis Database: $([ -f "$backup_dir/redis-dump.rdb" ] && echo "Yes" || echo "No")
 - AI/ML Models: $([ -d "$backup_dir/models" ] && echo "Yes" || echo "No")
 - Configuration: $([ -d "$backup_dir/config" ] && echo "Yes" || echo "No")
-- Application Data: $([ -d "$backup_dir/data" ] && echo "Yes" || echo "No")
+- Application Data: $app_data
 - System Inventory: $([ -f "$backup_dir/system-inventory.txt" ] && echo "Yes" || echo "No")
 
 Backup Size: $(du -sh "$backup_dir" | cut -f1)
@@ -290,7 +295,8 @@ EOF
     # Compress backup if requested
     if [[ "${COMPRESS_BACKUP:-false}" == "true" ]]; then
         log "INFO" "🗜️ Compressing backup..."
-        tar -czf "$backup_dir.tar.gz" -C "$(dirname "$backup_dir")" "$(basename "$backup_dir")"
+        # The archive holds the data of users: only its owner may read it (#24204).
+        (umask 077 && tar -czf "$backup_dir.tar.gz" -C "$(dirname "$backup_dir")" "$(basename "$backup_dir")")
         rm -rf "$backup_dir"
         backup_dir="$backup_dir.tar.gz"
     fi
@@ -384,6 +390,11 @@ BACKUP LOCATIONS:
 
 ENVIRONMENT:
   AUTOBOT_BASE_DIR    Deployed install root when it differs from inventory/group_vars/all.yml
+
+BACKEND DATA:
+  The folders are read from the backend's .env file. The backend's keys
+  (service-keys/ and secrets.key) are never copied: keep secrets.key somewhere
+  else, without it the stored secrets in the backup cannot be read.
 
 PREREQUISITES:
   - SSH key authentication to all VMs

@@ -307,7 +307,13 @@ All logs are centralized on the backend role's machine:
 ./utils/backup.sh --redis
 ./utils/backup.sh --models
 ./utils/backup.sh --configs
+./utils/backup.sh --data
 ```
+
+`--full` and `--data` copy the backend's data: conversation files, workspaces, the knowledge store and every
+database. The folders are read from the backend's `.env`. The backend's keys (`service-keys/`, `secrets.key`) are
+left out on purpose, so a backup alone never opens the stored secrets. Keep a copy of `secrets.key` somewhere else:
+without it the secrets in a restored backup cannot be read.
 
 ### Recovery Procedures
 

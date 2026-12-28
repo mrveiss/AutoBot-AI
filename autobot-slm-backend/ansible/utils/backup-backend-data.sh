@@ -1,0 +1,205 @@
+#!/bin/bash
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+#
+# The backend's part of backup.sh (#24204): everything the backend keeps in its data folder, in a copy that only
+# its owner can read. Sourced by backup.sh, which provides ANSIBLE_DIR, _INSTALL_ROOT, BACKEND_HOST, AIML_HOST and
+# log().
+
+# The host's own settings; the backend also resolves a relative path in them against this folder.
+_BACKEND_DIR="$_INSTALL_ROOT/autobot-backend"
+_BACKEND_ENV_FILE="$_BACKEND_DIR/.env"
+# The data folder of a host whose settings name none.
+_BACKEND_DATA_DIR="$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1], encoding="utf-8"))["backend_data_dir"])' "$ANSIBLE_DIR/roles/backend/defaults/main.yml")"
+
+# Decided in #24204: no key is copied. A backup that held secrets.db together with its key would hand every stored
+# secret to whoever gets the backup. The sign-in key is made again; secrets.key must be kept somewhere else.
+_BACKEND_KEYS=(service-keys secrets.key)
+# Made again by the programs that use them.
+_BACKEND_RECREATED=(.cache media-work playwright-browsers celerybeat-schedule celerybeat-schedule-shm celerybeat-schedule-wal transcriber.lock)
+# Files of users: copied as they are, never opened, whatever they contain.
+_BACKEND_USER_FILES=(conversation_files workspaces file_manager_root)
+
+# Prints the settings that say where the backend keeps its data, and no other line of the file.
+_backend_settings() {
+    local file
+    printf -v file '%q' "$_BACKEND_ENV_FILE"
+    ssh "autobot@$BACKEND_HOST" "grep -E '^(AUTOBOT_DATA_DIR|AUTOBOT_DB_PATH|AUTOBOT_STORAGE_DIR|AUTOBOT_WORKSPACES_DIR)=' $file || [ \$? -eq 1 ]"
+}
+
+# Prints the path that setting $2 holds in the settings $1, made absolute; nothing when it is not set.
+_backend_setting() {
+    local value
+    value=$(sed -n "s/^$2=//p" <<<"$1" | tail -n 1)
+    value="${value%\"}"
+    value="${value#\"}"
+    value="${value%\'}"
+    value="${value#\'}"
+    value="${value%/}"
+    case "$value" in
+        "" | /*) echo "$value" ;;
+        *) echo "$_BACKEND_DIR/$value" ;;
+    esac
+}
+
+# Prints the SQLite files below the backend folder $1, one relative path a line, without the entries $2... of that
+# folder. They are told by their first bytes, not by their names. Fails when the folder cannot be read.
+_remote_sqlite_files() {
+    local arguments
+    printf -v arguments ' %q' "$@"
+    ssh "autobot@$BACKEND_HOST" "python3 -$arguments" <<'PY'
+import os, sys
+
+root, left_out = sys.argv[1], set(sys.argv[2:])
+
+
+def stop_at_the_root(error):
+    if error.filename == root:
+        raise error
+
+
+for folder, folders, files in os.walk(root, onerror=stop_at_the_root):
+    if folder == root:
+        folders[:] = [name for name in folders if name not in left_out]
+        files = [name for name in files if name not in left_out]
+    for path in (os.path.join(folder, name) for name in files):
+        if os.path.islink(path) or not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "rb") as head:
+                is_database = head.read(16) == b"SQLite format 3\0"
+        except OSError:
+            continue  # rsync copies or reports it
+        if is_database:
+            sys.stdout.buffer.write(os.fsencode(os.path.relpath(path, root)) + b"\n")
+PY
+}
+
+# Writes a copy of the database $1 on the backend to stdout. It is taken with SQLite's backup API,
+# because a plain copy of a database in use can be inconsistent.
+# The first line is the copy's size in bytes, so that a cut or empty transfer is seen.
+_remote_sqlite_snapshot() {
+    local path
+    printf -v path '%q' "$1"
+    ssh "autobot@$BACKEND_HOST" "python3 - $path" <<'PY'
+import contextlib, os, shutil, sqlite3, sys, tempfile
+from urllib.parse import quote
+
+with tempfile.TemporaryDirectory(dir="/var/tmp") as workdir:  # /tmp can be memory, and a database can be large
+    copy = f"{workdir}/snapshot.db"
+    with contextlib.closing(sqlite3.connect(f"file:{quote(sys.argv[1])}?mode=ro", uri=True)) as source:
+        with contextlib.closing(sqlite3.connect(copy)) as target:
+            source.backup(target)
+    sys.stdout.buffer.write(b"%d\n" % os.path.getsize(copy))
+    with open(copy, "rb") as snapshot:
+        shutil.copyfileobj(snapshot, sys.stdout.buffer)
+PY
+}
+
+# Writes the snapshot of the database $1 to $2; non-zero unless all of it arrived and it is not empty.
+_receive_sqlite_snapshot() {
+    (
+        umask 077
+        set -o pipefail
+        _remote_sqlite_snapshot "$1" | {
+            read -r size || true
+            cat > "$2" && [[ "$size" =~ ^[1-9][0-9]*$ ]] && [[ "$(wc -c < "$2")" -eq "$size" ]]
+        }
+    )
+}
+
+# Exits non-zero when the database copy $1 does not pass SQLite's quick check.
+_sqlite_copy_is_sound() {
+    python3 - "$1" <<'PY'
+import contextlib, sqlite3, sys
+
+try:
+    with contextlib.closing(sqlite3.connect(sys.argv[1])) as db:
+        sound = db.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+except sqlite3.Error:
+    sound = False
+sys.exit(0 if sound else 1)
+PY
+}
+
+# Copies the database $1 on the backend to the local file $2 and checks the copy; an unsound one is kept aside.
+backup_backend_database() {
+    local source="$1" copy="$2"
+    (umask 077 && mkdir -p "$(dirname "$copy")") || return 1
+    if ! _receive_sqlite_snapshot "$source" "$copy"; then
+        if [[ -s "$copy" ]]; then mv -f "$copy" "$copy.failed-check"; else rm -f "$copy"; fi
+        log "ERROR" "❌ The copy of the database $source is incomplete"
+        return 1
+    fi
+    if ! (umask 077 && _sqlite_copy_is_sound "$copy"); then
+        mv -f "$copy" "$copy.failed-check"
+        log "ERROR" "❌ The copy of $source failed SQLite's check; it is kept as $copy.failed-check"
+        return 1
+    fi
+}
+
+# Copies the files of the backend folder $1 into the local folder $2, with the rsync options $3...
+_copy_backend_files() {
+    local source="$1" target="$2" status=0
+    shift 2
+    { mkdir -p "$target" && chmod 700 "$target"; } || return 1
+    # -s passes the folder's name to the other side as it is, never through its shell.
+    rsync -a -s --compress --chmod=go-rwx "$@" "autobot@$BACKEND_HOST:$source/" "$target/" || status=$?
+    # 24: a file was deleted while the copy ran, which is normal on a host in use.
+    [[ "$status" -eq 0 || "$status" -eq 24 ]] && return 0
+    log "ERROR" "❌ Copying $source failed (rsync status $status)"
+    return 1
+}
+
+# Copies the backend's data folder $1 into the local folder $2.
+_backup_backend_folder() {
+    local source="$1" target="$2" databases name failed=0
+    local -a left_out=("${_BACKEND_KEYS[@]}" "${_BACKEND_RECREATED[@]}") excludes=()
+    # On one machine the models are in this folder too, and backup_models copies them.
+    [[ "$BACKEND_HOST" != "$AIML_HOST" ]] || left_out+=(models)
+    if ! databases=$(_remote_sqlite_files "$source" "${left_out[@]}" "${_BACKEND_USER_FILES[@]}"); then
+        log "ERROR" "❌ The backend's data folder $source was not found or cannot be read"
+        return 1
+    fi
+
+    for name in "${left_out[@]}"; do
+        excludes+=("--exclude=/$name")
+    done
+    # The databases first: every file they list is then already on disk when the files are copied.
+    while IFS= read -r name; do
+        [[ -n "$name" ]] || continue
+        backup_backend_database "$source/$name" "$target/$name" || failed=1
+        excludes+=("--exclude=/$name" "--exclude=/$name-wal" "--exclude=/$name-shm" "--exclude=/$name-journal")
+    done <<<"$databases"
+    _copy_backend_files "$source" "$target" "${excludes[@]}" || failed=1
+    return "$failed"
+}
+
+# Copies the backend's data into folders under $1; non-zero unless all of it is there.
+backup_backend_data() {
+    local out="$1" settings data_dir place folder failed=0
+    if ! settings=$(_backend_settings); then
+        log "ERROR" "❌ Could not read $_BACKEND_ENV_FILE on the backend; copying the default data folder only"
+        settings=""
+        failed=1
+    fi
+
+    data_dir=$(_backend_setting "$settings" AUTOBOT_DATA_DIR)
+    data_dir="${data_dir:-$_BACKEND_DATA_DIR}"
+    _backup_backend_folder "$data_dir" "$out/backend" || failed=1
+
+    # Each of these has a setting of its own and can lie outside the data folder.
+    for place in AUTOBOT_STORAGE_DIR:conversation_files AUTOBOT_WORKSPACES_DIR:workspaces; do
+        folder=$(_backend_setting "$settings" "${place%%:*}")
+        [[ -n "$folder" && "$folder" != "$data_dir"/* ]] || continue
+        _copy_backend_files "$folder" "$out/backend-${place##*:}" || failed=1
+    done
+    folder=$(_backend_setting "$settings" AUTOBOT_DB_PATH)
+    if [[ -n "$folder" && "$folder" != "$data_dir"/* ]]; then
+        backup_backend_database "$folder" "$out/backend-database/conversation_files.db" || failed=1
+    fi
+
+    log "INFO" "Not in this backup: the backend's keys (${_BACKEND_KEYS[*]}). Keep a copy of secrets.key somewhere else"
+    [[ "$failed" -ne 0 ]] || log "INFO" "✅ Backend data backup completed from $data_dir"
+    return "$failed"
+}
