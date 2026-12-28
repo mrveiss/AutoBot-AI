@@ -45,6 +45,13 @@ class TaskClassificationResult:
     context_analysis: Dict[str, Any]
 
 
+def default_agents_for_complexity(complexity: TaskComplexity) -> List[str]:
+    """Default agents for each complexity level, for both classification agents."""
+    if complexity == TaskComplexity.SIMPLE:
+        return ["chat_responder", "kb_librarian"]
+    return ["kb_librarian", "research_agent", "system_commands", "orchestrator"]
+
+
 class ClassificationAgent(StandardizedAgent):
     """Intelligent agent that understands user intent for workflow classification."""
 
@@ -408,12 +415,7 @@ workflow complexity."""
             },
         )
 
-    def _default_agents_for_complexity(self, complexity: TaskComplexity) -> List[str]:
-        """Return default agents for each complexity level."""
-        if complexity == TaskComplexity.SIMPLE:
-            return ["chat_responder", "kb_librarian"]
-        else:  # COMPLEX
-            return ["kb_librarian", "research_agent", "system_commands", "orchestrator"]
+    _default_agents_for_complexity = staticmethod(default_agents_for_complexity)
 
     def _default_steps_for_complexity(self, complexity: TaskComplexity) -> int:
         """Return default step count for each complexity level."""

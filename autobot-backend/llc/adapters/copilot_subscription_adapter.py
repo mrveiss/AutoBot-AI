@@ -38,8 +38,8 @@ from autobot_shared.logging_manager import get_logger
 
 from ..models.enums import LLCRunStatus
 from .base import AdapterRunStatus
-from .copilot_local_adapter import CopilotLocalAdapter, _output_path, _resolve_gh_cli, _state_path, build_copilot_state
-from .subprocess_base import placeholder_run_id
+from .copilot_local_adapter import CopilotLocalAdapter, _output_path, _resolve_gh_cli, _state_path
+from .subprocess_base import build_run_state, placeholder_run_id
 from .subprocess_base import resolve_first_output_deadline as _resolve_first_output_deadline
 from .subprocess_base import resolve_stall_deadline as _resolve_stall_deadline
 from .subprocess_support import (
@@ -127,9 +127,7 @@ class CopilotSubscriptionAdapter(CopilotLocalAdapter):
         )
 
         # No stderr sidecar here (stderr goes to DEVNULL above).
-        state = build_copilot_state(
-            proc, session_id, agent_id, output_file, None, timeout_sec, first_output_sec, stall_sec
-        )
+        state = build_run_state(proc, session_id, agent_id, output_file, None, timeout_sec, first_output_sec, stall_sec)
         with open(_state_path(output_dir, run_id), "w", encoding="utf-8") as fh:
             json.dump(state, fh)
 

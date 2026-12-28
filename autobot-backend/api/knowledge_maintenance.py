@@ -38,7 +38,7 @@ from api.schemas_knowledge import (
     ScanHostChangesRequest,
     UpdateFactRequest,
 )
-from auth_middleware import check_admin_permission
+from auth_middleware import check_admin_permission, get_auth_middleware
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
@@ -46,6 +46,7 @@ from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import scan_fact_keys
 from knowledge.ingestion_visibility import INGESTED_DOCUMENT_VISIBILITY
+from knowledge.organization_write import organization_checked_writes, require_writable_organization
 
 # Import Pydantic models from dedicated module
 from knowledge.schemas import (
@@ -1301,11 +1302,8 @@ async def import_knowledge(
 
     Returns:
     - success: Boolean status
-    - total_facts: Total facts in import data
-    - imported: Number of facts imported
-    - skipped: Number of facts skipped
-    - overwritten: Number of facts overwritten
-    - errors: Any import errors
+    - total_facts, imported, skipped, overwritten: Numbers of facts
+    - errors: Any import errors; a fact that names an organization the caller may not write for is one (#24050)
     - validation_errors: Any validation errors
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
@@ -1317,16 +1315,15 @@ async def import_knowledge(
 
     logger.info(f"Import request: format={request.format.value}, validate_only={request.validate_only}")
 
-    result = await kb.import_facts(
-        data=data,
-        format=request.format.value,
-        validate_only=request.validate_only,
-        skip_duplicates=request.skip_duplicates,
-        overwrite_existing=request.overwrite_existing,
-        default_category=request.default_category,
-    )
-
-    return result
+    with organization_checked_writes(get_auth_middleware().get_user_from_request(req)):
+        return await kb.import_facts(
+            data=data,
+            format=request.format.value,
+            validate_only=request.validate_only,
+            skip_duplicates=request.skip_duplicates,
+            overwrite_existing=request.overwrite_existing,
+            default_category=request.default_category,
+        )
 
 
 # ===== FACT MANAGEMENT ENDPOINTS =====
@@ -1418,8 +1415,7 @@ async def update_fact(
     """
     Update an existing knowledge base fact.
 
-    Issue #744: Requires admin authentication.
-    Issue #620: Refactored using Extract Method pattern.
+    Requires admin authentication (#744).
 
     Parameters:
     - fact_id: UUID of the fact to update
@@ -1428,10 +1424,9 @@ async def update_fact(
     - metadata (optional): Metadata updates (title, source), merged into the stored metadata: a key left out stays
 
     Returns:
-    - status: success or error
+    - status and message: success or error
     - fact_id: ID of the updated fact
     - updated_fields: List of fields that were updated
-    - message: Success or error message
     """
     _validate_update_fact_request(fact_id, request)
 
@@ -1440,6 +1435,8 @@ async def update_fact(
     content_status = "provided" if request.content else "unchanged"
     metadata = _metadata_update(request)
     metadata_status = "provided" if metadata else "unchanged"
+    if organization_id := (metadata or {}).get("organization_id"):  # #24050
+        await require_writable_organization(get_auth_middleware().get_user_from_request(req), organization_id)
     logger.info(f"Updating fact {fact_id}: content={content_status}, metadata={metadata_status}")
 
     result = await kb.update_fact(fact_id=fact_id, content=request.content, metadata=metadata)

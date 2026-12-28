@@ -613,7 +613,7 @@ onMounted(() => {
   gap: var(--spacing-1);
 }
 
-.card-trend.trend-up { color: var(--color-error); }
+.card-trend.trend-up { color: var(--alert-text); }
 .card-trend.trend-down { color: var(--color-success); }
 .card-trend.trend-stable { color: var(--text-secondary); }
 
@@ -696,7 +696,7 @@ onMounted(() => {
   border-color: var(--color-error);
 }
 
-.priority-card.critical .count { color: var(--color-error); }
+.priority-card.critical .count { color: var(--alert-text); }
 
 .priority-card.high {
   background: var(--color-warning-bg);
