@@ -429,7 +429,7 @@ _HERE_DECLARED_SCOPES = {
     "one-permission-gate-scan": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "infra-backend-import-scan": ("autobot-infrastructure",),
     "captcha-type-fork-scan": ("autobot-backend", "autobot_shared"),
-    "severity-enum-fork-scan": ("autobot-backend", "autobot_shared", "autobot-infrastructure"),
+    "severity-enum-fork-scan": ("autobot-backend", "autobot_shared", "autobot-infrastructure", "autobot-slm-backend"),
     "secret-names-out-of-logs-scan": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "session-ownership-validator-scan": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "knowledge-metadata-parse-canonical": ("autobot-backend/api",),

@@ -287,6 +287,7 @@ REACH_ROOTS = {
     "repo_tests/severity_enum_fork_guard_18098_test.py": (
         "autobot-backend",
         "autobot-infrastructure",
+        "autobot-slm-backend",
         "autobot_shared",
     ),
     "repo_tests/severity_order_one_home_19336_test.py": (

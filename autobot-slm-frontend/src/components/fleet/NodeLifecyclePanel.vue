@@ -40,7 +40,7 @@ type EventType =
   | 'connection_test'
   | 'role_change'
 
-type SeverityLevel = 'info' | 'warning' | 'error' | 'critical'
+type SeverityLevel = import('@/types/slm').NodeEvent['severity']
 
 interface LifecycleEvent {
   id: string
@@ -315,7 +315,7 @@ async function fetchEvents(): Promise<boolean> {
     }
 
     const nodeEvents = await api.getNodeEvents(props.nodeId, {
-      severity: filters.severity as import('@/types/slm').EventSeverity | undefined,
+      severity: filters.severity as import('@/types/slm').NodeEvent['severity'] | undefined,
       limit: filters.limit,
       offset: filters.offset,
     })
@@ -364,7 +364,7 @@ async function loadMoreEvents(): Promise<void> {
     }
 
     const nodeEvents = await api.getNodeEvents(props.nodeId, {
-      severity: filters.severity as import('@/types/slm').EventSeverity | undefined,
+      severity: filters.severity as import('@/types/slm').NodeEvent['severity'] | undefined,
       limit: filters.limit,
       offset: filters.offset,
     })

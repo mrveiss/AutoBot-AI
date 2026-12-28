@@ -24,12 +24,12 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_once import log_once
 from autobot_shared.service_discovery import SERVICE_DISCOVERY_TTL_S
+from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import parse_utc_iso, utc_timestamp
 from config import settings
 from models.database import (
     Deployment,
     DeploymentStatus,
-    EventSeverity,
     Node,
     NodeEvent,
     NodeEventType,
@@ -467,10 +467,10 @@ def _node_status_and_reason(
 def _status_change_severity(new_status: str) -> str:
     """Event severity for a heartbeat-driven status change (#665)."""
     if new_status in [NodeStatus.ERROR.value, NodeStatus.OFFLINE.value]:
-        return EventSeverity.ERROR.value
+        return Severity.ERROR.value
     if new_status == NodeStatus.DEGRADED.value:
-        return EventSeverity.WARNING.value
-    return EventSeverity.INFO.value
+        return Severity.WARNING.value
+    return Severity.INFO.value
 
 
 def _status_change_event(node, old: tuple, new: tuple, metrics: tuple) -> NodeEvent:
@@ -579,7 +579,7 @@ class ReconcilerService:
             event_id=str(uuid.uuid4())[:16],
             node_id=node.node_id,
             event_type=NodeEventType.HEALTH_CHECK.value,
-            severity=EventSeverity.WARNING.value,
+            severity=Severity.WARNING.value,
             message=f"Node {node.hostname} reachable but agent not responding",
             details={"old_status": old_status, "reason": REASON_NO_HEARTBEAT},
         )
@@ -602,7 +602,7 @@ class ReconcilerService:
             event_id=str(uuid.uuid4())[:16],
             node_id=node.node_id,
             event_type=NodeEventType.HEALTH_CHECK.value,
-            severity=EventSeverity.ERROR.value,
+            severity=Severity.ERROR.value,
             message=f"Node {node.hostname} is unreachable",
             details={"old_status": old_status, "reason": "unreachable"},
         )
@@ -846,7 +846,7 @@ class ReconcilerService:
             event_id=str(uuid.uuid4())[:16],
             node_id=node.node_id,
             event_type=NodeEventType.REMEDIATION_COMPLETED.value,
-            severity=EventSeverity.WARNING.value,
+            severity=Severity.WARNING.value,
             message=(
                 f"Node {node.hostname} requires human intervention after "
                 f"{MAX_REMEDIATION_ATTEMPTS} failed remediation attempts"
@@ -941,7 +941,7 @@ class ReconcilerService:
             event_id=str(uuid.uuid4())[:16],
             node_id=node.node_id,
             event_type=NodeEventType.REMEDIATION_COMPLETED.value,
-            severity=EventSeverity.WARNING.value,
+            severity=Severity.WARNING.value,
             message=(
                 f"Node {node.hostname} still requires human intervention "
                 f"({tracker['count']} failed remediation attempts)"
@@ -975,7 +975,7 @@ class ReconcilerService:
                 event_id=str(uuid.uuid4())[:16],
                 node_id=node_id,
                 event_type=NodeEventType.REMEDIATION_COMPLETED.value,
-                severity=EventSeverity.INFO.value,
+                severity=Severity.INFO.value,
                 message=f"SLM agent on {node.hostname} restarted and resumed heartbeating",
                 details={"action": "restart_agent", "success": True, "verified_by": "heartbeat"},
             )
@@ -1000,7 +1000,7 @@ class ReconcilerService:
                 event_id=str(uuid.uuid4())[:16],
                 node_id=node_id,
                 event_type=NodeEventType.REMEDIATION_COMPLETED.value,
-                severity=EventSeverity.WARNING.value,
+                severity=Severity.WARNING.value,
                 message=failure_message,
                 details={
                     "action": "restart_agent",
@@ -1072,7 +1072,7 @@ class ReconcilerService:
             event_id=str(uuid.uuid4())[:16],
             node_id=node_id,
             event_type=NodeEventType.REMEDIATION_STARTED.value,
-            severity=EventSeverity.INFO.value,
+            severity=Severity.INFO.value,
             message=f"Starting auto-remediation for {node.hostname}",
             details={"attempt": tracker["count"] + 1, "action": "restart_agent"},
         )
@@ -1307,7 +1307,7 @@ class ReconcilerService:
             event_id=str(uuid.uuid4())[:16],
             node_id=node.node_id,
             event_type=NodeEventType.REMEDIATION_COMPLETED.value,
-            severity=EventSeverity.WARNING.value,
+            severity=Severity.WARNING.value,
             message=(
                 f"Service {service.service_name} on {node.hostname} requires "
                 f"human intervention after {MAX_SERVICE_RESTART_ATTEMPTS} failed restart attempts: {cause}"
@@ -1521,7 +1521,7 @@ class ReconcilerService:
             event_id=str(uuid.uuid4())[:16],
             node_id=node.node_id,
             event_type=NodeEventType.ROLLBACK_STARTED.value,
-            severity=EventSeverity.WARNING.value,
+            severity=Severity.WARNING.value,
             message=f"Auto-rollback triggered for deployment {deployment.deployment_id}",
             details={
                 "deployment_id": deployment.deployment_id,
@@ -1551,7 +1551,7 @@ class ReconcilerService:
                 event_id=str(uuid.uuid4())[:16],
                 node_id=node.node_id,
                 event_type=NodeEventType.ROLLBACK_COMPLETED.value,
-                severity=EventSeverity.INFO.value,
+                severity=Severity.INFO.value,
                 message=f"Auto-rollback completed for deployment {deployment.deployment_id}",
                 details={
                     "deployment_id": deployment.deployment_id,
@@ -1571,7 +1571,7 @@ class ReconcilerService:
                 event_id=str(uuid.uuid4())[:16],
                 node_id=node.node_id,
                 event_type=NodeEventType.ROLLBACK_COMPLETED.value,
-                severity=EventSeverity.ERROR.value,
+                severity=Severity.ERROR.value,
                 message=f"Auto-rollback failed for deployment {deployment.deployment_id}",
                 details={
                     "deployment_id": deployment.deployment_id,

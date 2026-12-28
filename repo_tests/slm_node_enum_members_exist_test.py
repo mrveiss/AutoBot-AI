@@ -27,7 +27,7 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 _ROOTS = ("autobot-slm-backend",)
 _ENUM_HOME = "autobot-slm-backend/models/database.py"
 #: The node-event enums defined in ``models/database.py`` and referenced by member across the SLM.
-_ENUMS = ("NodeEventType", "EventSeverity")
+_ENUMS = ("NodeEventType",)
 
 
 def _is_source(rel: str) -> bool:
