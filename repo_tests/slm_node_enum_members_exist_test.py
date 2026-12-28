@@ -8,8 +8,9 @@ the route raised ``AttributeError`` after deleting the node's credentials and
 before its commit: every re-enroll of a decommissioned node was a 500, since
 #2681 shipped it, and nothing failed until a user pressed the button.
 
-The members are read from ``models/database.py`` by AST, so this guard needs
-neither the ORM nor the SLM's stubbed test packages.
+The members are read by AST from the file that defines each enum, so this guard needs
+neither the ORM nor the SLM's stubbed test packages. ``Severity`` is the shared enum
+the SLM records its events with (#18098).
 """
 
 from __future__ import annotations
@@ -25,9 +26,11 @@ from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOTS = ("autobot-slm-backend",)
-_ENUM_HOME = "autobot-slm-backend/models/database.py"
-#: The node-event enums defined in ``models/database.py`` and referenced by member across the SLM.
-_ENUMS = ("NodeEventType", "EventSeverity")
+#: The enums referenced by member across the SLM, by the file that defines each.
+_ENUM_HOMES = {
+    "NodeEventType": "autobot-slm-backend/models/database.py",
+    "Severity": "autobot_shared/status_enums.py",
+}
 
 
 def _is_source(rel: str) -> bool:
@@ -63,10 +66,10 @@ REACH = declare(
 
 
 def enum_members(source: str) -> dict[str, set[str]]:
-    """``{enum: {member names}}`` for the node enums defined in *source*."""
+    """``{enum: {member names}}`` for the checked enums defined in *source*."""
     found: dict[str, set[str]] = {}
     for node in parse_cache.parse(source).body:
-        if isinstance(node, ast.ClassDef) and node.name in _ENUMS:
+        if isinstance(node, ast.ClassDef) and node.name in _ENUM_HOMES:
             found[node.name] = {
                 t.id for b in node.body if isinstance(b, ast.Assign) for t in b.targets if isinstance(t, ast.Name)
             }
@@ -85,17 +88,22 @@ def unknown_members(source: str, members: dict[str, set[str]]) -> list[tuple[int
 
 def imports_node_enums(source: str) -> bool:
     """True for every import form that can reach the enums, qualified ``import models.database`` included."""
-    return bool(re.search(r"^\s*(from models(\.database)? import|import models(\.database)?\b)", source, re.M))
+    module = r"(models(\.database)?|autobot_shared\.status_enums)"
+    shared_name = r"from autobot_shared import .*\bstatus_enums\b"
+    return bool(re.search(rf"^\s*(from {module} import|import {module}\b|{shared_name})", source, re.M))
 
 
 def _members() -> dict[str, set[str]]:
-    return enum_members((repo_root() / _ENUM_HOME).read_text(encoding="utf-8"))
+    members: dict[str, set[str]] = {}
+    for enum, home in _ENUM_HOMES.items():
+        members[enum] = enum_members((repo_root() / home).read_text(encoding="utf-8")).get(enum, set())
+    return members
 
 
 def test_the_node_enums_are_found():
     members = _members()
-    assert set(members) == set(_ENUMS), sorted(members)
     assert "STATE_CHANGE" in members["NodeEventType"]
+    assert {"WARNING", "CRITICAL"} <= members["Severity"]
 
 
 def test_every_referenced_node_enum_member_exists():
@@ -116,9 +124,13 @@ def test_every_import_form_is_recognised_and_an_unrelated_one_is_not():
         "import models.database",
         "import models.database as db",
         "import models",
+        "from autobot_shared.status_enums import Severity",
+        "import autobot_shared.status_enums as enums",
+        "from autobot_shared import status_enums",
     ):
         assert imports_node_enums(f"{form}\n"), form
     assert not imports_node_enums("from my_models.database import NodeEventType\nimport modelsx\n")
+    assert not imports_node_enums("from autobot_shared.status_enums_x import Severity\n")
     members = {"NodeEventType": {"STATE_CHANGE"}}
     qualified = "import models.database\nx = models.database.NodeEventType.GONE\n"
     assert unknown_members(qualified, members) == [(2, "NodeEventType.GONE")]
@@ -128,3 +140,8 @@ def test_a_planted_missing_member_is_caught():
     members = {"NodeEventType": {"STATE_CHANGE"}}
     assert unknown_members("x = NodeEventType.STATUS_CHANGED\n", members) == [(1, "NodeEventType.STATUS_CHANGED")]
     assert unknown_members("x = NodeEventType.STATE_CHANGE\n", members) == []
+
+
+def test_a_planted_missing_severity_is_caught():
+    source = "x = Severity.WARN\ny = Severity.WARNING\nz = PortConflictSeverity.OTHER\n"
+    assert unknown_members(source, {"Severity": _members()["Severity"]}) == [(1, "Severity.WARN")]

@@ -23,11 +23,11 @@ from typing_extensions import Annotated
 
 from api.errors import _get_node_hostname_map  # one home for the node-id -> hostname map (#23534)
 from autobot_shared.env_utils import env_float_clamped
+from autobot_shared.status_enums import Severity
 from config import settings
 from models.database import (
     Deployment,
     DeploymentStatus,
-    EventSeverity,
     MaintenanceWindow,
     Node,
     NodeEvent,
@@ -453,9 +453,9 @@ async def get_alerts(
         NodeEvent.created_at >= cutoff,
         NodeEvent.severity.in_(
             [
-                EventSeverity.WARNING.value,
-                EventSeverity.ERROR.value,
-                EventSeverity.CRITICAL.value,
+                Severity.WARNING.value,
+                Severity.ERROR.value,
+                Severity.CRITICAL.value,
             ]
         ),
     )
@@ -474,9 +474,9 @@ async def get_alerts(
 
     return AlertsResponse(
         total_count=len(alerts),
-        critical_count=sum(1 for a in alerts if a.severity == EventSeverity.CRITICAL.value),
-        warning_count=sum(1 for a in alerts if a.severity == EventSeverity.WARNING.value),
-        info_count=sum(1 for a in alerts if a.severity == EventSeverity.INFO.value),
+        critical_count=sum(1 for a in alerts if a.severity == Severity.CRITICAL.value),
+        warning_count=sum(1 for a in alerts if a.severity == Severity.WARNING.value),
+        info_count=sum(1 for a in alerts if a.severity == Severity.INFO.value),
         alerts=alerts[:MAX_ALERTS_RETURNED],
     )
 
@@ -494,9 +494,9 @@ async def clear_alerts(
             NodeEvent.created_at >= cutoff,
             NodeEvent.severity.in_(
                 [
-                    EventSeverity.WARNING.value,
-                    EventSeverity.ERROR.value,
-                    EventSeverity.CRITICAL.value,
+                    Severity.WARNING.value,
+                    Severity.ERROR.value,
+                    Severity.CRITICAL.value,
                 ]
             ),
         )
@@ -817,7 +817,7 @@ async def get_errors(
         select(NodeEvent)
         .where(
             NodeEvent.created_at >= cutoff,
-            NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value]),
+            NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]),
         )
         .order_by(NodeEvent.created_at.desc())
     )

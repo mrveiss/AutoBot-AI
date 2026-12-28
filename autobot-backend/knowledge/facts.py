@@ -694,7 +694,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 to `content` (post-redaction) when not given.
             is_new: False when *fact_id* had a text before, so that it is not counted twice (#23881).
         """
-        # Lazy: fact_store pulls SQLAlchemy, absent from the startup-import smoke env.
+        # Lazy: see knowledge/fact_projection.py on why fact_store is not imported at module scope.
         from knowledge import fact_store
 
         # #13708: content is already redacted -- store_fact() (this method's one
@@ -1332,7 +1332,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
 
         candidate_details = self._prune_candidate_details(facts, quality_floor, cutoff, epoch)
         candidates = [c["fact_id"] for c in candidate_details]
-        pruned = 0
+        pruned = kept = 0
         # Circuit breaker: an unexpectedly large candidate set means the signals
         # are wrong (mis-set epoch, instrumentation gap). Refuse and shout.
         if not dry_run and len(candidates) > _FACTS_PRUNE_MAX_PER_RUN:
@@ -1351,13 +1351,9 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 "circuit_broken": True,
             }
         if not dry_run:
-            for fid in candidates:
-                try:
-                    res = await self.delete_fact(fid, _skip_bm25_refresh=True)
-                    if res.get("status") == "success":
-                        pruned += 1
-                except Exception:
-                    logger.debug("consolidate_facts: delete failed for %s (non-fatal)", fid)
+            pruned, kept = await self._prune_chosen_facts(
+                candidates, lambda fact: bool(self._prune_candidate_details([fact], quality_floor, cutoff, epoch))
+            )
             if pruned:
                 self._schedule_bm25_refresh()
 
@@ -1365,6 +1361,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             "scanned": len(facts),
             "candidates": len(candidates),
             "pruned": pruned,
+            "kept_changed": kept,  # chosen, but changed since the scan (#24188)
             "remaining": len(facts) - pruned,
             "dry_run": dry_run,
         }
@@ -1382,10 +1379,11 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             summary["candidate_details"] = candidate_details[:_FACTS_PRUNE_MAX_PER_RUN]
             summary["candidate_details_truncated"] = len(candidate_details) > _FACTS_PRUNE_MAX_PER_RUN
         logger.info(
-            "consolidate_facts: scanned=%d candidates=%d pruned=%d dry_run=%s",
+            "consolidate_facts: scanned=%d candidates=%d pruned=%d kept_changed=%d dry_run=%s",
             len(facts),
             len(candidates),
             pruned,
+            kept,
             dry_run,
         )
         return summary
