@@ -7,7 +7,7 @@
 An entry's ``organization_id`` gives it to that organization's members, so a caller names only
 
 - their own organization, or
-- one a module's rule allows (``knowledge.organization_write``): with Company OS, a company below their own, or
+- one a module's rule allows (``knowledge.organization_write``), such as a company below their own, or
 - any, as a platform-wide administrator: the user's stored flag, or a role in ``CROSS_ORG_KB_ROLES``.
 
 Everything else is refused, also when no module is installed, when its rule cannot be loaded and when the caller has no

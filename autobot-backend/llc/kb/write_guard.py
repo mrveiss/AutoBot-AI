@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""KB write guard — sub-company agents must not write to parent-company KB (GH#8598).
+"""KB write guard — a company's agents write to its own KB or to one below it (GH#8598).
 
-Prevents a sub-company agent from tagging KB facts with an ancestor org's
-``organization_id``, which would silently inject content into the parent KB.
+Prevents an agent from tagging KB facts with the ``organization_id`` of a parent or of an
+unrelated company, which would silently inject content into that company's KB.
 """
 
 import uuid
@@ -53,15 +53,30 @@ async def _parent_company(session: AsyncSession, company_id: uuid.UUID) -> Optio
     return row.parent_org_id
 
 
+async def _is_below(session: AsyncSession, company: uuid.UUID, other: uuid.UUID) -> bool:
+    """Whether *other* is below *company*; HTTP 403 when a company from *other* to the top cannot be read.
+
+    Companies that are each other's parents get a no: nothing says which of them is above.
+    """
+    chain: list[uuid.UUID] = []
+    current: Optional[uuid.UUID] = other
+    while current is not None:
+        if current in chain:
+            return False
+        chain.append(current)
+        current = await _parent_company(session, current)
+    return company in chain[1:]
+
+
 async def assert_not_writing_to_ancestor_kb(
     requester_org_id: Optional[str],
     target_org_id: Optional[str],
     session: AsyncSession,
 ) -> None:
-    """Raise HTTP 403 if *target_org_id* is an ancestor of *requester_org_id*, or if that cannot be told.
+    """Raise HTTP 403 unless *target_org_id* is the requester's own company or one below it.
 
-    Sub-company agents may write to their own org's KB or to child orgs, but
-    must not be able to write into a parent (ancestor) org's KB namespace.
+    Sub-company agents may write to their own org's KB or to child orgs. A parent's is refused, and so is that of a
+    company beside theirs or of an unrelated one.
 
     Skips the check when either ID is absent or they are the same org. An ID that is no UUID, a requester that does not
     exist, a deleted company in the chain and a target that is no living company are refused (#24059): a lookup that
@@ -71,38 +86,25 @@ async def assert_not_writing_to_ancestor_kb(
     if requester_uuid is None or target_uuid is None or requester_uuid == target_uuid:
         return
 
-    await _parent_company(session, target_uuid)  # the target must be a living company as well
-    visited: set[uuid.UUID] = {requester_uuid}
-    current_id: uuid.UUID = requester_uuid
-    while (parent_id := await _parent_company(session, current_id)) is not None:
-        if parent_id == target_uuid:
-            logger.warning(
-                "KB write guard blocked: sub-company %s attempted write to ancestor KB %s",
-                requester_org_id,
-                target_org_id,
-            )
-            raise _refusal("Sub-company agents may not write to a parent company's knowledge base")
-        if parent_id in visited:
-            return  # a cycle: every company above the requester has been compared
-        visited.add(parent_id)
-        current_id = parent_id
+    await _parent_company(session, requester_uuid)  # the requester must be a living company as well
+    if not await _is_below(session, requester_uuid, target_uuid):
+        logger.warning("KB write guard blocked: company %s, write to the KB of %s", requester_uuid, target_uuid)
+        raise _refusal("A company may write only to its own knowledge base or to that of a company below it")
 
 
 async def is_company_below(company_id: str, other_id: str) -> bool:
     """Whether *other_id* is a living company below *company_id*: the module's rule for the Knowledge base (#24050).
 
-    Walks up from *other_id* to the top. An id or a company on the way that cannot be read is a no, and so are
-    companies that are each other's parents: nothing says which of them is above.
+    An id, a company or a database that cannot be read is a no.
     """
-    chain: list[uuid.UUID] = []
     try:
-        company, current = _company_uuid(company_id), _company_uuid(other_id)
+        company, other = _company_uuid(company_id), _company_uuid(other_id)
+        if company is None or other is None:
+            return False
         async with get_async_session_factory()() as session:
-            while current is not None:
-                if current in chain:
-                    return False
-                chain.append(current)
-                current = await _parent_company(session, current)
+            return await _is_below(session, company, other)
     except HTTPException:
         return False
-    return company in chain[1:]
+    except Exception as error:  # noqa: BLE001 -- whatever stops the lookup, the answer must not be "allowed"
+        logger.error("KB write guard: the companies could not be read (%s)", type(error).__name__)
+        return False

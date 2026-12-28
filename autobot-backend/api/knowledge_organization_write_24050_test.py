@@ -116,8 +116,8 @@ async def _edit_fact(kb, user, organization):
     return kb.update_fact
 
 
-async def _set_permissions(kb, user, organization):
-    request = SimpleNamespace(visibility="group", organization_id=organization, group_ids=["g1"])
+async def _set_permissions(kb, user, organization, visibility="group"):
+    request = SimpleNamespace(visibility=visibility, organization_id=organization, group_ids=["g1"])
     mod, stored = knowledge_collaboration, {"owner_id": user["user_id"]}
     with (
         patch.object(mod, "get_or_create_knowledge_base", AsyncMock(return_value=kb)),
@@ -128,8 +128,29 @@ async def _set_permissions(kb, user, organization):
     return kb.write
 
 
+async def _show_to_organization(kb, user, organization):
+    return await _set_permissions(kb, user, organization, visibility="organization")
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("route", [_add_text, _mcp_add, _edit_fact, _set_permissions])
+@pytest.mark.parametrize(("named", "stored"), [(None, OWN), (OWN, OWN), (BELOW, BELOW)])
+async def test_knowledge_is_shown_to_the_organization_that_was_named(named, stored) -> None:
+    """The caller's own took the place of a named one, without a word."""
+    kb = MagicMock(write=AsyncMock())
+    write = await _show_to_organization(kb, ADMIN, named)
+    assert write.await_args.args[-1]["organization_id"] == stored
+
+
+@pytest.mark.asyncio
+async def test_without_an_organization_none_can_be_meant() -> None:
+    kb = MagicMock(write=AsyncMock())
+    with pytest.raises(HTTPException) as refused:
+        await _show_to_organization(kb, NO_ORGANIZATION, None)
+    assert refused.value.status_code == 403 and not kb.write.await_count
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", [_add_text, _mcp_add, _edit_fact, _set_permissions, _show_to_organization])
 @pytest.mark.parametrize(
     ("user", "organization", "allowed"),
     [

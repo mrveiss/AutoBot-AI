@@ -109,11 +109,14 @@ def _apply_visibility_to_metadata(
     user_org_id: str | None,
     caller_role: str | None = None,
 ) -> Dict:
-    """Helper for update_knowledge_permissions (#1088); SYSTEM/PUBLIC are admin-only (#16663)."""
+    """Helper for update_knowledge_permissions (#1088); SYSTEM/PUBLIC are admin-only (#16663).
+
+    ORGANIZATION means the caller's own when none is named; the route checks a named one (#24050).
+    """
     platform_wide = (VisibilityLevel.SYSTEM, VisibilityLevel.PUBLIC)
     if permissions_request.visibility in platform_wide and not is_admin_role(caller_role):
         raise HTTPException(status_code=403, detail="Only admins can make knowledge visible to every signed-in user")
-    if permissions_request.visibility == VisibilityLevel.ORGANIZATION:
+    if permissions_request.visibility == VisibilityLevel.ORGANIZATION and not permissions_request.organization_id:
         if not user_org_id:
             raise HTTPException(
                 status_code=403, detail="Cannot create organization knowledge without organization membership"
