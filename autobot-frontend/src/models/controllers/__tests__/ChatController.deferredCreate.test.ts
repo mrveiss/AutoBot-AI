@@ -6,12 +6,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ChatController } from '../ChatController'
-import { useChatStore } from '@/stores/useChatStore'
+import { useChatStore, type ChatSession } from '@/stores/useChatStore'
 import { companySessionKey } from '@/stores/chatSurfaceSession'
 import { chatRepository } from '@/models/repositories'
 import { navigateTo } from '@/test/utils/navigate'
 
-vi.mock('@/models/repositories', () => ({ chatRepository: { createNewChat: vi.fn() } }))
+vi.mock('@/models/repositories', () => ({ chatRepository: { createNewChat: vi.fn(), saveChatMessages: vi.fn() } }))
 vi.mock('@/utils/ApiClient', () => ({ default: { invalidateCache: vi.fn() } }))
 
 const CEO = '/llc/companies/c1/ceo-chat'
@@ -32,6 +32,49 @@ beforeEach(() => {
   setActivePinia(createPinia())
   vi.mocked(chatRepository.createNewChat).mockReset()
   deferCreates()
+})
+
+describe('a chat started without naming a company (#24031)', () => {
+  const sent = () => vi.mocked(chatRepository.createNewChat).mock.calls[0][1]
+
+  it('belongs to the company whose page is open, and is listed there', async () => {
+    useChatStore().setActiveChatContext({ company_id: 'c1' })
+    const pending = new ChatController().createNewSession() // New chat, a first message, a first file
+    release[0]()
+    const id = await pending
+    expect(sent()).toEqual({ company_id: 'c1' })
+    expect(visible()).toEqual([id])
+  })
+
+  it('belongs to no company on the personal chat page', async () => {
+    navigateTo('/chat')
+    const pending = new ChatController().createNewSession()
+    release[0]()
+    await pending
+    expect(sent()).toBeUndefined()
+  })
+})
+
+it('a CEO chat is marked as one that the list leaves out; an ordinary chat of the company is not (#24031)', async () => {
+  const controller = new ChatController()
+  const creates = [controller.createNewSession('CEO', meta), controller.createNewSession('Other', { company_id: 'c1' })]
+  release.forEach((done) => done())
+  const [ceo, other] = await Promise.all(creates)
+  const unlisted = (id: string) => useChatStore().sessions.find((s) => s.id === id)?.unlisted
+  expect([unlisted(ceo), unlisted(other)]).toEqual([true, undefined])
+})
+
+describe('chats that only this browser has (#24031)', () => {
+  it('a chat that came from the server is not one of them, though the list lacks it: no second copy', async () => {
+    const store = useChatStore()
+    vi.mocked(chatRepository.createNewChat).mockReset().mockResolvedValue(undefined as never)
+    const message = { id: 'm1', content: 'hello', sender: 'user' as const, timestamp: new Date() }
+    store.importSession({ id: 'ceo-c1', title: 'CEO', messages: [message], isActive: false, unlisted: true } as ChatSession)
+    store.importSession({ id: 'of-c1', title: 'Company', messages: [message], isActive: false, companyId: 'c1' } as ChatSession)
+    store.importSession({ id: 'local', title: 'Local', messages: [message], isActive: false } as ChatSession)
+    await new ChatController().pushLocalOnlySessions(new Set())
+    expect(vi.mocked(chatRepository.createNewChat).mock.calls.map((c) => c[0])).toEqual(['Local'])
+  })
 })
 
 describe('a create that returns late (#23189)', () => {

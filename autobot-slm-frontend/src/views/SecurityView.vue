@@ -447,7 +447,7 @@ const scoreColor = computed(() => {
 
     <!-- Error Alert -->
     <div v-if="error" class="mb-4 p-4 bg-autobot-error-bg border border-autobot-error-light rounded-lg" role="alert">
-      <p class="text-autobot-error-hover">{{ error }}</p>
+      <p class="text-autobot-error">{{ error }}</p>
     </div>
 
     <!-- Tab Navigation -->

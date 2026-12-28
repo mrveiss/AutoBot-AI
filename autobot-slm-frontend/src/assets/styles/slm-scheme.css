@@ -26,6 +26,7 @@
   --slm-bar: #0B2E2B;
   --slm-bar-fg: #E6F4F1;
   --slm-bar-muted: #A9CBC5;
+  --slm-bar-alert: #F5A48C;
   --slm-bar-hover: #14423D;
   --slm-bar-line: #1D4A45;
   --slm-stripe: #14A38B;
@@ -571,6 +572,8 @@
   --color-autobot-pill-warn-fg: var(--warn-fg);
   --color-autobot-pill-bad-bg: var(--bad-bg);
   --color-autobot-pill-bad-fg: var(--bad-fg);
+  /* Error words are --alert-text, which reads on every surface; the status red is for fills and borders (#23967). */
+  --text-color-autobot-error: var(--alert-text);
   --color-autobot-pill-idle-bg: var(--idle-bg);
   --color-autobot-pill-idle-fg: var(--idle-fg);
   --color-autobot-pill-info-bg: var(--info-bg);
