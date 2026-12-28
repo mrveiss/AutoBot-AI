@@ -81,6 +81,10 @@ def readers(log, monkeypatch) -> list[int]:
     return threads
 
 
+async def _text_of(answer) -> str:
+    return "".join([part async for part in answer.body_iterator])
+
+
 def _process(monkeypatch, *rounds: dict) -> None:
     service = MagicMock(get_process_status=AsyncMock(side_effect=rounds))
     monkeypatch.setattr(process_management, "_process_svc", service)
@@ -105,7 +109,7 @@ async def test_the_live_log_sends_each_part_once_and_reads_in_a_thread(log, read
 async def test_the_stored_log_is_read_in_a_thread(log, readers, monkeypatch) -> None:
     _process(monkeypatch, {"status": "completed", "log_path": str(log)})
     answer = await get_process_logs("p1", _admin=True)
-    assert answer.body.decode("utf-8") == _TEXT
+    assert await _text_of(answer) == _TEXT
     assert len(readers) == 1 and threading.get_ident() not in readers
 
 
@@ -115,4 +119,24 @@ async def test_output_that_is_no_text_is_still_shown(log, monkeypatch, printed: 
     await asyncio.to_thread(log.write_bytes, printed)
     _process(monkeypatch, {"status": "running", "log_path": str(log)})
     answer = await get_process_logs("p1", _admin=True)
-    assert answer.body.decode("utf-8").startswith("ok \N{REPLACEMENT CHARACTER}")
+    assert (await _text_of(answer)).startswith("ok \N{REPLACEMENT CHARACTER}")
+
+
+@pytest.mark.asyncio
+async def test_a_log_that_still_grows_is_answered_up_to_where_it_was(log, monkeypatch) -> None:
+    monkeypatch.setattr(process_management, "_LOG_PART_MAX", 6)
+    await asyncio.to_thread(log.write_bytes, b"first\nsecond\n")
+    size = await asyncio.to_thread(process_management._log_size, str(log))
+    parts = process_management._log_parts(str(log), size)
+    seen = [next(parts)]
+    await asyncio.to_thread(log.write_bytes, b"first\nsecond\n" + b"later\n" * 100)
+    assert seen + list(parts) == ["first\n", "second", "\nlater", ""]
+
+
+def test_a_log_that_cannot_be_read_says_so(tmp_path) -> None:
+    assert list(process_management._log_parts(str(tmp_path / "gone.log"), 5)) == ["Log file unavailable"]
+
+
+def test_an_empty_log_is_an_empty_answer(tmp_path) -> None:
+    (tmp_path / "run.log").touch()
+    assert list(process_management._log_parts(str(tmp_path / "run.log"), 0)) == [""]
