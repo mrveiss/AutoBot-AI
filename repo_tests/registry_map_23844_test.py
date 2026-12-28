@@ -16,6 +16,7 @@ from repo_tests._registry_map import EXCLUDED, POINTS
 
 from autobot_shared.plugin_sdk.point_catalog import CONTRACTS
 from autobot_shared.testfile_names import is_test_filename
+from tools.lint._parse_cache import parse
 from tools.lint._scan_helpers import tracked_paths
 
 _ROOTS = ("autobot-backend", "autobot_shared")
@@ -95,7 +96,7 @@ def registries(root: Path) -> set[str]:
         rel = Path(name)
         if rel.suffix != ".py" or is_test_filename(rel.name) or _TEST_FOLDERS.intersection(rel.parts):
             continue
-        tree = ast.parse((root / rel).read_text(encoding="utf-8"))
+        tree = parse((root / rel).read_text(encoding="utf-8"))
         classes = [n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name.endswith("Registry")]
         found.update(f"{rel.as_posix()}::{name}" for name in [*classes, *_stores(tree)])
     return found
@@ -131,8 +132,8 @@ def test_each_entry_names_a_real_point_or_gives_a_reason() -> None:
     ],
 )
 def test_each_form_of_store_is_found(source: str) -> None:
-    assert _stores(ast.parse(source))
+    assert _stores(parse(source))
 
 
 def test_a_container_no_register_function_writes_is_not_a_store() -> None:
-    assert not _stores(ast.parse("_cache = {}\ndef remember(k):\n    _cache[k] = 1\n"))
+    assert not _stores(parse("_cache = {}\ndef remember(k):\n    _cache[k] = 1\n"))

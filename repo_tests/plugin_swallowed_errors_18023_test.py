@@ -11,6 +11,7 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 
+from tools.lint._parse_cache import parse
 from tools.lint._scan_helpers import tracked_paths
 
 _ROOTS = ("plugins", "autobot_shared/plugin_sdk")
@@ -45,7 +46,7 @@ def _suppresses_broadly(node: ast.AST) -> bool:
 def silent_handlers(source: str) -> list[int]:
     return sorted(
         node.lineno
-        for node in ast.walk(ast.parse(source))
+        for node in ast.walk(parse(source))
         if (isinstance(node, ast.ExceptHandler) and _silent(node)) or _suppresses_broadly(node)
     )
 
