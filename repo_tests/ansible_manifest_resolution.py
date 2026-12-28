@@ -53,6 +53,7 @@ import re
 from typing import Dict, NamedTuple, Tuple
 
 import yaml
+from repo_tests._ansible_argv import argv_install
 from repo_tests._paths import repo_root
 
 _REPO_ROOT = repo_root()
@@ -376,6 +377,10 @@ def _record_task(key: object, value: object, path: str, edges: _Edges) -> None:
             edges.written_from.setdefault(destination, source)
     if key in _SHELL_KEYS:
         _record_shell(_shell_text(value), path, edges)
+        for venv, manifest, names in filter(None, [argv_install(value)]):
+            edges.installs.extend([(path, venv, manifest)] if manifest else [])
+            if manifest or _names_a_component_package(names):
+                edges.sources.append((path, venv, MANIFEST_SOURCE if manifest else INLINE_SOURCE))
 
 
 def _record_shell(command: str, path: str, edges: _Edges) -> None:

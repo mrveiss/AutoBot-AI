@@ -31,6 +31,7 @@ from __future__ import annotations
 
 from typing import Callable
 
+import pytest
 from repo_tests import ansible_manifest_resolution as resolution
 from repo_tests.ansible_requirements_parity_test import (
     _MIN_DERIVED_BINDINGS,
@@ -310,3 +311,34 @@ def test_the_npu_worker_venv_is_filled_only_from_its_manifest() -> None:
         "fill this venv, and #15671 is the claim that they now read one manifest between "
         "them:\n  " + "\n  ".join(findings)
     )
+
+
+def test_an_argv_install_is_a_source_and_two_shapes_in_one_venv_are_found() -> None:
+    """The planted case: a manifest install and an ``argv`` install of names, behind ``timeout``, in one venv."""
+    edges = resolution._Edges({}, {}, [], [])
+    words = "'timeout', '-k', '30', limit | string, install_dir ~ '/venv/bin/python', '-m', 'pip', 'install'"
+    for rest in ("'-r', '/src/requirements.txt'", "'--timeout', '300'] + extra_python_packages + ['requests'"):
+        value = {"argv": "{{ [" + words + ", " + rest + "] }}"}
+        resolution._record_task("ansible.builtin.command", value, "roles/x/tasks/main.yml", edges)
+
+    venv = "{{ install_dir }}/venv"
+    assert edges.installs == [("roles/x/tasks/main.yml", venv, "/src/requirements.txt")]
+    shapes = {kind for _, where, kind in edges.sources if where == venv}
+    assert shapes == {resolution.MANIFEST_SOURCE, resolution.INLINE_SOURCE}
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["/opt/x/venv/bin/pip", "install", "--upgrade", "pip"],
+        ["/opt/x/venv/bin/python", "-m", "pip", "install", "--dry-run", "requests"],
+        ["/usr/bin/true", "install", "requests"],
+    ],
+    ids=["bootstrap", "dry-run", "not-pip"],
+)
+def test_an_argv_that_fills_nothing_is_no_source(argv: list[str]) -> None:
+    edges = resolution._Edges({}, {}, [], [])
+
+    resolution._record_task("command", {"argv": argv}, "roles/x/tasks/main.yml", edges)
+
+    assert edges.sources == []
