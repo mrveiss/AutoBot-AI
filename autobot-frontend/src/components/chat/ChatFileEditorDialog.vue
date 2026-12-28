@@ -6,7 +6,8 @@
   `BaseModal` (focus trap, Escape, overlay close and focus return come from it). `mode="create"` asks for a name
   and optional content and is disabled until the name is non-empty; `mode="edit"` shows the file name as the title
   and edits its content. Submitting emits the draft; closing emits nothing but `update:open`. The caller owns
-  what a save does, so a draft can be dropped when the conversation changes (#21337).
+  what a save does, so a draft can be dropped when the conversation changes (#21337), and a refused save keeps
+  the dialog open with the draft and the reason in `error` (#24258).
 -->
 <template>
   <BaseModal
@@ -16,6 +17,7 @@
     size="md"
     @update:model-value="emit('update:open', $event)"
   >
+    <BaseAlert v-if="error" variant="error" size="compact" class="mb-2" :message="error" data-testid="editor-error" />
     <BaseInput
       v-if="mode === 'create'"
       v-model="name"
@@ -45,7 +47,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { BaseButton, BaseInput, BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseInput, BaseModal } from '@autobot/ui'
 
 const props = withDefaults(
   defineProps<{
@@ -55,8 +57,10 @@ const props = withDefaults(
     filename?: string
     /** Edit mode: the content the editor opens with */
     content?: string
+    /** Why the last save was refused */
+    error?: string
   }>(),
-  { filename: '', content: '' },
+  { filename: '', content: '', error: '' },
 )
 const emit = defineEmits<{
   'update:open': [open: boolean]

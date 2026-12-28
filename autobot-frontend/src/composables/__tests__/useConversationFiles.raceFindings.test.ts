@@ -140,6 +140,51 @@ describe('bulk delete (#21337)', () => {
   })
 })
 
+describe('a search narrows what is selected (#24258)', () => {
+  const open = async () => {
+    get.mockImplementation(async () => listing(entry('report-1', 'text/plain'), entry('private', 'text/plain'), entry('report-2', 'text/plain')))
+    call.mockResolvedValue({})
+    const f = useConversationFiles('s1')
+    await f.loadFiles()
+    return f
+  }
+  const deletedIds = () => call.mock.calls.map(([, , options]) => options.path.file_id)
+  beforeEach(() => { get.mockReset(); call.mockReset() })
+
+  it('Select all takes only the files shown, and only those are deleted', async () => {
+    const f = await open()
+    f.searchQuery.value = 'report'
+    f.selectAllFiles()
+    expect(f.allSelected.value).toBe(true)
+    expect(f.selectedCount.value).toBe(2)
+    await f.deleteSelectedFiles()
+    expect(deletedIds()).toEqual(['report-1', 'report-2'])
+  })
+
+  it('a file that a later search hides is neither counted nor deleted', async () => {
+    const f = await open()
+    f.toggleFileSelection('private'); f.toggleFileSelection('report-1')
+    f.searchQuery.value = 'report'
+    expect(f.selectedCount.value).toBe(1)
+    expect(f.allSelected.value).toBe(false)
+    await f.deleteSelectedFiles()
+    expect(deletedIds()).toEqual(['report-1'])
+  })
+})
+
+describe('a partly refused upload (#24258)', () => {
+  beforeEach(() => { get.mockReset(); post.mockReset() })
+
+  it('keeps the reason on the screen after the list is read again', async () => {
+    get.mockImplementation(async () => listing(entry('one', 'text/plain')))
+    post.mockResolvedValueOnce({ success: true }).mockRejectedValueOnce(new Error('boom'))
+    const f = useConversationFiles('s1')
+    expect(await f.uploadFiles([new File(['1'], 'one.txt'), new File(['2'], 'two.txt')])).toBe(false)
+    expect(f.files.value.map((x) => x.file_id)).toEqual(['one'])
+    expect(f.error.value).toBe('two.txt: boom')
+  })
+})
+
 describe('a failure after a conversation switch stays out of the new conversation (#21337)', () => {
   const failure = { response: { status: 403, data: { detail: 'old conversation failure' } } }
   /** Load s1, then hold the NEXT list reload pending; `switchAndRelease` moves to s2 and lets it finish. */
@@ -204,6 +249,25 @@ describe('a failure after a conversation switch stays out of the new conversatio
     fail(failure)
     expect(await pending).toBe(false)
     expect(f.error.value).toBeNull()
+  })
+
+  it.each([
+    ['createFile', post, (f: ReturnType<typeof useConversationFiles>) => f.createFile('n.txt')],
+    ['copyFile', post, (f: ReturnType<typeof useConversationFiles>) => f.copyFile('a')],
+    ['updateFileContent', put, (f: ReturnType<typeof useConversationFiles>) => f.updateFileContent('a', 'x')],
+  ])('%s: a success after the switch leaves the list and the error of the new conversation alone (#24258)', async (_name, verb, run) => {
+    const { f, session } = await setup()
+    let done: (v: unknown) => void = () => {}
+    verb.mockImplementation(() => new Promise((r) => { done = r }))
+    const pending = run(f)
+    session.value = 's2'; f.resetForSession()
+    get.mockReset()
+    get.mockRejectedValue(new Error('new conversation error'))
+    await f.loadFiles()
+    done({ success: true })
+    expect(await pending).toBe(true)
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(f.error.value).toBe('new conversation error')
   })
 
   it('getFileContent: a failure after the switch is not shown in the new conversation', async () => {

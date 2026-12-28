@@ -68,30 +68,33 @@ async function postEach(ctx: ConversationFileContext, batch: UploadBatch, progre
   return true
 }
 
-async function sendBatch(ctx: ConversationFileContext, batch: UploadBatch, progress: Ref<number>): Promise<boolean> {
+/** Send the batch; resolves to the text of its failure, or to null when every file was stored. */
+async function sendBatch(
+  ctx: ConversationFileContext, batch: UploadBatch, progress: Ref<number>,
+): Promise<string | null> {
   const unknown = i18n.global.t('chat.input.uploadError.unknown')
   try {
-    const ok = await postEach(ctx, batch, progress)
-    if (ok && batch.owns()) progress.value = COMPLETE_PERCENT
-    if (!ok && batch.inSession()) ctx.error.value = unknown
-    return ok
+    if (!(await postEach(ctx, batch, progress))) return unknown
+    if (batch.owns()) progress.value = COMPLETE_PERCENT
+    return null
   } catch (err: unknown) {
     const failure = err instanceof UploadFileFailure ? err : new UploadFileFailure('', err)
-    if (batch.inSession()) ctx.error.value = failure.describe(failureText(failure.cause, unknown))
     logger.error('Upload error:', failure.cause)
-    return false
+    return failure.describe(failureText(failure.cause, unknown))
   }
 }
 
 async function runUpload(
   ctx: ConversationFileContext, batch: UploadBatch, progress: Ref<number>, loadFiles: () => Promise<void>,
 ): Promise<boolean> {
-  const ok = await sendBatch(ctx, batch, progress)
+  const failure = await sendBatch(ctx, batch, progress)
   // Reload for a full batch, and for the files stored before a failure in the middle of one.
   if (batch.stored > 0 && batch.inSession()) await loadFiles()
+  // Only now: the reload clears the error, and the user must read why a file is missing (#24258).
+  if (failure !== null && batch.inSession()) ctx.error.value = failure
   // Reset progress after a short delay, unless a newer upload or a conversation switch took it over.
   setTimeout(() => { if (batch.owns()) progress.value = 0 }, PROGRESS_LINGER_MS)
-  return ok
+  return failure === null
 }
 
 export function useConversationFileUpload(ctx: ConversationFileContext, loadFiles: () => Promise<void>) {

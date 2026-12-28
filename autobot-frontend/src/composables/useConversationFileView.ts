@@ -45,31 +45,34 @@ export function useConversationFileSort(files: Ref<ConversationFile[]>) {
 }
 
 /**
- * The selected files, owned by the shared `useBatchSelection` (#5322): `files` is its reactive source, so
- * `allSelected` and `selectedCount` follow the list.
+ * The selected files among the ones on the screen, on the shared `useBatchSelection` (#5322). `shown` is its source:
+ * a file that the search hides is not selected as long as it is hidden, so a bulk delete removes only files the user
+ * sees, and as many as the count says (#24258).
  */
 export function useConversationFileSelection(
   ctx: ConversationFileContext,
+  shown: Ref<ConversationFile[]>,
   deleteFiles: (ids: string[], onDeleted: OnDeleted) => Promise<boolean>,
 ) {
-  const selection = useBatchSelection<ConversationFile, string>(ctx.files, (f) => f.file_id)
+  const selection = useBatchSelection<ConversationFile, string>(shown, (f) => f.file_id)
+  const selectedFileIds = computed(() => new Set(selection.selectedItems.value.map((f) => f.file_id)))
+  const selectedCount = computed(() => selectedFileIds.value.size)
+  const allSelected = computed(() => selectedCount.value > 0 && selectedCount.value === shown.value.length)
 
   const selectAllFiles = (): void => {
-    if (selection.allSelected.value) selection.clear()
+    if (allSelected.value) selection.clear()
     else selection.selectAll()
   }
 
   const deleteSelectedFiles = async (): Promise<boolean> => {
-    const ids = Array.from(selection.selected.value)
+    const ids = Array.from(selectedFileIds.value)
     if (ids.length === 0) return false
     ctx.error.value = null
     return ctx.wrap(() => deleteFiles(ids, (deleted) => deleted.forEach((id) => selection.deselectByKey(id))))
   }
 
   return {
-    selectedFileIds: selection.selected,
-    selectedCount: selection.selectedCount,
-    allSelected: selection.allSelected,
+    selectedFileIds, selectedCount, allSelected,
     toggleFileSelection: (fileId: string): void => selection.toggleByKey(fileId),
     clearSelection: selection.clear,
     selectAllFiles,

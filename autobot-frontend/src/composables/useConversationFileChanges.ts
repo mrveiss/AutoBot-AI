@@ -17,8 +17,8 @@ export interface ChangeDeps {
 interface FileChange {
   /** Resolves to whether the server made the change. */
   send: () => Promise<boolean>
-  /** Bring the page up to date; `inSession` is false when the user left the conversation meanwhile. */
-  apply: (inSession: () => boolean) => Promise<void> | void
+  /** Bring the page up to date; not called when the user left the conversation meanwhile (#24258). */
+  apply: () => Promise<void> | void
   /** The `chat.conversationFiles.*` key of the text for a failure without a reason from the server. */
   failed: string
   /** What the log calls the change. */
@@ -32,8 +32,10 @@ async function runChange(ctx: ConversationFileContext, change: FileChange): Prom
   ctx.error.value = null
   try {
     const done = await change.send()
-    if (done) await change.apply(inSession)
-    else if (inSession()) ctx.error.value = tr(change.failed)
+    // After a switch the list, the error and the preview are the new conversation's.
+    if (!inSession()) return done
+    if (done) await change.apply()
+    else ctx.error.value = tr(change.failed)
     return done
   } catch (err: unknown) {
     if (inSession()) ctx.error.value = failureText(err, tr(change.failed))
@@ -77,8 +79,7 @@ function useFileEdits(ctx: ConversationFileContext, { loadFiles, dropPreviewOf }
     if (!hasTarget(ctx, fileId)) return false
     const body = { new_filename: newFilename }
     const send = () => succeeded(ctx.api.put<ChangeAnswer>(`${ctx.conversationApi()}/files/${fileId}/rename`, body))
-    const apply = (inSession: () => boolean): void => {
-      if (!inSession()) return
+    const apply = (): void => {
       const file = ctx.files.value.find((f) => f.file_id === fileId)
       if (file) file.filename = newFilename
       dropPreviewOf([fileId])
@@ -140,9 +141,7 @@ function useFileDeletes(ctx: ConversationFileContext, deps: ChangeDeps) {
       await ctx.api.delete<unknown>(`${ctx.conversationApi()}/files/${fileId}`)
       return true
     }
-    const apply = async (inSession: () => boolean): Promise<void> => {
-      // A switch while the delete was pending: the new conversation's state is not ours to touch.
-      if (!inSession()) return
+    const apply = async (): Promise<void> => {
       ctx.files.value = ctx.files.value.filter((f) => f.file_id !== fileId)
       deps.dropPreviewOf([fileId])
       await deps.loadFiles()

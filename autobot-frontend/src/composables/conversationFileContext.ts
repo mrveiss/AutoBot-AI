@@ -8,7 +8,6 @@
 import { ref, toValue, type MaybeRefOrGetter, type Ref } from 'vue'
 import i18n from '@/i18n'
 import { useApiClient, type ApiClientType } from '@/plugins/api'
-import { getApiBase } from '@/config/ssot-config'
 import { extractApiErrorMessage } from '@/utils/errorExtract'
 import { describeApiRefusal } from '@/utils/conversationFileUpload'
 import { useLoadingState } from './useLoadingState'
@@ -53,13 +52,16 @@ export interface ConversationFileContext {
   resetOps: () => void
 }
 
-export function createConversationFileContext(sessionIdSource: MaybeRefOrGetter<string>): ConversationFileContext {
+/** `addressOf` builds the address of a conversation's files from the way to read its session ID. */
+export function createConversationFileContext(
+  sessionIdSource: MaybeRefOrGetter<string>, addressOf: (currentSessionId: () => string) => () => string,
+): ConversationFileContext {
   const currentSessionId = (): string => toValue(sessionIdSource)
   const { isLoading: opLoading, wrap, reset: resetOps } = useLoadingState()
   return {
     api: useApiClient(),
     currentSessionId,
-    conversationApi: () => `${getApiBase()}/conversation-files/conversation/${currentSessionId()}`,
+    conversationApi: addressOf(currentSessionId),
     files: ref<ConversationFile[]>([]),
     error: ref<string | null>(null),
     opLoading,

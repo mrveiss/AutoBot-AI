@@ -13,6 +13,7 @@
 
 import { computed, type MaybeRefOrGetter } from 'vue'
 import type { IconName } from '@/components/ui/Icon.vue'
+import { getApiBase } from '@/config/ssot-config'
 import { formatFileSize } from '@/utils/formatHelpers'
 import { getFileIconNameByMimeType } from '@/utils/iconMappings'
 import { createConversationFileContext, failureText, tr } from './conversationFileContext'
@@ -31,24 +32,27 @@ export type { SortDirection, SortField } from './useConversationFileView'
 // SVG IconName; the previous FA class strings rendered empty SVGs.
 const getFileIcon = (mimeType: string): IconName => getFileIconNameByMimeType(mimeType)
 
+/** The address of the current conversation's files, resolved on every call. */
+const filesAddress = (currentSessionId: () => string) => (): string =>
+    `${getApiBase()}/conversation-files/conversation/${currentSessionId()}`
+
 /**
  * Composable for conversation file management operations
  *
  * @param sessionIdSource - Chat session ID (string, ref or getter); resolved on every call
  */
 export function useConversationFiles(sessionIdSource: MaybeRefOrGetter<string>) {
-  const ctx = createConversationFileContext(sessionIdSource)
+  const ctx = createConversationFileContext(sessionIdSource, filesAddress)
   const { listLoading, resetList, ...list } = useConversationFileList(ctx)
   const { resetUpload, ...upload } = useConversationFileUpload(ctx, list.loadFiles)
   const content = useConversationFileContent(ctx)
   const { dropPreviewOf, ...pane } = useConversationFilePreview({ ...ctx, ...content, tr, failureText })
   const { deleteFiles, ...changes } = useConversationFileChanges(ctx, { loadFiles: list.loadFiles, dropPreviewOf })
-  const { clearSelection, ...selection } = useConversationFileSelection(ctx, deleteFiles)
+  const view = useConversationFileSort(ctx.files)
+  const { clearSelection, ...selection } = useConversationFileSelection(ctx, view.sortedFiles, deleteFiles)
 
-  /**
-   * Conversation switch (#21159): drop everything that belongs to the previous conversation at once, and revoke
-   * the in-flight list/upload/preview requests so none of their replies can land in the new one.
-   */
+  // Conversation switch (#21159): drop everything that belongs to the previous conversation at once, and revoke
+  // the in-flight list/upload/preview requests so none of their replies can land in the new one.
   const resetForSession = (): void => {
     resetList()
     resetUpload()
@@ -62,7 +66,7 @@ export function useConversationFiles(sessionIdSource: MaybeRefOrGetter<string>) 
     loading: computed(() => ctx.opLoading.value || listLoading.value),
     clearError: (): void => { ctx.error.value = null },
     resetForSession,
-    ...list, ...upload, ...content, ...pane, ...changes, ...selection, ...useConversationFileSort(ctx.files),
+    ...list, ...upload, ...content, ...pane, ...changes, ...selection, ...view,
     getFileIcon, formatFileSize, isPreviewable, isEditable,
   }
 }
