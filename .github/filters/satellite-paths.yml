@@ -71,6 +71,7 @@ ansible-role-facts-test:
   - 'repo_tests/remove_role_rejects_hostile_dir_22030_test.py'
   - 'autobot-slm-backend/ansible/_shared/tasks/keep_redis_address.yml'
   - 'repo_tests/ansible_keeps_redis_address_in_use_24030_test.py'
+  - 'repo_tests/service_keys_per_host_24048_test.py'
   - 'autobot-slm-backend/ansible/playbooks/update-all-nodes.yml'
   - 'autobot-slm-backend/ansible/update-all-nodes.yml'
   - 'autobot-slm-backend/ansible/roles/*/tasks/clean.yml'
