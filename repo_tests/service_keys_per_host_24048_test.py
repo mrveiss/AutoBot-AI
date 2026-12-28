@@ -56,7 +56,9 @@ def _services_of(tmp_path: Path, *groups: str) -> list[str]:
         "PATH": f"{Path(ansible).parent}:/usr/bin:/bin:/usr/local/bin",
     }
     cmd = [ansible, "-i", str(tmp_path / "inv.yml"), str(tmp_path / "p.yml")]
-    done = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=180, check=False)  # nosec B603
+    done = subprocess.run(  # nosec B603  # fixed argv, no shell
+        cmd, capture_output=True, text=True, env=env, timeout=180, check=False
+    )
     assert done.returncode == 0, done.stdout + done.stderr
     found = json.loads(out.read_text(encoding="utf-8"))
     assert sorted(path.stem for path in tmp_path.glob("*.env")) == sorted(found)

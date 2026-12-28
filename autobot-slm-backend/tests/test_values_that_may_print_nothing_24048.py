@@ -126,14 +126,17 @@ def _with_its_place(path: Path, document: object) -> object:
     return {"vars": document} if _VARIABLE_DIRS & set(path.parts[:-1]) else document
 
 
+def _documents(path: Path) -> list[object]:
+    text = path.read_text(encoding="utf-8")
+    return list(yaml.load_all(text, Loader=_Loader))  # nosec B506  # a SafeLoader
+
+
 def _tree() -> list[tuple[str, object]]:
     found = (path.relative_to(_ANSIBLE) for kind in ("*.yml", "*.yaml") for path in _ANSIBLE.rglob(kind))
     return [
         (path.as_posix(), _with_its_place(path, document))
         for path in sorted(path for path in found if "collections" not in path.parts)
-        for document in yaml.load_all(
-            (_ANSIBLE / path).read_text(encoding="utf-8"), Loader=_Loader
-        )  # nosec B506  # a SafeLoader
+        for document in _documents(_ANSIBLE / path)
     ]
 
 
