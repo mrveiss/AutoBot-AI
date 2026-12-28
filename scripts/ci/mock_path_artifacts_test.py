@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 import subprocess  # nosec B404  # fixed argv, no shell
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, NonCallableMagicMock
+from unittest.mock import AsyncMock, MagicMock, Mock, NonCallableMagicMock
 
 import pytest
 import yaml
@@ -40,8 +40,9 @@ def test_the_directory_a_real_mock_creates_is_red(tmp_path, kind):
     assert "settings.backup_dir" in done.stdout
 
 
-def test_a_mock_turned_into_text_is_red(tmp_path):
-    (tmp_path / str(MagicMock(name="log_dir"))).mkdir()
+@pytest.mark.parametrize("kind", [Mock, MagicMock])
+def test_a_mock_turned_into_text_is_red(tmp_path, kind):
+    (tmp_path / str(kind(name="log_dir"))).mkdir()
     assert _run(tmp_path).returncode == 1
 
 

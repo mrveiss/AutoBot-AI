@@ -652,6 +652,8 @@ python:
   # #23842: what each installed package offers the base; module_connections_test.py loads every one.
   - 'autobot-backend/**/connection_points.json'
   - 'autobot-backend/resources/**/*.yaml'
+  # #15194: no_fixed_machine_count_15194_test.py reads the chat's prompts.
+  - 'autobot-backend/resources/prompts/**'
   - 'autobot-plugins/**'
   - 'docs/*.md'
   # #20884: nested docs the same guard holds to a per-file count of version-first Claude ids (its baseline).

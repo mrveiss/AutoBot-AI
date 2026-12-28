@@ -11,7 +11,7 @@ set -u
 tree="${1:?tree to search}"
 if ! found="$(find "$tree" \( -name .git -o -name node_modules \) -prune -o \
   \( -name 'MagicMock*' -o -name 'AsyncMock*' -o -name 'NonCallable*Mock*' \
-  -o -name '<MagicMock*' -o -name '<AsyncMock*' -o -name '<NonCallable*Mock*' \) -print -prune)"; then
+  -o -name '<Mock*' -o -name '<MagicMock*' -o -name '<AsyncMock*' -o -name '<NonCallable*Mock*' \) -print -prune)"; then
   echo "::error::could not search ${tree} for paths a test made from a mock"
   exit 2
 fi
