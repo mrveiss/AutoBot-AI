@@ -308,11 +308,8 @@ def test_the_update_runs_the_role_file_before_it_restarts_the_backend() -> None:
     assert recover < install < step
     # A venv put back lacks what was installed since its copy; a venv a failed put-back lost takes no pip step.
     assert "backend_venv_put_back" in str(tasks[install]["when"])
-    seed = names.index("[PLAY 2] Backend | Provision access control enforcement mode (#14866)")
-    for index in (install, step, seed, names.index("[PLAY 2] Backend | Database migration sequence (#10001)")):
+    for index in (install, step):
         assert "not backend_venv_blocked" in str(tasks[index]["when"])
-    for name in (names[restart], "[PLAY 2] Backend | Restart celery workers so they run the synced code (#13539)"):
-        assert "backend_venv_imports | default(true) | bool" in str(tasks[names.index(name)]["when"])
     assert any("'gpu_torch_report'" in str(task.get("debug")) for task in tasks)
 
 
@@ -323,9 +320,21 @@ def test_a_venv_that_was_not_put_back_is_left_alone_and_not_health_checked() -> 
 
     # Every run that can restart recovers first, `--tags restart` and `--skip-tags deps` among them.
     assert tasks[recover]["tags"] == ["always"] and recover < names.index("[PLAY 2] Backend | Deploy autobot-backend")
-    for name in ("Restart service", "Wait for API to be ready", "Check the re-aligned internal key works, and report"):
+    # A backend that keeps running its old process also keeps its database: no migration without the restart.
+    plays = load(f"{_ANSIBLE}/playbooks/update-all-nodes.yml")
+    (may_restart,) = [p["vars"]["backend_may_restart"] for p in plays if "backend_may_restart" in (p.get("vars") or {})]
+    assert "not backend_venv_blocked | bool" in may_restart
+    assert "backend_venv_imports | default(true) | bool" in may_restart
+    for name in (
+        "Database migration sequence",
+        "Provision access control enforcement mode",
+        "Restart service",
+        "Restart celery workers",
+        "Wait for API to be ready",
+        "Check the re-aligned internal key works, and report",
+    ):
         step = next(t for t in tasks if str(t.get("name", "")).startswith(f"[PLAY 2] Backend | {name}"))
-        assert "not backend_venv_blocked" in str(step["when"])
+        assert "backend_may_restart | bool" in str(step["when"])
 
 
 def test_a_provision_recovers_first_and_starts_nothing_without_an_interpreter() -> None:
