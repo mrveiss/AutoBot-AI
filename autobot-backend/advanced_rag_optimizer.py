@@ -32,6 +32,7 @@ from constants.model_constants import model_config
 from constants.threshold_constants import CategoryDefaults
 from constants.ttl_constants import TTL_5_MINUTES
 from knowledge.chunk_identity import resolve_chunk_id
+from knowledge.identical_passages import hybrid_match, hybrid_merge_key, same_fact
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.query_term_replace import replace_whole_word
 from knowledge.search_components.bm25 import BM25Scorer
@@ -79,11 +80,6 @@ class RankedResult:
     source_path: str
     chunk_index: int = 0
     rerank_score: float | None = None
-
-
-def _hybrid_merge_key(result: RankedResult) -> tuple:
-    """One stored fact's hit: equal texts of two facts stay apart until the read filter (#24060)."""
-    return (result.metadata or {}).get("fact_id"), result.content[:100]
 
 
 @dataclass
@@ -523,14 +519,12 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
         # Create a mapping by content to combine scores
         result_map = {}
 
-        # Add semantic results
         for result in semantic_results:
-            key = _hybrid_merge_key(result)
-            result_map[key] = result
+            result_map[hybrid_merge_key(result)] = result
 
         # Merge keyword results
         for result in keyword_results:
-            key = _hybrid_merge_key(result)
+            key = hybrid_match(result_map, result)
 
             if key in result_map:
                 # Combine scores
@@ -580,7 +574,8 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
                     union = len(candidate_words | selected_words)
                     similarity = intersection / union if union > 0 else 0
 
-                    if similarity > self.diversity_threshold and candidate.content != selected.content:  # #24060
+                    # before the read filter, only one fact's own near-duplicates may go (#24060)
+                    if similarity > self.diversity_threshold and same_fact(candidate.metadata, selected.metadata):
                         is_diverse = False
                         break
 
@@ -867,7 +862,7 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
                 expanded_queries,
             )
             # Build a dedup set from primary results (content hash → already present)
-            seen_keys = {_hybrid_merge_key(r) for r in hybrid_results}
+            seen = {hybrid_merge_key(r): r for r in hybrid_results}
 
             # Fan-out supplemental semantic searches in parallel
             expanded_semantic_lists = await asyncio.gather(
@@ -877,10 +872,10 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
                 eq_keyword = self._perform_keyword_search(eq, all_facts)
                 eq_combined = self._combine_hybrid_results(eq_semantic, eq_keyword)
                 for result in eq_combined:
-                    key = _hybrid_merge_key(result)
-                    if key not in seen_keys:
+                    key = hybrid_match(seen, result)
+                    if key not in seen:
                         hybrid_results.append(result)
-                        seen_keys.add(key)
+                        seen[key] = result
 
             logger.debug("After expanded-query merge: %d total candidates", len(hybrid_results))
 

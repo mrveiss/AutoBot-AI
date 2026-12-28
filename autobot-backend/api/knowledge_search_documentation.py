@@ -55,14 +55,13 @@ def get_documentation_searcher():
         try:
             from services.chat_knowledge_service import DocumentationSearcher
 
-            _documentation_searcher = DocumentationSearcher()
-            if _documentation_searcher.initialize():
-                logger.info("Documentation searcher initialized for multi-source API")
-                return _documentation_searcher
-            else:
+            searcher = DocumentationSearcher()
+            if not searcher.initialize():
                 logger.warning("Documentation searcher failed to initialize")
-                _documentation_searcher = None
                 return None
+            _documentation_searcher = searcher  # published only when ready: the check above takes no lock
+            logger.info("Documentation searcher initialized for multi-source API")
+            return searcher
         except Exception as e:
             logger.warning("Could not initialize documentation searcher: %s", e)
             return None

@@ -578,7 +578,7 @@ async def mcp_summarize_knowledge_topic(
         # Issue #13009: exclude quarantined research facts (#12622).
         results = await kb.search(query=topic, top_k=QueryDefaults.DEFAULT_TOP_K, filters=RESEARCH_QUARANTINE_FILTER)
         require_searched(results, kb)
-        results = await filter_for_user_id(results, kb, scoped_reader(current_user))  # #16665 no bypass
+        results = one_place_per_text(await filter_for_user_id(results, kb, scoped_reader(current_user)))  # #16665
 
         if not results:
             return {
@@ -697,7 +697,7 @@ async def mcp_langchain_qa_chain(
         # Issue #13009: exclude quarantined research facts (#12622).
         search_results = await kb.search(question, context_size, filters=RESEARCH_QUARANTINE_FILTER)
         require_searched(search_results, kb)
-        search_results = await filter_for_user_id(search_results, kb, scoped_reader(current_user))  # #16665 no bypass
+        search_results = one_place_per_text(await filter_for_user_id(search_results, kb, scoped_reader(current_user)))
 
         if not search_results:
             return {

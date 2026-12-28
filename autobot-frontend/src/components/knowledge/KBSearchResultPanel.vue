@@ -155,8 +155,7 @@ const activeResult = computed<SearchResult | null>(() =>
 const percent = (score: number) => Math.round(score * 100)
 const titleOf = (r: SearchResult) =>
   formatManPageTitle(r.document?.title, r.document?.metadata?.factType, t) || t('knowledge.searchPanel.untitled')
-const alsoInOf = (r: SearchResult) =>
-  (r.also_in ?? r.metadata?.also_in ?? []).map((d) => d.title).join(', ')
+const alsoInOf = (r: SearchResult) => (r.also_in ?? []).map((d) => d.title).join(', ')
 const snippetOf = (r: SearchResult) =>
   highlightSnippet(r.highlights?.[0] ?? r.document?.content?.substring(0, 200) ?? '', props.query)
 

@@ -321,18 +321,6 @@ def _counted_group(cluster: dict) -> dict:
     return out
 
 
-def recounted(out: dict) -> dict:
-    """*out* with its counts and group averages taken from the hits it holds; an empty group is removed."""
-    if "clusters" in out:
-        out["clusters"] = [_counted_group(c) for c in _list_of(out, "clusters") if _list_of(c, "results")]
-    if "unclustered_count" in out:
-        out["unclustered_count"] = len(out["results"])
-    if "total_count" in out:
-        out["total_count"] = len(out["results"]) + sum(len(c["results"]) for c in _list_of(out, "clusters"))
-    out["total_results"] = len(out["results"])
-    return out
-
-
 async def readable_answer(answer: dict, read: Callable[[list], Awaitable[list]]) -> dict:
     """A KB search answer holding only the hits *read* returns: grouped ones follow the plain list (#16654).
 
@@ -343,4 +331,11 @@ async def readable_answer(answer: dict, read: Callable[[list], Awaitable[list]])
     hits = [*_list_of(answer, "results"), *(hit for c in groups for hit in c["results"])]
     kept = {id(hit) for hit in await read(hits)}
     out = servable_response({**answer, "results": _list_of(answer, "results")}, lambda hit: id(hit) in kept)
-    return recounted(out)
+    if "clusters" in answer:
+        out["clusters"] = [_counted_group(c) for c in _list_of(out, "clusters") if _list_of(c, "results")]
+    if "unclustered_count" in answer:
+        out["unclustered_count"] = len(out["results"])
+    if "total_count" in answer:
+        out["total_count"] = len(out["results"]) + sum(len(c["results"]) for c in _list_of(out, "clusters"))
+    out["total_results"] = len(out["results"])
+    return out

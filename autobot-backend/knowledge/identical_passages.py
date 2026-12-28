@@ -18,7 +18,7 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, List, Tuple
 
 from autobot_shared.partial_search import settle_search, was_degraded
-from knowledge.serving import recounted
+from knowledge.serving import readable_answer
 
 #: A post-filter or this step can only remove results, so a search asks its source for this multiple of
 #: what is shown.
@@ -49,13 +49,9 @@ def hit_fact_id(hit: Dict[str, Any]) -> str | None:
 
 
 def _text_key(hit: Dict[str, Any]) -> str:
-    """The words of *hit* with each line's indentation, which carries meaning in YAML and code."""
+    """The text of *hit* line by line; only line endings, trailing blanks and blank lines at the ends are ignored."""
     text = str(hit.get("content") or hit.get("text") or "")
-    lines = (
-        line[: len(line) - len(line.lstrip())] + " ".join(line.split()) if line.strip() else ""
-        for line in text.rstrip().lstrip("\r\n").splitlines()
-    )
-    return "\n".join(lines)
+    return "\n".join(line.rstrip() for line in text.splitlines()).strip("\n")
 
 
 def _unnamed(hit: Dict[str, Any]) -> Dict[str, Any]:
@@ -79,14 +75,23 @@ def _naming(hit: Dict[str, Any], copies: List[Dict[str, Any]]) -> Dict[str, Any]
     return {**hit, "metadata": {**_metadata(hit), ALSO_IN: also_in}}
 
 
+def _best_scored(shown: Dict[str, Any], group: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """*shown* with the best score of its *group*, so a later ``min_score`` does not lose a text a copy passes."""
+    scores = [hit["score"] for hit in group if isinstance(hit.get("score"), (int, float))]
+    if not scores or max(scores) <= (shown.get("score") or 0):
+        return shown
+    return {**shown, "score": max(scores)}
+
+
 def _folded(hits: List[Dict[str, Any]], name_copies: bool) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
-    """``(given hit, hit to show)`` for the first, so best, hit of each text; hits without text are never merged."""
+    """``(given hit, hit to show)`` for the first hit of each text; hits without text are never merged."""
     places: Dict[object, List[Dict[str, Any]]] = {}
     for hit in hits:
         places.setdefault(_text_key(hit) or id(hit), []).append(hit)
     pairs = []
-    for first, *copies in places.values():
-        shown = _unnamed(first)
+    for group in places.values():
+        first, copies = group[0], group[1:]
+        shown = _best_scored(_unnamed(first), group)
         pairs.append((first, _naming(shown, copies) if name_copies else shown))
     return pairs
 
@@ -104,22 +109,63 @@ def one_place_per_text(
     return _still_marked(hits, kept if limit is None else kept[:limit])
 
 
-def one_place_in_answer(answer: Dict[str, Any], offset: int, limit: int) -> Dict[str, Any]:
+async def one_place_in_answer(answer: Dict[str, Any], offset: int, limit: int) -> Dict[str, Any]:
     """The page from *offset* of a readable search *answer*, one place for each text across its groups too.
 
-    *answer* comes from ``readable_answer``, so every hit here is the reader's; counts follow what is left.
+    *answer* comes from ``readable_answer``, so every hit here is the reader's. In a grouped answer each group is
+    paged and the ungrouped hits are not, as ``knowledge.search_components.response_builder`` does.
     """
     groups = answer.get("clusters") or []
-    hits = [*(answer.get("results") or []), *(hit for group in groups for hit in group["results"])]
+    plain = answer.get("results") or []
+    hits = [*plain, *(hit for group in groups for hit in group["results"])]
     shown = {id(given): hit for given, hit in _folded(hits, name_copies=True)}
 
-    def page(found: list) -> list:
-        return _still_marked(hits, [shown[id(hit)] for hit in found if id(hit) in shown][offset : offset + limit])
+    def page(found: list, part: slice) -> list:
+        return _still_marked(hits, [shown[id(hit)] for hit in found if id(hit) in shown][part])
 
-    out = {**answer, "results": page(answer.get("results") or [])}
+    wanted = slice(offset, offset + limit)
+    out = {**answer, "results": page(plain, slice(None) if "clusters" in answer else wanted)}
     if "clusters" in answer:
-        out["clusters"] = [{**group, "results": page(group["results"])} for group in groups]
-    return recounted(out)
+        out["clusters"] = [{**group, "results": page(group["results"], wanted)} for group in groups]
+
+    async def every(found: list) -> list:
+        return found
+
+    return await readable_answer(out, every)  # counts, averages and empty groups follow what is left
+
+
+def one_place_across(found: Dict[str, list], limits: Dict[str, int]) -> Dict[str, list]:
+    """One place for each text over several collections of one answer, each cut to its own limit.
+
+    A text shown in an earlier collection of *limits* takes no place in a later one.
+    """
+    taken: set = set()
+    joined: list = []
+    for key, limit in limits.items():
+        texts = [_text_key(hit) or id(hit) for hit in found[key]]
+        taken.update(list(dict.fromkeys(text for text in texts if text not in taken))[:limit])
+        joined.extend(hit for hit, text in zip(found[key], texts) if text in taken)
+    shown = {id(given): hit for given, hit in _folded(joined, name_copies=True)}
+    return {key: _still_marked(found[key], [shown[id(h)] for h in found[key] if id(h) in shown]) for key in limits}
+
+
+def same_fact(first: Dict[str, Any] | None, second: Dict[str, Any] | None) -> bool:
+    """Whether two hits' metadata name one stored fact; without an id nobody can tell, so they do not."""
+    found = (first or {}).get("fact_id")
+    return bool(found) and found == (second or {}).get("fact_id")
+
+
+def hybrid_merge_key(result: Any) -> Tuple[Any, str]:
+    """``(fact id, opening words)``: equal texts of two facts stay apart until the read filter."""
+    return (result.metadata or {}).get("fact_id"), result.content[:100]
+
+
+def hybrid_match(merged: Dict[tuple, Any], result: Any) -> tuple:
+    """The key of *merged* for the fact of *result*; by its words when one search leg carries no fact id."""
+    key = found, words = hybrid_merge_key(result)
+    if key in merged:
+        return key
+    return next((other for other in merged if other[1] == words and not (found and other[0])), key)
 
 
 def copies_fact_ids(fact_ids: Iterable[str | None], hits: List[Dict[str, Any]]) -> List[str]:

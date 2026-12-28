@@ -456,5 +456,4 @@ export interface ConnectorLeaderState {
 /** The other documents that hold the same text as a search hit (#24060). */
 export interface SearchCopies {
   also_in?: { id: string; title: string }[]
-  metadata?: { also_in?: { id: string; title: string }[] } // a RAG-mode hit arrives as the backend sends it
 }

@@ -4,27 +4,33 @@
 # Author: mrveiss
 """Identical passages of several documents take one place in a search answer (#24060)."""
 
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
 
-from advanced_rag_optimizer import RAGMetrics, RankedResult
+import api.knowledge_search_documentation as documentation
+from advanced_rag_optimizer import AdvancedRAGOptimizer, RAGMetrics, RankedResult
+from api.chat import _enhance_with_knowledge_base
 from api.chat_citations import retrieve_citations
 from api.chat_knowledge_manager import ChatKnowledgeManager
-from api.knowledge_mcp import mcp_search_knowledge_base
-from api.knowledge_search import _aistack_search, _execute_kb_search
-from api.knowledge_search_aggregator import _search_facts, _search_relations
+from api.knowledge_graph_facts import visible_facts_page
+from api.knowledge_mcp import mcp_search_knowledge_base, mcp_summarize_knowledge_topic, mcp_vector_similarity_search
+from api.knowledge_search import _aistack_search, _execute_kb_search, _rag_search
+from api.knowledge_search_aggregator import get_llm_context
+from api.knowledge_search_aggregator import search as multi_source_search
 from api.knowledge_search_scoped import _build_scoped_search_response
-from api.schemas_knowledge import SearchRequest
+from api.schemas_knowledge import ContextRequest, SearchRequest
 from async_chat_workflow import AsyncChatWorkflow
 from autobot_shared.partial_search import mark_degraded, was_degraded
 from knowledge._composed import KnowledgeBase
 from knowledge.identical_passages import ALSO_IN, one_place_per_text
 from knowledge.ownership import KnowledgeOwnership
 from knowledge.schemas.mcp import KnowledgeSearchRequest
-from knowledge.search_filters import SYSTEM_SCOPE, filter_for_user_id
+from knowledge.search_filters import SYSTEM_SCOPE, kb_principal
 from knowledge.write_scope import guard_caller_metadata
+from mcp_server.autobot_server import AutoBotMCPServer
 from services.knowledge.service import ChatKnowledgeService
 from services.rag_service import RAGService
 from services.rag_visibility import one_place_ranked
@@ -76,9 +82,10 @@ def test_a_fact_is_told_apart_by_its_id_before_its_file_path():
     assert _named(kept) == ["fact-b"]
 
 
-def test_texts_that_differ_in_indentation_stay_separate():
+def test_texts_that_differ_in_indentation_or_inner_spacing_stay_separate():
     assert len(one_place_per_text([_hit("a", "a:\n  b: 1"), _hit("b", "a:\nb: 1")])) == 2
-    assert len(one_place_per_text([_hit("a", "a:  b \n\n"), _hit("b", "a: b")])) == 1
+    assert len(one_place_per_text([_hit("a", 'label: "a  b"'), _hit("b", 'label: "a b"')])) == 2
+    assert len(one_place_per_text([_hit("a", "\r\n\na: b  \r\n\n"), _hit("b", "a: b")])) == 1
 
 
 def test_different_chunks_and_hits_without_text_are_never_merged():
@@ -106,8 +113,13 @@ def test_a_degraded_mark_on_a_folded_copy_survives():
 
 @pytest.mark.asyncio
 async def test_a_list_of_entries_still_shows_every_copy():
-    """The read filter serves lists too, so it folds nothing."""
-    assert len(await filter_for_user_id([_hit("a"), _hit("b")], _kb(), "alice")) == 2
+    """A listing reads through the same filter as a search, and folds nothing."""
+    facts = [{**_hit(d), "fact_id": d, "timestamp": ""} for d in ("a", "b")]
+    kb = SimpleNamespace(get_all_facts=AsyncMock(return_value=facts), ownership_manager=KnowledgeOwnership(None))
+
+    page = await visible_facts_page(kb, None, 25, 0, "alice", None, [], False)
+
+    assert len(page.facts) == 2
 
 
 @pytest.mark.asyncio
@@ -121,15 +133,46 @@ async def test_the_search_page_folds_copies_and_names_the_other():
 @pytest.mark.asyncio
 async def test_a_page_is_cut_after_the_read_filter_and_the_fold():
     hits = [_hit("secret", "hidden", owner="bob"), _hit("a"), _hit("b"), _hit("c", "two"), _hit("d", "three")]
-    answer = {"results": hits, "clusters": [{"results": [_hit("e"), _hit("f", "four")]}], "total_count": 99}
-    kb = SimpleNamespace(search=AsyncMock(return_value=answer), ownership_manager=KnowledgeOwnership(None))
+    kb = _kb()
+    kb.search.return_value = {"results": hits, "total_count": 99}
 
     got = await _aistack_search(SearchRequest(query="q", limit=2, offset=1), kb, "alice", None, [], False)
 
     assert kb.search.await_args.kwargs["offset"] == 0 and kb.search.await_args.kwargs["limit"] == 6
     assert [hit["content"] for hit in got["results"]] == ["two", "three"]
-    assert got["clusters"] == [], "the grouped copy is folded and the group's one other hit is on page one"
     assert got["total_count"] == got["total_results"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_grouped_answer_folds_across_groups_and_pages_each_group():
+    group = {"results": [_hit("e"), _hit("f", "four"), _hit("g", "five")]}
+    kb = _kb()
+    kb.search.return_value = {"results": [_hit("a"), _hit("c", "two")], "clusters": [group], "total_count": 99}
+
+    got = await _aistack_search(SearchRequest(query="q", limit=2, offset=1), kb, "alice", None, [], False)
+
+    assert [hit["content"] for hit in got["results"]] == [SAME, "two"]
+    assert [hit["content"] for hit in got["clusters"][0]["results"]] == ["five"]
+    assert got["total_count"] == 3
+
+
+@pytest.mark.asyncio
+async def test_the_rag_search_pages_one_order_and_keeps_the_best_score_of_a_copy():
+    low, two, high = _hit("a"), _hit("c", "two"), _hit("b")
+    low["score"], two["score"], high["score"] = 0.2, 0.8, 0.9
+    kb = _kb()
+    kb.search.side_effect = [[low, two], [high]]
+    request = SearchRequest(query="queue", limit=1, offset=1, min_score=0.5, reformulate_query=True)
+    agent = AsyncMock(side_effect=lambda _query, hits, *_: hits)
+
+    with (
+        patch("api.knowledge_search._check_empty_kb_for_rag", AsyncMock(return_value=None)),
+        patch("api.knowledge_search._reformulate_query_if_requested", AsyncMock(return_value=["q1", "q2"])),
+        patch("api.knowledge_search._process_with_rag_agent", agent),
+    ):
+        got = await _rag_search(request, kb, "alice", None, [], False)
+
+    assert [hit["content"] for hit in got] == ["two"]
 
 
 @pytest.mark.asyncio
@@ -144,17 +187,60 @@ async def test_the_scoped_search_names_only_readable_copies():
 
 
 @pytest.mark.asyncio
-async def test_the_multi_source_search_keeps_the_relations_of_folded_copies():
+async def test_the_multi_source_search_folds_facts_and_documents_together():
     kb = _kb(_hit("a"), _hit("b"))
     kb.get_fact_relations = AsyncMock(return_value={"success": False})
-    result = {"sources_searched": [], "related_facts": []}
+    threads = []
 
-    readable = await _search_facts(kb, "queue", 5, result, "alice", None, [], False)
-    await _search_relations(kb, result, readable, "alice", None, [], False)
+    def documents(**_kwargs):
+        threads.append(threading.current_thread())
+        return [{"content": SAME, "metadata": {"file_path": "guide.md"}}]
 
-    [fact] = result["facts"]
-    assert _named(fact) == ["b"]
+    searcher = SimpleNamespace(search=documents)
+    with (
+        patch("api.knowledge_search_aggregator.get_or_create_knowledge_base", AsyncMock(return_value=kb)),
+        patch("api.knowledge_search_aggregator.get_documentation_searcher", return_value=searcher),
+    ):
+        request = SearchRequest(query="queue", doc_results=5)
+        got = await multi_source_search(MagicMock(), request, {"user_id": "alice", "role": "user"})
+
+    [fact] = got["facts"]
+    assert _named(fact) == ["b", "guide.md"]
+    assert got["documentation"] == [] and got["total_results"] == 1
     assert [c.args[0] for c in kb.get_fact_relations.await_args_list] == ["fact-a", "fact-b"]
+    assert threads and threads[0] is not threading.main_thread()
+
+
+@pytest.mark.asyncio
+async def test_the_context_holds_a_text_and_a_shared_relation_once():
+    kb = _kb(_hit("a"), _hit("b"))
+    target = {"content": "TARGET", "metadata": {"owner_id": "alice", "visibility": "private"}}
+    relation = {"to": "t", "type": "relates_to", "target_fact": target}
+    kb.get_fact_relations = AsyncMock(return_value={"success": True, "relations": [relation]})
+
+    with patch("api.knowledge_search_aggregator.get_or_create_knowledge_base", AsyncMock(return_value=kb)):
+        request = ContextRequest(query="queue", include_documentation=False)
+        got = await get_llm_context(MagicMock(), request, {"user_id": "alice", "role": "user"})
+
+    assert got["context"].count(SAME) == 1 and got["context"].count("TARGET") == 1
+    assert kb.get_fact_relations.await_count == 2
+
+
+def test_the_documentation_searcher_is_published_only_when_ready():
+    published = []
+
+    def initialize():
+        published.append(documentation._documentation_searcher)
+        return True
+
+    searcher = SimpleNamespace(initialize=initialize)
+    with (
+        patch.object(documentation, "_documentation_searcher", None),
+        patch("services.chat_knowledge_service.DocumentationSearcher", return_value=searcher),
+    ):
+        assert documentation.get_documentation_searcher() is searcher
+
+    assert published == [None]
 
 
 @pytest.mark.asyncio
@@ -200,13 +286,92 @@ def test_formatted_citations_carry_no_stored_names():
 async def test_chat_knowledge_search_folds_within_the_chat_asked_for():
     manager = object.__new__(ChatKnowledgeManager)
     manager.knowledge_base = create_autospec(KnowledgeBase, instance=True)
-    manager.knowledge_base.search.return_value = [_hit("a", source="chat_other"), _hit("b", source="chat_mine")]
+    hits = [_hit("c", source="chat_other"), _hit("a", source="chat_mine"), _hit("b", source="chat_mine")]
+    manager.knowledge_base.search.return_value = hits
     manager.knowledge_base.ownership_manager = KnowledgeOwnership(None)
-    manager.chat_contexts = {}
+    manager.chat_contexts = {"mine": SimpleNamespace(chat_id="mine", temporary_knowledge=[{"content": SAME}])}
 
-    got = await manager.search_chat_knowledge("queue", chat_id="mine", include_temporary=False, user_id="alice")
+    got = await manager.search_chat_knowledge(SAME, chat_id="mine", user_id="alice")
 
-    assert [result["metadata"]["document_id"] for result in got] == ["b"]
+    assert [result["metadata"]["document_id"] for result in got] == ["a"]
+
+
+@pytest.mark.asyncio
+async def test_the_other_chat_and_agent_reads_fold_copies():
+    message = SimpleNamespace(use_knowledge_base=True, content="queue")
+
+    _, sources = await _enhance_with_knowledge_base(message, _kb(_hit("a"), _hit("b")), "alice")
+    got = await ToolRegistry(knowledge_base=_kb(_hit("a"), _hit("b"))).get_fact(query="queue", user_id="alice")
+
+    assert len(sources) == 1
+    assert got["result"].count(SAME) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_mcp_vector_search_and_summary_fold_copies():
+    user = {"user_id": "alice"}
+    kb = _kb(_hit("a"), _hit("b"))
+    kb.vector_store = True
+
+    with patch("api.knowledge_mcp._live_knowledge_base", AsyncMock(return_value=kb)):
+        found = await mcp_vector_similarity_search({"query": "queue"}, user)
+        summary = await mcp_summarize_knowledge_topic({"topic": "queue"}, user)
+
+    assert len(found["results"]) == 1
+    assert summary["summary"].count(SAME) == 1 and summary["source_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_the_stdio_search_folds_copies():
+    kb = _kb(_hit("a", visibility="system"), _hit("b", visibility="system"))
+
+    with patch("knowledge._composed.get_knowledge_base", AsyncMock(return_value=kb)):
+        got = await AutoBotMCPServer._kb_search(None, "queue", limit=5)
+
+    assert got["count"] == 1
+
+
+def _optimizer() -> AdvancedRAGOptimizer:
+    optimizer = AdvancedRAGOptimizer.__new__(AdvancedRAGOptimizer)
+    optimizer.diversity_threshold = 0.5
+    optimizer.hybrid_weight_semantic = optimizer.hybrid_weight_keyword = 0.5
+    return optimizer
+
+
+def test_only_a_facts_own_near_duplicate_is_dropped_before_the_read_filter():
+    two_facts = [_ranked(_hit("a")), _ranked(_hit("b"))]
+    one_fact = [_ranked(_hit("a")), _ranked(_hit("a"))]
+
+    assert len(_optimizer()._diversify_results(two_facts)) == 2
+    assert len(_optimizer()._diversify_results(one_fact)) == 1
+
+
+def test_hybrid_merging_joins_a_fact_and_keeps_equal_texts_of_two_facts():
+    bare = RankedResult(SAME, {}, 0.0, 0.7, 0.0, 1, "")
+
+    joined = _optimizer()._combine_hybrid_results([_ranked(_hit("a"))], [bare])
+    apart = _optimizer()._combine_hybrid_results([_ranked(_hit("a"))], [_ranked(_hit("b"))])
+
+    assert len(joined) == 1 and len(apart) == 2
+
+
+@pytest.mark.asyncio
+async def test_search_visible_folds_after_the_read_filter():
+    hits = [_hit("secret", owner="bob"), _hit("a"), _hit("b"), _hit("c", "second")]
+    optimizer = _optimizer()
+    optimizer.kb = SimpleNamespace(ownership_manager=KnowledgeOwnership(None))
+    optimizer.advanced_search = AsyncMock(return_value=([_ranked(hit) for hit in hits], RAGMetrics()))
+
+    kept, _ = await optimizer.search_visible("queue", 2, kb_principal({"user_id": "alice"}))
+
+    assert [result.content for result in kept] == [SAME, "second"]
+    assert kept[0].metadata["document_id"] == "a"
+
+
+def test_a_ranked_result_is_served_without_stored_names():
+    [kept] = one_place_ranked([_ranked(_hit("a", also_in=[{"id": "x", "title": "private title"}]))], 5)
+
+    assert ALSO_IN not in kept.metadata
 
 
 def _rag(hits: list) -> RAGService:

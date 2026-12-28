@@ -157,19 +157,19 @@ async def _execute_kb_search(
 ) -> list:
     """Execute search on knowledge base via VectorSearchEngine (Issue #3828).
 
-    Routes through the canonical VectorSearchEngine for unified hardware
-    dispatch (NPU > GPU > CPU).  Falls back to the per-implementation KB
-    search methods only when the engine raises.
+    Routes through VectorSearchEngine (NPU > GPU > CPU), falling back to the
+    per-implementation KB search methods only when the engine raises.
 
     Issue #398: KB-dispatch fallback. #18820: the engine leg bypasses KB.search, so it gets the serving check here.
     #16665: results are filtered to what *user_id* may see before returning,
     an explicit admin read (is_admin) sees every fact.
     """
+    fetch = search_limit * VISIBILITY_OVERFETCH  # the fold and the page come after the read filter (#24060)
     try:
         engine = await get_vector_search_engine()
         engine_results: list[VectorSearchResult] = await engine.search(
             query=query,
-            top_k=search_limit * VISIBILITY_OVERFETCH,
+            top_k=fetch,
             hardware_backend="auto",
         )
         results = [
@@ -183,20 +183,17 @@ async def _execute_kb_search(
             for r in engine_results
         ]
     except Exception as exc:
-        logger.warning(
-            "_execute_kb_search: VectorSearchEngine failed (%s), falling back to direct KB",
-            exc,
-        )
+        logger.warning("_execute_kb_search: VectorSearchEngine failed (%s), falling back to direct KB", exc)
         # Legacy per-implementation fallback
         kb_class_name = kb_to_use.__class__.__name__
         if kb_class_name == "KnowledgeBaseV2":
-            results = await kb_to_use.search(query=query, top_k=search_limit * VISIBILITY_OVERFETCH)
+            results = await kb_to_use.search(query=query, top_k=fetch)
         else:
-            fetch = search_limit * VISIBILITY_OVERFETCH
             results = await kb_to_use.search(query=query, similarity_top_k=fetch, mode=mode)
 
-    hits = servable_response(results)
-    readable = await _readable_fresh(hits, kb_to_use, user_id, user_org_id, user_group_ids, is_admin)
+    readable = await _readable_fresh(
+        servable_response(results), kb_to_use, user_id, user_org_id, user_group_ids, is_admin
+    )
     return one_place_per_text(readable, search_limit, name_copies=True)
 
 
@@ -355,20 +352,17 @@ async def _search_with_all_queries(
     user_group_ids: List[str],
     is_admin: bool,
 ) -> List[Metadata]:
-    """Search with all reformulated queries and deduplicate (Issue #281: extracted).
-
-    #16665: results are filtered to what *user_id* may see before returning.
-    """
+    """Search all reformulated queries (#281); results are filtered to what *user_id* may see (#16665)."""
     all_results, seen_content, failure = [], set(), None
 
+    fetch = search_limit * VISIBILITY_OVERFETCH
     for search_query in reformulated_queries:
         try:
             kb_class_name = kb_to_use.__class__.__name__
 
             if kb_class_name == "KnowledgeBaseV2":
-                query_results = await kb_to_use.search(query=search_query, top_k=search_limit * VISIBILITY_OVERFETCH)
+                query_results = await kb_to_use.search(query=search_query, top_k=fetch)
             else:
-                fetch = search_limit * VISIBILITY_OVERFETCH
                 query_results = await kb_to_use.search(query=search_query, similarity_top_k=fetch)
 
             # One entry per stored hit here; equal texts are folded after the read filter (#24060)
@@ -385,6 +379,7 @@ async def _search_with_all_queries(
 
     all_results = settle_search(all_results, failure)  # #22373: every query failing is not "no results"
     all_results = await _readable_fresh(all_results, kb_to_use, user_id, user_org_id, user_group_ids, is_admin)
+    all_results.sort(key=lambda r: r.get("score") or 0, reverse=True)  # one order for every page (#24060)
     return one_place_per_text(all_results, search_limit, name_copies=True)
 
 
@@ -669,7 +664,7 @@ async def _aistack_search(
         params = request.to_advanced_params() if request.uses_advanced_features() else request.to_legacy_params()
         params.update(offset=0, limit=(request.offset + request.limit) * VISIBILITY_OVERFETCH)  # page after the fold
         answer = await readable_answer(await kb_to_use.search(**params), _filtered)
-        return one_place_in_answer(answer, request.offset, request.limit)
+        return await one_place_in_answer(answer, request.offset, request.limit)
 
     # Fallback: basic search with post-filtering
     results = await _execute_kb_search(
@@ -703,9 +698,7 @@ async def _rag_search(
     is_admin: bool,
 ) -> dict:
     """
-    Handle RAG search path for the consolidated endpoint (Issue #555).
-
-    Performs query reformulation (if enabled), multi-query search, and RAG synthesis.
+    RAG search path of the consolidated endpoint (#555): reformulation, multi-query search, synthesis.
     """
     query = request.query
     kb_class_name = kb_to_use.__class__.__name__
@@ -720,12 +713,13 @@ async def _rag_search(
 
     # Search with all queries
     all_results = await _search_with_all_queries(
-        kb_to_use, reformulated_queries, request.limit, user_id, user_org_id, user_group_ids, is_admin
+        kb_to_use, reformulated_queries, request.offset + request.limit, user_id, user_org_id, user_group_ids, is_admin
     )
 
     # Apply min_score filter
     if request.min_score > 0:
         all_results = [r for r in all_results if r.get("score", 0) >= request.min_score]
+    all_results = all_results[request.offset :]
 
     # RAG processing for synthesis
     if all_results:

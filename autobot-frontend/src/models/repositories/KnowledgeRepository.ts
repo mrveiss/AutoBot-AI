@@ -218,7 +218,7 @@ function toSearchResult(result: BackendSearchResult, score: number): SearchResul
       tags: [],
       createdAt: new Date(),
       updatedAt: meta?.stored_at ? new Date(meta.stored_at) : new Date(),
-      metadata: { factType: meta?.type },
+      metadata: { factType: meta?.type, access_level: meta?.access_level },
     } as KnowledgeDocument,
     score,
     also_in: meta?.also_in as SearchResult['also_in'],
@@ -250,21 +250,21 @@ export class KnowledgeRepository extends ApiRepository {
       ...(request.filters?.types && { types: request.filters.types })
     })
 
-    // Backend returns { results: [...], total_results: N, ... }
-    // Transform results to match expected SearchResult format
+    // The backend's { results: [...] } becomes the SearchResult shape
     const results = response.data.results || []
     return results.map(result => toSearchResult(result, result.score))
   }
 
   // RAG-enhanced search — migrated from /rag_search to /search (#10666)
   async ragSearch(request: RagSearchRequest): Promise<RagSearchResponse> {
-    const response = await this.post<RagSearchResponse>(`${getApiBase()}/knowledge_base/search`, {
+    const { data } = await this.post<RagSearchResponse>(`${getApiBase()}/knowledge_base/search`, {
       query: request.query,
       limit: request.limit || request.top_k || 10,
       enable_rag: true,
       reformulate_query: request.reformulate_query !== false
     })
-    return response.data
+    const hits = (data.results || []) as unknown as BackendSearchResult[]
+    return { ...data, results: hits.map(hit => toSearchResult(hit, hit.score)) } // #24174
   }
 
   // Legacy search method for backward compatibility

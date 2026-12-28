@@ -497,7 +497,7 @@ class ChatKnowledgeManager:
         # Sort by score
         results.sort(key=lambda x: x.get("score", 0), reverse=True)
 
-        return partial.settle(results[:20])  # Limit to top 20 results
+        return partial.settle(one_place_per_text(results, 20))  # top 20, temporary copies folded too (#24060)
 
 
 @register_health_probe("chat_knowledge")
