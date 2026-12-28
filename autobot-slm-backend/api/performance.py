@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import case, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
@@ -28,6 +28,7 @@ from config import settings
 from models.database import AlertRule, Node, PerformanceTrace, SLODefinition, TraceSpan
 from services.auth import get_current_user
 from services.database import get_db
+from services.slo_compliance import SLO_UNITS, SLOMetric, SLOUnit, measure_slos, slo_compliance
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/performance", tags=["performance"])
@@ -125,12 +126,19 @@ class SLOCreateRequest(BaseModel):
     name: str
     description: str | None = None
     target_percent: float = Field(ge=0, le=100)
-    metric_type: str
+    metric_type: SLOMetric
     threshold_value: float
-    threshold_unit: str
-    window_days: int = 30
+    threshold_unit: SLOUnit
+    window_days: int = Field(30, ge=1)
     node_id: str | None = None
     enabled: bool = True
+
+    @model_validator(mode="after")
+    def _unit_belongs_to_metric(self) -> "SLOCreateRequest":
+        units = SLO_UNITS[self.metric_type]
+        if self.threshold_unit not in units:
+            raise ValueError(f"a threshold for {self.metric_type} is given in {' or '.join(units)}")
+        return self
 
 
 class AlertRuleModel(BaseModel):
@@ -328,39 +336,6 @@ def _alert_rule_to_model(rule: AlertRule) -> AlertRuleModel:
     )
 
 
-def _slo_condition(slo: SLODefinition) -> Any:
-    """Which traces count for *slo*: the compliant ones, or the errors of an error rate. None: unknown metric."""
-    if slo.metric_type == "latency":
-        return PerformanceTrace.duration_ms <= slo.threshold_value * (1000 if slo.threshold_unit == "s" else 1)
-    status_counted = {"availability": "ok", "error_rate": "error"}.get(slo.metric_type)
-    return None if status_counted is None else PerformanceTrace.status == status_counted
-
-
-async def _calculate_slo_compliance(db: AsyncSession, slo: SLODefinition) -> float | None:
-    """How well the traces of its window meet *slo*, in percent; None without traces. Counted in SQL (#22160)."""
-    condition = _slo_condition(slo)
-    if condition is None:
-        return None
-    query = select(func.count(PerformanceTrace.id), func.sum(case((condition, 1), else_=0))).where(
-        PerformanceTrace.created_at >= datetime.now(timezone.utc) - timedelta(days=slo.window_days)
-    )
-    if slo.node_id:
-        query = query.where(PerformanceTrace.source_node_id == slo.node_id)
-    total, counted = (await db.execute(query)).one()
-    if not total:
-        return None
-    percent = int(counted) / total * 100
-    if slo.metric_type == "error_rate":
-        return 100.0 if percent <= slo.threshold_value else 0.0
-    return percent
-
-
-async def _measure_slos(db: AsyncSession, slos: List[SLODefinition]) -> List[tuple[SLODefinition, float]]:
-    """The SLOs that have traces to judge them by, each with its compliance."""
-    measured = [(slo, await _calculate_slo_compliance(db, slo)) for slo in slos]
-    return [(slo, percent) for slo, percent in measured if percent is not None]
-
-
 # #14361: fixed, bounded histogram buckets (milliseconds) for
 # autobot_trace_duration_ms. Series count is a function of this tuple times
 # the (small, bounded) set of trace statuses — never of how many traces
@@ -531,7 +506,7 @@ async def _get_prometheus_metrics_text(db: AsyncSession, cache: "_MetricsCache" 
         cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
         histograms = await _fetch_trace_duration_histograms(db, cutoff)
 
-        slos = await _measure_slos(db, await _fetch_active_slos(db))
+        slos = await measure_slos(db, await _fetch_active_slos(db))
 
         text = _generate_prometheus_metrics(histograms, slos)
         cache.text = text
@@ -575,8 +550,8 @@ async def get_performance_overview(
 
     # The mean over the enabled SLOs that have traces in their own window; None when none has (#22160)
     slos = await _fetch_active_slos(db)
-    measured = [percent for _slo, percent in await _measure_slos(db, slos)]
-    slo_compliance = sum(measured) / len(measured) if measured else None
+    measured = [percent for _slo, percent in await measure_slos(db, slos)]
+    mean_compliance = sum(measured) / len(measured) if measured else None
     durations = [t.duration_ms for t in traces]
     errors = sum(1 for t in traces if t.status == "error")
     time_span_minutes = (datetime.now(timezone.utc) - cutoff).total_seconds() / 60
@@ -591,7 +566,7 @@ async def get_performance_overview(
         error_rate_percent=(errors / len(traces)) * 100 if traces else 0.0,
         total_traces=len(traces),
         active_slos=len(slos),
-        slo_compliance_percent=slo_compliance,
+        slo_compliance_percent=mean_compliance,
         top_slow_traces=top_slow_traces,
     )
 
@@ -664,7 +639,7 @@ async def get_slos(
 
     slo_models = []
     for slo in slos:
-        compliance = await _calculate_slo_compliance(db, slo)
+        compliance = await slo_compliance(db, slo)
         slo_models.append(_slo_to_model(slo, compliance))
 
     return slo_models
@@ -694,7 +669,7 @@ async def create_slo(
     await db.commit()
     await db.refresh(slo)
 
-    compliance = await _calculate_slo_compliance(db, slo)
+    compliance = await slo_compliance(db, slo)
     return _slo_to_model(slo, compliance)
 
 

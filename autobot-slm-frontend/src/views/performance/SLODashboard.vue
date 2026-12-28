@@ -10,7 +10,7 @@
  * Issue #752 - Comprehensive performance monitoring.
  */
 
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { usePerformanceMonitoring } from '@/composables/usePerformanceMonitoring'
 import type { SLODefinition } from '@/composables/usePerformanceMonitoring'
@@ -52,12 +52,24 @@ const metricTypeOptions = [
   { label: 'Availability', value: 'availability' },
 ]
 
-const thresholdUnitOptions = [
-  { label: 'ms', value: 'ms' },
-  { label: 's', value: 's' },
-  { label: '%', value: '%' },
-  { label: 'req/min', value: 'rpm' },
-]
+const UNIT_LABELS: Record<string, string> = { rpm: 'req/min' }
+
+// #24112: the units that belong to each metric, the same as the server accepts.
+const METRIC_UNITS: Record<string, string[]> = {
+  latency: ['ms', 's'],
+  error_rate: ['%'],
+  throughput: ['rpm'],
+  availability: ['%'],
+}
+
+const thresholdUnitOptions = computed(() =>
+  METRIC_UNITS[form.value.metric_type].map((value) => ({ label: UNIT_LABELS[value] ?? value, value })),
+)
+
+// A unit of the metric chosen before must not go to the server with the new one.
+watch(() => form.value.metric_type, (metric) => {
+  if (!METRIC_UNITS[metric].includes(form.value.threshold_unit)) form.value.threshold_unit = METRIC_UNITS[metric][0]
+}, { flush: 'sync' })
 
 onMounted(() => {
   fetchSLOs()
@@ -239,7 +251,7 @@ async function handleDelete(): Promise<void> {
           </div>
           <div>
             <span class="text-autobot-text-tertiary">{{ $t('performance.sLODashboard.threshold') }}</span>
-            <span class="ml-1">{{ slo.threshold_value }}{{ slo.threshold_unit }}</span>
+            <span class="ml-1">{{ slo.threshold_value }} {{ UNIT_LABELS[slo.threshold_unit] ?? slo.threshold_unit }}</span>
           </div>
           <div>
             <span class="text-autobot-text-tertiary">{{ $t('performance.sLODashboard.window') }}</span>

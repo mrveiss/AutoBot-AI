@@ -10606,16 +10606,22 @@ export interface components {
              * @default true
              */
             enabled: boolean;
-            /** Metric Type */
-            metric_type: string;
+            /**
+             * Metric Type
+             * @enum {string}
+             */
+            metric_type: "latency" | "error_rate" | "throughput" | "availability";
             /** Name */
             name: string;
             /** Node Id */
             node_id?: string | null;
             /** Target Percent */
             target_percent: number;
-            /** Threshold Unit */
-            threshold_unit: string;
+            /**
+             * Threshold Unit
+             * @enum {string}
+             */
+            threshold_unit: "ms" | "s" | "%" | "rpm";
             /** Threshold Value */
             threshold_value: number;
             /**

@@ -83,7 +83,9 @@ def _real_modules_swapped():
 def _load_api_module(dotted: str):
     """Import a real ``api.*`` router module under the real-module swap."""
     with _real_modules_swapped():
-        sys.modules.pop(dotted, None)
+        # its SLO calculation too: another test may have imported it over the stubs
+        for name in (dotted, "services.slo_compliance"):
+            sys.modules.pop(name, None)
         return importlib.import_module(dotted)
 
 
@@ -433,7 +435,7 @@ async def test_each_metric_type_judges_the_status_of_the_traces(db, metric_type,
     db.add_all([_trace("trace-0", "error", 5.0), *(_trace(f"trace-{i}", "ok", 5.0) for i in (1, 2, 3))])
     await db.commit()
 
-    assert await performance._calculate_slo_compliance(db, slo) == expected
+    assert await performance.slo_compliance(db, slo) == expected
 
 
 async def test_only_the_traces_of_its_window_and_node_count(db):
@@ -444,7 +446,7 @@ async def test_only_the_traces_of_its_window_and_node_count(db):
     db.add_all([slo, wanted, old, _trace("trace-3", "ok", 500.0)])
     await db.commit()
 
-    assert await performance._calculate_slo_compliance(db, slo) == 100.0
+    assert await performance.slo_compliance(db, slo) == 100.0
 
 
 async def test_a_latency_threshold_in_seconds_is_compared_in_seconds(db):
@@ -453,4 +455,76 @@ async def test_a_latency_threshold_in_seconds_is_compared_in_seconds(db):
     db.add_all([slo, _trace("trace-1", "ok", 1500.0), _trace("trace-2", "ok", 2500.0)])
     await db.commit()
 
-    assert await performance._calculate_slo_compliance(db, slo) == 50.0
+    assert await performance.slo_compliance(db, slo) == 50.0
+
+
+# ---------------------------------------------------------------------------
+# #24112 — an SLO on throughput is judged, and one that cannot be judged is refused
+# ---------------------------------------------------------------------------
+
+
+def _throughput(threshold: float) -> SLODefinition:
+    slo = _slo("slo-1", "Throughput", enabled=True)
+    slo.metric_type, slo.threshold_unit = "throughput", "rpm"
+    slo.threshold_value, slo.window_days = threshold, 1
+    return slo
+
+
+@pytest.mark.parametrize(
+    ("ages_in_minutes", "threshold", "expected"),
+    [
+        ([10, 5, 1, 0, 0], 0.4, 100.0),  # younger than the window: five in ten minutes, not in a day
+        ([10, 5, 1, 0, 0], 0.6, 0.0),
+        ([2 * 1440, 10], 0.0005, 100.0),  # older than the window: one in the day
+        ([2 * 1440, 10], 0.0008, 0.0),
+        ([2 * 1440], 0.0001, 0.0),  # quiet since before the window: that is measured, too
+        ([0], 1.0, 100.0),  # the first second does not make 60 a minute, but one
+        ([0], 1.5, 0.0),
+        ([], 1.0, None),
+    ],
+)
+async def test_throughput_is_judged_by_the_requests_per_minute(db, ages_in_minutes, threshold, expected):
+    slo = _throughput(threshold)
+    db.add_all([slo, *(_trace(f"trace-{i}", "ok", 5.0, age * 60) for i, age in enumerate(ages_in_minutes))])
+    await db.commit()
+
+    assert await performance.slo_compliance(db, slo) == expected
+
+
+async def test_throughput_of_a_node_counts_only_its_own_traces(db):
+    slo = _throughput(0.15)
+    slo.node_id = "node-a"
+    traces = [_trace("trace-1", "ok", 5.0, 600), *(_trace(f"trace-{i}", "ok", 5.0, 300) for i in (2, 3))]
+    traces[0].source_node_id = "node-a"
+    db.add_all([slo, *traces])
+    await db.commit()
+
+    assert await performance.slo_compliance(db, slo) == 0.0
+
+
+def _request(metric_type: str, unit: str, **more):
+    return performance.SLOCreateRequest(
+        name="SLO", target_percent=99, metric_type=metric_type, threshold_value=1, threshold_unit=unit, **more
+    )
+
+
+@pytest.mark.parametrize(
+    ("metric_type", "unit"),
+    [("latency", "ms"), ("latency", "s"), ("error_rate", "%"), ("availability", "%"), ("throughput", "rpm")],
+)
+def test_a_metric_takes_the_units_that_belong_to_it(metric_type, unit):
+    assert _request(metric_type, unit).threshold_unit == unit
+
+
+@pytest.mark.parametrize(
+    ("metric_type", "unit", "named"),
+    [("something_new", "ms", "metric_type"), ("latency", "days", "threshold_unit"), ("throughput", "%", "in rpm")],
+)
+def test_a_metric_or_unit_that_cannot_be_judged_is_refused(metric_type, unit, named):
+    with pytest.raises(ValueError, match=named):
+        _request(metric_type, unit)
+
+
+def test_a_window_without_days_is_refused():
+    with pytest.raises(ValueError, match="window_days"):
+        _request("latency", "ms", window_days=0)

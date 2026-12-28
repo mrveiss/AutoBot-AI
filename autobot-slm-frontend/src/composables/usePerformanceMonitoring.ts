@@ -212,8 +212,7 @@ export function usePerformanceMonitoring(options: {
     loading.value = true
     error.value = null
     try {
-      const data = await apiRequest<{ slos: SLODefinition[] }>('/performance/slos')
-      slos.value = data.slos ?? []
+      slos.value = await apiRequest<SLODefinition[]>('/performance/slos')
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to fetch SLOs'
       logger.error('Failed to fetch SLOs:', err)
@@ -258,8 +257,7 @@ export function usePerformanceMonitoring(options: {
     loading.value = true
     error.value = null
     try {
-      const data = await apiRequest<{ rules: AlertRule[] }>('/performance/alerts/rules')
-      alertRules.value = data.rules ?? []
+      alertRules.value = await apiRequest<AlertRule[]>('/performance/alerts/rules')
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to fetch alert rules'
       logger.error('Failed to fetch alert rules:', err)
