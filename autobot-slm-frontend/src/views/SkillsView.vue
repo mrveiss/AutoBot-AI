@@ -439,7 +439,7 @@ function categoryIcon(category: string): string {
           <span
             v-for="tag in skill.tags.slice(0, 3)"
             :key="tag"
-            class="text-xs px-1.5 py-0.5 bg-autobot-bg-tertiary rounded-sm text-autobot-text-tertiary"
+            class="text-xs px-1.5 py-0.5 bg-autobot-pill-idle-bg rounded-sm text-autobot-pill-idle-fg"
           >
             {{ tag }}
           </span>

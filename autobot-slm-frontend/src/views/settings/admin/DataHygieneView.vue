@@ -430,7 +430,7 @@ onMounted(() => {
               <td class="px-3 py-2 text-autobot-text-tertiary">{{ formatCompactRelativeTime(c.modified_at) }}</td>
               <td class="px-3 py-2">
                 <span>{{ c.reason }}</span>
-                <span v-if="!c.deletable" class="ml-2 px-2 py-0.5 rounded-full text-xs bg-autobot-bg-tertiary text-autobot-text-tertiary">
+                <span v-if="!c.deletable" class="ml-2 px-2 py-0.5 rounded-full text-xs bg-autobot-pill-idle-bg text-autobot-pill-idle-fg">
                   {{ $t('dataHygiene.storage.notDeletable') }}
                 </span>
               </td>

@@ -320,7 +320,7 @@ onUnmounted(() => {
             <span class="w-2 h-2 rounded-full bg-autobot-dot-ok"></span>
             {{ statusCounts.running }}
           </span>
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-autobot-bg-tertiary text-autobot-text-secondary">
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-autobot-pill-idle-bg text-autobot-pill-idle-fg">
             <span class="w-2 h-2 rounded-full bg-autobot-dot-idle"></span>
             {{ statusCounts.stopped }}
           </span>

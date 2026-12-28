@@ -84,9 +84,9 @@ function getStatusBadgeClass(s: string): string {
     case 'cancelled':
       return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
     case 'connecting':
-      return 'bg-autobot-bg-tertiary text-autobot-text-primary'
+      return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
     default:
-      return 'bg-autobot-bg-tertiary text-autobot-text-primary'
+      return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 

@@ -68,8 +68,8 @@ function getStatusColor(status: string): string {
     case 'healthy': return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
     case 'degraded': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
     case 'offline':
-    case 'unhealthy': return 'bg-autobot-bg-tertiary text-autobot-text-primary'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+    case 'unhealthy': return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 

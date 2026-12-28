@@ -102,7 +102,7 @@ const deployFirst = computed({
                   <span
                     :class="[
                       'px-2 py-0.5 rounded-full text-xs',
-                      service.enabled ? 'bg-autobot-success-bg text-autobot-success-hover' : 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+                      service.enabled ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg' : 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
                     ]"
                   >
                     {{ service.enabled ? $t('securityView.tLSEnabled') : $t('securityView.hTTP') }}

@@ -724,9 +724,9 @@ const scoreColor = computed(() => {
                   :class="[
                     'px-2 py-1 rounded-sm text-xs',
                     event.is_resolved
-                      ? 'bg-autobot-success-bg text-autobot-success-hover'
+                      ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
                       : event.is_acknowledged
-                      ? 'bg-autobot-warning-bg text-autobot-warning-hover'
+                      ? 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
                       : 'bg-autobot-bg-tertiary text-autobot-text-secondary'
                   ]"
                 >
@@ -796,10 +796,10 @@ const scoreColor = computed(() => {
                   :class="[
                     'px-2 py-1 rounded-sm text-xs',
                     policy.status === 'active'
-                      ? 'bg-autobot-success-bg text-autobot-success-hover'
+                      ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
                       : policy.status === 'inactive'
-                      ? 'bg-autobot-bg-tertiary text-autobot-text-secondary'
-                      : 'bg-autobot-warning-bg text-autobot-warning-hover'
+                      ? 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
+                      : 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
                   ]"
                 >
                   {{ policy.status }}

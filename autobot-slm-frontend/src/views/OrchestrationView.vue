@@ -1206,7 +1206,7 @@ onUnmounted(() => {
                   class="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium"
                   :class="{
                     'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg': roleItem.status === 'active',
-                    'bg-autobot-bg-tertiary text-autobot-text-tertiary': roleItem.status === 'inactive',
+                    'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg': roleItem.status === 'inactive',
                     'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg': roleItem.status === 'not_installed',
                   }"
                   :title="roleItem.assignment_type"
@@ -1263,7 +1263,7 @@ onUnmounted(() => {
                             'inline-flex items-center px-1.5 py-0.5 text-xs font-medium rounded-sm cursor-pointer hover:opacity-80',
                             service.category === 'autobot'
                               ? 'bg-autobot-pill-info-bg text-autobot-text-primary'
-                              : 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+                              : 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
                           ]"
                         >
                           {{ service.category === 'autobot' ? $t('orchestrationView.autoBot') : $t('orchestrationView.system') }}
@@ -1489,7 +1489,7 @@ onUnmounted(() => {
                         'px-1.5 py-0.5 text-xs font-medium rounded-sm',
                         service.category === 'autobot'
                           ? 'bg-autobot-pill-info-bg text-autobot-text-primary'
-                          : 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+                          : 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
                       ]"
                     >
                       {{ service.category === 'autobot' ? $t('orchestrationView.autoBot') : $t('orchestrationView.system') }}
@@ -1738,7 +1738,7 @@ onUnmounted(() => {
                 <td class="px-4 py-2">
                   <span
                     class="px-1.5 py-0.5 text-xs font-medium rounded-sm"
-                    :class="role.required ? 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg' : 'bg-autobot-bg-tertiary text-autobot-text-secondary'"
+                    :class="role.required ? 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg' : 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'"
                   >
                     {{ role.required ? $t('orchestrationView.required') : $t('orchestrationView.optional') }}
                   </span>
@@ -1845,7 +1845,7 @@ onUnmounted(() => {
                 <span class="font-medium text-autobot-text-primary text-sm">{{ role.display_name || role.name }}</span>
                 <span
                   class="px-1.5 py-0.5 text-xs rounded-sm font-medium"
-                  :class="role.required ? 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg' : 'bg-autobot-bg-tertiary text-autobot-text-tertiary'"
+                  :class="role.required ? 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg' : 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'"
                 >
                   {{ role.required ? $t('orchestrationView.required') : $t('orchestrationView.optional') }}
                 </span>
@@ -1854,7 +1854,7 @@ onUnmounted(() => {
                 {{ joinSystemdUnits(role.systemd_service) || $t('orchestrationView.noSystemdService') }}
               </div>
               <div class="flex items-center gap-2 mt-1">
-                <span class="text-xs bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm px-1.5 py-0.5">
+                <span class="text-xs bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm px-1.5 py-0.5">
                   {{ role.sync_type || $t('orchestrationView.full2') }}
                 </span>
                 <span class="text-xs text-autobot-text-tertiary">{{ $t('orchestrationView.countSourcePathS', { count: role.source_paths.length }) }}</span>
