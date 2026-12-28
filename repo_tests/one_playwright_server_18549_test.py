@@ -13,6 +13,11 @@ file of that name is the fork returning.
 The detector is a basename comparison over the tracked JavaScript of every tree that has
 ever held a copy, so a copy renamed into a new directory is still caught while a doc that
 merely names the file is not.
+
+A second server also arrives without a file: a command that starts Playwright's own protocol
+server, or a ready-made browser-server image (#19431). Every deployment file is read for
+those. A server of our own under a name with no `browser`/`playwright` and `server` in it, and
+not mounted as `/app/server.js`, is not seen.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _CANONICAL = "autobot-browser-worker/playwright-server.js"
@@ -122,3 +128,105 @@ def test_port_matcher_contrast():
     fallback = "- PLAYWRIGHT_PORT=${PORT:-9001}\n"
     assert _port_mismatch(mounted + fallback + probe.replace(":3000/", ":${PORT:-9001}/")) is None
     assert "probes 3000" in _port_mismatch(mounted + fallback + probe.replace(":3000/", ":${PORT:-3000}/"))
+
+
+_DEPLOY_TREES = ("autobot-slm-backend", "autobot-infrastructure", "autobot-browser-worker")
+_DEPLOY_ROOTS = (*_DEPLOY_TREES, "docker/", "docker-compose", "run_agent.sh")
+_DEPLOY_PATHSPECS = (*_DEPLOY_TREES, "docker/", "docker-compose*.yml", "run_agent.sh")
+_DEPLOY_SUFFIXES = (".yml", ".yaml", ".sh", ".j2", ".service", ".py", ".js", ".ts", "package.json")
+_HYBRID = "autobot-slm-backend/ansible/playbooks/deploy-hybrid-docker.yml"
+
+#: Each names a browser server. The separator class spans exec arrays, YAML lists and `\` continuations.
+_OTHER_SERVERS = (
+    re.compile(r"""\bplaywright(?:-core)?(?:@[\w.^~-]+)?(?:/cli\.js)?[\s,"'\[\]\\-]+(?:run|launch)-server\b"""),
+    re.compile(r"\blaunchServer\s*\("),
+    re.compile(r"\b(?:browserless/[\w-]+|selenium/(?:standalone|hub|node)[\w-]*)"),
+)
+#: A script run by node, or mounted as the container's server, that must be the canonical one.
+_SERVER_SCRIPTS = (
+    re.compile(r"""\bnode\s+([^\s"';|&]*(?:browser|playwright)[^\s"';|&/]*server\.js)"""),
+    re.compile(r"""([^\s"':]+\.js):/app/server\.js"""),
+)
+
+
+def _other_servers(text: str) -> list[str]:
+    """What *text* starts as a browser server other than the canonical one; whole-line comments are not read."""
+    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(("#", "//")))
+    found = [match.group(0) for pattern in _OTHER_SERVERS for match in pattern.finditer(code)]
+    scripts = (script for pattern in _SERVER_SCRIPTS for script in pattern.findall(code))
+    return found + [script for script in scripts if script.rsplit("/", 1)[-1] != _NAME]
+
+
+def _deployment_files(root: Path) -> list[str]:
+    """Tracked non-test files that can start a server. An empty enumeration is REACH's to refuse."""
+    try:
+        tracked = tracked_paths(root, *_DEPLOY_PATHSPECS)
+    except EmptyEnumeration:
+        return []
+    return [
+        rel
+        for rel in tracked
+        if (rel.endswith(_DEPLOY_SUFFIXES) or "Dockerfile" in rel)
+        and "tests" not in rel.split("/")[:-1]
+        and not is_test_filename(rel.rsplit("/", 1)[-1])
+    ]
+
+
+LAUNCH_REACH = declare(
+    "one-browser-server-launch-scan",
+    discover=_deployment_files,
+    what="deployment files",
+    roots=_DEPLOY_ROOTS,
+    growth=200,
+)
+
+
+@pytest.mark.parametrize(
+    ("label", "text"),
+    [
+        (
+            "the hybrid playbook's old command",
+            'command: >\n  sh -c "Xvfb :99 &\n  npx playwright run-server --port {{ playwright_port }} --host 0.0.0.0"',
+        ),
+        ("an exec array", 'CMD ["npx", "playwright", "run-server"]'),
+        ("a YAML list", "command:\n  - npx\n  - playwright\n  - launch-server"),
+        ("a pinned package", "ExecStart=/usr/bin/npx playwright@1.0.0 run-server"),
+        ("a script's own server", "const server = await chromium.launchServer({ port });"),
+        ("a ready-made image", "image: browserless/chrome:latest"),
+        ("a second server script", "ExecStart=/usr/bin/node /srv/browser-server.js"),
+        ("another file mounted as the server", "- ./other.js:/app/server.js"),
+    ],
+)
+def test_another_browser_server_is_found(label: str, text: str) -> None:
+    assert _other_servers(text), label
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "exec node playwright-server.js",
+        f"- ../{_CANONICAL}:/app/server.js",
+        "# was: npx playwright run-server",
+        "npx playwright install chromium",
+    ],
+)
+def test_the_canonical_server_is_not_a_finding(text: str) -> None:
+    assert _other_servers(text) == []
+
+
+def test_no_deployment_path_starts_another_browser_server() -> None:
+    root = repo_root()
+    names = LAUNCH_REACH.examined(root)
+    found = {rel: _other_servers((root / rel).read_text(encoding="utf-8", errors="replace")) for rel in names}
+    LAUNCH_REACH.completed(names, root)
+    offenders = {rel: hits for rel, hits in found.items() if hits}
+    assert not offenders, f"#19431: these start a browser server other than {_CANONICAL}: {offenders}"
+
+
+def test_the_hybrid_container_runs_the_canonical_server() -> None:
+    """The mounts and image come from the compose path's own files, so there is no second list to drift."""
+    text = (repo_root() / _HYBRID).read_text(encoding="utf-8")
+    assert f"exec node {_NAME}" in text
+    assert "autobot-infrastructure/autobot-browser-worker/manifest.yml" in text
+    assert f"{_MOUNTERS[1]}') | from_yaml" in text
+    assert "browser-egress-guard: {{ browser_guard_service | to_json }}" in text
