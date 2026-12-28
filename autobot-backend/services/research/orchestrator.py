@@ -114,7 +114,7 @@ async def _store_claim(kb: Any, claim: ExtractedClaim) -> StoredFact | None:
         "unique_key": _claim_unique_key(claim.source_url, claim.content),
     }
     with internal_write_scope():
-        result = await kb.store_fact(claim.content, metadata=metadata)
+        result = await kb.store_fact(claim.content, metadata=metadata, near_match=True)
     if result.get("status") not in ("success", "duplicate"):
         logger.warning("ResearchOrchestrator: store_fact failed: %s", result)
         return None

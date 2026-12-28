@@ -65,7 +65,6 @@ WORKFLOW_NODES = [
         "data": {
             "nodes": TARGET_NODES,
             "script": "df -h /",
-            "language": "bash",
             "timeout": 60,
         },
     },
@@ -75,7 +74,6 @@ WORKFLOW_NODES = [
         "data": {
             "nodes": TARGET_NODES,
             "script": "systemctl is-active autobot-agent",
-            "language": "bash",
             "timeout": 30,
         },
     },
@@ -85,7 +83,6 @@ WORKFLOW_NODES = [
         "data": {
             "nodes": TARGET_NODES,
             "script": "uptime",
-            "language": "bash",
             "timeout": 15,
         },
     },
