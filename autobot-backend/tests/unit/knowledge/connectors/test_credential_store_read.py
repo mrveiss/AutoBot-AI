@@ -158,15 +158,17 @@ class _WritableSvc:
     def __init__(self):
         self.rows: dict[str, dict] = {}
 
-    def create_secret(self, *, name, secret_type, value, scope, metadata, created_by):
-        self.rows["sid-1"] = {"id": "sid-1", "created_by": created_by, "value": value, "metadata": metadata}
-        return {"id": "sid-1"}
+    def create_secret(self, *, name, secret_type, value, scope, metadata, created_by, secret_id=None):
+        sid = secret_id or "sid-1"
+        self.rows[sid] = {"id": sid, "created_by": created_by, "value": value, "metadata": metadata}
+        return {"id": sid}
 
     def get_secret(self, *, secret_id, include_value=False, accessed_by=None):
         return self.rows.get(secret_id)
 
     def update_secret(self, *, secret_id, value, updated_by):
         self.rows[secret_id]["value"] = value
+        return True
 
 
 class _FakeVault:
