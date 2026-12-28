@@ -41,6 +41,7 @@ from services.mcp_approval_grant import grant_headers, grant_refusal
 from services.mcp_bridge_body import bridge_body
 from services.mcp_external_merge import merge_external_tools
 from services.mcp_tool_routes import ADMIN_GATED_BRIDGES, GET_TOOLS, IN_PROCESS_ONLY_BRIDGES, run_agent_id, run_task_id
+from services.worker_call_context import read_call_context
 
 logger = get_logger(__name__)
 
@@ -490,8 +491,14 @@ class MCPDispatcher:
             # It cannot read one from its environment (_WORKER_ENV_ALLOW scrubs
             # MCP_RUN_JWT by design), so it must be passed per request.
             # The worker's token stays unbound (#23347); what was just checked goes beside it (#22474)
+            # #24191: no route dependency or Redis there, so the caller and what it reads are sent from here
             return await isolated.call_tool(
-                tool_name, arguments, run_jwt=self._mint_bridge_jwt(bridge, tool_name), workspace_claim=claim
+                tool_name,
+                arguments,
+                run_jwt=self._mint_bridge_jwt(bridge, tool_name),
+                workspace_claim=claim,
+                caller={"role": role_value(role)},
+                call_context=partial(read_call_context, bridge, tool_name, arguments),
             )
 
         try:

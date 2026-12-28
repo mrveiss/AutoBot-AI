@@ -31,11 +31,24 @@ register_env_var(
         type=int,
         default=1,
         description=(
-            "Seconds the VNC proxy waits when it posts an observation event to the MCP bridge "
-            "(api/vnc_proxy.py). Fire-and-forget, so short."
+            "Seconds the VNC proxy waits when it records an observation event for the MCP tools "
+            "(api/vnc_proxy.py). The desktop connection waits this long at most, so short."
         ),
         component="desktop",
         range=(1, 60),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VNC_OBSERVATION_TTL_S",
+        type=int,
+        default=3600,
+        description=(
+            "Seconds the recent VNC observations stay in Redis after the last one (services/vnc_observations.py)."
+        ),
+        component="desktop",
+        range=(60, 86400),
     )
 )
 

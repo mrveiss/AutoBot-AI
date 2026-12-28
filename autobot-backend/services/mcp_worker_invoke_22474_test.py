@@ -132,6 +132,7 @@ async def test_the_dispatchers_admission_authorises_the_call(root) -> None:
 @pytest.mark.asyncio
 async def test_with_run_tokens_enforced_a_request_without_one_does_not_run(root) -> None:
     params = {"tool": "write_file", "arguments": {"path": str(root / "new.txt"), "content": "x"}}
+    params["caller"] = {"role": "admin"}
     with (
         patch.object(worker_entrypoint, "_JWT_ENFORCE", True),
         patch.object(worker_entrypoint, "config", SimpleNamespace(mcp_run_jwt="")),
@@ -149,4 +150,4 @@ async def test_a_dependency_other_than_the_admin_gate_is_refused() -> None:
     bridge = SimpleNamespace(__name__="b", check_admin_permission=filesystem.check_admin_permission)
 
     with pytest.raises(RuntimeError):
-        worker_entrypoint._endpoint_kwargs(bridge, _handler, "t", {})
+        worker_entrypoint._endpoint_kwargs(bridge, _handler, "t", {}, "admin")

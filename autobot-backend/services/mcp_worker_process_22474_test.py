@@ -38,6 +38,7 @@ def _noisy(*args, **kwargs):
 aiofiles.open = _noisy
 """
 _CALL_TIMEOUT_S = 90  # the first call includes the worker's imports
+_CALLER = {"role": "admin"}
 _BIG = 200 * 1024
 
 
@@ -61,7 +62,8 @@ def _client(tmp_path) -> IsolatedBridgeClient:
 
 
 async def _read(client: IsolatedBridgeClient, path) -> str:
-    result = await client.call_tool("read_text_file", {"path": str(path)}, timeout=_CALL_TIMEOUT_S)
+    arguments = {"path": str(path)}
+    result = await client.call_tool("read_text_file", arguments, timeout=_CALL_TIMEOUT_S, caller=_CALLER)
     assert result["success"], result
     return result["result"]["content"]
 
@@ -83,6 +85,7 @@ async def test_each_call_to_a_real_worker_gets_its_own_answer(tmp_path) -> None:
             {"path": f"{own}/new.txt", "content": "y" * _BIG},
             timeout=_CALL_TIMEOUT_S,
             workspace_claim=claim,
+            caller=_CALLER,
         )
         assert written["success"] and written["result"]["size_bytes"] == _BIG, written
         assert client._proc.pid == worker  # one worker served all of it
