@@ -64,14 +64,13 @@ signal to split them out rather than to keep widening this module.
 
 from typing import Any, Dict, List
 
+from autobot_shared.ssot_constants import CategoryDefaults
 from type_defs.common import MessageTypes
 
 _UNKNOWN_ROLE = "unknown"
 
-# The roles a conversation turn can carry into a provider request.
-_CALLER_ROLE = "user"
-_RESPONDER_ROLE = "assistant"
-_CONVERSATION_ROLES = frozenset({_CALLER_ROLE, _RESPONDER_ROLE})
+#: The roles a conversation turn can carry into a provider request, by their one definition (#14902).
+CONVERSATION_ROLES = frozenset({CategoryDefaults.ROLE_USER, CategoryDefaults.ROLE_ASSISTANT})
 
 #: A stored notice shown to the user about an attached file (#21006). It is a record OF the turn, never a turn: a
 #: model asked to continue or distil the conversation must not read it as something said in it.
@@ -177,7 +176,7 @@ def message_text(message: Dict[str, Any]) -> str:
     return _resolved_body(message.get("content")) or _resolved_body(message.get("text"))
 
 
-def llm_role(message: Dict[str, Any], default: str = _CALLER_ROLE) -> str:
+def llm_role(message: Dict[str, Any], default: str = CategoryDefaults.ROLE_USER) -> str:
     """The speaker as a role a provider will actually accept (#14305).
 
     `message_role` answers *who spoke*, faithfully — and a chat session records
@@ -214,7 +213,7 @@ def llm_role(message: Dict[str, Any], default: str = _CALLER_ROLE) -> str:
     Callers that genuinely carry a system prompt add it themselves.
     """
     role = message_role(message, default=default)
-    return role if role in _CONVERSATION_ROLES else default
+    return role if role in CONVERSATION_ROLES else default
 
 
 def as_llm_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, str]]:

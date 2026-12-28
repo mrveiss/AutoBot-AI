@@ -48,6 +48,7 @@ import asyncio
 from typing import Any, Callable, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger, setup_logging
+from autobot_shared.ssot_constants import CategoryDefaults
 from chat_history.legacy_transcripts import read_legacy_transcript_pairs
 
 logger = get_logger(__name__)
@@ -59,7 +60,10 @@ def _find_turn_end(messages: List[Dict[str, Any]], start: int) -> int:
     Defines one turn's message window: everything from a user message up to
     (not including) the next user message, or the end of the session.
     """
-    return next((j for j in range(start, len(messages)) if messages[j].get("sender") == "user"), len(messages))
+    return next(
+        (j for j in range(start, len(messages)) if messages[j].get("sender") == CategoryDefaults.ROLE_USER),
+        len(messages),
+    )
 
 
 def _find_matching_pair_index(
@@ -108,13 +112,13 @@ def compute_backfilled_messages(
     i = 0
     while i < len(repaired):
         msg = repaired[i]
-        if msg.get("sender") != "user":
+        if msg.get("sender") != CategoryDefaults.ROLE_USER:
             i += 1
             continue
 
         turn_end = _find_turn_end(repaired, i + 1)
         user_text = (msg.get("text") or "").strip()
-        has_reply = any(repaired[j].get("sender") == "assistant" for j in range(i + 1, turn_end))
+        has_reply = any(repaired[j].get("sender") == CategoryDefaults.ROLE_ASSISTANT for j in range(i + 1, turn_end))
         if has_reply or not user_text:
             i = turn_end
             continue
@@ -146,7 +150,7 @@ def _build_backfilled_assistant_message(chat_mgr, text: str) -> Dict[str, Any]:
     there is nothing to recover).
     """
     return chat_mgr._build_message_dict(
-        "assistant",
+        CategoryDefaults.ROLE_ASSISTANT,
         text,
         "response",
         {"message_type": "llm_response", "backfilled_from": "legacy_conversation_transcripts", "streamed": True},

@@ -37,9 +37,8 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from autobot_shared.logging_manager import get_logger
-from models.approval import ApprovalComment
 from models.secret import Secret
-from services.approval_execution import register_post_approval_action, verified_decider
+from services.approval_execution import add_system_comment, register_post_approval_action, verified_decider
 from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
 from services.audit.taxonomy import AuditAction
 from services.secret_unique_constraint import ensure_after_duplicate_removal
@@ -80,11 +79,6 @@ class _Review:
 
 def _ids(context: dict, key: str) -> list[uuid.UUID]:
     return [uuid.UUID(str(v)) for v in context.get(key) or []]
-
-
-async def _comment(approval: "Approval", session: "AsyncSession", body: str) -> None:
-    session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
-    await session.commit()
 
 
 async def _group_rows(session: "AsyncSession", ids: list[uuid.UUID]) -> list[Secret]:
@@ -206,13 +200,13 @@ async def _review_of(approval: "Approval", session: "AsyncSession") -> _Review:
 async def execute_secret_duplicate_cleanup(approval: "Approval", session: "AsyncSession") -> None:
     """Remove the losing copies an approved gate named, and record what happened."""
     if not (approval.context or {}).get("survivor_id"):
-        await _comment(approval, session, "No copy was removed: a person must choose which copy to keep.")
+        await add_system_comment(approval, session, "No copy was removed: a person must choose which copy to keep.")
         return
     review = await _review_of(approval, session)
     outcomes = [f"{sid}: {await _remove_one(approval, session, sid, review)}" for sid in review.removals]
     await ensure_after_duplicate_removal(session)  # the last group gone: the app creates the constraint (#17850)
     await session.refresh(approval)  # a failed ensure rolled back and expired it; the comment reads its id
-    await _comment(
+    await add_system_comment(
         approval, session, f"Secret duplicate cleanup (survivor {review.survivor_id}): " + "; ".join(outcomes)
     )
 
