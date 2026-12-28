@@ -38,4 +38,30 @@ describe('terminal hosts (#16258)', () => {
 
     expect(getAvailableHosts()).toEqual([host])
   })
+
+  it.each([
+    ['takes the first host', [host], host],
+    ['selects nothing', [], null],
+  ])('drops a stored host that is not in the list and %s', async (_label, listed, expected) => {
+    let answer: (hosts: (typeof host)[]) => void = () => {}
+    loadTerminalHosts.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    const store = useTerminalStore()
+    store.setSelectedHost({ ...host, id: 'built-in', ip: 'old.example.com' })
+
+    answer(listed)
+
+    await vi.waitFor(() => expect(store.selectedHost).toEqual(expected))
+  })
+
+  it('keeps a stored host that is in the list, as the list has it now', async () => {
+    const other = { ...host, id: 'h2' }
+    let answer: (hosts: (typeof host)[]) => void = () => {}
+    loadTerminalHosts.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    const store = useTerminalStore()
+    store.setSelectedHost({ ...other, ip: 'old.example.com' })
+
+    answer([host, other])
+
+    await vi.waitFor(() => expect(store.selectedHost).toEqual(other))
+  })
 })

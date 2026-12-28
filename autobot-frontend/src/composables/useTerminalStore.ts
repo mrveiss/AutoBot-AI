@@ -64,7 +64,9 @@ export const useTerminalStore = defineStore('terminal', () => {
 
   loadAvailableHosts()
     .then(() => {
-      selectedHost.value ??= getAvailableHosts()[0] ?? null
+      // The selection is stored in the browser: one that is no longer in the list is dropped.
+      const hosts = getAvailableHosts()
+      selectedHost.value = hosts.find(host => host.id === selectedHost.value?.id) ?? hosts[0] ?? null
     })
     .catch((error: unknown) => logger.warn('Failed to load terminal hosts:', error))
 
