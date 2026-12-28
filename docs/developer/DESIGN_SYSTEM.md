@@ -245,16 +245,19 @@ print(sum(classes.values()), "occurrences,", len(classes), "classes,", len(steps
 ```
 
 At `250ddc4554` that was 5300 occurrences, 195 distinct classes, 105 family-step pairs, in 103 of 113 `.vue` files.
-The sweep has since brought the SLM to 0. What is left is in the main frontend: point `app` at `autobot-frontend/src`.
-The file count reads whole files, `<style>` blocks included, so it can be a little higher than the files behind the table.
+The file count reads whole files, `<style>` blocks included, so it can be a little higher than the files behind the
+table.
 
-To bring the table up to date when the baseline moves:
+The sweep has since brought the SLM to 0, so the counts in the table are a record and are not taken again. Its
+utilities stay in use for what is left, which is in the main frontend. To rebuild the list of what is left, and to
+extend the table for it:
 
-1. Run the snippet. It prints one line per step, with the count of each role, in the order of the table.
-2. Take over the counts. A step or role that is no longer printed leaves the table.
-3. A step or role that is new gets the utility its neighbours in the same family have for that role. If no
-   `--color-autobot-*` token fits, write **no token yet** with the reason; do not invent a name.
-4. Check that every utility in the table is still declared in both theme files, and correct the totals under it.
+1. Point `app` at `autobot-frontend/src` and run the snippet. It prints one line per step, with the count of each role.
+2. For each line, look up the step and the role in the table. The utility there replaces the class.
+3. A step or role that the table lacks gets a row, or a place in its row, with the count 0 and the utility that its
+   neighbours in the same family have for that role. If no `--color-autobot-*` token fits, write **no token yet** with
+   the reason; do not invent a name.
+4. Check that every utility you add is declared in both theme files.
 
 Control: `RAW_PALETTE_CLASS.search("bg-gray-800")` matches, and `raw_palette_class_ratchet_14580_test.py`
 plants a class in a temporary SLM tree and sees it under the `slm:` key. The ratchet in
@@ -275,8 +278,10 @@ Judgement calls, stated once:
   warning is a decision the sweep PR should confirm.
 - A filled background and the text on it are chosen together. `bg-yellow-500 text-yellow-800` would become
   `bg-autobot-warning text-autobot-warning`, one colour on itself, and vanish. On a filled status background use the
-  token made for text on it: `bg-autobot-warning text-(--text-on-warning)`, and in the same way `--text-on-success`,
-  `--text-on-error` and `--text-on-info`. `text-autobot-<status>` belongs on `bg-autobot-<status>-bg`, or on a surface.
+  token made for text on it: `bg-autobot-warning text-(--text-on-warning)` and `bg-autobot-success
+  text-(--text-on-success)`. Error and info carry their text on the darker solid shade only:
+  `bg-autobot-error-solid text-(--text-on-error)` and `bg-autobot-info-solid text-(--text-on-info)`.
+  `text-autobot-<status>` belongs on `bg-autobot-<status>-bg`, or on a surface.
 - Contrast is not verified by this table. A step 700/800 text becomes the one `text-autobot-<status>` colour, so each
   sweep batch carries the screenshot pair #17566 asks for.
 - **no token yet** means no existing `--color-autobot-*` fits the role. It is a gap to decide, never a licence to keep the

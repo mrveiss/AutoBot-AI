@@ -30,7 +30,9 @@ WHAT IT CANNOT SEE (each detector's module docstring has the full list)
 ------------------------------------------------------------------------
 * A function nobody calls inside a module somebody imports. Only module, route, queue and table
   granularity exists; a new function in an old module is not seen.
-* A caller that is itself dead, or that builds its path or key at runtime.
+* A caller of a route, queue or table that is itself dead, and modules that import only each other. (A chain of
+  modules that ends in one nobody imports is reported whole.)
+* A caller that builds its path or key at runtime.
 * Loading by directory scan (plugins, ``skills/builtin``, migrations): no textual reference.
 * Redis keys held in a variable or another module's constant; non-list/stream Redis types.
 * Anything outside the trees named in the detectors. Ansible and shell code that is never called is not
