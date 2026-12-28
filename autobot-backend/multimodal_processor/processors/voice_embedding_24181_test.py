@@ -1,0 +1,116 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The voice embedding runs off the event loop, survives a failing card, and never costs the text (#24181)."""
+
+import threading
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import numpy as np
+import pytest
+
+from media.audio import cpu_fallback
+from multimodal_processor.processors import voice as voice_module
+from multimodal_processor.processors import voice_embedding
+
+_OOM = RuntimeError("CUDA out of memory. Tried to allocate 2.00 GiB")
+_CLIP = np.zeros(1600, dtype=np.float32)
+
+
+@pytest.fixture(autouse=True)
+def _torch(monkeypatch):
+    torch = MagicMock(float32="float32", float16="float16", device=str)
+    torch.mean.return_value.cpu.return_value.numpy.return_value = np.ones((1, 4))
+    monkeypatch.setattr(voice_embedding, "lazy_torch", lambda: torch)
+    monkeypatch.setattr(cpu_fallback, "lazy_torch", lambda: torch)
+    monkeypatch.setattr(cpu_fallback, "_rest_until", 0.0)
+
+
+@pytest.fixture
+def processor():
+    with (
+        patch.object(voice_module, "_get_torch", return_value=MagicMock(**{"cuda.is_available.return_value": False})),
+        patch.object(voice_module.VoiceProcessor, "_load_models", lambda self: None),
+        patch.object(voice_module, "whisper_device", return_value="cpu"),
+    ):
+        built = voice_module.VoiceProcessor()
+        with (
+            patch.object(built, "_validate_audio_models_available"),
+            patch.object(built, "_transcribe_with_whisper", return_value="open the door"),
+            patch.object(built, "_reject_silence_hallucination", lambda text, *_: text),
+        ):
+            yield built
+
+
+async def _heard(processor) -> dict:
+    return await processor._process_audio(SimpleNamespace(data=_CLIP))
+
+
+def _embedder(*model_loads) -> voice_embedding.VoiceEmbedder:
+    """A real embedder over fake model classes, told to use the card."""
+    model_class = MagicMock()
+    model_class.from_pretrained.side_effect = list(model_loads)
+    processor_class = MagicMock()
+    processor_class.from_pretrained.return_value.return_value = {"input_values": MagicMock()}
+    with (
+        patch("autobot_shared.pinned_model_registry.get_pinned_revision", return_value="4" * 40),
+        patch("autobot_shared.pinned_model_registry.verify_cached_model"),
+    ):
+        return voice_embedding.VoiceEmbedder("org/model", processor_class, model_class, card=True)
+
+
+def _loaded(*, fails: BaseException | None = None) -> MagicMock:
+    model = MagicMock(dtype="float16")
+    model.to.return_value = model
+    if fails:
+        model.wav2vec2.side_effect = [fails, MagicMock()]
+    return model
+
+
+@pytest.mark.asyncio
+async def test_the_embedding_runs_off_the_event_loop(processor) -> None:
+    ran_on = []
+    model = SimpleNamespace(device="cpu")
+
+    def embed(*_args):
+        ran_on.append(threading.get_ident())
+        return np.ones((1, 4))
+
+    processor._embedder = SimpleNamespace(embed=embed, model=model)
+    result = await _heard(processor)
+    assert ran_on and ran_on[0] != threading.get_ident()
+    assert result["audio_embedding_shape"] == [1, 4] and "audio_embedding_missing" not in result
+
+
+def test_a_card_failure_while_loading_is_built_once_more_on_the_processor() -> None:
+    model = _loaded()
+    embedder = _embedder(_OOM, model)
+    assert embedder.model is model
+    model.to.assert_called_once_with("cpu")
+
+
+def test_a_card_failure_while_embedding_is_retried_once_on_the_processor() -> None:
+    model = _loaded(fails=_OOM)
+    embedder = _embedder(model)
+    assert embedder.embed(_CLIP, 16_000, 1.0).shape == (1, 4)
+    assert model.wav2vec2.call_count == 2
+    model.to.assert_called_with(device="cpu", dtype="float32")
+
+
+@pytest.mark.asyncio
+async def test_the_text_is_returned_when_the_embedding_fails(processor) -> None:
+    processor._embedder = SimpleNamespace(embed=MagicMock(side_effect=RuntimeError("broken")), model=None)
+    result = await _heard(processor)
+    assert (result["transcribed_text"], result["audio_embedding_missing"]) == ("open the door", True)
+    assert "audio_embedding" not in result and "error" not in result
+
+
+def test_a_model_that_did_not_load_does_not_stop_transcription(processor) -> None:
+    assert processor.wav2vec_model is None
+    with (
+        patch.object(voice_module, "AUDIO_MODELS_AVAILABLE", True),
+        patch.object(processor, "whisper_available", return_value=True),
+    ):
+        voice_module.VoiceProcessor._validate_audio_models_available(processor)
