@@ -4,11 +4,14 @@
 # Author: mrveiss
 """Unit tests for DAGExecutor and WorkflowDAG.  Issue #2140."""
 
+from types import SimpleNamespace
 from typing import Any, Dict, List
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from constants.status_enums import TaskStatus
+from orchestration import dag_executor
 from orchestration.dag_executor import (
     DAGExecutionContext,
     DAGExecutor,
@@ -502,3 +505,33 @@ class TestConditionSafeEvaluation:
         ctx.step_results = {"step1": {"exit_code": 0}}
         node = DAGNode("c", DagNodeType.CONDITION, {"condition": "results['step1']['exit_code'] == 0"})
         assert _evaluate_condition(node, ctx) is True
+
+
+# ---------------------------------------------------------------------------
+# distributed_shell sends one command (#23786)
+# ---------------------------------------------------------------------------
+
+
+async def _run_shell_step(script: str) -> tuple[Dict[str, Any], AsyncMock]:
+    node = DAGNode(node_id="s", node_type=DagNodeType.DISTRIBUTED_SHELL, data={"nodes": ["n1"], "script": script})
+    send = AsyncMock(return_value={"node_id": "n1", "success": True})
+    settings = SimpleNamespace(slm_url="https://slm.example", slm_auth_token="t")
+    with patch.object(dag_executor, "config", settings), patch.object(dag_executor, "_execute_on_node", send):
+        result = await dag_executor.execute_distributed_shell(node, DAGExecutionContext(workflow_id="w"))
+    return result, send
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("script", ["df -h && uptime", "uptime\ndf -h", "ls /var/log/*.log", ""])
+async def test_a_script_that_needs_a_shell_is_not_sent(script: str) -> None:
+    result, send = await _run_shell_step(script)
+    assert result["success"] is False
+    assert ("needs a shell" if script else "required") in result["error"]
+    send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_one_command_is_sent_without_a_language() -> None:
+    result, send = await _run_shell_step("df -h /")
+    assert result["success"] is True
+    send.assert_awaited_once_with("https://slm.example", "t", "n1", "df -h /", 300)
