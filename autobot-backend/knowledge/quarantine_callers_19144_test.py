@@ -47,6 +47,7 @@ async def test_hardware_accelerator_semantic_search_withholds_quarantined():
     with (
         patch(_ENGINE, AsyncMock(return_value=_engine())),
         patch("knowledge_base_factory.get_knowledge_base_or_none", AsyncMock(return_value=_Store())),
+        patch("ai_hardware_accelerator.filter_for_principal", _recorder()[1]),
     ):
         out = await accel._gpu_semantic_search({"query": "autobot", "top_k": 5})
 
