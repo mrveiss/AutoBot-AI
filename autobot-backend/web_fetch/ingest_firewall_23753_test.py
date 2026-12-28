@@ -99,6 +99,30 @@ async def test_a_cleaned_page_that_is_still_flagged_is_not_stored(indexer) -> No
 
 
 @pytest.mark.asyncio
+async def test_text_still_in_the_data_frame_is_not_stored(indexer) -> None:
+    """The cleaned list is flagged and its plain text is not: the firewall then answers framed text."""
+    firewall = _medium_risk()
+    firewall.is_flagged = MagicMock(side_effect=[True, False])
+    with patch("security.content_firewall.get_content_firewall", return_value=firewall):
+        answer, reason = await _scrape(CLEAN)
+
+    assert firewall.is_flagged.call_count == 2
+    assert answer.indexed is False and reason == withheld_sentence("web", FLAGGED)
+    assert _stored(indexer) == []
+
+
+@pytest.mark.asyncio
+async def test_a_cleaned_page_flagged_once_settled_is_not_stored(indexer) -> None:
+    firewall = _medium_risk()
+    firewall.is_flagged = MagicMock(side_effect=[False, True])
+    with patch("security.content_firewall.get_content_firewall", return_value=firewall):
+        answer, reason = await _scrape(CLEAN)
+
+    assert answer.indexed is False and reason == withheld_sentence("web", FLAGGED)
+    assert _stored(indexer) == []
+
+
+@pytest.mark.asyncio
 async def test_a_firewall_error_stores_nothing(indexer) -> None:
     broken = MagicMock(inspect=AsyncMock(side_effect=RuntimeError("down")))
     with patch("security.content_firewall.get_content_firewall", return_value=broken):

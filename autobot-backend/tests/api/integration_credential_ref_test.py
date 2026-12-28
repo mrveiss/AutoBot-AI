@@ -21,6 +21,7 @@ from api import integration_credential_ref as ref_module
 from api.envelope_secrets import get_coordinator, principal
 from api.integration_credential_headers import HEADER_CREDENTIAL_REF, INTEGRATION_SCOPE_PREFIX, KIND_CICD, KIND_CLOUD
 from auth_middleware import check_admin_permission
+from autobot_shared.testfile_names import is_test_filename
 from integrations import cicd_integration, cloud_integration
 from llc.deps import get_session
 from models.secret import Secret
@@ -449,7 +450,7 @@ def test_only_the_resolver_reads_the_stored_value():
     found, seen_home = [], False
     for path in backend.rglob("*.py"):
         name = path.relative_to(backend).as_posix()
-        if name.endswith("_test.py") or "/test_" in f"/{name}" or "/tests/" in f"/{name}":
+        if is_test_filename(name) or "/tests/" in f"/{name}":
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         if name == home:

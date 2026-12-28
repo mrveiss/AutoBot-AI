@@ -115,18 +115,15 @@ def _settled(content: str) -> str | None:
     return None
 
 
-def _cleaned_text(firewall, text: str) -> str | None:
-    """The cleaned form of medium-risk *text*, or None when it cannot be used."""
-    from security.content_firewall import TextMode
-    from security.withheld_notices import UNCHECKED, note_withheld
+def _checked_again(firewall, applied: str) -> str | None:
+    """Cleaned text as it will be chunked, or None when it carries the data frame or is flagged once settled."""
+    from security.content_firewall import TextMode, holds_frame
+    from security.withheld_notices import note_withheld
 
-    try:
-        cleaned = _settled(firewall.sanitize(text))
-        if cleaned is None or not firewall.is_flagged(cleaned, TextMode.READ):
-            return cleaned
-    except Exception:
-        note_withheld("web", UNCHECKED)
-        raise
+    if not holds_frame(applied):
+        settled = _settled(applied)
+        if settled is None or not firewall.is_flagged(settled, TextMode.READ):
+            return settled
     note_withheld("web")
     return None
 
@@ -134,22 +131,29 @@ def _cleaned_text(firewall, text: str) -> str | None:
 async def _storable_text(content: str, url: str) -> str | None:
     """The form of *content* that may be stored, or None to refuse it (#23753).
 
-    Inspected whole, as it will be chunked. Never the verdict's own text, which carries the data frame.
-    Every refusal is told through ``note_withheld``.
+    Inspected whole, as it will be chunked. The verdict is applied to a list: for a string it would answer the
+    text inside the data frame, which is never stored. Every refusal is told through ``note_withheld``.
     """
-    from security.content_firewall import ContentSource, FirewallAction, TextMode, get_content_firewall
+    from security.content_firewall import ContentSource, FirewallAction, TextMode, apply_verdict, get_content_firewall
+    from security.withheld_notices import UNCHECKED, note_withheld
 
     text = _settled(content)
     if text is None:
         return None
     firewall = get_content_firewall()
-    label = _url_for_log(url)
-    verdict = await firewall.inspect(text, source=ContentSource.WEB, context_label=label, mode=TextMode.READ)
-    if verdict.blocked or verdict.escalated or verdict.unclean:
+    verdict = await firewall.inspect(
+        text, source=ContentSource.WEB, context_label=_url_for_log(url), mode=TextMode.READ, structured=True
+    )
+    if verdict.blocked or verdict.escalated:
         return None  # inspect has already told the person
-    if verdict.action != FirewallAction.QUARANTINE:
-        return text
-    return _cleaned_text(firewall, text)
+    try:
+        [applied] = apply_verdict(verdict, [text])
+        if verdict.unclean:
+            return None  # apply_verdict has already told the person
+        return applied if verdict.action == FirewallAction.PASS else _checked_again(firewall, applied)
+    except Exception:
+        note_withheld("web", UNCHECKED)
+        raise
 
 
 def _url_to_rel_path(url: str) -> str:
