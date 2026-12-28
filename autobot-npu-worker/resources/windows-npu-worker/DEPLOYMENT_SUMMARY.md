@@ -254,10 +254,11 @@ Get-Service AutoBotNPUWorker
 ## Dependencies
 
 ### Python Packages
-`requirements.txt` in this folder is the list; the versions it shares with the rest of AutoBot are in
-`constraints/shared.txt`. The main ones are fastapi, uvicorn, pydantic, aiohttp, redis, openvino (without
-`openvino-dev`, a deprecated package that does not fit openvino 2026.x, #14447), numpy, scikit-learn, structlog,
-pyyaml and python-dotenv.
+`requirements.txt` in this folder is the list. The versions it shares with the rest of AutoBot are in
+`constraints/shared.txt` at the root of the repository; the installer puts that file beside the installed
+`requirements.txt`, as `constraints-shared.txt`. The main packages are fastapi, uvicorn, pydantic, aiohttp, redis,
+openvino (without `openvino-dev`, a deprecated package that does not fit openvino 2026.x, #14447), numpy,
+scikit-learn, structlog, pyyaml and python-dotenv.
 
 ### External Tools
 - **NSSM**: Auto-downloaded during installation (2.24)
