@@ -164,7 +164,8 @@ async def test_without_an_organization_none_can_be_meant() -> None:
     ids=["own", "below", "platform-wide admin", "unrelated", "parent", "no organization"],
 )
 async def test_each_route_that_takes_an_organization_asks_first(route, user, organization, allowed) -> None:
-    writes = {name: AsyncMock(return_value={"status": "success"}) for name in ("add_document", "update_fact", "write")}
+    stored = {"status": "success", "fact_id": "f1"}
+    writes = {name: AsyncMock(return_value=stored) for name in ("add_document", "update_fact", "write")}
     kb = MagicMock(**writes)
     if allowed:
         (await route(kb, user, organization)).assert_awaited_once()
@@ -175,8 +176,8 @@ async def test_each_route_that_takes_an_organization_asks_first(route, user, org
     assert not any(write.await_count for write in writes.values())
 
 
-class _ImportingKB(BulkOperationsMixin, StoringFakeKB):
-    """The real import over the real ``store_fact``."""
+class _ImportingKB(StoringFakeKB, BulkOperationsMixin):
+    """The real import over the real ``store_fact``, in ``KnowledgeBase``'s order: the import has a stub of it."""
 
 
 @pytest.mark.asyncio
