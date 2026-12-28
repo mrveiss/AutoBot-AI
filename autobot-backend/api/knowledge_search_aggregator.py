@@ -49,10 +49,8 @@ from knowledge.graph_limits import GRAPH_MAX_OFFSET
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, is_quarantined_hash
 from knowledge.relations import relations_by_direction
 from knowledge.root_read import admin_read_audit
-from knowledge.search_filters import (
-    extract_user_context_from_request,
-    filter_search_results_by_permission,
-)
+from knowledge.search_filters import extract_user_context_from_request, filter_search_results_by_permission
+from knowledge.serving import is_servable
 from knowledge_factory import get_or_create_knowledge_base
 
 logger = get_logger(__name__)
@@ -128,8 +126,11 @@ async def _related_fact_is_accessible(
     same as a direct search result -- a relation is not an access grant; a quarantined one is withheld."""
     if not related_fact or is_quarantined_hash(related_fact):
         return False
+    metadata = _decode_fact_metadata(related_fact)
+    if not is_servable({**related_fact, "metadata": metadata}):  # a rejected or expired fact grounds nothing (#24060)
+        return False
     filtered = await filter_search_results_by_permission(
-        [{"id": related_fact.get("id"), "metadata": _decode_fact_metadata(related_fact)}],
+        [{"id": related_fact.get("id"), "metadata": metadata}],
         user_id=user_id,
         user_org_id=user_org_id,
         user_group_ids=user_group_ids,
@@ -206,17 +207,17 @@ async def _process_relations_for_citations(
         if not (relations.get("success") and relations.get("relations")):  # #16708: real key is "relations"
             continue
 
-        new = [rel for rel in relations["relations"][:2] if rel.get("to") is None or rel["to"] not in added]
-        if not new:
-            continue
-        added.update(rel.get("to") for rel in new)
-        context_parts.append("## Related Information\n")
-        for rel in new:
-            if await _related_fact_is_accessible(
-                rel.get("target_fact"), ownership_manager, user_id, user_org_id, user_group_ids, is_admin
-            ):
+        new, who = [], (ownership_manager, user_id, user_org_id, user_group_ids, is_admin)
+        for rel in relations["relations"]:  # two targets per fact, chosen after the read check
+            target, fact = rel.get("to") or id(rel), rel.get("target_fact")
+            if len(new) < 2 and target not in added and await _related_fact_is_accessible(fact, *who):
+                new.append(rel)
+                added.add(target)
+        if new:
+            context_parts.append("## Related Information\n")
+            for rel in new:
                 total_length = _build_relation_context(rel, total_length, max_length, context_parts)
-        context_parts.append("\n")
+            context_parts.append("\n")
     return total_length
 
 
@@ -286,12 +287,13 @@ async def _search_facts(
 
 
 async def _search_relations(
-    kb, result: dict, user_id: str, user_org_id: str | None, user_group_ids: List[str], is_admin: bool
+    kb, result: dict, user_id: str, user_org_id: str | None, user_group_ids: List[str], is_admin: bool, limit: int
 ) -> None:
     """Expand facts with graph relations (#620), those of every copy of a top text too (#24060)."""
     try:
         related_ids: Set[str] = set()
-        top_ids = [passages.hit_fact_id(f) for f in passages.one_place_per_text(result["facts"], 5)]
+        shown = passages.one_place_per_text(result["facts"], min(limit, 5))  # only facts of the page are expanded
+        top_ids = [passages.hit_fact_id(f) for f in shown]
 
         for seed in passages.copies_fact_ids(top_ids, result["facts"]):
             await _expand_fact_relations(
@@ -351,7 +353,7 @@ async def search(req: Request, body: SearchRequest, current_user: Dict = Depends
 
         # Expand with relations (Issue #620: uses helper)
         if "relations" in body.include_sources and body.expand_relations and kb is not None:
-            await _search_relations(kb, result, user_id, user_org_id, user_group_ids, is_admin)
+            await _search_relations(kb, result, user_id, user_org_id, user_group_ids, is_admin, body.limit)
 
         # Search documentation (Issue #620: uses helper)
         if "documentation" in body.include_sources and body.doc_results > 0:

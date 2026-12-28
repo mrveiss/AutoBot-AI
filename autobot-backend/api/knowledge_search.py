@@ -33,7 +33,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.partial_search import settle_search
 from constants.threshold_constants import CategoryDefaults
-from knowledge.identical_passages import fetch_size, one_place_in_answer, one_place_per_text
+from knowledge.identical_passages import fetch_size, one_per_stored_hit, one_place_in_answer, one_place_per_text
 from knowledge.root_read import admin_read_audit
 from knowledge.schemas import KnowledgeSearchResponse
 from knowledge.search_filters import (
@@ -353,7 +353,7 @@ async def _search_with_all_queries(
     is_admin: bool,
 ) -> List[Metadata]:
     """Search all reformulated queries (#281); results are filtered to what *user_id* may see (#16665)."""
-    all_results, seen_content, failure = [], set(), None
+    all_results, failure = [], None
 
     fetch = fetch_size(search_limit)
     for search_query in reformulated_queries:
@@ -365,11 +365,8 @@ async def _search_with_all_queries(
             else:
                 query_results = await kb_to_use.search(query=search_query, similarity_top_k=fetch)
 
-            # One entry per stored hit here; equal texts are folded after the read filter (#24060)
             for result in query_results:
-                content = result.get("content", "")
-                if content and (result.get("node_id"), content) not in seen_content:
-                    seen_content.add((result.get("node_id"), content))
+                if result.get("content", ""):
                     result["source_query"] = search_query
                     all_results.append(result)
 
@@ -377,7 +374,9 @@ async def _search_with_all_queries(
             logger.error("Search failed for query '%s': %s", search_query, e)
             failure = SearchFailedError("knowledge search failed")
 
-    all_results = settle_search(all_results, failure)  # #22373: every query failing is not "no results"
+    all_results = settle_search(
+        one_per_stored_hit(all_results), failure
+    )  # #22373: every query failing is not "no results"
     all_results = await _readable_fresh(all_results, kb_to_use, user_id, user_org_id, user_group_ids, is_admin)
     all_results.sort(key=lambda r: r.get("score") or 0, reverse=True)  # one order for every page (#24060)
     return one_place_per_text(all_results, search_limit, name_copies=True)

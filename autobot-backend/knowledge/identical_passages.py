@@ -15,6 +15,7 @@ they never do.
 
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, Iterable, List, Tuple
 
 from autobot_shared.partial_search import settle_search, was_degraded
@@ -63,10 +64,19 @@ def _text_key(hit: Dict[str, Any]) -> str:
 
 
 def _unnamed(hit: Dict[str, Any]) -> Dict[str, Any]:
-    """*hit* without a stored ``also_in``: it was not worked out for this reader."""
-    if ALSO_IN not in _metadata(hit):
+    """*hit* without a stored ``also_in``: it was not worked out for this reader.
+
+    A stored fact hash, as a graph relation returns it, holds its metadata as a JSON string.
+    """
+    stored = hit.get("metadata")
+    try:
+        found = json.loads(stored) if isinstance(stored, str) else stored
+    except ValueError:
         return hit
-    return {**hit, "metadata": {key: value for key, value in _metadata(hit).items() if key != ALSO_IN}}
+    if not isinstance(found, dict) or ALSO_IN not in found:
+        return hit
+    kept = {key: value for key, value in found.items() if key != ALSO_IN}
+    return {**hit, "metadata": json.dumps(kept, ensure_ascii=False) if isinstance(stored, str) else kept}
 
 
 def _naming(hit: Dict[str, Any], copies: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -163,19 +173,28 @@ def same_fact(first: Dict[str, Any] | None, second: Dict[str, Any] | None) -> bo
     return bool(found) and found == (second or {}).get("fact_id")
 
 
-def hybrid_merge_key(result: Any) -> Tuple[Any, str]:
-    """``(fact id, opening words)``, or the whole text without an id: two facts stay apart until the read filter."""
-    found = (result.metadata or {}).get("fact_id")
-    return found, result.content[:100] if found else result.content
+def one_per_stored_hit(hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """*hits* with one entry for each passage of each fact, the best scored; safe before the read filter.
+
+    Before that filter only hits of one fact id are merged: equal texts of two facts may have different readers.
+    """
+    best: Dict[object, Dict[str, Any]] = {}
+    for hit in hits:
+        found = hit_fact_id(hit)
+        key = (found, _text_key(hit)) if found else id(hit)
+        if key not in best or (hit.get("score") or 0) > (best[key].get("score") or 0):
+            best[key] = hit
+    return list(best.values())
 
 
-def hybrid_match(merged: Dict[tuple, Any], result: Any) -> tuple:
-    """The key of *merged* for *result*; when a search leg carries no fact id, only the identical text joins."""
-    key = found, _ = hybrid_merge_key(result)
-    if key in merged:
-        return key
-    same = (k for k, other in merged.items() if other.content == result.content and not (found and k[0]))
-    return next(same, key)
+def hybrid_merge_key(result: Any) -> Tuple[str, str]:
+    """``(fact, whole text)`` of a ranked hit: the two search legs merge one passage of one fact, nothing else.
+
+    A hit without a fact id is the same hit only when its metadata, which decides who reads it, is the same too.
+    """
+    metadata = result.metadata or {}
+    found = metadata.get("fact_id") or repr(sorted(metadata.items()))
+    return str(found), _text_key({"content": result.content})
 
 
 def copies_fact_ids(fact_ids: Iterable[str | None], hits: List[Dict[str, Any]]) -> List[str]:

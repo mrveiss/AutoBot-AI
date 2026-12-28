@@ -32,7 +32,7 @@ from constants.model_constants import model_config
 from constants.threshold_constants import CategoryDefaults
 from constants.ttl_constants import TTL_5_MINUTES
 from knowledge.chunk_identity import resolve_chunk_id
-from knowledge.identical_passages import hybrid_match, hybrid_merge_key, same_fact
+from knowledge.identical_passages import hybrid_merge_key, same_fact
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.query_term_replace import replace_whole_word
 from knowledge.search_components.bm25 import BM25Scorer
@@ -516,15 +516,15 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
     ) -> List[RankedResult]:
         """Combine semantic and keyword results with hybrid scoring."""
 
-        # Create a mapping by content to combine scores
-        result_map = {}
+        result_map = {}  # one entry per passage of a fact (#24060)
 
         for result in semantic_results:
-            result_map[hybrid_merge_key(result)] = result
+            kept = result_map.setdefault(hybrid_merge_key(result), result)
+            kept.semantic_score = max(kept.semantic_score, result.semantic_score)
 
         # Merge keyword results
         for result in keyword_results:
-            key = hybrid_match(result_map, result)
+            key = hybrid_merge_key(result)
 
             if key in result_map:
                 # Combine scores
@@ -872,7 +872,7 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
                 eq_keyword = self._perform_keyword_search(eq, all_facts)
                 eq_combined = self._combine_hybrid_results(eq_semantic, eq_keyword)
                 for result in eq_combined:
-                    key = hybrid_match(seen, result)
+                    key = hybrid_merge_key(result)
                     if key not in seen:
                         hybrid_results.append(result)
                         seen[key] = result

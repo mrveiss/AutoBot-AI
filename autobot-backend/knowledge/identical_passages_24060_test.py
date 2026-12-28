@@ -38,7 +38,7 @@ from knowledge.write_scope import guard_caller_metadata
 from mcp_server.autobot_server import AutoBotMCPServer
 from services.knowledge.service import ChatKnowledgeService
 from services.rag_service import RAGService
-from services.rag_visibility import one_place_ranked
+from services.rag_visibility import filter_ranked, one_place_ranked
 from tools.tool_registry import ToolRegistry
 
 SAME = "Restart the worker after changing the queue name."
@@ -164,6 +164,42 @@ async def test_a_very_large_offset_asks_for_no_more_than_the_ceiling():
 
     asked = [call.kwargs.get("similarity_top_k") or call.kwargs.get("limit") for call in kb.search.await_args_list]
     assert asked == [SEARCH_FETCH_CEILING, SEARCH_FETCH_CEILING]
+
+
+def _reformulated(*queries: str):
+    return (
+        patch("api.knowledge_search._check_empty_kb_for_rag", AsyncMock(return_value=None)),
+        patch("api.knowledge_search._reformulate_query_if_requested", AsyncMock(return_value=list(queries))),
+        patch("api.knowledge_search._process_with_rag_agent", AsyncMock(side_effect=lambda _q, hits, *_: hits)),
+    )
+
+
+@pytest.mark.parametrize("node_id", ["shared", None])
+@pytest.mark.asyncio
+async def test_an_unreadable_hit_does_not_take_a_readable_one_of_the_same_node(node_id):
+    secret, mine = _hit("secret", owner="bob"), _hit("a")
+    secret["node_id"] = mine["node_id"] = node_id
+    empty_check, reformulate, agent = _reformulated("queue")
+
+    with empty_check, reformulate, agent:
+        got = await _rag_search(SearchRequest(query="queue"), _kb(secret, mine), "alice", None, [], False)
+
+    assert [hit["metadata"]["document_id"] for hit in got] == ["a"]
+
+
+@pytest.mark.asyncio
+async def test_a_later_better_score_of_the_same_hit_passes_the_minimum():
+    low, high = _hit("a"), _hit("a")
+    low["score"], high["score"] = 0.2, 0.9
+    kb = _kb()
+    kb.search.side_effect = [[low], [high]]
+    empty_check, reformulate, agent = _reformulated("q1", "q2")
+
+    with empty_check, reformulate, agent:
+        request = SearchRequest(query="queue", min_score=0.5, reformulate_query=True)
+        got = await _rag_search(request, kb, "alice", None, [], False)
+
+    assert [hit["score"] for hit in got] == [0.9]
 
 
 @pytest.mark.asyncio
@@ -430,23 +466,45 @@ def test_only_a_facts_own_near_duplicate_is_dropped_before_the_read_filter():
     assert len(_optimizer()._diversify_results(one_fact)) == 1
 
 
-def test_hybrid_merging_joins_a_fact_and_keeps_equal_texts_of_two_facts():
-    bare = RankedResult(SAME, {}, 0.0, 0.7, 0.0, 1, "")
-
-    joined = _optimizer()._combine_hybrid_results([_ranked(_hit("a"))], [bare])
+def test_hybrid_merging_joins_one_passage_of_one_fact_only():
+    twice = _optimizer()._combine_hybrid_results([_ranked(_hit("a"))], [_ranked(_hit("a"))])
     apart = _optimizer()._combine_hybrid_results([_ranked(_hit("a"))], [_ranked(_hit("b"))])
 
-    assert len(joined) == 1 and len(apart) == 2
+    assert len(twice) == 1 and len(apart) == 2
 
 
-def test_without_fact_ids_only_the_identical_text_is_joined():
-    opening = "x" * 100
-    meaning = RankedResult(opening + " first", {}, 0.9, 0.0, 0.9, 1, "")
-    other = RankedResult(opening + " second", {}, 0.0, 0.7, 0.0, 1, "")
-    again = RankedResult(opening + " first", {}, 0.0, 0.7, 0.0, 1, "")
+@pytest.mark.asyncio
+async def test_an_unreadable_semantic_hit_does_not_take_a_readable_keyword_hit():
+    private = RankedResult(SAME, {"fact_id": "p", "owner_id": "bob", "visibility": "private"}, 0.9, 0.0, 0.9, 1, "")
+    readable = RankedResult(SAME, {"owner_id": "alice", "visibility": "private"}, 0.0, 0.7, 0.0, 1, "")
 
-    assert len(_optimizer()._combine_hybrid_results([meaning], [other])) == 2
-    assert len(_optimizer()._combine_hybrid_results([meaning], [again])) == 1
+    combined = _optimizer()._combine_hybrid_results([private], [readable])
+    kept = await filter_ranked(combined, kb_principal({"user_id": "alice"}), KnowledgeOwnership(None))
+
+    assert [result.metadata["owner_id"] for result in kept] == ["alice"]
+
+
+def test_two_passages_of_one_fact_with_the_same_opening_stay_two():
+    about, opening = {"fact_id": "f"}, "x" * 100
+    first = RankedResult(opening + " first", about, 0.9, 0.0, 0.9, 1, "")
+    second = RankedResult(opening + " second", about, 0.8, 0.0, 0.8, 2, "")
+
+    assert len(_optimizer()._combine_hybrid_results([first, second], [])) == 2
+
+
+def test_a_passage_found_twice_keeps_its_best_score():
+    best = RankedResult(SAME, {"fact_id": "f"}, 0.9, 0.0, 0.0, 1, "")
+    worse = RankedResult(SAME, {"fact_id": "f"}, 0.2, 0.0, 0.0, 2, "")
+
+    [kept] = _optimizer()._combine_hybrid_results([best, worse], [])
+
+    assert kept.semantic_score == 0.9
+
+
+def test_a_hit_without_a_fact_id_is_joined_only_to_one_with_the_same_metadata():
+    bare = [RankedResult(SAME, {}, 0.9, 0.0, 0.0, 1, ""), RankedResult(SAME, {}, 0.0, 0.7, 0.0, 1, "")]
+
+    assert len(_optimizer()._combine_hybrid_results(bare[:1], bare[1:])) == 1
 
 
 @pytest.mark.asyncio
