@@ -1,0 +1,98 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The daily knowledge backup goes on after the last day of a month (#24077).
+
+The next run was found by adding one to the day of the month. On the 31st that raised, outside the
+loop's ``try``: the task ended, and no backup ran again until the backend was restarted, while the
+status went on saying "running".
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+
+import pytest
+
+from backup import scheduler as module
+from backup.scheduler import BackupScheduler
+
+
+def _utc(*parts: int) -> datetime:
+    return datetime(*parts, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    "now, expected",
+    [
+        (_utc(2026, 12, 28, 1, 59), _utc(2026, 12, 28, 2)),
+        (_utc(2026, 12, 28, 2, 0), _utc(2026, 12, 29, 2)),
+        (_utc(2026, 11, 30, 2, 5), _utc(2026, 12, 1, 2)),
+        (_utc(2026, 12, 31, 23, 59), _utc(2027, 1, 1, 2)),
+        (_utc(2028, 2, 28, 3), _utc(2028, 2, 29, 2)),
+    ],
+)
+def test_the_next_run_is_the_next_time_the_clock_shows_the_hour(now: datetime, expected: datetime) -> None:
+    assert module._next_run(now, 2) == expected
+    assert module._seconds_until_hour(now, 2) == (expected - now).total_seconds()
+
+
+class _LastDayOfTheMonth(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return _utc(2026, 12, 31, 2, 0, 7)
+
+
+async def test_the_loop_and_the_status_work_on_the_last_day_of_a_month(monkeypatch) -> None:
+    waits: list[float] = []
+    ran = asyncio.Event()
+
+    async def _sleep(seconds: float) -> None:
+        waits.append(seconds)
+        if len(waits) > 1:
+            await asyncio.Event().wait()  # the second wait is the one after a run: stay in it
+
+    async def _run_backup(self: BackupScheduler) -> None:
+        ran.set()
+
+    monkeypatch.setattr(module, "datetime", _LastDayOfTheMonth)
+    monkeypatch.setattr(module.asyncio, "sleep", _sleep)
+    monkeypatch.setattr(BackupScheduler, "_run_backup", _run_backup)
+    scheduler = BackupScheduler()
+    scheduler._schedule_hour = 2
+    await scheduler.start()
+    await asyncio.wait_for(ran.wait(), timeout=5)
+
+    status = scheduler.get_status()
+    assert (status["status"], status["next_run_at"]) == ("running", "2027-01-01T02:00:00+00:00")
+    await scheduler.stop()
+    assert waits[0] == 24 * 3600 - 7
+    assert scheduler.get_status()["status"] == "stopped"
+
+
+async def test_a_loop_that_died_is_not_running(monkeypatch) -> None:
+    async def _dies(self: BackupScheduler) -> None:
+        return None
+
+    monkeypatch.setattr(BackupScheduler, "_loop", _dies)
+    scheduler = BackupScheduler()
+    await scheduler.start()
+    await scheduler._task
+    assert scheduler.get_status()["status"] == "stopped"
+
+
+async def test_the_time_and_the_result_are_of_the_same_run(monkeypatch) -> None:
+    import knowledge._composed as composed
+
+    async def _no_knowledge_base():
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(composed, "get_knowledge_base", _no_knowledge_base)
+    scheduler = BackupScheduler()
+    assert scheduler.get_status()["last_backup_at"] is None
+    await scheduler._run_backup()
+    status = scheduler.get_status()
+    assert status["last_backup_at"] is not None
+    assert status["last_backup_result"]["status"] == "error"

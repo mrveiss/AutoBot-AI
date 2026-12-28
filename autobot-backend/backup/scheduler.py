@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
@@ -84,12 +84,11 @@ class BackupScheduler:
         logger.info("BackupScheduler stopped")
 
     def get_status(self) -> Dict[str, Any]:
-        now = datetime.now(tz=timezone.utc)
-        next_run = now.replace(hour=self._schedule_hour, minute=0, second=0, microsecond=0)
-        if next_run <= now:
-            next_run = next_run.replace(day=next_run.day + 1)
+        next_run = _next_run(datetime.now(tz=timezone.utc), self._schedule_hour)
+        # The task, not the flag: a loop that died stayed "running" until the backend was restarted (#24077)
+        alive = self._task is not None and not self._task.done()
         return {
-            "status": "running" if self._running else "stopped",
+            "status": "running" if alive else "stopped",
             "schedule_hour_utc": self._schedule_hour,
             "last_backup_at": self._last_backup_at.isoformat() if self._last_backup_at else None,
             "last_backup_result": self._last_backup_result,
@@ -116,19 +115,21 @@ class BackupScheduler:
 
             kb = await get_knowledge_base()
             result = await kb.create_backup()
-            self._last_backup_at = datetime.now(tz=timezone.utc)
             self._last_backup_result = result
             status = result.get("status", "unknown")
             logger.info("BackupScheduler: backup completed with status=%s", status)
         except Exception as exc:
             logger.error("BackupScheduler: backup failed: %s", exc)
             self._last_backup_result = {"status": "error", "message": str(exc)}
+        self._last_backup_at = datetime.now(tz=timezone.utc)  # of this run, also when it failed
+
+
+def _next_run(now: datetime, target_hour: int) -> datetime:
+    """The next *target_hour*:00 UTC after *now*: today, else tomorrow, also across a month or a year (#24077)."""
+    today = now.replace(hour=target_hour, minute=0, second=0, microsecond=0)
+    return today if today > now else today + timedelta(days=1)
 
 
 def _seconds_until_hour(now: datetime, target_hour: int) -> float:
     """Return seconds from *now* until the next occurrence of *target_hour*:00 UTC."""
-    next_run = now.replace(hour=target_hour, minute=0, second=0, microsecond=0)
-    if next_run <= now:
-        # Already past today's slot — schedule for tomorrow.
-        next_run = next_run.replace(day=next_run.day + 1)
-    return max((next_run - now).total_seconds(), 1.0)
+    return max((_next_run(now, target_hour) - now).total_seconds(), 1.0)
