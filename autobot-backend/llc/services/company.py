@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
+from autobot_shared.user_management.organization_service import OrganizationDeletionRefusedError
 from llc.models.company import CompanyCreate, CompanyTreeNode, CompanyUpdate
 from llc.models.contact import LLCContact
 from llc.models.enums import LLCCompanyStatus
@@ -65,8 +66,10 @@ class CompanyIssuePrefixConflictError(Exception):
     """Raised when the requested issue_prefix is already taken."""
 
 
-class CompanyHasChildrenError(Exception):
+class CompanyHasChildrenError(OrganizationDeletionRefusedError):
     """Raised when attempting to delete a company that still has active child companies."""
+
+    public_detail = "This organization has active child companies. Move or delete them first."
 
 
 class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
@@ -337,21 +340,15 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
         )
         return list(result.scalars().all())
 
-    async def delete(self, company_id: uuid.UUID, actor_user_id: Optional[str] = None) -> None:
-        """Soft-delete a company.
+    async def prepare_deletion(self, company_id: uuid.UUID, actor_user_id: Optional[str] = None) -> Organization:
+        """Everything a deletion of the company needs besides the row itself, whichever route deletes it (#24103).
 
         Raises CompanyHasChildrenError when active child companies exist, preventing
         orphaned children that ON DELETE SET NULL cannot handle for soft-deletes.
 
-        #13969 review M2: the company itself is soft-deleted (``deleted_at``),
-        but its contacts are pure PII with their own "deletion removes PII"
-        acceptance criterion — a soft-deleted company must not leave every
-        contact's name/email/phone/notes sitting at rest forever, unreachable
-        by any UI path (every listing filters ``deleted_at.is_(None)``). This
-        purges the company's ``llc_contacts`` rows in the same transaction,
-        rather than the more complex option of reassigning them elsewhere,
-        which is a product decision (tracked as #13998) this method should
-        not make unilaterally.
+        #13969 review M2: the company's contacts are pure PII with their own "deletion removes PII" criterion. No
+        listing shows those of a soft-deleted company, so they must not sit at rest forever: they go in the same
+        transaction. Reassigning them instead is a product decision (#13998).
         """
         org = await self._get_or_404(company_id, for_update=True)  # serialises with a heartbeat enable (#15907)
         children = await self.list_children(company_id)
@@ -360,9 +357,14 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
                 f"Company {company_id} has {len(children)} active child company(s); "
                 "re-parent or delete children before deleting the parent"
             )
-        org.soft_delete()
         await CompanyCEOService().stop_company_heartbeats(self.session, company_id, actor_user_id)
         await self.session.execute(sa_delete(LLCContact).where(LLCContact.company_id == company_id))
+        return org
+
+    async def delete(self, company_id: uuid.UUID, actor_user_id: Optional[str] = None) -> None:
+        """Soft-delete a company; see :meth:`prepare_deletion` for what goes with it and what refuses it."""
+        org = await self.prepare_deletion(company_id, actor_user_id)
+        org.soft_delete()
         await self.session.flush()
         logger.info("LLC company soft-deleted: %s (id=%s), its contacts purged, heartbeats off", org.name, org.id)
 

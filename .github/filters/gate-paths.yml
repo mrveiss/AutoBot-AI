@@ -58,6 +58,7 @@ migrations:
   - 'autobot_shared/log_flood.py'  # #23781
   - 'autobot_shared/logging_manager.py'
   - 'autobot-backend/user_management/config.py'
+  - 'autobot-backend/user_management/services/organization_service.py'  # #24103
   # #17219: the model and row builder the chain test inserts through
   - 'autobot_shared/user_management/**'
   # #22820: the shared ORM models the backend models subclass (OrganizationCore, UserCore, Base)
