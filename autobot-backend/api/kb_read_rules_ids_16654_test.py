@@ -124,3 +124,6 @@ async def test_organisation_statistics_count_readable_facts(user, facts):
 
     assert answer.total_facts == len(facts)
     assert answer.user_count == len(facts)
+    assert sorted((top["user_id"], top["count"]) for top in answer.top_contributors) == [
+        (FACTS[key]["metadata"]["owner_id"], 1) for key in facts
+    ]

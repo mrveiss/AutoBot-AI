@@ -15,7 +15,7 @@ import base64
 import importlib
 import json
 import os
-import subprocess  # nosec B404
+import subprocess  # nosec B404  # runs this interpreter with a fixed script
 import sys
 import tempfile
 from contextlib import contextmanager

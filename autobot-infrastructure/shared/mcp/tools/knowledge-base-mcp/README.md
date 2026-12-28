@@ -13,7 +13,7 @@ A true Model Context Protocol (MCP) server that provides direct access to AutoBo
 ## Installation
 
 ```bash
-cd mcp-tools/knowledge-base-mcp
+cd autobot-infrastructure/shared/mcp/tools/knowledge-base-mcp
 pip install -e .
 ```
 
@@ -29,7 +29,7 @@ Add to your Claude configuration (`~/.claude.json` or project `.claude/settings.
     "autobot-knowledge": {
       "command": "python",
       "args": ["-m", "autobot_knowledge_mcp.server"],
-      "cwd": "mcp-tools/knowledge-base-mcp",
+      "cwd": "autobot-infrastructure/shared/mcp/tools/knowledge-base-mcp",
       "env": {
         "AUTOBOT_BACKEND_HOST": "<backend-host>",
         "AUTOBOT_BACKEND_PORT": "8001"
@@ -99,7 +99,7 @@ print(f"Documents: {stats.total_documents}")
 |----------|---------|-------------|
 | `AUTOBOT_BACKEND_HOST` | `127.0.0.1` | AutoBot backend API host |
 | `AUTOBOT_BACKEND_PORT` | `8001` | AutoBot backend API port |
-| `AUTOBOT_KB_TIMEOUT` | `30` | Request timeout in seconds |
+| `AUTOBOT_KB_TIMEOUT` | `30` | Request timeout in seconds, 1 to 300 |
 
 ## Architecture
 

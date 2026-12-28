@@ -82,6 +82,10 @@ def test_only_a_request_that_may_have_been_sent_may_have_run(error: BaseExceptio
     assert bridge_call_failure("git_mcp", error).get("may_have_run", False) is lost
 
 
+def test_a_failed_bridge_request_answers_with_its_kind_and_not_its_text() -> None:
+    assert bridge_call_failure("git_mcp", ValueError("inner text"))["result"] == "Bridge call failed: ValueError"
+
+
 @pytest.mark.asyncio
 async def test_a_worker_that_does_not_answer_says_the_call_may_have_run() -> None:
     client = IsolatedBridgeClient("filesystem_mcp", policy_for("filesystem_mcp"))

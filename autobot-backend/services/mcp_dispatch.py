@@ -35,6 +35,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.node_proxy import key_headers
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
 from services.mcp_admin_access import bridge_call_failure, record_admin_tool, recorded_call, role_for_dispatch
 from services.mcp_approval_grant import grant_headers, grant_refusal
@@ -538,7 +539,7 @@ class MCPDispatcher:
                 "MCPDispatcher: error calling %s via %s: %s",
                 tool_name,
                 bridge,
-                exc,
+                describe_failure(exc),
             )
             return bridge_call_failure(bridge, exc)
 

@@ -170,6 +170,15 @@ async def _stored_cost(session: AsyncSession, agent_id: str, company_id: str, ke
     return None if cost is None else Decimal(str(cost))
 
 
+async def _cost_when_priced(model: str, agent_id: str, tokens_in: int, tokens_out: int) -> Decimal:
+    """``_cost_of``, reading the price list first if this worker has none yet: the event comes only once (#24192)."""
+    if not is_local_model(model):
+        from llm_shared.pricing.sync_cache import refresh_if_cold  # noqa: PLC0415 -- deferred as in _cost_of
+
+        await refresh_if_cold()
+    return _cost_of(model, agent_id, tokens_in, tokens_out)
+
+
 def _cost_of(model: str, agent_id: str, tokens_in: int, tokens_out: int) -> Decimal:
     """Dollar cost of one call; ``UnpricedModel`` if it cannot be priced (moved out of ``ingest_cost_event``)."""
     if is_local_model(model):
@@ -373,7 +382,7 @@ class BudgetService(LLCServiceBase):
         that rolls back on the exception does not lose spend that really happened
         (#20202). Raises UnpricedModel if the model is neither local nor in the live catalogue.
         """
-        cost = _cost_of(model, agent_id, tokens_in, tokens_out) if bill_dollars else Decimal("0")
+        cost = await _cost_when_priced(model, agent_id, tokens_in, tokens_out) if bill_dollars else Decimal("0")
 
         total_tokens = tokens_in + tokens_out
         await _record_event(

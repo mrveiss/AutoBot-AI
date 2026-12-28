@@ -129,8 +129,8 @@ def _lost_after_sending(exc: BaseException) -> bool:
 
 
 def bridge_call_failure(bridge: str, exc: BaseException) -> dict:
-    """The dispatch result of a bridge request that raised *exc*."""
-    message = f"Bridge call failed: {str(exc) or type(exc).__name__}"
+    """The dispatch result of a bridge request that raised *exc*: its kind, never its text."""
+    message = f"Bridge call failed: {type(exc).__name__}"
     failed = {"success": False, "result": message, "bridge": bridge}
     if not _lost_after_sending(exc):
         return failed

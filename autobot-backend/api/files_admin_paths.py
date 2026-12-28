@@ -16,7 +16,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from api.files_admin_key_material import holds_key_material
+from autobot_shared.key_material import holds_key_material
 from autobot_shared.log_dir import resolve_logs_dir
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_file_names import is_secret_file_name

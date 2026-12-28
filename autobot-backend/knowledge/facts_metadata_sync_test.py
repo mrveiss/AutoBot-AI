@@ -143,7 +143,7 @@ async def test_rows_that_only_name_the_fact_as_a_document_count_as_not_written(p
     kb = _KB({"visibility": "system"})
     named = {"ids": ["uuid-1"], "metadatas": [{"document_id": "fact-1"}]}
     own = {"ids": proven, "metadatas": [{"fact_id": "fact-1"} for _ in proven]}
-    kb.vector_store._collection.get.side_effect = lambda ids=None, where=None, include=None: (
+    kb.vector_store._collection.get.side_effect = lambda ids=None, where=None, **_: (
         named if where and "$or" in where else own
     )
 

@@ -1260,10 +1260,10 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             if _fact_is_protected(meta):
                 continue
             try:
-                quality = float(meta.get("quality_score", 0.0) or 0.0)
+                quality = float(meta["quality_score"])  # none when the stored metadata could not be read
                 access = int(meta.get("access_count", 0) or 0)
-            except (TypeError, ValueError):
-                continue  # unparseable usage -> keep (fail-safe)
+            except (KeyError, TypeError, ValueError):
+                continue  # unknown or unparseable usage -> keep (fail-safe)
             if access != 0 or quality >= quality_floor:
                 continue
             created = _parse_iso(fact.get("timestamp") or meta.get("timestamp"))
@@ -1325,10 +1325,10 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             )
             return {"scanned": 0, "candidates": 0, "pruned": 0, "remaining": 0, "dry_run": dry_run, "epoch_unset": True}
         try:
-            facts = await self.get_all_facts(limit=_FACTS_PRUNE_SCAN_LIMIT)
+            facts = await self.get_all_facts(limit=_FACTS_PRUNE_SCAN_LIMIT, raise_on_error=True)
         except Exception as exc:
             logger.warning("consolidate_facts: scan failed (non-fatal): %s", exc)
-            return {"scanned": 0, "candidates": 0, "pruned": 0, "remaining": 0, "dry_run": dry_run}
+            return {"scanned": 0, "candidates": 0, "pruned": 0, "remaining": 0, "dry_run": dry_run, "scan_failed": True}
 
         candidate_details = self._prune_candidate_details(facts, quality_floor, cutoff, epoch)
         candidates = [c["fact_id"] for c in candidate_details]
@@ -1399,7 +1399,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         that flattened differently is how two views of the same fact come to
         disagree.
         """
-        facts = await self.get_all_facts(limit=limit)
+        facts = await self.get_all_facts(limit=limit, raise_on_error=True)
         flattened: List[Dict[str, Any]] = []
         for fact in facts:
             meta = fact.get("metadata") or {}
