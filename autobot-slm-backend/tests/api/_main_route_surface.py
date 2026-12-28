@@ -24,7 +24,8 @@ from __future__ import annotations
 import ast
 import re
 from collections import Counter
-from pathlib import Path
+
+from autobot_shared.paths import project_root
 
 _HTTP_VERB_DECORATORS = {
     "get",
@@ -44,7 +45,7 @@ _HTTP_VERB_DECORATORS = {
 _ADD_ROUTE_METHODS = {"add_api_route", "add_api_websocket_route", "add_route", "add_websocket_route"}
 #: ``app.<name>(path_or_host, sub_app)``: grafts a whole application.
 _SUB_APP_METHODS = {"mount", "host"}
-_BACKEND_ROOT = Path(__file__).resolve().parents[2]
+_BACKEND_ROOT = project_root() / "autobot-slm-backend"
 #: Imported functions that take the application and put no route on it: they set handlers and middleware.
 _ADDS_NO_ROUTE = {"register_validation_error_handlers", "install_middleware"}
 #: Attributes ``main.py`` reads that share a route-adding method's name; ``settings`` is the configuration.
