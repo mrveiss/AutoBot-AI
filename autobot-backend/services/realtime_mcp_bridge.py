@@ -268,16 +268,14 @@ class RealtimeMCPBridge:
         (GH#8605: user override → role default → global env).
 
         The handshake puts this list into the Realtime session (#23707), and a
-        tool call is checked against it.
+        tool call is checked against it. When the user's voice tool set cannot
+        be read this raises, so no tools are offered and none runs.
         """
         bundle = self._bundle
         if user_id is not None:
-            try:
-                from api.redis_mcp.rbac import resolve_bundle_for_user  # noqa: PLC0415
+            from api.redis_mcp.rbac import resolve_bundle_for_user  # noqa: PLC0415
 
-                bundle, _ = await resolve_bundle_for_user(user_id, role=role)
-            except Exception:
-                logger.debug("list_realtime_tools: bundle resolution failed, using default")
+            bundle, _ = await resolve_bundle_for_user(user_id, role=role)
 
         all_tools = await self._discover_tools()
         filter_tools_for_bundle = _get_filter_tools_for_bundle()
