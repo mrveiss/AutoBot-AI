@@ -16,16 +16,16 @@ const file = (name: string, type = '', size = 1): File => {
   return made
 }
 
-function drag(target: Element, type: string, files: File[] = [], types = ['Files']) {
+function drag(target: Element, type: string, files: File[] = [], types = ['Files'], relatedTarget: Element | null = null) {
   const event = new Event(type, { bubbles: true, cancelable: true })
   const dataTransfer = { types, files, dropEffect: 'none' }
-  Object.assign(event, { dataTransfer })
+  Object.assign(event, { dataTransfer, relatedTarget })
   target.dispatchEvent(event)
   return { prevented: event.defaultPrevented, dropEffect: dataTransfer.dropEffect }
 }
 
 let wrapper: VueWrapper
-const TEXTS = { title: 'Drop files here', activeTitle: 'Release to add', hint: 'CSV up to 5 bytes', browseLabel: 'Browse files' }
+const TEXTS = { title: 'Drop files here', activeTitle: 'Release to add', hint: 'CSV up to 5 bytes', browseLabel: 'Browse files', refusalText: () => 'refused' }
 
 function render(props: Record<string, unknown> = {}) {
   wrapper = mount(BaseDropZone, {
@@ -73,6 +73,15 @@ describe('which drags count', () => {
     await nextTick()
     expect(prompt().exists()).toBe(true)
     drag(child, 'dragleave')
+    await nextTick()
+    expect(prompt().exists()).toBe(false)
+  })
+
+  it('ends when the pointer goes outside, also after a child was removed under it', async () => {
+    render({ variant: 'overlay' })
+    drag(root(), 'dragenter')
+    drag(wrapper.get('.child').element, 'dragenter') // and this child never says it was left
+    drag(root(), 'dragleave', [], ['Files'], document.body)
     await nextTick()
     expect(prompt().exists()).toBe(false)
   })
@@ -192,7 +201,8 @@ describe('states', () => {
     expect(wrapper.attributes('role')).toBe('group')
     expect(textOf(wrapper.attributes('aria-labelledby'))).toEqual(['Drop files here'])
     expect(textOf(wrapper.get('button').attributes('aria-describedby'))).toEqual(['CSV up to 5 bytes', 'The upload failed'])
-    expect(wrapper.get('[role="alert"]').text()).toBe('The upload failed')
+    expect(wrapper.get('[data-slot="drop-zone-error"]').text()).toBe('The upload failed')
+    expect(said()).toBe('The upload failed')
   })
 
   it('announces the drag and each refused file', async () => {

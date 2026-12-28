@@ -36,10 +36,10 @@ const props = withDefaults(
     multiple?: boolean
     disabled?: boolean
     compact?: boolean
-    /** What went wrong, in words; shown in the `panel`. */
+    /** What went wrong, in words; shown in the `panel` only: an overlay's host has its own place for it. */
     error?: string
     /** One refused file in words, for the screen reader. */
-    refusalText?: (refusal: FileRefusal) => string
+    refusalText: (refusal: FileRefusal) => string
   }>(),
   { variant: 'panel', multiple: true, disabled: false, compact: false },
 )
@@ -56,14 +56,15 @@ const { fileInput, isOver, dropHandlers, onPick, open } = useFileDrop({
   onFiles: (files) => emit('files', files),
   onRefused: (refusals) => {
     emit('refused', refusals)
-    const { refusalText } = props
-    if (refusalText) announce(refusals.map((refusal) => refusalText(refusal)).join(' '))
+    announce(refusals.map((refusal) => props.refusalText(refusal)).join(' '))
   },
 })
 
 const isPanel = computed(() => props.variant === 'panel')
 const shownTitle = computed(() => (isOver.value && props.activeTitle) || props.title)
 watch(isOver, (over) => { if (over) announce(shownTitle.value) })
+// Through the live region that is already there: an alert that appears together with its text is not read by all readers
+watch(() => isPanel.value && props.error, (error) => { if (error) announce(error, 'assertive') }, { immediate: true })
 
 const id = useId()
 const describedBy = computed(
@@ -92,7 +93,7 @@ defineExpose({ open })
       <BaseButton v-if="isPanel" variant="secondary" size="sm" :disabled="disabled" :aria-describedby="describedBy" @click="open">
         {{ browseLabel }}
       </BaseButton>
-      <span v-if="isPanel && error" :id="`${id}-error`" data-slot="drop-zone-error" role="alert">{{ error }}</span>
+      <span v-if="isPanel && error" :id="`${id}-error`" data-slot="drop-zone-error">{{ error }}</span>
     </div>
     <input ref="fileInput" type="file" hidden :accept="accept" :multiple="multiple" :disabled="disabled" @change="onPick" />
   </div>

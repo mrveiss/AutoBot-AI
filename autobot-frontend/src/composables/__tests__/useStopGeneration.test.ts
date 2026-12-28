@@ -9,6 +9,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
 const { post } = vi.hoisted(() => ({ post: vi.fn() }))
@@ -51,5 +52,20 @@ describe('useStopGeneration (#17829)', () => {
     const { stop, failed } = useStopGeneration()
     expect(await stop()).toBe(false)
     expect(failed.value).toBe(true)
+  })
+
+  it.each([
+    ['the reply ends', () => useChatStore().setTyping(false)],
+    ['another chat opens', () => useChatStore().createNewSession('t', 'session-other')],
+  ])('forgets the failure when %s: it is about that one reply', async (_when, happen) => {
+    post.mockRejectedValue(new Error('HTTP 500'))
+    useChatStore().createNewSession('t', 'session-fail')
+    useChatStore().setTyping(true)
+    const { stop, failed } = useStopGeneration()
+    await stop()
+    expect(failed.value).toBe(true)
+    happen()
+    await nextTick()
+    expect(failed.value).toBe(false)
   })
 })

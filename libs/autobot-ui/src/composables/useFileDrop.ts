@@ -85,7 +85,12 @@ export function useFileDrop(options: UseFileDropOptions) {
   }
 
   function onDragleave(event: DragEvent): void {
-    if (carriesFiles(event)) depth.value = Math.max(0, depth.value - 1)
+    if (!carriesFiles(event)) return
+    // Entering something outside ends it, also when a child was removed under the pointer and never said it was left.
+    // Without a related target (the pointer left the window, or an older browser) only the count knows.
+    const entered = event.relatedTarget
+    const outside = entered instanceof Node && !(event.currentTarget as Node).contains(entered)
+    depth.value = outside ? 0 : Math.max(0, depth.value - 1)
   }
 
   function onDrop(event: DragEvent): void {

@@ -24,7 +24,7 @@
       :class="isInputFocused ? 'border-[var(--aui-color-border-strong)] ring-1 ring-[var(--aui-color-focus-ring)]' : 'border-[var(--aui-color-border)]'"
       @files="uploadFiles"
       @refused="showRefused"
-      @keydown="stopOnEscape"
+      @keydown.esc="onEscape"
     >
       <template #icon><Icon name="upload" size="lg" /></template>
       <label for="chat-message-input" class="sr-only">{{ $t('chat.input.chatMessage') }}</label>
@@ -60,6 +60,7 @@
       <div class="flex flex-wrap items-center gap-2 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:[scrollbar-width:none]">
         <ChatComposerActions
           :disabled="isDisabled"
+          :streaming="isStreaming"
           :voice-recording="isVoiceRecording"
           :image-generating="imageGenerating"
           :emoji-open="showEmojiPicker"
@@ -100,6 +101,7 @@
           :queue-length="messageQueueLength"
           @send="sendMessage"
           @stop="stop"
+          @unavailable="focusInput"
         />
       </div>
     </BaseDropZone>
@@ -161,7 +163,7 @@ import { useChatKnowledge } from '@/composables/chat/useChatKnowledge'
 import { MAX_FILE_SIZE, useComposerUploads } from '@/composables/chat/useComposerUploads'
 import { useComposerVoice } from '@/composables/chat/useComposerVoice'
 import { useComposerSend } from '@/composables/chat/useComposerSend'
-import { MAX_CHARACTERS, resetTextareaHeight, useComposerInput } from '@/composables/chat/useComposerInput'
+import { MAX_CHARACTERS, isImeKey, resetTextareaHeight, useComposerInput } from '@/composables/chat/useComposerInput'
 import { useComposerImageGen } from '@/composables/chat/useComposerImageGen'
 import { useComposerQuickActions } from '@/composables/chat/useComposerQuickActions'
 import VisionAnalysisModal from './VisionAnalysisModal.vue'
@@ -234,11 +236,12 @@ const hiddenActive = computed<string[]>(() => [
 const isStreaming = computed(() => store.isTyping && !!store.currentSession)
 const isDisabled = computed(() => isVoiceRecording.value || (isSending.value && !isStreaming.value))
 
-/** Esc in the composer stops the reply (#22202), unless it closed a menu there. */
-function stopOnEscape(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !isStreaming.value || showEmojiPicker.value) return
+/** Esc in the composer closes the emoji picker, else it stops the reply (#22202); a menu there takes its own Esc. */
+function onEscape(event: KeyboardEvent): void {
+  if (event.defaultPrevented || isImeKey(event) || !(showEmojiPicker.value || isStreaming.value)) return
   event.preventDefault()
-  stop()
+  if (showEmojiPicker.value) showEmojiPicker.value = false
+  else stop()
 }
 
 const inputPlaceholder = computed(() => {

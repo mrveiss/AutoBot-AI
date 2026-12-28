@@ -16,6 +16,7 @@ vi.mock('@/models/repositories', async () => {
 })
 
 import { ChatController } from '../ChatController'
+import { chatRepository } from '@/models/repositories'
 import { useChatStore } from '@/stores/useChatStore'
 
 const sse = (chunk: Record<string, unknown>) => `data: ${JSON.stringify(chunk)}\n`
@@ -218,5 +219,39 @@ describe('ChatController stream is bound to its originating chat (#21357)', () =
     sa.close()
     sb.close()
     await Promise.all([doneA, doneB])
+  })
+})
+
+describe('the first message of a chat that does not exist yet (#22202)', () => {
+  const typingWhile = async (duringCreate: (store: ReturnType<typeof useChatStore>) => void = () => {}) => {
+    setActivePinia(createPinia())
+    const store = useChatStore()
+    store.createNewSession('other')
+    store.currentSessionId = null
+    const chat = new ChatController()
+    vi.spyOn(chat, 'createNewSession').mockImplementation(async () => {
+      const id = store.createNewSession('new') // clears the typing indicator
+      duringCreate(store)
+      return id
+    })
+    let typing: boolean | undefined
+    vi.spyOn(chatRepository, 'sendMessage').mockImplementation(async () => {
+      typing = store.isTyping
+      return { type: 'json', data: {} } as never
+    })
+    await chat.sendMessage('hi')
+    return typing
+  }
+
+  it('shows as typing while it is answered, so it can be stopped', async () => {
+    expect(await typingWhile()).toBe(true)
+  })
+
+  it('does not mark another chat that was opened meanwhile, where nothing is answered', async () => {
+    const typing = await typingWhile((store) => {
+      store.switchToSession(store.sessions.find((session) => session.title === 'other')!.id)
+      store.setTyping(true) // left over from the send that was creating its chat
+    })
+    expect(typing).toBe(false)
   })
 })

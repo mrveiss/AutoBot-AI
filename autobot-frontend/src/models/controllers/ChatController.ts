@@ -131,13 +131,13 @@ export class ChatController {
         throw new Error(validation.error)
       }
 
-      // #6746: ensure session exists BEFORE addMessage. addMessage no longer
-      // creates a session as a side effect (that was a major churn source —
-      // see #6745). Order: session-first, then attach message.
+      // #6746: ensure session exists BEFORE addMessage, which no longer creates one as a side effect (#6745).
       // #21357: keep the id creation returned. #23167: a restored id the list lacks (a company chat) gets a new chat
       originSessionId = this.chatStore.currentSession?.id ?? (await this.createNewSession())
       this._activeStreams.begin(originSessionId) // before the POST: a switch away and back mid-request keeps the indicator
       registered = true
+      // #22202: creating a chat cleared the indicator; it is the open chat's, which may be another one by now
+      this.chatStore.setTyping(this._activeStreams.has(this.chatStore.currentSessionId ?? ''))
       const userMessageId = this.chatStore.addMessage({
         content,
         sender: 'user',

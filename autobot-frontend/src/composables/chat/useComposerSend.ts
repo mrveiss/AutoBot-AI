@@ -8,7 +8,7 @@
  * #11585, uploaded file ids #20195), the Overseer route (#690) with its fall-back to the normal
  * flow, and restoring the draft when the send throws.
  */
-import { computed, inject, ref, type Ref } from 'vue'
+import { computed, inject, ref, watch, type Ref } from 'vue'
 import { useChatStore } from '@/stores/useChatStore'
 import { useChatController } from '@/models/controllers'
 import { usePreferences } from '@/composables/usePreferences'
@@ -37,6 +37,24 @@ export interface ComposerSendDeps {
   overrideFields: { readonly value: object }
 }
 
+/**
+ * The text of a failed send goes back to the chat it was sent from: at once when that chat is open, else when it
+ * is opened again. In another chat's draft it would go out to that chat with the next Send.
+ */
+function useReturnedText(messageText: Ref<string>, chatKey: () => string) {
+  const waiting = new Map<string, string>()
+  const join = (...parts: Array<string | undefined>): string => parts.filter(Boolean).join('\n')
+
+  watch(chatKey, (chat) => {
+    messageText.value = join(waiting.get(chat), messageText.value)
+    waiting.delete(chat)
+  })
+  return (chat: string, text: string): void => {
+    if (chat === chatKey()) messageText.value = join(text, messageText.value) // ahead of a next draft
+    else waiting.set(chat, join(waiting.get(chat), text))
+  }
+}
+
 export function useComposerSend(deps: ComposerSendDeps) {
   const store = useChatStore()
   const controller = useChatController()
@@ -46,6 +64,8 @@ export function useComposerSend(deps: ComposerSendDeps) {
   // Issue #690: Overseer state is provided by ChatInterface
   const overseerEnabled = inject<Ref<boolean>>('overseerEnabled', ref(false))
   const submitOverseerQuery = inject<(query: string) => Promise<boolean>>('submitOverseerQuery', async () => false)
+
+  const returnText = useReturnedText(deps.messageText, deps.chatKey)
 
   const isSending = ref(false)
   /** The draft itself is one that can go out: not empty, and not over the limit (#22202: it is never cut). */
@@ -84,13 +104,21 @@ export function useComposerSend(deps: ComposerSendDeps) {
     await controller.sendMessage(message, options)
   }
 
+  /** Where a send belongs: the chat it started in or, when it started with none, the one it created. */
+  function trackHome(): () => string {
+    const startedIn = deps.chatKey()
+    if (store.currentSession) return () => startedIn
+    const known = new Set(store.sessions.map((session) => session.id))
+    return () => store.sessions.find((session) => !known.has(session.id))?.id ?? startedIn
+  }
+
   /** True once the turn was dispatched; false when it could not start or failed (the draft is then restored). */
   async function sendMessage(): Promise<boolean> {
     if (!canSend.value) return false
     unlockAudio() // Issue #1146: TTS needs an AudioContext unlocked from a user gesture
     const message = deps.messageText.value.trim()
     const files = [...deps.attachedFiles.value]
-    const filesChat = deps.chatKey() // a failed send returns the files here, not to whichever chat is open by then
+    const homeChat = trackHome() // a failed send returns its text and files here, not to whichever chat is open by then
     deps.messageText.value = '' // cleared immediately for better UX
     deps.attachedFiles.value = []
     deps.resetTextareaHeight()
@@ -102,8 +130,8 @@ export function useComposerSend(deps: ComposerSendDeps) {
       return true
     } catch (error) {
       logger.error('Failed to send message:', error)
-      deps.messageText.value = [message, deps.messageText.value].filter(Boolean).join('\n') // ahead of a next draft
-      deps.restoreFiles(filesChat, files) // ahead of a file that finished uploading meanwhile
+      returnText(homeChat(), message)
+      deps.restoreFiles(homeChat(), files) // ahead of a file that finished uploading meanwhile
       return false
     } finally {
       isSending.value = false

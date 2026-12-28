@@ -52,10 +52,22 @@ describe('ChatComposerSendButton', () => {
 
   it('does not stop on the second click of a double click on Send', async () => {
     const w = render({ canSend: false, sending: true, streaming: true })
-    await w.trigger('click', { detail: 2 })
+    const click = (detail: number) => w.element.dispatchEvent(new MouseEvent('click', { detail, bubbles: true }))
+    click(2)
     expect(w.emitted('stop')).toBeUndefined()
-    await w.trigger('click', { detail: 1 })
+    click(1)
     expect(w.emitted('stop')).toHaveLength(1)
+    w.unmount()
+  })
+
+  it('hands the focus over when it can do nothing: a disabled button would drop it', async () => {
+    const w = render({ canSend: false, sending: true, streaming: true })
+    await w.setProps({ stopping: true })
+    expect(w.emitted('unavailable')).toBeUndefined() // the focus was elsewhere
+    await w.setProps({ stopping: false })
+    ;(w.element as HTMLButtonElement).focus()
+    await w.setProps({ streaming: false, sending: false }) // the reply ended and there is no draft
+    expect(w.emitted('unavailable')).toHaveLength(1)
     w.unmount()
   })
 

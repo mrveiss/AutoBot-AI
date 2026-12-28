@@ -8,7 +8,7 @@
  * when a send throws.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { defineComponent, h, provide, ref, type Ref } from 'vue'
+import { defineComponent, h, nextTick, provide, ref, type Ref } from 'vue'
 import { mount } from '@vue/test-utils'
 
 const m = vi.hoisted(() => ({
@@ -58,12 +58,19 @@ interface Harness {
   pending: Ref<boolean>
   api: ReturnType<typeof useComposerSend>
   reset: ReturnType<typeof vi.fn>
+  open: (chat: string) => Promise<void>
 }
 
 function setup(overseer: boolean, submit: (q: string) => Promise<boolean> = async () => true): Harness {
   const text = ref('hello ')
   const byChat: Record<string, File[]> = {} // the open chat's list, as the uploads composable keeps it per chat
-  const key = (): string => m.store.currentSessionId ?? ''
+  const switches = ref(0) // the mocked store is not reactive: opening a chat goes through `open`
+  const key = (): string => (switches.value >= 0 && m.store.currentSessionId) || ''
+  const open = (chat: string): Promise<void> => {
+    m.store.currentSessionId = chat
+    switches.value++
+    return nextTick()
+  }
   const files = {
     get value(): File[] { return (byChat[key()] ??= []) },
     set value(v: File[]) { byChat[key()] = v },
@@ -92,7 +99,7 @@ function setup(overseer: boolean, submit: (q: string) => Promise<boolean> = asyn
       return () => h(Child)
     },
   }))
-  return { text, files, byChat, recording, thinkingEnabled, pending, api, reset }
+  return { text, files, byChat, recording, thinkingEnabled, pending, api, reset, open }
 }
 
 beforeEach(() => {
@@ -101,6 +108,7 @@ beforeEach(() => {
   m.reasoning.value = 'auto'
   m.store.currentSessionId = 'sess-1'
   m.store.unlisted = ''
+  m.store.sessions = []
   m.store.isTyping = false
   m.createNewSession.mockImplementation(async () => (m.store.currentSessionId = 'sess-new'))
   resetChatKnowledgeState()
@@ -232,6 +240,41 @@ describe('a failed send while the next message is being written', () => {
     fail(new Error('offline'))
     await sending
     expect(h1.text.value).toBe('hello\nnext')
+  })
+
+  it('in another chat keeps that draft as it is, and puts the text back when its own chat is opened again', async () => {
+    let fail!: (e: Error) => void
+    m.sendMessage.mockReturnValue(new Promise((_, reject) => { fail = reject }))
+    const h1 = setup(false)
+    const sending = h1.api.sendMessage()
+    await h1.open('sess-2')
+    h1.text.value = 'for the second chat'
+    fail(new Error('offline'))
+    await sending
+    expect(h1.text.value).toBe('for the second chat')
+    h1.text.value = ''
+    await h1.open('sess-1')
+    expect(h1.text.value).toBe('hello')
+    h1.text.value = ''
+    await h1.open('sess-2')
+    await h1.open('sess-1')
+    expect(h1.text.value).toBe('') // once
+  })
+
+  it('returns text and files to the chat the send created', async () => {
+    m.store.currentSessionId = null
+    m.store.sessions = [{ id: 'old' }]
+    const h1 = setup(false)
+    const file = new File(['a'], 'a.txt')
+    h1.files.value = [file]
+    m.sendMessage.mockImplementation(async () => {
+      m.store.sessions = [{ id: 'created' }, { id: 'old' }]
+      await h1.open('created')
+      throw new Error('offline')
+    })
+    await h1.api.sendMessage()
+    expect(h1.text.value).toBe('hello')
+    expect(h1.byChat.created).toEqual([file])
   })
 })
 

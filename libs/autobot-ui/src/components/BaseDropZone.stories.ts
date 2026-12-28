@@ -6,7 +6,7 @@ import type { Meta, StoryObj } from '@storybook/vue3'
 import { onMounted, ref, type ComponentPublicInstance } from 'vue'
 import BaseDropZone from './BaseDropZone.vue'
 
-const TEXTS = { title: 'Drop files here', activeTitle: 'Release to upload', hint: 'PDF, CSV or DOCX, up to 10 MB each', browseLabel: 'Browse files' }
+const TEXTS = { title: 'Drop files here', activeTitle: 'Release to upload', hint: 'PDF, CSV or DOCX, up to 10 MB each', browseLabel: 'Browse files', refusalText: () => 'This file was not added.' }
 
 const meta = {
   title: 'Kit/BaseDropZone',

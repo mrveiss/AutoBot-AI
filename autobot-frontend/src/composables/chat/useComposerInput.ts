@@ -16,6 +16,9 @@ const NEAR_LIMIT_RATIO = 0.9
 const MAX_INPUT_HEIGHT_PX = 150
 const IME_KEY_CODE = 229 // keydown during composition in browsers that do not set isComposing
 
+/** The key belongs to an input method that is composing text, whatever key it says it is. */
+export const isImeKey = (event: KeyboardEvent): boolean => event.isComposing || event.keyCode === IME_KEY_CODE
+
 export interface ComposerInputDeps {
   messageText: Ref<string>
   messageInput: Ref<HTMLTextAreaElement | undefined>
@@ -75,7 +78,7 @@ export function useComposerInput(deps: ComposerInputDeps) {
 
   function handleKeydown(event: KeyboardEvent): void {
     // An IME uses Enter (and arrows) to confirm or pick a candidate: never a send or a slash choice.
-    if (event.isComposing || event.keyCode === IME_KEY_CODE) return
+    if (isImeKey(event)) return
     if (handleSlashKey(event)) return
     // Shift+Enter creates a new line, Enter sends
     if (event.key === 'Enter' && deps.canSend.value && !event.shiftKey) {

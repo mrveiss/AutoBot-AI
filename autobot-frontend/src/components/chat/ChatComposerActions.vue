@@ -17,7 +17,7 @@
       :disabled="disabled && !voiceRecording"
       @click="emit('voice')"
     />
-    <ChatHeaderIconButton adv placement="top" :label="$t('chat.input.analyzeImage')" icon="eye" :disabled="disabled" @click="emit('vision')" />
+    <ChatHeaderIconButton adv placement="top" :label="$t('chat.input.analyzeImage')" icon="eye" :disabled="disabled || streaming" @click="emit('vision')" />
     <ChatHeaderIconButton adv placement="top" :label="$t('chat.input.managePresets')" icon="bookmark" :disabled="disabled" @click="emit('presets')" />
     <McpPromptPicker class="adv" :disabled="disabled" @insert="emit('prompt-insert', $event)" />
     <ChatHeaderIconButton
@@ -25,7 +25,7 @@
       placement="top"
       :label="$t('chat.input.generateImage')"
       :icon="imageGenerating ? 'spinner' : 'image'"
-      :disabled="disabled || imageGenerating"
+      :disabled="disabled || streaming || imageGenerating"
       @click="emit('image')"
     />
     <ChatHeaderIconButton
@@ -58,6 +58,8 @@ import type { QuickAction } from '@/composables/chat/useComposerQuickActions'
 
 const props = defineProps<{
   disabled: boolean
+  /** A reply streams: the two tools that add a message of their own wait until it has ended. */
+  streaming?: boolean
   voiceRecording: boolean
   imageGenerating: boolean
   emojiOpen: boolean

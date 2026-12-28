@@ -222,4 +222,36 @@ describe('while a reply streams (#22202)', () => {
     expect(m.stop).toHaveBeenCalledTimes(1)
     w.unmount()
   })
+
+  it('Esc closes the emoji picker first, and Esc of an input method stops nothing', async () => {
+    const w = await streaming()
+    await w.get(`[aria-label="${en.chat.input.addEmoji}"]`).trigger('click')
+    await textarea(w).trigger('keydown', { key: 'Escape' })
+    expect(w.find('[role="dialog"]').exists()).toBe(false)
+    textarea(w).element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true }))
+    expect(m.stop).not.toHaveBeenCalled()
+    await textarea(w).trigger('keydown', { key: 'Escape' })
+    expect(m.stop).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('the focus goes to the text box when the reply ends under it, so Esc and typing go on working', async () => {
+    const w = await streaming()
+    ;(w.get('[data-testid="stop-generating"]').element as HTMLButtonElement).focus()
+    useChatStore().setTyping(false)
+    await flushPromises()
+    expect(document.activeElement).toBe(textarea(w).element)
+    w.unmount()
+  })
+
+  it('the tools that add a message of their own wait until the reply has ended', async () => {
+    const w = await streaming()
+    const off = (label: string) => w.get(`[aria-label="${label}"]`).attributes('disabled') !== undefined
+    const { analyzeImage, generateImage, attachFile } = en.chat.input
+    expect([off(analyzeImage), off(generateImage), off(attachFile)]).toEqual([true, true, false])
+    useChatStore().setTyping(false)
+    await flushPromises()
+    expect([off(analyzeImage), off(generateImage)]).toEqual([false, false])
+    w.unmount()
+  })
 })

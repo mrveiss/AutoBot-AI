@@ -12,7 +12,7 @@
  * already shown stays on screen; persisting it is #18445.
  */
 
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import apiClient from '@/utils/ApiClient'
 import { getApiBase } from '@/config/ssot-config'
 import { createLogger } from '@/utils/debugUtils'
@@ -24,6 +24,8 @@ export function useStopGeneration() {
   const store = useChatStore()
   const stopping = ref(false)
   const failed = ref(false)
+  // A failed stop is about one reply: not the next one, nor another chat's
+  watch(() => [store.currentSessionId, store.isTyping], () => { failed.value = false })
 
   /** Ask the server to cancel the session's running turn; true when it accepted. */
   async function stop(): Promise<boolean> {
