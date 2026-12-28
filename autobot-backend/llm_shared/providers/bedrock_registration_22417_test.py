@@ -6,15 +6,17 @@
 
 from __future__ import annotations
 
+import importlib
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-from llm_shared.providers import bootstrap
 from llm_shared.providers.bedrock_credentials import load_credentials_from_vault
 
+#: By its full name: the conftest package stub answers ``from llm_shared.providers import bootstrap`` with a mock.
+bootstrap = importlib.import_module("llm_shared.providers.bootstrap")
 _VAULT_GLOBALS = load_credentials_from_vault.__globals__
 
 

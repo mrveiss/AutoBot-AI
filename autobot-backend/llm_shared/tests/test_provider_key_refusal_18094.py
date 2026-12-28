@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import importlib
 import logging
 from unittest.mock import AsyncMock, MagicMock
 
@@ -69,10 +70,10 @@ def keyless_deploy(monkeypatch, tmp_path):
     """No credential from any source bootstrap reads: vault/env keys, endpoint gates, AWS, sign-in (#19290)."""
     import llm_shared.provider_oauth_credentials as oauth
     import services.provider_key_vault as vault_mod
-    from llm_shared.providers import bootstrap
     from llm_shared.providers.bedrock_credentials import load_credentials_from_vault
     from llm_shared.providers.ollama_provider import OllamaProvider
 
+    bootstrap = importlib.import_module("llm_shared.providers.bootstrap")  # the package stub answers with a mock
     monkeypatch.setattr(vault_mod, "resolve_provider_key", lambda name, fallback="": "")
     monkeypatch.setattr(bootstrap, "config", _KeylessConfig())
     monkeypatch.setattr(oauth, "sign_in_configured", lambda name: False)
