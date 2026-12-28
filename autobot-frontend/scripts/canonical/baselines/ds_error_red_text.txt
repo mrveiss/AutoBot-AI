@@ -4,37 +4,24 @@
 autobot-frontend/src/assets/css/components.css	7
 autobot-frontend/src/components/analytics/AdvancedAnalytics.vue	3
 autobot-frontend/src/components/analytics/AgentCostPanel.vue
-autobot-frontend/src/components/analytics/AnalyticsGrid.vue
 autobot-frontend/src/components/analytics/AnalyticsProgressSection.vue	2
 autobot-frontend/src/components/analytics/CodeEvolutionTimeline.vue	3
 autobot-frontend/src/components/analytics/CodeGenerationDashboard.vue	5
 autobot-frontend/src/components/analytics/CodeQualityDashboard.vue	7
 autobot-frontend/src/components/analytics/CodeReviewDashboard.vue
-autobot-frontend/src/components/analytics/CodeSmellsSection.vue	3
 autobot-frontend/src/components/analytics/CodebaseAnalytics.vue
 autobot-frontend/src/components/analytics/CodebaseAnalyticsLanding.vue	3
-autobot-frontend/src/components/analytics/CodebaseOverviewPanel.vue	2
 autobot-frontend/src/components/analytics/ConversationFlowDashboard.vue	3
-autobot-frontend/src/components/analytics/DuplicatesSection.vue	2
-autobot-frontend/src/components/analytics/HardcodesSection.vue
 autobot-frontend/src/components/analytics/LLMPatternDashboard.vue
 autobot-frontend/src/components/analytics/LogPatternDashboard.vue	4
 autobot-frontend/src/components/analytics/PatternAnalysis.vue	5
 autobot-frontend/src/components/analytics/PerformanceAnalysisDashboard.vue
 autobot-frontend/src/components/analytics/PrecommitHookDashboard.vue	2
-autobot-frontend/src/components/analytics/ProblemsReportSection.vue	2
 autobot-frontend/src/components/analytics/SourceManager.vue	5
 autobot-frontend/src/components/analytics/TechnicalDebtDashboard.vue	5
 autobot-frontend/src/components/analytics/UnwiredTrackerTile.vue
 autobot-frontend/src/components/analytics/code-intelligence/FileScanModal.vue
 autobot-frontend/src/components/analytics/code-intelligence/FindingsTable.vue
-autobot-frontend/src/components/analytics/panels/CodebaseApiEndpointsPanel.vue	3
-autobot-frontend/src/components/analytics/panels/CodebaseBugPredictionPanel.vue	13
-autobot-frontend/src/components/analytics/panels/CodebaseConfigDuplicatesPanel.vue
-autobot-frontend/src/components/analytics/panels/CodebaseCrossLanguagePanel.vue	2
-autobot-frontend/src/components/analytics/panels/CodebaseEnvironmentPanel.vue	2
-autobot-frontend/src/components/analytics/panels/CodebaseIntelligenceScoresPanel.vue	9
-autobot-frontend/src/components/analytics/panels/CodebaseOwnershipPanel.vue	7
 autobot-frontend/src/components/artifact-cells/ChartCell.vue
 autobot-frontend/src/components/artifact-cells/VideoCell.vue
 autobot-frontend/src/components/async/AsyncErrorFallback.vue	2
@@ -133,10 +120,7 @@ autobot-frontend/src/components/ui/StatusBadge.vue
 autobot-frontend/src/components/vision/GUIAutomationControls.vue
 autobot-frontend/src/components/vision/MediaGallery.vue
 autobot-frontend/src/components/vision/VideoProcessor.vue	3
-autobot-frontend/src/components/visualizations/AgentActivityVisualization.vue	2
-autobot-frontend/src/components/visualizations/ResourceHeatmap.vue	3
 autobot-frontend/src/components/visualizations/SystemArchitectureDiagram.vue
-autobot-frontend/src/components/visualizations/WorkflowVisualization.vue	3
 autobot-frontend/src/components/workflow/AgentObservabilityPanel.vue	3
 autobot-frontend/src/components/workflow/OrchestrationVisualizer.vue
 autobot-frontend/src/components/workflow/PhaseProgressionIndicator.vue
@@ -146,10 +130,7 @@ autobot-frontend/src/components/workflow/WorkflowLiveDashboard.vue	4
 autobot-frontend/src/components/workflow/WorkflowProgressWidget.vue
 autobot-frontend/src/components/workflow/WorkflowRunner.vue	3
 autobot-frontend/src/components/workflow/WorkflowTemplateGallery.vue	2
-autobot-frontend/src/design-system/styles/finding-item-shared.css
 autobot-frontend/src/design-system/styles/marketplace-plugins-shared.css
-autobot-frontend/src/design-system/styles/panel-api-cross-shared.css	3
-autobot-frontend/src/design-system/styles/panel-dependencies-charts-shared.css	8
 autobot-frontend/src/design-system/styles/source-modal-shared.css
 autobot-frontend/src/views/AdminMcpServersView.vue
 autobot-frontend/src/views/AdminUsersView.vue	4

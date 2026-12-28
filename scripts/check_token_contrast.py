@@ -31,7 +31,8 @@ A theme's tokens are the cascade of the blocks that apply to it, so ember-dark's
 theme fails the run, so a new theme cannot opt out of the gate by omission.
 
 Error words (``--alert-text``, the status pill, the SLM's dark bar) are held to
-4.5:1 on every surface of every theme, also over a tint of the status red (#23967).
+4.5:1 on every surface of every theme, also over a tint of the status red (#23967);
+the good, warning and info words also on their pill, and plain and quiet text on every surface (#24014).
 See ``TEXT_THEMES``.
 
 Usage:
@@ -468,6 +469,8 @@ ERROR_SURFACES = tuple(
 )
 #: The strongest tint of the status red that error words are put on (`bg-red-500/20`, `--color-error-bg-hover`).
 ERROR_TINT = 0.2
+#: Statuses whose words also stand outside their pill, straight on a surface (#24014).
+STATUS_WORDS = ("ok", "warn", "info")
 
 
 def _over(top: str, bottom: str, alpha: float) -> str:
@@ -488,11 +491,22 @@ def _error_text_pairs(decls: Dict[str, str]) -> List[Tuple[str, str | None, str,
     if "--slm-bar" in decls:
         bar, on_bar = resolve_colour("--slm-bar", decls), resolve_colour("--slm-bar-alert", decls)
         pairs.append(("--slm-bar-alert", on_bar, "--slm-bar", bar))
+    return pairs + _status_word_pairs(decls)
+
+
+def _status_word_pairs(decls: Dict[str, str]) -> List[Tuple[str, str | None, str, str | None]]:
+    """Plain and quiet text on each surface; the words of the other pills on their pill and on each surface."""
+    grounds = {name: resolve_colour(name, decls) for name in ERROR_SURFACES}
+    pairs = [(text, resolve_colour(text, decls), *ground) for text in _BODY_TEXT_TOKENS for ground in grounds.items()]
+    for status in STATUS_WORDS:
+        text, pill = f"--{status}-fg", f"--{status}-bg"
+        own = {pill: resolve_colour(pill, decls), **grounds}
+        pairs += [(text, resolve_colour(text, decls), name, ground) for name, ground in own.items()]
     return pairs
 
 
 def check_error_text(themes: List[ThemeSpec] = TEXT_THEMES, required: float = AA_NORMAL) -> Tuple[List[str], List[str]]:
-    """Return ``(report_lines, failure_lines)`` for error words on every surface of every theme (#23967)."""
+    """Return ``(report_lines, failure_lines)`` for every word colour on every surface of every theme."""
     lines: List[str] = []
     failures: List[str] = []
     cache: Dict[Path, List] = {}
@@ -506,7 +520,7 @@ def check_error_text(themes: List[ThemeSpec] = TEXT_THEMES, required: float = AA
         failures += [f"{theme.name}: {pair} = {ratio:.2f}:1 < {required}" for ratio, pair in ratios if ratio < required]
         if ratios:
             lines.append(
-                f"[contrast] -- error words: {theme.name}: {len(ratios)} pairs, lowest %.2f:1 (%s)" % min(ratios)
+                f"[contrast] -- words on surfaces: {theme.name}: {len(ratios)} pairs, lowest %.2f:1 (%s)" % min(ratios)
             )
     return lines, failures
 
