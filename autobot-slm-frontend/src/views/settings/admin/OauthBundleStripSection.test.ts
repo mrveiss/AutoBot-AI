@@ -132,6 +132,8 @@ describe('OauthBundleStripSection (#22219)', () => {
     await flushPromises()
 
     expect(backendClient.get).toHaveBeenCalledTimes(2)
-    expect(backendClient.post).not.toHaveBeenCalled()
+    for (const write of [backendClient.post, backendClient.put, backendClient.patch, backendClient.delete]) {
+      expect(write).not.toHaveBeenCalled()
+    }
   })
 })
