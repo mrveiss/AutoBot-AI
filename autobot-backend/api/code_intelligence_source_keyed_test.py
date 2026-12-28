@@ -131,12 +131,12 @@ def test_an_unknown_source_is_a_404_and_nothing_is_scanned(method, route, _targe
 
 @pytest.mark.parametrize("method,route,_target", _ROUTES, ids=_IDS)
 def test_a_foreign_private_source_is_a_404_with_access_enforcement_left_real(method, route, _target, tmp_path):
-    from api.codebase_analytics.source_models import CodeSource, SourceAccess
+    from code_sources.source_models import CodeSource, SourceAccess
 
     private = CodeSource(name="p", clone_path=str(tmp_path), owner_id="alice", access=SourceAccess.PRIVATE)
     with (
         patch("auth_middleware.get_current_user", AsyncMock(return_value={"id": "mallory"})),
-        patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=private)),
+        patch("code_sources.source_storage.get_source", AsyncMock(return_value=private)),
         patch.object(_shared(), "resolve_source_root", AsyncMock(return_value=tmp_path)),
     ):
         response = _call(_client(real_access=True), method, route, {"source_id": "x"})

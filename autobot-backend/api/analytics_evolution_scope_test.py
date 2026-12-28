@@ -171,7 +171,7 @@ def test_source_a_writes_and_source_b_reads_nothing_through_the_routes(tmp_path)
 
 
 def _private_source():
-    from api.codebase_analytics.source_models import CodeSource, SourceAccess
+    from code_sources.source_models import CodeSource, SourceAccess
 
     return CodeSource(name="proj", clone_path="/tmp/proj", owner_id="alice", access=SourceAccess.PRIVATE)
 
@@ -183,7 +183,7 @@ _READS = ("timeline", "patterns", "trends", "summary", "export")
 def test_a_foreign_private_source_is_a_404_with_access_enforcement_left_real(route, tmp_path):
     with (
         patch("auth_middleware.get_current_user", AsyncMock(return_value={"id": "mallory"})),
-        patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=_private_source())),
+        patch("code_sources.source_storage.get_source", AsyncMock(return_value=_private_source())),
         patch.object(shared, "resolve_source_root", AsyncMock(return_value=tmp_path)),
         patch.object(mod, "get_evolution_redis", return_value=None),
     ):
@@ -194,7 +194,7 @@ def test_a_foreign_private_source_is_a_404_with_access_enforcement_left_real(rou
 def test_the_same_requests_succeed_for_the_owner(tmp_path):
     with (
         patch("auth_middleware.get_current_user", AsyncMock(return_value={"id": "alice"})),
-        patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=_private_source())),
+        patch("code_sources.source_storage.get_source", AsyncMock(return_value=_private_source())),
         patch.object(shared, "resolve_source_root", AsyncMock(return_value=tmp_path)),
         patch.object(mod, "get_evolution_redis", return_value=None),
     ):
@@ -205,7 +205,7 @@ def test_the_same_requests_succeed_for_the_owner(tmp_path):
 def test_a_foreign_source_cannot_be_written_or_mined_either(tmp_path):
     with (
         patch("auth_middleware.get_current_user", AsyncMock(return_value={"id": "mallory"})),
-        patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=_private_source())),
+        patch("code_sources.source_storage.get_source", AsyncMock(return_value=_private_source())),
         patch.object(shared, "resolve_source_root", AsyncMock(return_value=tmp_path)),
     ):
         client = _client(real_access=True)

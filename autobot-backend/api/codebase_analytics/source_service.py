@@ -11,10 +11,9 @@ import uuid
 from autobot_shared.async_compat import fire_and_forget, pending_background_tasks
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
-
-from .source_models import CodeSource, SourceAccess, SourceStatus, SourceType
-from .source_paths import make_clone_path
-from .source_storage import save_source
+from code_sources.source_models import CodeSource, SourceAccess, SourceStatus, SourceType
+from code_sources.source_paths import make_clone_path
+from code_sources.source_storage import save_source
 
 logger = get_logger(__name__)
 
@@ -40,7 +39,7 @@ async def delete_source_and_cleanup(source_id: str, source: CodeSource | None = 
 
     Callers that already loaded the record (e.g. the DELETE handler's 404 check) may
     pass ``source`` to avoid a redundant Redis read."""
-    from .source_storage import delete_source, get_source  # noqa: PLC0415
+    from code_sources.source_storage import delete_source, get_source  # noqa: PLC0415
 
     if source is None:
         source = await get_source(source_id)
@@ -68,7 +67,7 @@ async def _remove_clone_dir(source_id: str, source: CodeSource) -> bool:
     import shutil  # noqa: PLC0415
     from pathlib import Path  # noqa: PLC0415
 
-    from .source_paths import CODE_SOURCES_BASE  # noqa: PLC0415
+    from code_sources.source_paths import CODE_SOURCES_BASE  # noqa: PLC0415
 
     if not source.clone_path or not Path(source.clone_path).exists():
         return True

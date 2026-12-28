@@ -68,7 +68,7 @@ async def _approval_service_request(session: AsyncSession, *, company_id, gate_t
 
 async def _get_clone_path(project) -> str:
     """Resolve clone_path for *project* via the code source (lazy-import)."""
-    from api.codebase_analytics.source_storage import get_source  # noqa: PLC0415
+    from code_sources.source_storage import get_source  # noqa: PLC0415
 
     source = await get_source(str(project.code_source_id))
     if source is None:

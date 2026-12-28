@@ -18,8 +18,8 @@ from fastapi.testclient import TestClient
 from api.codebase_analytics.endpoints import ownership
 from api.codebase_analytics.endpoints.shared import require_source_access
 from api.codebase_analytics.router import router as analytics_router
-from api.codebase_analytics.source_storage import RegistryUnavailable
 from auth_middleware import check_admin_permission
+from code_sources.source_storage import RegistryUnavailable
 
 
 def test_ownership_analysis_answers_503_not_500_when_the_registry_is_down():
@@ -35,7 +35,7 @@ def test_ownership_analysis_answers_503_not_500_when_the_registry_is_down():
     down = AsyncMock(side_effect=RegistryUnavailable("secret-host:6379 refused"))
     with (
         patch.object(ownership, "_check_ownership_cache", AsyncMock(return_value=None)),
-        patch("api.codebase_analytics.source_storage.get_source", down),
+        patch("code_sources.source_storage.get_source", down),
     ):
         response = TestClient(app, raise_server_exceptions=False).get(
             "/ownership/analysis", params={"source_id": "src1"}

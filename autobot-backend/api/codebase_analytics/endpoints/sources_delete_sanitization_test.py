@@ -26,9 +26,10 @@ import shutil
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.codebase_analytics import source_paths, source_service
+from api.codebase_analytics import source_service
 from api.codebase_analytics.endpoints import sources as sources_ep
-from api.codebase_analytics.source_models import CodeSource, SourceStatus
+from code_sources import source_paths
+from code_sources.source_models import CodeSource, SourceStatus
 
 
 def _client() -> TestClient:

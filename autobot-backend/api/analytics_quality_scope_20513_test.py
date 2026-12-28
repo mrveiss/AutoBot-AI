@@ -58,12 +58,12 @@ def test_a_source_with_no_checkout_is_a_404(route):
 
 @pytest.mark.parametrize("route", [*_SCOPED_READS, "drill-down/complexity"])
 def test_a_foreign_private_source_is_a_404_with_access_enforcement_left_real(route, tmp_path):
-    from api.codebase_analytics.source_models import CodeSource, SourceAccess
+    from code_sources.source_models import CodeSource, SourceAccess
 
     private = CodeSource(name="p", clone_path="/tmp/p", owner_id="alice", access=SourceAccess.PRIVATE)
     with (
         patch("auth_middleware.get_current_user", AsyncMock(return_value={"id": "mallory"})),
-        patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=private)),
+        patch("code_sources.source_storage.get_source", AsyncMock(return_value=private)),
         patch.object(shared, "resolve_source_root", AsyncMock(return_value=tmp_path)),
     ):
         assert _client(real_access=True).get(f"/{route}", params={"source_id": "x"}).status_code == 404
@@ -132,7 +132,7 @@ def _ws_connect(user, source, source_id="x"):
 
     with (
         patch("api.ws_security._resolve_ws_user", new=AsyncMock(return_value=user)),
-        patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=source)),
+        patch("code_sources.source_storage.get_source", AsyncMock(return_value=source)),
         patch.object(mod, "get_quality_snapshot", AsyncMock(return_value={"marker": source_id})),
     ):
         session = TestClient(_ws_app()).websocket_connect(f"/ws?source_id={source_id}")
@@ -165,7 +165,7 @@ def test_the_socket_needs_a_source_id():
 
 
 def _private_source():
-    from api.codebase_analytics.source_models import CodeSource, SourceAccess
+    from code_sources.source_models import CodeSource, SourceAccess
 
     return CodeSource(name="p", clone_path="/tmp/p", owner_id="alice", access=SourceAccess.PRIVATE)
 

@@ -43,6 +43,7 @@ _REPO = repo_root()
 #: framing is what let this survive four fixes.
 _SCOPED_TREES = (
     "autobot-backend/api/codebase_analytics",
+    "autobot-backend/code_sources",
     "autobot-backend/api/code_intelligence.py",
     "autobot-backend/tasks/analytics_tasks.py",
     "autobot-backend/tasks/pattern_checkpoint.py",

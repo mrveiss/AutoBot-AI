@@ -8,8 +8,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from api.codebase_analytics import source_service, source_storage
-from api.codebase_analytics.source_models import CodeSource, SourceStatus
+from api.codebase_analytics import source_service
+from code_sources import source_storage
+from code_sources.source_models import CodeSource, SourceStatus
 from llc.models.code_source_removal import LLCCodeSourceRemoval as Entry
 from llc.services import code_source_removal as svc
 from llc.services import code_source_removal_action as action
@@ -34,7 +35,7 @@ def _session(entries: list[Entry], stuck: int = 0) -> AsyncMock:
 
 def _store(*gets, cleanup=None):
     return (
-        patch("api.codebase_analytics.source_storage.get_source", AsyncMock(side_effect=list(gets))),
+        patch("code_sources.source_storage.get_source", AsyncMock(side_effect=list(gets))),
         patch(
             "api.codebase_analytics.source_service.delete_source_and_cleanup", cleanup or AsyncMock(return_value=True)
         ),

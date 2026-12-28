@@ -5,7 +5,7 @@
 Patch strategy: the code-source outbox (#22642) lazy-imports get_source / delete_source_and_cleanup
 inside its removal. The llc/tests/conftest.py ``_shield_codebase_analytics_package``
 hook registers a package stub whose __path__ points at the real directory, so
-``patch("api.codebase_analytics.source_storage.get_source")`` loads the REAL submodule
+``patch("code_sources.source_storage.get_source")`` loads the REAL submodule
 (without running the heavy __init__.py) and auto-restores at the end of each ``with`` —
 no module-level sys.modules surgery, so nothing leaks into sibling analytics suites.
 """

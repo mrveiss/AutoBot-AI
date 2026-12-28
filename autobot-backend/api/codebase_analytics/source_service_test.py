@@ -6,9 +6,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from api.codebase_analytics import source_paths, source_service, source_storage, storage
-from api.codebase_analytics.source_models import CodeSource, SourceStatus, SourceType
+from api.codebase_analytics import source_service, storage
 from autobot_shared.async_compat import fire_and_forget
+from code_sources import source_paths, source_storage
+from code_sources.source_models import CodeSource, SourceStatus, SourceType
 
 
 @pytest.mark.asyncio

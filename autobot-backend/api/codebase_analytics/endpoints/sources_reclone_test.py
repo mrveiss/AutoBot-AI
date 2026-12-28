@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from api.codebase_analytics.endpoints import sources as sources_ep
-from api.codebase_analytics.source_models import CodeSource, SourceStatus
+from code_sources.source_models import CodeSource, SourceStatus
 
 pytestmark = pytest.mark.asyncio
 

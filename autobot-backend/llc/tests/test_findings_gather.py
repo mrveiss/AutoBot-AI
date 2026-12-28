@@ -5,13 +5,13 @@
 Patch strategy
 --------------
 ``gather_findings`` lazy-imports two helpers inside private async wrappers:
-  - ``api.codebase_analytics.source_storage.get_source``
+  - ``code_sources.source_storage.get_source``
   - ``api.codebase_analytics.endpoints.stats._fetch_problems_from_chromadb``
   - ``api.codebase_analytics.storage.get_code_collection``
 
 The llc/tests/conftest.py ``_shield_codebase_analytics_package`` hook already installs
 a thin package stub whose ``__path__`` points at the real directory, so
-``patch("api.codebase_analytics.source_storage.get_source", ...)`` loads the
+``patch("code_sources.source_storage.get_source", ...)`` loads the
 real submodule (without __init__.py) and auto-restores on exit.
 
 For the ChromaDB helpers we patch at their real module paths:
@@ -72,7 +72,7 @@ _FAKE_COLLECTION = MagicMock()
 def _patch_all(source, findings):
     """Context-manager stack: patch get_source, get_code_collection, _fetch_problems_from_chromadb."""
     return (
-        patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=source)),
+        patch("code_sources.source_storage.get_source", AsyncMock(return_value=source)),
         patch("api.codebase_analytics.storage.get_code_collection", return_value=_FAKE_COLLECTION),
         patch("api.codebase_analytics.endpoints.stats._fetch_problems_from_chromadb", return_value=findings),
     )
@@ -154,7 +154,7 @@ async def test_missing_source_raises():
     """get_source returns None → ValueError."""
     from llc.services.findings_gather import gather_findings
 
-    with patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=None)):
+    with patch("code_sources.source_storage.get_source", AsyncMock(return_value=None)):
         with pytest.raises(ValueError, match="not found"):
             await gather_findings(_project(), min_severity="medium", session=AsyncMock())
 
@@ -165,7 +165,7 @@ async def test_source_not_ready_raises():
     from llc.services.findings_gather import gather_findings
 
     not_ready = SimpleNamespace(id="src-abc", clone_path="/x/", status="configured")
-    with patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=not_ready)):
+    with patch("code_sources.source_storage.get_source", AsyncMock(return_value=not_ready)):
         with pytest.raises(ValueError, match="not ready"):
             await gather_findings(_project(), min_severity="medium", session=AsyncMock())
 

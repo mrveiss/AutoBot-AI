@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
-from api.codebase_analytics.source_models import CodeSource, SourceAccess
+from code_sources.source_models import CodeSource, SourceAccess
 
 
 def _source(**kwargs) -> CodeSource:
@@ -58,7 +58,7 @@ class TestAuthorizeSourceAccess:
 
         src = _source(owner_id="alice", access=SourceAccess.PRIVATE)
         with patch(
-            "api.codebase_analytics.source_storage.get_source",
+            "code_sources.source_storage.get_source",
             AsyncMock(return_value=src),
         ):
             # Owner reaching their own PRIVATE source: no exception raised.
@@ -69,7 +69,7 @@ class TestAuthorizeSourceAccess:
 
         src = _source(owner_id="alice", access=SourceAccess.SHARED, shared_with=["bob"])
         with patch(
-            "api.codebase_analytics.source_storage.get_source",
+            "code_sources.source_storage.get_source",
             AsyncMock(return_value=src),
         ):
             await shared.authorize_source_access(src.id, {"id": "bob"})
@@ -79,7 +79,7 @@ class TestAuthorizeSourceAccess:
 
         src = _source(owner_id="alice", access=SourceAccess.PUBLIC)
         with patch(
-            "api.codebase_analytics.source_storage.get_source",
+            "code_sources.source_storage.get_source",
             AsyncMock(return_value=src),
         ):
             await shared.authorize_source_access(src.id, {"id": "bob"})
@@ -90,7 +90,7 @@ class TestAuthorizeSourceAccess:
 
         src = _source(owner_id=None, access=SourceAccess.PRIVATE)
         with patch(
-            "api.codebase_analytics.source_storage.get_source",
+            "code_sources.source_storage.get_source",
             AsyncMock(return_value=src),
         ):
             await shared.authorize_source_access(src.id, {"id": "bob"})
@@ -101,7 +101,7 @@ class TestAuthorizeSourceAccess:
 
         src = _source(owner_id="alice", access=SourceAccess.PRIVATE)
         with patch(
-            "api.codebase_analytics.source_storage.get_source",
+            "code_sources.source_storage.get_source",
             AsyncMock(return_value=src),
         ):
             await shared.authorize_source_access(src.id, {"username": "service:slm", "role": "admin", "service": True})
@@ -114,7 +114,7 @@ class TestAuthorizeSourceAccess:
 
         src = _source(owner_id="alice", access=SourceAccess.PRIVATE)
         with patch(
-            "api.codebase_analytics.source_storage.get_source",
+            "code_sources.source_storage.get_source",
             AsyncMock(return_value=src),
         ):
             with pytest.raises(HTTPException) as exc:
@@ -123,7 +123,7 @@ class TestAuthorizeSourceAccess:
             # But a PUBLIC source is still reachable by the same identity-less caller.
             pub = _source(owner_id="alice", access=SourceAccess.PUBLIC)
         with patch(
-            "api.codebase_analytics.source_storage.get_source",
+            "code_sources.source_storage.get_source",
             AsyncMock(return_value=pub),
         ):
             await shared.authorize_source_access(pub.id, {"sub": "mallory", "role": "admin"})
@@ -134,7 +134,7 @@ class TestAuthorizeSourceAccess:
 
         src = _source(owner_id="alice", access=SourceAccess.PRIVATE)
         with patch(
-            "api.codebase_analytics.source_storage.get_source",
+            "code_sources.source_storage.get_source",
             AsyncMock(return_value=src),
         ):
             with pytest.raises(HTTPException) as exc:
@@ -146,7 +146,7 @@ class TestAuthorizeSourceAccess:
 
         src = _source(owner_id="alice", access=SourceAccess.SHARED, shared_with=["carol"])
         with patch(
-            "api.codebase_analytics.source_storage.get_source",
+            "code_sources.source_storage.get_source",
             AsyncMock(return_value=src),
         ):
             with pytest.raises(HTTPException) as exc:
@@ -158,7 +158,7 @@ class TestAuthorizeSourceAccess:
         from api.codebase_analytics.endpoints import shared
 
         with patch(
-            "api.codebase_analytics.source_storage.get_source",
+            "code_sources.source_storage.get_source",
             AsyncMock(return_value=None),
         ):
             with pytest.raises(HTTPException) as exc:
@@ -170,7 +170,7 @@ class TestAuthorizeSourceAccess:
         from api.codebase_analytics.endpoints import shared
 
         get_source = AsyncMock(return_value=None)
-        with patch("api.codebase_analytics.source_storage.get_source", get_source):
+        with patch("code_sources.source_storage.get_source", get_source):
             await shared.authorize_source_access(None, {"id": "bob"})
             await shared.authorize_source_access("", {"id": "bob"})
         get_source.assert_not_called()
@@ -198,7 +198,7 @@ class TestRequireSourceAccessDependency:
         with (
             patch("auth_middleware.get_current_user", AsyncMock(return_value={"id": "bob"})),
             patch(
-                "api.codebase_analytics.source_storage.get_source",
+                "code_sources.source_storage.get_source",
                 AsyncMock(return_value=src),
             ),
         ):
@@ -214,7 +214,7 @@ class TestRequireSourceAccessDependency:
         with (
             patch("auth_middleware.get_current_user", AsyncMock(return_value={"id": "alice"})),
             patch(
-                "api.codebase_analytics.source_storage.get_source",
+                "code_sources.source_storage.get_source",
                 AsyncMock(return_value=src),
             ),
         ):
@@ -228,7 +228,7 @@ class TestRequireSourceAccessDependency:
         get_source = AsyncMock(return_value=None)
         with (
             patch("auth_middleware.get_current_user", AsyncMock(return_value={"id": "bob"})),
-            patch("api.codebase_analytics.source_storage.get_source", get_source),
+            patch("code_sources.source_storage.get_source", get_source),
         ):
             await shared.require_source_access(req)
         get_source.assert_not_called()
@@ -250,7 +250,7 @@ class TestPatternAnalyzeBodyAuthz:
             patch.object(pa, "store_latest_task_id", AsyncMock()),
             patch("api.codebase_analytics.endpoints.pattern_analysis.get_current_user", AsyncMock(return_value=user)),
             patch(
-                "api.codebase_analytics.source_storage.get_source",
+                "code_sources.source_storage.get_source",
                 AsyncMock(return_value=src),
             ),
         ):

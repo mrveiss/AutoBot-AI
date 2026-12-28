@@ -77,12 +77,12 @@ def test_a_source_with_no_checkout_is_a_404(route):
 
 @pytest.mark.parametrize("route", _ROUTES)
 def test_a_foreign_private_source_is_a_404_with_access_enforcement_left_real(route, tmp_path):
-    from api.codebase_analytics.source_models import CodeSource, SourceAccess
+    from code_sources.source_models import CodeSource, SourceAccess
 
     private = CodeSource(name="p", clone_path="/tmp/p", owner_id="alice", access=SourceAccess.PRIVATE)
     with (
         patch("auth_middleware.get_current_user", AsyncMock(return_value={"id": "mallory"})),
-        patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=private)),
+        patch("code_sources.source_storage.get_source", AsyncMock(return_value=private)),
         patch.object(_shared(), "resolve_source_root", AsyncMock(return_value=tmp_path)),
     ):
         assert _call(_client(real_access=True), route, source_id="x").status_code == 404

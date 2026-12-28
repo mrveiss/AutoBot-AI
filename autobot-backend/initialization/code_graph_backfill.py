@@ -34,7 +34,7 @@ logger = get_logger(__name__)
 async def sources_missing_a_graph() -> list[Any]:
     """The registered sources with a checkout on disk and no completed build record in the code graph."""
     from api.codebase_analytics.code_graph_queries import graphed_source_ids
-    from api.codebase_analytics.source_storage import list_sources
+    from code_sources.source_storage import list_sources
 
     graphed = await graphed_source_ids(complete_only=True)
     return [s for s in await list_sources() if s.id not in graphed and s.clone_path and Path(s.clone_path).is_dir()]

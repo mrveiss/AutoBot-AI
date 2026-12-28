@@ -11,7 +11,7 @@ THE MATRIX (:data:`LAYERS` and :data:`RULES` are the machine copy; paths are pre
 layer                   what is in it
 ======================  ==================================================================
 foundation              ``autobot_shared/``, backend ``config/`` and ``constants/``
-base                    chat, knowledge, ``llm_shared/``, login (``user_management/``,
+base                    chat, knowledge, ``code_sources/``, ``llm_shared/``, login (``user_management/``,
                         ``security/``, ``auth_*``), ``events/``, the agent registry (#23841)
 services                ``services/``
 api                     ``api/`` except what is in the module layer
@@ -113,6 +113,7 @@ LAYERS: dict[str, tuple[str, ...]] = {
         for name in (
             "chat_workflow/",
             "chat_history/",
+            "code_sources/",
             "async_chat_workflow.py",
             "knowledge/",
             "knowledge_",

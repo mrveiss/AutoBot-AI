@@ -51,7 +51,7 @@ def git_root_of(checkout: Path) -> Path | None:
     None. The check precedes the read, so a swap between the two is not excluded; the clone directory is
     written only by the sync path, never by a request.
     """
-    from api.codebase_analytics.source_paths import CODE_SOURCES_BASE
+    from code_sources.source_paths import CODE_SOURCES_BASE
 
     if checkout.is_symlink():
         return None

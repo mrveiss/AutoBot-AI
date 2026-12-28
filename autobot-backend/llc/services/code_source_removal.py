@@ -85,7 +85,7 @@ async def _remove_source(code_source_id: str) -> str | None:
     A source shared with other users is unlinked only, never deleted (as ``dispose`` did before).
     """
     from api.codebase_analytics.source_service import delete_source_and_cleanup  # noqa: PLC0415
-    from api.codebase_analytics.source_storage import get_source  # noqa: PLC0415
+    from code_sources.source_storage import get_source  # noqa: PLC0415
 
     source = await get_source(code_source_id)
     if source is None:

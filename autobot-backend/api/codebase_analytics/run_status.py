@@ -167,7 +167,7 @@ async def _source_exists(source_id: str) -> bool:
     An unreadable registry raises ``RegistryUnavailable``: it is not read as "no such source". ``_update``
     logs it and records nothing, so a status write is never made on a guess.
     """
-    from .source_storage import get_source  # noqa: PLC0415
+    from code_sources.source_storage import get_source  # noqa: PLC0415
 
     return await get_source(source_id) is not None
 

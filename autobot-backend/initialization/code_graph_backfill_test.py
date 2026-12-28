@@ -36,7 +36,7 @@ def registry(tmp_path):
     (tmp_path / "b").mkdir()
     sources = [_source("graphed", tmp_path / "a"), _source("missing", tmp_path / "b"), _source("nodir", tmp_path / "x")]
     with (
-        patch("api.codebase_analytics.source_storage.list_sources", AsyncMock(return_value=sources)),
+        patch("code_sources.source_storage.list_sources", AsyncMock(return_value=sources)),
         patch("api.codebase_analytics.code_graph_queries.graphed_source_ids", AsyncMock(return_value={"graphed"})),
     ):
         yield sources
@@ -80,7 +80,7 @@ async def test_a_failed_run_is_counted_and_the_loop_continues(tmp_path):
     sources = [_source("bad", tmp_path / "a"), _source("good", tmp_path / "b")]
     run = AsyncMock(side_effect=[False, True])
     with (
-        patch("api.codebase_analytics.source_storage.list_sources", AsyncMock(return_value=sources)),
+        patch("code_sources.source_storage.list_sources", AsyncMock(return_value=sources)),
         patch("api.codebase_analytics.code_graph_queries.graphed_source_ids", AsyncMock(return_value=set())),
         patch("api.knowledge_code_indexing.create_index_task", AsyncMock(return_value="t1")),
         patch("api.knowledge_code_indexing.run_code_index", run),
@@ -152,7 +152,7 @@ async def test_a_build_that_lost_its_claim_does_not_abort_the_backfill(tmp_path)
             task.cancel()
 
     with (
-        patch("api.codebase_analytics.source_storage.list_sources", AsyncMock(return_value=sources)),
+        patch("code_sources.source_storage.list_sources", AsyncMock(return_value=sources)),
         patch("api.codebase_analytics.code_graph_queries.graphed_source_ids", AsyncMock(return_value=set())),
         patch("api.knowledge_code_indexing.create_index_task", AsyncMock()),
         patch("api.knowledge_code_indexing.run_code_index", run),
@@ -174,7 +174,7 @@ async def test_a_shutdown_cancellation_still_propagates_out_of_the_backfill(tmp_
 
     with (
         patch(
-            "api.codebase_analytics.source_storage.list_sources",
+            "code_sources.source_storage.list_sources",
             AsyncMock(return_value=[_source("slow", tmp_path / "a")]),
         ),
         patch("api.codebase_analytics.code_graph_queries.graphed_source_ids", AsyncMock(return_value=set())),
@@ -196,7 +196,7 @@ async def test_a_failing_source_is_logged_at_error_with_its_traceback(tmp_path, 
     sources = [_source("bad", tmp_path / "bad"), _source("good", tmp_path / "good")]
     run = AsyncMock(side_effect=[TypeError("unexpected keyword argument 'trigger'"), True])
     with (
-        patch("api.codebase_analytics.source_storage.list_sources", AsyncMock(return_value=sources)),
+        patch("code_sources.source_storage.list_sources", AsyncMock(return_value=sources)),
         patch("api.codebase_analytics.code_graph_queries.graphed_source_ids", AsyncMock(return_value=set())),
         patch("api.knowledge_code_indexing.create_index_task", AsyncMock()),
         patch("api.knowledge_code_indexing.run_code_index", run),

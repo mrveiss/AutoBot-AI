@@ -50,7 +50,7 @@ class SourceStillRegistered(RuntimeError):
 
 
 async def _source_exists(source_id: str) -> bool:
-    from api.codebase_analytics.source_storage import get_source  # noqa: PLC0415
+    from code_sources.source_storage import get_source  # noqa: PLC0415
 
     return await get_source(source_id) is not None
 

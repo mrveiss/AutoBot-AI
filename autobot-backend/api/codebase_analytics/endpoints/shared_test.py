@@ -29,12 +29,12 @@ class TestTriggerAutoIndexIfUnindexed:
         shared._auto_index_inflight.clear()
 
     async def test_noop_when_source_id_falsy(self):
-        with patch("api.codebase_analytics.source_storage.get_source", AsyncMock()) as get_source:
+        with patch("code_sources.source_storage.get_source", AsyncMock()) as get_source:
             await shared.trigger_auto_index_if_unindexed(None)
         get_source.assert_not_called()
 
     async def test_noop_when_source_unresolvable(self):
-        with patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=None)):
+        with patch("code_sources.source_storage.get_source", AsyncMock(return_value=None)):
             await shared.trigger_auto_index_if_unindexed("missing-source")
         # Still marked in-flight so a burst of requests for the same
         # unresolvable source doesn't repeatedly hit get_source.
@@ -46,7 +46,7 @@ class TestTriggerAutoIndexIfUnindexed:
 
         trigger_mock = AsyncMock()
         with (
-            patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=fake_source)),
+            patch("code_sources.source_storage.get_source", AsyncMock(return_value=fake_source)),
             patch.object(sources_ep, "_trigger_indexing", trigger_mock),
         ):
             await shared.trigger_auto_index_if_unindexed("src-A")
@@ -61,7 +61,7 @@ class TestTriggerAutoIndexIfUnindexed:
 
         trigger_mock = AsyncMock()
         with (
-            patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=fake_source)),
+            patch("code_sources.source_storage.get_source", AsyncMock(return_value=fake_source)),
             patch.object(sources_ep, "_trigger_indexing", trigger_mock),
         ):
             await shared.trigger_auto_index_if_unindexed("src-B")
@@ -75,7 +75,7 @@ class TestTriggerAutoIndexIfUnindexed:
 
         trigger_mock = AsyncMock()
         with (
-            patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=fake_source)),
+            patch("code_sources.source_storage.get_source", AsyncMock(return_value=fake_source)),
             patch.object(sources_ep, "_trigger_indexing", trigger_mock),
         ):
             await shared.trigger_auto_index_if_unindexed("src-C")
@@ -154,7 +154,7 @@ async def test_20402_a_null_byte_root_is_the_404_not_a_500(source_root: Path) ->
 
 @pytest.mark.asyncio
 async def test_20402_a_registry_fault_is_a_503_not_a_404() -> None:
-    from api.codebase_analytics.source_storage import RegistryUnavailable
+    from code_sources.source_storage import RegistryUnavailable
 
     with patch.object(shared, "resolve_source_root", AsyncMock(side_effect=RegistryUnavailable("down"))):
         with pytest.raises(HTTPException) as refused:

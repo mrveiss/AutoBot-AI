@@ -16,8 +16,8 @@ whenever the given path actually exists.
 from unittest.mock import AsyncMock, patch
 
 from api.codebase_analytics.endpoints import sources as sources_ep
-from api.codebase_analytics.source_models import CodeSource, SourceStatus
 from api.knowledge_code_indexing import trigger_code_graph_index
+from code_sources.source_models import CodeSource, SourceStatus
 
 
 class TestAutoIndexLocalSource:
@@ -79,7 +79,7 @@ class TestAutoIndexLocalSource:
         """End-to-end through create_code_source: registering a local source
         with a real, existing path triggers indexing without a separate
         manual sync call."""
-        from api.codebase_analytics.source_models import CodeSourceCreateRequest
+        from code_sources.source_models import CodeSourceCreateRequest
 
         clone_dir = tmp_path / "repo"
         clone_dir.mkdir()

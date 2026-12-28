@@ -10,9 +10,9 @@ from fastapi import HTTPException
 from api.codebase_analytics import call_graph_summary as store
 from api.codebase_analytics import knowledge_graph_nodes as cb
 from api.codebase_analytics.endpoints.call_graph import CALL_GRAPH_CACHE_TTL
-from api.codebase_analytics.source_models import CodeSource, SourceStatus
 from api.knowledge_graph_sections import bucket_sections_for_graph
 from api.schemas_knowledge_graph import GraphRequest
+from code_sources.source_models import CodeSource, SourceStatus
 from tests.fixtures.graph_buckets_fakes_20945 import ListingKB, client_with, viewer
 
 ALPHA = CodeSource(id="src-alpha", name="Alpha", status=SourceStatus.READY, last_synced="2026-11-07T12:00:00")

@@ -30,7 +30,7 @@ async def _cached(last_synced):
     with (
         patch("utils.celery_task_status.get_latest_task_result", AsyncMock(return_value=_STORED)),
         patch(
-            "api.codebase_analytics.source_storage.get_source_or_none_if_unreadable",
+            "code_sources.source_storage.get_source_or_none_if_unreadable",
             AsyncMock(return_value=source),
         ),
     ):

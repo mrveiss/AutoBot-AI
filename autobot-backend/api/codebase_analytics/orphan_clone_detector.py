@@ -27,9 +27,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger
-
-from .source_paths import CODE_SOURCES_BASE
-from .source_storage import RegistryUnavailable, registered_source_ids
+from code_sources.source_paths import CODE_SOURCES_BASE
+from code_sources.source_storage import RegistryUnavailable, registered_source_ids
 
 logger = get_logger(__name__)
 

@@ -143,7 +143,7 @@ async def _predates_last_sync(source_id: str, completed_at: "str | None") -> boo
     if not completed_at:
         return False
     try:
-        from api.codebase_analytics.source_storage import get_source_or_none_if_unreadable
+        from code_sources.source_storage import get_source_or_none_if_unreadable
 
         source = await get_source_or_none_if_unreadable(source_id)
         if source is None or not source.last_synced:

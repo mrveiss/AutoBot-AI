@@ -82,7 +82,7 @@ async def resolve_source_root(source_id: "str | None") -> "Path | None":
     """
     if not source_id:
         return None
-    from api.codebase_analytics.source_storage import RegistryUnavailable, get_source
+    from code_sources.source_storage import RegistryUnavailable, get_source
 
     try:
         source = await get_source(source_id)
@@ -214,7 +214,7 @@ async def trigger_auto_index_if_unindexed(source_id: "str | None") -> None:
         return
     _auto_index_inflight.add(source_id)
     try:
-        from api.codebase_analytics.source_storage import get_source  # noqa: PLC0415
+        from code_sources.source_storage import get_source  # noqa: PLC0415
 
         source = await get_source(source_id)
         if not source or not source.clone_path:
@@ -279,7 +279,7 @@ async def authorize_source_access(source_id: "str | None", user: "dict | None") 
     """
     if not source_id:
         return
-    from api.codebase_analytics.source_storage import RegistryUnavailable, _is_visible, get_source
+    from code_sources.source_storage import RegistryUnavailable, _is_visible, get_source
 
     try:
         source = await get_source(source_id)
@@ -302,7 +302,7 @@ async def bind_root_to_source(source_id: str, root_path: str | None) -> str:
     Containment is the canonical ``validate_path`` (symlinks, ``..``, null bytes, encoding); a refusal is the
     same 404 ``authorize_source_access`` gives, never a 403, so it does not reveal which roots exist.
     """
-    from api.codebase_analytics.source_storage import RegistryUnavailable
+    from code_sources.source_storage import RegistryUnavailable
 
     try:
         source_root = await resolve_source_root(source_id)

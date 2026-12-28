@@ -16,8 +16,8 @@ import pytest
 
 from api.codebase_analytics import code_graph_queries as cgq
 from api.codebase_analytics.endpoints import impact
-from api.codebase_analytics.source_models import SourceAccess
 from autobot_shared.ssot_config import config
+from code_sources.source_models import SourceAccess
 from mcp_server import code_graph_tools
 from mcp_server.autobot_server import AutoBotMCPServer
 from testkit.fake_graph_collection import DEFAULT_COMMIT, OTHER_SOURCE, SOURCE, FakeGraphCollection, nid, sample_records
@@ -35,7 +35,7 @@ def _graph():
     with (
         patch.object(config.misc, "mcp_token", SECRET),
         patch.object(cgq, "get_existing_code_graph_collection", return_value=collection),
-        patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=_source(None))),
+        patch("code_sources.source_storage.get_source", AsyncMock(return_value=_source(None))),
     ):
         yield collection
 
@@ -155,7 +155,7 @@ async def test_similar_returns_hits_with_their_source_and_the_same_function_as_t
     hits = [{"pattern_id": "p1", "similarity": 0.91}]
     find = AsyncMock(return_value=hits)
     with (
-        patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=_source(None))),
+        patch("code_sources.source_storage.get_source", AsyncMock(return_value=_source(None))),
         patch.object(cgq, "find_similar_code", find),
     ):
         answer = _payload(await _call("code.similar", {"code": "def f(): pass", "source_id": "src-a", "limit": 4}))
@@ -168,7 +168,7 @@ async def test_similar_returns_hits_with_their_source_and_the_same_function_as_t
 async def test_similar_cannot_read_another_owners_private_source():
     find = AsyncMock(return_value=[{"pattern_id": "secret"}])
     with (
-        patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=_source("alice"))),
+        patch("code_sources.source_storage.get_source", AsyncMock(return_value=_source("alice"))),
         patch.object(cgq, "find_similar_code", find),
     ):
         answer = _payload(await _call("code.similar", {"code": "x", "source_id": "alice-src"}))
@@ -226,7 +226,7 @@ async def test_running_every_read_tool_end_to_end_never_writes_to_the_graph(_gra
     analyzer = MagicMock()
     analyzer.return_value._generate_embedding = AsyncMock(return_value=[0.0])
     install_pattern_fakes(monkeypatch, analyzer=analyzer, search=pattern_search)
-    with patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=_source(None))):
+    with patch("code_sources.source_storage.get_source", AsyncMock(return_value=_source(None))):
         for name, arguments in (
             ("code.resolve_symbol", {"symbol": "helper", "source_id": SOURCE}),
             ("code.affected", {"symbol": "target", "source_id": SOURCE}),
@@ -256,7 +256,7 @@ async def test_affected_for_one_source_never_returns_the_others_nodes():
     "name, arguments", [("code.affected", {"symbol": "target"}), ("code.resolve_symbol", {"symbol": "x"})]
 )
 async def test_a_private_source_of_another_owner_is_refused_without_reading_the_graph(_graph, name, arguments):
-    with patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=_source("alice"))):
+    with patch("code_sources.source_storage.get_source", AsyncMock(return_value=_source("alice"))):
         answer = _payload(await _call(name, {**arguments, "source_id": "alice-src"}))
     assert answer == {"error": "Code source not found", "source_id": "alice-src"}
     assert _graph.reads == 0

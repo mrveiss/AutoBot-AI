@@ -72,7 +72,7 @@ EXEMPT_PATHS=(
     "autobot-backend/skills/base_skill.py"
     "autobot-backend/security/enterprise/security_policy_manager.py"
     "autobot-backend/security/enterprise/sso_integration.py"
-    "autobot-backend/api/codebase_analytics/source_models.py"
+    "autobot-backend/code_sources/source_models.py"
     "autobot-backend/api/knowledge_grounding_models.py"
     "autobot-backend/api/registry_catalog.py"
     "autobot-backend/api/schemas_analytics.py"

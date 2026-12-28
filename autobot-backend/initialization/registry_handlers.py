@@ -22,7 +22,7 @@ logger = get_logger(__name__)
 
 def register_registry_handlers(app: FastAPI) -> None:
     """Map ``RegistryUnavailable`` onto a 503 for every router."""
-    from api.codebase_analytics.source_storage import RegistryUnavailable
+    from code_sources.source_storage import RegistryUnavailable
 
     @app.exception_handler(RegistryUnavailable)
     async def _registry_unavailable(request: Request, exc: RegistryUnavailable) -> JSONResponse:

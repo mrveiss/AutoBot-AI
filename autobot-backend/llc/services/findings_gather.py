@@ -10,7 +10,7 @@ Real analytics fetch call (from api/codebase_analytics/endpoints/stats.py):
   which pulls in routes/tasks/audit chains.
 
 Patch targets for tests:
-  - ``api.codebase_analytics.source_storage.get_source``
+  - ``code_sources.source_storage.get_source``
   - ``api.codebase_analytics.endpoints.stats._fetch_problems_from_chromadb``
   - ``api.codebase_analytics.storage.get_code_collection``
 """
@@ -102,7 +102,7 @@ async def gather_findings(project, min_severity: str, session) -> list[dict]:
 
 async def _get_source(code_source_id: str):
     """Lazy-import get_source and call it."""
-    from api.codebase_analytics.source_storage import get_source  # noqa: PLC0415
+    from code_sources.source_storage import get_source  # noqa: PLC0415
 
     return await get_source(code_source_id)
 

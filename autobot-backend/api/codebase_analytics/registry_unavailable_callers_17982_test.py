@@ -19,17 +19,17 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from api.codebase_analytics.endpoints.shared import authorize_source_access
-from api.codebase_analytics.source_storage import RegistryUnavailable
+from code_sources.source_storage import RegistryUnavailable
 
 _DOWN = AsyncMock(side_effect=RegistryUnavailable("down"))
 
 
 @pytest.mark.asyncio
 async def test_authorization_answers_503_for_a_fault_and_404_for_an_unknown_id():
-    with patch("api.codebase_analytics.source_storage.get_source", _DOWN):
+    with patch("code_sources.source_storage.get_source", _DOWN):
         with pytest.raises(HTTPException) as fault:
             await authorize_source_access("some-id", {"username": "u"})
-    with patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=None)):
+    with patch("code_sources.source_storage.get_source", AsyncMock(return_value=None)):
         with pytest.raises(HTTPException) as unknown:
             await authorize_source_access("some-id", {"username": "u"})
     assert fault.value.status_code == 503 and unknown.value.status_code == 404
@@ -54,7 +54,7 @@ def test_the_app_level_handler_turns_an_unhandled_fault_into_503():
 async def test_the_project_list_degrades_without_the_source_summary():
     from llc.api.sprints import _project_source_summary
 
-    with patch("api.codebase_analytics.source_storage.get_source", _DOWN):
+    with patch("code_sources.source_storage.get_source", _DOWN):
         assert await _project_source_summary("11111111-1111-1111-1111-111111111111") is None
 
 
@@ -69,7 +69,7 @@ async def test_a_registry_outage_keeps_the_owed_source_removal():
     session = AsyncMock()
     session.execute = AsyncMock(return_value=result)
     session.scalar = AsyncMock(return_value=0)
-    with patch("api.codebase_analytics.source_storage.get_source", _DOWN):
+    with patch("code_sources.source_storage.get_source", _DOWN):
         counts = await drain_source_removals(session)
     session.delete.assert_not_awaited()
     assert counts["failed"] == 1 and entry.last_error == "RegistryUnavailable"

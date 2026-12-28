@@ -10,7 +10,7 @@ exercised directly by the suite -- this is that direct exercise.
 
 import pytest
 
-from api.codebase_analytics import source_storage
+from code_sources import source_storage
 
 pytestmark = pytest.mark.asyncio
 

@@ -81,7 +81,7 @@ def graph(monkeypatch):
 def source_gone(monkeypatch):
     """By default the proposal's source is absent from the registry, as it is after a successful delete."""
     lookup = AsyncMock(return_value=None)
-    monkeypatch.setattr("api.codebase_analytics.source_storage.get_source", lookup)
+    monkeypatch.setattr("code_sources.source_storage.get_source", lookup)
     return lookup
 
 

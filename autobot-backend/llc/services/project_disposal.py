@@ -6,7 +6,7 @@ NEVER deletes the GitHub repo. A source shared with other users is unlinked, not
 
 The source removal is a durable outbox entry (``llc.services.code_source_removal``, #22642): the
 source-store calls are lazy-imported there. Tests patch them at their source modules:
-  patch("api.codebase_analytics.source_storage.get_source", ...)
+  patch("code_sources.source_storage.get_source", ...)
   patch("api.codebase_analytics.source_service.delete_source_and_cleanup", ...)
 """
 

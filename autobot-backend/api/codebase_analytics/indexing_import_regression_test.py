@@ -5,7 +5,7 @@
 Guards against the ImportError that occurred when ``_make_clone_path`` was removed
 from ``endpoints/sources.py`` (the Task-2 dedupe) but ``endpoints/indexing.py`` still
 imported it from there. The fix imports the PUBLIC ``make_clone_path`` from
-``api.codebase_analytics.source_paths``.
+``code_sources.source_paths``.
 
 These checks are intentionally lightweight / static: fully importing
 ``endpoints/indexing.py`` pulls a heavy chain (``knowledge.backends``, scanner,
@@ -25,7 +25,7 @@ _INDEX_TARGET = Path(__file__).parent / "index_target.py"
 
 def test_make_clone_path_importable_from_source_paths():
     """The public helper must live in source_paths and produce a code-sources path."""
-    from api.codebase_analytics.source_paths import make_clone_path
+    from code_sources.source_paths import make_clone_path
 
     result = make_clone_path("abc123")
     assert result.endswith("abc123"), f"Unexpected path: {result}"
@@ -37,7 +37,7 @@ def test_indexing_does_not_reference_removed_private_helper():
     src = _INDEXING.read_text(encoding="utf-8")
     assert "_make_clone_path" not in src, (
         "endpoints/indexing.py still references the removed _make_clone_path; "
-        "it must use make_clone_path from api.codebase_analytics.source_paths (#11129)"
+        "it must use make_clone_path from code_sources.source_paths (#11129)"
     )
 
 
@@ -50,4 +50,4 @@ def test_index_target_imports_public_make_clone_path_from_source_paths():
         and any(alias.name == "make_clone_path" for alias in node.names)
         for node in ast.walk(tree)
     )
-    assert imports_it, "index_target.py must `from .source_paths import make_clone_path` (#11129)"
+    assert imports_it, "index_target.py must `from code_sources.source_paths import make_clone_path` (#11129)"

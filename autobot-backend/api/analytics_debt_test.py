@@ -139,7 +139,7 @@ async def test_calculate_stores_under_the_requesting_source_only(fake_redis):
 
 
 def _private_source():
-    from api.codebase_analytics.source_models import CodeSource, SourceAccess
+    from code_sources.source_models import CodeSource, SourceAccess
 
     return CodeSource(
         name="proj",
@@ -169,7 +169,7 @@ def test_a_foreign_private_source_is_a_404_on_every_debt_read(route):
             AsyncMock(return_value={"id": "mallory"}),
         ),
         patch(
-            "api.codebase_analytics.source_storage.get_source",
+            "code_sources.source_storage.get_source",
             AsyncMock(return_value=_private_source()),
         ),
     ):
@@ -183,7 +183,7 @@ def test_a_foreign_private_source_cannot_be_calculated_either():
             AsyncMock(return_value={"id": "mallory"}),
         ),
         patch(
-            "api.codebase_analytics.source_storage.get_source",
+            "code_sources.source_storage.get_source",
             AsyncMock(return_value=_private_source()),
         ),
     ):

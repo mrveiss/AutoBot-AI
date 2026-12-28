@@ -287,12 +287,12 @@ def _make_codebase_analytics_shield() -> types.ModuleType:
     chains through tasks/__init__.py → services.audit.audit — a path broken by
     the services stub above.  Any test that does
     ``from api.codebase_analytics import source_service`` or
-    ``from api.codebase_analytics.source_models import SourceType``
+    ``from code_sources.source_models import SourceType``
     would trigger __init__.py and explode.
 
     Fix: register a package stub whose __path__ points to the real on-disk
     directory.  Python's import machinery uses __path__ to locate submodules on
-    the filesystem, so ``from api.codebase_analytics.source_models import SourceType``
+    the filesystem, so ``from code_sources.source_models import SourceType``
     loads the REAL source_models.py without ever executing __init__.py.  The heavy
     router/tasks chain is never touched.
 
@@ -307,7 +307,7 @@ def _make_codebase_analytics_shield() -> types.ModuleType:
     attributes of whichever parent object was live when they were first
     imported, and ``unittest.mock.patch`` reaches them through exactly that
     attribute.  A fresh parent per window therefore loses the bindings and
-    ``patch("api.codebase_analytics.source_storage.get_source")`` dies with
+    ``patch("code_sources.source_storage.get_source")`` dies with
     ``AttributeError: module 'api.codebase_analytics' has no attribute
     'source_storage'`` (#13337).
     """
@@ -584,7 +584,7 @@ def pytest_sessionfinish(session, exitstatus) -> None:
 
 _LLC_ANALYTICS_STUB_KEYS = (
     "api.codebase_analytics.source_service",
-    "api.codebase_analytics.source_storage",
+    "code_sources.source_storage",
 )
 
 
@@ -594,10 +594,9 @@ def _install_source_stubs(fake_create: AsyncMock, fake_get: AsyncMock) -> dict:
     Returns a snapshot mapping each key to its previous sys.modules value
     (None if absent) so _remove_source_stubs can restore exactly the prior state.
 
-    Only source_service and source_storage are stubbed.  source_models is never
-    touched — the real module is always importable and analytics tests import
-    SourceType from it.  The package stub installed by _install_scoped_stubs
-    already allows submodule lookup without running __init__.py.
+    Only source_service and code_sources.source_storage are stubbed; source_models stays real (analytics
+    tests import SourceType from it).  The package stub installed by _install_scoped_stubs already allows
+    submodule lookup without running __init__.py.
     """
     snapshot = {k: sys.modules.get(k) for k in _LLC_ANALYTICS_STUB_KEYS}
 
@@ -605,16 +604,16 @@ def _install_source_stubs(fake_create: AsyncMock, fake_get: AsyncMock) -> dict:
     src_svc.create_github_source = fake_create  # type: ignore[attr-defined]
     sys.modules["api.codebase_analytics.source_service"] = src_svc
 
-    src_storage = types.ModuleType("api.codebase_analytics.source_storage")
+    src_storage = types.ModuleType("code_sources.source_storage")
     src_storage.get_source = src_storage.get_source_or_none_if_unreadable = fake_get  # type: ignore[attr-defined]
     src_storage.delete_source = AsyncMock()  # type: ignore[attr-defined]
-    sys.modules["api.codebase_analytics.source_storage"] = src_storage
+    sys.modules["code_sources.source_storage"] = src_storage
 
     # Keep the package-level reference in sync so
     # ``from api.codebase_analytics import source_service`` resolves to the stub.
     pkg = sys.modules["api.codebase_analytics"]
     pkg.source_service = src_svc  # type: ignore[attr-defined]
-    pkg.source_storage = src_storage  # type: ignore[attr-defined]
+    importlib.import_module("code_sources").source_storage = src_storage  # type: ignore[attr-defined]
 
     return snapshot
 
@@ -635,7 +634,8 @@ def _remove_source_stubs(snapshot: dict) -> None:
     pkg = sys.modules.get("api.codebase_analytics")
     if pkg is not None:
         pkg.__dict__.pop("source_service", None)  # type: ignore[union-attr]
-        pkg.__dict__.pop("source_storage", None)  # type: ignore[union-attr]
+    sys.modules["code_sources"].__dict__.pop("source_storage", None)
+    _rebind_submodules("code_sources")
 
 
 # ---------------------------------------------------------------------------
@@ -682,7 +682,7 @@ def _make_mock_project(company_id: uuid.UUID, code_source_id: str | None = None)
 
 def _make_fake_code_source(source_id: str = _FAKE_SOURCE_ID, repo: str = _FAKE_SOURCE_REPO) -> MagicMock:
     """Return a MagicMock resembling a CodeSource."""
-    from api.codebase_analytics.source_models import SourceStatus  # noqa: PLC0415
+    from code_sources.source_models import SourceStatus  # noqa: PLC0415
 
     src = MagicMock()
     src.id = source_id

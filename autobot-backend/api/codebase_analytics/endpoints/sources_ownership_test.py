@@ -17,8 +17,8 @@ caller (not visible to a different admin), mirroring the LLC path's
 
 from unittest.mock import AsyncMock, patch
 
-from api.codebase_analytics.source_models import CodeSourceCreateRequest, SourceAccess
-from api.codebase_analytics.source_storage import _is_visible
+from code_sources.source_models import CodeSourceCreateRequest, SourceAccess
+from code_sources.source_storage import _is_visible
 
 
 class _FakeRequest:

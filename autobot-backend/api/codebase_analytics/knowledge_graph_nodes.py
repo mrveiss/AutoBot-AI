@@ -21,10 +21,10 @@ from api.codebase_analytics.call_graph_summary import load_call_graph_summary
 from api.codebase_analytics.code_graph_queries import graphed_source_ids
 from api.codebase_analytics.endpoints.dependencies import DEPENDENCIES_TASK_PREFIX
 from api.codebase_analytics.endpoints.shared import caller_owner_id
-from api.codebase_analytics.source_models import CodeSource, SourceStatus
-from api.codebase_analytics.source_storage import RegistryUnavailable, list_sources
 from api.source_scope import cached_task_result
 from autobot_shared.logging_manager import get_logger
+from code_sources.source_models import CodeSource, SourceStatus
+from code_sources.source_storage import RegistryUnavailable, list_sources
 from knowledge.graph_bucket_visibility import Viewer
 from knowledge.graph_buckets import CODE_SECTION_KEY
 

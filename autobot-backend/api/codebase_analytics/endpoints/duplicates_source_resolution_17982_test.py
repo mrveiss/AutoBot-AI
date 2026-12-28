@@ -26,13 +26,13 @@ from unittest.mock import patch
 import pytest
 
 from api.codebase_analytics.endpoints.shared import UnresolvedSourceError, resolve_scan_root
-from api.codebase_analytics.source_storage import RegistryUnavailable
+from code_sources.source_storage import RegistryUnavailable
 
 
 @pytest.mark.asyncio
 async def test_a_named_source_that_is_absent_refuses():
     """A scan has no user watching it, so an absent source refuses (#20513: always, no flag)."""
-    with patch("api.codebase_analytics.source_storage.get_source", return_value=None):
+    with patch("code_sources.source_storage.get_source", return_value=None):
         with pytest.raises(UnresolvedSourceError):
             await resolve_scan_root("ghost-source")
 
@@ -47,7 +47,7 @@ async def test_a_lookup_that_raises_is_a_fault_not_an_unknown_id():
     `RegistryUnavailable` now -- neither a substitution of AutoBot's tree nor a
     claim that the id is unknown.
     """
-    with patch("api.codebase_analytics.source_storage.get_source", side_effect=RuntimeError("db down")):
+    with patch("code_sources.source_storage.get_source", side_effect=RuntimeError("db down")):
         with pytest.raises(RegistryUnavailable) as caught:
             await resolve_scan_root("some-source")
     assert not isinstance(caught.value, UnresolvedSourceError)
@@ -57,7 +57,7 @@ async def test_a_lookup_that_raises_is_a_fault_not_an_unknown_id():
 @pytest.mark.asyncio
 async def test_an_unreachable_registry_propagates_instead_of_reading_as_no_such_source():
     """`get_source` returned None when it could not build its Redis client (#17982)."""
-    from api.codebase_analytics import source_storage
+    from code_sources import source_storage
 
     with patch.object(source_storage, "get_async_redis_client", return_value=None):
         with pytest.raises(RegistryUnavailable):

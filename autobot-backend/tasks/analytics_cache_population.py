@@ -127,7 +127,7 @@ def _build_modules(project_root: str, source_ids: tuple[str, ...] = ()) -> list[
 
 async def _sources_with_checkout() -> tuple[str, ...]:
     """Ids of the registered sources whose checkout directory exists (#20513)."""
-    from api.codebase_analytics.source_storage import list_sources
+    from code_sources.source_storage import list_sources
 
     return tuple(
         str(source.id) for source in await list_sources() if source.clone_path and Path(source.clone_path).is_dir()

@@ -13,7 +13,7 @@ from __future__ import annotations
 import importlib
 from pathlib import Path
 
-import api.codebase_analytics.source_paths as source_paths
+import code_sources.source_paths as source_paths
 from autobot_shared.paths import project_root
 
 

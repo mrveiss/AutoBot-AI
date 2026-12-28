@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from api import analytics_shared as mod
-from api.codebase_analytics import source_paths
 from api.codebase_analytics.endpoints import report
 from autobot_shared.isolated_git import make_repo
+from code_sources import source_paths
 
 
 def _real(tmp_path):

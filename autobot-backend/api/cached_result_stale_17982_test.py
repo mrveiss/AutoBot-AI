@@ -13,8 +13,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from api.codebase_analytics.source_storage import RegistryUnavailable
 from api.source_scope import cached_task_result
+from code_sources.source_storage import RegistryUnavailable
 
 COMPLETED = "2026-11-06T10:00:00+00:00"
 
@@ -28,7 +28,7 @@ async def _cached(last_synced, completed_at=COMPLETED, source="registered", regi
         get_source = AsyncMock(return_value=SimpleNamespace(last_synced=last_synced) if source else None)
     with (
         patch("utils.celery_task_status.get_latest_task_result", AsyncMock(return_value=stored)),
-        patch("api.codebase_analytics.source_storage.get_source", get_source),
+        patch("code_sources.source_storage.get_source", get_source),
     ):
         return await cached_task_result("dup_task:", "src-a"), get_source
 
@@ -89,7 +89,7 @@ async def test_stale_overrides_a_same_named_key_in_the_stored_result():
     with (
         patch("utils.celery_task_status.get_latest_task_result", AsyncMock(return_value=stored)),
         patch(
-            "api.codebase_analytics.source_storage.get_source",
+            "code_sources.source_storage.get_source",
             AsyncMock(return_value=SimpleNamespace(last_synced="2026-11-06T09:00:00+00:00")),
         ),
     ):
