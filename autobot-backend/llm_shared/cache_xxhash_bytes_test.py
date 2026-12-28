@@ -10,7 +10,7 @@ hashing``. ``LLMResponseCache.generate_cache_key`` passed a ``str``, so every
 cache-key generation on the deployed backend raised, on every LLM call.
 
 The whole suite stayed green. Every test that touched xxhash replaced it when it was imported, for the whole
-session; those stand-ins are gone since #14741, and what is left is put back after each test.
+session; those stand-ins are gone since #14741.
 
 A ``MagicMock`` accepts a ``str`` happily and hands back a canned digest, so
 those tests proved the caller was well-formed against a stand-in that cannot
