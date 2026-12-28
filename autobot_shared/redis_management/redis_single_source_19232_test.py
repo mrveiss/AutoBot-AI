@@ -294,7 +294,9 @@ def _shell_declared(path, database: str):
     script = 'source "$1"; _AUTOBOT_REDIS_DATABASES_YAML="$2"; autobot_redis_db "$3"'
     env = {"PATH": "/usr/bin:/bin", "PROJECT_ROOT": str(lib.parents[4])}
     argv = [bash, "-c", script, "bash", str(lib), str(path), database]
-    return subprocess.run(argv, env=env, capture_output=True, text=True)  # nosec B603
+    return subprocess.run(  # nosec B603  # fixed argv, no shell string from input
+        argv, env=env, capture_output=True, text=True
+    )
 
 
 @pytest.mark.parametrize("value", ["1.9", "-1", "16", "0 invalid"])
