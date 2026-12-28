@@ -172,7 +172,6 @@ BASELINE = (
     "autobot-slm-backend/api/external_agents.py::verify_agent",
     "autobot-slm-backend/api/health.py::liveness_check",
     "autobot-slm-backend/api/health.py::readiness_check",
-    "autobot-slm-backend/api/memory_lifecycle_proxy.py::get_memory_lifecycle",
     "autobot-slm-backend/api/mfa.py::disable_mfa",
     "autobot-slm-backend/api/monitoring.py::clear_alerts",
     "autobot-slm-backend/api/monitoring.py::get_errors",
