@@ -23,7 +23,7 @@ from autobot_shared.user_management.sso_account_policy import new_account_refusa
 from autobot_shared.user_management.user_limit import count_active_users
 from autobot_shared.user_management.user_service_errors import UserLimitError
 from tests.helpers._sqlite_test_engine import real_savepoint_session_factory
-from user_management.models import Organization, User
+from user_management.models import Organization, Role, User, UserRole
 from user_management.schemas import UserCreate
 from user_management.services.user_service import UserService
 
@@ -34,7 +34,9 @@ _TEXT = r"reached its user limit \({} active users\)"
 
 @pytest_asyncio.fixture
 async def session() -> AsyncIterator:
-    async for factory in real_savepoint_session_factory([Organization.__table__, User.__table__]):
+    # An activation loads the user with its roles.
+    tables = [Organization.__table__, User.__table__, Role.__table__, UserRole.__table__]
+    async for factory in real_savepoint_session_factory(tables):
         async with factory() as opened:
             yield opened
 

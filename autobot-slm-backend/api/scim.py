@@ -297,8 +297,8 @@ async def scim_replace_user(user_id: str, request: Request, db: AsyncSession = D
     user_svc = UserService(db, context)
     await _refuse_before_changes(user_svc, user, not fields["active"])
     try:
+        await _apply_active_flag(user, fields["active"], user_svc)  # first, see _apply_patch_ops
         await user_svc.update_user(user.id, email=fields["email"], display_name=fields["display_name"])
-        await _apply_active_flag(user, fields["active"], user_svc)
     except LastPlatformAdminError as exc:  # a refusal that arose after the early check
         raise await _scim_last_admin_refusal(db, exc, late=True) from exc
     await _commit_scim(db)
@@ -324,10 +324,10 @@ async def scim_patch_user(user_id: str, request: Request, db: AsyncSession = Dep
     context = TenantContext(is_platform_admin=True)
     user_svc = UserService(db, context)
     ops = body.get("Operations", [])
-    await _refuse_before_changes(user_svc, user, any(_op_active(op) is False for op in ops))
+    await _refuse_before_changes(user_svc, user, _requested_active(ops) is False)
     try:
         await _apply_patch_ops(ops, user, user_svc)
-    except LastPlatformAdminError as exc:  # e.g. one operation reactivates the admin, a later one deactivates it
+    except LastPlatformAdminError as exc:  # a refusal that arose after the early check
         raise await _scim_last_admin_refusal(db, exc, late=True) from exc
     await _commit_scim(db)
     updated = await user_svc.get_user(user.id)
@@ -343,15 +343,26 @@ def _op_active(op: dict) -> bool | None:
     return None
 
 
+def _requested_active(ops: list[dict]) -> bool | None:
+    """The ``active`` value a PATCH request ends with, or None when no operation sets it."""
+    return next((active for op in reversed(ops) if (active := _op_active(op)) is not None), None)
+
+
 async def _apply_patch_ops(ops: list[dict], user: User, user_svc: UserService) -> None:
-    """Apply SCIM PATCH Operations list (add/replace/remove)."""
+    """Apply SCIM PATCH Operations list (add/replace/remove), ``active`` first and once.
+
+    It locks the organization or the admins, and every change writes an audit row, whose chain lock has to be
+    the last one of the transaction (#24104).
+    """
+    active = _requested_active(ops)
+    if active is not None:
+        await _apply_active_flag(user, active, user_svc)
     for op in ops:
         path = (op.get("path") or "").lower()
         value = op.get("value")
-        active_val = _op_active(op)
-        if active_val is not None:
-            await _apply_active_flag(user, active_val, user_svc)
-        elif path in ("displayname", "name.formatted"):
+        if _op_active(op) is not None:
+            continue
+        if path in ("displayname", "name.formatted"):
             await user_svc.update_user(user.id, display_name=str(value))
         elif path == "emails" and isinstance(value, list) and value:
             email = value[0].get("value", "")

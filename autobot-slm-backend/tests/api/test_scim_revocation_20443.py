@@ -231,13 +231,29 @@ async def test_reactivating_a_user_beyond_the_limit_is_a_scim_409_that_changes_n
         raise scim.UserLimitError(5)
 
     monkeypatch.setattr(provisioning.UserService, "activate_user", over_the_limit)
-    patch_active = {"Operations": [{"op": "replace", "path": "active", "value": True}]}
-    body = patch_active if method == "PATCH" else {**_put_inactive(), "active": True}
+    rename, activate = _patch_rename_then_inactive()["Operations"]
+    patch = {"Operations": [rename, {**activate, "value": True}]}
+    body = patch if method == "PATCH" else {**_put_inactive(), "active": True}
 
     response = await _call(transport, method, f"/scim/v2/Users/{user.id}", json=body)
 
     assert response.status_code == 409 and "user limit (5 " in response.json()["detail"]["detail"]
     assert user.is_active is False and session.commits == 0
+    assert session.profile_writes == []  # the flag comes first: its lock goes before the audit chain's
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("values", [(True, False), (False, True)])
+async def test_the_last_active_value_of_a_patch_counts_and_is_applied_once(store, monkeypatch, values):
+    """#24104"""
+    user = _user()
+    session, transport = _client(user, monkeypatch)
+    operations = [{"op": "replace", "path": "active", "value": value} for value in values]
+
+    response = await _call(transport, "PATCH", f"/scim/v2/Users/{user.id}", json={"Operations": operations})
+
+    assert response.status_code == 200 and user.is_active is values[-1]
+    assert len(session.audits) == 1
 
 
 @pytest.mark.asyncio

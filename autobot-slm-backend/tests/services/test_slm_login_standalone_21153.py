@@ -171,6 +171,7 @@ _LOGIN_PATH = (
             "user_service_lifecycle",
             "user_service_conflict",
             "user_service_errors",
+            "user_limit",
             "login_eligibility",
             "audit_rows",
             "grant_scope",
