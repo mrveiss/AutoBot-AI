@@ -128,7 +128,37 @@ class TestStreamChunksPipelined:
 
         types = [m["type"] for m in ws.sent]
         assert types == ["tts_start", "tts_audio", "error", "tts_end"]
-        assert "worker exploded" in ws.sent[2]["message"]
+        failed = ws.sent[2]
+        assert "worker exploded" not in str(failed)
+        assert (failed["code"], failed["text"], failed["audio_sent"]) == ("voice.speech_unavailable", "hello", True)
+
+    @pytest.mark.asyncio
+    async def test_a_failure_before_any_audio_says_none_was_sent(self):
+        class _DeadClient:
+            def stream_or_synthesize(self, text, voice_id="", language=""):
+                async def _gen():
+                    raise ConnectionError("refused")
+                    yield b""
+
+                return _gen()
+
+        ws = _FakeWebSocket()
+        with patch("api.voice_stream.get_tts_client", return_value=_DeadClient()):
+            await _stream_chunks_pipelined(ws, "hello", asyncio.Event())
+
+        assert [m["type"] for m in ws.sent] == ["tts_start", "error", "tts_end"]
+        assert ws.sent[1]["audio_sent"] is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("chunks", [[], [b""]], ids=["no-chunk", "empty-chunk"])
+    async def test_a_stream_with_no_audio_says_none_was_sent(self, chunks):
+        ws = _FakeWebSocket()
+
+        with patch("api.voice_stream.get_tts_client", return_value=_FakeTTSClient(chunks)):
+            await _stream_chunks_pipelined(ws, "hello", asyncio.Event())
+
+        assert [m["type"] for m in ws.sent] == ["tts_start", "error", "tts_end"]
+        assert (ws.sent[1]["text"], ws.sent[1]["audio_sent"]) == ("hello", False)
 
 
 class TestTtsQueueWorker:

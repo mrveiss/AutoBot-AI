@@ -25,7 +25,9 @@ Protocol (JSON messages):
                                            - TTS synthesis beginning; the marker says the audio is generated (#23316)
     {"type": "tts_audio", "data": "<base64>", "chunk": N}
     {"type": "tts_end"}                     - TTS playback complete
-    {"type": "error", "message": "..."}
+    {"type": "error", "message": "...", "code": "..."}
+                                           - a failed synthesis also carries "text" and "audio_sent", so the client
+                                             can say the sentence another way when none of it was heard (#13299)
     {"type": "pong"}
 """
 
@@ -36,6 +38,7 @@ from contextlib import aclosing
 from fastapi import APIRouter, WebSocket
 from starlette.websockets import WebSocketState
 
+from api.voice_failures import SPEECH_UNAVAILABLE_CODE
 from api.ws_security import enforce_ws_origin
 from auth_middleware import authenticate_websocket
 from autobot_shared.async_compat import fire_and_forget
@@ -68,6 +71,22 @@ async def _send_json(ws: WebSocket, data: dict) -> bool:
     return False
 
 
+async def _send_synthesis_failed(ws: WebSocket, text: str, audio_sent: bool, cancel_event: asyncio.Event) -> None:
+    """Say that *text* could not be synthesised, with a fixed code: the error's own text stays in the log (#13299)."""
+    if cancel_event.is_set():  # an interrupted sentence must not be said again
+        return
+    await _send_json(
+        ws,
+        {
+            "type": "error",
+            "code": SPEECH_UNAVAILABLE_CODE,
+            "message": "Speech synthesis failed",
+            "text": text,
+            "audio_sent": audio_sent,
+        },
+    )
+
+
 async def _stream_chunks_pipelined(
     ws: WebSocket,
     text: str,
@@ -89,11 +108,7 @@ async def _stream_chunks_pipelined(
     and ``_tts_queue_worker`` (streaming ``speak_sentence``).
 
     ``stream_or_synthesize`` (not ``synthesize_stream``) is used so a worker
-    deployed before the streaming route existed degrades to the
-    whole-utterance route instead of 404ing (#12886). That 404 used to be
-    forwarded as an ``error`` frame with no audio, and the frontend only falls
-    back to HTTP when the *socket* fails — never on a per-utterance server
-    error — so the spoken reply was dropped in silence.
+    without the streaming route degrades to the whole-utterance one (#12886).
 
     Sends ``tts_start`` before the first chunk and ``tts_end`` after the
     last, keeping the WS protocol consistent (#1535, #1536).
@@ -129,7 +144,11 @@ async def _stream_chunks_pipelined(
         raise
     except Exception as e:
         logger.error("TTS streaming error: %s", e)
-        await _send_json(ws, {"type": "error", "message": f"TTS synthesis failed: {e}"})
+        await _send_synthesis_failed(ws, text, index > 0, cancel_event)
+    else:
+        if index == 0:  # a stream with no audio raises nothing, and would end in silence (#13299)
+            logger.warning("TTS stream held no audio")
+            await _send_synthesis_failed(ws, text, False, cancel_event)
 
     await _send_json(ws, {"type": "tts_end"})
 

@@ -19,6 +19,15 @@ import {
   notifyNoVoices,
   notifySpeechUnavailable,
 } from '@/composables/voiceOutputNotices'
+import {
+  SPEECH_UNAVAILABLE_CODE,
+  forgetSentences,
+  handleSentenceError,
+  sentenceEnded,
+  sentenceSent,
+  sentenceStarted,
+  sentencesAwaited,
+} from '@/composables/voiceSocketSentences'
 import { usePreferences } from '@/composables/usePreferences'
 import { useToast } from '@autobot/ui'
 import { getBackendWsUrl, getApiBase } from '@/config/ssot-config'
@@ -355,6 +364,7 @@ function _stopCurrentAudio(): void {
   // drain loop stops instead of continuing to speak a superseded reply.
   _speakQueue.length = 0
   _speakController?.abort()
+  forgetSentences() // #13299: an error for one of them must speak nothing now
   // #12460: audio still inside the pre-roll buffer belongs to the superseded
   // reply — dropping it here is what makes barge-in immediate. Bumping the stop
   // sequence also discards chunks still being decoded, which no flag could
@@ -718,6 +728,8 @@ function _connectTtsWs(): Promise<WebSocket> {
       _ttsWs = null
       _ttsWsConnecting = null
       wsConnected.value = false
+      forgetSentences()
+      _drainWhenFree()
     }
     ws.onmessage = (event) => {
       _resetTtsWsIdleTimer()
@@ -732,15 +744,21 @@ function _connectTtsWs(): Promise<WebSocket> {
       if (msg.type === 'tts_start') {
         // #12460: the utterance's text sizes its pre-roll before any audio exists.
         _beginUtterance(typeof msg.text === 'string' ? msg.text : '')
+        sentenceStarted(typeof msg.text === 'string' ? msg.text : '')
       } else if (msg.type === 'tts_audio' && msg.data) {
         void _playAudioChunkFromBase64(msg.data)
       } else if (msg.type === 'tts_end') {
         // #12460: the backend sends tts_end even on a mid-stream failure, so this
         // is also what guarantees held audio is never stranded.
         _endUtterance()
+        sentenceEnded()
+        _drainWhenFree()
       } else if (msg.type === 'error') {
         logger.warn('Voice WS server error:', msg.message)
+        handleSentenceError(msg, _enqueueFallbackSpeak) // #13299
       }
+      // #13299: a failed sentence is dealt with above; no "server error" banner beside its retry or notice.
+      if (msg.type === 'error' && msg.code === SPEECH_UNAVAILABLE_CODE) return
       // Fan-out to external subscribers (state machine, transcripts, etc.)
       for (const handler of _voiceSubscribers) {
         try { handler(msg) } catch (e) { logger.warn('voice subscriber error:', e) }
@@ -900,6 +918,12 @@ async function _drainSpeakQueue(): Promise<void> {
   }
 }
 
+/** The queue plays only when nothing more is coming over the socket: two streams never share the timeline. */
+function _drainWhenFree(): void {
+  if (_speakDraining || _speakQueue.length === 0 || sentencesAwaited()) return
+  void _drainSpeakQueue()
+}
+
 /**
  * Enqueue a sentence for sequential HTTP playback (#12502). Used by the
  * speakStreaming() fallback so per-sentence calls never abort each other.
@@ -907,8 +931,7 @@ async function _drainSpeakQueue(): Promise<void> {
 function _enqueueFallbackSpeak(text: string): void {
   if (!text.trim()) return
   _speakQueue.push(text)
-  if (_speakDraining) return
-  void _drainSpeakQueue()
+  _drainWhenFree()
 }
 
 export function useVoiceOutput() {
@@ -973,12 +996,15 @@ export function useVoiceOutput() {
       const { effectiveVoiceId } = useVoiceProfiles()
       const { language: prefLang } = usePreferences()
       const language = prefLang.value || ''
+      // #13299: behind a sentence that waits to be said again, never into the middle of it.
+      if (_speakDraining || _speakQueue.length > 0) return _enqueueFallbackSpeak(text.trim())
       ws.send(JSON.stringify({
         type: 'speak_sentence',
         text: text.trim(),
         voice_id: effectiveVoiceId.value || '',
         language,
       }))
+      sentenceSent(text)
     } catch {
       // #12502: enqueue for sequential playback — calling speak() per sentence
       // aborted the in-flight utterance, so only the last sentence was heard.
@@ -1011,7 +1037,10 @@ export function useVoiceOutput() {
   async function sendVoiceFrame(payload: VoiceMessage): Promise<void> {
     try {
       const ws = await _connectTtsWs()
+      const reply = payload.type === 'speak' && typeof payload.text === 'string' ? payload.text : ''
+      if (reply && (_speakDraining || _speakQueue.length > 0)) _stopCurrentAudio() // a new reply replaces the retry
       ws.send(JSON.stringify(payload))
+      if (reply) sentenceSent(reply)
     } catch {
       logger.warn('sendVoiceFrame: WS unavailable')
     }
