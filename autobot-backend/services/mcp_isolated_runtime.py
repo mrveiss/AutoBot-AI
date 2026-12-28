@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Awaitable, Callable, Dict
 
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
@@ -36,6 +36,8 @@ _JSONRPC = "2.0"
 _STOP_GRACE_S = env_float_clamped("AUTOBOT_MCP_ISOLATED_STOP_GRACE_S", 3.0, min_v=0.1, max_v=60.0)
 # Extra seconds the first request to a fresh worker gets: it is also waiting for the worker to import its bridge.
 _START_ALLOWANCE_S = env_float_clamped("AUTOBOT_MCP_ISOLATED_START_ALLOWANCE_S", 60.0, min_v=0.0, max_v=600.0)
+# How long the backend may take to read what goes with a call (#24191); on expiry the worker gets nothing.
+_CALL_CONTEXT_TIMEOUT_S = env_float_clamped("AUTOBOT_MCP_CALL_CONTEXT_TIMEOUT_S", 15.0, min_v=0.1, max_v=120.0)
 # Faults further apart than this do not add up, and a bridge turned off for too many of them is tried again.
 _FAULT_WINDOW_S = env_float_clamped("AUTOBOT_MCP_ISOLATED_FAULT_WINDOW_S", 600.0, min_v=1.0, max_v=86400.0)
 _WORKER_SCRIPT = str(Path(__file__).parent / "mcp_bridge_workers" / "worker_entrypoint.py")
@@ -287,6 +289,24 @@ class IsolatedBridgeClient:
         failed = {"success": False, "result": message, "bridge": self._bridge}
         return {**failed, "may_have_run": True} if may_have_run else failed
 
+    async def _await_start(self, tool_name: str, timeout: float) -> Dict[str, Any] | None:
+        """Ping a fresh worker, which answers once its bridge is loaded; the failed call when it does not."""
+        try:
+            await self._exchange({"method": "ping"}, timeout)
+        except (TimeoutError, EOFError, ValueError, OSError) as exc:
+            logger.error("mcp_isolation: bridge %s did not start: %s", self._bridge, exc)
+            get_metrics_manager().set_mcp_circuit_breaker_activated(self._bridge, True)
+            return self._failure(f"{tool_name}: the tool's worker did not start")
+        return None
+
+    async def _read_context(self, tool_name: str, read: Callable[[], Awaitable[Dict[str, Any]]]) -> Dict[str, Any]:
+        """What goes with the call; empty when it is not read in time, so what needs it refuses."""
+        try:
+            return await asyncio.wait_for(read(), timeout=_CALL_CONTEXT_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            logger.error("mcp_isolation: the call context of %s was not read in time", tool_name)
+            return {}
+
     async def call_tool(
         self,
         tool_name: str,
@@ -294,6 +314,8 @@ class IsolatedBridgeClient:
         timeout: float = config.timeout.mcp_call,
         run_jwt: str | None = None,
         workspace_claim: Dict[str, str] | None = None,
+        caller: Dict[str, str] | None = None,
+        call_context: Callable[[], Awaitable[Dict[str, Any]]] | None = None,
     ) -> Dict[str, Any]:
         """Invoke a tool on the isolated bridge.
 
@@ -307,6 +329,9 @@ class IsolatedBridgeClient:
                 JWT enforcement enabled will reject calls with an invalid or
                 missing token.
             workspace_claim: The chat whose own workspace the call may use, checked by the dispatcher (#22474).
+            caller: The ``role`` the dispatcher judged; the worker refuses a call without it.
+            call_context: Reads what the worker needs from the backend, just before the request is sent; a fresh
+                worker is waited for first, so its start does not come between the read and the call (#24191).
         """
         async with self._lock:
             await self._ensure_alive()
@@ -315,6 +340,12 @@ class IsolatedBridgeClient:
                 params["run_jwt"] = run_jwt
             if workspace_claim:
                 params["workspace_claim"] = workspace_claim
+            if caller:
+                params["caller"] = caller
+            if call_context:
+                if self._fresh and (failed := await self._await_start(tool_name, timeout)):
+                    return failed
+                params["call_context"] = await self._read_context(tool_name, call_context)
             try:
                 resp = await self._exchange({"method": "call", "params": params}, timeout)
             except _RequestTooLarge:

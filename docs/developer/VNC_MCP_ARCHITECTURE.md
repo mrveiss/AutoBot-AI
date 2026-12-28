@@ -91,7 +91,7 @@ through its own origin, because its strict CSP (`connect-src 'self'`) blocks a d
 **Observation Recording**:
 ```python
 # Records to MCP bridge automatically
-await record_observation(vnc_type, "connection", {"endpoint": ws_url})
+await record_observation(vnc_type, "connection", {"status": "connected"})
 await record_observation(vnc_type, "disconnection", {"status": "closed"})
 ```
 
@@ -103,7 +103,7 @@ await record_observation(vnc_type, "disconnection", {"status": "closed"})
 
 1. **`check_vnc_status`**
    - Check if VNC connection is active
-   - Returns: accessibility, endpoint, status
+   - Returns: accessibility, status
 
 2. **`observe_vnc_activity`**
    - Get recent VNC WebSocket activity
@@ -119,7 +119,7 @@ await record_observation(vnc_type, "disconnection", {"status": "closed"})
 - `POST /api/vnc/mcp/check_vnc_status` - Tool execution
 - `POST /api/vnc/mcp/observe_vnc_activity` - Tool execution
 - `POST /api/vnc/mcp/get_browser_vnc_context` - Tool execution
-- `POST /api/vnc/observations/{type}` - Record observations (internal)
+- `POST /api/vnc/observations/{type}` - Record observations (administrator; the proxy writes to the store itself)
 
 ### 3. Frontend Integration (`autobot-frontend/src/config/AppConfig.js`)
 
@@ -201,7 +201,6 @@ Response:
 {
   "success": true,
   "accessible": true,
-  "endpoint": "http://<browser-ip>:6080",
   "message": "VNC browser is accessible"
 }
 ```
@@ -324,27 +323,31 @@ VNC proxy records: All WebSocket frames to MCP
 
 ## Testing
 
+Every route below needs a sign-in; the `/api/vnc/mcp` routes need an administrator's. `$TOKEN` is the
+access token of that sign-in.
+
 ### Test VNC Proxy
 ```bash
 # Check browser VNC status
-curl https://<backend-ip>:8443/api/vnc-proxy/browser/status
+curl -H "Authorization: Bearer $TOKEN" https://<backend-ip>:8443/api/vnc-proxy/browser/status
 
 # Access noVNC client
-curl https://<backend-ip>:8443/api/vnc-proxy/browser/vnc.html
+curl -H "Authorization: Bearer $TOKEN" https://<backend-ip>:8443/api/vnc-proxy/browser/vnc.html
 ```
 
 ### Test MCP Tools
 ```bash
 # List available VNC MCP tools
-curl https://<backend-ip>:8443/api/vnc/mcp/tools
+curl -H "Authorization: Bearer $TOKEN" https://<backend-ip>:8443/api/vnc/mcp/tools
 
 # Check VNC status via MCP
 curl -X POST https://<backend-ip>:8443/api/vnc/mcp/check_vnc_status \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"vnc_type": "browser"}'
 
 # Get browser VNC context
-curl -X POST https://<backend-ip>:8443/api/vnc/mcp/get_browser_vnc_context
+curl -X POST -H "Authorization: Bearer $TOKEN" https://<backend-ip>:8443/api/vnc/mcp/get_browser_vnc_context
 ```
 
 ---

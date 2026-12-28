@@ -149,6 +149,10 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # #23730: the shared provider switch is set and cleared by an administrator; both verbs require the admin
     # permission. No screen offers it yet (#20970).
     "/api/llm/switch": "an administrator, over HTTP (no UI yet; #20970)",
+    # #24191: the two internal callers of these routes, the VNC proxy and the vnc_mcp tools, now call the same
+    # functions in-process, so no caller is left. Whether the routes stay is not decided yet (#24191).
+    "/api/vnc/observations": "no caller left; its internal caller now calls in-process (#24191)",
+    "/api/vnc-proxy/{p}/status": "no caller left; its internal caller now calls in-process (#24191)",
 }
 
 

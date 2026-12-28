@@ -91,13 +91,13 @@ class TestVncWebsocketProxyAuthentication:
                 "api.vnc_proxy.get_http_client",
                 side_effect=RuntimeError("stop the test after the auth gate"),
             ),
-            patch("api.vnc_proxy.record_observation", new=AsyncMock()) as mock_observe,
+            patch("api.vnc_proxy.record_observation", new=AsyncMock()),
+            patch("api.vnc_proxy.logger") as log,
         ):
             await websocket_proxy(ws, "browser")
 
         ws.accept.assert_awaited_once()
-        connect_call = mock_observe.await_args_list[0]
-        assert connect_call.args[2]["user"] == "alice"
+        assert "alice" in log.info.call_args_list[0].args
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("role", ["user", "editor", "analyst", "readonly"])
