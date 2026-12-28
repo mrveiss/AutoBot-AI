@@ -96,7 +96,7 @@ def test_the_playbook_has_every_port_without_the_script() -> None:
     assert names - given == {"vnc_rfb_port"}
     assert "vnc_rfb_port" in yaml.safe_load(_text(_VNC_HOME))
     using = [play for play in yaml.safe_load(_text(_PLAYBOOK)) if "vnc_rfb_port" in str(play["tasks"])]
-    assert len(using) == 2
+    assert len(using) == 1
     assert all("../roles/vnc/vars/main.yml" in play["vars_files"] for play in using)
 
 
@@ -104,3 +104,76 @@ def test_the_script_reads_the_redisinsight_port_from_the_inventory() -> None:
     (pattern,) = re.findall(r"^REDIS_INSIGHT_PORT=\"\$\(sed -n 's/(.*?)/", _text(_SCRIPT), re.MULTILINE)
     python = pattern.replace(r"\(", "(").replace(r"\)", ")")
     assert len(re.findall(python, _text(_HOMES[0]), re.MULTILINE)) == 1
+
+
+_STAGED_BUILD = f"{_ANSIBLE}/roles/_shared/tasks/build_from_staged_context.yml"
+_FRONTEND_DOCKERFILE = "docker/frontend/Dockerfile"
+_KEY_FILES = "*." + "key"  # an archive exclude, not a path this module reads
+_NEVER_COPIED = {".env", ".env.*", "data", _KEY_FILES, ".slm_keys", ".git", "node_modules", "venv", ".worktrees"}
+
+
+def _outside(sources: list[str], paths: list[str]) -> list[str]:
+    """Build sources that no staged path holds."""
+    return [src for src in sources if not any(f"{src}/".startswith(f"{path}/") for path in paths)]
+
+
+def test_the_image_builds_stage_only_what_they_copy() -> None:
+    (stage,) = yaml.safe_load(_text(_STAGED_BUILD))
+    paths = stage["vars"]["build_context_paths"]
+    assert _NEVER_COPIED <= set(stage["vars"]["build_context_excludes"])
+    assert not {".", "./", ""} & set(paths), "the whole checkout is staged"
+    (archive,) = [t for t in stage["block"] if "ansible.builtin.command" in t]
+    argv = archive["ansible.builtin.command"]["argv"]
+    assert "build_context_excludes" in argv and "build_context_paths" in argv
+    copies = re.findall(r"^COPY (?!--)(.+) \S+$", _text(_FRONTEND_DOCKERFILE), re.MULTILINE)
+    sources = [src.rstrip("/") for line in copies for src in line.split()]
+    assert sources, "no COPY line read -- the scan is broken"
+    assert _outside(sources, paths) == []
+    assert _outside(["libs/a", "libsx", "docker/certs/x"], ["libs", "docker/apt"]) == ["libsx", "docker/certs/x"]
+
+
+def test_every_image_build_goes_through_the_staged_copy() -> None:
+    text = _text(_PLAYBOOK)
+    assert "synchronize" not in text
+    assert text.count("build_from_staged_context.yml") == 2
+    assert text.count('context: "{{ build_context_dir }}"') == text.count("dockerfile: ")
+
+
+def _rendered(content: str) -> dict:
+    """A compose template as data: control lines dropped, each expression left as its own text."""
+    plain = re.sub(r"^\s*\{%.*%\}\s*$\n", "", content, flags=re.MULTILINE)
+    return yaml.safe_load(re.sub(r"\{\{ (.+?) \}\}", r"\1", plain))
+
+
+def _open_ports(compose: dict) -> list[object]:
+    """Published ports that name no host address."""
+    ports = [
+        port
+        for service in compose["services"].values()
+        if isinstance(service, dict)
+        for port in service.get("ports", [])
+    ]
+    return [port for port in ports if not (isinstance(port, dict) and port.get("host_ip") == "ansible_host")]
+
+
+def _browser_play() -> dict:
+    (play,) = [p for p in yaml.safe_load(_text(_PLAYBOOK)) if p["hosts"] == "browser"]
+    return play
+
+
+def test_no_browser_port_is_published_without_a_host_address() -> None:
+    play = _browser_play()
+    (content,) = [t["copy"]["content"] for t in play["tasks"] if "copy" in t]
+    compose = _rendered(content)
+    # the API only: nothing in the container serves a VNC port
+    assert [port["target"] for port in compose["services"]["browser"]["ports"]] == ["playwright_port"]
+    assert _open_ports(compose) == []
+    short = {"services": {"browser": {"ports": ["9:9", {"target": 1, "published": 1}]}}}
+    assert len(_open_ports(short)) == 2
+
+
+def test_the_play_waits_for_a_connected_browser() -> None:
+    (wait,) = [t for t in _browser_play()["tasks"] if "ansible.builtin.uri" in t]
+    assert "browser_health.status == 200" in wait["until"]
+    assert "browser_health.json.browser_connected" in wait["until"]
+    assert wait["retries"] > 0, "the wait must end when the browser never connects"
