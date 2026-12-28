@@ -20,11 +20,8 @@ in every playbook under autobot-slm-backend/ansible/ resolves correctly.
 
 GROUP CONTRACT
 --------------
-Exhaustive union of group names referenced by hosts:/groups[] across all
-playbooks (run:
-  grep -rhoE "hosts: [a-zA-Z0-9_:!.]+|groups\\[['\\"]+[a-z_]+['\\"]+\\]" \\
-      autobot-slm-backend/ansible/playbooks/ autobot-slm-backend/ansible/*.yml
-):
+Every group name referenced by hosts:/groups[] under autobot-slm-backend/ansible/.
+``scan_playbook_dir_for_groups`` lists them and inventory_builder_test.py compares (#23541):
 
   slm_server, slm, slm_nodes        — SLM-manager node
   backend, main                      — backend/API node
@@ -38,6 +35,7 @@ playbooks (run:
   monitoring_vm                      — optional; nodes with 'monitoring' role
   llm_nodes                          — LLM CPU/GPU inference nodes
   production_vms                     — alias for infrastructure
+  vnc_nodes                          — always empty here: the declared vnc role decides (#22262)
 
 Groups parameterised at runtime (``target``, ``autobot-backend``,
 ``autobot-host``, ``{{ node_id }}``) need NOT be in the static inventory —
@@ -155,6 +153,7 @@ REQUIRED_GROUPS: frozenset = frozenset(
         "monitoring_vm",
         "llm_nodes",
         "production_vms",
+        "vnc_nodes",
     }
 )
 
@@ -590,7 +589,7 @@ def validate_inventory(inv: dict, required_groups: frozenset = REQUIRED_GROUPS) 
 def scan_playbook_dir_for_groups(playbook_dir: Path) -> frozenset:
     """Parse ``hosts:`` and ``groups[...]`` references from playbook YAML files.
 
-    Used as a cross-check against the hardcoded REQUIRED_GROUPS constant.
+    inventory_builder_test.py checks REQUIRED_GROUPS against it (#23541).
     Returns the union set of all static group names referenced; skips Jinja2
     expressions and built-in names (all, localhost, target).
 

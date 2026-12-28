@@ -9,6 +9,7 @@ No SQLAlchemy, no DB, no subprocess — safe to run with bare pytest.
 """
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional
 
 import pytest
@@ -17,8 +18,11 @@ from services.inventory_builder import (
     REQUIRED_GROUPS,
     _role_tokens_to_groups,
     build_registry_inventory,
+    scan_playbook_dir_for_groups,
     validate_inventory,
 )
+
+_ANSIBLE_DIR = Path(__file__).resolve().parents[1] / "ansible"
 
 # ---------------------------------------------------------------------------
 # Node stub — duck-types the Node ORM; no SQLAlchemy required in tests
@@ -441,6 +445,35 @@ def test_required_groups_covers_known_playbook_references():
     }
     missing = known - REQUIRED_GROUPS
     assert not missing, f"REQUIRED_GROUPS is missing known group refs: {missing}"
+
+
+def _unlisted_groups(playbook_dir: Path) -> set[str]:
+    """Groups the playbooks name and the generated inventory would not have."""
+    return set(scan_playbook_dir_for_groups(playbook_dir)) - REQUIRED_GROUPS
+
+
+def test_every_group_the_real_playbooks_name_is_in_the_inventory():
+    """#23541: the scan runs on the shipped playbooks, so a new group cannot be forgotten."""
+    found = scan_playbook_dir_for_groups(_ANSIBLE_DIR)
+    assert {"slm_server", "backend", "database"} <= found, "the scan read no playbooks"
+    assert not _unlisted_groups(_ANSIBLE_DIR), "add these to REQUIRED_GROUPS"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["- name: x\n  hosts: planted_group\n", "x: \"{{ groups['planted_group'][0] }}\"\n"],
+    ids=["hosts", "groups-lookup"],
+)
+def test_a_playbook_naming_an_unknown_group_is_reported(tmp_path, text):
+    """#23541: the planted defect, in both spellings the scan reads."""
+    (tmp_path / "nested").mkdir()
+    (tmp_path / "nested" / "play.yml").write_text(text, encoding="utf-8")
+    assert _unlisted_groups(tmp_path) == {"planted_group"}
+
+
+def test_no_role_token_puts_a_node_in_vnc_nodes():
+    """The group stays empty: a vnc that was only detected must not switch the role on (#22262)."""
+    assert "vnc_nodes" not in _role_tokens_to_groups(["vnc"])
 
 
 # ---------------------------------------------------------------------------
