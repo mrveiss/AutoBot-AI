@@ -18,7 +18,7 @@
           {{ t('llcBrowser.programs.count', { count: programs.length }) }}
         </span>
       </div>
-      <BaseButton variant="primary" :disabled="!portfolioId" @click="openCreate">
+      <BaseButton v-if="loading || loadError || programs.length" variant="primary" :disabled="!portfolioId" @click="openCreate">
         {{ t('llcBrowser.programs.create') }}
       </BaseButton>
     </header>
@@ -32,9 +32,7 @@
       </BaseButton>
     </template>
 
-    <div v-else-if="!programs.length" class="browser-state">
-      {{ t('llcBrowser.programs.empty') }}
-    </div>
+    <ListEmptyState v-else-if="!programs.length" icon="layer-group" :title="t('llcBrowser.programs.empty')" :action-label="t('llcBrowser.programs.create')" :action-disabled="!portfolioId" data-testid="programs-empty" @action="openCreate" />
 
     <div v-else class="card-grid">
       <button
@@ -105,6 +103,7 @@ import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import LlcBreadcrumb, { type BreadcrumbItem } from '@/components/llc/LlcBreadcrumb.vue'
 import { BaseAlert, BaseButton, BaseInput, BaseModal } from '@autobot/ui'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 
 interface ProgramResponse {
   id: string

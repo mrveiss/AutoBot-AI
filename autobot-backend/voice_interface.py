@@ -49,7 +49,6 @@ class VoiceInterface:
             )
         self.preferred_tts = self.voice_config.get("preferred_tts", "pyttsx3")
         self.stt_language = self.voice_config.get("stt_language", "en").split("-")[0].lower()
-        self._vosk = None
 
     def _load_config(self, config_path: str) -> dict:
         """Load YAML configuration from file path via the shared loader (#17855).
@@ -99,45 +98,22 @@ class VoiceInterface:
         outcome = await get_speech_provider_registry().transcribe_with_fallback(audio_path, self.stt_language)
         return " ".join(segment.text for segment in outcome.segments).strip()
 
-    async def _transcribe_with_vosk(self, audio_path: str) -> str:
-        """The local Vosk model, for the user who set ``preferred_stt: vosk``."""
-        from voice_processing.providers.vosk_provider import VoskProvider
-
-        if self._vosk is None:
-            model_path = self.voice_config.get("vosk_model_path")
-            self._vosk = VoskProvider(model_path, self.stt_language)
-        segments = await self._vosk.transcribe(audio_path, self.stt_language)
-        return " ".join(segment.text for segment in segments).strip()
-
-    async def _transcribe_with_sphinx(self, audio_path: str) -> str:
-        """Local Sphinx, the offline half of the generic engine; English only."""
-        from voice_processing.providers import ProviderUnavailable
-        from voice_processing.providers.sphinx_provider import SphinxProvider
-
-        provider = SphinxProvider()
-        if self.stt_language != "en" or not provider.is_available():
-            raise ProviderUnavailable("Local Sphinx needs pocketsphinx and English")
-        segments = await provider.transcribe(audio_path, self.stt_language)
-        return " ".join(segment.text for segment in segments).strip()
-
-    async def _recognize(self, wav: bytes, backends: list) -> Dict[str, Any]:
-        """Run *backends* over the captured phrase; the first that runs decides."""
+    async def _recognize(self, wav: bytes) -> Dict[str, Any]:
+        """Transcribe the captured phrase through the registry."""
         with tempfile.TemporaryDirectory() as work_dir:
             path = os.path.join(work_dir, "phrase.wav")
             with open(path, "wb") as fh:
                 fh.write(wav)
-            for name, transcribe in backends:
-                try:
-                    text = await transcribe(path)
-                except ModelIntegrityError:
-                    raise  # a tampered model is never answered with another engine
-                except Exception as exc:
-                    logger.warning("Speech recognition backend %s failed: %s", name, exc)
-                    continue
-                if not text:
-                    return {**self._error("Could not understand audio.", "no_match"), "backend": name}
-                return {"status": "success", "text": text, "backend": name}
-        return self._error("Speech recognition is not available.")
+            try:
+                text = await self._transcribe_with_registry(path)
+            except ModelIntegrityError:
+                raise  # a tampered model is never answered with another engine
+            except Exception as exc:
+                logger.warning("Speech recognition failed: %s", exc)
+                return self._error("Speech recognition is not available.")
+        if not text:
+            return {**self._error("Could not understand audio.", "no_match"), "backend": "registry"}
+        return {"status": "success", "text": text, "backend": "registry"}
 
     async def listen_and_convert_to_text(
         self, timeout: int | None = 5, phrase_time_limit: int | None = 5
@@ -151,20 +127,11 @@ class VoiceInterface:
         captured = await self._capture(timeout, phrase_time_limit)
         if isinstance(captured, dict):
             return captured
-        return await self._recognize(captured, [("registry", self._transcribe_with_registry)])
-
-    def _get_stt_backend_priority(self) -> list:
-        """(name, transcribe) pairs, the preferred one first."""
-        local = [("vosk", self._transcribe_with_vosk), ("sphinx", self._transcribe_with_sphinx)]
-        registry = [("registry", self._transcribe_with_registry)]
-        return local[:1] + registry + local[1:] if self.preferred_stt == "vosk" else registry + local
+        return await self._recognize(captured)
 
     async def listen_with_fallback(self, timeout: int | None = 5, phrase_time_limit: int | None = 5) -> Dict[str, Any]:
-        """Like :meth:`listen_and_convert_to_text`, with the local Vosk and Sphinx engines as further backends."""
-        captured = await self._capture(timeout, phrase_time_limit)
-        if isinstance(captured, dict):
-            return captured
-        return await self._recognize(captured, self._get_stt_backend_priority())
+        """:meth:`listen_and_convert_to_text`: the reserve engines are registry providers now (#23689)."""
+        return await self.listen_and_convert_to_text(timeout, phrase_time_limit)
 
     # -- text to speech -------------------------------------------------
 
@@ -241,14 +208,14 @@ class VoiceInterface:
         return await self._speak_reserve("gTTS", gtts_mp3(text, self.voice_config.get("gtts_lang", "en")))
 
     def _get_tts_backend_priority(self) -> list:
-        """(name, speak) pairs. gTTS is offered only when the user chose it: never an automatic fallback."""
+        """(name, speak) pairs: :meth:`speak_text`, preceded by Coqui or gTTS only when ``preferred_tts`` names it."""
         speakers = {"pyttsx3": self.speak_text, "coqui": self._speak_coqui_tts, "gtts": self._speak_gtts}
-        priority_orders = {"coqui": ["coqui", "pyttsx3"], "gtts": ["gtts", "pyttsx3", "coqui"]}
-        order = priority_orders.get(self.preferred_tts, ["pyttsx3", "coqui"])
+        chosen = [self.preferred_tts] if self.preferred_tts in ("coqui", "gtts") else []
+        order = [*chosen, "pyttsx3"]
         return [(name, speakers[name]) for name in order]
 
     async def speak_with_fallback(self, text: str) -> Dict[str, Any]:
-        """Speak with the preferred backend, falling back to the others."""
+        """Like :meth:`speak_text`, after the engine ``preferred_tts`` names when it names a reserve one."""
         for name, speak in self._get_tts_backend_priority():
             result = await speak(text)
             if result.get("status") in ("success", "busy"):  # busy: no other engine over the running audio

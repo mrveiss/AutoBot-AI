@@ -14,9 +14,11 @@ import sys
 import time
 from pathlib import Path
 
-from autobot_shared.network_constants import ServiceURLs
 from autobot_shared.paths import project_root
 from autobot_shared.redis_client import require_redis_client
+from autobot_shared.redis_management.database_names import database_number
+from autobot_shared.redis_management.endpoint import resolve_redis_endpoint
+from autobot_shared.ssot_config import config
 
 # The sibling helper module lives beside this script; put its directory on the path so the import
 # resolves when the file is imported (pytest, tooling) as well as when it is run.
@@ -29,6 +31,28 @@ sys.path.insert(0, str(project_root()))
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
+
+
+class SearchIndexUnavailable(RuntimeError):
+    """The database cannot hold a search index, so the probe that needs one was not run."""
+
+
+def _require_indexable(database: str) -> None:
+    """Refuse a database Redis Search cannot index: FT.CREATE works in database 0 only."""
+    number = database_number(database)
+    if number != 0:
+        raise SearchIndexUnavailable(
+            f"the '{database}' database is number {number}, and Redis Search keeps indexes in database 0 only. "
+            "Test documents must not be written to database 0, which holds live data."
+        )
+
+
+def _log_failed_probe(name: str, exc: Exception) -> None:
+    """A probe that could not be run is not a failed one, and says so."""
+    if isinstance(exc, SearchIndexUnavailable):
+        logger.warning("%s probe NOT RUN, nothing was written: %s", name, exc)
+    else:
+        logger.error("❌ %s Redis test failed: %s", name, exc, exc_info=exc)
 
 
 async def test_redis_connection():
@@ -64,6 +88,7 @@ async def test_llamaindex_redis():
     """Test LlamaIndex Redis integration with existing data"""
     logger.info("\n=== Testing LlamaIndex Redis Integration ===")
     try:
+        _require_indexable("knowledge")
         from llama_index.core import StorageContext, VectorStoreIndex
         from llama_index.embeddings.ollama import OllamaEmbedding
         from llama_index.vector_stores.redis import RedisVectorStore
@@ -77,10 +102,15 @@ async def test_llamaindex_redis():
         )
 
         # Initialize vector store
-        vector_store = RedisVectorStore(schema=schema, redis_url="redis://localhost:6379", redis_kwargs={"db": 2})
+        # The store creates a missing index as it is built; this probe only reads, so a missing one fails it here.
+        require_redis_client(database="knowledge").execute_command("FT.INFO", "llama_index")
+        # The database goes in the URL: the store ignores a ``redis_kwargs`` db.
+        vector_store = RedisVectorStore(
+            schema=schema, redis_url=resolve_redis_endpoint().url(database_number("knowledge"))
+        )
 
         # Test embedding model
-        embed_model = OllamaEmbedding(model_name="nomic-embed-text:latest", base_url=ServiceURLs.OLLAMA_LOCAL)
+        embed_model = OllamaEmbedding(model_name="nomic-embed-text:latest", base_url=config.ollama_url)
 
         # Create index from existing vector store
         storage_context = StorageContext.from_defaults(vector_store=vector_store)
@@ -104,10 +134,7 @@ async def test_llamaindex_redis():
         return True, len(response.source_nodes)
 
     except Exception as e:
-        logger.error(f"❌ LlamaIndex Redis test failed: {e}")
-        import traceback
-
-        logger.error(traceback.format_exc())
+        _log_failed_probe("LlamaIndex", e)
         return False, 0
 
 
@@ -139,11 +166,13 @@ def _create_vector_store(modern_langchain: bool, embeddings):
         return LangChainRedisStore(
             index_name="autobot_langchain",
             embedding=embeddings,
-            redis_url="redis://localhost:6379/2",
+            # This store takes the test documents below, so it stays out of the knowledge database.
+            redis_url=resolve_redis_endpoint().url(database_number("prompts")),
         )
     else:
         return LangChainRedisStore(
-            redis_url="redis://localhost:6379",
+            # Takes the test documents too, so it also stays out of the knowledge and main databases.
+            redis_url=resolve_redis_endpoint().url(database_number("prompts")),
             index_name="autobot_langchain_legacy",
             embedding_function=embeddings.embed_query,
             content_key="text",
@@ -171,10 +200,11 @@ async def _test_existing_data_access(embeddings):
         return False, 0
 
     try:
+        _require_indexable("knowledge")
         existing_store = LangChainRedisStore(
             index_name="llama_index",
             embedding=embeddings,
-            redis_url="redis://localhost:6379/2",
+            redis_url=resolve_redis_endpoint().url(database_number("knowledge")),
         )
 
         existing_results = await asyncio.to_thread(existing_store.similarity_search, "deployment configuration", k=3)
@@ -198,6 +228,7 @@ async def test_langchain_redis():
     logger.info("\n=== Testing LangChain Redis Integration ===")
     arm = NOT_MEASURED
     try:
+        _require_indexable("prompts")  # before the store is built: building it creates the index
         # #14871: this probe's try body was an empty `pass`, so the import it
         # was meant to attempt had been stripped and `modern_langchain` was
         # unconditionally True. The script logged "Using new langchain-redis
@@ -226,7 +257,7 @@ async def test_langchain_redis():
             logger.warning("langchain-ollama not installed, using deprecated " "langchain_community fallback")
 
         # Initialize embedding model
-        embeddings = OllamaEmbeddings(model="nomic-embed-text:latest", base_url=ServiceURLs.OLLAMA_LOCAL)
+        embeddings = OllamaEmbeddings(model="nomic-embed-text:latest", base_url=config.ollama_url)
 
         vector_store = _create_vector_store(modern_langchain, embeddings)
 
@@ -255,10 +286,7 @@ async def test_langchain_redis():
         return True, len(results), arm
 
     except Exception as e:
-        logger.error(f"❌ LangChain Redis test failed: {e}")
-        import traceback
-
-        logger.error(traceback.format_exc())
+        _log_failed_probe("LangChain", e)
         return False, 0, arm
 
 
@@ -373,7 +401,7 @@ async def main():
         logger.warning(
             "The modern langchain-redis arm was NOT MEASURED - any LangChain "
             "number below came from the legacy langchain_community store. "
-            "Install it and re-run before drawing a conclusion: %s",
+            "The reason is logged above. If the package is missing, install it and re-run: %s",
             INSTALL_HINT,
         )
 

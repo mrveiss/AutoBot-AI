@@ -261,7 +261,7 @@ class SprintAutoCloseService(LLCServiceBase):
 
         # -- Close the sprint --
         before_state = {"status": sprint.status, "actual_points": sprint.actual_points}
-        sprint.status = SprintStatus.CLOSED.value
+        sprint.status = SprintStatus.SPRINT_CLOSED.value
         sprint.actual_points = actual_points
         sprint.pending_close_approval_id = None
         await session.flush()
@@ -288,7 +288,7 @@ class SprintAutoCloseService(LLCServiceBase):
             entity_id=str(sprint.id),
             before=before_state,
             after={
-                "status": SprintStatus.CLOSED.value,
+                "status": SprintStatus.SPRINT_CLOSED.value,
                 "actual_points": actual_points,
                 "rolled_over_items": rolled_count,
                 "decided_by": str(decided_by),
@@ -405,7 +405,9 @@ class SprintAutoCloseService(LLCServiceBase):
 
         since = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         closed_at = _closed_at_expr()
-        base = select(LLCSprint.id).where(LLCSprint.status == SprintStatus.CLOSED.value, LLCSprint.kb_summary.is_(None))
+        base = select(LLCSprint.id).where(
+            LLCSprint.status == SprintStatus.SPRINT_CLOSED.value, LLCSprint.kb_summary.is_(None)
+        )
         async with get_async_session_factory()() as session:
             inside = await session.execute(base.where(closed_at >= since).order_by(closed_at).limit(batch_size))
             outside = await session.execute(base.where(closed_at < since).order_by(closed_at.desc()).limit(batch_size))

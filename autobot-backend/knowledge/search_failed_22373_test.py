@@ -101,7 +101,7 @@ async def test_a_permanent_failure_is_reported_in_metrics_without_a_retry(monkey
     with _wired(kb):
         results, metrics = await _npu_fallback(kb)
     assert results == [] and "no such model" in metrics.error
-    assert kb.embeds == 1
+    assert kb.embeds == 2  # the engine's CPU leg, then its CPU fallback; the retry adds none
 
 
 @pytest.mark.asyncio

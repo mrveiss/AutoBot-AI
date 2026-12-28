@@ -558,6 +558,8 @@
       "riskLevel": "Risk Level",
       "purpose": "Purpose",
       "reasons": "Reasons",
+      "calls": "Calls",
+      "unnamedTool": "(unnamed tool)",
       "interactiveCommand": "Interactive Command",
       "interactiveInfo": "This command may require user input during execution. It will run in an interactive terminal session.",
       "inputRequired": "Input required for",
@@ -974,6 +976,20 @@
       "browser": "Browser",
       "novnc": "Remote Desktop",
       "ariaLabel": "Chat sections"
+    },
+    "contentNotice": {
+      "flagged": "Content was held back (source: {source}), because the safety check rated it as a possible attempt to instruct the assistant or to run a harmful command.",
+      "unchecked": "Content was held back (source: {source}), because the safety check could not be run on it.",
+      "source": {
+        "mcp": "a connected tool",
+        "web": "a web page",
+        "web_title": "a web page's title",
+        "rag": "the knowledge base",
+        "history": "earlier conversations",
+        "file": "a file",
+        "stdout": "a tool's output",
+        "unknown": "an outside source"
+      }
     },
     "attachmentNotice": {
       "unavailable": "An attached file could not be found in this conversation, so it was not used.",
@@ -3051,6 +3067,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "No content available",
+      "readFailed": "The resource content could not be loaded."
+    },
     "title": "Knowledge Base",
     "emptyState": {
       "title": "Your knowledge base is empty",
@@ -3709,7 +3729,9 @@
       "exportBtn": "Export",
       "loadFailed": "Failed to load documents: {error}",
       "listStale": "The list below could not be refreshed and may be out of date.",
-      "listTruncated": "Only the first part of the knowledge base is listed; more entries exist on the server."
+      "listUnread": "The entries could not be read. This does not mean that the knowledge base is empty.",
+      "listTruncated": "Only the first part of the knowledge base is listed; more entries exist on the server.",
+      "categoriesDegraded": "The categories could not be read completely. Some may be missing, and their counts may be wrong."
     },
     "graphView": {
       "title": "Knowledge Graph",
@@ -4258,6 +4280,10 @@
       "uniqueTags": "Unique tags",
       "vectorDbTitle": "Vector db title",
       "vectorDistribution": "Vector distribution",
+      "figuresUnread": "Some figures of the knowledge base could not be read, so the totals and charts are not shown. This does not mean that it is empty.",
+      "entriesUnread": "The entries could not be read, so tags and recent activity are not shown.",
+      "entriesStale": "The entries could not be refreshed. Tags and recent activity may be out of date.",
+      "entriesTruncated": "Only part of the entries was read. Tags and recent activity do not cover all of them.",
       "vectorFramework": "Vector framework",
       "vectorIndexHealth": "Vector index health",
       "vectorNotGenerated": "Vector not generated",
@@ -8081,6 +8107,10 @@
       "abstained": "Abstained",
       "viewLogs": "View Logs",
       "loadError": "Unable to load agent activity right now.",
+      "sessionExpired": "Your session has expired. Sign in again to see agent activity.",
+      "signIn": "Sign in",
+      "serviceUnavailable": "The service is unavailable right now. Trying again…",
+      "offline": "You seem to be offline. Trying again…",
       "noAgents": "No active agents.",
       "statusNotReported": "Status not reported",
       "notReported": "Not reported",
@@ -9282,6 +9312,8 @@
       "tooLarge": "The company details are too large to send. Shorten the mission and try again."
     },
     "ceoChat": {
+      "opening": "Opening this company's chat…",
+      "openFailed": "This company's chat could not be opened. Try again in a moment.",
       "selectCompany": "Select a company to view threads.",
       "sessionTitle": "CEO · {company}"
     },
@@ -9368,7 +9400,8 @@
       "stepRollupEmpty": "No process steps are mapped yet, so there is nothing to total.",
       "stepRollupUnavailable": "The totals could not be loaded.",
       "stepRollupToolNote": "A step counts towards every tool its role carries, so the tool totals do not add up to the role totals.",
-      "perMonth": "per month"
+      "perMonth": "per month",
+      "loadFailed": "Some costs could not be loaded, so the totals below are incomplete"
     },
     "heartbeat": {
       "title": "Heartbeat Monitor",
@@ -9437,7 +9470,7 @@
       "statusChangesRequested": "Changes Requested",
       "searchPlaceholder": "Search...",
       "loading": "Loading...",
-      "noPending": "No pending approvals.",
+      "noPending": "No approvals waiting",
       "requestedBy": "Requested by: {id}",
       "showPayload": "Show Payload",
       "hidePayload": "Hide Payload",
@@ -9448,13 +9481,17 @@
       "cancel": "Cancel",
       "confirm": "Confirm",
       "noHistory": "No history found.",
-      "decidedBy": "Decided by: {id}"
+      "decidedBy": "Decided by: {id}",
+      "noPendingHint": "When an agent needs your OK before a gated action, the request shows up here.",
+      "seeActivity": "See recent activity",
+      "noMatch": "No approvals match these filters",
+      "loadFailed": "Could not load the approvals"
     },
     "boards": {
       "title": "Boards",
-      "count": "{count} boards",
+      "count": "{count} board | {count} boards",
       "loading": "Loading boards…",
-      "empty": "No boards yet — boards are created per project (Kanban) and per sprint (Sprint).",
+      "empty": "No boards yet",
       "created": "Created {date}",
       "newKanban": "New Kanban Board",
       "createTitle": "Create Kanban Board",
@@ -9463,7 +9500,27 @@
       "loadingProjects": "Loading projects…",
       "noProjects": "No projects yet — create a project first.",
       "creating": "Creating…",
-      "create": "Create Board"
+      "create": "Create Board",
+      "loadFailed": "Could not load the boards",
+      "emptyHint": "Create a board to see a project's work items move from backlog to done.",
+      "kinds": "Kanban per project, Sprint per sprint",
+      "newSprint": "New sprint board",
+      "createSprintTitle": "Create sprint board",
+      "sprint": "Sprint",
+      "selectSprint": "Select a sprint…",
+      "loadingSprints": "Loading sprints…",
+      "noSprints": "This project has no open sprint — create one first.",
+      "sprintsFailed": "Could not load the sprints",
+      "projectsFailed": "Could not load the projects",
+      "createFailed": "Could not create the board",
+      "renameFailed": "Could not rename the board",
+      "rename": "Rename board",
+      "nameLabel": "Board name",
+      "actionsFor": "More actions for {name}",
+      "typeKanban": "kanban",
+      "typeSprint": "sprint",
+      "typeKanbanHint": "Kanban: continuous flow with WIP limits, no sprints",
+      "typeSprintHint": "Sprint: time-boxed board for one sprint's committed items"
     },
     "kanban": {
       "title": "Kanban Board",
@@ -9505,7 +9562,9 @@
       "ariaChart": "Project timeline Gantt chart",
       "unscheduled": "unscheduled",
       "scopedTo": "Scoped to {name}",
-      "showAll": "Show whole company"
+      "showAll": "Show whole company",
+      "loadFailed": "Could not load the timeline",
+      "scopeLoadFailed": "The board filter could not be loaded, so it is not applied"
     },
     "backlog": {
       "title": "Backlog",
@@ -9795,11 +9854,12 @@
       "title": "Goal Tree",
       "retry": "Retry",
       "loading": "Loading…",
-      "empty": "No goals found.",
+      "empty": "No goals yet",
       "linkedItemsFor": "Linked items for:",
       "loadingItems": "Loading items…",
       "noLinkedItems": "No linked work items.",
-      "itemCount": "{count} items"
+      "itemCount": "{count} items",
+      "emptyHint": "Start with a vision, then break it into missions, objectives and key results."
     },
     "companyTree": {
       "title": "Company Hierarchy",
@@ -9858,7 +9918,8 @@
     },
     "reviewInbox": {
       "breadcrumbCompanyOs": "Company OS",
-      "breadcrumbMyReviews": "My Reviews"
+      "breadcrumbMyReviews": "My Reviews",
+      "loadFailed": "Could not load the reviews"
     },
     "enums": {
       "workItemType": {
@@ -10896,7 +10957,44 @@
       "createServer": "Create Server",
       "deleteTitle": "Delete MCP Server",
       "deleteConfirm": "Are you sure you want to delete",
-      "deleteUndone": "This cannot be undone."
+      "deleteUndone": "This cannot be undone.",
+      "tabsLabel": "MCP administration",
+      "tabServers": "Servers",
+      "tabTokens": "Client tokens",
+      "tokens": {
+        "title": "Client tokens",
+        "subtitle": "Outside MCP clients use a token to reach AutoBot's own tools.",
+        "new": "New token",
+        "empty": "No client tokens yet",
+        "loadFailed": "The client tokens could not be loaded. Refresh to try again.",
+        "label": "Name",
+        "labelHint": "Name the client that will use the token.",
+        "noLabel": "No name",
+        "scopes": "Access",
+        "createdAt": "Created",
+        "lastUsed": "Last used",
+        "never": "Never",
+        "scope": {
+          "kb": "Knowledge",
+          "memory": "Memory",
+          "agents": "Agents",
+          "code": "Code"
+        },
+        "scopeHint": {
+          "kb": "Search and read the knowledge base",
+          "memory": "Look up what AutoBot remembers and how it connects",
+          "agents": "List the agents and read summaries of their work",
+          "code": "Read indexed code, only from public sources and sources without an owner"
+        },
+        "noExpiry": "The token does not expire. It works until it is revoked.",
+        "create": "Create token",
+        "createFailed": "The token could not be created. Look in the list before you try again.",
+        "createdTitle": "Token created",
+        "shownOnce": "Copy the token now and keep it in a safe place. It is not shown again.",
+        "token": "Token",
+        "copyFailed": "The token could not be copied. Select it in the field and copy it.",
+        "done": "Done"
+      }
     },
     "permissionScopes": {
       "title": "Permission Scopes",
@@ -11398,6 +11496,8 @@
       "empty": "No speech-to-text providers are available. Configure a provider API key on the server to enable cloud transcription.",
       "activeProvider": "Active provider",
       "selectPlaceholder": "Select a provider…",
+      "localOnly": "Only on this computer (no cloud provider)",
+      "unlistedActive": "{id} is active: audio leaves this computer",
       "optionNotConfigured": "{name} — not configured",
       "saving": "Saving…",
       "notConfigured": "not configured",
@@ -11440,11 +11540,14 @@
         "token_unreadable": "HF_TOKEN is stored but cannot be read. Check the Secrets page.",
         "licence_not_accepted": "The model licence is not accepted for this token. Accept it on huggingface.co.",
         "model_integrity": "The model files do not match their pinned digests; nothing was loaded.",
+        "not_enough_memory": "The server did not have enough free memory to separate the speakers of a recording this long. The text is complete.",
+        "disk_full": "The server did not have enough free disk space to separate the speakers. The text is complete.",
         "error": "See the server logs for the cause."
       },
       "failedTurns": "Speaker turns that could not be transcribed: {count}.",
       "noiseTurns": "Turns dropped as noise only: {count}.",
-      "smallerModel": "The smaller model {model} was used because the configured one could not be."
+      "smallerModel": "The smaller model {model} was used because the configured one could not be.",
+      "languageModelNotInstalled": "The speech model for this language is not installed, so {model} was used."
     },
     "expectedSpeakers": "Expected number of speakers (optional)",
     "overlap": "Overlapping speech",
@@ -11631,7 +11734,6 @@
     "failure": {
       "stopped": "The run stopped without a result. Run it again.",
       "diskFull": "There is not enough free disk space. Free up space, then run it again.",
-      "tooLong": "The recording is too long to decode (about 37 hours at most). Split it into shorter parts and upload them.",
       "decodingStalled": "Decoding the file stopped making progress. Check that the file plays, then run it again.",
       "modelStalled": "Loading the speech model stopped making progress. Check the network, then run it again.",
       "engineHung": "The speech engine is not responding. Ask an administrator to restart it, then run it again.",

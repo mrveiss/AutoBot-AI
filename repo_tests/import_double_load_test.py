@@ -55,7 +55,7 @@ REACH = declare(
     # (main 4133 + 27 new sources), where 3964 sat in the window's bottom band; pinned mid-window at
     # 4160 - 0 skips - growth/2 = 4060 (was 3964 from 4064 on 2026-12-19, 3878 from 3978 on 2026-12-14).
     # Pinned by design (PINNED_BY_DESIGN, owner decision on #23154), so the repin script keeps it.
-    floor=4060,  # mid-window: population 4160, window (3960, 4160); raised, never lowered (#23154)
+    floor=4220,  # mid-window: population 4320, window (4120, 4320); raised, never lowered (#23154)
     growth=200,
     what="first-party source files",
     roots=_TREES,

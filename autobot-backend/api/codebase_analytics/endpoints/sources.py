@@ -24,6 +24,7 @@ from api.source_scope import CROSS_SOURCE_OPENAPI
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.security.safe_response import safe_error_reason
 from autobot_shared.subprocess_reap import kill_and_reap
 from security.secrets_store_errors import SecretsStoreUnavailable
@@ -63,7 +64,7 @@ async def _resolve_token(credential_id: str) -> str | None:
         # #14126: returning None sent the caller to _build_clone_url, which
         # then built a TOKEN-LESS url — a store fault silently downgraded an
         # authenticated clone to an anonymous one.
-        logger.warning("Failed to resolve credential %s: %s", credential_id, exc)
+        logger.warning("Failed to resolve credential %s: %s", credential_id, describe_failure(exc))
         raise SecretsStoreUnavailable(f"credential {credential_id}") from exc
 
 

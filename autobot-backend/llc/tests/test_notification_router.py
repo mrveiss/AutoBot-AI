@@ -182,6 +182,9 @@ async def test_publisher_pushes_to_live_event_manager():
     envelope = call_args[0][2]
     assert envelope["company_id"] == "c1"
     assert envelope["entity_id"] == "a1"
+    # #21338: the frontend reads the producer's fields at payload.payload (useLlcCompanyNotices.ts).
+    assert envelope["payload"] == {"reason": "budget"}
+    assert "reason" not in envelope
 
 
 @pytest.mark.asyncio

@@ -89,4 +89,3 @@ external_services:
 
   monitoring:
     prometheus: http://monitoring.autobot.prod:9090
-    grafana: http://monitoring.autobot.prod:3001

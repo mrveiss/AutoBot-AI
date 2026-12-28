@@ -28,7 +28,7 @@ from api.voice_bundle_helpers import voice_bundle_user_id
 from api.voice_consent import attested_reference
 from auth_middleware import check_admin_permission, get_current_user
 from auth_service_opt_in import service_opt_in
-from autobot_shared.auth.permissions import is_admin_role, role_value
+from autobot_shared.auth.permissions import Role, is_admin_role, role_value
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from integrations.capability_registry import TTS, get_capability_registry
@@ -76,7 +76,7 @@ async def voice_realtime_list_tools(
     array for the Realtime session. Tools are filtered by voice bundle and
     the caller's RBAC role.
     """
-    role = current_user.get("role", "user")
+    role = current_user.get("role", Role.USER.value)
     is_admin = is_admin_role(role)  # #12717: superadmin gets the admin realtime bridge
     bridge = await get_realtime_bridge(is_admin=is_admin)
     tools = await bridge.list_realtime_tools(user_id=voice_bundle_user_id(current_user), role=role)
@@ -519,8 +519,9 @@ def _whisper_sync(pipe, audio_bytes: bytes, mime: str, language: str = "") -> di
 def _load_and_transcribe(audio_bytes: bytes, content_type: str, language: str) -> dict:
     """Load Whisper (first use) and transcribe. BLOCKING -- worker thread only (#17778)."""
     from media.audio.pipeline import get_whisper_pipeline  # noqa: PLC0415 -- see _whisper_sync
+    from media.audio.recorded_model import recorded_pipeline  # noqa: PLC0415
 
-    pipe = get_whisper_pipeline()
+    pipe, _choice = recorded_pipeline(get_whisper_pipeline, language)  # the language's own model (#20110)
     if not pipe:
         raise TranscriptionFailed("Speech recognition is unavailable: the Whisper model could not be loaded", 503)
     return _whisper_sync(pipe, audio_bytes, content_type, language)
@@ -535,12 +536,13 @@ async def _transcribe_with_whisper(audio_bytes: bytes, content_type: str, langua
     from media.audio.chunked_transcription import SpeechModelNotLoadedError  # noqa: PLC0415 -- see _whisper_sync
     from media.audio.disk_reserve import MediaLimitError  # noqa: PLC0415
     from media.audio.long_upload import transcribe_if_long  # noqa: PLC0415
-    from media.audio.pipeline import TranscriptionEngineHung, run_inference  # noqa: PLC0415
+    from media.audio.pipeline import TranscriptionEngineHung  # noqa: PLC0415
+    from media.audio.recorded_model import run_live_inference  # noqa: PLC0415
 
     ct = content_type.split(";")[0].strip()
     try:
         pieced = await transcribe_if_long(audio_bytes, language)
-        return pieced or await run_inference(_load_and_transcribe, audio_bytes, ct, language)
+        return pieced or await run_live_inference(language, _load_and_transcribe, audio_bytes, ct, language)
     except MediaLimitError as exc:
         raise TranscriptionFailed(str(exc), exc.status_code) from exc
     except (asyncio.TimeoutError, SpeechModelNotLoadedError) as exc:

@@ -12,7 +12,7 @@ Every autobot-infrastructure/autobot-<role>/manifest.yml must conform to this sc
 from enum import Enum
 from typing import Any, Dict, List
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.ssot_constants import ProtocolDefaults
@@ -124,6 +124,13 @@ class ManifestService(BaseModel):
     type: ServiceType = Field(default=ServiceType.SYSTEMD)
     system_service: str | None = Field(default=None, description="Underlying system service (e.g. nginx, postgresql)")
     start_order: int = Field(default=1, description="Start order (lower = starts first)")
+    optional: bool = Field(
+        default=False,
+        description=(
+            "Not every node with the role has this unit (#16025). The role detector does not ask for it; it is "
+            "restarted and stopped with the role."
+        ),
+    )
     exec_start: str | None = Field(default=None, description="Override ExecStart command")
     user: str | None = Field(default=None, description="Override service user (default: autobot-<role>)")
     environment_file: str | None = Field(default=None, description="Override environment file path")
@@ -154,14 +161,16 @@ class ManifestPort(BaseModel):
 
 
 class ManifestHealth(BaseModel):
-    """Health check configuration."""
+    """Health check configuration. The manifests spell ``probe_retries`` as ``retries``."""
+
+    model_config = ConfigDict(populate_by_name=True)
 
     endpoint: str = Field(
         description="Full health URL (e.g. https://localhost:8443/api/health)"  # canonical: ignore py-hardcoded-url
     )
     interval: str = Field(default="30s")
     timeout: str = Field(default="10s")
-    retries: int = Field(default=3)
+    probe_retries: int = Field(default=3, alias="retries")
     expected_status: int = Field(default=200)
 
 

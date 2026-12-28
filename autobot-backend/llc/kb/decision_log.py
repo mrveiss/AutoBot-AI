@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import QueryDefaults
 from utils.chroma_paging import METADATA_PAGE_SIZE, iter_collection_pages
 
 from .collections import KbCollectionManager, company_collection
@@ -169,7 +170,7 @@ class DecisionLogReader:
         approval_type: Optional[str] = None,
         since: Optional[datetime] = None,
         until: Optional[datetime] = None,
-        limit: int = 50,
+        limit: int = QueryDefaults.DEFAULT_PAGE_SIZE,
         offset: int = 0,
     ) -> List[Dict[str, Any]]:
         """List decisions (optional type/date filters), newest first; ``limit``/``offset`` slice the result."""

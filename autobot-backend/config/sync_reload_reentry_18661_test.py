@@ -13,6 +13,7 @@ so a regression fails instead of hanging the suite.
 
 import asyncio
 import threading
+import time
 
 from config.async_ops import AsyncOperationsMixin
 from config.sync_ops import SyncOperationsMixin
@@ -100,3 +101,47 @@ def test_async_main_load_reloads_once_when_the_reload_reenters():
     got = _call_with_deadline(lambda: asyncio.run(cfg.load_config_async("main")))
     assert got == {"logging": {"file": "new"}}
     assert cfg.reloads == 1
+
+
+def test_the_loop_keeps_running_while_another_thread_holds_the_config_lock():
+    """A reload in another thread delays the read, not every other coroutine (#18670)."""
+    cfg = _ReentrantAsyncConfig()
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with cfg._get_sync_lock():
+            held.set()
+            release.wait(DEADLINE_S)
+
+    async def scenario():
+        load = asyncio.create_task(cfg.load_config_async("main"))
+        for _ in range(50):
+            await asyncio.sleep(0)
+        waited = not load.done()
+        release.set()
+        return waited, await load
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    assert held.wait(DEADLINE_S)
+    began = time.monotonic()
+    waited, got = _call_with_deadline(lambda: asyncio.run(scenario()))
+    assert waited and got == {"logging": {"file": "new"}}
+    assert time.monotonic() - began < DEADLINE_S, "the loop stood still until the holder gave up"
+
+
+def test_two_threads_that_ask_first_get_the_same_lock():
+    cfg = _ReentrantConfig()
+    together = threading.Barrier(8)
+    locks = []
+
+    def ask():
+        together.wait(DEADLINE_S)
+        locks.append(cfg._get_sync_lock())
+
+    threads = [threading.Thread(target=ask, daemon=True) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(DEADLINE_S)
+    assert len(locks) == 8 and len({id(lock) for lock in locks}) == 1

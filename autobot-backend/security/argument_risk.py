@@ -86,7 +86,14 @@ def argument_aware_risk(command: str) -> Risk:
     tokens = split_or_fallback(command)  # malformed quoting still gets the risk checks
     if not tokens:
         return None
-    return _wrapper_and_script_risk(command, tokens) or _recon_risk(command, tokens) or _export_risk(tokens)
+    risk = _wrapper_and_script_risk(command, tokens) or _recon_risk(command, tokens) or _export_risk(tokens)
+    if risk is None or risk[0] is CommandRisk.FORBIDDEN:
+        return risk
+    # #14042: this verdict ends the assessment, so the shared blocking patterns are asked here; without that, a
+    # pattern added to them would miss every command rated below (a local probe is SAFE, recon can be approved).
+    if dangerous := check_dangerous_patterns(command):
+        return (CommandRisk.FORBIDDEN, [f"Dangerous pattern: {match[0]}" for match in dangerous])
+    return risk
 
 
 def _wrapper_and_script_risk(command: str, tokens: Sequence[str]) -> Risk:
@@ -98,9 +105,6 @@ def _wrapper_and_script_risk(command: str, tokens: Sequence[str]) -> Risk:
     separators = len(command_segments(command)) > 1  # else every ``|`` / ``;`` token is a quoted file name
     # An interpreter running an uninspected file (#22929, #23123).
     if script_findings := script_file_findings(tokens, separators, command):
-        # HIGH is an approvable verdict: the blocking patterns still win, as they do for any other command.
-        if dangerous := check_dangerous_patterns(command):
-            return (CommandRisk.FORBIDDEN, [f"Dangerous pattern: {match[0]}" for match in dangerous])
         return (CommandRisk.HIGH, script_findings)
     if is_local_health_probe(tokens):  # #22845: a loopback probe keeps SAFE; other network tools are MODERATE
         return (CommandRisk.SAFE, ["Local health probe (loopback URL, read-only options)"])

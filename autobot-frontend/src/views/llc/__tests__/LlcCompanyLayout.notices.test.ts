@@ -100,6 +100,25 @@ describe('LlcCompanyLayout company notices (#21045)', () => {
     expect(notifyWarning).toHaveBeenCalledWith('Agent a2 timed out and no recovery item could be filed')
   })
 
+  it('shows the unfiled-recovery warning right after a plain missed heartbeat of the same agent (#21338)', () => {
+    mountHost()
+    callback()(wire('heartbeat_missed', { agent_id: 'a1' }))
+    callback()(wire('heartbeat_missed', { agent_id: 'a1', reason: 'recovery_unfiled' }))
+    expect(notifyWarning.mock.calls.map(([message]) => message)).toEqual([
+      'Agent a1 missed its heartbeat',
+      'Agent a1 timed out and no recovery item could be filed',
+    ])
+  })
+
+  it("does not let one company's warning hide the next company's (#21338)", async () => {
+    mountHost()
+    callback()(wire('budget.company_hard_stop'))
+    route.params.companyId = 'c2'
+    await nextTick()
+    callback(1)(wire('budget.company_hard_stop'))
+    expect(notifyError).toHaveBeenCalledTimes(2)
+  })
+
   it('uses the generic key for an unknown type', () => {
     mountHost()
     callback()(wire('mystery_thing'))

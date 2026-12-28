@@ -349,7 +349,11 @@ def test_a_non_admin_reaches_the_research_routes(client, _stub_research_io, meth
     test_client, identity = client
     identity.user = dict(_NON_ADMIN)
 
-    body = {"seeds": ["https://example.com"]} if path.endswith("/crawl") else {"url": "https://example.com"}
+    body = (
+        {"seeds": ["https://example.com"], "ingest": False}
+        if path.endswith("/crawl")
+        else {"url": "https://example.com"}
+    )
     if path.endswith("/site-map"):
         body = {"domain": "example.com"}
     elif path.endswith("/extract"):
@@ -358,6 +362,17 @@ def test_a_non_admin_reaches_the_research_routes(client, _stub_research_io, meth
     response = test_client.request(method, path, json=body)
 
     assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize(("role", "status"), [("user", 403), ("editor", 200)])
+def test_storing_what_was_crawled_needs_the_write_permission(client, _stub_research_io, role: str, status: int) -> None:
+    """#18122: a crawl stores its pages unless told not to, and storing is a knowledge base write."""
+    test_client, identity = client
+    identity.user = {"username": "someone", "user_id": "someone-id", "role": role}
+
+    response = test_client.post("/api/knowledge/crawl", json={"seeds": ["https://example.com"]})
+
+    assert response.status_code == status, response.text
 
 
 #: Slice 1 contrast (#16375): one user-level route per router that takes a body.

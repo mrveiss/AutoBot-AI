@@ -46,11 +46,12 @@ API contract::
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.knowledge_web_profile import require_profile_or_501
 from api.schemas_knowledge_web import ScrapeMetadata, ScrapeRequest, ScrapeResponse
 from auth_middleware import get_current_user
+from auth_rbac import check_knowledge_write_permission
 from autobot_shared.logging_manager import get_logger
 from web_fetch import FetchResult, RenderMode, WebFetcher
 
@@ -62,7 +63,11 @@ router = APIRouter(dependencies=[Depends(get_current_user)])
 
 
 @router.post("/scrape", response_model=ScrapeResponse, summary="Scrape and optionally ingest a URL")
-async def scrape_url(request: ScrapeRequest) -> ScrapeResponse:
+async def scrape_url(
+    request: ScrapeRequest,
+    http_request: Request = None,  # injected by FastAPI
+    current_user: dict = Depends(get_current_user),
+) -> ScrapeResponse:
     """Fetch *request.url* and return markdown content.
 
     The render mode controls which backend is tried:
@@ -73,6 +78,8 @@ async def scrape_url(request: ScrapeRequest) -> ScrapeResponse:
     When ``ingest=True``, the fetched content is chunked and embedded into
     ChromaDB via :mod:`web_fetch.ingest`.
     """
+    if request.ingest:  # #18122: storing needs knowledge.write; scraping alone stays open (#16375)
+        await check_knowledge_write_permission(http_request, current_user)
     render_mode = RenderMode(request.render)
     profile = require_profile_or_501(request.profile)
     result: FetchResult = await WebFetcher.fetch(request.url, render=render_mode, profile=profile)

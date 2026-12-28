@@ -94,6 +94,14 @@ describe('BaseButton', () => {
     expect(wrapper.classes()).toContain('aui-btn--block')
   })
 
+  it('truncates the label only when truncate=true (#22362)', () => {
+    expect(mount(BaseButton).classes()).not.toContain('aui-btn--truncate')
+    expect(mount(BaseButton, { props: { truncate: true } }).classes()).toContain('aui-btn--truncate')
+    const rule = buttonSource.match(/\.aui-btn--truncate \[data-slot="button-label"\] \{([^}]*)\}/)?.[1]
+    for (const line of ['min-width: 0', 'overflow: hidden', 'text-overflow: ellipsis', 'white-space: nowrap'])
+      expect(rule).toContain(line)
+  })
+
   it('applies aui-btn--loading only when loading=true', () => {
     // fails if the loading prop stops driving the aui-btn--loading class
     const wrapper = mount(BaseButton, { props: { loading: true } })

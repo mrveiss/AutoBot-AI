@@ -19,13 +19,17 @@ Issue #10666 B2: Migrated from services.memory.memory_manager.MemoryManager
 
 from unittest.mock import AsyncMock, create_autospec, patch
 
+import aiohttp
 import pytest
 
 from autobot_memory_graph.owner_scope import UNSCOPED_ALL_USERS, OwnerScope
 from services.memory import (
     PostgresMemoryProvider,
     RedisMemoryProvider,
+    redis_provider,
 )
+from testkit.redis_standin import hand_out
+from utils.service_client import create_service_client
 
 
 def _spec_graph():
@@ -163,17 +167,33 @@ class TestRedisMemoryProvider:
         yield provider
 
     @pytest.mark.asyncio
-    async def test_initialize(self, provider):
-        """Test Redis provider initialization."""
+    async def test_initialize(self, provider, monkeypatch):
+        """The provider takes the shared async client of the "main" database."""
         mock_client = AsyncMock()
-        async_mock_func = AsyncMock(return_value=mock_client)
-        with patch(
-            "services.memory.redis_provider.get_redis_client",
-            new=async_mock_func,
-        ):
+        asked = hand_out(monkeypatch, mock_client, redis_provider)
+
+        await provider.initialize()
+
+        assert provider.redis is mock_client
+        assert asked == ["main"]
+
+    @pytest.mark.asyncio
+    async def test_initialize_without_redis_raises(self, provider, monkeypatch):
+        """No client, no provider: the router then stays on the built-in one (#23954)."""
+        hand_out(monkeypatch, None, redis_provider)
+
+        with pytest.raises(RuntimeError):
             await provider.initialize()
 
-            assert provider.redis is not None
+    @pytest.mark.asyncio
+    async def test_close_leaves_the_shared_client_open(self, provider):
+        mock_redis = AsyncMock()
+        provider.redis = mock_redis
+
+        await provider.close()
+
+        assert provider.redis is None
+        mock_redis.close.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_cache_sync(self, provider):
@@ -206,6 +226,30 @@ class TestRedisMemoryProvider:
         health = await provider.health_check()
 
         assert health is True
+
+
+class TestServiceClientFromRedis:
+    """``create_service_client`` read its key through the awaited synchronous client (#23954)."""
+
+    @pytest.mark.asyncio
+    async def test_the_key_is_read_from_the_main_database(self, monkeypatch):
+        redis = AsyncMock()
+        redis.get.return_value = "k" * 64
+        asked = hand_out(monkeypatch, redis)
+
+        client = await create_service_client("main-backend")
+
+        assert client.service_key == "k" * 64
+        assert client.timeout == aiohttp.client.DEFAULT_TIMEOUT.total  # a model load outlasts a normal request
+        assert asked == ["main"]
+        redis.get.assert_awaited_once_with("service:key:main-backend")
+
+    @pytest.mark.asyncio
+    async def test_without_redis_it_raises(self, monkeypatch):
+        hand_out(monkeypatch, None)
+
+        with pytest.raises(RuntimeError):
+            await create_service_client("main-backend")
 
 
 class TestMemoryManagerProvider:

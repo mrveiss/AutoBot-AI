@@ -36,11 +36,16 @@ import json
 from collections import Counter, defaultdict
 from typing import Any, Dict
 
+from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.content_digest import fact_dedup_key
+from autobot_shared.fact_key_families import fact_keys_only
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.category_quarantine import take_fact_hash
+from knowledge.fact_stream import FACT_KEY_PATTERN, FACT_SCAN_BATCH_SIZE
+from knowledge.ingestion_visibility import is_unowned
 from knowledge.serving import STORE_CHROMA, clear_superseded, is_superseded
+from knowledge.write_scope import current_caller_write
 
 logger = get_logger(__name__)
 
@@ -91,13 +96,115 @@ class FactProjectionMixin:
         except Exception as exc:
             logger.warning("Could not serve fact %s again after an exact duplicate: %s", fact_id, exc)
 
-    async def _find_fact_by_unique_key(self, unique_key: str) -> Dict[str, Any] | None:
-        """Find an existing fact by unique key (fast Redis SET lookup).
+    async def _check_for_duplicates(
+        self, content: str, metadata: Dict[str, Any], *, hash_content: str | None = None
+    ) -> Dict[str, Any] | None:
+        """
+        Check for duplicate facts by unique_key, content hash, or semantic similarity.
 
-        Issue #315: Refactored to use helper for reduced nesting.
+        Issue #281: Extracted helper for duplicate detection.
+        Issue #3788: Added semantic similarity check via ChromaDB.
+        #18122: an existing fact answers only a write it may answer (:meth:`_answers_write`), so the answer
+        never names a fact the writer cannot read, and another person's private copy stops no one.
+
+        Args:
+            content: Fact content text (redacted -- what will actually be stored/embedded;
+                used for the semantic-similarity check, which should compare against what
+                stored embeddings actually represent)
+            metadata: Fact metadata dict
+            hash_content: What the exact-hash duplicate check hashes, if different from
+                `content` (#13708 round 4) -- the caller's raw, pre-redaction submission,
+                so two different secrets that both redact to the same placeholder don't
+                collide into a false "duplicate". Defaults to `content` when not given.
+
+        Returns:
+            Duplicate result dict if found, None otherwise
+        """
+        # Check for duplicates using unique_key if provided
+        if "unique_key" in metadata:
+            existing = await self._find_fact_by_unique_key(metadata["unique_key"], metadata)
+            if existing:
+                logger.info("Duplicate detected via unique_key: %s", metadata["unique_key"])
+                return {
+                    "status": "duplicate",
+                    "fact_id": existing["fact_id"],
+                    "message": "Fact already exists with this unique key",
+                }
+
+        # Check for content duplicates (exact hash match)
+        existing_id = await self._find_existing_fact(hash_content if hash_content is not None else content, metadata)
+        if existing_id:
+            logger.info("Duplicate content detected: %s", existing_id)
+            await self._serve_again_if_superseded(existing_id)  # #22617: the sync re-uses it
+            return {
+                "status": "duplicate",
+                "fact_id": existing_id,
+                "message": "Fact with identical content already exists",
+            }
+
+        # Issue #3788: Semantic similarity check against ChromaDB
+        from autobot_shared.ssot_config import config as _cfg
+
+        existing_meta = await self._find_duplicate(
+            content,
+            threshold=_cfg.cache.l2.kb_dedup_threshold,
+            answers=lambda hit: self._near_duplicate_answers(hit, metadata),
+        )
+        if existing_meta:
+            dup_id = existing_meta.get("fact_id") or existing_meta.get("id", "?")
+            logger.info("Near-duplicate fact detected via semantic check: %s", dup_id)
+            return {
+                "status": "duplicate",
+                "fact_id": dup_id,
+                "message": "Near-duplicate fact already exists (semantic similarity)",
+            }
+
+        return None
+
+    async def _answers_write(self, fact_id: str, existing: Dict[str, Any], new: Dict[str, Any]) -> bool:
+        """Whether the stored fact may answer the write of *new* as a duplicate (#18122).
+
+        A write in a person's write scope: only a fact that person may read, with no admin bypass -- except
+        that an admin's write may carry no owner, and then an unshared one is also answered by a fact nobody owns
+        (an entry an admin adds by hand has one, so it gets its own copy, #24012). Any
+        other write is a system write: a shared fact; one with the owner and visibility it would write itself
+        (a repeated sync or compile); or, when it would not be shared either and doesn't state both an owner and a
+        visibility, one nobody owns or scopes (the stated owner could not read that one, #24012).
+        """
+        # Lazy: search_filters pulls the web stack in.
+        from knowledge.search_filters import filter_for_user_id, filter_non_private_results, is_non_private
+
+        caller = current_caller_write()
+        hit = [{"id": fact_id, "metadata": existing}]
+        unshared_and_unowned = is_unowned(existing) and not is_non_private(new)
+        if caller and caller.user_id:
+            if unshared_and_unowned and is_unowned(new) and is_admin_role(caller.role):
+                return True
+            return bool(await filter_for_user_id(hit, self, caller.user_id, caller.org_id))
+        if _same_reach(existing, new) or filter_non_private_results(hit):
+            return True
+        return unshared_and_unowned and not (new.get("owner_id") and new.get("visibility"))
+
+    async def _near_duplicate_answers(self, hit: Dict[str, Any], new: Dict[str, Any]) -> bool:
+        """:meth:`_answers_write` for a vector hit: judged by the fact's record, else by the vector's metadata."""
+        fact_id = hit.get("fact_id") or hit.get("id", "?")
+        current = await self._read_fact_for_write(fact_id)
+        return await self._answers_write(fact_id, current[1] if current else hit, new)
+
+    async def _first_answering(self, fact_ids, new: Dict[str, Any]) -> tuple | None:
+        """``(fact_id, data, metadata)`` of the first of *fact_ids* that may answer the write of *new*."""
+        for fact_id in fact_ids:
+            current = await self._read_fact_for_write(fact_id)
+            if current is not None and await self._answers_write(fact_id, current[1], new):
+                return fact_id, *current
+        return None
+
+    async def _find_fact_by_unique_key(self, unique_key: str, metadata: Dict[str, Any]) -> Dict[str, Any] | None:
+        """The fact carrying *unique_key* that may answer the write of *metadata* (#18122).
 
         Args:
             unique_key: The unique key to search for (e.g., "machine:os:command:section")
+            metadata: The new write's metadata; see :meth:`_answers_write`
 
         Returns:
             Dict with fact info if found, None otherwise
@@ -107,36 +214,26 @@ class FactProjectionMixin:
 
         try:
             unique_key_name = "unique_key:man_page:%s" % unique_key
-            fact_id = await asyncio.to_thread(self.redis_client.get, unique_key_name)
-
-            fact_id = decode_redis_value(fact_id)
-            if not fact_id:
-                # #15663: the index is a projection. A missing entry means the
-                # projection is stale, not that the fact was never ingested --
-                # and re-ingesting on that assumption is how duplicates appear.
-                fact_id = await fact_store.fact_id_for_unique_key(unique_key)
-            if not fact_id:
+            indexed = decode_redis_value(await asyncio.to_thread(self.redis_client.get, unique_key_name))
+            found = await self._first_answering([indexed] if indexed else [], metadata)
+            if found is None:
+                # #15663: the index is a projection, and it names one fact of possibly several. A missing or
+                # unanswering entry does not mean this writer's copy was never ingested.
+                found = await self._first_answering(await fact_store.fact_ids_for_unique_key(unique_key), metadata)
+            if found is None:
                 return None
-
-            current = await self._read_fact_for_write(fact_id)
-            if current is None:
-                return None
-            decoded_data, fact_metadata = current
-            return {
-                "fact_id": fact_id,
-                "content": decoded_data.get("content", ""),
-                "metadata": fact_metadata,
-            }
+            fact_id, decoded_data, fact_metadata = found
+            return {"fact_id": fact_id, "content": decoded_data.get("content", ""), "metadata": fact_metadata}
         except Exception as e:
             logger.debug("Error finding fact by unique key: %s", e)
         return None
 
     async def _find_existing_fact(self, content: str, metadata: Dict[str, Any]) -> str | None:
-        """Check if a fact with identical content already exists.
+        """The id of a fact with identical content that may answer the write of *metadata* (#18122).
 
         Args:
             content: Fact content
-            metadata: Fact metadata (unused; kept for call-site compatibility)
+            metadata: The new write's metadata; see :meth:`_answers_write`
 
         Returns:
             Existing fact_id if found, None otherwise
@@ -146,16 +243,17 @@ class FactProjectionMixin:
 
         try:
             content_hash = fact_dedup_key(content)
-            existing_id = await asyncio.to_thread(self.redis_client.get, "content_hash:%s" % content_hash)
-
-            existing_id = decode_redis_value(existing_id)
-            if existing_id:
-                return existing_id
-
-            # #15663: fall back to the durable row. The dedup index is a
-            # projection, so its absence says nothing about whether the fact
-            # exists -- and answering "no" would store the content twice.
-            return await fact_store.fact_id_for_content_hash(content_hash)
+            indexed = decode_redis_value(
+                await asyncio.to_thread(self.redis_client.get, "content_hash:%s" % content_hash)
+            )
+            found = await self._first_answering([indexed] if indexed else [], metadata)
+            if found is not None:
+                return found[0]
+            # #15663: the dedup index is a projection holding one id per hash. Ask the durable rows before
+            # answering "no", which would store the content twice.
+            for fact_id, row_metadata in await fact_store.facts_for_content_hash(content_hash):
+                if await self._answers_write(fact_id, row_metadata, metadata):
+                    return fact_id
         except Exception as e:
             logger.debug("Error checking for existing fact: %s", e)
         return None
@@ -230,29 +328,80 @@ class FactProjectionMixin:
         rebuild. This is the direction that closes that window, and it runs at
         startup rather than living as a script nobody remembers to invoke.
 
-        Idempotent and safe to re-run: a fact whose row already exists is
-        skipped, so the second boot adopts nothing and costs one scan.
+        The guarantee: a fact that is Redis-only at boot N is durable when this
+        returns ``success`` in boot N, with no manual step. ``incomplete`` names how
+        many are not; they stay on Redis untouched and the next boot takes them up.
+
+        Idempotent and safe to re-run. A fact whose row already exists is skipped,
+        one query per ``AUTOBOT_FACT_SCAN_BATCH_SIZE`` facts (#15742), and what
+        failed is tried once more at the end: one slow query costs its batch a
+        second attempt, never the other batches.
+        """
+        fact_ids = await self._projected_fact_ids()
+        adopted, already, failed = await self._adopt_missing(fact_ids)
+        if failed:
+            logger.warning("Adoption failed for %d facts; trying those once more", len(failed))
+            more, also_already, failed = await self._adopt_missing(failed)
+            adopted, already = adopted + more, already + also_already
+        if adopted:
+            logger.warning("Adopted %d Redis-only facts into knowledge_facts (#15663)", adopted)
+        if failed:
+            logger.error("%d facts could not be checked or adopted; the next start tries again", len(failed))
+        elif not adopted:
+            logger.info("No Redis-only facts to adopt; %d already durable", already)
+        status = "incomplete" if failed else "success"
+        return {"status": status, "adopted": adopted, "already_durable": already, "failed": len(failed)}
+
+    async def _projected_fact_ids(self) -> list[str]:
+        """The id of every ``fact:<id>`` hash. Raises when Redis cannot be read: unread is not "no facts"."""
+        prefix = FACT_KEY_PATTERN.rstrip("*")
+        scan = self.redis().scan_iter(match=FACT_KEY_PATTERN, count=FACT_SCAN_BATCH_SIZE)
+        keys = fact_keys_only([decode_redis_value(key) async for key in scan])
+        return list(dict.fromkeys(key.removeprefix(prefix) for key in keys))  # SCAN may return a key twice
+
+    async def _adopt_missing(self, fact_ids: list[str]) -> tuple[int, int, list[str]]:
+        """Adopt those of *fact_ids* without a durable row: ``(adopted, already durable, ids that failed)``."""
+        # Lazy: see the module docstring on why fact_store is not imported at module scope.
+        from knowledge import fact_store
+
+        adopted, already, failed = 0, 0, []
+        for start in range(0, len(fact_ids), FACT_SCAN_BATCH_SIZE):
+            batch = fact_ids[start : start + FACT_SCAN_BATCH_SIZE]
+            try:
+                durable = await fact_store.existing_fact_ids(batch)
+            except Exception as exc:  # noqa: BLE001 - this batch is retried and reported, the others still run
+                logger.warning("Could not check %d facts for a durable row: %r", len(batch), exc)
+                failed += batch
+                continue
+            already += len(durable)
+            for fact_id in batch:
+                if fact_id in durable:
+                    continue
+                try:
+                    written = await self._adopt_one_fact(fact_id)
+                    adopted += written is True
+                    already += written is False
+                except Exception as exc:  # noqa: BLE001 - as above, for one fact
+                    # The id finds it; the kind of error is enough: a database error can quote the text it refused.
+                    logger.warning("Could not adopt fact %s (%s); it stays on Redis", fact_id, type(exc).__name__)
+                    failed.append(fact_id)
+        return adopted, already, failed
+
+    async def _adopt_one_fact(self, fact_id: str) -> bool | None:
+        """Write the row of one Redis-only fact. ``False``: it has a row by now. ``None``: the fact is gone.
+
+        Raises for a damaged hash (no content, or metadata that is not JSON). A row made from it would hide the
+        damage for good, and without its metadata the fact would lose its owner.
         """
         # Lazy: see the module docstring on why fact_store is not imported at module scope.
         from knowledge import fact_store
 
-        adopted, already = 0, 0
-        for fact_key in await self._scan_redis_keys_async("fact:*"):
-            fact_id = fact_key.split(":", 1)[1] if ":" in fact_key else fact_key
-            if await fact_store.load_fact(fact_id) is not None:
-                already += 1
-                continue
-            current = await self._read_fact_for_write(fact_id)
-            if current is None:
-                continue
-            decoded, metadata = current
-            await fact_store.persist_fact(fact_id, decoded.get("content", ""), metadata)
-            adopted += 1
-        if adopted:
-            logger.warning("Adopted %d Redis-only facts into knowledge_facts (#15663)", adopted)
-        else:
-            logger.info("No Redis-only facts to adopt; %d already durable", already)
-        return {"status": "success", "adopted": adopted, "already_durable": already}
+        current = await self._read_fact_for_write(fact_id)
+        if current is None:
+            return None
+        decoded, metadata = current
+        json.loads(decoded.get("metadata") or "{}")  # the reader above answers {} for metadata it cannot parse
+        return await fact_store.persist_fact(fact_id, decoded["content"], metadata, only_if_new=True)
 
     async def rebuild_fact_projections(self, batch_size: int = 500) -> Dict[str, Any]:
         """Rebuild every Redis projection from the durable rows (#15663 rule 2).
@@ -336,6 +485,13 @@ class FactProjectionMixin:
 #: class. ``kept_private`` counts by ``source_type/category``, as the owner asked on #16693.
 #: ``skipped`` is a fact that vanished, or whose Redis copy no longer qualifies.
 _BACKFILL_OUTCOMES = ("updated", "failed", "skipped", "kept_private")
+
+
+def _same_reach(existing: Dict[str, Any], new: Dict[str, Any]) -> bool:
+    """Whether both name one owner and one visibility, each stated, in one organisation (#18122)."""
+    if not (new.get("owner_id") and new.get("visibility")):
+        return False
+    return all(existing.get(key) == new.get(key) for key in ("owner_id", "visibility", "organization_id"))
 
 
 def _provenance_label(metadata: Dict[str, Any]) -> str:

@@ -10,13 +10,14 @@ import i18n from '@/i18n'
 import type { ChatMessage } from '@/types/api'
 import { requestQueue } from '@/composables/useRequestQueue'
 import { stripBracketTags } from '@/utils/llmProtocolTags'
-import { showAttachmentNotice } from '@/utils/attachmentNotice'
+import { showStreamNotice } from '@/utils/attachmentNotice'
 import { keepContextSummary, withoutContextSummary } from '@/utils/contextSummary'
 import { keepUnansweredQuestions } from './stallQuestions'
-import { importLoadedSessions } from './loadedSessions'
-import { adoptCreatedSession } from './createdSession'
+import { clearForReload, importLoadedSessions } from './loadedSessions'
+import { adoptCreatedSession, companyMetadata } from './createdSession'
 import { currentSurfaceKey } from '@/stores/chatSurfaceSession'
 import { ActiveStreams } from './activeStreams'
+import { confirmDeletionPersisted } from './deletionCheck'
 import { StreamThrottle } from './streamThrottle'
 import { mapMessageType, streamMetadata } from './streamFormat'
 import { DeltaAssembler } from './deltaFrames'
@@ -135,9 +136,10 @@ export class ChatController {
       // creates a session as a side effect (that was a major churn source —
       // see #6745). Order: session-first, then attach message.
       // #21357: keep the id creation returned. #23167: a restored id the list lacks (a company chat) gets a new chat
-      originSessionId = this.chatStore.currentSession?.id ?? (await this.createNewSession())
+      originSessionId = this.chatStore.currentSession?.id ?? (await this._activeStreams.making(() => this.createNewSession()))
       this._activeStreams.begin(originSessionId) // before the POST: a switch away and back mid-request keeps the indicator
       registered = true
+      if (this.isOpenChat(originSessionId)) this.chatStore.setTyping(true) // #24051: making its chat ended it
       const userMessageId = this.chatStore.addMessage({
         content,
         sender: 'user',
@@ -229,10 +231,16 @@ export class ChatController {
     }
   }
 
+  /** An answer runs in the chat, or an approval waits there. */
+  private isBusy(sessionId: string): boolean {
+    return this._activeStreams.has(sessionId) || this.chatStore.isPendingApproval(sessionId)
+  }
+
   /** #21357: the open chat shows typing while it has a generating operation that is not paused for approval. */
-  private syncTyping(sessionId: string | undefined): void {
+  syncTyping(sessionId: string | undefined): void {
     if (!this.isOpenChat(sessionId)) return
-    const generating = sessionId !== undefined && this._activeStreams.has(sessionId) && !this.chatStore.isPendingApproval(sessionId)
+    const generating = (this._activeStreams.isMaking && !this.chatStore.currentSession)
+      || (sessionId !== undefined && this._activeStreams.has(sessionId) && !this.chatStore.isPendingApproval(sessionId))
     this.chatStore.setTyping(generating)
   }
 
@@ -399,7 +407,7 @@ export class ChatController {
         logger.debug('Stream ended:', data.type)
         return fallbackMessageId
       }
-      if (data.type === 'attachment_notice') { showAttachmentNotice(data.metadata); return fallbackMessageId } // #20195
+      if (showStreamNotice(data.type, data.metadata)) return fallbackMessageId // #20195, #17820: a toast, no bubble
       if (data.type === 'segment_complete') {
         logger.debug(`Segment complete: ${data.metadata?.completed_type}`)
         const backendId = data.metadata?.message_id
@@ -582,10 +590,10 @@ export class ChatController {
 
   // Enhanced session operations with error handling
   // #12685: optional metadata is forwarded to the backend as-is so callers
-  // (e.g. CeoChatView) can stamp first-class tenancy scoping (company_id,
-  // session_kind) on creation, instead of the title being the only signal —
-  // the fragility that let agent conversations leak into the general list.
-  async createNewSession(title?: string, metadata?: Record<string, unknown>, isCurrent: () => boolean = () => true): Promise<string> {
+  // (e.g. CeoChatView) can stamp company_id and session_kind on creation, instead of the title being the only
+  // signal, which let agent conversations leak into the general list. #24031: a caller that names nothing still
+  // starts the chat for the company whose page is open.
+  async createNewSession(title?: string, metadata = companyMetadata(this.chatStore.activeChatContext), isCurrent: () => boolean = () => true): Promise<string> {
     // MVA-164: Client-mint UUID before any API call (server-round-trip-first pattern)
     const sessionId = crypto.randomUUID()
     const surface = currentSurfaceKey() // #23167: the chat belongs to the surface that asked, whatever page it ends on
@@ -605,9 +613,9 @@ export class ChatController {
     return sessionId
   }
 
-  /** Reload the list; `keepOpen` reopens the open chat when the new list still has it (#21997). */
+  /** Reload the list; `keepOpen` reopens the open chat if still listed (#21997). */
   async loadChatSessions(keepOpen = false): Promise<void> {
-    const seq = ++this._listSeq
+    const [seq, held] = [++this._listSeq, new Set(this.chatStore.sessions.map((s) => s.id))]
     try {
       const named = this.chatStore.activeChatContext?.company_id
       const sessions = await chatRepository.getChatList(named)
@@ -617,11 +625,14 @@ export class ChatController {
         return this.loadChatSessions(keepOpen)
       const open = keepOpen ? this.chatStore.currentSessionId : null
 
-      this.chatStore.clearAllSessions() // clear first: no duplicates
+      const listed = new Set(Array.isArray(sessions) ? sessions.map((s) => s.id) : [])
+      clearForReload(this.chatStore, held, (id) => listed.has(id) && this.isBusy(id)) // clear first: no duplicates
       if (Array.isArray(sessions)) {
         importLoadedSessions(this.chatStore, sessions)
+        this.syncTyping(this.chatStore.currentSessionId ?? undefined) // clearing the list ends it; a running answer has it back
         logger.debug(`Loaded ${sessions.length} chat sessions`)
-        if (open && sessions.some(x => x.id === open)) await this.switchToSession(open)
+        // Not a busy chat that stayed open: switching to it again would empty its preview (#24051)
+        if (open && listed.has(open) && !(this.isOpenChat(open) && this.isBusy(open))) await this.switchToSession(open)
       } else {
         logger.warn('getChatList() returned non-array value:', sessions)
       }
@@ -633,7 +644,8 @@ export class ChatController {
     }
   }
 
-  async loadChatMessages(sessionId: string): Promise<void> {
+  /** A failure is shown to the person; a `background` one is thrown, so that the poller backs off (#23996). */
+  async loadChatMessages(sessionId: string, { background = false } = {}): Promise<void> {
     try {
       // Issue #680: skip while streaming or pending approval (polling data may be stale)
       if (this.chatStore.isTyping) {
@@ -646,7 +658,7 @@ export class ChatController {
       }
 
       logger.debug(`Loading messages for session: ${sessionId}`)
-
+      const openBefore = this.chatStore.currentSessionId
       // Update session with loaded messages
       const session = this.chatStore.sessions.find(s => s.id === sessionId)
       const loaded = await chatRepository.getChatMessages(sessionId)
@@ -654,14 +666,14 @@ export class ChatController {
       const messages = session ? keepUnansweredQuestions(session.messages, loaded) : loaded
       if (session) {
         // Issue #1371: Never replace local messages with empty/fewer backend messages: the poller can get []
-        // on transient API errors or before the backend has persisted the streaming response.
+        // before the backend has persisted the streaming response.
         const held = withoutContextSummary(session.messages) // #23911: the page's own summary is not history
-        if (messages.length === 0 && held.length > 0) {
+        if (this.isBusy(sessionId)) { // #24051: a message was sent here while the history was on its way
+          logger.debug('Skipping update - an answer or an approval began during the load')
+        } else if (messages.length === 0 && held.length > 0) {
           logger.debug('Skipping update - backend returned empty but local has messages')
         } else if (messages.length < held.length) {
-          logger.debug(
-            `Skipping update - backend has fewer messages (${messages.length}) than local (${held.length})`
-          )
+          logger.debug(`Skipping update - backend has fewer messages (${messages.length}) than local (${held.length})`)
         } else {
           // Only update if message count or last message content changed
           const lastExisting = held[held.length - 1]
@@ -676,8 +688,8 @@ export class ChatController {
           }
         }
 
-        // Only switch session if not already current
-        if (this.chatStore.currentSessionId !== sessionId) {
+        // Not if another chat was opened during the load: the person's newer choice stays (#24031)
+        if (openBefore !== sessionId && this.chatStore.currentSessionId === openBefore) {
           this.chatStore.switchToSession(sessionId)
         }
       } else {
@@ -688,6 +700,7 @@ export class ChatController {
 
     } catch (error: unknown) {
       logger.error('Failed to load messages:', error)
+      if (background) throw error
       this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.loadMessagesFailed', { error: extractErrorMessage(error, i18n.global.t('common.unknownError')) }))
     }
   }
@@ -778,6 +791,7 @@ export class ChatController {
     // the local store and persisted state.
     try {
       const beforeCount = this.chatStore.sessions.length
+      const openBefore = this.chatStore.currentSessionId
 
       this.chatStore.deleteSession(sessionId)
 
@@ -785,27 +799,12 @@ export class ChatController {
       if (afterCount < beforeCount) {
         logger.debug('Chat successfully deleted from store:', sessionId)
 
-        // Pinia persistence is automatic; give it a tick to flush to localStorage
-        // before verifying below.
-        await new Promise(resolve => setTimeout(resolve, 100))
+        // #24051: the chat that opens in its place gets its messages and its indicator, like one the person picks
+        const next = this.chatStore.currentSessionId
+        // In the background: when several are deleted, this one may be the next to go
+        if (next && next !== openBefore) this.switchToSession(next, true).catch((e) => logger.debug('Not loaded:', e))
 
-        // Verify persistence by checking localStorage directly
-        try {
-          const persistedData = localStorage.getItem('autobot-chat-store')
-          if (persistedData) {
-            const parsed = JSON.parse(persistedData)
-            const persistedSession = parsed.sessions?.find(
-              (s: { id?: string }) => s.id === sessionId
-            )
-            if (!persistedSession) {
-              logger.debug('Chat deletion confirmed in localStorage')
-            } else {
-              logger.warn('Chat still exists in localStorage - persistence may have failed')
-            }
-          }
-        } catch (persistError) {
-          logger.warn('Could not verify localStorage persistence:', persistError)
-        }
+        await confirmDeletionPersisted(sessionId)
       } else {
         logger.warn('Store deletion did not reduce session count - session may not have existed')
       }
@@ -828,14 +827,14 @@ export class ChatController {
     this.chatStore.toggleSidebar()
   }
 
-  async switchToSession(sessionId: string): Promise<void> {
+  async switchToSession(sessionId: string, background = false): Promise<void> {
     logger.debug(`Switching to session: ${sessionId}`)
     this.chatStore.switchToSession(sessionId)
     // #21357: the store resets typing on a switch; a chat whose stream is still running gets its indicator back
     if (this._activeStreams.has(sessionId) && !this.chatStore.isPendingApproval(sessionId)) this.chatStore.setTyping(true)
     logger.debug('Calling loadChatMessages...')
     // Load messages from backend when switching sessions
-    await this.loadChatMessages(sessionId)
+    await this.loadChatMessages(sessionId, { background })
     logger.debug(`Switch complete, currentSessionId: ${this.chatStore.currentSessionId}`)
   }
 
@@ -991,13 +990,13 @@ export class ChatController {
    *
    * After receiving the backend session list, any local session that has real messages
    * and is absent from the backend is POSTed (created + messages saved) so it survives
-   * the subsequent syncSessionsWithBackend() call.
-   *
+   * the subsequent syncSessionsWithBackend() call. A chat that has a company or is `unlisted` came from
+   * the backend: pushing it would copy the conversation into a chat without the company (#24031).
    * @param backendSessionIds - Set of session IDs already present on the backend
    */
   async pushLocalOnlySessions(backendSessionIds: Set<string>): Promise<void> {
     const localOnly = this.chatStore.sessions.filter(
-      (s: ChatSession) => !backendSessionIds.has(s.id) && s.messages.length > 0
+      (s: ChatSession) => !backendSessionIds.has(s.id) && !s.companyId && !s.unlisted && s.messages.length > 0
     )
     if (localOnly.length === 0) return
 

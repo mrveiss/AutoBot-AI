@@ -19,18 +19,23 @@ Precedence, first one that names a dialable address wins:
    trailing slash or ``/api`` removed. Without a port, a URL keeps its scheme's default and a bare host takes
    ``AUTOBOT_OLLAMA_PORT``.
 3. ``AUTOBOT_OLLAMA_HOST`` (with ``AUTOBOT_OLLAMA_PORT``); only the host is read from it.
-4. ``OLLAMA_HOST``, a legacy input. Ollama's own server reads this name as its BIND address, so it may be
+4. ``OLLAMA_URL``, a legacy name, read like 1 and 2. It ranks below an explicit AutoBot host.
+5. ``OLLAMA_HOST``, a legacy input. Ollama's own server reads this name as its BIND address, so it may be
    a bare host, ``host:port``, ``:port`` or a URL. A port it names (or its URL scheme implies) wins over a
    default ``AUTOBOT_OLLAMA_PORT``; any other ``AUTOBOT_OLLAMA_PORT`` wins over it.
-5. Loopback.
+6. Loopback.
 
 A bind-all address (``0.0.0.0``, ``::``) is never dialed. In ``OLLAMA_HOST`` its port is still used, because a
 server bound on all interfaces is reachable on loopback at that port. Credentials written in an address are not
-supported: they are dropped, since the resolved URL is returned to the frontend.
+supported: they are dropped, since the resolved URL is returned to the frontend (a kept LlamaIndex endpoint,
+below, is not rebuilt and keeps them).
 
 **The shipped default counts as unset.** An endpoint or URL that is ``http`` on ``127.0.0.1``, ``localhost`` or
 ``[::1]`` at port 11434 with no path is what the shipped env files and installers write, so it never beats a
 configured host. Whether the field was set cannot tell those apart from a deliberate value, so the value decides.
+
+The knowledge base's two LlamaIndex endpoints take the resolved URL by the same rule: one that is unset, or only the
+shipped default, is filled with it; one set on purpose stays as written, any credentials in it included.
 """
 
 from __future__ import annotations
@@ -58,6 +63,10 @@ logger = logging.getLogger(__name__)  # stdlib: runs while the settings that con
 _DEFAULT_HOST = "127.0.0.1"
 _DEFAULT_HOST_NAMES = (_DEFAULT_HOST, "localhost", "[::1]")
 _SCHEME_PORTS = {"http": 80, "https": 443}  # what Ollama itself assumes for a URL without a port
+_KNOWLEDGE_ENDPOINTS = {  # llm field -> its environment name
+    "llamaindex_llm_endpoint": "AUTOBOT_LLAMAINDEX_LLM_ENDPOINT",
+    "llamaindex_embedding_endpoint": "AUTOBOT_LLAMAINDEX_EMBEDDING_ENDPOINT",
+}
 
 
 class OllamaAddressSettings(RedactedReprMixin, BaseSettings):
@@ -67,6 +76,7 @@ class OllamaAddressSettings(RedactedReprMixin, BaseSettings):
 
     legacy_host: str = Field(default="", alias="OLLAMA_HOST")
     client_url: str = Field(default="", alias="AUTOBOT_OLLAMA_URL")
+    legacy_url: str = Field(default="", alias="OLLAMA_URL")
     #: The host ``AUTOBOT_OLLAMA_HOST`` chose, kept because ``vm.ollama`` is overwritten with the node.
     _chosen_host: str | None = PrivateAttr(default=None)
 
@@ -155,7 +165,9 @@ def _accepted(name: str, value: str) -> OllamaAddress | None:
         _ignored(name, "only http and https are accepted")
     else:
         if parsed.has_userinfo:
-            _say_once(name, "userinfo", "carries credentials, which are not supported; they are dropped")
+            kept = name in _KNOWLEDGE_ENDPOINTS.values()  # those are sent as written, not rebuilt
+            fate = "a kept endpoint is sent as written" if kept else "which are not supported; they are dropped"
+            _say_once(name, "userinfo", f"carries credentials, {fate}")
         return parsed
     return None
 
@@ -198,14 +210,15 @@ def _legacy_node(config: AutoBotConfig, default_port: int) -> OllamaTarget:
 
 
 def _configured_node(config: AutoBotConfig, default_port: int) -> OllamaTarget:
-    """The node ``AUTOBOT_OLLAMA_HOST`` or ``OLLAMA_HOST`` names, and the URL that value dials."""
+    """The node ``AUTOBOT_OLLAMA_HOST``, ``OLLAMA_URL`` or ``OLLAMA_HOST`` names, and the URL that value dials."""
     written, port = config.vm.ollama, config.port.ollama
     # a blank variable is not in the set, so an explicit loopback and no choice stay apart
     chosen = written != _DEFAULT_HOST or "ollama" in config.vm.model_fields_set
     host = _primary_host(written) if chosen else None
     if host:
         return OllamaTarget(_render("http", host, port), host, port)
-    return _legacy_node(config, default_port)
+    node = _legacy_node(config, default_port)
+    return _over_node(config, "OLLAMA_URL", config.ollama_inputs.legacy_url, node, default_port) or node
 
 
 def _named_address(name: str, value: str, node_port: int, default_port: int) -> tuple[str, OllamaAddress] | None:
@@ -242,6 +255,18 @@ def dial_address(url: str) -> tuple[str, int]:
     return parsed.host.strip("[]"), parsed.port
 
 
+def _over_node(
+    config: AutoBotConfig, name: str, value: str, node: OllamaTarget, default_port: int
+) -> OllamaTarget | None:
+    """The target when the address setting *name* wins over *node*; ``None`` when it names nothing dialable."""
+    named = _named_address(name, value, config.port.ollama, default_port)
+    if not named:
+        return None
+    url, address = named
+    is_node = _is_plain(address) and (address.port or config.port.ollama) == node.port
+    return OllamaTarget(url, address.host if is_node and address.host else node.host, node.port)
+
+
 def resolve_ollama_address(config: AutoBotConfig) -> OllamaTarget:
     """The URL to dial and the node, by the contract in the module docstring."""
     default_port = int(type(config.port).model_fields["ollama"].default)
@@ -250,12 +275,17 @@ def resolve_ollama_address(config: AutoBotConfig) -> OllamaTarget:
         ("AUTOBOT_OLLAMA_ENDPOINT", config.llm.ollama_endpoint),
         ("AUTOBOT_OLLAMA_URL", config.ollama_inputs.client_url),
     ):
-        named = _named_address(name, value, config.port.ollama, default_port)
-        if named:
-            url, address = named
-            is_node = _is_plain(address) and (address.port or config.port.ollama) == node.port
-            return OllamaTarget(url, address.host if is_node and address.host else node.host, node.port)
+        if target := _over_node(config, name, value, node, default_port):
+            return target
     return node
+
+
+def _fill_knowledge_endpoints(config: AutoBotConfig, url: str) -> None:
+    """Give *url* to each knowledge-base endpoint that nobody chose."""
+    default_port = int(type(config.port).model_fields["ollama"].default)
+    for field, name in _KNOWLEDGE_ENDPOINTS.items():
+        if not _named_address(name, getattr(config.llm, field), config.port.ollama, default_port):
+            setattr(config.llm, field, url)
 
 
 def chosen_ollama_host(config: AutoBotConfig) -> str | None:
@@ -273,3 +303,4 @@ def apply_ollama_address(config: AutoBotConfig) -> None:
     target = resolve_ollama_address(config)
     config.vm.ollama, config.port.ollama = target.host, target.port
     config.llm.ollama_endpoint = target.url  # ``ollama_url`` and the per-model and per-provider defaults
+    _fill_knowledge_endpoints(config, target.url)

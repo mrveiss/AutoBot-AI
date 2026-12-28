@@ -21,9 +21,9 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.slm_rest_url import rest_url
 from autobot_shared.ssot_config import config
-from llc.services.slm_policy import fetch_slm_policy_json
 from services.skill_management.skill_extractor import ExtractedSkill
 from services.slm_client import get_slm_client
+from services.slm_policy import fetch_slm_policy_json
 
 logger = get_logger(__name__)
 

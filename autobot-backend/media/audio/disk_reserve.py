@@ -5,12 +5,15 @@
 """What stops media work that has no length limit (#23731), in words a user can be shown.
 
 A small file that unpacks into a huge one (#17778) is stopped by the disk: work stops while a configured reserve
-is still free. The one size the WAV format itself cannot hold is named here too.
+is still free.
 """
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import shutil
+from typing import Iterator
 
 from autobot_shared.env_registry import env
 
@@ -29,18 +32,6 @@ class DiskReserveError(MediaLimitError):
     user_message = "Not enough free disk space for this recording. Free up disk space and try again."
 
 
-class AudioTooLongError(MediaLimitError):
-    """The decoded recording is larger than one WAV file can describe."""
-
-    user_message = (
-        "This recording is longer than can be decoded into one file (about 37 hours). "
-        "Split it into shorter parts and try again."
-    )
-
-    def __init__(self) -> None:
-        super().__init__(self.user_message)
-
-
 class DecodingStalledError(MediaLimitError):
     """Decoding stopped making progress, so the file is not handed to another decoder either."""
 
@@ -49,6 +40,17 @@ class DecodingStalledError(MediaLimitError):
 
     def __init__(self) -> None:
         super().__init__(self.user_message)
+
+
+@contextlib.contextmanager
+def full_disk_is_a_reserve_error() -> Iterator[None]:
+    """A disk that fills up inside the block raises :class:`DiskReserveError`; any other error stays as it is."""
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno != errno.ENOSPC:
+            raise
+        raise DiskReserveError(DiskReserveError.user_message) from exc
 
 
 def require_disk_reserve(directory: str, upcoming_bytes: int = 0) -> None:

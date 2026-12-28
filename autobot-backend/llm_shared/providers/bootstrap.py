@@ -39,6 +39,7 @@ import os
 from typing import TYPE_CHECKING, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_config import get_config as get_ssot_config
 from autobot_shared.ssot_hosted_models import NOUS_HERMES2_MIXTRAL_DPO, hosted_default_model
@@ -269,7 +270,7 @@ def _register_cloud_providers(registry: "ProviderRegistry", fallback: List[str])
             registry.register(vertex_provider)
             fallback.append(vertex_provider.provider_name)
         except Exception as exc:
-            logger.debug("Vertex AI provider not registered: %s", exc)
+            logger.debug("Vertex AI provider not registered: %s", describe_failure(exc))
     else:
         logger.debug("VERTEX_AI_PROJECT not set — Vertex AI provider not registered")
 
@@ -295,7 +296,7 @@ def _register_cloud_providers(registry: "ProviderRegistry", fallback: List[str])
             registry.register(bedrock_provider)
             fallback.append(bedrock_provider.provider_name)
         except Exception as exc:
-            logger.debug("Bedrock provider not registered: %s", exc)
+            logger.debug("Bedrock provider not registered: %s", describe_failure(exc))
     else:
         # Try IAM role registration (will work in EC2/ECS without explicit credentials)
         try:
@@ -309,7 +310,7 @@ def _register_cloud_providers(registry: "ProviderRegistry", fallback: List[str])
             fallback.append(bedrock_provider.provider_name)
             logger.debug("Bedrock provider registered with IAM role authentication")
         except Exception as exc:
-            logger.debug("Bedrock provider not registered (no credentials or IAM role): %s", exc)
+            logger.debug("Bedrock provider not registered (no credentials or IAM role): %s", describe_failure(exc))
 
 
 def register_default_providers(registry: "ProviderRegistry") -> List[str]:

@@ -25,6 +25,8 @@
         <BaseButton
           variant="ghost"
           size="sm"
+          block
+          truncate
           class="tree-node-content"
           :style="{ paddingInlineStart: (depth * 20) + 'px' }"
           :aria-expanded="item.is_dir ? !!item.expanded : undefined"
@@ -32,9 +34,11 @@
           data-testid="tree-node"
           @click="$emit('toggle-node', item)"
         >
-          <Icon v-if="item.is_dir" :name="item.expanded ? 'chevron-down' : 'chevron-right'" class="tree-toggle" />
-          <Icon :name="iconFor(item)" class="tree-icon" :class="item.is_dir ? 'tree-icon--dir' : ''" />
-          <span class="tree-label">{{ item.name }}</span>
+          <template #icon-left>
+            <Icon v-if="item.is_dir" :name="item.expanded ? 'chevron-down' : 'chevron-right'" class="tree-toggle" />
+            <Icon :name="iconFor(item)" class="tree-icon" :class="item.is_dir ? 'tree-icon--dir' : ''" />
+          </template>
+          {{ item.name }}
         </BaseButton>
       </div>
 
@@ -133,11 +137,6 @@ const iconFor = (item: TreeItem): IconName =>
 .tree-node {
   user-select: none;
 }
-.tree-node :deep(.tree-node-content) {
-  width: 100%;
-  justify-content: flex-start;
-  gap: var(--aui-space-2);
-}
 .tree-node.selected :deep(.tree-node-content) {
   background: var(--aui-color-surface-sunken);
   box-shadow: inset 2px 0 0 var(--aui-color-primary);
@@ -148,23 +147,5 @@ const iconFor = (item: TreeItem): IconName =>
 }
 .tree-icon--dir {
   color: var(--aui-color-primary);
-}
-/* BaseButton wraps the slot in its label span: make that span shrinkable so the label can truncate.
-   Named exception in docs/developer/ARCHITECTURE_EXCEPTIONS.md, removed by #22362 (kit label-layout prop). */
-.tree-node :deep(.tree-node-content [data-slot="button-label"]) {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: var(--aui-space-2);
-  min-width: 0;
-}
-.tree-label {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--aui-text-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: start;
 }
 </style>

@@ -75,6 +75,7 @@ from knowledge.schemas import (
     UpdateFactResponse,
 )
 from knowledge.search_filters import parse_fact_metadata
+from knowledge.write_scope import RESERVED_CATEGORY
 from knowledge_factory import get_or_create_knowledge_base
 from services.knowledge.contradiction_detector import (
     ContradictionDetector,
@@ -416,8 +417,7 @@ def _build_stats_summary(stats: dict) -> dict:
 
 
 def _build_quality_summary(quality: dict) -> dict:
-    """
-    Build quality summary dict from raw quality metrics. Issue #620.
+    """Build quality summary dict from raw quality metrics. Issue #620.
 
     Args:
         quality: Raw data quality metrics
@@ -430,6 +430,7 @@ def _build_quality_summary(quality: dict) -> dict:
         "dimensions": {dim: data.get("score", 0) for dim, data in quality.get("dimensions", {}).items()},
         "critical_issues": quality.get("summary", {}).get("critical_issues", 0),
         "warnings": quality.get("summary", {}).get("warnings", 0),
+        "private_without_owner": quality.get("summary", {}).get("private_without_owner", {}).get("total", 0),
     }
 
 
@@ -861,7 +862,6 @@ async def cleanup_orphaned_facts(
     Returns:
         Report of orphans found and removed
     """
-    # First find orphans
     orphans_response = await find_orphaned_facts(req)
     orphaned_facts = orphans_response.get("orphaned_facts", [])
 
@@ -873,8 +873,6 @@ async def cleanup_orphaned_facts(
         }
 
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
-
-    # Delete orphans if not dry run
     deleted_count = 0
     if not dry_run:
         logger.info("Deleting %s orphaned facts...", len(orphaned_facts))
@@ -883,11 +881,14 @@ async def cleanup_orphaned_facts(
 
         # Issue #361 - avoid blocking - delete orphans in thread pool
         def _delete_orphan_batches():
+            from background_vectorization import PENDING_SET_KEY  # local, as in facts.py: it imports the KB stack
+
             count = 0
             batch_size = 100
             for i in range(0, len(fact_keys), batch_size):
                 batch = fact_keys[i : i + batch_size]
                 kb.redis_client.delete(*batch)
+                kb.redis_client.srem(PENDING_SET_KEY, *[key.removeprefix("fact:") for key in batch])  # #21522
                 count += len(batch)
             return count
 
@@ -1345,11 +1346,15 @@ def _validate_update_fact_request(fact_id: str, request: UpdateFactRequest) -> N
     if not fact_id or not isinstance(fact_id, str):
         raise HTTPException(status_code=400, detail="Invalid fact_id format")
 
-    if request.content is None and request.metadata is None:
-        raise HTTPException(
-            status_code=400,
-            detail="At least one field (content or metadata) must be provided",
-        )
+    if request.content is None and request.metadata is None and not request.category:
+        raise HTTPException(status_code=400, detail="At least one of content, category or metadata must be provided")
+
+
+def _metadata_update(request: UpdateFactRequest) -> dict | None:
+    """The metadata keys *request* changes, its top-level ``category`` included; None when it changes none."""
+    if not request.category:
+        return request.metadata
+    return {**(request.metadata or {}), "category": request.category}
 
 
 async def _get_kb_with_method(req: Request, method_name: str) -> object:
@@ -1384,19 +1389,7 @@ async def _get_kb_with_method(req: Request, method_name: str) -> object:
 
 
 def _handle_update_fact_result(result: dict, fact_id: str) -> dict:
-    """
-    Handle the result from kb.update_fact and return appropriate response. Issue #620.
-
-    Args:
-        result: Result dict from kb.update_fact
-        fact_id: The fact ID that was updated
-
-    Returns:
-        Success response dict
-
-    Raises:
-        HTTPException: If update failed
-    """
+    """The answer to a ``kb.update_fact`` *result*, which says ``status``; raises when the update failed (#620)."""
     if result.get("status") == "success":
         return {
             "status": "success",
@@ -1406,7 +1399,8 @@ def _handle_update_fact_result(result: dict, fact_id: str) -> dict:
             "message": result.get("message", "Fact updated successfully"),
         }
 
-    raise_fact_error(result.get("message", "Unknown error"))
+    message = result.get("message", "Unknown error")
+    raise_fact_error(message, 400 if message == RESERVED_CATEGORY else 500)
 
 
 @router.put("/fact/{fact_id}", response_model=UpdateFactResponse)
@@ -1430,7 +1424,8 @@ async def update_fact(
     Parameters:
     - fact_id: UUID of the fact to update
     - content (optional): New text content
-    - metadata (optional): Metadata updates (title, source, category)
+    - category (optional): New category
+    - metadata (optional): Metadata updates (title, source), merged into the stored metadata: a key left out stays
 
     Returns:
     - status: success or error
@@ -1443,10 +1438,11 @@ async def update_fact(
     kb = await _get_kb_with_method(req, "update_fact")
 
     content_status = "provided" if request.content else "unchanged"
-    metadata_status = "provided" if request.metadata else "unchanged"
+    metadata = _metadata_update(request)
+    metadata_status = "provided" if metadata else "unchanged"
     logger.info(f"Updating fact {fact_id}: content={content_status}, metadata={metadata_status}")
 
-    result = await kb.update_fact(fact_id=fact_id, content=request.content, metadata=request.metadata)
+    result = await kb.update_fact(fact_id=fact_id, content=request.content, metadata=metadata)
 
     return _handle_update_fact_result(result, fact_id)
 
@@ -1590,8 +1586,7 @@ async def bulk_update_category(
     Returns:
     - success: Boolean status
     - updated: Number of facts updated
-    - not_found: Number of facts not found
-    - errors: Any update errors
+    - errors: The ids of the facts that could not be updated
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb is None:

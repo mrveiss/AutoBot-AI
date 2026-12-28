@@ -114,7 +114,7 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("autobot-backend/agents/kb_librarian/librarian.py", "KBLibrarian.get_tool_instructions"): _LIBRARIAN_UNCALLED,
     ("autobot-backend/agents/kb_librarian/librarian.py", "KBLibrarian.search_tool_knowledge"): _LIBRARIAN_UNCALLED,
     ("autobot-backend/agents/kb_librarian/stable_ids.py", "_adopt_duplicate"): _SYSTEM_IMPORT,
-    ("autobot-backend/api/chat_knowledge.py", "_preserve_single_fact"): _PRESERVE,
+    ("autobot-backend/api/chat_knowledge_session_facts.py", "_preserve_single_fact"): _PRESERVE,
     (
         "autobot-backend/api/chat_sessions.py",
         "get_share_preview",

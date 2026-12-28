@@ -13,9 +13,12 @@ from pathlib import Path
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.regex_whitespace import HSPACE, NOT_WS, WS
+from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.security.redaction import redact_content, redact_text, safe_log_text
 from autobot_shared.ssot_config import config
 from autobot_shared.subprocess_reap import kill_and_reap
 from services.ansible_extra_vars import port_vars
+from services.code_tree_lock import TREE_BUSY_EXIT, TREE_BUSY_TEXT, reader_argv
 from services.process_group import KILL_GRACE_S
 
 # Common install locations checked when ansible-playbook isn't on PATH
@@ -142,10 +145,12 @@ def ansible_run_failure(output: str, host: str | None, returncode: int | None) -
     ``host=None`` (multi-host or inventory-file play) there is no single target, but the
     recap must still be non-empty and list at least one host with ok>=1. The inventory-level
     no-hosts markers are matched across the WHOLE output; a per-play skip is not one (#19762).
-    Returns the text to report: the raw output on a non-zero exit, else the reason.
+    Returns the text to report, never an empty one: on a non-zero exit the raw output, else the reason.
     """
+    if returncode == TREE_BUSY_EXIT:
+        return TREE_BUSY_TEXT  # #14570: the run never started, so its output says nothing
     if returncode != 0:
-        return output
+        return output if output.strip() else f"ansible exited with code {returncode} and printed nothing"
     for marker in _NO_HOSTS_MARKERS:
         if marker in output:
             return f"ansible matched no hosts ({marker!r})"
@@ -175,6 +180,11 @@ def bare_inventory_args(host: str) -> list[str]:
     return ["-i", f"{host},", "-e", json.dumps(port_vars(config))]
 
 
+def linked_inventory_args(inventory: Path) -> list[str]:
+    """``-i <file>`` for a ``temp_inventory.single_host_inventory`` file, plus the same ports as extra vars (#15348)."""
+    return ["-i", str(inventory), "-e", json.dumps(port_vars(config))]
+
+
 async def run_single_host_playbook(
     ansible_dir,
     playbook_path,
@@ -183,6 +193,7 @@ async def run_single_host_playbook(
     ssh_port: int,
     *,
     extra_vars: tuple[str, ...] = (),
+    inventory: Path | None = None,
     timeout: float,
     **env: str,
 ) -> str | None:
@@ -191,13 +202,15 @@ async def run_single_host_playbook(
     The single-host callers (blue/green deploy and purge, replication setup and promotion) each
     built this argv, subprocess and recap check by hand (#19475). A timeout or cancellation kills
     the whole process group before re-raising, so no ansible run outlives its caller. *env* reaches the playbook
-    through the subprocess environment only, never argv or disk.
+    through the subprocess environment only, never argv or disk. *inventory*, a file naming only *host*,
+    replaces the bare host string for a play that reads group_vars (#15348).
     """
-    cmd = ["ansible-playbook", str(playbook_path), *bare_inventory_args(host)]
+    where = bare_inventory_args(host) if inventory is None else linked_inventory_args(inventory)
+    cmd = ["ansible-playbook", str(playbook_path), *where]
     for var in (*extra_vars, f"ansible_user={ssh_user}", f"ansible_port={ssh_port}", _HOST_KEY_ARGS):
         cmd += ["-e", var]
     process = await asyncio.create_subprocess_exec(
-        *cmd,
+        *reader_argv(Path(ansible_dir), cmd),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
         cwd=str(ansible_dir),
@@ -421,3 +434,30 @@ def summarize_playbook_failure(output: str, tail_chars: int | None = None) -> st
     if len(text) <= limit:
         return text
     return "..." + text[-limit:]
+
+
+#: Longest text of a failed run in one log line: the host, the task and ansible's message, or the end of the output.
+RUN_FAILURE_LOG_MAX_CHARS = 2000
+
+
+class AnsibleRunFailed(RuntimeError):
+    """A run that did not prove success; its text is what ansible printed."""
+
+
+def require_run_success(output: str, host: str | None, returncode: int | None, failure: str) -> None:
+    """Raise ``AnsibleRunFailed``, led by *failure*, unless ``ansible_run_failure`` finds nothing wrong."""
+    if problem := ansible_run_failure(output, host, returncode):
+        raise AnsibleRunFailed(f"{failure}:\n{problem}")
+
+
+def failure_log_text(exc: BaseException) -> str:
+    """*exc* for a log line: a failed run's task and message, any other failure's class and place (#23989).
+
+    The credentials in ansible's text are masked, and before the output is cut: a cut could part a value from the
+    key it is recognised by.
+    """
+    if not isinstance(exc, AnsibleRunFailed):
+        return describe_failure(exc)
+    text = str(exc)
+    summary = _extract_failure_summary(text) or summarize_playbook_failure(redact_text(redact_content(text)))
+    return safe_log_text(summary, max_chars=RUN_FAILURE_LOG_MAX_CHARS)

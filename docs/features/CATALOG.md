@@ -43,7 +43,7 @@ Some capabilities are packaged as **installable modules** built on the
 |--------|--------|------------|-------|--------------|
 | **Company OS** | Shipped | [llc/_index](../llc/_index.md), [PRD](../planning/PRD_AutoBot_LLC_Module.md) | [#9883][i-llc] | Autonomous agent-company: 27 Company OS routers under `/api/llc`, heartbeat/adapters, full `views/llc/` UI (incremental follow-ups remain) |
 | **Codebase Analytics** | Shipped | [code-intelligence-dashboard-design](../archives/plans/2026-02-04-code-intelligence-dashboard-design.md) | [#9884][i-analytics] | Code structure analysis, risk detection, dependency insights — `/analytics/codebase` end-to-end |
-| **Transcriber** | Shipped | [transcriber-plan-1-foundation](../superpowers/plans/2026-05-30-transcriber-plan-1-foundation.md) | [#9885][i-trans] | Audio transcription module: projects, recordings, local pipeline (diarization), export (srt/vtt/docx/pdf), UI |
+| **Transcriber** (extension of Knowledge) | Shipped | [transcriber-plan-1-foundation](../superpowers/plans/2026-05-30-transcriber-plan-1-foundation.md) | [#9885][i-trans] | Audio transcription, an extension of the Knowledge base: projects, recordings, local pipeline (diarization), export (srt/vtt/docx/pdf), UI |
 
 The themed tables below break down the capabilities inside the core and these modules.
 

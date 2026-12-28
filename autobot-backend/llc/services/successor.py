@@ -56,6 +56,16 @@ def pick_longest_tenure(rows: Iterable[tuple[uuid.UUID, Optional[datetime]]]) ->
     return min(ranked)[1] if ranked else None
 
 
+async def companies_in_join_order(session: AsyncSession, user_id: uuid.UUID) -> list[uuid.UUID]:
+    """The user's companies, earliest joined first, the lowest id on a tie (``company.member_companies``)."""
+    rows = await session.execute(
+        select(LLCCompanyMembership.company_id)
+        .where(LLCCompanyMembership.user_id == user_id)
+        .order_by(LLCCompanyMembership.created_at, LLCCompanyMembership.company_id)
+    )
+    return list(rows.scalars().all())
+
+
 async def active_human_ids(session: AsyncSession, candidates: Iterable[uuid.UUID]) -> set[uuid.UUID]:
     """Those of *candidates* that are an active, non-deleted user row. Hard-deleted users are absent."""
     ids = set(candidates)

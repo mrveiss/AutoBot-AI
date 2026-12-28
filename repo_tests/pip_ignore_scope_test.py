@@ -445,3 +445,31 @@ def test_the_known_offenders_stay_excluded_everywhere(package: str) -> None:
         f"#14722 is what that costs: a grouped bump to an unsatisfiable major "
         f"that kills smoke-test at the Docker pip layer."
     )
+
+
+def _tokenizers_caps(blocks: list[dict]) -> list[tuple[str, list[str] | None]]:
+    """``(directory, versions)`` of every tokenizers ignore: a list, so a second entry in one block shows."""
+    found = [
+        (block["directory"], entry.get("versions"))
+        for block in blocks
+        for entry in block.get("ignore", [])
+        if _normalise(entry.get("dependency-name", "")) == "tokenizers"
+    ]
+    return sorted(found, key=repr)
+
+
+def test_a_second_tokenizers_entry_in_one_block_is_not_hidden_by_the_capped_one() -> None:
+    capped = {"dependency-name": "tokenizers", "versions": [">=0.24"]}
+    good = [{"directory": "/a", "ignore": [capped]}]
+    doubled = [{"directory": "/a", "ignore": [{"dependency-name": "tokenizers"}, capped]}]
+    assert _tokenizers_caps(good) == [("/a", [">=0.24"])]
+    assert _tokenizers_caps(doubled) == [("/a", None), ("/a", [">=0.24"])] != _tokenizers_caps(good)
+
+
+def test_tokenizers_is_capped_in_exactly_the_blocks_that_reach_it() -> None:
+    """#22540: the cap starts where the installed transformers stops resolving, and no other block carries one."""
+    blocks = _pip_blocks()
+    reaching = {b["directory"] for b in blocks if "tokenizers" in _packages_reachable_from(b["directory"])}
+
+    assert reaching, "no pip block reaches tokenizers: has it been removed?"
+    assert _tokenizers_caps(blocks) == sorted(((directory, [">=0.24"]) for directory in reaching), key=repr)

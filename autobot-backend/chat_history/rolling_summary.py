@@ -451,6 +451,8 @@ async def refresh_summary(
     Single-flighted per session by a Redis lock: a concurrent refresh returns False
     (the holder, or the next turn, covers the same turns). Returns True when it ran.
     """
+    from services.llm_default_route import PinnedProviderChat
+
     redis = await get_chat_async_redis()
     if redis is None:
         return False
@@ -459,7 +461,11 @@ async def refresh_summary(
         return False
     try:
         await _refresh_locked(
-            lock, session_id, model, summarizer or ConversationSummarizer(), time.time() if now is None else now
+            lock,
+            session_id,
+            model,
+            summarizer or ConversationSummarizer(gateway=PinnedProviderChat("ollama")),  # the turn's model (#23730)
+            time.time() if now is None else now,
         )
     finally:
         await lock.release()

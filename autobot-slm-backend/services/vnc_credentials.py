@@ -269,7 +269,7 @@ class VNCCredentialService:
         try:
             return decrypt_data(credential.encrypted_password)
         except Exception as e:
-            logger.error("Failed to decrypt password for %s: %s", credential_id, e)
+            logger.error("Failed to decrypt password for %s: %s", credential_id, type(e).__name__)
             return None
 
     async def get_all_vnc_endpoints(

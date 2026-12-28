@@ -10,7 +10,7 @@ import en from '@/i18n/locales/en.json'
 const get = vi.fn()
 const post = vi.fn()
 
-vi.mock('vue-router', () => ({ useRoute: () => ({ params: {} }) }))
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }), useRoute: () => ({ params: {} }) }))
 vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, post }) }))
 vi.mock('@/services/LiveEventService', () => ({ default: { subscribe: vi.fn(() => vi.fn()) } }))
 vi.mock('@/composables/useNotificationBus', () => ({ useNotificationBus: () => ({ showToast: vi.fn() }) }))

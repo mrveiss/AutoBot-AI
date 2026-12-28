@@ -188,6 +188,7 @@ async def _create_task(session, company_id: str, user_id: str | None, params: Di
 
 
 async def _update_goal(session, company_id: str, user_id: str | None, params: Dict[str, Any]) -> Dict[str, Any]:
+    from .company_scope import belongs_to_company
     from .services.goal import GoalService
 
     goal_id = params.get("goal_id")
@@ -200,7 +201,7 @@ async def _update_goal(session, company_id: str, user_id: str | None, params: Di
     existing = await svc.get(session, uuid.UUID(str(goal_id)))
     if existing is None:
         raise LLCToolError(f"goal {goal_id} not found")
-    if str(existing.company_id) != str(company_id):
+    if not belongs_to_company(existing, company_id):
         raise LLCToolError("goal does not belong to this company")
     fields = {k: v for k, v in params.items() if k != "goal_id" and v is not None}
     goal = await svc.update(session, goal_id=uuid.UUID(str(goal_id)), **fields)

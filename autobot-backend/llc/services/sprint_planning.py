@@ -118,7 +118,7 @@ class SprintPlanningService(LLCServiceBase):
             select(LLCSprint)
             .where(
                 LLCSprint.project_id == project_id,
-                LLCSprint.status == SprintStatus.CLOSED,
+                LLCSprint.status == SprintStatus.SPRINT_CLOSED,
             )
             .order_by(LLCSprint.end_date.desc())
             .limit(n_sprints)

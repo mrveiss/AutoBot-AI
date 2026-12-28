@@ -17,6 +17,7 @@ from chat_history.context_overflow import ConversationSummarizer, SummarizationF
 from chat_history.summarization_prompt import SUMMARIZER_TIMEOUT_SECONDS, summarizer_deadline_seconds
 from llm_shared.models import THINK_OFF_IF_CAPABLE, LLMRequest
 from llm_shared.providers.ollama_provider import OllamaProvider
+from testkit.stored_chat_fakes import history_over, request_for, stored_message
 
 
 @pytest.mark.asyncio
@@ -137,14 +138,12 @@ async def test_the_summarize_route_keeps_the_short_bound_whatever_length_is_aske
     from api import chat
 
     gateway = _gateway()
-    history = MagicMock()
-    history.get_messages = AsyncMock(return_value=[{"message_id": "1", "role": "user", "content": "x"}])
+    history = history_over(stored_message("1", "x"))
     body = SimpleNamespace(session_id="s", message_ids=["1"], target_length=2000)
     with patch.object(chat, "validate_chat_ownership", AsyncMock()):
-        with patch.object(chat, "get_chat_history_manager", return_value=history):
-            with patch.object(chat, "provide_config_manager"):
-                with patch("services.llm_service.get_llm_service", return_value=gateway):
-                    await chat.summarize_conversation(body, MagicMock(), current_user={})
+        with patch.object(chat, "provide_config_manager"):
+            with patch("services.llm_service.get_llm_service", return_value=gateway):
+                await chat.summarize_conversation(body, request_for(history), current_user={})
     assert gateway.chat.await_args.kwargs["timeout"] == int(SUMMARIZER_TIMEOUT_SECONDS)
 
 

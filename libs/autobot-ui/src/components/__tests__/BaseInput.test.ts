@@ -241,11 +241,17 @@ describe('BaseInput', () => {
     expect(focused).toBe(1)
   })
 
+  it('resets what an app stylesheet may set on every input (#14778)', () => {
+    const rule = inputSource.split('<style scoped>')[1].match(/\n\[data-slot="input-field"\] \{([^}]*)\}/)?.[1]
+    for (const line of ['padding: 0;', 'border: none;', 'box-shadow: none;', 'background: transparent;'])
+      expect(rule).toContain(line)
+  })
+
   it('style block uses no shadow and no raw colour', () => {
     // jsdom does not apply SFC <style>, so the rules are read from the source.
     // fails if a box-shadow or a literal colour sneaks past the token contract
     const css = inputSource.split('<style scoped>')[1]
-    expect(css).not.toMatch(/box-shadow/)
+    expect(css).not.toMatch(/box-shadow(?!: none)/)
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
     expect(css).not.toMatch(/\b(?:rgb|rgba|hsl|hsla)\(/)
   })

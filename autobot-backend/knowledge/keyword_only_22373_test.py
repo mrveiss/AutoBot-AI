@@ -21,7 +21,8 @@ from services.retrieval_dispatcher import _run_kag
 
 
 def _ranked(content: str, semantic: float = 0.0) -> RankedResult:
-    return RankedResult(content=content, metadata={}, semantic_score=semantic, keyword_score=0.1, hybrid_score=0.1)
+    scores = {"semantic_score": semantic, "keyword_score": 0.1, "hybrid_score": 0.1}
+    return RankedResult(content=content, metadata={}, relevance_rank=1, source_path="", **scores)
 
 
 async def _keyword_only(query: str, *contents: str) -> list:

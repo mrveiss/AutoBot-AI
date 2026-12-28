@@ -49,6 +49,7 @@ from api.code_sync import (  # noqa: E402
     _get_deploy_base,
     _run_post_sync_steps,
 )
+from autobot_shared.testkit.module_loader import reimporting  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Helper
@@ -90,15 +91,9 @@ def test_backend_components_are_pip_backends() -> None:
 def test_get_deploy_base_honours_env_var(monkeypatch, tmp_path) -> None:
     """AUTOBOT_BASE_DIR env var (via PathConfig) is respected — not the /opt/autobot default."""
     monkeypatch.setenv("AUTOBOT_BASE_DIR", str(tmp_path))
-    # Force ssot_config to be unavailable so we test the os.environ fallback path.
-    import sys as _sys
-
-    saved = _sys.modules.pop("autobot_shared.ssot_config", None)
-    try:
+    # The call imports ssot_config again, which reads the variable.
+    with reimporting("autobot_shared.ssot_config"):
         result = _get_deploy_base()
-    finally:
-        if saved is not None:
-            _sys.modules["autobot_shared.ssot_config"] = saved
     assert result == tmp_path
     assert str(result) != "/opt/autobot"
 
@@ -139,6 +134,11 @@ def _shared_first_rsyncs(monkeypatch, component: str) -> list:
 def test_shared_first_runs_ahead_of_the_slm_agent(monkeypatch) -> None:
     """#18094 review: the agent imports autobot_shared, so a code-only agent resolve must sync it first."""
     assert _shared_first_rsyncs(monkeypatch, "autobot-slm-agent") == ["autobot_shared"]
+
+
+def test_shared_first_runs_ahead_of_the_browser_worker(monkeypatch) -> None:
+    """#16562: the worker runs its egress proxy from autobot_shared, so a resolve must sync it first."""
+    assert _shared_first_rsyncs(monkeypatch, "autobot-browser-worker") == ["autobot_shared"]
 
 
 def test_shared_first_skips_a_component_that_does_not_import_it(monkeypatch) -> None:
@@ -381,13 +381,14 @@ def test_autobot_shared_component_restores_both_backends(tmp_path) -> None:
         # #13312: the autobot_shared branch fans out through
         # _restart_dependents_with_health, which health-polls EVERY dependent
         # that has a health URL.  Unmocked that is ~180s of real httpx traffic
-        # per dependent; _is_systemd_unit_failed likewise spawns a real
-        # systemctl for the dependents that have none, and _snapshot_component
+        # per dependent; installed_units likewise spawns a real systemctl
+        # for every dependent, and _snapshot_component
         # rsyncs the live deployed dir.  This test asserts the symlink fan-out
         # only.
         patch("api.code_sync._snapshot_component", AsyncMock(return_value=None)),
         patch("api.code_sync._wait_component_healthy", AsyncMock(return_value=True)),
-        patch("api.code_sync._is_systemd_unit_failed", AsyncMock(return_value=False)),
+        patch("api.code_sync.watch_units", AsyncMock(return_value=True)),
+        patch("api.code_sync.installed_units", AsyncMock(side_effect=lambda units, steps: units)),
         patch("api.code_sync._rollback_component", AsyncMock()),
     ):
         _run(

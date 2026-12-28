@@ -85,13 +85,17 @@ def test_every_update_path_provisions_before_the_play() -> None:
     """#22262: every module that names update-all-nodes.yml either runs it through the helper or names it only.
 
     code_sync's four paths call run_update_all_nodes; the infrastructure route runs the playbook itself, so it
-    calls provision_before_raw_update first; rollback_target defines the name. A new module naming it (literal,
-    constant import or attribute) fails here, and only the helper may pass it to execute_playbook.
+    calls provision_before_raw_update first, and its catalogue offers the playbook; rollback_target defines the name;
+    playbook_executor only compares a run's name with it, to refuse the fleet update when the code sync failed
+    (#14570). A new module naming it (literal, constant import or attribute) fails here, and only the helper may
+    pass it to execute_playbook.
     """
     assert _naming_update_all() == {
         "services/pending_role_provisioning.py",
+        "services/playbook_executor.py",
         "services/rollback_target.py",
         "api/infrastructure.py",
+        "api/infrastructure_catalog.py",
     }
     for rel in _naming_update_all() | {"api/code_sync.py"}:
         hits = _calls_to_update_all(_ROOT / rel)
@@ -99,7 +103,8 @@ def test_every_update_path_provisions_before_the_play() -> None:
     code_sync = (_ROOT / "api" / "code_sync.py").read_text(encoding="utf-8")
     assert code_sync.count("run_update_all_nodes(") == 4 and "await provision_pending_roles(node_id)" in code_sync
     infra = (_ROOT / "api" / "infrastructure.py").read_text(encoding="utf-8")
-    assert _PLAYBOOK not in infra, "the catalogue uses FLEET_UPDATE_PLAYBOOK, not a second spelling"
+    catalog = (_ROOT / "api" / "infrastructure_catalog.py").read_text(encoding="utf-8")
+    assert _PLAYBOOK not in infra + catalog, "the catalogue uses FLEET_UPDATE_PLAYBOOK, not a second spelling"
     run = infra[infra.index("async def _run_playbook(") :]
     early = run.index("await provision_before_raw_update(playbook.playbook_file, limit_hosts, variables)")
     assert early < run.index("create_subprocess_exec("), "the raw route provisions before it spawns the play"

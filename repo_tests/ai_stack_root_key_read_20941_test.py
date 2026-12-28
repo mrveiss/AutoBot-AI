@@ -113,6 +113,15 @@ def test_control_an_include_with_tags_but_no_apply_is_caught() -> None:
     assert not _reaches_reader_under({"ansible.builtin.include_tasks": {"file": _SHARED_NAME}, "tags": ["ai"]}, "ai")
 
 
+def test_control_the_sweep_names_only_the_include_that_does_not_apply_its_tags() -> None:
+    applied = {"file": _SHARED_NAME, "apply": {"tags": ["ai", "config"]}}
+    good = {"name": "good", "ansible.builtin.include_tasks": applied, "tags": ["ai"]}
+    bad = {"name": "bad", "ansible.builtin.include_tasks": {"file": _SHARED_NAME}, "tags": ["ai"]}
+    untagged = {"name": "untagged", "ansible.builtin.include_tasks": {"file": _SHARED_NAME}}
+    assert _tagged_includes_without_apply([good, bad, untagged]) == [f"bad -> {_SHARED_NAME}"]
+    assert _tagged_includes_without_apply([{"block": [good, bad]}]) == [f"bad -> {_SHARED_NAME}"]
+
+
 # --- one implementation ----------------------------------------------------------------------
 
 

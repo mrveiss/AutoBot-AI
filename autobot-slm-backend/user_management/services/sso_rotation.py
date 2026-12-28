@@ -144,6 +144,11 @@ async def _write_audit(
         logger.warning("SSO rotation audit write failed: %s", type(exc).__name__)
 
 
+def _why(exc: vault_client.VaultClientError) -> str:
+    """The reason an API may show: the SLM vault's fixed text, else the class (a client error quotes the response)."""
+    return exc.detail if isinstance(exc, slm_vault.SlmVaultError) else type(exc).__name__
+
+
 def _require_secret_field(field: str) -> None:
     """``SSORotationError`` unless *field* is one an SSO provider keeps a secret in (never creates an orphan entry)."""
     if field not in SENSITIVE_FIELDS:
@@ -212,7 +217,7 @@ async def _slm_located(name: str) -> dict[str, Any]:
     """Where a just-rewrapped SLM vault entry is held; the route answers with its id, as rotate_value does."""
     entry = await slm_vault.get_entry(None, name)
     if entry is None:  # the entry went between the rewrap and this read
-        raise SSORotationError(f"KEK rotation: vault entry {name} vanished after the rewrap")
+        raise SSORotationError("KEK rotation: the vault entry vanished after the rewrap")
     return {"vault_id": str(entry.secret_id), "vault_name": name}
 
 
@@ -245,7 +250,7 @@ async def rotate_kek(
         vault_id = await _backend_vault_id(session, provider_id, field)
         meta = await vault_client.vault_rewrap_kek(vault_id, new_root_key_b64)
     except (vault_client.VaultClientError, slm_vault.SlmVaultError) as exc:
-        raise SSORotationError(f"KEK rotation failed for provider {provider_id} field {field}: {exc}") from exc
+        raise SSORotationError(f"KEK rotation failed for provider {provider_id} field {field}: {_why(exc)}") from exc
     return await _finish_rewrap(session, provider_id, field, actor_id, {"vault_id": str(vault_id), **meta})
 
 
@@ -270,7 +275,7 @@ async def _stage_pending(name: str, new_value: str, actor_id: str | None, what: 
     except slm_vault.SlmVaultRotationInProgress as exc:
         raise SSORotationUnavailable(slm_vault.ROTATION_IN_PROGRESS_DETAIL) from exc
     except slm_vault.SlmVaultError as exc:
-        raise SSORotationError(f"value rotation failed for {what}: {exc}") from exc
+        raise SSORotationError(f"value rotation failed for {what}: {_why(exc)}") from exc
 
 
 async def rotate_value(

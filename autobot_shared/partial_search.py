@@ -81,9 +81,13 @@ class PartialSearch:
         try:
             return await search
         except SearchFailedError as exc:
-            logger.warning("A search leg failed, carrying on with the others: %s", type(exc).__name__)
-            self.failure = exc
+            self.record(exc)
             return [] if default is None else default
+
+    def record(self, exc: Exception) -> None:
+        """Remember that a leg failed with *exc*, whatever its type."""
+        logger.warning("A search leg failed, carrying on with the others: %s", type(exc).__name__)
+        self.failure = exc if isinstance(exc, SearchFailedError) else SearchFailedError("knowledge search failed")
 
     def settle(self, found: list) -> list:
         """:func:`settle_search` with the failure the legs collected."""

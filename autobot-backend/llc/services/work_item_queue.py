@@ -189,6 +189,7 @@ async def checkout_next(
                 agent_id=agent_id,
                 run_id=run_id,
                 work_intent=work_intent,
+                company_id=company_id,
             )
         except CheckoutConflict:
             # Taken between the SELECT and the fence. Try the next candidate:

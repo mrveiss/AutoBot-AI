@@ -248,7 +248,7 @@ Get-Service AutoBotNPUWorker
 - **POST** `/search/semantic` - Semantic search
 
 ### Management
-- **POST** `/model/optimize` - Optimize model for NPU
+- **POST** `/model/optimize` - Optimize model for NPU (signed by the main host only)
 - **GET** `/performance/benchmark` - Performance benchmark
 
 ## Dependencies

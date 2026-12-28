@@ -63,7 +63,7 @@ const describedBy = computed(() => {
 }
 
 .aui-field__required {
-  color: var(--aui-color-error);
+  color: var(--aui-color-error-text);
 }
 
 .aui-field__hint {
@@ -74,7 +74,8 @@ const describedBy = computed(() => {
 
 .aui-field__error {
   margin: 0;
-  color: var(--aui-color-error);
+  color: var(--aui-color-error-text);
   font-size: var(--aui-text-xs);
+  font-weight: var(--aui-font-weight-semibold);
 }
 </style>

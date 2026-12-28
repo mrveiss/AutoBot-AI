@@ -23,6 +23,7 @@ The database-10 keys are no longer written or read; they expire by the TTL they
 were written with (D2).
 """
 
+import asyncio
 import socket
 import uuid
 from dataclasses import dataclass, field
@@ -311,7 +312,8 @@ async def get_audit_logger() -> AuditLogger:
     """The process-wide audit logger."""
     global _audit_logger
     if _audit_logger is None:
-        _audit_logger = AuditLogger()
+        built = await asyncio.to_thread(AuditLogger)  # #18998: its NetworkConstants reads must not block the loop
+        _audit_logger = _audit_logger or built
     return _audit_logger
 
 

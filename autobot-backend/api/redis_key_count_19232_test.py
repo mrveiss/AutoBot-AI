@@ -10,7 +10,6 @@ Each fake answers INFO with a decoy count under the old literal, so a regression
 """
 
 import asyncio
-import types
 from collections import defaultdict
 
 from api import analytics_controller, knowledge_mcp_vector_ops
@@ -35,8 +34,7 @@ class _AsyncDB:
 
 
 def test_vector_info_counts_the_vectors_connections_keys():
-    redis_mgr = types.SimpleNamespace(get_connection=lambda database: _SyncDB())
-    result = asyncio.run(knowledge_mcp_vector_ops._vector_op_info(None, redis_mgr, {}))
+    result = asyncio.run(knowledge_mcp_vector_ops._vector_op_info(None, _SyncDB(), {}))
     assert result["data"]["total_keys"] == 3
 
 

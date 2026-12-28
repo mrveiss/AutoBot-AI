@@ -47,6 +47,7 @@ from autobot_shared.db_session import PostCommitCallbackError, async_session_sco
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import safe_log_text, sanitize_log_value
 from autobot_shared.singleton_factory import lazy_singleton
+from llc.company_scope import belongs_to_company
 from llc.models.sprint import LLCProject
 from user_management.database import get_async_session_factory
 from user_management.services import TenantContext
@@ -244,7 +245,7 @@ async def load_owned_project(project_id: uuid.UUID, session: AsyncSession, ctx: 
     """
     result = await session.execute(select(LLCProject).where(LLCProject.id == project_id))
     project = result.scalar_one_or_none()
-    if project is None or str(project.company_id) != str(ctx.org_id):
+    if not belongs_to_company(project, ctx.org_id):
         raise HTTPException(status_code=404, detail="Project not found")
     return project
 
@@ -285,7 +286,7 @@ async def load_authorized(
     """
     result = await session.execute(select(model).where(getattr(model, id_attr) == obj_id))
     row = result.scalar_one_or_none()
-    if row is None or (str(getattr(row, company_attr)) != str(ctx.org_id) and not ctx.is_platform_admin):
+    if row is None or not (ctx.is_platform_admin or belongs_to_company(row, ctx.org_id, column=company_attr)):
         raise HTTPException(status_code=404, detail=not_found_detail)
     return row
 

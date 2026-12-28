@@ -6782,7 +6782,7 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["switch_llm_provider_api_llm_switch_post"];
-        delete?: never;
+        delete: operations["clear_llm_provider_switch_api_llm_switch_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -25948,7 +25948,7 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_permission_mode_api_permissions_mode_get"];
-        put: operations["set_permission_mode_api_permissions_mode_put"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -25965,8 +25965,8 @@ export interface paths {
         };
         get: operations["get_permission_rules_api_permissions_rules_get"];
         put?: never;
-        post: operations["add_permission_rule_api_permissions_rules_post"];
-        delete: operations["remove_permission_rule_api_permissions_rules_delete"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -42224,6 +42224,14 @@ export interface components {
             from_seq: number;
             /** Findings */
             findings: components["schemas"]["AuditIntegrityFinding"][];
+            /** Tail Check */
+            tail_check: string;
+            /** Mark Rebuilt At */
+            mark_rebuilt_at?: string | null;
+            /** Finding Counts */
+            finding_counts: {
+                [key: string]: number;
+            };
         } & {
             [key: string]: unknown;
         };
@@ -45196,6 +45204,7 @@ export interface components {
             session_id: string;
             /** Deleted */
             deleted: unknown;
+            memory_cleanup?: components["schemas"]["MemoryCleanupResult"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -49022,8 +49031,6 @@ export interface components {
             topic?: string | null;
             /** Keywords */
             keywords?: string[] | null;
-            /** User Id */
-            user_id?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -53136,6 +53143,7 @@ export interface components {
             errors: string[];
             /** Success */
             success: boolean;
+            memory_cleanup?: components["schemas"]["MemoryCleanupResult"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -62110,6 +62118,16 @@ export interface components {
              * @default
              */
             active_provider: string;
+            /**
+             * Switched
+             * @default false
+             */
+            switched: boolean;
+            /**
+             * Switch Error
+             * @default
+             */
+            switch_error: string;
             /** Providers */
             providers?: {
                 [key: string]: unknown;
@@ -64411,6 +64429,25 @@ export interface components {
             days_kept: number;
             /** Timestamp */
             timestamp: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** MemoryCleanupResult */
+        MemoryCleanupResult: {
+            /**
+             * Verbatim Turns Deleted
+             * @default 0
+             */
+            verbatim_turns_deleted: number;
+            /** Verbatim Error */
+            verbatim_error?: string | null;
+            /**
+             * Past Questions Deleted
+             * @default 0
+             */
+            past_questions_deleted: number;
+            /** Past Questions Error */
+            past_questions_error?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -67683,25 +67720,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** PermissionAddRuleRequest */
-        PermissionAddRuleRequest: {
-            /**
-             * Tool
-             * @default Bash
-             */
-            tool: string;
-            /** Pattern */
-            pattern: string;
-            /** Action */
-            action: string;
-            /**
-             * Description
-             * @default
-             */
-            description: string;
-        } & {
-            [key: string]: unknown;
-        };
         /** PermissionClearApprovalsResponse */
         PermissionClearApprovalsResponse: {
             /** Status */
@@ -67740,13 +67758,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** PermissionModeRequest */
-        PermissionModeRequest: {
-            /** Mode */
-            mode: string;
-        } & {
-            [key: string]: unknown;
-        };
         /** PermissionModeResponse */
         PermissionModeResponse: {
             /** Mode */
@@ -67757,27 +67768,6 @@ export interface components {
             is_admin_only: boolean;
             /** Allowed Modes */
             allowed_modes: string[];
-        } & {
-            [key: string]: unknown;
-        };
-        /** PermissionRemoveRuleRequest */
-        PermissionRemoveRuleRequest: {
-            /**
-             * Tool
-             * @default Bash
-             */
-            tool: string;
-            /** Pattern */
-            pattern: string;
-        } & {
-            [key: string]: unknown;
-        };
-        /** PermissionRuleMutateResponse */
-        PermissionRuleMutateResponse: {
-            /** Status */
-            status: string;
-            /** Message */
-            message: string;
         } & {
             [key: string]: unknown;
         };
@@ -68248,6 +68238,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * PlanGroupStatus
+         * @enum {string}
+         */
+        PlanGroupStatus: "active" | "paused" | "archived";
         /** PlanPresentationRequest */
         PlanPresentationRequest: {
             /** Workflow Id */
@@ -68652,8 +68647,7 @@ export interface components {
             name?: string | null;
             /** Description */
             description?: string | null;
-            /** Status */
-            status?: string | null;
+            status?: components["schemas"]["PlanGroupStatus"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -69058,8 +69052,7 @@ export interface components {
             name?: string | null;
             /** Description */
             description?: string | null;
-            /** Status */
-            status?: string | null;
+            status?: components["schemas"]["PlanGroupStatus"] | null;
             /** Portfolio Id */
             portfolio_id?: string | null;
         } & {
@@ -69383,8 +69376,7 @@ export interface components {
             name?: string | null;
             /** Description */
             description?: string | null;
-            /** Status */
-            status?: string | null;
+            status?: components["schemas"]["ProjectWorkStatus"] | null;
             /** Lead Agent Id */
             lead_agent_id?: string | null;
             /** Lead User Id */
@@ -69400,6 +69392,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * ProjectWorkStatus
+         * @enum {string}
+         */
+        ProjectWorkStatus: "backlog" | "planned" | "in_progress" | "completed" | "cancelled";
         /** PrometheusMCPExecuteResponse */
         PrometheusMCPExecuteResponse: {
             [key: string]: unknown;
@@ -72301,6 +72298,11 @@ export interface components {
              */
             items_stored: number;
             /**
+             * Items Failed
+             * @default 0
+             */
+            items_failed: number;
+            /**
              * Parsed Count
              * @default 0
              */
@@ -74149,6 +74151,7 @@ export interface components {
             kb_cleanup?: components["schemas"]["KbCleanupResult"] | null;
             transcript_cleanup?: components["schemas"]["TranscriptCleanupResult"] | null;
             knowledge_context_cleanup?: components["schemas"]["KnowledgeContextCleanupResult"] | null;
+            memory_cleanup?: components["schemas"]["MemoryCleanupResult"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -95996,6 +95999,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_llm_provider_switch_api_llm_switch_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_LLMProviderSwitchData_"];
                 };
             };
         };
@@ -131776,9 +131798,7 @@ export interface operations {
     };
     get_permission_mode_api_permissions_mode_get: {
         parameters: {
-            query?: {
-                is_admin?: boolean;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -131791,47 +131811,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PermissionModeResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_permission_mode_api_permissions_mode_put: {
-        parameters: {
-            query?: {
-                is_admin?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PermissionModeRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PermissionModeResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -131855,75 +131834,9 @@ export interface operations {
             };
         };
     };
-    add_permission_rule_api_permissions_rules_post: {
-        parameters: {
-            query?: {
-                is_admin?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PermissionAddRuleRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PermissionRuleMutateResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    remove_permission_rule_api_permissions_rules_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PermissionRemoveRuleRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PermissionRuleMutateResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     check_command_api_permissions_check_post: {
         parameters: {
-            query?: {
-                is_admin?: boolean;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;

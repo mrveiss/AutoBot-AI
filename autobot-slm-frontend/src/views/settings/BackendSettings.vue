@@ -12,9 +12,10 @@ import { BaseAlert, BaseSwitch } from '@autobot/ui'
 
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import SettingConflictAlert from '@/components/common/SettingConflictAlert.vue'
 import { getSlmApiBase } from '@/config/ssot-config'
 import { useAutobotApi } from '@/composables/useAutobotApi'
-import { listSettings, upsertSetting } from '@/utils/slmSettingsApi'
+import { fillFromSettings, listSettings, StaleSettingError, upsertSetting } from '@/utils/slmSettingsApi'
 
 // `getSlmApiBase()` is used for DISPLAY only (the "API endpoint" field and the
 // summary row): it reports the SLM API base the operator is pointed at. Every
@@ -23,14 +24,18 @@ import { listSettings, upsertSetting } from '@/utils/slmSettingsApi'
 const { t } = useI18n()
 const autobotApi = useAutobotApi()
 const loading = ref(false)
+/** The stored values are on screen; until then nothing can be saved over them (#22424). */
+const loaded = ref(false)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const success = ref<string | null>(null)
+/** The last save was refused: someone changed a setting since this panel loaded (#22424). */
+const conflict = ref(false)
 const testingConnection = ref(false)
 const connectionStatus = ref<'unknown' | 'connected' | 'failed'>('unknown')
 const responseTime = ref<number | null>(null)
 
-const settings = ref({
+const DEFAULTS = {
   api_endpoint: '',
   server_host: '0.0.0.0',
   server_port: 8001,
@@ -38,10 +43,12 @@ const settings = ref({
   auto_reconcile: false,
   backup_retention: '30',
   log_level: 'INFO',
-})
+}
+const settings = ref({ ...DEFAULTS })
 
 async function fetchSettings(): Promise<void> {
   loading.value = true
+  loaded.value = false
   error.value = null
 
   try {
@@ -49,23 +56,15 @@ async function fetchSettings(): Promise<void> {
     // error (and clears the session) instead of being swallowed and leaving
     // the panel showing its hard-coded defaults.
     const data = await listSettings()
-    data.forEach((s) => {
-      if (s.value !== null && s.value !== undefined && s.key in settings.value) {
-        const key = s.key as keyof typeof settings.value
-        if (typeof settings.value[key] === 'boolean') {
-          (settings.value as unknown as Record<string, boolean>)[key] = s.value === 'true'
-        } else if (typeof settings.value[key] === 'number') {
-          (settings.value as Record<string, string | number | boolean>)[key] = parseInt(s.value)
-        } else {
-          (settings.value as Record<string, string | number | boolean>)[key] = s.value
-        }
-      }
-    })
+    settings.value = { ...DEFAULTS }
+    fillFromSettings(settings.value, data)
 
     // Set API endpoint from the SLM API base if not in settings
     if (!settings.value.api_endpoint) {
       settings.value.api_endpoint = getSlmApiBase()
     }
+    loaded.value = true
+    conflict.value = false
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.backendSettings.failedToLoadSettings')
   } finally {
@@ -98,6 +97,7 @@ async function testConnection(): Promise<void> {
 async function saveSetting(key: string, value: string | number | boolean): Promise<void> {
   saving.value = true
   error.value = null
+  conflict.value = false
   success.value = null
 
   try {
@@ -110,7 +110,8 @@ async function saveSetting(key: string, value: string | number | boolean): Promi
     success.value = t('settings.monitoringSettings.settingSaved')
     setTimeout(() => { success.value = null }, 3000)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.backendSettings.failedToSaveSetting')
+    if (e instanceof StaleSettingError) conflict.value = true
+    else error.value = e instanceof Error ? e.message : t('settings.backendSettings.failedToSaveSetting')
   } finally {
     saving.value = false
   }
@@ -135,6 +136,7 @@ onMounted(() => {
     <template v-else>
       <!-- Messages -->
       <BaseAlert v-if="error" variant="error" class="mb-4" :message="error" />
+      <SettingConflictAlert v-if="conflict" class="mb-4" @reload="fetchSettings" />
       <BaseAlert v-if="success" variant="success" class="mb-4" :message="success" />
 
       <!-- Connection Status -->
@@ -195,7 +197,7 @@ onMounted(() => {
               />
               <button
                 @click="saveSetting('heartbeat_timeout', settings.heartbeat_timeout)"
-                :disabled="saving"
+                :disabled="saving || !loaded"
                 class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50"
               >
                 {{ $t('settings.backendSettings.save') }}
@@ -212,6 +214,7 @@ onMounted(() => {
             <BaseSwitch
                 v-model="settings.auto_reconcile"
                 :label="$t('settings.backendSettings.autoReconciliation')"
+                :disabled="saving || !loaded"
                 @change="(on) => saveSetting('auto_reconcile', on)"
               />
           </div>
@@ -224,6 +227,7 @@ onMounted(() => {
             </div>
             <select
               v-model="settings.backup_retention"
+              :disabled="saving || !loaded"
               @change="saveSetting('backup_retention', settings.backup_retention)"
               class="w-40 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
             >
@@ -243,6 +247,7 @@ onMounted(() => {
             </div>
             <select
               v-model="settings.log_level"
+              :disabled="saving || !loaded"
               @change="saveSetting('log_level', settings.log_level)"
               class="w-40 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
             >

@@ -313,6 +313,8 @@
       "riskLevel": "Riska līmenis",
       "purpose": "Mērķis",
       "reasons": "Iemesli",
+      "calls": "Izsaukumi",
+      "unnamedTool": "(rīks bez nosaukuma)",
       "interactiveCommand": "Interaktīvā komanda",
       "interactiveInfo": "Šī komanda izpildes laikā var prasīt lietotāja ievadi. Tas darbosies interaktīvā termināļa sesijā.",
       "inputRequired": "Nepieciešama ievade",
@@ -635,6 +637,20 @@
       "browser": "Pārlūks",
       "novnc": "Attālā darbvirsma",
       "ariaLabel": "Tērzēšanas sadaļas"
+    },
+    "contentNotice": {
+      "flagged": "Saturs tika aizturēts (avots: {source}), jo drošības pārbaude to novērtēja kā iespējamu mēģinājumu dot norādījumus asistentam vai izpildīt kaitīgu komandu.",
+      "unchecked": "Saturs tika aizturēts (avots: {source}), jo tam neizdevās veikt drošības pārbaudi.",
+      "source": {
+        "mcp": "pievienots rīks",
+        "web": "tīmekļa lapa",
+        "web_title": "tīmekļa lapas virsraksts",
+        "rag": "zināšanu bāze",
+        "history": "agrākas sarunas",
+        "file": "fails",
+        "stdout": "rīka izvade",
+        "unknown": "ārējs avots"
+      }
     },
     "attachmentNotice": {
       "unavailable": "Pievienotais fails šajā sarunā netika atrasts, tāpēc tas netika izmantots.",
@@ -1352,6 +1368,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "Satura nav",
+      "readFailed": "Neizdevās ielādēt resursa saturu."
+    },
     "title": "Zināšanu bāze",
     "upload": {
       "tagsPlaceholder": "Ievadiet birkas, atdalot ar komatiem...",
@@ -3841,7 +3861,8 @@
       "stepRollupEmpty": "Procesa soļi vēl nav kartēti, tāpēc nav ko summēt.",
       "stepRollupUnavailable": "Kopsummas neizdevās ielādēt.",
       "stepRollupToolNote": "Solis tiek ieskaitīts katram tā lomas rīkam, tāpēc rīku kopsummas nesakrīt ar lomu kopsummām.",
-      "perMonth": "mēnesī"
+      "perMonth": "mēnesī",
+      "loadFailed": "Daļu izmaksu neizdevās ielādēt, tāpēc zemāk redzamās kopsummas ir nepilnīgas"
     },
     "heartbeat": {
       "skipReasonLabel": "Izlaists:",
@@ -3853,7 +3874,9 @@
     },
     "gantt": {
       "scopedTo": "Ierobežots uz {name}",
-      "showAll": "Rādīt visu uzņēmumu"
+      "showAll": "Rādīt visu uzņēmumu",
+      "loadFailed": "Neizdevās ielādēt laika joslu",
+      "scopeLoadFailed": "Tāfeles filtru neizdevās ielādēt, tāpēc tas nav lietots"
     },
     "backlog": {
       "allProjects": "Visi projekti",
@@ -4303,6 +4326,54 @@
         "convertFailed": "Neizdevās izveidot darbplūsmas.",
         "retryFailed": "Neizdevās atkārtot MI rindu priekšlikumus."
       }
+    },
+    "boards": {
+      "loadFailed": "Neizdevās ielādēt tāfeles",
+      "empty": "Vēl nav nevienas tāfeles",
+      "emptyHint": "Izveidojiet tāfeli, lai redzētu, kā projekta darba vienumi virzās no neizpildīto saraksta līdz pabeigtiem.",
+      "count": "Tāfeles: {count}",
+      "kinds": "Kanban katram projektam, sprinta tāfele katram sprintam",
+      "newSprint": "Jauna sprinta tāfele",
+      "createSprintTitle": "Izveidot sprinta tāfeli",
+      "sprint": "Sprints",
+      "selectSprint": "Izvēlieties sprintu…",
+      "loadingSprints": "Ielādē sprintus…",
+      "noSprints": "Šim projektam nav atvērta sprinta — vispirms izveidojiet to.",
+      "sprintsFailed": "Neizdevās ielādēt sprintus",
+      "projectsFailed": "Neizdevās ielādēt projektus",
+      "createFailed": "Neizdevās izveidot tāfeli",
+      "renameFailed": "Neizdevās pārdēvēt tāfeli",
+      "rename": "Pārdēvēt tāfeli",
+      "nameLabel": "Tāfeles nosaukums",
+      "actionsFor": "Citas darbības: {name}",
+      "typeSprint": "sprints",
+      "typeKanbanHint": "Kanban: nepārtraukta plūsma ar WIP ierobežojumiem, bez sprintiem",
+      "typeSprintHint": "Sprints: laikā ierobežota tāfele viena sprinta apņemtajiem vienumiem",
+      "loading": "Ielādē tāfeles…",
+      "created": "Izveidota {date}",
+      "newKanban": "Jauna Kanban tāfele",
+      "createTitle": "Izveidot Kanban tāfeli",
+      "project": "Projekts",
+      "selectProject": "Izvēlieties projektu…",
+      "loadingProjects": "Ielādē projektus…",
+      "noProjects": "Vēl nav neviena projekta — vispirms izveidojiet projektu.",
+      "creating": "Izveido…",
+      "create": "Izveidot tāfeli",
+      "title": "Tāfeles"
+    },
+    "approvals": {
+      "noPending": "Neviens apstiprinājums negaida",
+      "noPendingHint": "Kad aģentam pirms ierobežotas darbības būs vajadzīga jūsu piekrišana, pieprasījums parādīsies šeit.",
+      "seeActivity": "Skatīt nesenās darbības",
+      "noMatch": "Neviens apstiprinājums neatbilst šiem filtriem",
+      "loadFailed": "Neizdevās ielādēt apstiprinājumus"
+    },
+    "goals": {
+      "empty": "Vēl nav neviena mērķa",
+      "emptyHint": "Sāciet ar vīziju un sadaliet to misijās, mērķos un galvenajos rezultātos."
+    },
+    "reviewInbox": {
+      "loadFailed": "Neizdevās ielādēt pārskatīšanas"
     }
   },
   "videoCell": {
@@ -4897,6 +4968,8 @@
         "token_unreadable": "HF_TOKEN ir saglabāts, bet to nevar nolasīt. Pārbaudiet noslēpumu lapu.",
         "licence_not_accepted": "Modeļa licence šai pilnvarai nav akceptēta. Akceptējiet to vietnē huggingface.co.",
         "model_integrity": "Modeļa faili neatbilst fiksētajām kontrolsummām; nekas netika ielādēts.",
+        "not_enough_memory": "Serverim nepietika brīvas atmiņas, lai tik garā ierakstā nošķirtu runātājus. Teksts ir pilnīgs.",
+        "disk_full": "Serverim nepietika brīvas vietas diskā, lai nošķirtu runātājus. Teksts ir pilnīgs.",
         "error": "Cēloni skatiet servera žurnālos."
       },
       "failedTurns": "Netranskribēti runas posmi: {count}.",
@@ -5100,7 +5173,6 @@
     "failure": {
       "stopped": "Apstrāde apstājās bez rezultāta. Palaidiet vēlreiz.",
       "diskFull": "Diskā nepietiek brīvas vietas. Atbrīvojiet vietu un palaidiet vēlreiz.",
-      "tooLong": "Ieraksts ir pārāk garš, lai to atkodētu (ne vairāk kā aptuveni 37 stundas). Sadaliet to īsākās daļās un augšupielādējiet tās.",
       "decodingStalled": "Faila atkodēšana vairs nevirzījās uz priekšu. Pārbaudiet, vai failu var atskaņot, un palaidiet vēlreiz.",
       "modelStalled": "Runas modeļa ielāde vairs nevirzījās uz priekšu. Pārbaudiet tīklu un palaidiet vēlreiz.",
       "engineHung": "Runas dzinējs neatbild. Lūdziet administratoram to restartēt un palaidiet vēlreiz.",

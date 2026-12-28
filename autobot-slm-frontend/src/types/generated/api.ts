@@ -3125,6 +3125,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{node_id}/redis-command": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run_node_redis_command_api_nodes__node_id__redis_command_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{node_id}/reenroll": {
         parameters: {
             query?: never;
@@ -8036,6 +8052,11 @@ export interface components {
         };
         /** HealthResponse */
         HealthResponse: {
+            /**
+             * Autobot Users Database
+             * @default unknown
+             */
+            autobot_users_database: string;
             /** Database */
             database: string;
             /**
@@ -8058,6 +8079,11 @@ export interface components {
             nodes_total: number;
             /** Redis */
             redis: string;
+            /**
+             * Slm Users Database
+             * @default unknown
+             */
+            slm_users_database: string;
             /** Status */
             status: string;
             /** Uptime Seconds */
@@ -8214,6 +8240,11 @@ export interface components {
              */
             api_key: string;
             /**
+             * Api Key Set
+             * @default false
+             */
+            api_key_set: boolean;
+            /**
              * Enabled
              * @default false
              */
@@ -8325,6 +8356,31 @@ export interface components {
             id: string;
             /** Needs Normalising */
             needs_normalising: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ListedSetting */
+        ListedSetting: {
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: number;
+            /** Key */
+            key: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Value */
+            value?: string | null;
+            /** Value Type */
+            value_type: string;
+            /**
+             * Version
+             * @default
+             */
+            version: string;
         } & {
             [key: string]: unknown;
         };
@@ -9237,6 +9293,28 @@ export interface components {
              * @default []
              */
             skipped: string[];
+            /** Success */
+            success: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** NodeRedisCommandRequest */
+        NodeRedisCommandRequest: {
+            /** Command */
+            command: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** NodeRedisCommandResponse */
+        NodeRedisCommandResponse: {
+            /** Exit Code */
+            exit_code: number;
+            /** Node Id */
+            node_id: string;
+            /** Stderr */
+            stderr: string;
+            /** Stdout */
+            stdout: string;
             /** Success */
             success: boolean;
         } & {
@@ -19824,6 +19902,39 @@ export interface operations {
             };
         };
     };
+    run_node_redis_command_api_nodes__node_id__redis_command_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeRedisCommandRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeRedisCommandResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     reenroll_node_api_nodes__node_id__reenroll_post: {
         parameters: {
             query?: never;
@@ -23322,7 +23433,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SettingResponse"][];
+                    "application/json": components["schemas"]["ListedSetting"][];
                 };
             };
         };

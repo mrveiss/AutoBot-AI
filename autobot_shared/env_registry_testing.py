@@ -94,7 +94,7 @@ register_env_var(
         description=(
             "Set to 1 to let `git push` proceed when any pre-push gate COULD NOT RUN, i.e. cannot "
             "produce a verdict here. Examples: pytest on a sub-floor interpreter "
-            "(llc/scheduler/base.py refuses to import below Python 3.11, taking whole pytest groups "
+            "(autobot_shared/poll_loop_scheduler.py refuses to import below Python 3.11, taking whole pytest groups "
             "down at collect time; the platform floor and CI are 3.14), or vitest handed a file it "
             "does not collect, such as a Playwright spec under tests/ before #18694's root filter "
             "is installed. Distinct from AUTOBOT_PREPUSH_ALLOW_TIMEOUT, which covers a "

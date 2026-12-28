@@ -19,6 +19,7 @@ from llc.api.work_items import router as work_items_router
 from llc.deps import get_session
 from llc.services.company_os.errors import CompanyOsError
 from llc.services.work_item_hierarchy import ALLOWED_PARENT_TYPES, HierarchyViolation, ProjectRequired
+from llc.tests._own_item_get import own_item_get
 from user_management.services import TenantContext
 
 USER_ID = uuid.uuid4()
@@ -104,7 +105,7 @@ def test_create_answers_a_plain_value_error_with_the_fixed_text_never_its_own():
 )
 def test_update_maps_a_hierarchy_breach_to_422_and_other_value_errors_to_400(error, code):
     existing = SimpleNamespace(company_id=ORG)
-    patch("llc.services.work_item_service.WorkItemService.get", new=AsyncMock(return_value=existing)).start()
+    patch("llc.services.work_item_service.WorkItemService.get", new=own_item_get(existing)).start()
     patch("llc.services.work_item_service.WorkItemService.update", new=AsyncMock(side_effect=error)).start()
     client = _client()
     wid = str(uuid.uuid4())

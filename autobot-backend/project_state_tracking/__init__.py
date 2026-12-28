@@ -96,12 +96,9 @@ async def track_system_error(error: Exception, context: Dict[str, Any] | None = 
 
 
 async def track_api_request(endpoint: str, method: str = "GET", status_code: int | None = None):
-    """Convenience function to track API requests from middleware or endpoints."""
-    try:
-        tracker = get_state_tracker()
-        await tracker.track_api_call(endpoint, method, status_code)
-    except Exception as e:
-        logger.error("Failed to track API request: %s", e)
+    """Count an API request, from middleware or endpoints. Does not build the tracker (#23835)."""
+    await track_api_call_to_redis(status_code)
+    logger.debug("API call tracked: %s %s -> %s", method, endpoint, status_code)
 
 
 async def track_user_action(
@@ -109,7 +106,10 @@ async def track_user_action(
     user_id: str | None = None,
     context: Dict[str, Any] | None = None,
 ):
-    """Convenience function to track user actions from frontend or API."""
+    """Count a user action, from frontend or API. A significant one also goes into the state log, by the tracker."""
+    if not is_significant_interaction(action_type):
+        await track_user_interaction_to_redis()
+        return
     try:
         tracker = get_state_tracker()
         await tracker.track_user_interaction(action_type, user_id, context)

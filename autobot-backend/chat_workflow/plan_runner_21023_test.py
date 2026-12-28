@@ -173,7 +173,14 @@ def test_the_table_lists_every_status_the_dispatch_path_can_emit():
 
     here = Path(plan_runner.__file__).parent
     found = set()
-    for name in ("tool_handler.py", "tool_dispatch_guards.py", "mcp_approval_message.py", "compose_tool_handler.py"):
+    sources = (
+        "tool_handler.py",
+        "module_tool_handler.py",
+        "tool_dispatch_guards.py",
+        "mcp_approval_message.py",
+        "compose_tool_handler.py",
+    )
+    for name in sources:
         found |= set(re.findall(r"[\"']status[\"']: *[\"']([a-z_]+)[\"']", (here / name).read_text(encoding="utf-8")))
     found.discard("active")
     assert found, "control: the scan found no statuses, so the pattern or the files are wrong"

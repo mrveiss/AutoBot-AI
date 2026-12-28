@@ -30,6 +30,7 @@ from api.schemas_knowledge import (
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from services.nl_database_service import get_nl_database_service
 
 logger = get_logger(__name__)
@@ -75,18 +76,18 @@ async def _resolve_db_url(db_secret_id: str | None, request: Request) -> str | N
         if secret is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Secret '{db_secret_id}' not found",
+                detail="The database secret was not found",
             )
         if secret.get("type") != "database_url":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Secret '{db_secret_id}' is not a database_url secret",
+                detail="The secret is not of the type database_url",
             )
         return secret["value"]
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Failed to resolve database secret: %s", exc)
+        logger.error("Failed to resolve database secret: %s", describe_failure(exc))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to retrieve database credentials",

@@ -13,14 +13,12 @@
   <div class="routines-view">
     <div class="routines-header">
       <h2 class="view-title">{{ $t('llc.routines.title') }}</h2>
-      <button class="btn-primary" @click="openCreate">{{ $t('llc.routines.newRoutine') }}</button>
+      <button v-if="isLoading || loadError || routines.length" class="btn-primary" @click="openCreate">{{ $t('llc.routines.newRoutine') }}</button>
     </div>
 
-    <div v-if="isLoading && routines.length === 0" class="state-msg">
-      {{ $t('llc.routines.loading') }}
-    </div>
+    <div v-if="isLoading && routines.length === 0" class="state-msg">{{ $t('llc.routines.loading') }}</div>
     <div v-else-if="loadError" class="state-msg state-error">{{ loadError }}</div>
-    <div v-else-if="routines.length === 0" class="state-msg">{{ $t('llc.routines.empty') }}</div>
+    <ListEmptyState v-else-if="routines.length === 0" icon="clock" :title="$t('llc.routines.empty')" :action-label="$t('llc.routines.newRoutine')" data-testid="routines-empty" @action="openCreate" />
 
     <div v-else class="routines-grid-wrapper">
       <table class="routines-grid">
@@ -134,7 +132,7 @@
     >
       <div v-if="historyLoading" class="state-msg">{{ $t('llc.routines.loadingRuns') }}</div>
       <div v-else-if="historyError" class="state-msg state-error">{{ historyError }}</div>
-      <div v-else-if="runHistory.length === 0" class="state-msg">{{ $t('llc.routines.noRuns') }}</div>
+      <EmptyState v-else-if="runHistory.length === 0" compact :title="$t('llc.routines.noRuns')" data-testid="routine-runs-empty" />
       <div v-else class="run-list">
         <div v-for="run in runHistory" :key="run.id" class="run-item">
           <span class="status-badge" :class="`status-run-${run.status}`">{{ runStatusLabel(run.status) }}</span>
@@ -156,7 +154,8 @@ import { createLogger } from '@/utils/debugUtils'
 import { formatDateTime, formatDuration } from '@/utils/formatHelpers'
 import { useI18n } from 'vue-i18n'
 import { useLatestRequest } from '@/composables/useLatestRequest'
-import { BaseDrawer, BaseModal, type ScheduleSpec } from '@autobot/ui'
+import { BaseDrawer, BaseModal, EmptyState, type ScheduleSpec } from '@autobot/ui'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import SchedulePickerField from '@/components/schedule/SchedulePickerField.vue'
 import { agentLabelMap, agentOptionText, type LabelledAgent } from '@/composables/llc/agentLabels'
 import { ROUTINE_ZONES, routineSpec, schedulePayload, useScheduleSummary } from '@/composables/useSchedule'

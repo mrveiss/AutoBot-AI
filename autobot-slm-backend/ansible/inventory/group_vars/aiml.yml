@@ -324,22 +324,22 @@ model_management:
   # Issue #3097: model paths under /var/lib/autobot-ai (ai-stack owned)
   categories:
     language_models:
-      path: "/var/lib/autobot-ai/models/llm"
+      path: "{{ ai_stack.models.base_path }}/llm"
       formats: ["gguf", "safetensors", "bin"]
       optimization_target: "npu"  # Prefer NPU for language models
 
     embedding_models:
-      path: "/var/lib/autobot-ai/models/embeddings"
+      path: "{{ ai_stack.models.base_path }}/embeddings"
       formats: ["safetensors", "bin", "onnx"]
       optimization_target: "gpu"  # GPU good for embeddings
 
     vision_models:
-      path: "/var/lib/autobot-ai/models/vision"
+      path: "{{ ai_stack.models.base_path }}/vision"
       formats: ["onnx", "pb", "tflite"]
       optimization_target: "npu"  # NPU optimized for vision
 
     audio_models:
-      path: "/var/lib/autobot-ai/models/audio"
+      path: "{{ ai_stack.models.base_path }}/audio"
       formats: ["onnx", "wav2vec2"]
       optimization_target: "cpu"  # CPU fallback for audio
 

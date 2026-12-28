@@ -8,7 +8,6 @@ route:autobot-backend/api/a2a.py:GET /tasks
 route:autobot-backend/api/a2a.py:POST /tasks
 route:autobot-backend/api/adapters.py:DELETE /agent/{agent_id}/override
 route:autobot-backend/api/adapters.py:POST /agent/{agent_id}/override
-route:autobot-backend/api/admin_oauth_bundle_strip.py:GET /oauth-bundle-strip
 route:autobot-backend/api/admin_retention_policies.py:GET /retention-policies
 route:autobot-backend/api/admin_retention_policies.py:GET /retention-settings
 route:autobot-backend/api/admin_retention_policies.py:POST /retention-policies
@@ -292,7 +291,6 @@ route:autobot-backend/api/llm_awareness.py:POST /inject-context
 route:autobot-backend/api/llm_optimization.py:GET /config
 route:autobot-backend/api/llm_optimization.py:GET /models/available
 route:autobot-backend/api/llm_providers.py:GET /providers
-route:autobot-backend/api/llm_providers.py:POST /switch
 route:autobot-backend/api/log_forwarding.py:GET /destination-types
 route:autobot-backend/api/log_forwarding.py:GET /known-hosts
 route:autobot-backend/api/logs.py:GET /list
@@ -300,8 +298,6 @@ route:autobot-backend/api/logs.py:GET /search
 route:autobot-backend/api/logs.py:GET /sources
 route:autobot-backend/api/mcp_registry.py:GET /cache/stats
 route:autobot-backend/api/mcp_registry.py:GET /tools/{bridge_name}/{tool_name}
-route:autobot-backend/api/mcp_token_admin.py:GET /tokens
-route:autobot-backend/api/mcp_token_admin.py:POST /tokens
 route:autobot-backend/api/memory.py:DELETE /relations
 route:autobot-backend/api/memory.py:GET /graph
 route:autobot-backend/api/memory.py:GET /search

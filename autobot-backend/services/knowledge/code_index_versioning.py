@@ -18,6 +18,7 @@ from importlib import metadata
 # #13508: bump when extraction, resolution or node identity changes in a way that makes
 # previously-indexed records wrong rather than merely stale. A bump invalidates the whole hash
 # cache on the next run, so every file is re-extracted instead of skipped on an unchanged hash.
+# Re-extracting does not re-embed a unit whose embedded text is unchanged (code_graph_embeddings, #23514).
 # #21317: 2 — a call edge now carries every call-site line, not only the first.
 # #22985: 3 — a call into a file visited later in the run is resolved by the late pass; a graph written before
 # it holds those calls unresolved, and an unchanged caller would otherwise be hash-skipped past the repair.

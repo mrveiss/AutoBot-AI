@@ -40,7 +40,7 @@
           - "=============================================="
           - "Target timezone: {{ time_sync.timezone }}"
           - "Main machine: Europe/Riga (EEST, +0300)"
-          - "Target hosts: {{ ansible_facts['play_hosts'] | join(', ') }}"
+          - "Target hosts: {{ ansible_play_hosts | join(', ') }}"
           - "NTP service: {{ 'chrony' if time_sync.ntp.use_chrony else 'systemd-timesyncd' }}"
           - "Primary NTP servers: {{ time_sync.ntp.servers[:3] | join(', ') }}"
           - "Monitoring: {{ 'enabled' if time_sync.logging.enable_detailed_logs else 'disabled' }}"
@@ -80,7 +80,7 @@
           Target Timezone: {{ time_sync.timezone }}
 
           Deployed to Hosts:
-          {% for host in ansible_facts['play_hosts'] %}
+          {% for host in ansible_play_hosts %}
           - {{ host }}
           {% endfor %}
 

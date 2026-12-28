@@ -73,7 +73,7 @@ def test_a_runtime_provider_switch_is_not_written_by_a_later_save(tmp_path, monk
     manager.save_settings()
 
     assert result == {"success": True, "provider": "openai", "model": "some-model"}
-    assert service._active_provider == "openai"
+    assert asyncio.run(service.get_active_provider())["switched"] is True
     assert _saved(tmp_path) == {"ui": {"theme": "b"}}
 
 

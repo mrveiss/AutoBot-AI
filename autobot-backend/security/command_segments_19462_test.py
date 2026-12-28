@@ -5,6 +5,7 @@
 """A command line is judged by every command it runs, not by its first word (#19462)."""
 
 import asyncio
+import time
 
 import pytest
 
@@ -54,7 +55,7 @@ def executor() -> SecureCommandExecutor:
         ('echo $"a;b" ; sh', ['echo $"a;b"', "sh"]),
         ("ls\rsh", ["ls\rsh"]),
         ("cat x\r\nsh", ["cat x", "sh"]),
-        ("ls \\\nsh", ["ls \\\nsh"]),
+        ("ls \\\nsh", ["ls sh"]),  # the shell removes the pair and joins the lines
         ("cat <<< 'a;b' && sh", ["cat <<< 'a;b'", "sh"]),
         ("cat <<<x\nsh", ["cat <<<x", "sh"]),
     ],
@@ -186,3 +187,36 @@ def test_a_rule_learned_from_one_command_does_not_approve_a_chain_starting_with_
 def test_a_rule_still_approves_the_same_command_shape() -> None:
     assert _approved("cat notes.txt", "cat other.txt")
     assert _approved("cat a && grep b", "cat c && grep d")
+
+
+@pytest.mark.parametrize(
+    "after",
+    ["2>&1", ">x", ">a2>b", '>"a"2>b', ">a &>b", ">a # note", ">a#b", '>"a b"c', r">a\ b", "{fd}>x", "<<<'x y' >b"],
+)
+def test_redirections_behind_a_subshell_belong_to_its_command(after: str) -> None:
+    assert command_segments(f"(ls) {after}") == [f"ls {after}"]
+
+
+@pytest.mark.parametrize("after", [">a b", "# note", ">a#b c", "x"])
+def test_anything_else_behind_a_subshell_is_not_read_as_a_redirection(after: str) -> None:
+    assert command_segments(f"(ls) {after}") != [f"ls {after}"]
+
+
+def _seconds(line: str) -> float:
+    def once() -> float:
+        started = time.perf_counter()
+        command_segments(line)
+        return time.perf_counter() - started
+
+    return min(once() for _ in range(3))
+
+
+@pytest.mark.parametrize(
+    "start, unit",
+    [("(ls) >", "0"), ("(ls) >", "#"), ("(ls) >", ' >"a"'), ("(ls) >", " 2>a"), ("(ls) >", ") >a")]
+    + [("ls ", ")"), ("ls ", "}"), ("ls ", ") ")],
+)
+def test_a_long_run_is_read_in_step_with_its_length(start: str, unit: str) -> None:
+    """Sixteen times the length takes about sixteen times as long; re-reading it would take 256 times."""
+    short, long = (f"{start}{unit * count}\nx" for count in (1_000, 16_000))
+    assert _seconds(long) < 100 * max(_seconds(short), 1e-4)

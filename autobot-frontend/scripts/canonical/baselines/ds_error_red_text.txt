@@ -1,0 +1,73 @@
+# Frozen baseline for ds-error-red-text (#23967). Shrink-only: lower a count or delete a line in the PR that fixes it; never add one.
+# Boundary: *.vue, *.ts and *.css under both apps and the kit, tests and stories left out. Not covered: a colour set from a script or a style binding, fill/stroke, a red reached through another custom property.
+# Format: repo-relative path[TAB count]. __tests__/ds_error_red_text.test.mjs fails if a count no longer matches.
+autobot-frontend/src/assets/css/components.css	7
+autobot-frontend/src/components/async/AsyncErrorFallback.vue	2
+autobot-frontend/src/components/audit/AuditLogTable.vue
+autobot-frontend/src/components/auth/LoginForm.vue
+autobot-frontend/src/components/browser/ScrapeTemplatePanel.vue
+autobot-frontend/src/components/common/ErrorBoundary.vue	2
+autobot-frontend/src/components/common/PermissionDenied.vue
+autobot-frontend/src/components/desktop/PopoutChromiumBrowser.vue
+autobot-frontend/src/components/examples/ThemingPatternExample.vue
+autobot-frontend/src/components/feature-flags/AccessMetrics.vue	2
+autobot-frontend/src/components/feature-flags/EndpointEnforcement.vue	2
+autobot-frontend/src/components/feature-flags/EnforcementModeSelector.vue
+autobot-frontend/src/components/file-browser/SandboxFileBrowser.vue	2
+autobot-frontend/src/components/llc/HandoffModal.vue
+autobot-frontend/src/components/llc/HireAgentModal.vue
+autobot-frontend/src/components/manpage/IntegrationStatusPanel.vue
+autobot-frontend/src/components/manpage/ManPageManager.vue	3
+autobot-frontend/src/components/manpage/ProgressTrackingPanel.vue
+autobot-frontend/src/components/operations/OperationDetail.vue
+autobot-frontend/src/components/operations/OperationProgress.vue
+autobot-frontend/src/components/operations/OperationsList.vue
+autobot-frontend/src/components/plugins/CapabilityApprovalDialog.vue
+autobot-frontend/src/components/plugins/CapabilityAuditLog.vue
+autobot-frontend/src/components/plugins/MarketplaceSourcesModal.vue
+autobot-frontend/src/components/plugins/PluginInstallModal.vue
+autobot-frontend/src/components/plugins/SchemaForm.vue	3
+autobot-frontend/src/components/profile/DeviceManagementPanel.vue	2
+autobot-frontend/src/components/schedulers/SchedulerToggles.vue
+autobot-frontend/src/components/security/SecretsManager.vue	7
+autobot-frontend/src/components/security/ThreatIntelligenceDashboard.vue	2
+autobot-frontend/src/components/settings/ApiKeySetupWizard.vue
+autobot-frontend/src/components/settings/FeatureFlagsSettingsPanel.vue
+autobot-frontend/src/components/settings/ProviderOAuthConnect.vue
+autobot-frontend/src/components/settings/PushNotificationSettingsPanel.vue
+autobot-frontend/src/components/settings/TelegramSettingsPanel.vue
+autobot-frontend/src/components/settings/VoiceSettingsPanel.vue	3
+autobot-frontend/src/components/transcriber/AsrProviderSelector.vue
+autobot-frontend/src/components/ui/CommandPermissionDialog.vue
+autobot-frontend/src/components/ui/HostSelectionDialog.vue
+autobot-frontend/src/components/ui/LoadingBoundary.vue
+autobot-frontend/src/components/ui/MessageStatus.vue
+autobot-frontend/src/components/ui/StatusBadge.vue
+autobot-frontend/src/components/vision/GUIAutomationControls.vue
+autobot-frontend/src/components/vision/MediaGallery.vue
+autobot-frontend/src/components/vision/VideoProcessor.vue	3
+autobot-frontend/src/design-system/styles/marketplace-plugins-shared.css
+autobot-frontend/src/design-system/styles/source-modal-shared.css
+autobot-frontend/src/views/AdminMcpServersView.vue
+autobot-frontend/src/views/AdminUsersView.vue	4
+autobot-frontend/src/views/AdvancedControlView.vue	5
+autobot-frontend/src/views/AuditLogsView.vue	2
+autobot-frontend/src/views/BenchmarkView.vue	2
+autobot-frontend/src/views/BrowserAutomationView.vue	4
+autobot-frontend/src/views/BudgetPolicies.vue	5
+autobot-frontend/src/views/BusinessIntelligenceView.vue	2
+autobot-frontend/src/views/DevSpeedupView.vue
+autobot-frontend/src/views/ErrorMonitoringView.vue	2
+autobot-frontend/src/views/EvolutionView.vue	3
+autobot-frontend/src/views/MarketplaceView.vue
+autobot-frontend/src/views/OperationsView.vue
+autobot-frontend/src/views/PluginsView.vue	3
+autobot-frontend/src/views/SettingsView.vue
+autobot-frontend/src/views/UsageView.vue
+autobot-frontend/src/views/WorkflowBuilderView.vue	3
+autobot-frontend/src/views/llc/CompanyCreationWizard.vue	2
+autobot-frontend/src/views/llc/CompanySelectorView.vue
+autobot-frontend/src/views/llc/CostDashboard.vue
+autobot-frontend/src/views/llc/HeartbeatMonitor.vue	2
+autobot-frontend/src/views/llc/ProjectBrowserView.vue	3
+autobot-frontend/src/views/voice/VoiceBundleInfo.vue

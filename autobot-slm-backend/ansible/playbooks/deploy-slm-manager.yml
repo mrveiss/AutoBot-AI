@@ -89,6 +89,20 @@
   import_playbook: provision-fleet-roles.yml
   tags: ['provision']
 
+# #23858: the installer's inventory lists this machine only, also when it runs again on a fleet with more. So
+# this just records the certificate; the CA goes on the node with an update, which knows every node.
+- name: Record the certificate for the fleet CA
+  hosts: slm_server
+  gather_facts: false
+  tags: ['provision']
+  tasks:
+    - name: "Certificate | Record it on the SLM manager"
+      ansible.builtin.include_tasks: ../_shared/tasks/place_fleet_ca.yml
+      vars:
+        node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
+        node_cert_names_rows: ["{{ slm_node_id | default(inventory_hostname) }}"]
+        fleet_ca_rows: []
+
 # The monitoring role rendered prometheus.yml back in Play 1, before the backend
 # and frontend roles above had run. Its scrape targets depend on which of them
 # landed on this host, so on a first-ever provisioning run that render decided

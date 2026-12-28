@@ -22,6 +22,7 @@ from security.enforcement_mode import ResolvedEnforcementMode
 from security.session_owner_errors import SessionOwnerUnreadable
 from security.session_ownership import validate_session_ownership
 from security.session_posture import SessionPosture
+from services.feature_flags import EnforcementMode
 from testkit.canonical_gate import install_canonical_resolver
 
 ALLOW, DENY, ERROR, UNOWNED, UNREADABLE, BROKEN = "allow", "deny", "error", None, "unreadable", "broken"
@@ -164,7 +165,7 @@ def _drive(monkeypatch, c):
     monkeypatch.setattr("chat_history.session_file.session_file_exists", AsyncMock(return_value=False))
     monkeypatch.setattr(
         "security.session_ownership.resolve_enforcement_mode_for_request",
-        AsyncMock(return_value=ResolvedEnforcementMode(c["mode"])),
+        AsyncMock(return_value=ResolvedEnforcementMode(EnforcementMode(c["mode"]))),
     )
     monkeypatch.setattr("autobot_shared.redis_client.get_redis_client", AsyncMock(return_value=redis))
     # #18890: share access is the durable table, not Redis; adoption of legacy shares is out of scope here.
@@ -197,7 +198,7 @@ async def test_strict_posture_equals_the_old_file_route_verdict(monkeypatch, c) 
 @pytest.mark.parametrize("c", CASES)
 async def test_default_posture_equals_the_old_canonical_verdict_except_the_unreadable_rows(monkeypatch, c) -> None:
     _drive(monkeypatch, c)
-    assert await _verdict(SessionPosture.DEFAULT) == c["new_default"]
+    assert await _verdict(SessionPosture.FLAG_AWARE) == c["new_default"]
 
 
 def _is_lookup_failure(case_id: str) -> bool:
@@ -237,7 +238,7 @@ async def test_contrast_a_genuinely_unowned_session_is_still_allowed_under_both(
     redis = _drive(monkeypatch, _row("unowned everywhere"))
     assert await _verdict(SessionPosture.STRICT) == ALLOW
     redis.set.assert_not_awaited()  # strict never claims
-    assert await _verdict(SessionPosture.DEFAULT) == ALLOW
+    assert await _verdict(SessionPosture.FLAG_AWARE) == ALLOW
     redis.set.assert_awaited()  # default claims it for the caller
 
 

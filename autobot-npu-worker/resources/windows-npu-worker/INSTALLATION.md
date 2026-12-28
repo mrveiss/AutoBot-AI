@@ -432,10 +432,8 @@ This checks:
 #### Issue: Slow inference
 **Solution:**
 1. Verify NPU is being used (not CPU fallback)
-2. Pre-optimize models:
-   ```powershell
-   curl -X POST http://localhost:8082/model/optimize -H "Content-Type: application/json" -d "{\"model_name\": \"nomic-embed-text\", \"optimization_level\": \"speed\"}"
-   ```
+2. Optimize models at service start: set `preload: true` and `optimization_level: "speed"` for the model
+   under `models:` in `config\npu_worker.yaml`, then restart the service
 
 3. Check NPU utilization in health metrics
 

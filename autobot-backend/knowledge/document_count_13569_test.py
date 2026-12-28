@@ -117,8 +117,8 @@ def test_the_mcp_call_sites_await_a_method_that_now_exists() -> None:
 
     Positive control first: the detector must find a method it is known to find,
     or the assertion below is a claim about a broken parser rather than about the
-    file. ``get_document_count`` is awaited on ``kb`` at three sites. The other members those
-    sites read are tracked separately on #17966.
+    file. ``get_document_count`` is awaited on ``kb`` by the resource listing. Every other member
+    the module reads is checked in ``api/knowledge_mcp_members_13569_test.py``.
     """
     awaited = _awaited_kb_methods(_MCP.read_text(encoding="utf-8"))
     assert awaited, "parsed no `await kb.<method>()` calls at all -- detector is broken"

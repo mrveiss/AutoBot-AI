@@ -86,6 +86,15 @@ python:
   - 'autobot-backend/**/*.sh'
   - 'autobot-slm-backend/**/*.sh'
   - 'docker/**/*.sh'
+  # #17551: redis_open_without_password_17551_test.py reads every configuration, YAML, template and unit file under
+  # docker/, and every compose file in the root.
+  - 'docker/**/*.conf'
+  - 'docker/**/*.j2'
+  - 'docker/**/*.service'
+  - 'docker/**/*.yaml'
+  - 'docker/**/*.yml'
+  - 'docker-compose*.yml'
+  - 'compose*.yml'
   - 'autobot-npu-worker/**/*.sh'
   - 'autobot-tts-worker/**/*.sh'
   - 'autobot_shared/**/*.sh'
@@ -336,6 +345,8 @@ python:
   - 'scripts/lib/git-scope.sh'
   - 'scripts/lib/hardcoded-value-rules.sh'
   - 'scripts/lib/hardcoded-value-prune.sh'  # #18054: the baseline prune split out of hardcoded-value-rules.sh
+  - 'scripts/lib/hook-python.sh'  # #22937: repo_tests/hook_pinned_python_22937_test.py sources it
+  - 'scripts/lib/hook-node.sh'  # #22937: repo_tests/hook_pinned_node_22937_test.py sources it
   - 'scripts/lib/retry.sh'  # #22803: retry_transient_test.py; #22828: gh_calls_go_through_retry_test.py
   # #15473: the same shape one level out. scripts/lint_conventions_test.py runs
   # lint-conventions.sh (34 tests) and scripts/validate_pr_body_test.py asserts
@@ -617,6 +628,10 @@ python:
   # #20903: `python_version_declaration_drift_test.py` sweeps this file's python floor
   # lines by concrete literal. One file, not `docs/**` (the #17930 owner decision above).
   - 'docs/DEPENDENCIES.md'
+  # #19187: `deployment_profile_one_source_19315_test.py` reads the deployment modes in these
+  # files by concrete literal. One file each, not `docs/**` (the #17930 owner decision above).
+  - 'README.md'
+  - 'docs/developer/SINGLE_HOST_DEPLOYMENT.md'
   # #18266: `social_preview_18266_test.py` pins the repository social-preview
   # image's dimensions and size. A change confined to the image -- replacing it
   # with one of the wrong shape -- is exactly what the guard exists to catch.
@@ -632,6 +647,8 @@ python:
   # trees, not every `*.json` / `*.yaml` in the repo).
   - 'autobot-backend/config/**'
   - 'autobot-backend/llc/**/*.json'
+  # #23842: what each installed package offers the base; module_connections_test.py loads every one.
+  - 'autobot-backend/**/connection_points.json'
   - 'autobot-backend/resources/**/*.yaml'
   - 'autobot-plugins/**'
   - 'docs/*.md'

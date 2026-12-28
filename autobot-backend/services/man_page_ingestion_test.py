@@ -207,11 +207,12 @@ def test_the_changes_endpoint_uses_this_path():
         patch("autobot_shared.redis_client.get_redis_client", MagicMock()),
         patch("utils.system_context.get_system_context", return_value=_ctx("host-a")),
         patch.object(pop, "get_or_create_knowledge_base", AsyncMock(return_value=object())),
-        patch.object(pop, "index_commands_in_batches", AsyncMock(return_value=ingest.BatchOutcome(1, 0))) as batches,
+        patch.object(pop, "index_commands_in_batches", AsyncMock(return_value=ingest.BatchOutcome(1, 1))) as batches,
     ):
         result = asyncio.run(pop.scan_man_pages_changes(request={}, req=MagicMock(), background_tasks=MagicMock()))
     assert batches.await_args.args[1] == [("ls", "1"), ("cp", None)]
     assert (result["items_stored"], result["parsed_count"], result["machine_id"]) == (1, 2, socket.gethostname())
+    assert result["items_failed"] == 1
 
 
 def test_a_page_the_knowledge_base_already_holds_is_not_a_storage_failure():

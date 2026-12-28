@@ -12,6 +12,7 @@ scope by a declared list, not by omission.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -130,6 +131,14 @@ def test_every_operational_reference_names_a_real_playbook() -> None:
         text = (repo_root() / path).read_text(encoding="utf-8", errors="replace")
         offenders += [f"{path}: {n}" for n in sorted(_missing(text, known)) if (path, n) not in _EXEMPT]
     assert not offenders, "these name a playbook that does not exist:\n  " + "\n  ".join(offenders)
+
+
+def test_the_role_forms_example_names_a_real_playbook() -> None:
+    """The SLM's role form showed ``deploy-backend.yml``, which never existed, as the example to follow."""
+    locale = repo_root() / "autobot-slm-frontend" / "src" / "locales" / "en.json"
+    assert (
+        json.loads(locale.read_text(encoding="utf-8"))["rolesView"]["placeholderAnsiblePlaybook"] in _known_playbooks()
+    )
 
 
 def test_every_exemption_is_still_live() -> None:

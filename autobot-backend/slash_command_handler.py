@@ -34,6 +34,7 @@ from typing import Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.singleton_factory import lazy_singleton
 
 logger = get_logger(__name__)
@@ -966,11 +967,11 @@ class SecretsCommand(Command):
                 return await handler()
             return self._unknown_subcommand_result(subcommand)
         except Exception as e:
-            logger.error("Secrets command failed: %s", e)
+            logger.error("Secrets command failed: %s", describe_failure(e))
             return SlashCommandResult(
                 success=False,
                 command_type=CommandType.SECRETS,
-                content=f"❌ Secrets command failed: {e}",
+                content="❌ The secrets command failed. The reason is in the server log.",
             )
 
     def _show_usage(self) -> SlashCommandResult:
@@ -1201,18 +1202,17 @@ Your secret has been securely encrypted and stored.
             self.manager.create_secret(request)
             return self._build_success_response(self._parsed_name, self._parsed_type, scope)
 
-        except ValueError as e:
+        except Exception as e:  # its text can carry the value: a validation error quotes its input (#21900)
+            from api.secrets_delete_outcome import public_reason
+
+            logger.error("Failed to create secret: %s", describe_failure(e))
+            invalid = "Check its name (letters, digits, `_`, `-` and `.` only) and the length of its value."
+            other = invalid if isinstance(e, ValueError) else "The reason is in the server log."
+            reason = public_reason(e) or other
             return SlashCommandResult(
                 success=False,
                 command_type=CommandType.SECRETS,
-                content=f"❌ Failed to create secret: {e}",
-            )
-        except Exception as e:
-            logger.error("Failed to create secret: %s", e)
-            return SlashCommandResult(
-                success=False,
-                command_type=CommandType.SECRETS,
-                content=f"❌ Failed to create secret: {e}",
+                content=f"❌ The secret could not be created. {reason}",
             )
 
 
@@ -1456,11 +1456,11 @@ class SecretsTransferSubcommand(Command):
             )
 
         except Exception as e:
-            logger.error("Failed to transfer secret: %s", e)
+            logger.error("Failed to transfer secret: %s", describe_failure(e))
             return SlashCommandResult(
                 success=False,
                 command_type=CommandType.SECRETS,
-                content=f"❌ Failed to transfer secret: {e}",
+                content="❌ The secret could not be transferred. The reason is in the server log.",
             )
 
 

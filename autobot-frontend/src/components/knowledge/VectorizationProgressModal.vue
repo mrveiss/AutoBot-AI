@@ -234,7 +234,7 @@ const allCompleted = computed(() => {
 }
 
 .stat-failed .stat-value {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Overall progress bar */
@@ -310,7 +310,7 @@ const allCompleted = computed(() => {
 
 .status-failed .status-icon {
   background: var(--color-error-alpha-10);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .status-unknown .status-icon {
@@ -337,7 +337,7 @@ const allCompleted = computed(() => {
 
 .error-message {
   font-size: var(--text-xs);
-  color: var(--color-error);
+  color: var(--alert-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

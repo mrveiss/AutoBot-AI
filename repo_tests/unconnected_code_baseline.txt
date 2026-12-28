@@ -88,7 +88,6 @@ module:autobot-backend/utils/common.py	#10603
 module:autobot-backend/utils/database_helpers.py	#10603
 module:autobot-backend/utils/database_pool.py	#10603
 module:autobot-backend/utils/experiment_tracker.py	#10603
-module:autobot-backend/utils/kb_validation.py	#10603
 module:autobot-backend/utils/llm_stream_processor.py	#10603
 module:autobot-backend/utils/monitoring_alerts.py	#10603
 module:autobot-backend/utils/ollama_connection_pool.py	#10603
@@ -785,7 +784,6 @@ route:autobot-backend/api/a2a.py:GET /tasks	#20970
 route:autobot-backend/api/a2a.py:POST /tasks	#20970
 route:autobot-backend/api/adapters.py:DELETE /agent/{agent_id}/override	#20970
 route:autobot-backend/api/adapters.py:POST /agent/{agent_id}/override	#20970
-route:autobot-backend/api/admin_oauth_bundle_strip.py:GET /oauth-bundle-strip	#20971
 route:autobot-backend/api/admin_retention_policies.py:GET /retention-policies	#20971
 route:autobot-backend/api/admin_retention_policies.py:GET /retention-settings	#20971
 route:autobot-backend/api/admin_retention_policies.py:POST /retention-policies	#20971
@@ -1069,7 +1067,6 @@ route:autobot-backend/api/llm_awareness.py:POST /inject-context	#20970
 route:autobot-backend/api/llm_optimization.py:GET /config	#20970
 route:autobot-backend/api/llm_optimization.py:GET /models/available	#20970
 route:autobot-backend/api/llm_providers.py:GET /providers	#20970
-route:autobot-backend/api/llm_providers.py:POST /switch	#20970
 route:autobot-backend/api/log_forwarding.py:GET /destination-types	#20974
 route:autobot-backend/api/log_forwarding.py:GET /known-hosts	#20974
 route:autobot-backend/api/logs.py:GET /list	#20974
@@ -1077,8 +1074,6 @@ route:autobot-backend/api/logs.py:GET /search	#20974
 route:autobot-backend/api/logs.py:GET /sources	#20974
 route:autobot-backend/api/mcp_registry.py:GET /cache/stats	#20970
 route:autobot-backend/api/mcp_registry.py:GET /tools/{bridge_name}/{tool_name}	#20970
-route:autobot-backend/api/mcp_token_admin.py:GET /tokens	#20971
-route:autobot-backend/api/mcp_token_admin.py:POST /tokens	#20971
 route:autobot-backend/api/memory.py:DELETE /relations	#20975
 route:autobot-backend/api/memory.py:GET /graph	#20975
 route:autobot-backend/api/memory.py:GET /search	#20975

@@ -454,7 +454,7 @@ The only remaining mode axis for this subsystem is `AUTOBOT_USER_MODE` (`single_
 `multi_company` / `provider` — see `user_management/config.py`'s `UserManagementMode`), which
 toggles feature flags (team switcher, SSO, billing) but never disables authentication or the
 signup endpoint. `AUTOBOT_DEPLOYMENT_MODE` is a separate, infrastructure-only setting
-(`hybrid` / `local` / `distributed`) and has no bearing on user-management authorization.
+and has no bearing on user-management authorization.
 
 ### Onboarding Flow
 

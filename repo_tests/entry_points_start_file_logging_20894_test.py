@@ -98,7 +98,11 @@ UNIT_TARGETS: dict[str, str | None] = {
 _COMPOSE = "docker-compose.yml"
 _OVERRIDE = "docker-compose.override.example.yml"
 _MCP_WORKER = "autobot-backend/services/mcp_bridge_workers/worker_entrypoint.py"
+_BROWSER_COMPOSE = "autobot-infrastructure/shared/docker/compose/docker-compose.playwright"
+_EGRESS_PROXY = "autobot_shared/browser/egress_proxy.py"
 COMPOSE_TARGETS: dict[str, str | None] = {
+    f"{_BROWSER_COMPOSE}-vnc.yml::playwright-vnc-egress-guard": _EGRESS_PROXY,
+    f"{_BROWSER_COMPOSE}.yml::playwright-egress-guard": _EGRESS_PROXY,
     f"{_OVERRIDE}::autobot-backend": "autobot-backend/main.py",
     f"{_OVERRIDE}::autobot-slm": "autobot-slm-backend/main.py",
     "docker/mcp-bridges.yml::mcp-filesystem": _MCP_WORKER,

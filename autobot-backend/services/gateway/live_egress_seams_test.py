@@ -16,6 +16,7 @@ patch the governor to deny and assert nothing reaches the transport.
 import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 
 from services.gateway.egress_governor import EgressVerdict
@@ -27,6 +28,13 @@ def _deny(**_kwargs):
 
 def _allow(**_kwargs):
     return EgressVerdict(allowed=True, reason="ok", rule="audit-only")
+
+
+def _telegram_accepts():
+    """An HTTP client whose requests are all answered with status 200."""
+    client = MagicMock()
+    client.tracked_request.return_value.__aenter__ = AsyncMock(return_value=AsyncMock(status=200))
+    return client
 
 
 class TestTelegramSeam:
@@ -62,7 +70,7 @@ class TestTelegramSeam:
 
         spy = AsyncMock(side_effect=_allow)
         with patch("services.telegram_bot_service.egress_governor.evaluate", new=spy):
-            with patch("services.telegram_bot_service.get_http_client"):
+            with patch("services.telegram_bot_service.get_http_client", new=_telegram_accepts):
                 await svc.send_message(chat_id="c1", text="alert", require_approval=False)
 
         assert spy.await_args.kwargs["require_approval"] is False
@@ -424,7 +432,7 @@ class TestChannelIdentityRule:
         svc = _telegram_service()
         spy = AsyncMock(side_effect=_allow)
         with patch("services.telegram_bot_service.egress_governor.evaluate", new=spy):
-            with patch("services.telegram_bot_service.get_http_client"):
+            with patch("services.telegram_bot_service.get_http_client", new=_telegram_accepts):
                 await svc.send_message(chat_id="123456789", text="hi")
 
         assert spy.await_args.kwargs["channel_id"] == "123456789"
@@ -494,6 +502,23 @@ class TestChannelIdentityRule:
                     await svc._send_webhook("https://hooks.example.invalid/secret-token-path", {"t": 1})
 
         assert "hooks.example.invalid" in caplog.text
+        assert "secret-token-path" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_a_webhook_that_cannot_be_reached_is_logged_by_its_host_only(self, caplog):
+        """#23989: the path is a credential, and the library's error text can quote the whole address."""
+        from services.notification_service import NotificationService
+
+        url = "https://hooks.example.invalid/secret-token-path"
+        client = MagicMock()
+        client.tracked_request.side_effect = aiohttp.ClientError(f"no answer, url={url!r}")
+        with caplog.at_level(logging.INFO):
+            with patch("services.notification_service.egress_governor.evaluate", new=AsyncMock(side_effect=_allow)):
+                with patch("autobot_shared.http_client.get_http_client", return_value=client):
+                    with pytest.raises(aiohttp.ClientError):
+                        await NotificationService()._send_webhook(url, {"t": 1})
+
+        assert "delivering webhook to hooks.example.invalid: ClientError" in caplog.text
         assert "secret-token-path" not in caplog.text
 
     @pytest.mark.asyncio

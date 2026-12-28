@@ -19,6 +19,7 @@ deploy:
     - element-index.js
     - search-snippet.js
     - session-page.js
+    - egress-guard.js
 
 system_dependencies:
   - nodejs              # major = node_major (= .nvmrc), via NodeSource
@@ -33,6 +34,11 @@ services:
     start_order: 1
     user: autobot-browser-worker
     slm_roles: [browser-service]   # #16025: role_registry name differs from this dir
+  - name: autobot-vnc
+    type: systemd
+    optional: true   # only with install_vnc
+    start_order: 2
+    slm_roles: [browser-service]
 
 ports:
   # (#4662) Port 9001 is canonical — port 3000 was legacy and caused EADDRINUSE

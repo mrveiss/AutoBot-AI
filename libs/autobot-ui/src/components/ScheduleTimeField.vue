@@ -32,12 +32,12 @@ const pad = (n: number): string => (n < 10 ? `0${n}` : String(n))
 <template>
   <span class="aui-time">
     <label class="aui-sr-only" :for="`${idPrefix}-h`">{{ hourLabel }}</label>
-    <select :id="`${idPrefix}-h`" class="aui-field" :value="parts[0]" @change="set(Number(($event.target as HTMLSelectElement).value), parts[1])">
+    <select data-slot="schedule-field" :id="`${idPrefix}-h`" class="aui-field" :value="parts[0]" @change="set(Number(($event.target as HTMLSelectElement).value), parts[1])">
       <option v-for="h in HOURS" :key="h" :value="h">{{ pad(h) }}</option>
     </select>
     <span aria-hidden="true">:</span>
     <label class="aui-sr-only" :for="`${idPrefix}-m`">{{ minuteLabel }}</label>
-    <select :id="`${idPrefix}-m`" class="aui-field" :value="parts[1]" @change="set(parts[0], Number(($event.target as HTMLSelectElement).value))">
+    <select data-slot="schedule-field" :id="`${idPrefix}-m`" class="aui-field" :value="parts[1]" @change="set(parts[0], Number(($event.target as HTMLSelectElement).value))">
       <option v-for="m in minuteChoices" :key="m" :value="m">{{ pad(m) }}</option>
     </select>
   </span>
@@ -68,6 +68,11 @@ const pad = (n: number): string => (n < 10 ? `0${n}` : String(n))
   color: var(--aui-color-text);
   font-family: var(--aui-font-sans);
   font-size: var(--aui-text-sm);
+  box-shadow: none;
+}
+/* An app's form reset may replace the browser's arrow with a background image, which the fill above removes. */
+select.aui-field {
+  appearance: auto;
 }
 .aui-field:focus-visible {
   outline: var(--aui-focus-ring-width) solid var(--aui-color-focus-ring);
