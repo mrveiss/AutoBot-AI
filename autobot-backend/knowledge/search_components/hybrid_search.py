@@ -116,6 +116,7 @@ class HybridSearcher:
         ``metadata.source`` was still discarded whenever the first view supplied any
         ``metadata`` at all -- the same field-level loss this helper exists to stop,
         one level down. Scalar conflicts are unchanged: the first view still wins.
+        A nested mapping is copied before it is filled, because the first view's own result still holds it.
         """
         for key, value in incoming.items():
             if key not in existing:
@@ -123,7 +124,8 @@ class HybridSearcher:
                 continue
             current = existing[key]
             if isinstance(current, dict) and isinstance(value, dict):
-                HybridSearcher._merge_view_result(current, value)
+                existing[key] = dict(current)
+                HybridSearcher._merge_view_result(existing[key], value)
 
     def build_rrf_results(
         self,

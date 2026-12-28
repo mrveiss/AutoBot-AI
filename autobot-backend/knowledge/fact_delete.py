@@ -17,7 +17,7 @@ dropped only when a store may have changed: a refused delete changed nothing, so
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 
 from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX
@@ -148,6 +148,28 @@ class FactDeleteMixin:
             return {"status": "error", "message": _ROW_FAILED_AFTER_VECTOR}
         finally:
             invalidate_fact_rows(self)
+
+    async def _prune_chosen_facts(
+        self, fact_ids: List[str], still_qualifies: Callable[[Dict[str, Any]], bool]
+    ) -> tuple[int, int]:
+        """Delete the facts a clean-up chose, each only if it still qualifies as it stands now (#24188).
+
+        Returns how many were deleted, and how many were kept because they changed after they were chosen.
+        A fact without its Redis hash is left alone and counted as neither: its usage counters are unknown.
+        """
+        pruned = kept = 0
+        for fact_id in fact_ids:
+            try:
+                current = await asyncio.to_thread(self.get_fact, fact_id)
+                if current is None:
+                    logger.info("Clean-up: fact %s has no hash any more; left as it is", fact_id)
+                elif not still_qualifies(current):
+                    kept += 1
+                elif (await self.delete_fact(fact_id, _skip_bm25_refresh=True)).get("status") == "success":
+                    pruned += 1
+            except Exception as exc:
+                logger.warning("Clean-up: fact %s was not deleted: %s", fact_id, exc)
+        return pruned, kept
 
     async def _delete_single_fact_for_session(
         self,

@@ -50,6 +50,7 @@ def _is_prose_reply(message: Dict[str, Any]) -> bool:
 def _close_pair(pairs: List[Tuple[int, Dict[str, str]]], start: int, user: str | None, replies: List[str]) -> None:
     """Append the exchange being collected (it began at message index *start*), if it is a completed one."""
     if user and replies:
+        # The keys of a stored pair, not the role of a message (#14902).
         pairs.append((start, {"user": user, "assistant": "\n\n".join(replies)}))
 
 
