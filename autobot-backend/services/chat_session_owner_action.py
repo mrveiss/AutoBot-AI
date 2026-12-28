@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.user_management.login_eligibility import usable_account_criteria
 from chat_history import ChatHistoryManager
 from models.approval import ApprovalComment
 from security.session_owner_errors import SessionOwnerUnreadable
@@ -76,7 +77,7 @@ async def active_user_id(session: "AsyncSession", username: str, lock: bool = Fa
     *lock* takes the row ``FOR UPDATE`` until the transaction ends, as user removal does
     (``session_successor``): a removal then waits for the assignment, or the assignment sees it.
     """
-    query = select(User.id).filter_by(username=username, is_active=True, deleted_at=None)
+    query = select(User.id).where(User.username == username, *usable_account_criteria(User))
     found = (await session.execute(query.with_for_update() if lock else query)).scalars().first()
     return str(found) if found else None
 

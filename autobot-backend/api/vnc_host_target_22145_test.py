@@ -508,6 +508,7 @@ class TestWebsocketRefusals:
 
         app = FastAPI()
         app.include_router(vnc_proxy.router, prefix="/vnc-proxy")
+        app.dependency_overrides[vnc_proxy.require_ws_desktop] = lambda: None  # see ws_router_guard_14963_test
         return app
 
     def test_no_desktop_node_the_client_receives_1011_and_the_code(self, empty_registry):

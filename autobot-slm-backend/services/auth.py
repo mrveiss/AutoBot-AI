@@ -45,6 +45,7 @@ from autobot_shared.auth.permissions import Permission, is_admin_role
 from autobot_shared.auth.revocation_unavailable import revocation_unavailable_error
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
+from autobot_shared.user_management.login_eligibility import login_refusal
 from autobot_shared.user_management.password_epoch import (
     MalformedTokenClaims,
     is_token_revoked_by_password_change,
@@ -591,6 +592,6 @@ async def _get_user_for_api_key(db: AsyncSession, user_id):
     """
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
-    if user is None or not user.is_active or user.is_deleted:
+    if user is None or login_refusal(user) is not None:
         return None
     return user

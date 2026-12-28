@@ -76,7 +76,7 @@ def snapshot_data_trees(trees=_DATA_TREES, ignore=frozenset()) -> dict[str, tupl
 def git_status_entries(repo_root: Path = _REPO_ROOT, ignore=frozenset()) -> frozenset[str] | None:
     """Every ``git status --porcelain -z`` entry, paths unquoted; ``None`` if git cannot answer."""
     try:
-        done = subprocess.run(  # nosec B603 B607 -- fixed argv, read-only git status
+        done = subprocess.run(  # nosec B603 B607  # fixed argv, read-only git status
             ["git", "-c", "core.quotepath=off", "status", "--porcelain", "-z", "--untracked-files=all"],
             cwd=repo_root, capture_output=True, text=True, timeout=_GIT_TIMEOUT_S, check=False,
             env=scrubbed_git_env(),

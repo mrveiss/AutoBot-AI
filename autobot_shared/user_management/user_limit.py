@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy import Integer, Uuid, column, func, select, table
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.user_management.login_eligibility import usable_account_criteria
 from autobot_shared.user_management.user_service_errors import UserLimitError
 
 #: ``max_users`` of an organization without a limit.
@@ -32,7 +33,7 @@ async def count_active_users(
     query = (
         select(func.count())
         .select_from(user_model)
-        .where(user_model.org_id == org_id, user_model.is_active.is_(True), user_model.deleted_at.is_(None))
+        .where(user_model.org_id == org_id, *usable_account_criteria(user_model))
     )
     if besides is not None:
         query = query.where(user_model.id != besides)

@@ -14,6 +14,7 @@ import uuid
 from unittest.mock import AsyncMock
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -21,7 +22,12 @@ from autobot_shared.db_session import async_session_scope
 from autobot_shared.user_management.base_service import TenantContext
 from autobot_shared.user_management.team_service import MembershipError, TeamService
 from tests.migrations.conftest import create_all_schema, requires_postgres
-from tests.migrations.test_membership_lock_19985 import _DEADLINE_SECONDS, _backend_pid, _wait_until_blocked_on
+from tests.migrations.test_membership_lock_19985 import (
+    _DEADLINE_SECONDS,
+    _POLL_SECONDS,
+    _backend_pid,
+    _wait_until_blocked_on,
+)
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.migration_gate, requires_postgres]
 
@@ -42,8 +48,8 @@ async def maker(fresh_db_url):
     await engine.dispose()
 
 
-async def _team(maker, **roles: str) -> tuple[uuid.UUID, dict[str, uuid.UUID]]:  # noqa: ANN001
-    """One team with one user per name in *roles*; return its id and the ids of the users."""
+async def _team(maker, **roles: str | None) -> tuple[uuid.UUID, dict[str, uuid.UUID]]:  # noqa: ANN001
+    """One team with one user per name in *roles* (None: not a member); return its id and the ids of the users."""
     from user_management.models import Organization, Team, TeamMembership, User
 
     org, team, ids = uuid.uuid4(), uuid.uuid4(), {name: uuid.uuid4() for name in roles}
@@ -53,7 +59,8 @@ async def _team(maker, **roles: str) -> tuple[uuid.UUID, dict[str, uuid.UUID]]: 
         session.add(Team(id=team, org_id=org, name="Docs", settings={}))
         session.add_all([User(id=ids[n], org_id=org, email=f"{n}@example.test", username=n) for n in roles])
         await session.flush()
-        session.add_all([TeamMembership(team_id=team, user_id=ids[n], role=role) for n, role in roles.items()])
+        members = {name: role for name, role in roles.items() if role}
+        session.add_all([TeamMembership(team_id=team, user_id=ids[n], role=role) for n, role in members.items()])
     return team, ids
 
 
@@ -67,6 +74,10 @@ async def _demote(session, team: uuid.UUID, user: uuid.UUID) -> None:  # noqa: A
 
 async def _promote(session, team: uuid.UUID, user: uuid.UUID) -> None:  # noqa: ANN001
     await TeamService(session, TenantContext()).change_member_role(team, user, "owner")
+
+
+async def _add_owner(session, team: uuid.UUID, user: uuid.UUID) -> None:  # noqa: ANN001
+    await TeamService(session, TenantContext()).add_member(team, user, role="owner")
 
 
 async def _attempt(maker, change, team: uuid.UUID, user: uuid.UUID) -> str:  # noqa: ANN001
@@ -138,8 +149,53 @@ async def test_a_member_made_owner_meanwhile_is_not_removed_as_a_member(maker): 
     assert await _owners(maker, team) == [user["bob"]]
 
 
+async def test_a_removal_waits_for_an_owner_who_is_being_added(maker):  # noqa: ANN001
+    team, user = await _team(maker, ada="owner", bob=None)
+
+    outcome = await _race(maker, (_add_owner, user["bob"]), (_remove, user["ada"]), team)
+
+    assert (outcome, await _owners(maker, team)) == ("changed", [user["bob"]])
+
+
+async def _wait_until_all_wait(maker, tasks: list[asyncio.Task]) -> None:  # noqa: ANN001
+    """Return once one backend per task waits for a lock; one that waits in line waits for the one before it."""
+    waiting = sa.text(
+        "SELECT count(*) FROM pg_stat_activity"
+        " WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0"
+    )
+    deadline = asyncio.get_running_loop().time() + _DEADLINE_SECONDS
+    while True:
+        async with maker() as monitor:
+            if (await monitor.execute(waiting)).scalar_one() == len(tasks):
+                return
+        assert not any(task.done() for task in tasks), "a change finished without waiting for the team"
+        assert asyncio.get_running_loop().time() < deadline, "not every change waited for the team"
+        await asyncio.sleep(_POLL_SECONDS)
+
+
+async def test_owners_who_are_added_while_removals_wait_do_not_leave_the_team_without_one(maker):  # noqa: ANN001
+    """A lock on the memberships did not hold the two new ones, and both removals then counted two owners."""
+    team, user = await _team(maker, ada="owner", bob=None, cleo=None)
+    late: list[asyncio.Task] = []
+    try:
+        with pytest.raises(MembershipError, match="Cannot remove the last owner."):
+            async with async_session_scope(maker) as first:
+                await TeamService(first, TenantContext())._lock_team(team)
+                for change in (_remove, _add_owner):  # the removals are waiting before anybody is added
+                    late += [asyncio.create_task(_attempt(maker, change, team, user[n])) for n in ("bob", "cleo")]
+                    await _wait_until_all_wait(maker, late)
+                await _remove(first, team, user["ada"])
+        await asyncio.wait_for(asyncio.gather(*late), _DEADLINE_SECONDS)
+    finally:
+        for task in late:
+            task.cancel()
+        await asyncio.gather(*late, return_exceptions=True)
+
+    assert user["ada"] in await _owners(maker, team)
+
+
 async def test_control_without_the_lock_no_owner_is_left(maker, monkeypatch):  # noqa: ANN001
-    monkeypatch.setattr(TeamService, "_lock_members", AsyncMock())
+    monkeypatch.setattr(TeamService, "_lock_team", AsyncMock())
     team, user = await _team(maker, ada="owner", bob="owner")
 
     outcome = await _race(maker, (_remove, user["ada"]), (_remove, user["bob"]), team, blocks=False)

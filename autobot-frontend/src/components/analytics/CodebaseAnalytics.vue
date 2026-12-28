@@ -971,7 +971,7 @@ onUnmounted(() => {
 
 .project-meta-item.status-ready { color: var(--color-success); }
 .project-meta-item.status-syncing { color: var(--color-warning); }
-.project-meta-item.status-error { color: var(--color-error); }
+.project-meta-item.status-error { color: var(--alert-text); }
 
 /* GH#11129: LLC project label displayed next to source name */
 .project-header-llc-label {

@@ -12,8 +12,8 @@ a new match fails the guard, and an entry whose reader left the tree (or stopped
 until the line is deleted. `FROZEN_TOTAL` caps the length so a stale-then-refilled list cannot grow quietly.
 
 `READ` = a load of `.valid_to` / `.valid_until` / `.valid_from` / `.is_active` / `.verification_status`
-(attribute, `x["f"]` or `x.get("f")`). `REJECT_CMP` / `REJECT_WHERE` have NO entries: today only
-`knowledge/serving.py` compares a trust state to "rejected". Entries marked MIGRATE are serving-shaped
+(attribute, `x["f"]` or `x.get("f")`); `FILTER` = the field as a `filter_by` keyword.
+`REJECT_CMP` / `REJECT_WHERE` have NO entries: today only `knowledge/serving.py` compares a trust state to "rejected". Entries marked MIGRATE are serving-shaped
 and should move onto the predicate; the rest are not facts or not a serving decision.
 """
 
@@ -103,18 +103,17 @@ ALLOWLIST: dict[str, str] = {
     "autobot-backend/services/fact_extraction_service.py::FactExtractionService._filter_and_deserialize_fact::is_active::READ": _INVALIDATION_FLAG,
     "autobot-backend/services/json_secrets_read.py::_find_by_marker::is_active::READ": _CREDENTIAL,
     "autobot-backend/services/llc_secrets_read.py::_find_by_marker::is_active::READ": _CREDENTIAL,
-    "autobot-backend/services/secrets_access_audit.py::_inactive_users::is_active::READ": _CREDENTIAL,
-    "autobot-backend/services/secrets_principal_resolver.py::resolve_principal_facts::is_active::READ": _CREDENTIAL,
+    "autobot-backend/services/secrets_principal_resolver.py::resolve_principal_facts::is_active::READ": _ACCOUNT,
     "autobot-backend/services/temporal_invalidation_service.py::InvalidationRule.matches_fact::valid_from::READ": _TEMPORAL,
     "autobot-backend/services/temporal_invalidation_service.py::TemporalInvalidationService._build_sample_facts_list::valid_from::READ": _TEMPORAL,
     "autobot-backend/services/temporal_invalidation_service.py::TemporalInvalidationService._prepare_fact_for_invalidation::valid_until::READ": _TEMPORAL,
     "autobot-backend/tools/terminal_tool.py::TerminalTool.get_user_command_history::is_active::READ": _AGENT_RUNTIME,
     "autobot_shared/user_management/login_eligibility.py::login_refusal::is_active::READ": _ACCOUNT,
+    # The one SQL definition of the usable-account predicate (#22468).
+    "autobot_shared/user_management/login_eligibility.py::usable_account_criteria::is_active::READ": _ACCOUNT,
     "autobot_shared/user_management/models/api_key.py::APIKey.is_valid::is_active::READ": _ACCOUNT,
     "autobot_shared/user_management/organization_service.py::OrganizationService.get_organization_stats::is_active::READ": _ACCOUNT,
     "autobot_shared/user_management/organization_service.py::organization_is_on::is_active::READ": _ACCOUNT,
-    "autobot_shared/user_management/user_limit.py::count_active_users::is_active::READ": _ACCOUNT,
-    "autobot_shared/user_management/user_service.py::UserService._build_user_list_base_query::is_active::READ": _ACCOUNT,
 }
 
-FROZEN_TOTAL = 73
+FROZEN_TOTAL = 71
