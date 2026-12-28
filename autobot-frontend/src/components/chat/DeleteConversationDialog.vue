@@ -132,7 +132,8 @@
                 </div>
               </label>
 
-              <label class="flex items-start p-3 border rounded-lg cursor-pointer transition-colors"
+              <!-- Transferring is for administrators, as on the transfer route (#24161) -->
+              <label v-if="userStore.isAdmin" class="flex items-start p-3 border rounded-lg cursor-pointer transition-colors"
                      :class="fileAction === 'transfer_kb' ? 'border-autobot-primary bg-autobot-bg-tertiary' : 'border-autobot-border hover:border-autobot-text-muted'">
                 <input
                   type="radio"
@@ -151,7 +152,7 @@
                 </div>
               </label>
 
-              <label class="flex items-start p-3 border rounded-lg cursor-pointer transition-colors"
+              <label v-if="userStore.isAdmin" class="flex items-start p-3 border rounded-lg cursor-pointer transition-colors"
                      :class="fileAction === 'transfer_shared' ? 'border-green-500 bg-green-50' : 'border-autobot-border hover:border-autobot-text-muted'">
                 <input
                   type="radio"
@@ -270,9 +271,11 @@ import type { FileStats } from '@/composables/useConversationFiles'
 import type { SessionFact } from '@/models/repositories/ChatRepository'
 import { formatFileSize } from '@/utils/formatHelpers'
 import { useBatchSelection } from '@/composables/useBatchSelection'
+import { useUserStore } from '@/stores/useUserStore'
 import { BaseAlert, BaseModal } from '@autobot/ui'
 
 const { t } = useI18n()
+const userStore = useUserStore()
 
 const props = defineProps<{
   visible: boolean
@@ -283,6 +286,8 @@ const props = defineProps<{
   kbFactsLoading?: boolean
   /** The file or knowledge preview could not be loaded: say so, rather than showing it as empty. */
   previewFailed?: boolean
+  /** Grows when the parent's delete fails: the dialog stops being busy and keeps what was chosen. */
+  failures?: number
 }>()
 
 type FileTransferOptions =
@@ -379,28 +384,30 @@ const handleConfirm = () => {
   const fileOptions = buildFileOptions()
   // Issue #547: Pass selected fact IDs for preservation
   emit('confirm', fileAction.value, fileOptions, Array.from(factSelection.selected.value))
-
-  // Reset state
-  setTimeout(() => {
-    isDeleting.value = false
-    fileAction.value = 'delete'
-    kbCategories.value = ''
-    extractText.value = true
-    sharedPath.value = ''
-    factSelection.clear()
-  }, 500)
 }
 
-const handleCancel = () => {
-  if (isDeleting.value) return
-
-  // Reset state
+const resetChoices = () => {
+  isDeleting.value = false
   fileAction.value = 'delete'
   kbCategories.value = ''
   extractText.value = true
   sharedPath.value = ''
   factSelection.clear()
+}
 
+// No timed reset: after a refusal a second click must repeat the choice, not fall back to deleting (#24161).
+watch(() => props.failures, () => {
+  isDeleting.value = false
+})
+// The parent closes the dialog on success.
+watch(() => props.visible, (visible) => {
+  if (!visible) resetChoices()
+})
+
+const handleCancel = () => {
+  if (isDeleting.value) return
+
+  resetChoices()
   emit('cancel')
 }
 </script>

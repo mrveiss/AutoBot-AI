@@ -4,6 +4,7 @@ import { getBackendUrl, getApiBase } from '@/config/ssot-config'
 import { HttpError } from '@autobot/ui'
 import type { ChatListEntry } from './sessionDates'
 import { fetchChatList } from './sessionList'
+import appConfig from '@/config/AppConfig.js'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
@@ -415,18 +416,13 @@ export class ChatRepository {
     fileOptions?: Record<string, unknown>
   ): Promise<unknown> {
     try {
-      const params: Record<string, string> = {}
-
-      if (fileAction) {
-        params.file_action = fileAction
-      }
-
-      if (fileOptions) {
-        params.file_options = JSON.stringify(fileOptions)
-      }
-
-      const response = await this.delete(`${getApiBase()}/chat/sessions/${chatId}`, { params })
-      return response.data || response
+      // Files are moved before the chat is deleted, so allow as long as an upload may take (#24161).
+      const moves = fileAction?.startsWith('transfer')
+      return await apiClient.call('delete', '/api/chat/sessions/{session_id}', {
+        path: { session_id: chatId },
+        query: { file_action: fileAction, file_options: fileOptions && JSON.stringify(fileOptions) },
+        timeout: moves ? appConfig.getTimeout('upload') : ChatRepository.REQUEST_TIMEOUT_MS,
+      })
     } catch (error: unknown) {
       logger.error('Failed to delete chat:', error)
       throw error
@@ -607,10 +603,6 @@ export class ChatRepository {
 
   private post<T = unknown>(url: string, data?: unknown, config?: RequestConfig): Promise<ApiResponse<T>> {
     return this._request<T>('POST', url, data, config)
-  }
-
-  private delete<T = unknown>(url: string, config?: RequestConfig): Promise<ApiResponse<T>> {
-    return this._request<T>('DELETE', url, undefined, config)
   }
 
   private put<T = unknown>(url: string, data?: unknown, config?: RequestConfig): Promise<ApiResponse<T>> {
