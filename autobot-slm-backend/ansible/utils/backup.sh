@@ -392,7 +392,8 @@ ENVIRONMENT:
   AUTOBOT_BASE_DIR    Deployed install root when it differs from inventory/group_vars/all.yml
 
 BACKEND DATA:
-  The folders are read from the backend's .env file. The backend's keys
+  The data folder is read from the backend's .env file; data/ beside the
+  backend's code (chats and some databases) is copied too. The keys in them
   (service-keys/ and secrets.key) are never copied: keep secrets.key somewhere
   else, without it the stored secrets in the backup cannot be read.
 
@@ -410,6 +411,12 @@ main() {
         show_usage
         exit 1
     fi
+
+    # Read first: the backup starts as soon as its own option is reached, and --compress is written after it.
+    local argument
+    for argument in "$@"; do
+        [[ "$argument" != "--compress" ]] || export COMPRESS_BACKUP=true
+    done
 
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -439,9 +446,7 @@ main() {
                 backup_dir=$(create_backup_dir "data")
                 backup_app_data "$backup_dir"
                 ;;
-            --compress)
-                export COMPRESS_BACKUP=true
-                ;;
+            --compress) ;; # read above
             --cleanup)
                 shift
                 cleanup_backups "${1:-30}"

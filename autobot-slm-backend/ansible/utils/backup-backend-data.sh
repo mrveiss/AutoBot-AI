@@ -2,35 +2,38 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
 #
-# The backend's part of backup.sh (#24204): everything the backend keeps in its data folder, in a copy that only
+# The backend's part of backup.sh (#24204): everything the backend keeps in its data folders, in a copy that only
 # its owner can read. Sourced by backup.sh, which provides ANSIBLE_DIR, _INSTALL_ROOT, BACKEND_HOST, AIML_HOST and
 # log().
 
 # The host's own settings; the backend also resolves a relative path in them against this folder.
 _BACKEND_DIR="$_INSTALL_ROOT/autobot-backend"
 _BACKEND_ENV_FILE="$_BACKEND_DIR/.env"
+# Chats and some databases have relative paths (data/chats), so they are here and not in the data folder.
+_BACKEND_CODE_DATA_DIR="$_BACKEND_DIR/data"
 # The data folder of a host whose settings name none.
 _BACKEND_DATA_DIR="$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1], encoding="utf-8"))["backend_data_dir"])' "$ANSIBLE_DIR/roles/backend/defaults/main.yml")"
 
 # Decided in #24204: no key is copied. A backup that held secrets.db together with its key would hand every stored
 # secret to whoever gets the backup. The sign-in key is made again; secrets.key must be kept somewhere else.
-_BACKEND_KEYS=(service-keys secrets.key)
-# Made again by the programs that use them.
-_BACKEND_RECREATED=(.cache media-work playwright-browsers celerybeat-schedule celerybeat-schedule-shm celerybeat-schedule-wal transcriber.lock)
+_BACKEND_KEYS=(service-keys secrets.key security/sso_keys)
+# Made again by the programs that use them. A core file is the memory of a process, keys included.
+_BACKEND_RECREATED=(cores .cache media-work playwright-browsers celerybeat-schedule celerybeat-schedule-shm celerybeat-schedule-wal transcriber.lock)
 # Files of users: copied as they are, never opened, whatever they contain.
-_BACKEND_USER_FILES=(conversation_files workspaces file_manager_root)
+_BACKEND_USER_FILES=(conversation_files workspaces file_manager_root sandbox_files_root)
 
 # Prints the settings that say where the backend keeps its data, and no other line of the file.
 _backend_settings() {
     local file
     printf -v file '%q' "$_BACKEND_ENV_FILE"
-    ssh "autobot@$BACKEND_HOST" "grep -E '^(AUTOBOT_DATA_DIR|AUTOBOT_DB_PATH|AUTOBOT_STORAGE_DIR|AUTOBOT_WORKSPACES_DIR)=' $file || [ \$? -eq 1 ]"
+    ssh "autobot@$BACKEND_HOST" "grep -E '^[[:space:]]*(export[[:space:]]+)?(AUTOBOT_DATA_DIR|AUTOBOT_DB_PATH|AUTOBOT_STORAGE_DIR|AUTOBOT_WORKSPACES_DIR)[[:space:]]*=' $file || [ \$? -eq 1 ]"
 }
 
 # Prints the path that setting $2 holds in the settings $1, made absolute; nothing when it is not set.
 _backend_setting() {
     local value
-    value=$(sed -n "s/^$2=//p" <<<"$1" | tail -n 1)
+    value=$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$2[[:space:]]*=[[:space:]]*//p" <<<"$1" | tail -n 1)
+    value="${value%"${value##*[![:space:]]}"}"
     value="${value%\"}"
     value="${value#\"}"
     value="${value%\'}"
@@ -42,16 +45,17 @@ _backend_setting() {
     esac
 }
 
-# Looks through the backend folder $1 without its entries $2... and prints a line for each file that needs care:
-# "database PATH" for a SQLite file, told by its first bytes and not by its name, and "link PATH" for a link that
-# leaves the folder. Fails when the folder cannot be read.
+# Looks through the backend folder $1 and prints a line for each file that needs care: "database PATH" for a SQLite
+# file, told by its first bytes and not by its name, and "link PATH" for a link that leaves the folder. Of the entries
+# $2 (separated by commas) only the entry itself is looked at, and the entries $3... are not looked at at all.
+# Fails when the folder cannot be read.
 _remote_special_files() {
     local arguments
     printf -v arguments ' %q' "$@"
     ssh "autobot@$BACKEND_HOST" "python3 -$arguments" <<'PY'
 import os, sys
 
-root, left_out = sys.argv[1], set(sys.argv[2:])
+root, not_opened, left_out = sys.argv[1], set(sys.argv[2].split(",")), set(sys.argv[3:])
 inside = os.path.join(os.path.realpath(root), "")
 
 
@@ -68,7 +72,10 @@ for folder, folders, files in os.walk(root, onerror=stop_at_the_root):
     if folder == root:
         folders[:] = [name for name in folders if name not in left_out]
         files = [name for name in files if name not in left_out]
-    for path in (os.path.join(folder, name) for name in folders + files):
+    found = [os.path.join(folder, name) for name in folders + files]
+    if folder == root:
+        folders[:] = [name for name in folders if name not in not_opened]
+    for path in found:
         if os.path.islink(path):
             if not os.path.realpath(path).startswith(inside):
                 say(b"link", path)
@@ -148,6 +155,15 @@ backup_backend_database() {
     fi
 }
 
+# Prints the rsync pattern that matches the path $1 only: in a pattern *, ? and [ stand for other characters.
+_rsync_pattern() {
+    if [[ "$1" == *[*?[]* ]]; then
+        sed 's/[][*?\\]/\\&/g' <<<"$1"
+    else
+        echo "$1"
+    fi
+}
+
 # Copies the files of the backend folder $1 into the local folder $2, with the rsync options $3...
 _copy_backend_files() {
     local source="$1" target="$2" status=0
@@ -161,13 +177,18 @@ _copy_backend_files() {
     return 1
 }
 
-# Copies the backend's data folder $1 into the local folder $2.
+# Copies the backend's data folder $1 into the local folder $2. $3 is the database the settings name, if they do: in a
+# folder of users, where no file is opened, it is known by that name only.
 _backup_backend_folder() {
-    local source="$1" target="$2" special kind name failed=0
+    local source="$1" target="$2" database="$3" special kind name pattern not_opened failed=0
     local -a left_out=("${_BACKEND_KEYS[@]}" "${_BACKEND_RECREATED[@]}") excludes=()
-    # On one machine the models are in this folder too, and backup_models copies them.
-    [[ "$BACKEND_HOST" != "$AIML_HOST" ]] || left_out+=(models)
-    if ! special=$(_remote_special_files "$source" "${left_out[@]}" "${_BACKEND_USER_FILES[@]}"); then
+    # On one machine the models are in the default folder too, and backup_models copies them from there.
+    if [[ "$BACKEND_HOST" == "$AIML_HOST" && "$source" == "$_BACKEND_DATA_DIR" ]]; then
+        left_out+=(models)
+        log "INFO" "$source/models is not copied with the data: --models and --full copy it"
+    fi
+    not_opened=$(IFS=,; echo "${_BACKEND_USER_FILES[*]}")
+    if ! special=$(_remote_special_files "$source" "$not_opened" "${left_out[@]}"); then
         log "ERROR" "❌ The backend's data folder $source was not found or cannot be read"
         return 1
     fi
@@ -175,13 +196,17 @@ _backup_backend_folder() {
     for name in "${left_out[@]}"; do
         excludes+=("--exclude=/$name")
     done
+    for name in "${_BACKEND_USER_FILES[@]}"; do
+        [[ "$database" != "$source/$name"/* ]] || special+=$'\n'"database ${database#"$source"/}"
+    done
     # The databases first: every file they list is then already on disk when the files are copied.
     while IFS=' ' read -r kind name; do
         case "$kind" in
             "") ;;
             database)
                 backup_backend_database "$source/$name" "$target/$name" || failed=1
-                excludes+=("--exclude=/$name" "--exclude=/$name-wal" "--exclude=/$name-shm" "--exclude=/$name-journal")
+                pattern=$(_rsync_pattern "/$name")
+                excludes+=("--exclude=$pattern" "--exclude=$pattern-wal" "--exclude=$pattern-shm" "--exclude=$pattern-journal")
                 ;;
             link)
                 log "ERROR" "❌ $source/$name is a link to another place; what it points to is not in this backup"
@@ -197,31 +222,58 @@ _backup_backend_folder() {
     return "$failed"
 }
 
+# True when the path $1 is one of the folders $2... or lies inside one.
+_lies_in() {
+    local path="$1" folder
+    shift
+    for folder in "$@"; do
+        [[ "$path/" != "$folder"/* ]] || return 0
+    done
+    return 1
+}
+
+# Copies to $1 what the settings $2 place outside the folders $3..., which are copied already.
+_backup_backend_places_outside() {
+    local out="$1" settings="$2" place path folder failed=0
+    shift 2
+    for place in AUTOBOT_STORAGE_DIR:conversation_files AUTOBOT_WORKSPACES_DIR:workspaces; do
+        path=$(_backend_setting "$settings" "${place%%:*}")
+        [[ -n "$path" ]] && ! _lies_in "$path" "$@" || continue
+        for folder in "$@"; do
+            if _lies_in "$folder" "$path"; then
+                log "ERROR" "❌ ${place%%:*} is $path, which holds a data folder and its keys; it is not copied"
+                failed=1
+                continue 2
+            fi
+        done
+        _copy_backend_files "$path" "$out/backend-${place##*:}" || failed=1
+    done
+    path=$(_backend_setting "$settings" AUTOBOT_DB_PATH)
+    if [[ -n "$path" ]] && ! _lies_in "$path" "$@"; then
+        backup_backend_database "$path" "$out/backend-database/conversation_files.db" || failed=1
+    fi
+    return "$failed"
+}
+
 # Copies the backend's data into folders under $1; non-zero unless all of it is there.
 backup_backend_data() {
-    local out="$1" settings data_dir place folder failed=0
+    local out="$1" settings data_dir database failed=0
     if ! settings=$(_backend_settings); then
-        log "ERROR" "❌ Could not read $_BACKEND_ENV_FILE on the backend; copying the default data folder only"
+        log "ERROR" "❌ Could not read $_BACKEND_ENV_FILE on the backend; copying the default data folders only"
         settings=""
         failed=1
     fi
 
     data_dir=$(_backend_setting "$settings" AUTOBOT_DATA_DIR)
     data_dir="${data_dir:-$_BACKEND_DATA_DIR}"
-    _backup_backend_folder "$data_dir" "$out/backend" || failed=1
-
-    # Each of these has a setting of its own and can lie outside the data folder.
-    for place in AUTOBOT_STORAGE_DIR:conversation_files AUTOBOT_WORKSPACES_DIR:workspaces; do
-        folder=$(_backend_setting "$settings" "${place%%:*}")
-        [[ -n "$folder" && "$folder" != "$data_dir"/* ]] || continue
-        _copy_backend_files "$folder" "$out/backend-${place##*:}" || failed=1
-    done
-    folder=$(_backend_setting "$settings" AUTOBOT_DB_PATH)
-    if [[ -n "$folder" && "$folder" != "$data_dir"/* ]]; then
-        backup_backend_database "$folder" "$out/backend-database/conversation_files.db" || failed=1
+    database=$(_backend_setting "$settings" AUTOBOT_DB_PATH)
+    _backup_backend_folder "$data_dir" "$out/backend" "$database" || failed=1
+    if ! _lies_in "$_BACKEND_CODE_DATA_DIR" "$data_dir"; then
+        _backup_backend_folder "$_BACKEND_CODE_DATA_DIR" "$out/backend-code-data" "$database" || failed=1
     fi
+    _backup_backend_places_outside "$out" "$settings" "$data_dir" "$_BACKEND_CODE_DATA_DIR" || failed=1
 
     log "INFO" "Not in this backup: the backend's keys (${_BACKEND_KEYS[*]}). Keep a copy of secrets.key somewhere else"
-    [[ "$failed" -ne 0 ]] || log "INFO" "✅ Backend data backup completed from $data_dir"
+    [[ "$failed" -ne 0 ]] || log "INFO" "✅ Backend data backup completed from $data_dir and $_BACKEND_CODE_DATA_DIR"
     return "$failed"
 }
