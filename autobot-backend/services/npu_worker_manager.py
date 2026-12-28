@@ -36,6 +36,7 @@ from models.npu_models import (
     WorkerTestResult,
 )
 from npu_integration import NPUWorkerClient
+from services.npu_worker_status import status_of_an_answer
 from utils.async_initializable import AsyncInitializable
 
 logger = get_logger(__name__)
@@ -727,7 +728,7 @@ class NPUWorkerManager(AsyncInitializable):
             )
 
             # Build status from health data
-            status = self._build_healthy_status(worker_id, health_data)
+            status = status_of_an_answer(worker_id, health_data)
             await self._store_and_emit_status(worker_id, status, prev_status_value)
 
             # Issue #699: Reset backoff on successful health check
@@ -763,18 +764,6 @@ class NPUWorkerManager(AsyncInitializable):
 
             # Issue #699: Apply exponential backoff for consecutive failures
             self._record_worker_failure(worker_id)
-
-    def _build_healthy_status(self, worker_id: str, health_data: Dict[str, Any]) -> NPUWorkerStatus:
-        """Build worker status from health check data (Issue #665: extracted helper)."""
-        return NPUWorkerStatus(
-            id=worker_id,
-            status=(WorkerStatus.ONLINE if health_data.get("status") == "healthy" else WorkerStatus.ERROR),
-            current_load=health_data.get("current_load", 0),
-            total_tasks_completed=health_data.get("total_tasks", 0),
-            uptime_seconds=health_data.get("uptime_seconds", 0.0),
-            last_heartbeat=now_utc(),
-            error_message=(health_data.get("error") if health_data.get("status") != "healthy" else None),
-        )
 
     async def _store_and_emit_status(
         self,

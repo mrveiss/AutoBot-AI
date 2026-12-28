@@ -150,7 +150,7 @@ class HardwarePerformanceMonitor:
             # into an empty result.
             async with get_http_client().tracked_request(
                 "GET",
-                f"http://{ssot_config.vm.npu}:{ssot_config.port.npu}/stats",
+                f"http://{ssot_config.vm.npu}:{ssot_config.port.npu}/health",
                 timeout=timeout,
                 suppress_error_log=True,
             ) as response:

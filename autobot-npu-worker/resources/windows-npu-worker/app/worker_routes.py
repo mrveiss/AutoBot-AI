@@ -60,8 +60,7 @@ class WorkerRoutesMixin:
 
         @self.app.get("/health")
         async def health_check():
-            """Health check with NPU metrics"""
-            npu_metrics = await self.get_npu_metrics()
+            """Readiness, and what this worker measured (``autobot_shared/npu_worker_report.py`` has the names)."""
             stats = await self.task_stats.get_all()
             ready = not self._preload_failed or bool(self.loaded_models)
 
@@ -72,8 +71,9 @@ class WorkerRoutesMixin:
                 "port": config.get("service", {}).get("port", DEFAULT_PORT),
                 "npu_available": self.npu_available,
                 "loaded_models": list(self.loaded_models.keys()),
+                "device": self.device_in_use(),
+                "measured": await self.measured(),
                 "stats": stats,
-                "npu_metrics": npu_metrics,
                 "optimization_config": self.npu_optimization,
                 "timestamp": datetime.now().isoformat(),
                 "paired": self.pairing_status.get("paired", False),
@@ -94,11 +94,11 @@ class WorkerRoutesMixin:
                 "worker_id": self.worker_id,
                 "platform": "windows",
                 "uptime_seconds": time.time() - self.start_time,
-                "npu_status": await self.get_npu_status(),
+                "measured": await self.measured(),
                 "task_stats": stats,
                 "loaded_models": {
                     name: {
-                        "size_mb": info.get("size_mb", 0),
+                        "estimated_size_mb": info.get("size_mb", 0),
                         "load_time": info.get("load_time", "unknown"),
                         "last_used": info.get("last_used", "never"),
                         "optimized_for_npu": info.get("optimized_for_npu", False),
@@ -212,7 +212,8 @@ class WorkerRoutesMixin:
         task_id = str(uuid.uuid4())
         try:
             start_time = time.time()
-            result = await self.process_task(task_id, request.dict())
+            async with self.task_stats.task():
+                result = await self.process_task(task_id, request.dict())
             processing_time = (time.time() - start_time) * 1000
 
             return NPUTaskResponse(
@@ -220,7 +221,6 @@ class WorkerRoutesMixin:
                 status="completed",
                 result=result,
                 processing_time_ms=processing_time,
-                npu_utilization_percent=await self.get_npu_utilization(),
             )
         except Exception as e:
             logger.error(f"Inference failed for task {task_id}: {e}")
@@ -240,9 +240,10 @@ class WorkerRoutesMixin:
         """
         try:
             start_time = time.time()
-            embeddings, mock = await self._generate_npu_embeddings_with_origin(
-                texts, model_name, use_cache, optimization_level
-            )
+            async with self.task_stats.task():
+                embeddings, mock = await self._generate_npu_embeddings_with_origin(
+                    texts, model_name, use_cache, optimization_level
+                )
             processing_time = (time.time() - start_time) * 1000
 
             model_info = self.loaded_models.get(model_name, {})
@@ -274,13 +275,14 @@ class WorkerRoutesMixin:
         """Handle POST /search/semantic — perform semantic similarity search."""
         try:
             start_time = time.time()
-            results = await self.perform_semantic_search(
-                query_text,
-                document_embeddings,
-                document_metadata,
-                top_k,
-                similarity_threshold,
-            )
+            async with self.task_stats.task():
+                results = await self.perform_semantic_search(
+                    query_text,
+                    document_embeddings,
+                    document_metadata,
+                    top_k,
+                    similarity_threshold,
+                )
             processing_time = (time.time() - start_time) * 1000
 
             return {

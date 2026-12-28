@@ -4,6 +4,7 @@
 # Author: mrveiss
 """An NPU figure the worker did not report is absent, and nothing is concluded from it (#24111)."""
 
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -47,15 +48,40 @@ async def test_a_worker_that_does_not_answer_gives_no_figure(collect):
 
 @both
 async def test_only_the_figure_the_worker_leaves_out_is_absent(collect):
-    metrics = await collect({"utilization_percent": 0, "inference_count": 7, "thermal_state": "throttling"})
+    measured = {"utilization_percent": 0, "inference_count": 7, "thermal_state": "throttling"}
+    metrics = await collect({"measured": measured})
 
     assert (metrics.utilization_percent, metrics.inference_count, metrics.thermal_state) == (0, 7, "throttling")
     assert (metrics.acceleration_ratio, metrics.power_efficiency_rating) == (None, None)
 
 
+async def test_both_ask_the_route_that_every_worker_has():
+    asked: list[str] = []
+
+    @asynccontextmanager
+    async def _answer(url: str):
+        asked.append(url)
+        yield MagicMock(status=200, json=AsyncMock(return_value={"measured": {"inference_count": 7}}))
+
+    client = MagicMock()
+    client.get = AsyncMock(side_effect=lambda url, **_: _answer(url))
+    client.tracked_request = lambda _method, url, **_: _answer(url)
+    with patch.object(HardwarePerformanceMonitor, "_initialize_redis"):
+        monitor = HardwarePerformanceMonitor()
+
+    with patch("utils.performance_monitoring.collectors.get_http_client", return_value=client):
+        by_the_collector = await NPUCollector(npu_available=True)._get_worker_stats()
+    with patch("utils.hardware_metrics.get_http_client", return_value=client):
+        by_the_monitor = await monitor._get_npu_worker_stats()
+
+    # The container worker has no /stats, and the figures are in /health on both.
+    assert [url.rsplit("/", 1)[1] for url in asked] == ["health", "health"]
+    assert by_the_collector == by_the_monitor == {"measured": {"inference_count": 7}}
+
+
 @pytest.mark.parametrize("value", ["12", True, None, float("nan"), {}])
 def test_what_is_not_a_number_is_not_a_figure(value):
-    assert npu_metric_fields({"acceleration_ratio": value})["acceleration_ratio"] is None
+    assert npu_metric_fields({"measured": {"acceleration_ratio": value}})["acceleration_ratio"] is None
 
 
 def _metrics(**figures) -> NPUMetrics:
@@ -64,7 +90,7 @@ def _metrics(**figures) -> NPUMetrics:
         hardware_detected=True,
         driver_available=True,
         openvino_support=True,
-        **npu_metric_fields(figures),
+        **npu_metric_fields({"measured": figures}),
     )
 
 

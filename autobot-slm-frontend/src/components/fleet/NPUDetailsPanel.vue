@@ -19,6 +19,8 @@ import { useFleetStore } from '@/stores/fleet'
 import type { SLMNode, NPUNodeStatus, NPUWorkerMetrics, NPUWorkerConfig } from '@/types/slm'
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import { errorText } from '@/utils/errorText'
+import { useFigureText } from '@/composables/useFigureText'
+import NPUUsageBar from './NPUUsageBar.vue'
 
 const props = defineProps<{
   node: SLMNode
@@ -86,10 +88,19 @@ const lastHealthCheck = computed(() => {
 const availableModels = computed(() => props.npuStatus?.capabilities?.models ?? [])
 const loadedModels = computed(() => props.npuStatus?.loadedModels ?? [])
 
+const shown = useFigureText()
+
 const memoryPercent = computed(() => {
-  if (!liveMetrics.value || !liveMetrics.value.memory_total_gb) return 0
-  return Math.round((liveMetrics.value.memory_used_gb / liveMetrics.value.memory_total_gb) * 100)
+  const used = liveMetrics.value?.memory_used_gb
+  const total = liveMetrics.value?.memory_total_gb
+  return total && typeof used === 'number' ? (used / total) * 100 : null
 })
+
+const memoryText = computed(() =>
+  memoryPercent.value === null
+    ? shown(null)
+    : `${shown(liveMetrics.value?.memory_used_gb, 1)} / ${shown(liveMetrics.value?.memory_total_gb, 1, ' GB')}`
+)
 
 const tempColor = computed(() => {
   const t = liveMetrics.value?.temperature_celsius
@@ -146,10 +157,9 @@ async function refreshStatus(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    await Promise.all([
-      fleetStore.fetchNpuStatus(props.node.node_id),
-      loadLiveMetrics(loadToken),
-    ])
+    // Asks the worker again: reading the status alone would show what the last detection stored.
+    await Promise.all([fleetStore.triggerNpuDetection(props.node.node_id), loadLiveMetrics(loadToken)])
+    await fleetStore.fetchNpuStatus(props.node.node_id)
   } catch (e) {
     error.value = e instanceof Error ? e.message : translate('fleet.nPUDetailsPanel.failedToRefreshNpuStatus')
   } finally {
@@ -207,13 +217,13 @@ watch(
           <div class="flex justify-between">
             <dt class="text-sm text-autobot-text-tertiary">{{ $t('fleet.nPUDetailsPanel.memory') }}</dt>
             <dd class="text-sm font-medium text-autobot-text-primary">
-              {{ npuStatus?.capabilities?.memoryGB ?? $t('fleet.nPUDetailsPanel.notAvailable') }} GB
+              {{ shown(npuStatus?.capabilities?.memoryGB, 1, ' GB') }}
             </dd>
           </div>
           <div class="flex justify-between">
             <dt class="text-sm text-autobot-text-tertiary">{{ $t('fleet.nPUDetailsPanel.maxConcurrent') }}</dt>
             <dd class="text-sm font-medium text-autobot-text-primary">
-              {{ npuStatus?.capabilities?.maxConcurrent ?? $t('fleet.nPUDetailsPanel.notAvailable') }}
+              {{ shown(npuStatus?.capabilities?.maxConcurrent) }}
             </dd>
           </div>
           <div class="flex justify-between">
@@ -237,60 +247,44 @@ watch(
         <h3 class="text-sm font-medium text-autobot-text-secondary mb-3">{{ $t('fleet.nPUDetailsPanel.liveMetrics') }}</h3>
         <div class="grid grid-cols-2 gap-3">
           <div class="text-center p-2 bg-autobot-bg-tertiary rounded-sm border border-autobot-border-subtle">
-            <p class="text-lg font-semibold text-autobot-text-primary">{{ liveMetrics.inference_count }}</p>
+            <p class="text-lg font-semibold text-autobot-text-primary">{{ shown(liveMetrics.inference_count) }}</p>
             <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUDetailsPanel.inferences') }}</p>
           </div>
           <div class="text-center p-2 bg-autobot-bg-tertiary rounded-sm border border-autobot-border-subtle">
-            <p class="text-lg font-semibold text-autobot-text-primary">{{ liveMetrics.avg_latency_ms.toFixed(1) }}ms</p>
+            <p class="text-lg font-semibold text-autobot-text-primary">{{ shown(liveMetrics.avg_latency_ms, 1, ' ms') }}</p>
             <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUDetailsPanel.avgLatency') }}</p>
           </div>
           <div class="text-center p-2 bg-autobot-bg-tertiary rounded-sm border border-autobot-border-subtle">
-            <p class="text-lg font-semibold text-autobot-text-primary">{{ liveMetrics.throughput_rps.toFixed(1) }}</p>
+            <p class="text-lg font-semibold text-autobot-text-primary">{{ shown(liveMetrics.throughput_rps, 1) }}</p>
             <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUDetailsPanel.throughputReqS') }}</p>
           </div>
           <div class="text-center p-2 bg-autobot-bg-tertiary rounded-sm border border-autobot-border-subtle">
             <p class="text-lg font-semibold" :class="tempColor">
-              {{ liveMetrics.temperature_celsius != null ? `${liveMetrics.temperature_celsius}°C` : $t('fleet.nPUDetailsPanel.notAvailable') }}
+              {{ shown(liveMetrics.temperature_celsius, 1, '°C') }}
             </p>
             <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUDetailsPanel.temperature') }}</p>
           </div>
         </div>
 
-        <!-- Memory bar -->
-        <div class="mt-3">
-          <div class="flex justify-between text-xs text-autobot-text-tertiary mb-1">
-            <span>{{ $t('fleet.nPUDetailsPanel.memory') }}</span>
-            <span>{{ liveMetrics.memory_used_gb.toFixed(1) }} / {{ liveMetrics.memory_total_gb.toFixed(1) }} GB</span>
-          </div>
-          <div class="w-full h-2 bg-autobot-bg-active rounded-full overflow-hidden">
-            <div
-              class="h-full bg-autobot-primary transition-all"
-              :style="{ width: `${memoryPercent}%` }"
-            />
-          </div>
-        </div>
+        <NPUUsageBar
+          class="mt-3"
+          :label="$t('fleet.nPUDetailsPanel.memory')"
+          :text="memoryText"
+          :percent="memoryPercent"
+        />
 
         <!-- Error count -->
-        <div v-if="liveMetrics.error_count > 0" class="mt-3 text-xs text-autobot-error">{{ $t('fleet.nPUDetailsPanel.value0ErrorsRecorded', { value0: liveMetrics.error_count }) }}</div>
+        <div v-if="liveMetrics.error_count" class="mt-3 text-xs text-autobot-error">{{ $t('fleet.nPUDetailsPanel.value0ErrorsRecorded', { value0: liveMetrics.error_count }) }}</div>
       </div>
 
       <!-- Utilization -->
       <div>
-        <h3 class="text-sm font-medium text-autobot-text-secondary mb-3">{{ $t('fleet.nPUDetailsPanel.currentUtilization') }}</h3>
-        <div class="flex items-center gap-4">
-          <div class="flex-1">
-            <div class="w-full h-4 bg-autobot-bg-active rounded-full overflow-hidden">
-              <div
-                class="h-full bg-autobot-primary transition-all"
-                :style="{ width: `${npuStatus?.capabilities?.utilization ?? 0}%` }"
-              />
-            </div>
-          </div>
-          <span class="text-lg font-semibold text-autobot-text-primary">
-            {{ npuStatus?.capabilities?.utilization ?? 0 }}%
-          </span>
-        </div>
-        <p class="text-xs text-autobot-text-tertiary mt-2">{{ $t('fleet.nPUDetailsPanel.queueDepthValue0Requests', { value0: npuStatus?.queueDepth ?? 0 }) }}</p>
+        <NPUUsageBar
+          :label="$t('fleet.nPUDetailsPanel.currentUtilization')"
+          :text="shown(liveMetrics?.utilization, 1, '%')"
+          :percent="liveMetrics?.utilization"
+        />
+        <p class="text-xs text-autobot-text-tertiary mt-2">{{ $t('fleet.nPUDetailsPanel.queueDepthValue0', { value0: shown(liveMetrics?.queue_depth) }) }}</p>
       </div>
 
       <!-- Available Models with Assignment (Issue #590) -->

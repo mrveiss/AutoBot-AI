@@ -251,7 +251,7 @@ describe('useFleetMetrics GPU state and recommendations (#15226)', () => {
   const noFigures = { utilization_percent: null, acceleration_ratio: null, inference_count: null }
 
   it.each([
-    ['a detected worker', [{ detectionStatus: 'completed' }, { detectionStatus: 'failed' }], true],
+    ['a detected worker', [{ detectionStatus: 'detected' }, { detectionStatus: 'failed' }], true],
     ['no worker detected yet', [{ detectionStatus: 'pending' }], null],
     ['no node with an NPU worker', [], false],
   ])('reports no NPU figure the route does not give: %s', async (_case, nodes, available) => {

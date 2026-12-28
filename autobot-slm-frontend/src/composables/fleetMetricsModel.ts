@@ -95,15 +95,8 @@ export interface PerformanceOverview {
   timestamp: string
 }
 
-export interface NPUFleetMetrics {
-  total_npu_nodes: number
-  online_npu_nodes: number
-  total_workers: number
-  active_workers: number
-  avg_utilization_percent: number
-  total_inferences: number
-  avg_inference_time_ms: number
-}
+/** The answer of `/npu/metrics`; its one declaration is in the types of the API. */
+export type { NPUFleetMetrics } from '@/types/slm'
 
 /**
  * Transport-local wire shapes for the four endpoints whose responses this
@@ -142,10 +135,10 @@ export interface NpuNodesWire {
   nodes?: { detectionStatus?: string }[]
 }
 
-/** Mean of the values a tool could read; 0 only when it read none of them. */
-function meanOfKnown(values: (number | null | undefined)[]): number {
-  const known = values.filter((value): value is number => value != null)
-  return known.length ? known.reduce((sum, value) => sum + value, 0) / known.length : 0
+/** The mean of the figures that were reported, or null when none was. */
+export function meanOfReported(values: (number | null | undefined)[]): number | null {
+  const reported = values.filter((value): value is number => value != null)
+  return reported.length ? reported.reduce((sum, value) => sum + value, 0) / reported.length : null
 }
 
 /**
@@ -159,7 +152,7 @@ export function summariseGpus(nodes: GPUNodeStatus[]): GPUMetrics | null {
   const total = devices.reduce((sum, device) => sum + (device.memory_total_mb ?? 0), 0)
   return {
     available: true,
-    utilization_percent: meanOfKnown(devices.map((device) => device.utilization_percent)),
+    utilization_percent: meanOfReported(devices.map((device) => device.utilization_percent)) ?? 0,
     memory_utilization_percent: total ? (used / total) * 100 : 0,
     temperature_celsius: Math.max(0, ...devices.map((device) => device.temperature_celsius ?? 0)),
     power_watts: devices.reduce((sum, device) => sum + (device.power_watts ?? 0), 0),
@@ -174,7 +167,7 @@ export function summariseGpus(nodes: GPUNodeStatus[]): GPUMetrics | null {
  * worker was detected yet.
  */
 export function summariseNpus(nodes: { detectionStatus?: string }[] | null): NPUMetrics {
-  const detected = nodes?.some((node) => node.detectionStatus === 'completed')
+  const detected = nodes?.some((node) => node.detectionStatus === 'detected')
   return {
     available: nodes?.length === 0 ? false : detected || null,
     utilization_percent: null,

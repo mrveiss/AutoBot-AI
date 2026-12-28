@@ -82,7 +82,7 @@ class NPUCollector:
 
             http_client = get_http_client()
             async with await http_client.get(
-                f"http://{npu_host}:{npu_port}/stats",
+                f"http://{npu_host}:{npu_port}/health",
                 timeout=aiohttp.ClientTimeout(total=5.0),
             ) as response:
                 if response.status == 200:

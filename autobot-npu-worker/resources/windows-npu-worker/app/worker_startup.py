@@ -139,11 +139,7 @@ class WorkerStartupMixin:
             self.telemetry_client = await get_telemetry_client(config)
 
             if self.telemetry_client:
-                # Update initial metrics
-                self.telemetry_client.update_metrics(
-                    npu_available=self.npu_available,
-                    loaded_models=list(self.loaded_models.keys()),
-                )
+                self.telemetry_client.report_from(self.heartbeat_figures)
 
                 # Start telemetry loop
                 await self.telemetry_client.start()
