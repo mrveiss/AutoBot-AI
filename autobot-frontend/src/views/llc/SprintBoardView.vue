@@ -136,6 +136,7 @@
       @close="detailItem = null"
       @updated="onItemUpdated"
     />
+    <HandoffModal v-if="reviewDialog" v-bind="reviewDialog" />
   </div>
 </template>
 
@@ -147,6 +148,8 @@ import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { useWorkItemLabels } from '@/composables/useWorkItemLabels'
 import WorkItemDetail from './WorkItemDetail.vue'
+import { useReviewDrop, type BoardColumn } from '@/composables/llc/useReviewDrop'
+import HandoffModal from '@/components/llc/HandoffModal.vue'
 import WorkItemBadge from '@/components/llc/WorkItemBadge.vue'
 import { useLiveEvents } from '@/composables/useLiveEvents'
 import { createDateFormatter } from '@/utils/formatHelpers'
@@ -166,14 +169,6 @@ const CHART_H = 100
 
 import type { BoardCard, WorkItem, WorkItemSummary } from './workItemTypes'
 
-interface BoardColumn {
-  id: string
-  // GH#13993: the board endpoint (`_board_response` in llc/api/boards.py) emits
-  // `name`/`status_filter`, never `title`/`status_mapping`. The old names
-  // rendered a blank header on every column.
-  name: string
-  status_filter: string[]
-}
 
 interface Sprint {
   id: string
@@ -212,6 +207,7 @@ const detailItem = ref<WorkItem | null>(null)
 const detailLoading = ref(false)
 const detailError = ref<string | null>(null)
 const draggedItem = ref<BoardCard | null>(null)
+const { reviewDialog, takeReviewDrop } = useReviewDrop(companyId, fetchBoard)
 
 const burndownPoints = computed(() => {
   if (!burndown.value.length) return ''
@@ -293,6 +289,8 @@ async function onDrop(colId: string) {
   if (!draggedItem.value || draggedItem.value.column_id === colId) return
   const item = draggedItem.value
   draggedItem.value = null
+  const target = columns.value.find(c => c.id === colId)
+  if (takeReviewDrop(target, item.id, itemsByColumn(colId).length)) return // #21645
   const prevCol = item.column_id
   item.column_id = colId
   try {
