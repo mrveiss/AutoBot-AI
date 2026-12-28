@@ -115,9 +115,12 @@ def test_cuda_torch_install_is_gated_on_gpu_only() -> None:
     decision = _task_named("Decide whether the CUDA torch install is needed")["ansible.builtin.set_fact"]
     needed = " ".join(decision["gpu_torch_needed"].split())
     assert "backend_gpu_available | bool" in needed
+    # vLLM, switched on or found in the venv, holds back the update only: the whole refusal is under the update flag.
+    vllm = "(backend_vllm_enabled | bool or 'vllm installed' in _gpu_torch_before.stdout)"
     assert (
-        "not (gpu_torch_update | bool and backend_vllm_enabled | bool)" in needed
+        f"and not (gpu_torch_update | bool and {vllm})" in needed
     ), "a provision must install CUDA torch with or without vLLM (#15162); only the update leaves a vLLM host alone"
+    assert needed.count("vllm") == 2, "vLLM is named outside the update-only refusal"
 
 
 def test_vllm_install_still_requires_both_flags() -> None:
