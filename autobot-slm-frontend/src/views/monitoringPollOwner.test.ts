@@ -74,7 +74,8 @@ describe('monitoring routes poll once and show one paused notice (#19851)', () =
     wrapper = null
     fetchMock = vi.fn(async (url: unknown) => {
       if (down && String(url).includes(down)) throw new TypeError('network down')
-      return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+      const body = String(url).includes('/api/search') ? [{ uid: 'autobot-system', title: 'System' }] : {}
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
     })
     vi.stubGlobal('fetch', fetchMock)
   })

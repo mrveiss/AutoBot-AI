@@ -310,7 +310,6 @@ import { useToolApproval, type PendingToolApproval } from '@/composables/useTool
 import MultiModelChat from './MultiModelChat.vue'
 // GH#8990: context window usage indicator
 import { useContextWindow } from '@/composables/chat/useContextWindow'
-import { closeOpenChatIfCompanyTagged } from '@/stores/chatSurfaceSession'
 // GH#9043: context overflow protection — auto-summarize on overflow
 import { addContextSummary, useContextOverflowProtection } from '@/composables/chat/useContextOverflowProtection'
 
@@ -1064,7 +1063,7 @@ const initializeChatInterface = async () => {
         const intentionalEmpty = Boolean(data.chat_sessions.intentional_empty)
         // Backend JSON boundary: raw session objects match ChatSession at runtime
         store.syncSessionsWithBackend(sessions as unknown as ChatSession[], intentionalEmpty, heldWhenAsked)
-        closeOpenChatIfCompanyTagged(store, sessions) // #23167: a company chat is not a personal one
+        controller.syncTyping(store.currentSessionId ?? undefined) // a stale indicator ends, a running answer's stays
       } else if (data.chat_sessions?.error) {
         // Handled below by the fallback loadChatSessions() retry — debug only.
         logger.debug('Chat sessions unavailable from backend:', data.chat_sessions.error)

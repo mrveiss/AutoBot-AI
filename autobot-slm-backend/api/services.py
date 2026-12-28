@@ -25,8 +25,6 @@ from api.orchestration import update_fleet_service_category
 from api.service_action_guard import FLEET_SERVICE_ACTION_ROUTE, NODE_SERVICE_ACTION_ROUTE, SERVICE_LOGS_ROUTE
 from api.service_ports import SERVICE_PORT_MAP
 from api.websocket import ws_manager
-from autobot_shared.ssot_config import config
-from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from autobot_shared.subprocess_reap import communicate_or_kill
 from models.database import Node, Service, ServiceConflict, SystemdState
 from models.fleet_schemas import FleetServiceActionResponse
@@ -53,7 +51,6 @@ from services.service_restart import (
     run_ansible_service_action,
 )
 from services.service_upsert import upsert_service
-from services.ssh_utils import ssh_destination_args, ssh_options
 from services.sync_restart import record_backend_start
 
 logger = logging.getLogger(__name__)
@@ -82,32 +79,20 @@ async def _kill_orphan_on_port(node: Node, port: int) -> Tuple[bool, str]:
 
     Returns (killed_something, message).
     """
-    ssh_user = effective_ssh_user(node.ssh_user)
-    ssh_port = effective_ssh_port(node.ssh_port)
-    ssh_key = config.path.ssh_key_path  # canonical inter-node key (#12429)
-
     # Command to find and kill process on port
     # Using fuser which is more reliable than lsof for this purpose
     kill_cmd = f"sudo -n fuser -k {port}/tcp 2>/dev/null || true"
 
-    ssh_cmd = [
-        "/usr/bin/ssh",
-        *ssh_options("StrictHostKeyChecking=accept-new", "ConnectTimeout=10", "BatchMode=yes"),
-        "-i",
-        ssh_key,
-        "-p",
-        str(ssh_port),
-        *ssh_destination_args(ssh_user, node.ip_address),
-        kill_cmd,
-    ]
-
     try:
         process = await asyncio.create_subprocess_exec(
-            *ssh_cmd,
+            *build_service_ssh_cmd(node, kill_cmd),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
         await communicate_or_kill(process, timeout=15.0)
+        if process.returncode:  # the remote line always ends with 0, so this is ssh's own failure
+            logger.warning("Could not reach %s to free port %d: ssh exit %s", node.hostname, port, process.returncode)
+            return False, f"Could not kill orphan on port {port}"
         logger.info("Killed orphan processes on port %d on %s", port, node.hostname)
         return True, f"Killed orphan processes on port {port}"
 
