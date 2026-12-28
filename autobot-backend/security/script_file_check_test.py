@@ -264,6 +264,9 @@ def test_a_configured_forbidden_command_stays_forbidden_not_high_or_safe(cmd):
         "echo 'docker run --privileged alpine' | bash <&3",
         "echo 'docker run --privileged alpine' | bash <&-",
         "echo 'docker run --privileged alpine' | bash 0<& 3",
+        "echo 'docker run --privileged alpine' | bash -s < script.sh <&3",  # the last redirection decides
+        "echo 'docker run --privileged alpine' | bash -s < /dev/stdin",  # the pipe itself
+        "echo 'docker run --privileged alpine' | bash -s '<' script.sh",  # quoted: an argument
     ],
 )
 def test_a_shell_fed_by_a_pipe_stays_forbidden_when_stdin_is_only_duplicated_or_closed(cmd):
@@ -276,6 +279,7 @@ def test_a_shell_fed_by_a_pipe_stays_forbidden_when_stdin_is_only_duplicated_or_
     [
         "echo 'docker run --privileged alpine' | bash -s < script.sh",  # a file replaces stdin
         "echo 'docker run --privileged alpine' | bash -s 0< script.sh",
+        "echo 'docker run --privileged alpine' | bash -s <&3 < script.sh",
         "echo 'docker run --privileged alpine' | bash <<< 'echo hi'",  # so does a herestring
     ],
 )
