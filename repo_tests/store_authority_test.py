@@ -40,14 +40,16 @@ from pathlib import Path
 from repo_tests._paths import repo_root
 
 from autobot_shared.paths import scrubbed_git_env
-from autobot_shared.store_authority import STORE_AUTHORITY, Store, system_of_record
+from autobot_shared.store_authority import STORE_AUTHORITY, system_of_record
+from autobot_shared.store_authority_types import Store
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._comment_syntax import code_lines
 
 REPO_ROOT = repo_root()
 
-#: The table itself, which is the one module allowed to name every store.
+#: The registry module, skipped by the sweep. The entries live in ``store_authority_durable.py`` and
+#: ``store_authority_volatile.py`` beside it, which write nothing.
 _CANONICAL = Path("autobot_shared/store_authority.py")
 
 #: Modules that durably write two stores and have not yet said which one wins.
@@ -247,7 +249,7 @@ def test_the_detector_matches_the_shapes_it_claims_to():
 def test_every_declared_write_site_exists():
     """A renamed module must move its declaration, not orphan it."""
     missing = sorted(site for site in _declared_write_sites() if not (REPO_ROOT / site).is_file())
-    assert not missing, f"store_authority.py names write sites that do not exist: {missing}"
+    assert not missing, f"store_authority entries name write sites that do not exist: {missing}"
 
 
 def test_a_projection_is_never_the_system_of_record():
@@ -398,13 +400,13 @@ def test_no_undeclared_dual_store_module_exists():
     there -- and nothing told them a rule existed. This does.
 
     Fixing one is not a matter of deleting a write: name the concept in
-    ``autobot_shared/store_authority.py``, say which store is authoritative and
+    ``autobot_shared/store_authority_durable.py`` or ``_volatile.py``, say which store is authoritative and
     how the other copy is rebuilt from it, then list the module as a write site.
     """
     offenders = sorted(set(dual_store_modules()) - _declared_write_sites() - baseline_entries())
     assert not offenders, (
         "module durably writes two stores with no declared system of record -- declare the "
-        f"concept in {_CANONICAL} (#15663): {offenders}"
+        f"concept in autobot_shared/store_authority_durable.py or _volatile.py (#15663): {offenders}"
     )
 
 
@@ -421,7 +423,7 @@ def test_the_baseline_count_may_not_grow():
     assert count <= MAX_BASELINE_ENTRIES, (
         f"the store-authority baseline grew to {count} entries, over the recorded "
         f"ceiling of {MAX_BASELINE_ENTRIES}. Declare the concept in "
-        "autobot_shared/store_authority.py instead — lower this ceiling when an "
+        "autobot_shared/store_authority_durable.py or _volatile.py instead — lower this ceiling when an "
         "entry leaves, never raise it to let a new one in."
     )
 
