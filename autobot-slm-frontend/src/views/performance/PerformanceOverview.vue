@@ -36,19 +36,28 @@ onMounted(() => {
   if (ownsPoll) startPolling()
 })
 
-const avgLatency = computed(() => overview.value?.avg_latency_ms ?? 0)
-const p95Latency = computed(() => overview.value?.p95_latency_ms ?? 0)
-const throughput = computed(() => overview.value?.throughput_rpm ?? 0)
-const errorRate = computed(() => overview.value?.error_rate_percent ?? 0)
+// #22160: without traces there is nothing to average, so the answer's 0 is not a figure. No
+// requests in a minute is one, though.
+const measured = computed(() => (overview.value?.total_traces ? overview.value : null))
+const avgLatency = computed(() => measured.value?.avg_latency_ms ?? null)
+const p95Latency = computed(() => measured.value?.p95_latency_ms ?? null)
+const p99Latency = computed(() => measured.value?.p99_latency_ms ?? null)
+const throughput = computed(() => overview.value?.throughput_rpm ?? null)
+const errorRate = computed(() => measured.value?.error_rate_percent ?? null)
 const sloCompliance = computed(() => overview.value?.slo_compliance_percent ?? null)
 const activeSlos = computed(() => overview.value?.active_slos ?? 0)
 const totalTraces = computed(() => overview.value?.total_traces ?? 0)
 const topSlowTraces = computed(() => overview.value?.top_slow_traces ?? [])
 
+function latencyText(ms: number | null): string {
+  return ms === null ? t('performanceView.noData') : formatDuration(ms, { style: 'msSeconds2dp' })
+}
+
 /**
  * Determine color class for latency values.
  */
-function latencyColor(ms: number): string {
+function latencyColor(ms: number | null): string {
+  if (ms === null) return 'text-autobot-text-secondary'
   if (ms < 200) return 'text-autobot-success'
   if (ms < 1000) return 'text-autobot-warning'
   return 'text-autobot-error'
@@ -57,7 +66,8 @@ function latencyColor(ms: number): string {
 /**
  * Determine color class for error rate.
  */
-function errorRateColor(pct: number): string {
+function errorRateColor(pct: number | null): string {
+  if (pct === null) return 'text-autobot-text-secondary'
   if (pct < 1) return 'text-autobot-success'
   if (pct < 5) return 'text-autobot-warning'
   return 'text-autobot-error'
@@ -132,19 +142,19 @@ function statusBadgeClass(status: string): string {
       <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <p class="text-sm text-autobot-text-tertiary mb-1">{{ $t('performance.performanceOverview.avgLatency') }}</p>
         <p :class="['text-3xl font-bold', latencyColor(avgLatency)]">
-          {{ formatDuration(avgLatency, { style: 'msSeconds2dp' }) }}
+          {{ latencyText(avgLatency) }}
         </p>
-        <p class="text-xs text-autobot-text-tertiary mt-1">P95: {{ formatDuration(p95Latency, { style: 'msSeconds2dp' }) }}</p>
+        <p class="text-xs text-autobot-text-tertiary mt-1">P95: {{ latencyText(p95Latency) }}</p>
       </div>
 
       <!-- P95 Latency -->
       <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <p class="text-sm text-autobot-text-tertiary mb-1">{{ $t('performance.performanceOverview.p95Latency') }}</p>
         <p :class="['text-3xl font-bold', latencyColor(p95Latency)]">
-          {{ formatDuration(p95Latency, { style: 'msSeconds2dp' }) }}
+          {{ latencyText(p95Latency) }}
         </p>
         <p class="text-xs text-autobot-text-tertiary mt-1">
-          P99: {{ formatDuration(overview?.p99_latency_ms ?? 0, { style: 'msSeconds2dp' }) }}
+          P99: {{ latencyText(p99Latency) }}
         </p>
       </div>
 
@@ -152,7 +162,7 @@ function statusBadgeClass(status: string): string {
       <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <p class="text-sm text-autobot-text-tertiary mb-1">{{ $t('performance.performanceOverview.throughput') }}</p>
         <p class="text-3xl font-bold text-autobot-text-primary">
-          {{ throughput.toLocaleString() }}
+          {{ throughput === null ? $t('performanceView.noData') : throughput.toLocaleString() }}
         </p>
         <p class="text-xs text-autobot-text-tertiary mt-1">{{ $t('performance.performanceOverview.requestsMin') }}</p>
       </div>
@@ -161,7 +171,7 @@ function statusBadgeClass(status: string): string {
       <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <p class="text-sm text-autobot-text-tertiary mb-1">{{ $t('performance.performanceOverview.errorRate') }}</p>
         <p :class="['text-3xl font-bold', errorRateColor(errorRate)]">
-          {{ errorRate.toFixed(2) }}%
+          {{ errorRate === null ? $t('performanceView.noData') : `${errorRate.toFixed(2)}%` }}
         </p>
         <p class="text-xs text-autobot-text-tertiary mt-1">{{ $t('performance.performanceOverview.ofTotalRequests') }}</p>
       </div>

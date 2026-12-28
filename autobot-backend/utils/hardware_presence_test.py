@@ -23,19 +23,22 @@ def _device(device_type, name=None, memory=None):
 
 
 @pytest.fixture
-def host(monkeypatch):
+def host(monkeypatch, tmp_path):
     """Set what this host has; without arguments it has nothing."""
 
-    def _set(gpus=(), sysfs=(), npus=None, npu_driver=False):
+    def _set(gpus=(), sysfs=(), npus=None, npu_driver=False, smi=False, smi_rows=None, wsl=False):
         monkeypatch.setattr(hardware_presence, "probe_gpus", lambda: list(gpus))
         monkeypatch.setattr(hardware_presence, "sysfs_gpu_vendors", lambda: list(sysfs))
         monkeypatch.setattr("api.monitoring_hardware.npu_driver_loaded", lambda: npu_driver)
-        runtime = None
+        monkeypatch.setattr(hardware_presence.shutil, "which", lambda _tool: "/usr/bin/nvidia-smi" if smi else None)
+        monkeypatch.setattr(hardware_presence, "query_nvidia_gpus", lambda _fields: smi_rows)
+        monkeypatch.setattr(hardware_presence, "_WSL_GPU_DEVICE", tmp_path if wsl else tmp_path / "absent")
+        openvino = None
         if npus is not None:
-            runtime = ModuleType("openvino.runtime")
-            runtime.Core = lambda: npus
-        monkeypatch.setitem(sys.modules, "openvino", runtime and ModuleType("openvino"))
-        monkeypatch.setitem(sys.modules, "openvino.runtime", runtime)
+            openvino = ModuleType("openvino")
+            openvino.Core = lambda: npus
+        monkeypatch.setitem(sys.modules, "openvino", openvino)
+        monkeypatch.setitem(sys.modules, "openvino.runtime", None)  # as since OpenVINO 2026.0
 
     return _set
 
@@ -118,6 +121,25 @@ def test_a_failed_detection_is_unknown_and_leaves_the_other_kind_alone(host):
     gpu, npu = _routes_and_overview()
     assert gpu["available"] is True
     assert npu == {"available": None, "error": "Detection failed"}
+
+
+@pytest.mark.parametrize("hidden", [{"smi": True}, {"wsl": True}])
+def test_no_gpu_found_is_unknown_when_the_host_cannot_tell(host, hidden):
+    host(**hidden)
+    gpu, _ = _routes_and_overview()
+    assert gpu == {"available": None, "error": "Detection failed"}
+
+
+def test_no_gpu_found_is_absent_when_nvidia_smi_says_so(host):
+    host(smi=True, smi_rows=[])
+    gpu, _ = _routes_and_overview()
+    assert gpu == {"available": False}
+
+
+def test_an_intel_gpu_is_found_although_nvidia_smi_fails(host):
+    host(sysfs=["0x8086"], smi=True)
+    gpu, _ = _routes_and_overview()
+    assert (gpu["available"], gpu["vendor"]) == (True, "Intel")
 
 
 @pytest.mark.parametrize(("vendor", "loaded"), [("0x8086", True), ("0x1da3", False)])

@@ -11,10 +11,19 @@ cannot be read has the name None, never a made-up one.
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Callable, List, NamedTuple
 
-from autobot_shared.gpu_telemetry import AMD_GPU, NVIDIA_GPU, probe_gpus, sysfs_gpu_vendors, sysfs_pci_vendors
+from autobot_shared.gpu_telemetry import (
+    AMD_GPU,
+    NODE_QUERY_FIELDS,
+    NVIDIA_GPU,
+    probe_gpus,
+    query_nvidia_gpus,
+    sysfs_gpu_vendors,
+    sysfs_pci_vendors,
+)
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
 
@@ -23,6 +32,8 @@ logger = get_logger(__name__)
 _VENDOR_NAMES = {NVIDIA_GPU: "NVIDIA", AMD_GPU: "AMD"}
 _INTEL = "Intel"
 _INTEL_PCI_VENDOR = "0x8086"
+# Under WSL the GPUs of the computer are behind this device; sysfs does not show them.
+_WSL_GPU_DEVICE = Path("/dev/dxg")
 
 
 class Accelerator(NamedTuple):
@@ -40,19 +51,30 @@ class Accelerator(NamedTuple):
         return f"{self.name} ({self.memory_total_mb:.0f}MB)"
 
 
-def detected_gpus() -> List[Accelerator]:
-    """Every NVIDIA, AMD and Intel GPU of this host.
+def _gpu_could_be_hidden() -> bool:
+    """Whether finding no GPU proves nothing: nvidia-smi is there but fails, or this is WSL."""
+    if shutil.which("nvidia-smi") and query_nvidia_gpus(NODE_QUERY_FIELDS) is None:
+        return True
+    return _WSL_GPU_DEVICE.exists()
 
-    Not the display adapter of a virtual machine or a server board: it cannot run a model.
+
+def detected_gpus() -> List[Accelerator]:
+    """Every NVIDIA, AMD and Intel GPU that this host has a driver for.
+
+    Not the display adapter of a virtual machine: it cannot run a model. A container sees the
+    cards of its host. Raises when none was found although there could be one.
     """
     found = [Accelerator(_VENDOR_NAMES[d["device_type"]], d["name"], d["memory_total_mb"]) for d in probe_gpus()]
-    return found + [Accelerator(_INTEL) for vendor in sysfs_gpu_vendors() if vendor == _INTEL_PCI_VENDOR]
+    found += [Accelerator(_INTEL) for vendor in sysfs_gpu_vendors() if vendor == _INTEL_PCI_VENDOR]
+    if not found and _gpu_could_be_hidden():
+        raise RuntimeError("no GPU answered, and this host cannot tell whether it has one")
+    return found
 
 
 def usable_npus() -> List[Accelerator]:
     """The NPUs that OpenVINO offers, which is the only way AutoBot can use one."""
     try:
-        from openvino.runtime import Core
+        from openvino import Core  # openvino.runtime is gone since 2026.0
     except ImportError:
         logger.debug("OpenVINO not available for NPU detection")
         return []

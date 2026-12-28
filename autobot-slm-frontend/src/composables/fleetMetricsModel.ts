@@ -44,7 +44,8 @@ export interface DashboardViewModel {
   system_metrics?: SystemMetricsViewModel
   gpu_metrics?: GPUMetrics
   npu_metrics?: NPUMetrics
-  hardware_acceleration?: Record<string, boolean>
+  /** null: the detection failed, so it is unknown (#22160). */
+  hardware_acceleration?: Record<string, boolean | null>
   analysis?: {
     overall_health: string
     performance_score: number

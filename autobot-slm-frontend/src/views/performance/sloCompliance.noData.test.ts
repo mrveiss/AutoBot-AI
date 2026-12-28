@@ -4,8 +4,8 @@
 // Author: mrveiss
 
 /**
- * #22160 — SLO compliance without traces is "No data" on the three pages that show it, never 0% and
- * never a missed target; a measured figure is shown as it is.
+ * #22160 — without traces the Performance pages say "No data": for the SLO compliance, never 0% and
+ * never a missed target, and for latency and error rate, never a good 0. A measured figure is shown.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,13 +17,13 @@ import PerformanceView from '../PerformanceView.vue'
 import PerformanceOverview from './PerformanceOverview.vue'
 import SLODashboard from './SLODashboard.vue'
 
-const state = vi.hoisted(() => ({ compliance: null as number | null }))
+const state = vi.hoisted(() => ({ compliance: null as number | null, traces: 0 }))
 
 vi.mock('@/composables/usePerformanceMonitoring', () => ({
   usePerformanceMonitoring: () => ({
     overview: ref({
       avg_latency_ms: 0, p95_latency_ms: 0, p99_latency_ms: 0, throughput_rpm: 0, error_rate_percent: 0,
-      total_traces: 0, active_slos: 1, slo_compliance_percent: state.compliance, top_slow_traces: [],
+      total_traces: state.traces, active_slos: 1, slo_compliance_percent: state.compliance, top_slow_traces: [],
     }),
     slos: ref([{
       slo_id: 's-1', name: 'Fast', description: null, target_percent: 99, metric_type: 'latency', threshold_value: 1,
@@ -56,17 +56,19 @@ const PAGES: [string, object][] = [
 describe('SLO compliance without traces (#22160)', () => {
   beforeEach(() => {
     state.compliance = null
+    state.traces = 0
   })
 
   it.each(PAGES)('%s says that there is no data', (_name, page) => {
     const text = textOf(page)
     expect(text).toContain(NO_DATA)
-    expect(text).not.toContain('0.0%')
+    expect(text).not.toMatch(/\b0(\.0+)?(ms|s|%)/)
     expect(text).not.toContain('Breached')
   })
 
   it.each(PAGES)('%s shows a measured figure, also a measured 0', (_name, page) => {
     state.compliance = 0
+    state.traces = 3
     const text = textOf(page)
     expect(text).toContain('0.0%')
     expect(text).not.toContain(NO_DATA)

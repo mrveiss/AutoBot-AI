@@ -876,8 +876,8 @@ async def get_prometheus_metrics(
 
     #14362: the trace-duration histogram is a SQL-side aggregate over the
     full window (no row LIMIT — `_count`/`_sum` are exact totals, not a
-    sample), plus a short TTL cache so a scrape inside the TTL skips both
-    queries entirely. #14361: no per-request label is emitted — see
+    sample), plus a short TTL cache so a scrape inside the TTL runs no
+    query at all. #14361: no per-request label is emitted — see
     `_generate_prometheus_metrics`.
     """
     metrics_text = await _get_prometheus_metrics_text(db)

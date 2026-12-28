@@ -349,8 +349,8 @@ class PerformanceMonitor:
                 self._prometheus.record_gpu_throttling("0", "thermal")
             if getattr(gpu_metrics, "power_throttling", False):
                 self._prometheus.record_gpu_throttling("0", "power")
-        else:
-            self._prometheus.set_gpu_available(False)
+        elif self.gpu_available is not None:  # a GPU nobody measured is there all the same (#22160)
+            self._prometheus.set_gpu_available(self.gpu_available)
 
     def _push_npu_metrics_to_prometheus(self, npu_metrics) -> None:
         """Push NPU metrics to Prometheus. Issue #620."""
@@ -361,8 +361,8 @@ class PerformanceMonitor:
                 utilization=getattr(npu_metrics, "utilization_percent", 0),
                 acceleration_ratio=getattr(npu_metrics, "acceleration_ratio", 0),
             )
-        else:
-            self._prometheus.set_npu_available(False)
+        elif self.npu_available is not None:
+            self._prometheus.set_npu_available(self.npu_available)
 
     def _push_multimodal_metrics_to_prometheus(self, multimodal_metrics) -> None:
         """Push multimodal processing metrics to Prometheus. Issue #620."""

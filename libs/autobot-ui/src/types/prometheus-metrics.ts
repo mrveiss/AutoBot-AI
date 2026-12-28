@@ -21,7 +21,8 @@
 
 /** GPU telemetry (Issue #469 extended the main app's copy with #optional fields). */
 export interface GPUMetrics {
-  available: boolean
+  /** null: the detection failed, so it is unknown (#22160). */
+  available: boolean | null
   utilization_percent: number
   memory_utilization_percent: number
   temperature_celsius: number
@@ -35,7 +36,8 @@ export interface GPUMetrics {
 
 /** NPU telemetry (Issue #469 extended the main app's copy with #optional fields). */
 export interface NPUMetrics {
-  available: boolean
+  /** null: the detection failed, so it is unknown (#22160). */
+  available: boolean | null
   utilization_percent: number
   acceleration_ratio: number
   inference_count: number

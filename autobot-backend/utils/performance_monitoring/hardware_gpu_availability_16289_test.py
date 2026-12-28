@@ -4,11 +4,14 @@
 # Author: mrveiss
 """HardwareDetector sees any NVIDIA GPU, not only an RTX 4070 (#16289)."""
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+
+import pytest
 
 from utils.hardware_metrics import HardwarePerformanceMonitor
 from utils.hardware_presence import Accelerator
 from utils.performance_monitoring.hardware import HardwareDetector
+from utils.performance_monitoring.monitor import PerformanceMonitor
 
 
 def _available(gpus) -> bool | None:
@@ -41,3 +44,16 @@ def test_the_other_performance_monitor_asks_the_same_detector():
     ):
         monitor = HardwarePerformanceMonitor()
     assert (monitor.gpu_available, monitor.npu_available) == (True, False)
+
+
+@pytest.mark.parametrize(("detected", "exported"), [(True, [True]), (False, [False]), (None, [])])
+def test_the_exported_metric_says_what_was_detected_also_without_a_measurement(detected, exported):
+    monitor = object.__new__(PerformanceMonitor)
+    monitor._prometheus = MagicMock()
+    monitor.gpu_available = monitor.npu_available = detected
+
+    monitor._push_gpu_metrics_to_prometheus(None)
+    monitor._push_npu_metrics_to_prometheus(None)
+
+    assert [c.args[0] for c in monitor._prometheus.set_gpu_available.call_args_list] == exported
+    assert [c.args[0] for c in monitor._prometheus.set_npu_available.call_args_list] == exported
