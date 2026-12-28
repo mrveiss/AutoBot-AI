@@ -649,6 +649,7 @@ python:
   - 'autobot-backend/llc/**/*.json'
   # #23842: what each installed package offers the base; module_connections_test.py loads every one.
   - 'autobot-backend/**/plugin.json'
+  # retired #23844: 'autobot-backend/**/connection_points.json'
   - 'autobot-backend/resources/**/*.yaml'
   - 'autobot-plugins/**'
   - 'docs/*.md'

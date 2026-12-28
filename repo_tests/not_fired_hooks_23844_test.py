@@ -14,6 +14,7 @@ from repo_tests._paths import repo_root
 from autobot_shared.plugin_sdk.hooks import HOOK_REGISTRY, Hook
 from autobot_shared.plugin_sdk.point_catalog import NOT_FIRED_HOOKS
 from autobot_shared.testfile_names import is_test_filename
+from tools.lint._parse_cache import parse
 from tools.lint._scan_helpers import tracked_paths
 
 
@@ -34,7 +35,7 @@ def _fired(root: Path) -> list[str | None]:
         rel = Path(name)
         if rel.suffix != ".py" or is_test_filename(rel.name) or "tests" in rel.parts:
             continue
-        for node in ast.walk(ast.parse((root / rel).read_text(encoding="utf-8"))):
+        for node in ast.walk(parse((root / rel).read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "call_hook" and node.args:
                 names.append(_hook_name(node.args[0]))
     return names

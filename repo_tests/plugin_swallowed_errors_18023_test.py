@@ -11,10 +11,13 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 
+from tools.lint._parse_cache import parse
 from tools.lint._scan_helpers import tracked_paths
 
 _ROOTS = ("plugins", "autobot_shared/plugin_sdk")
 _BROAD = frozenset({"Exception", "BaseException"})
+#: 60 Python files when this was written; far fewer means the scan lost a root.
+_MIN_FILES = 40
 
 
 def _is_broad(node: ast.expr | None) -> bool:
@@ -45,7 +48,7 @@ def _suppresses_broadly(node: ast.AST) -> bool:
 def silent_handlers(source: str) -> list[int]:
     return sorted(
         node.lineno
-        for node in ast.walk(ast.parse(source))
+        for node in ast.walk(parse(source))
         if (isinstance(node, ast.ExceptHandler) and _silent(node)) or _suppresses_broadly(node)
     )
 
@@ -54,6 +57,7 @@ def test_no_broad_handler_in_plugin_code_swallows_silently() -> None:
     root = repo_root()
     files = [name for name in tracked_paths(root, *_ROOTS) if name.endswith(".py")]
 
+    assert len(files) >= _MIN_FILES, f"read {len(files)} files, below the floor of {_MIN_FILES}"
     assert any(name.startswith("plugins/") for name in files), "no plugin source found, so nothing was checked"
     found = [f"{name}:{line}" for name in files for line in silent_handlers((root / Path(name)).read_text("utf-8"))]
     assert found == []
