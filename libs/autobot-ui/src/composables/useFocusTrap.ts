@@ -52,12 +52,15 @@ export const FOCUSABLE_SELECTOR =
  *     `getComputedStyle` rather than `offsetParent` so jsdom-based unit
  *     tests behave the same as real browsers; jsdom's offsetParent is
  *     unreliable because it doesn't compute layout)
+ *   - Skip `visibility:hidden` elements; it is inherited, so the element's own
+ *     computed value covers its ancestors
  *
  * Filed as #5373.
  */
 export function isTabbable(el: HTMLElement): boolean {
   if (el.closest('[aria-hidden="true"]')) return false
   if (el.closest('[inert]')) return false
+  if (getComputedStyle(el).visibility === 'hidden') return false
 
   // Walk the ancestor chain for display:none. getComputedStyle returns the
   // resolved display value (browsers report defaults like "block"/"inline";
@@ -69,6 +72,35 @@ export function isTabbable(el: HTMLElement): boolean {
     current = current.parentElement
   }
   return true
+}
+
+/** Whether both are radios of one group: Tab reaches such a group once, at its checked radio (#22021). */
+function sameRadioGroup(a: Element | null, b: Element | null): boolean {
+  return a instanceof HTMLInputElement && b instanceof HTMLInputElement && a.type === 'radio' && b.type === 'radio'
+    && a.name !== '' && a.name === b.name && a.form === b.form
+}
+
+/** False for a radio that Tab skips, because another one of its group is checked. */
+function isTabStop(el: HTMLElement, among: HTMLElement[]): boolean {
+  if (!(el instanceof HTMLInputElement) || el.type !== 'radio' || el.checked) return true
+  return !among.some((other) => sameRadioGroup(el, other) && (other as HTMLInputElement).checked)
+}
+
+/** The elements inside `root` that Tab stops at, in order; a radio group counts once, at its checked radio. */
+export function tabStopsIn(root: HTMLElement): HTMLElement[] {
+  const all = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(isTabbable)
+  return all.filter((el) => isTabStop(el, all))
+}
+
+/**
+ * Whether Tab (or Shift+Tab, with `backwards`) would leave the container from `focused`: it is one of the
+ * `stops` or a radio of a stop's group, and only radios of that same group lie ahead of it.
+ */
+function isAtBoundary(focused: Element, stops: HTMLElement[], backwards: boolean): boolean {
+  const ownStop = (stop: HTMLElement) => stop === focused || sameRadioGroup(focused, stop)
+  const ahead = backwards ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING
+  return stops.some(ownStop)
+    && !stops.some((stop) => !ownStop(stop) && (focused.compareDocumentPosition(stop) & ahead) !== 0)
 }
 
 export interface UseFocusTrapOptions {
@@ -115,33 +147,23 @@ export function useFocusTrap(
   let active = false
 
   function tabbables(): HTMLElement[] {
-    if (!containerRef.value) return []
-    return Array.from(
-      containerRef.value.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-    ).filter(isTabbable)
+    return containerRef.value ? tabStopsIn(containerRef.value) : []
   }
 
   function onKeydown(event: KeyboardEvent): void {
     if (event.key !== 'Tab' || !containerRef.value) return
+    // With `listenOnDocument`, Tab is heard outside the container too, where it is not ours to handle.
+    const focused = document.activeElement
+    if (!focused || !containerRef.value.contains(focused)) return
 
     // CSS-match → tabbability filter. The filter excludes aria-hidden /
     // inert / display:none descendants that the browser would skip
     // during Tab navigation but querySelectorAll returns by structure.
     const focusables = tabbables()
-    if (focusables.length === 0) return
+    if (!isAtBoundary(focused, focusables, event.shiftKey)) return // default Tab behavior
 
-    const first = focusables[0]
-    const last = focusables[focusables.length - 1]
-    const current = document.activeElement
-
-    if (event.shiftKey && current === first) {
-      event.preventDefault()
-      last.focus()
-    } else if (!event.shiftKey && current === last) {
-      event.preventDefault()
-      first.focus()
-    }
-    // Otherwise allow default Tab behavior.
+    event.preventDefault()
+    focusables[event.shiftKey ? focusables.length - 1 : 0].focus()
   }
 
   function activate(): void {

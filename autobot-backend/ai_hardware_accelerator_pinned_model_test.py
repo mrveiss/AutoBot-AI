@@ -14,10 +14,11 @@ that guard resolve ``True`` here, not a patch on an already-failed import.
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import sys
 import types
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -157,3 +158,105 @@ async def test_initialize_multimodal_models_swallows_integrity_error_but_leaves_
 
     assert accel.clip_model is None
     assert accel.clip_processor is None
+
+
+async def test_the_models_load_off_the_event_loop(aha_module):
+    """#15742: loading them on the loop held it for half a minute, and database queries waiting on it timed out."""
+    import threading
+
+    accel = aha_module.AIHardwareAccelerator.__new__(aha_module.AIHardwareAccelerator)
+    threads = []
+    names = ("_initialize_clip_model", "_initialize_wav2vec_model", "_initialize_projection_matrices")
+    for name in names:
+        setattr(accel, name, lambda _device: threads.append(threading.current_thread()))
+
+    with patch.object(aha_module, "_get_torch", return_value=MagicMock()):
+        await accel._initialize_multimodal_models()
+
+    assert len(threads) == len(names)
+    assert threading.current_thread() not in threads
+
+
+async def test_nobody_is_handed_the_accelerator_before_it_is_ready(aha_module, monkeypatch):
+    """The loop runs other callers while the models load, so the instance may be published only afterwards."""
+    published = []
+
+    class _Loading:
+        async def initialize(self):
+            published.append(aha_module._ai_accelerator)
+
+    monkeypatch.setattr(aha_module, "_ai_accelerator", None)
+    monkeypatch.setattr(aha_module, "AIHardwareAccelerator", _Loading)
+
+    accelerator = await aha_module.get_ai_accelerator()
+
+    assert published == [None]
+    assert aha_module._ai_accelerator is accelerator
+
+
+async def test_a_cancelled_caller_does_not_start_a_second_load(aha_module, monkeypatch):
+    """The models load in a thread that a cancel cannot stop: the next caller must join that build, not add one."""
+    builds, loading, loaded = [], asyncio.Event(), asyncio.Event()
+
+    class _Loading:
+        async def initialize(self):
+            builds.append(self)
+            loading.set()
+            await loaded.wait()
+
+    monkeypatch.setattr(aha_module, "_ai_accelerator", None)
+    monkeypatch.setattr(aha_module, "AIHardwareAccelerator", _Loading)
+
+    first = asyncio.create_task(aha_module.get_ai_accelerator())
+    await loading.wait()
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    second = asyncio.create_task(aha_module.get_ai_accelerator())
+    await asyncio.sleep(0)
+    loaded.set()
+
+    accelerator = await second
+    assert builds == [accelerator] and aha_module._ai_accelerator is accelerator
+
+
+async def test_a_failed_build_is_tried_again_by_the_next_caller(aha_module, monkeypatch):
+    built = MagicMock(initialize=AsyncMock(side_effect=[RuntimeError("no memory"), None]))
+    monkeypatch.setattr(aha_module, "_ai_accelerator", None)
+    monkeypatch.setattr(aha_module, "AIHardwareAccelerator", lambda: built)
+
+    with pytest.raises(RuntimeError):
+        await aha_module.get_ai_accelerator()
+    assert aha_module._ai_accelerator is None
+    assert await aha_module.get_ai_accelerator() is built
+
+
+async def test_a_torch_that_does_not_import_leaves_the_gpu_unavailable_and_raises_nothing(aha_module):
+    """The accelerator still serves through the NPU and the CPU; raising here would leave no accelerator at all."""
+    accel = aha_module.AIHardwareAccelerator.__new__(aha_module.AIHardwareAccelerator)
+    gpu = aha_module.HardwareDevice.GPU
+    accel.device_status = {gpu: {"available": True, "last_check": None}}
+
+    with patch.object(aha_module, "_get_torch", side_effect=ImportError("no torch")):
+        await accel._check_gpu_availability()
+
+    assert accel.device_status[gpu]["available"] is False
+
+
+@pytest.mark.parametrize("gpu", [True, False])
+@pytest.mark.parametrize("load, model", [("clip", "CLIPModel"), ("wav2vec", "Wav2Vec2Model")])
+def test_a_model_is_halved_after_loading_never_while_loading(aha_module, load, model, gpu):
+    """from_pretrained(dtype) sets torch's default for the whole process until it returns, other threads too."""
+    accel = aha_module.AIHardwareAccelerator.__new__(aha_module.AIHardwareAccelerator)
+    torch = MagicMock(cuda=MagicMock(is_available=lambda: gpu))
+
+    with (
+        patch.object(aha_module, "_get_torch", return_value=torch),
+        patch("autobot_shared.pinned_model_registry.get_pinned_revision", return_value="deadbeef" * 5),
+        patch("autobot_shared.pinned_model_registry.verify_cached_model"),
+    ):
+        getattr(accel, f"_initialize_{load}_model")(device="its-device")
+
+    from_pretrained = getattr(aha_module, model).from_pretrained
+    assert from_pretrained.call_args.kwargs["torch_dtype"] is torch.float32
+    from_pretrained.return_value.to.assert_called_once_with("its-device", torch.float16 if gpu else torch.float32)

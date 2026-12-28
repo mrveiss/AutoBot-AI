@@ -102,12 +102,14 @@ async def test_agent_attachment_refuses_a_bad_name(name, monkeypatch):
     await _refused(agent_api.agent_upload_attachment("w1", FakeUpload(name), SimpleNamespace()))
 
 
+async def _own_item(_session, _work_item_id, *, company_id):
+    """The scoped ``WorkItemService.get``: the item for its own company only."""
+    return SimpleNamespace(company_id="org") if company_id == "org" else None
+
+
 @pytest.mark.asyncio
 async def test_work_item_attachment_refuses_a_non_person_before_reading_the_body(monkeypatch):
-    async def get(session, work_item_id):
-        return SimpleNamespace(company_id="org")
-
-    monkeypatch.setattr(work_items, "_service", lambda: SimpleNamespace(get=get))
+    monkeypatch.setattr(work_items, "_service", lambda: SimpleNamespace(get=_own_item))
     upload = FakeUpload("notes.txt")
 
     async def read(size=-1):
@@ -129,10 +131,7 @@ async def test_work_item_attachment_refuses_a_non_person_before_reading_the_body
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", BAD)
 async def test_work_item_attachment_refuses_a_bad_name(name, monkeypatch):
-    async def get(session, work_item_id):
-        return SimpleNamespace(company_id="org")
-
-    monkeypatch.setattr(work_items, "_service", lambda: SimpleNamespace(get=get))
+    monkeypatch.setattr(work_items, "_service", lambda: SimpleNamespace(get=_own_item))
     ctx = SimpleNamespace(org_id="org")
     await _refused(
         work_items.upload_attachment(

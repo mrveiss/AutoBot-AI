@@ -23,6 +23,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.async_compat import retain_until_done
+from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.security.redaction import redact_content, redact_text
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from autobot_shared.subprocess_reap import communicate_or_kill
@@ -30,7 +32,13 @@ from config import settings
 from models.database import Deployment, DeploymentStatus, Node, NodeStatus
 from models.schemas import DeploymentCreate, DeploymentResponse
 from services.ansible_utils import _find_ansible_playbook as _resolve_ansible_playbook
-from services.ansible_utils import ansible_config_env, ansible_run_failure, bare_inventory_args, linked_inventory_args
+from services.ansible_utils import (
+    ansible_config_env,
+    bare_inventory_args,
+    failure_log_text,
+    linked_inventory_args,
+    require_run_success,
+)
 from services.code_tree_lock import reader_argv
 from services.deploy_inventory import DEPLOY_PLAYBOOK, role_deploy_inventory
 from services.encryption import decrypt_data
@@ -211,10 +219,7 @@ class DeploymentService:
     async def _get_deployment_and_node(
         self, db: AsyncSession, deployment_id: str
     ) -> Tuple[Deployment | None, Node | None]:
-        """Get deployment and node records.
-
-        Helper for _run_deployment (Issue #665).
-        """
+        """Get deployment and node records (helper for _run_deployment, #665)."""
         result = await db.execute(select(Deployment).where(Deployment.deployment_id == deployment_id))
         deployment = result.scalar_one_or_none()
 
@@ -247,9 +252,7 @@ class DeploymentService:
                         ssh_password = decrypt_data(encrypted_password)
                     except Exception as e:
                         logger.error(
-                            "Failed to decrypt SSH password for node %s: %s",
-                            node.node_id,
-                            e,
+                            "Failed to decrypt SSH password for node %s: %s", node.node_id, describe_failure(e)
                         )
                         raise RuntimeError("Failed to decrypt stored credentials")
                 else:
@@ -312,10 +315,10 @@ class DeploymentService:
 
             except Exception as e:
                 deployment.status = DeploymentStatus.FAILED.value
-                deployment.error = str(e)
+                deployment.error = redact_text(redact_content(str(e)))
                 deployment.completed_at = datetime.now(timezone.utc)
                 await db.commit()
-                logger.error("Deployment failed: %s - %s", deployment_id, e)
+                logger.error("Deployment failed: %s - %s", deployment_id, failure_log_text(e))
 
     def _find_ansible_playbook(self) -> str:
         """Find the ansible-playbook executable with system PATH (services.ansible_utils, #12693)."""
@@ -345,10 +348,7 @@ class DeploymentService:
         ssh_user: str | None,
         ssh_port: int | None,
     ) -> None:
-        """Add the non-secret SSH options to ansible command; the password goes via a secrets file.
-
-        Helper for _execute_ansible_playbook (Issue #665).
-        """
+        """Add the non-secret SSH options; the password goes via a secrets file (_execute_ansible_playbook, #665)."""
         if ssh_user:
             cmd.extend(["-e", f"ansible_user={ssh_user}"])
 
@@ -434,7 +434,7 @@ class DeploymentService:
             try:
                 return decrypt_data(encrypted_password)
             except Exception as e:
-                logger.error("Failed to decrypt SSH password for node %s: %s", node.node_id, e)
+                logger.error("Failed to decrypt SSH password for node %s: %s", node.node_id, describe_failure(e))
                 raise RuntimeError("Failed to decrypt stored credentials")
         else:
             # Legacy plaintext password (migration path)
@@ -517,7 +517,7 @@ class DeploymentService:
             return True, f"Agent deployed successfully. Output:\n{output}"
 
         except Exception as e:
-            logger.error("Enrollment failed for node %s: %s", node_id, e)
+            logger.error("Enrollment failed for node %s: %s", node_id, failure_log_text(e))
             node.status = NodeStatus.ERROR.value
             await db.commit()
             return False, "Node enrollment failed"
@@ -559,10 +559,7 @@ class DeploymentService:
         admin_url: str,
         slm_pubkey: str = "",
     ) -> List[str]:
-        """Build the ansible-playbook command for enrollment.
-
-        Helper for _execute_enrollment_playbook (Issue #665).
-        """
+        """Build the ansible-playbook command for enrollment (helper for _execute_enrollment_playbook, #665)."""
         return [
             self._find_ansible_playbook(),
             str(playbook_path),
@@ -597,8 +594,7 @@ class DeploymentService:
         )
         stdout, _ = await communicate_or_kill(process, timeout=None, process_group=True, terminate_first=True)
         output = stdout.decode("utf-8", errors="replace")
-        if problem := ansible_run_failure(output, host, process.returncode):
-            raise RuntimeError(f"{failure}:\n{problem}")
+        require_run_success(output, host, process.returncode, failure)
         return output
 
     async def _execute_enrollment_playbook(

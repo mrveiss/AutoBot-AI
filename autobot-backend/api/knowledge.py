@@ -85,7 +85,7 @@ from knowledge.entry_access import contradictory_access, default_visibility, ent
 from knowledge.fact_aggregate import fact_rows
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
-from knowledge.kb_ingest_result import ingest_in_kb, partial_note
+from knowledge.kb_ingest_result import ingest_in_kb, ingest_whole_in_kb, partial_note
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.schemas.documents import (
     DocsBrowseResponse,
@@ -685,13 +685,13 @@ async def add_text_to_knowledge(
 
 
 async def _store_fact_in_kb(kb, content: str, metadata: dict) -> str:
-    """Store *content* under *metadata* and return the fact id (#549); see :func:`ingest_in_kb`."""
-    return (await ingest_in_kb(kb, content, metadata))["fact_id"]
+    """Store all of *content* under *metadata* and return the fact id (#549); see :func:`ingest_whole_in_kb`."""
+    return (await ingest_whole_in_kb(kb, content, metadata))["fact_id"]
 
 
-async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict) -> str:
+async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict, user: dict | None = None) -> str:
     """Store an entry the signed-in person adds, as theirs unless *metadata* names an owner, and audit it (#24012)."""
-    user = get_auth_middleware().get_user_from_request(req)
+    user = user or get_auth_middleware().get_user_from_request(req)
     owned = with_owner(metadata, user)
     with entry_write_scope(owned, user):
         fact_id = await _store_fact_in_kb(kb, content, owned)
@@ -1276,6 +1276,7 @@ _AUDIO_MAX_BYTES = 200 * 1024 * 1024
 
 
 async def _ingest_audio_source(
+    req: Request,
     kb_to_use,
     source: str,
     title: str,
@@ -1283,18 +1284,16 @@ async def _ingest_audio_source(
     tags: list,
     whisper_model: str,
     language: str | None,
+    user: dict | None = None,
 ) -> AudioIngestResponse:
-    """Run transcription and store result in KB. Helper for audio endpoints.
-
-    Issue #3243: shared by both the URL and file-upload audio routes.
-    Returns an :class:`AudioIngestResponse` with success, document_id,
-    word_count, and message (Issue #5317).
-    """
+    """Transcribe *source* and store the text as an entry of the signed-in person, who is checked first (#24013)."""
     import uuid as _uuid
 
     from knowledge.connectors.models import ConnectorConfig
 
-    # Build a transient connector config for a single source
+    # Once, or by the caller: the sign-in may end during the transcription
+    user = user or get_auth_middleware().get_user_from_request(req)
+    require_principal_id(user)
     connector_config = ConnectorConfig(
         connector_id=_uuid.uuid4().hex,
         connector_type="audio",
@@ -1327,10 +1326,9 @@ async def _ingest_audio_source(
         "tags": tags,
         "type": "audio_transcript",
         "audio_source": source,
-        **{k: v for k, v in content_result.metadata.items() if k not in {"source", "category", "type"}},
+        **{k: v for k, v in content_result.metadata.items() if k not in {"title", "source", "category", "type"}},
     }
-
-    fact_id = await _store_fact_in_kb(kb_to_use, transcript, metadata)
+    fact_id = await _store_entry_of_caller(req, kb_to_use, transcript, metadata, user)
     word_count = len(transcript.split())
     return AudioIngestResponse(
         success=True,
@@ -1373,6 +1371,7 @@ async def ingest_audio_url(
     if queued := await queued_knowledge_link(req, request):
         return queued
     return await _ingest_audio_source(
+        req=req,
         kb_to_use=kb_to_use,
         source=request.url,
         title=request.title,
@@ -1442,6 +1441,7 @@ async def upload_audio_file(
     async with temp_media_file(file_bytes, ext) as tmp_path:
         logger.info("Audio file upload: filename=%s size=%d", filename, len(file_bytes))
         return await _ingest_audio_source(
+            req=req,
             kb_to_use=kb_to_use,
             source=tmp_path,
             title=title,
