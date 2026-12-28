@@ -5,22 +5,10 @@
 // the tokens they consume; every one must resolve in every theme of both apps, and what is written in
 // one colour on another must be readable there.
 import { describe, it, expect } from 'vitest'
-import { slmMainCss, tokenResolver, type App, type RootAttributes } from './tokenResolve'
+import { APP_THEMES, contrast } from './appThemes'
+import { slmMainCss, tokenResolver } from './tokenResolve'
 
 const SOURCES = import.meta.glob<string>('../*.vue', { query: '?raw', import: 'default', eager: true })
-
-const CASES: { app: App; theme: string; attributes: RootAttributes }[] = [
-  ...['light', 'dark', 'contrast', 'contrast-dark', 'mono'].map((theme) => ({ app: 'main' as const, theme })),
-  ...['light', 'dark', 'contrast', 'mono'].map((theme) => ({ app: 'slm' as const, theme })),
-]
-  .map((one) => ({ ...one, attributes: { 'data-theme': one.theme } as RootAttributes }))
-  .concat(
-    ['light', 'dark'].map((theme) => ({
-      app: 'main' as const,
-      theme: `ember ${theme}`,
-      attributes: { 'data-theme': theme, 'data-theme-variant': 'ember' },
-    })),
-  )
 
 /** Contract tokens *source* needs from the app: read without a fallback and not set by the component itself. */
 function neededTokens(source: string): string[] {
@@ -28,23 +16,6 @@ function neededTokens(source: string): string[] {
   const own = new Set([...text.matchAll(/['"]?(--aui-[\w-]+)['"]?\s*:/g)].map((m) => m[1]))
   const read = [...text.matchAll(/var\(\s*(--aui-[\w-]+)\s*\)/g)].map((m) => m[1])
   return [...new Set(read)].filter((name) => !own.has(name))
-}
-
-function channels(colour: string): number[] {
-  const hex = colour.match(/^#([\da-f]{3}|[\da-f]{6})$/i)?.[1]
-  if (!hex) throw new Error(`not a plain colour: ${colour}`)
-  const full = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex
-  return [0, 2, 4].map((at) => parseInt(full.slice(at, at + 2), 16) / 255)
-}
-
-/** WCAG contrast ratio of two hex colours. */
-function contrast(a: string, b: string): number {
-  const luminance = (colour: string) => {
-    const [r, g, blue] = channels(colour).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
-    return 0.2126 * r + 0.7152 * g + 0.0722 * blue
-  }
-  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x)
-  return (light + 0.05) / (dark + 0.05)
 }
 
 /** Ink, what it is written on. */
@@ -75,7 +46,7 @@ describe('the kit under the tokens of both apps (#14778, #14779)', () => {
     expect(() => tokenResolver('slm', { 'data-theme': 'light' })('--aui-no-such-token')).toThrow('not declared')
   })
 
-  describe.each(CASES)('$app, $theme', ({ app, attributes }) => {
+  describe.each(APP_THEMES)('$app, $theme', ({ app, attributes }) => {
     const resolve = tokenResolver(app, attributes)
 
     it('resolves every token each component reads', () => {
