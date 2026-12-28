@@ -271,7 +271,7 @@ const getQualityClass = (score: number | null): string => {
 }
 
 .refresh-indicator.active {
-  color: var(--chart-green);
+  color: var(--ok-fg);
 }
 
 .refresh-indicator .fas {
@@ -279,9 +279,9 @@ const getQualityClass = (score: number | null): string => {
 }
 
 .refresh-btn {
-  background: var(--bg-tertiary);
-  border: 1px solid var(--bg-hover);
-  color: var(--text-secondary);
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
   padding: var(--spacing-1-5) var(--spacing-2);
   border-radius: var(--radius-md);
   cursor: pointer;
@@ -289,8 +289,8 @@ const getQualityClass = (score: number | null): string => {
 }
 
 .refresh-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-on-primary);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
 }
 
 /* Issue #609: Section Export Buttons */
@@ -301,9 +301,9 @@ const getQualityClass = (score: number | null): string => {
 }
 
 .export-btn {
-  background: var(--bg-secondary);
-  border: 1px solid var(--bg-tertiary);
-  color: var(--text-muted);
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
   padding: var(--spacing-1) var(--spacing-2);
   border-radius: var(--radius-default);
   font-size: var(--text-xs);
@@ -316,8 +316,8 @@ const getQualityClass = (score: number | null): string => {
 
 .export-btn:hover {
   background: var(--bg-tertiary);
-  color: var(--color-info);
-  border-color: var(--color-info);
+  color: var(--text-primary);
+  border-color: var(--border-default);
 }
 
 .export-btn .icon {
@@ -344,12 +344,12 @@ const getQualityClass = (score: number | null): string => {
 .metric-value {
   font-size: 1.4em;
   font-weight: 700;
-  color: var(--text-on-primary);
+  color: var(--text-primary);
 }
 
-.metric-value.health-good { color: var(--chart-green); }
-.metric-value.health-warning { color: var(--color-warning); }
-.metric-value.health-critical { color: var(--color-error); }
+.metric-value.health-good { color: var(--ok-fg); }
+.metric-value.health-warning { color: var(--warn-fg); }
+.metric-value.health-critical { color: var(--alert-text); }
 .metric-value.health-unknown { color: var(--text-tertiary); }
 
 .communication-metrics,
@@ -386,7 +386,7 @@ const getQualityClass = (score: number | null): string => {
 .pattern-value,
 .performance-value,
 .quality-value {
-  color: var(--text-on-primary);
+  color: var(--text-primary);
   font-weight: 600;
 }
 
@@ -408,46 +408,46 @@ const getQualityClass = (score: number | null): string => {
 .score-label,
 .gauge-label {
   font-size: 0.9em;
-  color: var(--text-muted);
+  color: inherit;
 }
 
 .quality-high,
 .efficiency-high {
-  background: rgba(34, 197, 94, 0.1);
-  color: var(--chart-green);
+  background: var(--ok-bg);
+  color: var(--ok-fg);
 }
 
 .quality-medium,
 .efficiency-medium {
-  background: rgba(251, 191, 36, 0.1);
-  color: var(--color-warning-light);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
 }
 
 .quality-low,
 .efficiency-low {
-  background: rgba(239, 68, 68, 0.1);
-  color: var(--color-error);
+  background: var(--bad-bg);
+  color: var(--bad-fg);
 }
 
 .btn-link {
   background: none;
   border: none;
-  color: var(--chart-blue);
+  color: var(--text-link);
   cursor: pointer;
   text-decoration: underline;
   font-size: 0.9em;
 }
 
 .btn-link:hover {
-  color: var(--color-info-dark);
+  color: var(--text-link-hover);
 }
 
 /* Traditional Analytics Section */
 .analytics-section {
-  background: var(--bg-secondary);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
   padding: var(--spacing-6);
-  border: 1px solid var(--bg-tertiary);
+  border: 1px solid var(--border-default);
 }
 
 .real-time-controls {
@@ -501,7 +501,7 @@ const getQualityClass = (score: number | null): string => {
 }
 
 .refresh-all-btn {
-  background: var(--chart-indigo);
+  background: var(--color-primary);
   color: var(--text-on-primary);
   border: none;
   padding: var(--spacing-2) var(--spacing-4);
@@ -514,7 +514,7 @@ const getQualityClass = (score: number | null): string => {
 }
 
 .refresh-all-btn:hover {
-  background: var(--chart-indigo-dark);
+  background: var(--color-primary-hover);
 }
 
 .stats-section {
@@ -537,7 +537,7 @@ const getQualityClass = (score: number | null): string => {
 .stat-value {
   font-size: 2em;
   font-weight: 700;
-  color: var(--chart-green);
+  color: var(--text-primary);
   margin-bottom: var(--spacing-1);
   text-align: center;
 }

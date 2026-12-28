@@ -318,7 +318,7 @@ defineExpose({
  */
 
 .agent-activity-viz {
-  background: var(--bg-secondary-alpha);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
   padding: var(--spacing-5);
   border: 1px solid var(--border-subtle);
@@ -348,7 +348,7 @@ defineExpose({
 
 .view-toggle {
   display: flex;
-  background: var(--bg-tertiary-alpha);
+  background: var(--bg-tertiary);
   border-radius: var(--radius-md);
   overflow: hidden;
 }
@@ -367,7 +367,7 @@ defineExpose({
 }
 
 .view-toggle button.active {
-  background: var(--color-info-solid);
+  background: var(--color-primary);
   color: var(--text-on-primary);
 }
 
@@ -382,7 +382,7 @@ defineExpose({
   align-items: center;
   gap: var(--spacing-1-5);
   font-size: var(--text-sm);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .active-count i.pulse {
@@ -404,16 +404,16 @@ defineExpose({
 }
 
 .agent-card {
-  background: rgba(15, 23, 42, 0.5);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
   padding: var(--spacing-4);
-  border: 1px solid rgba(71, 85, 105, 0.3);
+  border: 1px solid var(--border-default);
   cursor: pointer;
   transition: all var(--duration-200);
 }
 
 .agent-card:hover {
-  border-color: rgba(59, 130, 246, 0.5);
+  border-color: var(--color-primary);
   transform: translateY(var(--spacing-neg-2px));
 }
 
@@ -428,7 +428,6 @@ defineExpose({
 /* TASK 8: make the error state more visually prominent */
 .agent-card.error {
   border: 2px solid var(--color-error);
-  background: rgba(220, 38, 38, 0.08);
 }
 
 .activity-error {
@@ -451,16 +450,16 @@ defineExpose({
   padding: var(--spacing-1) var(--spacing-2);
   font-size: var(--text-xs);
   font-weight: 500;
-  color: var(--color-error);
+  color: var(--alert-text);
   background: transparent;
-  border: 1px solid var(--color-error);
+  border: 1px solid var(--alert-text);
   border-radius: var(--radius-md);
   cursor: pointer;
   transition: background var(--duration-150) var(--ease-in-out);
 }
 
 .view-logs-btn:hover {
-  background: rgba(220, 38, 38, 0.12);
+  background: var(--bg-tertiary);
 }
 
 .view-logs-btn .icon {
@@ -561,7 +560,7 @@ defineExpose({
 
 .current-activity {
   padding: var(--spacing-2) var(--spacing-3);
-  background: rgba(51, 65, 85, 0.3);
+  background: var(--bg-tertiary);
   border-radius: var(--radius-md);
   margin-bottom: var(--spacing-3);
 }
@@ -599,11 +598,11 @@ defineExpose({
 }
 
 .activity-abstained {
-  color: oklch(0.5 0.15 85);
+  color: var(--warn-fg);
 }
 
 .activity-error {
-  color: var(--color-error-light);
+  color: var(--alert-text);
 }
 
 .agent-metrics {
@@ -633,7 +632,7 @@ defineExpose({
 .expanded-details {
   margin-top: var(--spacing-4);
   padding-top: var(--spacing-4);
-  border-top: 1px solid rgba(71, 85, 105, 0.3);
+  border-top: 1px solid var(--border-default);
 }
 
 .detail-section h5 {
@@ -654,7 +653,7 @@ defineExpose({
   justify-content: space-between;
   align-items: center;
   padding: var(--spacing-1-5) var(--spacing-2);
-  background: rgba(51, 65, 85, 0.3);
+  background: var(--bg-tertiary);
   border-radius: var(--radius-default);
   margin-bottom: var(--spacing-1);
   font-size: var(--text-xs);
@@ -684,10 +683,10 @@ defineExpose({
 .action-btn {
   flex: 1;
   padding: var(--spacing-2);
-  background: var(--color-info-bg);
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  color: var(--chart-blue-light);
+  color: var(--text-primary);
   font-size: var(--text-xs);
   cursor: pointer;
   transition: all var(--duration-200);
@@ -698,7 +697,7 @@ defineExpose({
 }
 
 .action-btn:hover:not(:disabled) {
-  background: rgba(59, 130, 246, 0.3);
+  background: var(--bg-tertiary);
 }
 
 .action-btn:disabled {
@@ -759,7 +758,7 @@ defineExpose({
 .activity-bars {
   flex: 1;
   height: var(--spacing-6);
-  background: rgba(51, 65, 85, 0.3);
+  background: var(--bg-tertiary);
   border-radius: var(--radius-default);
   position: relative;
   overflow: hidden;
@@ -776,9 +775,8 @@ defineExpose({
   background: var(--color-primary);
 }
 
-.activity-bar.idle {
-  background: rgba(100, 116, 139, 0.5);
-}
+/* An outline: in High Contrast no second fill can be told from the working one. */
+.activity-bar.idle { border: 1px solid var(--text-muted); }
 
 .activity-bar.error {
   background: var(--color-error);
@@ -786,9 +784,10 @@ defineExpose({
 
 /* Activity Feed */
 .activity-feed {
-  background: rgba(15, 23, 42, 0.5);
+  background: var(--bg-card);
   border-radius: var(--radius-lg);
   padding: var(--spacing-4);
+  border: 1px solid var(--border-default);
 }
 
 .activity-feed h4 {
@@ -815,7 +814,7 @@ defineExpose({
   align-items: center;
   gap: var(--spacing-2-5);
   padding: var(--spacing-2-5);
-  background: rgba(51, 65, 85, 0.3);
+  background: var(--bg-tertiary);
   border-radius: var(--radius-md);
   margin-bottom: var(--spacing-1-5);
   font-size: var(--text-xs);
@@ -826,7 +825,7 @@ defineExpose({
 }
 
 .event-agent {
-  color: var(--chart-blue-light);
+  color: var(--info-fg);
   font-weight: var(--font-medium);
   flex-shrink: 0;
 }

@@ -53,15 +53,29 @@ describe('an open chat that the server never lists (#24031)', () => {
     expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
   })
 
-  it('keeps its running answer and its pending approval when the list is loaded again', async () => {
+  it('keeps its running answer when the list is loaded again, and a poll is still held back', async () => {
     const store = openChat(true)
-    store.isTyping = true
+    const controller = new ChatController()
+    await controller.withActiveStream('ceo-c1', async () => {
+      store.setTyping(true) // as a sent message and an answered approval do
+      await controller.loadChatSessions()
+      expect([store.currentSessionId, store.isTyping]).toEqual(['ceo-c1', true])
+      getChatMessages.mockReset()
+      await controller.loadChatMessages('ceo-c1')
+      expect(getChatMessages).not.toHaveBeenCalled()
+    })
+    expect(store.isTyping).toBe(false)
+  })
+
+  it('keeps its pending approval when the list is loaded again, and a poll is still held back', async () => {
+    const store = openChat(true)
+    const controller = new ChatController()
     store.setPendingApproval(true)
-    await new ChatController().loadChatSessions()
-    expect([store.isTyping, store.hasPendingApproval]).toEqual([true, true])
+    await controller.loadChatSessions()
+    expect([store.currentSessionId, store.hasPendingApproval]).toEqual(['ceo-c1', true])
     getChatMessages.mockReset()
-    await new ChatController().loadChatMessages('ceo-c1')
-    expect(getChatMessages).not.toHaveBeenCalled() // a poll is still held back
+    await controller.loadChatMessages('ceo-c1')
+    expect(getChatMessages).not.toHaveBeenCalled()
   })
 
   it('a chat started while the list was asked for stays open, though the list does not know it', async () => {
