@@ -30,6 +30,7 @@ from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
 from autobot_shared.testfile_names import is_test_filename
+from tools.lint._comment_syntax import code_text
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _CANONICAL = "autobot-browser-worker/playwright-server.js"
@@ -149,9 +150,9 @@ _SERVER_SCRIPTS = (
 )
 
 
-def _other_servers(text: str) -> list[str]:
-    """What *text* starts as a browser server other than the canonical one; whole-line comments are not read."""
-    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(("#", "//")))
+def _other_servers(text: str, name: str) -> list[str]:
+    """What the file *name* starts as a browser server other than the canonical one; whole-line comments are not read."""
+    code = code_text(text, name=name)
     found = [match.group(0) for pattern in _OTHER_SERVERS for match in pattern.finditer(code)]
     scripts = (script for pattern in _SERVER_SCRIPTS for script in pattern.findall(code))
     return found + [script for script in scripts if script.rsplit("/", 1)[-1] != _NAME]
@@ -177,47 +178,50 @@ LAUNCH_REACH = declare(
     discover=_deployment_files,
     what="deployment files",
     roots=_DEPLOY_ROOTS,
+    floor=1259,  # 1,359 files when the scan was added, less 100 (#19676)
     growth=200,
 )
 
 
 @pytest.mark.parametrize(
-    ("label", "text"),
+    ("label", "name", "text"),
     [
         (
             "the hybrid playbook's old command",
+            "deploy.yml",
             'command: >\n  sh -c "Xvfb :99 &\n  npx playwright run-server --port {{ playwright_port }} --host 0.0.0.0"',
         ),
-        ("an exec array", 'CMD ["npx", "playwright", "run-server"]'),
-        ("a YAML list", "command:\n  - npx\n  - playwright\n  - launch-server"),
-        ("a pinned package", "ExecStart=/usr/bin/npx playwright@1.0.0 run-server"),
-        ("a script's own server", "const server = await chromium.launchServer({ port });"),
-        ("a ready-made image", "image: browserless/chrome:latest"),
-        ("a second server script", "ExecStart=/usr/bin/node /srv/browser-server.js"),
-        ("another file mounted as the server", "- ./other.js:/app/server.js"),
+        ("an exec array", "Dockerfile", 'CMD ["npx", "playwright", "run-server"]'),
+        ("a YAML list", "compose.yml", "command:\n  - npx\n  - playwright\n  - launch-server"),
+        ("a pinned package", "browser.service", "ExecStart=/usr/bin/npx playwright@1.0.0 run-server"),
+        ("a script's own server", "server.js", "const server = await chromium.launchServer({ port });"),
+        ("a ready-made image", "compose.yml", "image: browserless/chrome:latest"),
+        ("a second server script", "browser.service.j2", "ExecStart=/usr/bin/node /srv/browser-server.js"),
+        ("another file mounted as the server", "compose.yml", "- ./other.js:/app/server.js"),
     ],
 )
-def test_another_browser_server_is_found(label: str, text: str) -> None:
-    assert _other_servers(text), label
+def test_another_browser_server_is_found(label: str, name: str, text: str) -> None:
+    assert _other_servers(text, name), label
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("name", "text"),
     [
-        "exec node playwright-server.js",
-        f"- ../{_CANONICAL}:/app/server.js",
-        "# was: npx playwright run-server",
-        "npx playwright install chromium",
+        ("run_agent.sh", "exec node playwright-server.js"),
+        ("compose.yml", f"- ../{_CANONICAL}:/app/server.js"),
+        ("deploy.yml", "# was: npx playwright run-server"),
+        ("server.js", "// was: chromium.launchServer({ port })"),
+        ("Dockerfile", "npx playwright install chromium"),
     ],
 )
-def test_the_canonical_server_is_not_a_finding(text: str) -> None:
-    assert _other_servers(text) == []
+def test_the_canonical_server_is_not_a_finding(name: str, text: str) -> None:
+    assert _other_servers(text, name) == []
 
 
 def test_no_deployment_path_starts_another_browser_server() -> None:
     root = repo_root()
     names = LAUNCH_REACH.examined(root)
-    found = {rel: _other_servers((root / rel).read_text(encoding="utf-8", errors="replace")) for rel in names}
+    found = {rel: _other_servers((root / rel).read_text(encoding="utf-8", errors="replace"), rel) for rel in names}
     LAUNCH_REACH.completed(names, root)
     offenders = {rel: hits for rel, hits in found.items() if hits}
     assert not offenders, f"#19431: these start a browser server other than {_CANONICAL}: {offenders}"

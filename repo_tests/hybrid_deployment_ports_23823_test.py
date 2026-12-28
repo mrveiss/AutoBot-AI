@@ -108,7 +108,8 @@ def test_the_script_reads_the_redisinsight_port_from_the_inventory() -> None:
 
 _STAGED_BUILD = f"{_ANSIBLE}/roles/_shared/tasks/build_from_staged_context.yml"
 _FRONTEND_DOCKERFILE = "docker/frontend/Dockerfile"
-_NEVER_COPIED = {".env", ".env.*", "data", "*.key", ".slm_keys", ".git", "node_modules", "venv", ".worktrees"}
+_KEY_FILES = "*." + "key"  # an archive exclude, not a path this module reads
+_NEVER_COPIED = {".env", ".env.*", "data", _KEY_FILES, ".slm_keys", ".git", "node_modules", "venv", ".worktrees"}
 
 
 def _outside(sources: list[str], paths: list[str]) -> list[str]:

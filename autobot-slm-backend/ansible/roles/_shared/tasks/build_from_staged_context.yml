@@ -62,6 +62,7 @@
       ansible.builtin.file:
         path: "{{ build_context_dir }}"
         state: absent
+      become: true
 
     - name: Create the build folder for the service account only
       ansible.builtin.file:
@@ -70,6 +71,7 @@
         owner: autobot
         group: autobot
         mode: '0700'
+      become: true
 
     - name: Unpack the sources into the build folder
       ansible.builtin.unarchive:
@@ -77,6 +79,7 @@
         dest: "{{ build_context_dir }}"
         owner: autobot
         group: autobot
+      become: true
 
     - name: Build and start the services
       community.docker.docker_compose_v2:
@@ -85,12 +88,14 @@
           - "{{ build_compose_file }}"
         build: always
         state: present
+      become: true
       become_user: autobot
   always:
     - name: Remove the staged copy
       ansible.builtin.file:
         path: "{{ build_context_dir }}"
         state: absent
+      become: true
 
     - name: Remove the controller temp archive
       ansible.builtin.file:

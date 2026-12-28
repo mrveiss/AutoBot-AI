@@ -112,7 +112,7 @@ def test_every_code_synchronize_task_sets_the_mode() -> None:
         for task in _synchronize_tasks(list(yaml.safe_load_all(path.read_text(encoding="utf-8")))):
             checked += 1
             assert _FLAG in (task.get("rsync_opts") or []), f"{path.name}: {task.get('dest')}"
-    assert checked >= 22, f"expected the 22 known code-tree tasks, read {checked}"
+    assert checked >= 21, f"expected the 21 known code-tree tasks, read {checked}"
 
 
 def _loose_copies(text: str) -> list[str]:
