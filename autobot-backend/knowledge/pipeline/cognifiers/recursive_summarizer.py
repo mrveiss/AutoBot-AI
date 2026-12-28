@@ -23,7 +23,7 @@ from knowledge.pipeline.cognifiers.llm_utils import (
     build_entity_map,
     parse_llm_json_response,
 )
-from knowledge.pipeline.cognifiers.summarizer import SUMMARY_PROMPT
+from knowledge.pipeline.cognifiers.summarizer import SUMMARY_PROMPT, resolve_entity_ids
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity
 from knowledge.pipeline.models.summary import Summary, SummaryLevel
@@ -370,14 +370,4 @@ class RecursiveSummarizer(BaseCognifier):
             sections.append(chunks[i : i + self.section_size])
         return sections
 
-    @staticmethod
-    def _resolve_entity_ids(
-        entity_names: List[str],
-        entity_map: Dict[str, Entity],
-    ) -> List[UUID]:
-        ids = []
-        for name in entity_names:
-            entity = entity_map.get(name.lower())
-            if entity:
-                ids.append(entity.id)
-        return ids
+    _resolve_entity_ids = staticmethod(resolve_entity_ids)
