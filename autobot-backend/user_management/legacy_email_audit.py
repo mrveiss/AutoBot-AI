@@ -22,13 +22,11 @@ import hashlib
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import text
-
 from autobot_shared.env_utils import env_int_clamped, env_str
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.user_management.legacy_email_scan import REWRITE_ACTION, REWRITE_MAX_IDS, EmailScan, scan_users
 from models.approval import Approval, ApprovalType
-from services.kb_approved_delete import pending_approval
+from services.kb_approved_delete import pending_approval, the_only_proposer
 from user_management.models.user import User
 from user_management.slm_legacy_emails import fetch_slm_scan
 
@@ -108,7 +106,7 @@ async def propose_legacy_email_rewrite(session: "AsyncSession") -> dict[str, int
     An advisory lock held to the end of the transaction serialises proposers. While a proposal is
     pending nothing is scanned. Returns counts only, so a run is legible and no email is exposed.
     """
-    await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:name))"), {"name": ACTION})
+    await the_only_proposer(session, ACTION)
     if await pending_approval(session, ACTION) is not None:
         return {"rewritable": 0, "collisions": 0, "slm_rewritable": 0, "slm_collisions": 0, "proposed": 0, "pending": 1}
     scan = await scan_legacy_emails(session)
