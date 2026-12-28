@@ -554,6 +554,7 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
         """
         query = (
             select(Team)
+            .options(selectinload(Team.memberships))  # the caller answers with their number (#24086)
             .join(TeamMembership)
             .where(TeamMembership.user_id == user_id)
             .where(Team.deleted_at.is_(None))

@@ -80,6 +80,13 @@ async def test_a_new_team_counts_its_owner(client) -> None:
     assert (owner["username"], owner["role"]) == ("ada", "owner")
 
 
+async def test_a_person_sees_the_teams_they_are_in(client) -> None:
+    team = await _new_team(client)
+    answer = await client.get("/teams/my-teams")
+    assert answer.status_code == 200, answer.text
+    assert [(found["id"], found["member_count"]) for found in answer.json()] == [(team["id"], 1)]
+
+
 async def test_an_added_member_is_answered_by_name_and_stays(client) -> None:
     members = f"/teams/{(await _new_team(client))['id']}/members"
     answer = await client.post(f"{members}/{_MEMBER}", params={"role": "admin"})
@@ -91,7 +98,7 @@ async def test_an_added_member_is_answered_by_name_and_stays(client) -> None:
 
 async def test_a_changed_role_is_answered_with_the_name_and_stays(client) -> None:
     members = f"/teams/{(await _new_team(client))['id']}/members"
-    await client.post(f"{members}/{_MEMBER}")
+    assert (await client.post(f"{members}/{_MEMBER}")).status_code == 201
     answer = await client.patch(f"{members}/{_MEMBER}", json={"role": "admin"})
     assert answer.status_code == 200, answer.text
     assert (answer.json()["username"], answer.json()["role"]) == ("bob", "admin")
