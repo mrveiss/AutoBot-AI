@@ -460,7 +460,7 @@ async def test_resume_agent_restores_pre_pause_status(initial_status):
         result_pre = MagicMock()
         result_pre.fetchone.return_value = (LLCAgentStatus.PAUSED.value, pre_pause, None, uuid.uuid4())
         result_update = MagicMock()
-        result_update.fetchone.return_value = None
+        result_update.fetchone.return_value = (uuid.uuid4(),)
 
         async def execute_side(query, params=None):
             nonlocal call_count

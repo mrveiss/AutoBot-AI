@@ -110,7 +110,7 @@ async def _announce_if_changed(result: Dict[str, Any]) -> None:
     moved = _last_revision is not None and revision != _last_revision
     _last_revision = revision
     if moved:
-        await publish_event(_EVENT_CHANNEL, SELF_MODEL_CHANGED, {"revision": revision}, persist=PersistStrategy.NONE)
+        await publish_event(_EVENT_CHANNEL, SELF_MODEL_CHANGED, {"revision": revision}, persist=PersistStrategy.BOTH)
 
 
 async def push_catalogue(app: FastAPI) -> None:
