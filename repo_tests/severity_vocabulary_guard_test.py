@@ -16,9 +16,10 @@ Two traps this file is deliberately built against:
   came from, and floors the file enumeration.
 * *A sweep that edits by pattern edits prose too.* #14956's regex conversion
   rewrote a literal inside a docstring's ```json response body, producing
-  documentation no reader could copy. Prose is exempt from the ratchet, never a
-  target for it, and ``test_no_enum_read_was_written_inside_a_string`` fails if
-  an enum read lands inside a string constant again.
+  documentation no reader could copy. The matcher reads raw text, so a file with a
+  literal in prose is listed in ``DELIBERATE_SEVERITY_LITERALS``, never rewritten,
+  and ``test_no_enum_read_was_written_inside_a_string`` fails if an enum read lands
+  inside a string constant again.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from repo_tests.enum_union_guard_test import _members, _tracked_python_files
 
 from autobot_shared.status_enums import RiskLevel, Severity
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import TRACKED_PY_FLOOR
 
 REPO_ROOT = repo_root()
 
@@ -97,6 +99,11 @@ def _severity_literal_hits() -> list[tuple[str, str]]:
         for match in _SEVERITY_LITERAL.finditer(text):
             hits.append((rel, match.group(0)))
     return hits
+
+
+def test_the_file_list_reaches_the_repo():
+    """Held here too, so this module does not depend on another one's test having run."""
+    assert len(_tracked_python_files()) >= TRACKED_PY_FLOOR
 
 
 def _banned_shape(quote: str, value: str) -> str:

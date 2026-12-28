@@ -38,12 +38,13 @@ from tools.lint._scan_helpers import tracked_paths
 #: helper resolves from, and it cannot ask itself where the tree is.
 _ANCHOR = "repo_tests/_paths.py"
 
-#: Empty since #20820. Files whose migration is blocked by the size ratchet, not by preference: the
+#: Files whose migration is blocked by the size ratchet, not by preference: the
 #: import costs one line and #14236 freezes a grandfathered file at the size its
 #: exemption was granted for. The ratchet is never raised to make a check pass,
 #: so these wait for the file to shrink. The exemption CANNOT ROT --
 #: `test_a_ratchet_exemption_is_still_blocked` fails the moment one of these has
 #: room, which turns "we will get to it" into a failing test rather than a note.
+#: No file is blocked today: the last one was split (#20820).
 _RATCHET_BLOCKED: frozenset[str] = frozenset()
 
 #: Floor on files EXAMINED, not on bindings found. A findings-count floor is

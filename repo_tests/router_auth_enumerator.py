@@ -123,7 +123,8 @@ class Verdict:
         return bool(self.mechanisms)
 
 
-#: One enumeration per root, for the same reason: the tests below ask the same
+#: One enumeration per root, for the reason `router_gate_resolution._PARSED` gives:
+#: the tests in `router_auth_coverage_test.py` ask the same
 #: question and were each paying for the answer.
 _ENUMERATED: dict[str, list["Verdict"]] = {}
 
