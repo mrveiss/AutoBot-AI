@@ -40,6 +40,7 @@ from autobot_shared.ssot_constants import PATH, RetryConfig
 from autobot_shared.ssot_hf_models import (
     PREFETCHED_HF_MODELS,
     SPEECH_CHOICE_FILE,
+    SPEECH_SAVED_FILE,
     SPEECH_TAKEN_OVER_FILE,
     SPEECH_TO_TEXT_MODEL,
     language_speech_model,
@@ -83,7 +84,7 @@ def _local_recognition_chosen() -> bool:
     try:
         saved = json.loads(_choice_file().read_text(encoding="utf-8"))["asr_provider"]
     except FileNotFoundError:
-        if _taken_over_record().exists():
+        if _taken_over_record().exists() or _choice_file().with_name(SPEECH_SAVED_FILE).exists():
             return False
         saved = None
     except (OSError, ValueError, KeyError, TypeError):

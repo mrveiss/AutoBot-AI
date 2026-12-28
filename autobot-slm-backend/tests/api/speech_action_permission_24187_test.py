@@ -119,3 +119,10 @@ def test_the_choice_route_declares_the_body_it_passes_on():
     route = next(r for r in voice_proxy.router.routes if r.path.endswith("/speech-setup/choice"))
 
     assert "choice" in route.openapi_extra["requestBody"]["content"]["application/json"]["schema"]["properties"]
+
+
+@pytest.mark.parametrize("path", ["/speech-models/download", "/speech-models/stop"])
+def test_the_model_routes_declare_the_body_they_pass_on(path):
+    route = next(r for r in voice_proxy.router.routes if r.path.endswith(path))
+
+    assert "model_id" in route.openapi_extra["requestBody"]["content"]["application/json"]["schema"]["properties"]

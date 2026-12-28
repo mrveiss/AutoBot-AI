@@ -61,14 +61,14 @@ function browserDictation(rec: Recognition, language: string, on: DictationEvent
   return { engine: 'browser', start: () => rec.start(), stop: () => rec.stop(), abort: () => rec.abort() }
 }
 
-function localDictation(language: string, on: DictationEvents): Dictation {
+function localDictation(on: DictationEvents): Dictation {
   const request = new AbortController()
 
   async function transcribe(audio: Blob | null): Promise<void> {
     if (!audio) return on.ended()
     on.transcribing()
     try {
-      const { text, notice } = await transcribeSpeech(audio, language, request.signal)
+      const { text, notice } = await transcribeSpeech(audio, request.signal)
       // A toast carries no link, so it says where a recording the server kept is found.
       const kept = notice?.recordingId ? ['chat.input.recordingKept'] : []
       if (notice) return on.failed([notice.messageKey, ...kept], notice.tone)
@@ -165,7 +165,7 @@ export function useComposerVoice(messageText: Ref<string>) {
     const events = eventsFor(() => dictation === started)
     const started: Dictation = recogniser
       ? browserDictation(recogniser, language, events)
-      : localDictation(language, events)
+      : localDictation(events)
     dictation = started
     try {
       started.start()

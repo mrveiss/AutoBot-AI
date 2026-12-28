@@ -459,6 +459,15 @@ def test_the_prefetch_reads_the_speech_choice_as_the_backend_does(monkeypatch, t
     assert model_prefetch._local_recognition_chosen() is local
 
 
+def test_the_prefetch_counts_the_record_beside_the_choice_file(monkeypatch, tmp_path):
+    (tmp_path / "speech_recognition.saved").write_text("taken over", encoding="utf-8")
+    monkeypatch.setattr(model_prefetch, "_choice_file", lambda: tmp_path / "choice.json")
+    monkeypatch.setattr(model_prefetch, "_taken_over_record", lambda: tmp_path / "absent")
+    monkeypatch.setenv("TRANSCRIBER_ASR_PROVIDER", "none")
+
+    assert model_prefetch._local_recognition_chosen() is False
+
+
 @pytest.mark.parametrize(("change", "kept"), [(False, True), (True, False)])
 def test_a_loaded_model_is_dropped_when_its_files_were_replaced(monkeypatch, tmp_path, change, kept):
     weights = tmp_path / "model.safetensors"

@@ -23,7 +23,7 @@ describe('transcribeSpeech', () => {
     ['audio/wav', 'speech.wav'],
     ['', 'speech'],
   ])('names a recording of type "%s" %s', async (type, name) => {
-    await transcribeSpeech(new Blob(['sound'], { type }), 'lv')
+    await transcribeSpeech(new Blob(['sound'], { type }))
     const [, , init] = vi.mocked(apiClient.callRaw).mock.calls[0] as unknown as [string, string, { body: FormData }]
     expect((init.body.get('audio') as File).name).toBe(name)
   })

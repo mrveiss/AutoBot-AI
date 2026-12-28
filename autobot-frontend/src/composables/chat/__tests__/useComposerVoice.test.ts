@@ -210,7 +210,7 @@ describe('useComposerVoice with AutoBot\'s own recognition (#20094)', () => {
     expect(FakeRecognition.last).toBeNull()
     const [, path, init] = vi.mocked(apiClient.callRaw).mock.calls[0] as unknown as [string, string, { body: FormData }]
     expect(path).toBe('/api/voice/transcribe')
-    expect(init.body.get('language')).toBe('lv')
+    expect(init.body.has('language')).toBe(false) // the interface's language is nobody's spoken one
   })
 
   it('says why there is no text, in the user\'s language, and keeps the draft', async () => {

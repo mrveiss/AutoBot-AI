@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_hf_models import SPEECH_CHOICE_FILE, SPEECH_TAKEN_OVER_FILE
+from autobot_shared.ssot_hf_models import SPEECH_CHOICE_FILE, SPEECH_SAVED_FILE, SPEECH_TAKEN_OVER_FILE
 from voice_processing.providers.cloud.assemblyai_provider import AssemblyAIProvider
 from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
 from voice_processing.providers.cloud.google_provider import GoogleSpeechProvider
@@ -68,7 +68,7 @@ def _record_path() -> Path:
 
 def _beside_path() -> Path:
     """The second record, beside the choice file: written wherever the choice itself could be."""
-    return _choice_path().with_name("speech_recognition.saved")
+    return _choice_path().with_name(SPEECH_SAVED_FILE)
 
 
 def _record_take_over() -> None:

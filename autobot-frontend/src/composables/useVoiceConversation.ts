@@ -574,7 +574,7 @@ function _dispatchTranscript(text: string): void {
 async function _transcribe(audio: Blob, turn: number): Promise<string> {
   _transcribeController?.abort()
   _transcribeController = new AbortController()
-  const { text, notice } = await transcribeSpeech(audio, _getShortLanguage(), _transcribeController.signal)
+  const { text, notice } = await transcribeSpeech(audio, _transcribeController.signal)
   // A turn that was given up leaves only the link to a recording the server kept.
   if (turn !== _turn && !notice?.recordingId) return ''
   // A transcript that came back clears an earlier refusal, not the link to a queued recording.

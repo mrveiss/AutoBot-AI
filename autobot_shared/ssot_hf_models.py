@@ -92,6 +92,8 @@ CODE_EMBEDDING_MODEL = "microsoft/codebert-base"
 SPEECH_CHOICE_FILE = "speech_recognition.json"
 #: Kept with the data: an earlier choice has been taken over, so a missing choice file means nothing is chosen.
 SPEECH_TAKEN_OVER_FILE = "speech_recognition.taken_over"
+#: The same record beside the choice file; either one is enough.
+SPEECH_SAVED_FILE = "speech_recognition.saved"
 #: What install fetches into the service user's cache, and checks is there afterwards. The speech model is among
 #: them only where recognition on this host is chosen (#24187).
 PREFETCHED_HF_MODELS: tuple[str, ...] = (SPEECH_TO_TEXT_MODEL, CODE_EMBEDDING_MODEL)
