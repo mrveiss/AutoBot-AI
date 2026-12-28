@@ -107,6 +107,8 @@ export const chatStoreSerializer = {
           createdAt: session.createdAt ? new Date(session.createdAt as string) : undefined,
           updatedAt: session.updatedAt ? new Date(session.updatedAt as string) : undefined,
           isActive: false,
+          companyId: session.companyId,
+          unlisted: session.unlisted,
         }))
       }
       return parsed
@@ -124,6 +126,8 @@ export const chatStoreSerializer = {
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
         isActive: session.isActive,
+        companyId: session.companyId, // #24031: without these two, a chat that no list holds looks like a local one
+        unlisted: session.unlisted,
         // Explicitly exclude: messages, owner, collaborators, activities, sessionSecrets, desktopSession
       }))
     }

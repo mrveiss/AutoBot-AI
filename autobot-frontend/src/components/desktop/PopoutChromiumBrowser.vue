@@ -66,7 +66,7 @@
         </div>
 
         <div class="border-l border-autobot-border pl-2">
-          <button @click="$emit('close')" class="browser-btn text-red-600" :title="$t('desktop.popoutBrowser.close')" :aria-label="$t('desktop.popoutBrowser.close')">
+          <button @click="$emit('close')" class="browser-btn text-autobot-error" :title="$t('desktop.popoutBrowser.close')" :aria-label="$t('desktop.popoutBrowser.close')">
             <Icon name="times" />
           </button>
         </div>
@@ -955,7 +955,7 @@ export default {
     // Utility functions
     const getLogColor = (level: string): string => {
       switch (level) {
-        case 'error': return 'text-red-400'
+        case 'error': return 'text-red-400' // canonical: ignore ds-error-red-text (the console is black in every theme)
         case 'warn': return 'text-yellow-400'
         case 'info': return 'text-blue-400'
         default: return 'text-green-400'

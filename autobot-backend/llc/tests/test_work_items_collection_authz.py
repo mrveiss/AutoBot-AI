@@ -28,6 +28,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from api.user_management.dependencies import get_current_user, require_org_context
+from llc.tests._own_item_get import own_item_get
 from user_management.services import TenantContext
 
 _USER_ID = uuid.uuid4()
@@ -294,7 +295,7 @@ class TestCoworkerAuthz:
         ).start()
         patch(
             "llc.services.work_item_service.WorkItemService.get",
-            new=AsyncMock(return_value=_mock_item(other_org)),
+            new=own_item_get(_mock_item(other_org)),
         ).start()
         app = _make_app(org_id=caller_org)
         client = TestClient(app, raise_server_exceptions=False)

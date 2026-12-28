@@ -440,11 +440,9 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/services/replication.py": 783,
     "autobot-slm-backend/services/role_registry.py": 616,
     "autobot-slm-backend/services/service_orchestrator.py": 908,
-    "autobot-slm-backend/slm/agent/agent.py": 630,
     "autobot-slm-backend/tests/api/test_code_sync_deploy_bugs.py": 1962,  # #18052: resolver test moved out
     "autobot-slm-backend/tests/api/test_drift_resolve.py": 606,
     "autobot-slm-backend/tests/api/test_fleet_node_update_11511.py": 1051,
-    "autobot-slm-backend/tests/api/test_prometheus_scrape_is_unauthenticated_14339.py": 973,
     "autobot-slm-backend/tests/api/test_sso_auth.py": 884,
     "autobot-slm-backend/tests/services/test_role_registry.py": 846,
     "autobot-slm-backend/tests/services/test_self_update_systemd_detach_11492.py": 690,
