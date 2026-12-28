@@ -290,7 +290,7 @@ onUnmounted(() => {
             :class="[
               'w-32 h-32 rounded-full flex items-center justify-center transition-all transform hover:scale-105',
               isListening
-                ? 'bg-autobot-dot-bad hover:bg-autobot-error-solid ring-4 ring-autobot-error'
+                ? 'bg-autobot-error-solid ring-4 ring-autobot-error'
                 : 'bg-autobot-primary hover:bg-autobot-primary-hover'
             ]"
           >

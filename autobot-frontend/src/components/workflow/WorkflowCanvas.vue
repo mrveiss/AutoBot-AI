@@ -2585,7 +2585,7 @@ function runContextMenuAction(action: CanvasContextMenuAction): void {
   white-space: nowrap;
   border: 0;
 }
-.workflow-node.step .node-header { background: var(--color-primary); }
+.workflow-node:is(.step, .org-process) .node-header { background: var(--color-primary); }
 .workflow-node.condition .node-header { background: var(--color-warning); }
 .workflow-node.switch .node-header { background: var(--wfcanvas-node-switch); }
 .workflow-node[class*="vision-"] .node-header { background: linear-gradient(135deg, var(--wfcanvas-node-vision-from), var(--wfcanvas-node-vision-to)); }
