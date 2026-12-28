@@ -68,6 +68,15 @@ def test_a_cold_list_is_read_and_the_call_goes_on(price_list):
     provider.negotiate.assert_awaited_once()
 
 
+def test_the_price_that_admitted_the_call_is_kept_with_the_session(price_list, monkeypatch):
+    started = AsyncMock()
+    monkeypatch.setattr("api.realtime_session._start_telemetry", started)
+
+    _post()
+
+    assert started.await_args.args[2:] == (_MODEL, _PRICE)
+
+
 def test_a_list_that_cannot_be_read_has_its_own_answer_and_nothing_is_sent(price_list):
     price_list.side_effect = ConnectionError("down")
 

@@ -251,8 +251,8 @@ async function _dispatchToolCall(call: OaiToolCall): Promise<void> {
 function _usageBody(usage: OaiUsage) {
   const cached = usage.input_token_details?.cached_tokens ?? 0
   return {
-    input_tokens: usage.input_tokens ?? 0,
-    output_tokens: usage.output_tokens ?? 0,
+    input_tokens: usage.input_tokens as number, // not sent: left out of the JSON, so the cost stays unknown
+    output_tokens: usage.output_tokens as number,
     cached_input_tokens: cached,
     audio_input_tokens: usage.input_token_details?.audio_tokens ?? null,
     audio_output_tokens: usage.output_token_details?.audio_tokens ?? null,
@@ -291,29 +291,29 @@ function _handleDataChannelMessage(raw: string): void {
     }
     // Issue #7421: forward response.done usage to backend telemetry
     case 'response.done': {
-      _finishToolTurn((event as { response?: { id?: string; status?: string } }).response)
+      const response = (event as { response?: { id?: string; status?: string; usage?: OaiUsage } }).response
+      _finishToolTurn(response)
       if (_sessionId) {
-        const usage = (event as { response?: { usage?: OaiUsage } }).response?.usage
-        if (usage) {
-          const sid = _sessionId
-          void apiClient.callRaw('post', '/api/voice/realtime/session/{session_id}/response_done', {
-            path: { session_id: sid },
-            body: _usageBody(usage),
-          }).then(async (res) => {
-            if (res.ok) {
-              const data = await res.json() as { status?: string; reason?: string; message?: string }
-              // A late answer about an earlier call must not end the current one.
-              if (data.status === 'cap_breach' && sid === _sessionId) {
-                // Backend has ended the session — surface reason to user
-                disconnectReason.value = data.reason === 'cost_unknown'
-                  ? i18n.global.t('chat.voice.session.costUnknown')
-                  : i18n.global.t('chat.voice.session.sessionLimit')
-                _cleanup(data.reason ?? 'cap_breach')
-                connectionState.value = 'disconnected'
-              }
+        // A reply that states no usage is still reported, with how it ended: the server decides what that means
+        const usage = response?.usage ?? {}
+        const sid = _sessionId
+        void apiClient.callRaw('post', '/api/voice/realtime/session/{session_id}/response_done', {
+          path: { session_id: sid },
+          body: { ..._usageBody(usage), status: response?.status ?? null },
+        }).then(async (res) => {
+          if (res.ok) {
+            const data = await res.json() as { status?: string; reason?: string; message?: string }
+            // A late answer about an earlier call must not end the current one.
+            if (data.status === 'cap_breach' && sid === _sessionId) {
+              // Backend has ended the session — surface reason to user
+              disconnectReason.value = data.reason === 'cost_unknown'
+                ? i18n.global.t('chat.voice.session.costUnknown')
+                : i18n.global.t('chat.voice.session.sessionLimit')
+              _cleanup(data.reason ?? 'cap_breach')
+              connectionState.value = 'disconnected'
             }
-          }).catch((e) => logger.debug('response_done telemetry failed:', e))
-        }
+          }
+        }).catch((e) => logger.debug('response_done telemetry failed:', e))
       }
       break
     }
@@ -369,8 +369,8 @@ async function _refuseWithoutPriceList(res: Response): Promise<void> {
 
 // Offer and answer through the backend proxy: form fields out, the provider's SDP text back.
 // `stale` is asked after every await; a stale attempt neither posts nor touches the current call.
-async function _negotiate(peer: RTCPeerConnection, stale: () => boolean): Promise<void> {
-  if (!shownRealtimeProvider()) await _refuseNaming('chat.voice.realtimeProviderNamed') // nothing is sent
+async function _negotiate(peer: RTCPeerConnection, shown: string, stale: () => boolean): Promise<void> {
+  if (!shown) await _refuseNaming('chat.voice.realtimeProviderNamed') // nothing is sent
   const offer = await peer.createOffer()
   if (stale()) return
   await peer.setLocalDescription(offer)
@@ -378,7 +378,7 @@ async function _negotiate(peer: RTCPeerConnection, stale: () => boolean): Promis
 
   const form = new FormData()
   form.append('sdp', offer.sdp ?? '')
-  form.append('provider', shownRealtimeProvider()) // the one the user was shown; the server refuses another
+  form.append('provider', shown) // the one on screen when the call was started; the server refuses another
   const res = await apiClient.callRaw('post', '/api/voice/realtime/session', {
     body: form,
     timeout: appConfig.getTimeout('long'), // the default is no longer than the backend's own wait for the provider
@@ -424,6 +424,7 @@ export function useRealtimeVoice() {
     errorMessage.value = ''
     disconnectReason.value = null
     const attempt = ++_attempt
+    const shown = shownRealtimeProvider() // before anything is awaited (#23708)
     const stale = (): boolean => attempt !== _attempt
 
     try {
@@ -472,7 +473,7 @@ export function useRealtimeVoice() {
       }
 
       // Step 3: SDP exchange
-      await _negotiate(peer, stale)
+      await _negotiate(peer, shown, stale)
     } catch (e) {
       if (stale()) return // torn down or replaced while connecting; nothing to report
       const err = e instanceof Error ? e : new Error(String(e))

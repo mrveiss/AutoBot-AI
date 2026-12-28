@@ -113,6 +113,7 @@ describe('realtime session settings are the server\'s', () => {
     }
     receive({ type: 'response.done', response: { usage } })
     receive({ type: 'response.done', response: { usage: { input_tokens: 5 } } })
+    receive({ type: 'response.done', response: {} }) // no usage at all is reported too
 
     const bodies = mockCallRaw.mock.calls
       .filter(([url]) => String(url).endsWith('/response_done'))
@@ -121,7 +122,22 @@ describe('realtime session settings are the server\'s', () => {
       audio_input_tokens: 30, audio_output_tokens: 15, cached_input_tokens: 8, cached_audio_tokens: 6,
     })
     expect(bodies[1]).toMatchObject({ audio_input_tokens: null, audio_output_tokens: null, cached_audio_tokens: 0 })
+    expect(JSON.parse(JSON.stringify(bodies[1]))).not.toHaveProperty('output_tokens')
+    expect(JSON.parse(JSON.stringify(bodies[2]))).not.toHaveProperty('input_tokens')
   })
+
+  it.each(['completed', 'cancelled', 'failed', 'incomplete'])(
+    'reports a %s reply with how it ended, with or without usage (#16326)',
+    async (status) => {
+      await rtv.connect()
+      receive({ type: 'response.done', response: { status } })
+
+      const sent = mockCallRaw.mock.calls.find(([url]) => String(url).endsWith('/response_done'))
+      const body = JSON.parse(JSON.stringify((sent![1] as { body: unknown }).body))
+      expect(body.status).toBe(status)
+      expect(body).not.toHaveProperty('input_tokens')
+    },
+  )
 
   it('says that the session ended because its cost cannot be calculated (#16326)', async () => {
     mockCallRaw.mockImplementation(async (url: string) => {

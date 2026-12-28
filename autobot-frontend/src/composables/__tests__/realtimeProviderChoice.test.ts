@@ -46,6 +46,18 @@ describe('useRealtimeVoice: which provider it may send to (#23708)', () => {
     expect(rtv.errorMessage.value).toBe('chat.voice.realtimeProviderChanged')
   })
 
+  it('sends the provider that was on screen when the call was started', async () => {
+    mockCallRaw.mockClear()
+    mockCallRaw.mockImplementation(async () => new Response('{}', { status: 500 }))
+    const connecting = rtv.connect()
+    onScreen.id = 'another'
+    await connecting
+    onScreen.id = 'openai'
+
+    const [, , init] = mockCallRaw.mock.calls[0] as [string, string, { body: FormData }]
+    expect(init.body.get('provider')).toBe('openai')
+  })
+
   it('sends nothing while no provider is on screen: it loads the list and names it', async () => {
     refreshProvider.mockClear()
     mockCallRaw.mockClear()

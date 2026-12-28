@@ -35,6 +35,7 @@ class UsageDelta:
     audio_output_tokens: int = 0
     cached_audio_tokens: int = 0
     unsplit_tokens: int = 0
+    unmeasured_replies: int = 0  # cut short or failed, with no usage stated: the total is then a lower bound
 
     def merged(self, other: "UsageDelta") -> "UsageDelta":
         """A new delta holding both."""

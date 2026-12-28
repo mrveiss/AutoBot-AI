@@ -31,6 +31,9 @@ describe('AdminPricingView override form', () => {
     await fields[1].setValue('gpt-realtime-2')
     // provider, model, input, output, cache read, cache write, then audio input, output, cached
     expect(fields).toHaveLength(9)
+    // input, output and the two audio rates must be above zero; a cache rate may be zero
+    expect([2, 3, 4, 5, 6, 7, 8].map((i) => fields[i].attributes('min'))).toEqual(
+      ['0.01', '0.01', '0', '0', '0.01', '0.01', '0'])
     await fields[6].setValue('32')
     await fields[7].setValue('64')
     await fields[8].setValue('')

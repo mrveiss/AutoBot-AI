@@ -87,6 +87,7 @@ class _SeamProvider(RealtimeVoiceProvider):
         offer: str,
         tools: list[dict[str, Any]],
         session_id: str,
+        model: str | None = None,
     ) -> RealtimeNegotiation:
         logger.warning(
             "Realtime provider %r selected but its upstream handshake is not yet implemented (#9025 follow-up)",

@@ -223,11 +223,11 @@ onMounted(load)
             <div class="field-row two-col">
               <div class="field-group">
                 <label class="field-label">{{ t('admin.pricing.fieldInputPrice') }} <span class="required">*</span></label>
-                <input v-model.number="overrideForm.input_per_1m" type="number" min="0" step="0.01" class="field-input" required />
+                <input v-model.number="overrideForm.input_per_1m" type="number" min="0.01" step="0.01" class="field-input" required />
               </div>
               <div class="field-group">
                 <label class="field-label">{{ t('admin.pricing.fieldOutputPrice') }} <span class="required">*</span></label>
-                <input v-model.number="overrideForm.output_per_1m" type="number" min="0" step="0.01" class="field-input" required />
+                <input v-model.number="overrideForm.output_per_1m" type="number" min="0.01" step="0.01" class="field-input" required />
               </div>
             </div>
             <div class="field-row two-col">
@@ -246,7 +246,7 @@ onMounted(load)
                 <input
                   v-model.number="overrideForm.audio_input_per_1m"
                   type="number"
-                  min="0"
+                  min="0.01"
                   step="0.01"
                   class="field-input"
                 />
@@ -256,7 +256,7 @@ onMounted(load)
                 <input
                   v-model.number="overrideForm.audio_output_per_1m"
                   type="number"
-                  min="0"
+                  min="0.01"
                   step="0.01"
                   class="field-input"
                 />

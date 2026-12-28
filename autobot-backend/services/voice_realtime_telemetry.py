@@ -34,7 +34,7 @@ from autobot_shared.store_authority import system_of_record
 from autobot_shared.time_utils import now_utc
 from services.telemetry_settings import get_telemetry_settings
 from services.voice_realtime_access import newest_sessions
-from services.voice_realtime_cost import PriceListUnavailable, cost_for_cap, estimate_cost
+from services.voice_realtime_cost import estimate_cost
 from services.voice_realtime_usage import EndedSession, EndStep, SessionLocks, UsageDelta, update_in_redis, usage_view
 
 logger = get_logger(__name__)
@@ -86,6 +86,8 @@ class RealtimeSessionRecord:
     audio_output_tokens: int = 0
     cached_audio_tokens: int = 0
     unsplit_tokens: int = 0
+    unmeasured_replies: int = 0  # the cost is then not known in full; the caps count what was measured
+    price: dict[str, Any] | None = None  # the price that admitted the session, seen by every worker
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -154,6 +156,7 @@ class VoiceRealtimeTelemetry(AsyncRedisClientMixin):
         session_id: str,
         user_id: str | None = None,
         model: str | None = None,
+        price: dict[str, Any] | None = None,
     ) -> RealtimeSessionRecord:
         """Create and persist an in-progress session record."""
         model = model or self._model
@@ -162,6 +165,7 @@ class VoiceRealtimeTelemetry(AsyncRedisClientMixin):
             user_id=user_id,
             model=model,
             started_at=now_utc().isoformat(),
+            price=price,
         )
         await self._save_record(record)
 
@@ -259,7 +263,7 @@ class VoiceRealtimeTelemetry(AsyncRedisClientMixin):
     async def check_caps(self, session_id: str) -> None:
         """Check soft-caps and raise CapBreachError if exceeded, or if the cost is unknown.
 
-        While the price list cannot be read the cost cap waits for the next report; the duration cap does not.
+        The cost is worked out at the price that admitted the session, so no price list is read here.
 
         Callers (e.g. the SDP proxy or heartbeat task) should catch
         CapBreachError, close the WebRTC session, and surface the reason
@@ -275,10 +279,7 @@ class VoiceRealtimeTelemetry(AsyncRedisClientMixin):
             msg = f"session ended: {self._max_seconds // 60} minute limit reached"
             raise CapBreachError(DisconnectReason.DURATION_CAP, msg)
 
-        try:
-            cost = await cost_for_cap(record)
-        except PriceListUnavailable:  # the price was known when the session started
-            return
+        cost = estimate_cost(record)
         if cost is None:  # an unknown cost is not one under the cap (#16326)
             raise CapBreachError(DisconnectReason.COST_UNKNOWN, "session ended: cost cannot be calculated")
         if cost >= self._max_cost_usd:
@@ -533,7 +534,7 @@ def _parse_record(raw: str | bytes | None, session_id: str) -> RealtimeSessionRe
 
 
 def _refresh_cost(record: RealtimeSessionRecord) -> None:
-    record.estimated_cost_usd = estimate_cost(record)
+    record.estimated_cost_usd = None if record.unmeasured_replies else estimate_cost(record)
 
 
 def _end_step(reason: DisconnectReason) -> EndStep:
@@ -559,7 +560,7 @@ def _apply_end(record: RealtimeSessionRecord, reason: DisconnectReason) -> None:
     record.ended_at = end_time.isoformat()
     record.duration_s = max(0.0, (end_time - _parse_iso(record.started_at)).total_seconds())
     record.disconnect_reason = reason.value if isinstance(reason, DisconnectReason) else reason
-    record.estimated_cost_usd = estimate_cost(record)
+    _refresh_cost(record)
 
 
 def _elapsed_seconds(record: RealtimeSessionRecord) -> float:

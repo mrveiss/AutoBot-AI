@@ -71050,6 +71050,8 @@ export interface components {
              * @default 0
              */
             audio_out_s: number;
+            /** Status */
+            status?: string | null;
         } & {
             [key: string]: unknown;
         };

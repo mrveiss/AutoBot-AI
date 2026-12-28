@@ -133,3 +133,40 @@ async def test_every_provider_is_handed_the_same_tools(monkeypatch):
         handed.append(provider.negotiate.await_args.kwargs["tools"])
 
     assert handed[0] == handed[1] and [tool["name"] for tool in handed[0]] == ["search"]
+
+
+@pytest.mark.asyncio
+async def test_a_caller_with_no_user_id_is_offered_no_tool(monkeypatch):
+    from api.realtime_session import create_realtime_session
+
+    negotiation = MagicMock(answer=b"answer", media_type="application/sdp", headers={})
+    provider = MagicMock(provider_id="openai", negotiate=AsyncMock(return_value=negotiation))
+    monkeypatch.setattr("api.realtime_session.get_active_realtime_provider", lambda: provider)
+    monkeypatch.setattr("api.realtime_session._start_telemetry", AsyncMock())
+    monkeypatch.setattr("api.realtime_session._require_known_price", AsyncMock())
+    bridge = MagicMock(list_realtime_tools=AsyncMock())
+    monkeypatch.setattr("services.realtime_mcp_bridge.get_realtime_bridge", AsyncMock(return_value=bridge))
+
+    await create_realtime_session(sdp="v=0", provider="openai", current_user={"role": "user"})
+
+    bridge.list_realtime_tools.assert_not_awaited()
+    assert provider.negotiate.await_args.kwargs["tools"] == []
+
+
+@pytest.mark.asyncio
+async def test_the_model_is_read_once_for_the_price_the_session_and_the_record(monkeypatch):
+    from api.realtime_session import create_realtime_session
+
+    negotiation = MagicMock(answer=b"answer", media_type="application/sdp", headers={})
+    provider = MagicMock(provider_id="openai", negotiate=AsyncMock(return_value=negotiation))
+    priced, recorded = AsyncMock(), AsyncMock()
+    monkeypatch.setattr("api.realtime_session.get_active_realtime_provider", lambda: provider)
+    monkeypatch.setattr("api.realtime_session._get_model", MagicMock(side_effect=["first", "second", "third"]))
+    monkeypatch.setattr("api.realtime_session._require_known_price", priced)
+    monkeypatch.setattr("api.realtime_session._start_telemetry", recorded)
+
+    await create_realtime_session(sdp="v=0", provider="openai", current_user={"user_id": "alice"})
+
+    priced.assert_awaited_once_with("first")
+    assert provider.negotiate.await_args.kwargs["model"] == "first"
+    assert recorded.await_args.args[2] == "first"

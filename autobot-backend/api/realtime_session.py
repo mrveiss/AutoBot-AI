@@ -40,7 +40,7 @@ from autobot_shared.realtime_headers import (
 from autobot_shared.ssot_config import get_config
 from autobot_shared.ssot_value import declared_default
 from services.voice_realtime_access import may_write_session
-from services.voice_realtime_cost import PriceListUnavailable, has_complete_price
+from services.voice_realtime_cost import PriceListUnavailable, has_complete_price, listed_price
 from voice_processing.realtime.base import RealtimeProviderError
 from voice_processing.realtime.registry import (
     get_active_provider_id,
@@ -58,6 +58,9 @@ router = APIRouter(dependencies=[Depends(get_current_user)])
 
 #: Largest page ``GET /sessions`` serves.
 _MAX_SESSION_LIST_LIMIT = 100
+
+#: A reply that ended one of these ways never ends the call: usage that cannot be priced leaves it not measured.
+_UNFINISHED_REPLIES = frozenset({"cancelled", "failed", "incomplete"})
 
 #: What the client is told when a negotiation fails, by status; the provider's own words are only logged.
 _NEGOTIATION_FAILURES = {503: "Voice service is not available"}
@@ -95,6 +98,7 @@ class ResponseDoneRequest(BaseModel):
     cached_audio_tokens: int | None = Field(None, ge=0)
     audio_in_s: float = Field(0.0, ge=0)
     audio_out_s: float = Field(0.0, ge=0)
+    status: str | None = None  # how the reply ended; None or an unrecognised one is read as completed
 
 
 class ToolCallRequest(BaseModel):
@@ -131,12 +135,14 @@ def _get_model() -> str:
     return cfg.misc.voice_realtime_model or declared_default("misc.voice_realtime_model")
 
 
-async def _start_telemetry(session_id: str, user_id: str | None) -> None:
+async def _start_telemetry(session_id: str, user_id: str | None, model: str, price: Any) -> None:
     """Record the session and its owner (#7421, #23695); a telemetry failure never breaks the session."""
     try:
         from services.voice_realtime_telemetry import get_voice_realtime_telemetry
 
-        await get_voice_realtime_telemetry().session_start(session_id=session_id, user_id=user_id, model=_get_model())
+        await get_voice_realtime_telemetry().session_start(
+            session_id=session_id, user_id=user_id, model=model, price=price.to_dict() if price else None
+        )
     except Exception as exc:
         logger.warning("voice_realtime telemetry start failed: %s", exc)
 
@@ -157,8 +163,11 @@ def _require_shown_provider(provider: Any, shown: str) -> None:
         raise HTTPException(status_code=409, detail={"success": False, "message": _PROVIDER_CHANGED})
 
 
-async def _require_known_price(model: str) -> None:
-    """Refused before anything is sent: 503 ``price_list_unavailable``, 424 ``price_unknown`` (#16326)."""
+async def _require_known_price(model: str) -> Any:
+    """The price the session is admitted at.
+
+    Refused before anything is sent: 503 ``price_list_unavailable``, 424 ``price_unknown`` (#16326).
+    """
     try:
         complete = await has_complete_price(model)
     except PriceListUnavailable:
@@ -168,6 +177,7 @@ async def _require_known_price(model: str) -> None:
         logger.warning("Realtime voice refused: model %r has no complete price", model)
         detail = {"success": False, "code": "price_unknown", "message": _PRICE_UNKNOWN}
         raise HTTPException(status_code=424, detail=detail)
+    return listed_price(model)  # nothing awaited since the check: the list that passed it
 
 
 async def _allowed_tools(current_user: dict) -> tuple[Any, list]:
@@ -177,6 +187,8 @@ async def _allowed_tools(current_user: dict) -> tuple[Any, list]:
     role = current_user.get("role") or Role.USER.value
     bridge = await get_realtime_bridge(is_admin=is_admin_role(role))  # #12717
     user_id = voice_bundle_user_id(current_user)  # the same key the listing endpoint resolves the bundle by
+    if not user_id:  # a tool set is chosen per user: with no user to choose it for, there is none
+        return bridge, []
     return bridge, await bridge.list_realtime_tools(user_id=user_id, role=role)
 
 
@@ -192,21 +204,21 @@ async def _session_tools(provider: Any, current_user: dict) -> list[dict] | None
     return [asdict(tool) for tool in tools]
 
 
-async def _open_call(provider: Any, offer: str, tools: list[dict], session_id: str) -> tuple[Any, bool]:
+async def _open_call(provider: Any, offer: str, tools: list[dict], session_id: str, model: str) -> tuple[Any, bool]:
     """The answer, and whether the tools were left out: a session refused with them is tried once without."""
     try:
-        return await provider.negotiate(offer=offer, tools=tools, session_id=session_id), False
+        return await provider.negotiate(offer=offer, tools=tools, session_id=session_id, model=model), False
     except RealtimeProviderError as exc:
         if not (tools and exc.refused):
             raise
         logger.warning("Realtime provider %r refused the session with tools; trying without", provider.provider_id)
-    return await provider.negotiate(offer=offer, tools=[], session_id=session_id), True
+    return await provider.negotiate(offer=offer, tools=[], session_id=session_id, model=model), True
 
 
-async def _negotiate(provider: Any, offer: str, tools: list[dict], session_id: str) -> tuple[Any, bool]:
+async def _negotiate(provider: Any, offer: str, tools: list[dict], session_id: str, model: str) -> tuple[Any, bool]:
     """The provider's answer to the offer; a provider failure becomes its HTTP error."""
     try:
-        return await _open_call(provider, offer, tools, session_id)
+        return await _open_call(provider, offer, tools, session_id, model)
     except RealtimeProviderError as exc:
         logger.warning("Realtime provider %r negotiation failed: %s", provider.provider_id, exc)
         message = _NEGOTIATION_FAILURES.get(exc.status, _NEGOTIATION_FAILED)
@@ -240,10 +252,11 @@ async def create_realtime_session(
     session_id = str(uuid.uuid4())
     chosen = await _select_provider()
     _require_shown_provider(chosen, provider)
-    await _require_known_price(_get_model())
+    model = _get_model()  # read once: the model checked is the one opened and recorded
+    price = await _require_known_price(model)
     tools = await _session_tools(chosen, current_user)
-    negotiation, dropped = await _negotiate(chosen, sdp, tools or [], session_id)
-    await _start_telemetry(session_id, voice_bundle_user_id(current_user))
+    negotiation, dropped = await _negotiate(chosen, sdp, tools or [], session_id, model)
+    await _start_telemetry(session_id, voice_bundle_user_id(current_user), model, price)
 
     headers = {REALTIME_SESSION_ID_HEADER: session_id, REALTIME_PROVIDER_HEADER: chosen.provider_id}
     if tools is None or dropped:
@@ -316,31 +329,48 @@ async def _telemetry_call(what: str, session_id: str, call) -> None:
 
 
 def _token_kinds(body: ResponseDoneRequest) -> dict[str, int]:
-    """The split of one response's tokens, or all of them marked unsplit when it was not sent whole (#16326)."""
+    """The split of one response's tokens (#16326). A report that cannot be priced as sent, empty or partial or
+    with counts that do not add up, is never free: an unfinished reply is then not measured, and any other is
+    marked unsplit (at least one token), so its cost is unknown.
+    """
     split = {
         "audio_input_tokens": body.audio_input_tokens,
         "audio_output_tokens": body.audio_output_tokens,
         "cached_audio_tokens": body.cached_audio_tokens,
     }
-    if None in split.values():
-        return {"unsplit_tokens": body.input_tokens + body.output_tokens}
-    return split
+    if None not in split.values() and _adds_up(body):
+        return split
+    if body.status in _UNFINISHED_REPLIES:
+        logger.info("voice_realtime: a %s reply stated no usage that can be priced; not measured", body.status)
+        return {"unmeasured_replies": 1}
+    return {"unsplit_tokens": max(body.input_tokens + body.output_tokens, 1)}
+
+
+def _adds_up(body: ResponseDoneRequest) -> bool:
+    """Whether one report, on its own, states both totals and parts that fit inside them: checked as it
+    arrives, because a sum over several reports can hide a part that is larger than its total.
+    """
+    if not {"input_tokens", "output_tokens"} <= body.model_fields_set:
+        return False
+    cached_text = body.cached_input_tokens - body.cached_audio_tokens
+    return (
+        body.audio_output_tokens <= body.output_tokens
+        and body.cached_audio_tokens <= min(body.cached_input_tokens, body.audio_input_tokens)
+        and body.audio_input_tokens + cached_text <= body.input_tokens
+    )
 
 
 async def _record_usage(telemetry: Any, session_id: str, body: ResponseDoneRequest) -> None:
     """Write one response.done's usage; a failed write is logged, not raised."""
+    kinds = _token_kinds(body)
+    counted = {}  # a reply that is not measured adds no counts: without their split they would be priced as text
+    if "unmeasured_replies" not in kinds:
+        names = ("input_tokens", "output_tokens", "cached_input_tokens", "audio_in_s", "audio_out_s")
+        counted = {name: getattr(body, name) for name in names}
     await _telemetry_call(
         "response_done",
         session_id,
-        telemetry.record_response_done(
-            session_id=session_id,
-            input_tokens=body.input_tokens,
-            output_tokens=body.output_tokens,
-            cached_input_tokens=body.cached_input_tokens,
-            audio_in_s=body.audio_in_s,
-            audio_out_s=body.audio_out_s,
-            **_token_kinds(body),
-        ),
+        telemetry.record_response_done(session_id=session_id, **counted, **kinds),
     )
 
 

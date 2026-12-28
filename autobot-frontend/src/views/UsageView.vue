@@ -136,7 +136,7 @@
           </div>
           <div class="stat-card">
             <div class="stat-label">Estimated Cost</div>
-            <div class="stat-value">${{ realtimeTotalCost.toFixed(4) }}</div>
+            <div class="stat-value">{{ realtimeAllCostsUnknown ? '—' : `$${realtimeTotalCost.toFixed(4)}` }}</div>
             <div v-if="realtimeUnknownCosts" class="stat-sub">
               {{ $t('voice.costUnknownSessions', { count: realtimeUnknownCosts }) }}
             </div>
@@ -327,6 +327,8 @@ const realtimeTotalDuration = computed(() => realtimeSessions.value.reduce((s, r
 const realtimeTotalCost = computed(() =>
   realtimeSessions.value.reduce((s, r) => s + (r.estimated_cost_usd ?? 0), 0))
 const realtimeUnknownCosts = computed(() => realtimeSessions.value.filter((r) => r.estimated_cost_usd === null).length)
+const realtimeAllCostsUnknown = computed(
+  () => realtimeUnknownCosts.value > 0 && realtimeUnknownCosts.value === realtimeSessions.value.length)
 
 async function load() {
   loading.value = true

@@ -62,6 +62,19 @@ describe('VoiceCloneTryOut (#23397)', () => {
     await vi.waitFor(() => expect(started).toHaveBeenCalledOnce())
   })
 
+  it('plays nothing for a recording that is no longer the chosen one', async () => {
+    let answer: (response: Response) => void = () => undefined
+    callRaw.mockReturnValue(new Promise<Response>((resolve) => (answer = resolve)))
+    const wrapper = await ask({ self: true })
+
+    await wrapper.setProps({ audio: new File([new Uint8Array([2])], 'other.wav'), filename: 'other.wav' })
+    answer(new Response(new Uint8Array([82]), { status: 200 }))
+    await flushPromises()
+
+    expect(started).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="try-voice"]').attributes('disabled')).toBeUndefined()
+  })
+
   it('cannot be asked without an attestation', async () => {
     const wrapper = mountIt(null)
     await wrapper.get('[data-testid="try-voice-text"]').setValue('Hello')

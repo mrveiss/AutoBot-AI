@@ -8,6 +8,9 @@ The provider bills text, audio and cached input apart, so each kind of token is 
 pricing store (#16229). When any of them cannot be priced, the cost is unknown: never $0, and never audio at
 the text rate. The one stand-in: cached audio with no rate of its own is priced at the full audio input rate,
 which is never too low.
+
+A session is priced for its whole length at the price that admitted it, kept on its record: the list being
+unreadable later changes nothing.
 """
 
 from __future__ import annotations
@@ -29,11 +32,16 @@ def estimate_cost(record: Any) -> float | None:
         return None
     if not (record.input_tokens or record.output_tokens or record.cached_input_tokens):
         return 0.0
+    price = ModelPricing.from_dict(record.price) if record.price else listed_price(record.model)
+    return None if price is None else _priced(_billed(record, price))
+
+
+def listed_price(model: str) -> ModelPricing | None:
+    """The price of *model* in the list this process holds; None when it has none or the list is cold or stale."""
     try:
-        price = get_cached_price(record.model)
+        return get_cached_price(model)
     except PricingCacheCold:
         return None
-    return None if price is None else _priced(_billed(record, price))
 
 
 class PriceListUnavailable(Exception):
@@ -65,19 +73,6 @@ async def has_complete_price(model: str) -> bool:
     if price is None:
         return False
     return None not in (price.cache_read_per_1m, price.audio_input_per_1m, price.audio_output_per_1m)
-
-
-async def cost_for_cap(record: Any) -> float | None:
-    """estimate_cost for a running session, reading a cold or stale price list first.
-
-    None: the list was read and has no complete price, or the usage came without its split.
-    Raises PriceListUnavailable when the list cannot be read, so nothing is known either way.
-    """
-    cost = estimate_cost(record)
-    if cost is None and not _lacks_a_split(record):
-        await has_complete_price(record.model)  # its read of a cold or stale list is what is wanted here
-        cost = estimate_cost(record)
-    return cost
 
 
 def _lacks_a_split(record: Any) -> bool:

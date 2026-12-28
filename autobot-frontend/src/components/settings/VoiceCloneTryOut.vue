@@ -18,7 +18,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId } from 'vue'
+import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { BaseButton } from '@autobot/ui'
 import appConfig from '@/config/AppConfig.js'
 import apiClient from '@/utils/ApiClient'
@@ -37,6 +37,7 @@ const ready = computed(() => Boolean(text.value.trim() && props.audio && props.c
 
 let player: AudioContext | null = null
 let unmounted = false
+let attempt = 0 // moves on when what was asked for changes, so an earlier answer is dropped
 
 function stop(): void {
   void player?.close()
@@ -48,14 +49,23 @@ onBeforeUnmount(() => {
   stop()
 })
 
-async function play(response: Response): Promise<void> {
-  const bytes = await response.arrayBuffer()
-  if (unmounted) return
+watch([() => props.audio, () => props.filename, () => props.consent, text], () => {
+  attempt += 1
+  running.value = false
+  errorKey.value = ''
   stop()
-  player = new AudioContext()
-  const source = player.createBufferSource()
-  source.buffer = await player.decodeAudioData(bytes)
-  source.connect(player.destination)
+})
+
+async function play(response: Response, asked: number): Promise<void> {
+  const bytes = await response.arrayBuffer()
+  if (unmounted || asked !== attempt) return
+  stop()
+  const context = new AudioContext()
+  player = context
+  const source = context.createBufferSource()
+  source.buffer = await context.decodeAudioData(bytes)
+  if (player !== context) return
+  source.connect(context.destination)
   source.start()
 }
 
@@ -66,6 +76,7 @@ async function refusalKey(response: Response): Promise<string> {
 
 async function tryVoice(): Promise<void> {
   if (!ready.value || !props.audio || !props.consent) return
+  const asked = ++attempt
   running.value = true
   errorKey.value = ''
   const form = new FormData()
@@ -77,13 +88,14 @@ async function tryVoice(): Promise<void> {
       body: form,
       timeout: appConfig.getTimeout('long'), // synthesis takes longer than the client's default
     })
-    if (response.ok) await play(response)
-    else errorKey.value = await refusalKey(response)
+    if (response.ok) return await play(response, asked)
+    const refusal = await refusalKey(response)
+    if (asked === attempt) errorKey.value = refusal
   } catch (e) {
     logger.error('Trying the voice failed:', e)
-    errorKey.value = 'voice.tryOut.failed'
+    if (asked === attempt) errorKey.value = 'voice.tryOut.failed'
   } finally {
-    running.value = false
+    if (asked === attempt) running.value = false
   }
 }
 </script>

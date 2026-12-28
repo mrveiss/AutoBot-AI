@@ -331,32 +331,55 @@ class TestCapBreachDisconnect:
         return reader
 
     @pytest.mark.asyncio
-    async def test_while_the_price_list_cannot_be_read_the_session_goes_on_until_the_duration_cap(self, monkeypatch):
-        from services.voice_realtime_telemetry import CapBreachError, DisconnectReason
+    async def test_a_priced_session_is_not_ended_because_the_list_cannot_be_read(self, monkeypatch):
+        from llm_shared.pricing.sources import ModelPricing
+        from services.voice_realtime_telemetry import CapBreachError, DisconnectReason, RealtimeSessionRecord
 
         reader = self._cold_price_list(monkeypatch, side_effect=ConnectionError("down"))
-        usage = {"output_tokens": 100_000, "audio_output_tokens": 100_000}
-        t = self._make_telemetry_with_record(_make_record(session_id="cap5", **usage))
+        price = ModelPricing("openai", "gpt-realtime-2", 4.0, 16.0, audio_output_per_1m=64.0).to_dict()
+        usage = {"output_tokens": 100_000, "audio_output_tokens": 100_000}  # $6.40 at the admitted price
+        record = _make_record(session_id="cap5", price=price, **usage)
+        assert RealtimeSessionRecord.from_dict(record.to_dict()).price == price  # another worker reads it
+        t = self._make_telemetry_with_record(record)
+        t._max_cost_usd = 10.0
         await t.check_caps("cap5")
-        reader.assert_awaited_once()
 
-        long_ago = (datetime.now(timezone.utc) - timedelta(seconds=1810)).isoformat()
-        t = self._make_telemetry_with_record(_make_record(session_id="cap6", started_at=long_ago, **usage))
+        t._max_cost_usd = 5.0
         with pytest.raises(CapBreachError) as exc_info:
-            await t.check_caps("cap6")
-        assert exc_info.value.reason == DisconnectReason.DURATION_CAP
+            await t.check_caps("cap5")
+        assert exc_info.value.reason == DisconnectReason.COST_CAP
+        reader.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_a_list_read_without_the_price_ends_the_session_as_cost_unknown(self, monkeypatch):
+    async def test_a_reply_that_was_not_measured_leaves_the_limit_on_what_was_and_the_total_unknown(self):
+        from llm_shared.pricing.sources import ModelPricing
+        from services.voice_realtime_telemetry import CapBreachError, DisconnectReason, _end_step
+
+        price = ModelPricing("openai", "gpt-realtime-2", 4.0, 16.0, audio_output_per_1m=64.0).to_dict()
+        usage = {"output_tokens": 100_000, "audio_output_tokens": 100_000, "unmeasured_replies": 1}
+        record = _make_record(session_id="cap8", price=price, **usage)
+        t = self._make_telemetry_with_record(record)
+        t._max_cost_usd = 10.0
+        await t.check_caps("cap8")
+        t._max_cost_usd = 5.0
+        with pytest.raises(CapBreachError) as exc_info:
+            await t.check_caps("cap8")
+        assert exc_info.value.reason == DisconnectReason.COST_CAP
+
+        _end_step(DisconnectReason.NORMAL)(record)
+
+        assert record.estimated_cost_usd is None
+
+    @pytest.mark.asyncio
+    async def test_a_session_with_no_price_at_all_ends_as_cost_unknown(self, monkeypatch):
         from services.voice_realtime_telemetry import CapBreachError, DisconnectReason
 
-        reader = self._cold_price_list(monkeypatch, return_value={})
+        self._cold_price_list(monkeypatch, return_value={})
         t = self._make_telemetry_with_record(_make_record(session_id="cap7", output_tokens=5, audio_output_tokens=5))
         with pytest.raises(CapBreachError) as exc_info:
             await t.check_caps("cap7")
 
         assert exc_info.value.reason == DisconnectReason.COST_UNKNOWN
-        reader.assert_awaited_once()
 
 
 class TestSessionTTL:

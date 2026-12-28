@@ -34,9 +34,19 @@ export function realtimeProviderLookup(): { shown: string; unusable: string; fai
   return { shown: shown.value?.name ?? '', unusable: unusable.value, failed: failed.value }
 }
 
-export async function refreshRealtimeProvider(): Promise<void> {
+let lookups = 0
+let latest: Promise<void> = Promise.resolve()
+
+/** Lookups can overlap; only the newest one's answer is kept, and every caller waits for it. */
+export function refreshRealtimeProvider(): Promise<void> {
+  latest = lookUp(++lookups)
+  return latest
+}
+
+async function lookUp(lookup: number): Promise<void> {
   try {
     const { selected, providers } = await apiClient.call('get', '/api/voice/realtime/providers')
+    if (lookup !== lookups) return latest
     const chosen = providers.find((p) => p.id === selected)
     const usable = chosen?.configured && chosen.transport === 'webrtc'
     shown.value = usable ? { id: chosen.id, name: chosen.name } : null
@@ -45,6 +55,7 @@ export async function refreshRealtimeProvider(): Promise<void> {
     answered.value = true
   } catch (e) {
     logger.warn('Realtime provider lookup failed:', e)
+    if (lookup !== lookups) return latest
     shown.value = null
     unusable.value = ''
     failed.value = true

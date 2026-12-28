@@ -136,6 +136,7 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
         offer: str,
         tools: list[dict[str, Any]],
         session_id: str,
+        model: str | None = None,
     ) -> RealtimeNegotiation:
         """Proxy the SDP offer to OpenAI Realtime and return the SDP answer.
 
@@ -150,16 +151,16 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
         url = self._url()  # before the key is put on anything
         form = aiohttp.FormData()
         form.add_field("sdp", offer, content_type="application/sdp")
-        form.add_field("session", self._session(tools), content_type="application/json")
+        form.add_field("session", self._session(tools, model), content_type="application/json")
         headers = {"Authorization": f"Bearer {api_key}"}
 
         body = await self._post(url, form, headers)
         return RealtimeNegotiation(answer=body, media_type="application/sdp")
 
-    def _session(self, tools: list[dict[str, Any]]) -> str:
+    def _session(self, tools: list[dict[str, Any]], model: str | None) -> str:
         """The session configuration the call is opened with, as JSON."""
         choice = "auto" if tools else "none"
-        return json.dumps({"type": "realtime", "model": self._model(), "tools": tools, "tool_choice": choice})
+        return json.dumps({"type": "realtime", "model": model or self._model(), "tools": tools, "tool_choice": choice})
 
     async def _post(self, url: str, form: aiohttp.FormData, headers: dict[str, str]) -> bytes:
         """POST the offer upstream and map upstream failures to provider errors."""

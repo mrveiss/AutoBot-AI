@@ -120,6 +120,7 @@ class RealtimeVoiceProvider(ABC):
         offer: str,
         tools: list[dict[str, Any]],
         session_id: str,
+        model: str | None = None,
     ) -> RealtimeNegotiation:
         """Negotiate a realtime session and return a provider-neutral answer.
 
@@ -129,6 +130,7 @@ class RealtimeVoiceProvider(ABC):
                 them into the session it opens, with its own words for the tool choice. The browser supplies
                 no part of the session configuration.
             session_id: AutoBot-generated id for telemetry correlation
+            model: the model the caller checked the price of; a provider opens the session with that one
 
         Returns:
             RealtimeNegotiation with the answer body the endpoint relays.
