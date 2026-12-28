@@ -25,6 +25,19 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
     </label>
     <p :id="micHintId" class="m-0 px-[var(--spacing-md)] pb-[var(--spacing-sm)] text-sm text-secondary">{{ $t('voice.micProcessing.hint') }}</p>
 
+    <!-- The browser's own recogniser may send speech to its vendor: only on the user's choice (#20094) -->
+    <label class="voice-item">
+      <input
+        type="checkbox"
+        data-testid="browser-speech"
+        :checked="browserSpeechChosen"
+        :aria-describedby="browserSpeechHintId"
+        @change="onBrowserSpeechChange"
+      />
+      <span class="voice-name">{{ $t('voice.browserSpeech.label') }}</span>
+    </label>
+    <p :id="browserSpeechHintId" class="m-0 px-[var(--spacing-md)] pb-[var(--spacing-sm)] text-sm text-secondary">{{ $t('voice.browserSpeech.hint') }}</p>
+
     <div class="voice-list" v-if="!loading">
       <!-- Default (no profile) -->
       <label
@@ -181,6 +194,7 @@ import { useI18n } from 'vue-i18n'
 import { useVoiceProfiles, type ConsentAttestation } from '@/composables/useVoiceProfiles'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { createLogger } from '@/utils/debugUtils'
+import { browserSpeechChosen, setBrowserSpeechChosen } from '@/composables/browserSpeech'
 import { micAudioProcessing, openMicStream, setMicAudioProcessing } from '@/composables/micCapture'
 
 const logger = createLogger('VoiceSettingsPanel')
@@ -288,6 +302,12 @@ const micHintId = `mic-processing-hint-${useId()}`
 
 function onMicProcessingChange(event: Event) {
   setMicAudioProcessing((event.target as HTMLInputElement).checked)
+}
+
+const browserSpeechHintId = `browser-speech-hint-${useId()}`
+
+function onBrowserSpeechChange(event: Event) {
+  setBrowserSpeechChosen((event.target as HTMLInputElement).checked)
 }
 
 function closeDialog() {
