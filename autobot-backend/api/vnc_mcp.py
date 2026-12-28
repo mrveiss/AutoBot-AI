@@ -369,7 +369,7 @@ async def get_browser_vnc_context_mcp() -> Metadata:
     }
 
 
-# Observation recording endpoint; the VNC proxy writes through add_observation itself
+# Observation recording endpoint (called by VNC proxy)
 @router.post("/observations/{vnc_type}", response_model=VncRecordObservationResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,

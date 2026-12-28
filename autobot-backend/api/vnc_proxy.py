@@ -13,7 +13,6 @@ This allows the backend (where agent runs) to observe and log VNC traffic,
 enabling the agent to see what users are viewing in real-time.
 """
 
-import asyncio
 import uuid
 
 import aiohttp
@@ -47,7 +46,7 @@ from autobot_shared.vnc_relay import VNC_UPSTREAM_SCHEME, AiohttpUpstream, relay
 from autobot_shared.vnc_rfb_auth import VncAuthError
 from autobot_shared.websocket_subprotocol import accept_websocket
 from constants.network_constants import NetworkConstants
-from services.vnc_observations import BROWSER_VNC, DESKTOP_VNC, add_observation
+from services.vnc_observations import BROWSER_VNC, DESKTOP_VNC
 from type_defs.common import Metadata
 
 router = APIRouter()
@@ -110,9 +109,23 @@ VNC_ENDPOINTS = {
 async def record_observation(vnc_type: str, observation_type: str, data: Metadata):
     """Record a VNC observation for the agent's MCP tools; a failure never affects the desktop connection."""
     try:
-        observation = {"type": observation_type, "data": data}
-        await asyncio.wait_for(add_observation(vnc_type, observation), VNC_OBSERVATION_TIMEOUT_S)
+        observation = {
+            "type": observation_type,
+            "data": data,
+        }
+
+        # Post to VNC MCP bridge (non-blocking) using singleton HTTP client
+        backend_url = config.backend_url
+        http_client = get_http_client()
+        async with await http_client.post(
+            f"{backend_url}/api/vnc/observations/{vnc_type}",
+            json=observation,
+            timeout=aiohttp.ClientTimeout(total=VNC_OBSERVATION_TIMEOUT_S),
+            guard_egress=EGRESS_POLICY,
+        ):
+            pass  # Just fire and forget, we don't need the response
     except Exception as e:
+        # Don't fail the proxy if observation recording fails
         logger.warning("Failed to record observation for %s: %s", vnc_type, describe_failure(e))
 
 

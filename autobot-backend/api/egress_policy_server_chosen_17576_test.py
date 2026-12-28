@@ -99,6 +99,11 @@ async def _vnc_mcp(n, base):
     await vnc_mcp_context.playwright_state()
 
 
+async def _vnc_proxy(n, base):
+    n.monkeypatch.setattr(vnc_proxy, "config", SimpleNamespace(backend_url=base))
+    await vnc_proxy.record_observation("desktop", "click", {})
+
+
 async def _vnc_proxy_status(n, base):
     n.monkeypatch.setattr(vnc_proxy, "VNC_ENDPOINTS", {"browser": base})
     await vnc_proxy.get_vnc_status("browser", current_user={})
@@ -151,6 +156,7 @@ SITES = [
     pytest.param(_mcp_registry, id="mcp_registry"),
     pytest.param(_analytics_reporting, id="analytics_reporting"),
     pytest.param(_vnc_mcp, id="vnc_mcp"),
+    pytest.param(_vnc_proxy, id="vnc_proxy"),
     pytest.param(_service_monitor, id="service_monitor"),
     pytest.param(_vnc_proxy_status, id="vnc_proxy_status"),
     pytest.param(_vnc_proxy_client, id="vnc_proxy_client"),

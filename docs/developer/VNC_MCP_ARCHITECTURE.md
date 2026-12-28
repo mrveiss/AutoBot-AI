@@ -90,7 +90,7 @@ through its own origin, because its strict CSP (`connect-src 'self'`) blocks a d
 
 **Observation Recording**:
 ```python
-# Records to MCP bridge automatically
+# Records to MCP bridge automatically; recording by the proxy is open in #24191
 await record_observation(vnc_type, "connection", {"status": "connected"})
 await record_observation(vnc_type, "disconnection", {"status": "closed"})
 ```
@@ -119,7 +119,7 @@ await record_observation(vnc_type, "disconnection", {"status": "closed"})
 - `POST /api/vnc/mcp/check_vnc_status` - Tool execution
 - `POST /api/vnc/mcp/observe_vnc_activity` - Tool execution
 - `POST /api/vnc/mcp/get_browser_vnc_context` - Tool execution
-- `POST /api/vnc/observations/{type}` - Record observations (administrator; the proxy writes to the store itself)
+- `POST /api/vnc/observations/{type}` - Record observations (internal; recording by the proxy is open in #24191)
 
 ### 3. Frontend Integration (`autobot-frontend/src/config/AppConfig.js`)
 

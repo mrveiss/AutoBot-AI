@@ -31,8 +31,8 @@ register_env_var(
         type=int,
         default=1,
         description=(
-            "Seconds the VNC proxy waits when it records an observation event for the MCP tools "
-            "(api/vnc_proxy.py). The desktop connection waits this long at most, so short."
+            "Seconds the VNC proxy waits when it posts an observation event to the MCP bridge "
+            "(api/vnc_proxy.py). Fire-and-forget, so short."
         ),
         component="desktop",
         range=(1, 60),

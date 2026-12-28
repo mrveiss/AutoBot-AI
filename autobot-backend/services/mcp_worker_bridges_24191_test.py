@@ -171,8 +171,9 @@ async def _observe(vnc_type: str = "desktop") -> dict:
 
 
 @pytest.mark.asyncio
-async def test_what_the_proxy_records_reaches_the_tool_without_address_or_user(store) -> None:
-    await vnc_proxy.record_observation("desktop", "connection", {"status": "connected", "user": "alice", "x": "y"})
+async def test_what_the_route_records_reaches_the_tool_without_address_or_user(store) -> None:
+    data = {"status": "connected", "user": "alice", "x": "y"}
+    await vnc.record_vnc_observation("desktop", {"type": "connection", "data": data})
 
     with _worker_of("vnc_mcp"):
         result = await _observe()
@@ -195,7 +196,7 @@ async def test_the_write_helper_caps_a_field_and_refuses_an_item_without_a_type(
 
 @pytest.mark.asyncio
 async def test_a_failed_record_does_not_reach_the_desktop_connection(monkeypatch) -> None:
-    monkeypatch.setattr(vnc_proxy, "add_observation", AsyncMock(side_effect=RuntimeError("down")))
+    monkeypatch.setattr(vnc_proxy, "get_http_client", MagicMock(side_effect=RuntimeError("down")))
 
     await vnc_proxy.record_observation("desktop", "connection", {"status": "connected"})
 
