@@ -500,6 +500,23 @@ def test_a_parenthesised_import_with_comments_keeps_every_name_20907() -> None:
     assert {"autobot_shared.alpha", "autobot_shared.beta", "autobot_shared.gamma"} <= refs, refs
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "import os; marker = '#'; import sys, pkg.planted",
+        'import os; marker = "; it\'s"; from pkg import planted  # last',
+        "import os; from pkg import (  # noqa: F401\n    planted,\n)",
+    ],
+)
+def test_a_statement_after_an_import_on_its_line_is_read_too_21146(line: str) -> None:
+    assert "pkg.planted" in modules.import_refs("autobot-backend/x.py", line + "\n")
+
+
+def test_an_import_inside_a_quoted_text_on_such_a_line_is_not_one_21146() -> None:
+    line = "import os; script = 'import sys; import pkg.planted'\n"
+    assert "pkg.planted" not in modules.import_refs("autobot-backend/x.py", line)
+
+
 _DEAD_LEAF = "autobot-backend/services/dead_leaf.py"
 _DEAD_MID = "autobot-backend/services/dead_mid.py"
 _PACKAGE_INIT = "autobot-backend/services/__init__.py"

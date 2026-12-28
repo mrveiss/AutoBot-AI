@@ -108,6 +108,6 @@ onBeforeUnmount(cleanup)
     :loading="connecting"
     @click="connect"
   >
-    {{ connecting ? `Connecting to ${label}…` : `Connect ${label}` }}
+    {{ $t(connecting ? 'knowledge.connectors.oauth.connecting' : 'knowledge.connectors.oauth.connect', { label }) }}
   </BaseButton>
 </template>

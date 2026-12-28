@@ -1597,7 +1597,7 @@ onUnmounted(() => {
         <div v-if="showRoleForm" class="card mb-6">
           <div class="px-4 py-3 bg-autobot-bg-secondary border-b flex items-center justify-between">
             <h3 class="font-medium text-autobot-text-primary">
-              {{ editingRole ? `Edit Role: ${editingRole}` : $t('orchestrationView.createRole') }}
+              {{ editingRole ? $t('orchestrationView.editRole', { name: editingRole }) : $t('orchestrationView.createRole') }}
             </h3>
             <button @click="showRoleForm = false" class="text-autobot-text-tertiary hover:text-autobot-text-secondary">
               &times;

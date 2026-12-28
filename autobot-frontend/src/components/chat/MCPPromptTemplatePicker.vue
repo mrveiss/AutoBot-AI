@@ -59,7 +59,7 @@
                   {{ template.description }}
                 </div>
                 <div v-if="template.arguments.length" class="template-args-count">
-                  {{ template.arguments.length }} {{ template.arguments.length === 1 ? 'parameter' : 'parameters' }}
+                  {{ $t('chat.mcpPrompts.parameterCount', { count: template.arguments.length }, template.arguments.length) }}
                 </div>
               </div>
               <Icon name="chevron-right" class="template-arrow" />
@@ -115,7 +115,7 @@
                   :disabled="submitting"
                 >
                   <BaseSpinner v-if="submitting" size="sm" />
-                  {{ submitting ? 'Applying...' : 'Apply Template' }}
+                  {{ $t(submitting ? 'chat.mcpPrompts.applying' : 'chat.mcpPrompts.apply') }}
                 </button>
               </div>
             </form>
