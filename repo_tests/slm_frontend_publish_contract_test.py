@@ -25,7 +25,7 @@ from repo_tests.slm_frontend_publish_contract import (
 )
 
 from autobot_shared.testfile_names import is_test_filename
-from tools.lint._comment_syntax import code_text
+from tools.lint._comment_syntax import code_text, markers_for, strip_trailing_comment
 from tools.lint._scan_helpers import tracked_paths
 
 #: What makes a file a *publisher* is that it flips the served pointer, not that
@@ -50,7 +50,7 @@ _PUBLISHER_HINTS = (
 #: The contract module states the flip idiom and the shell publisher's path; it neither publishes nor delegates.
 _CONTRACT = "repo_tests/slm_frontend_publish_contract.py"
 
-_INCLUDE_TASKS_RE = re.compile(r"include_tasks:\s*\S*build_publish_slm_frontend\.yml[\"']?\s*(?:#.*)?$", re.MULTILINE)
+_INCLUDE_TASKS_RE = re.compile(r"include_tasks:\s*\S*build_publish_slm_frontend\.yml(?![\w.])")
 
 #: How code hands the publish to an implementation: the Ansible task, the shell script by its path or by the function
 #: that builds its command line, the Python module.
@@ -306,7 +306,7 @@ def _call_sites() -> List[_CallSite]:
     for path in sorted((REPO_ROOT / "autobot-slm-backend" / "ansible").rglob("*.yml")):
         lines = path.read_text(encoding="utf-8").splitlines()
         for i, line in enumerate(lines):
-            if not _INCLUDE_TASKS_RE.search(line):
+            if not _INCLUDE_TASKS_RE.search(strip_trailing_comment(line, markers_for(path))):
                 continue
             indent = len(line) - len(line.lstrip(" "))
             # vars:/when:/tags: are SIBLING keys of include_tasks: (both

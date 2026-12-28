@@ -33,6 +33,7 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.ast_own_scope import scope_nodes
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -81,20 +82,10 @@ def _ctor_name(call: ast.Call) -> str | None:
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
-def _own_nodes(scope: ast.AST) -> Iterator[ast.AST]:
-    """The nodes of *scope* itself: a function inside it is a scope of its own."""
-    stack = list(ast.iter_child_nodes(scope))
-    while stack:
-        node = stack.pop()
-        yield node
-        if not isinstance(node, _DEFS):
-            stack.extend(ast.iter_child_nodes(node))
-
-
 def _bound(scope: ast.AST) -> dict[str, set[str]]:
     """Constructor -> the names that *scope*, a module or a function, assigns from it (``r = APIRouter()``)."""
     names: dict[str, set[str]] = {"APIRouter": set(), "FastAPI": set()}
-    for node in _own_nodes(scope):
+    for node in scope_nodes(scope, enter=(ast.ClassDef,)):
         value = getattr(node, "value", None)
         if not (isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(value, ast.Call)):
             continue
