@@ -38,6 +38,11 @@
       become: true
       when: backend_gpu_available | bool
 
+    # A build whose import was refused here is not fetched again by an update until the wanted build changes.
+    - name: "Backend | Name the file that remembers a refused build"
+      ansible.builtin.set_fact:
+        _gpu_torch_refused: "{{ backend_code_dir }}/venv.refused-gpu-torch"
+
     - name: "Backend | Read the builds of torch and its companions (#23757)"
       ansible.builtin.command:
         argv:
@@ -46,6 +51,7 @@
           - "{{ lookup('file', 'check_gpu_torch_build.py') }}"
           - "{{ autobot.base_dir }}/constraints/shared.txt"
           - "{{ backend_torch_cuda_index_url }}"
+          - "{{ _gpu_torch_refused }}"
       register: _gpu_torch_before
       changed_when: false
       check_mode: false
@@ -61,6 +67,7 @@
         gpu_torch_needed: >-
           {{ backend_gpu_available | bool and _gpu_torch_venv.stat.exists
              and not _gpu_torch_before.stdout.startswith('fits')
+             and not (gpu_torch_update | bool and 'refused here' in _gpu_torch_before.stdout)
              and not (gpu_torch_update | bool
                       and (backend_vllm_enabled | bool or 'vllm installed' in _gpu_torch_before.stdout)) }}
 
@@ -111,6 +118,30 @@
             gpu_torch_error: "{{ venv_install_error }}"
             backend_venv_imports: "{{ venv_imports }}"
 
+        # An import refusal only: a download or a full disk is tried again by the next update.
+        - name: "Backend | Remember a build that was refused"
+          ansible.builtin.command:
+            argv:
+              - "{{ backend_code_dir }}/venv/bin/python"
+              - -c
+              - "{{ lookup('file', 'check_gpu_torch_build.py') }}"
+              - "{{ autobot.base_dir }}/constraints/shared.txt"
+              - "{{ backend_torch_cuda_index_url }}"
+              - "{{ _gpu_torch_refused }}"
+              - "{{ venv_install_error[:300] }}"
+          changed_when: true
+          failed_when: false
+          become: true
+          become_user: "{{ backend_user }}"
+          when: "'| Import ' in venv_install_error"
+
+        - name: "Backend | Forget a refused build once an install has worked"
+          ansible.builtin.file:
+            path: "{{ _gpu_torch_refused }}"
+            state: absent
+          become: true
+          when: venv_install_error | length == 0
+
         - name: "Backend | Read the builds after the install (#23757)"
           ansible.builtin.command:
             argv:
@@ -130,12 +161,22 @@
         gpu_torch_error: >-
           {{ ansible_failed_task.name }}: {{ ansible_failed_result.msg | default('see its output') }}
 
-# A provision stops here, as it always has; the venv is already back as it was.
+# A provision stops here, as it always has; the venv is already back as it was. Not for torchcodec alone.
 - name: "Backend | Stop this host, naming the failed GPU torch step"
   ansible.builtin.fail:
     msg: "{{ gpu_torch_error }}"
   when:
     - gpu_torch_error | length > 0
+    - not gpu_torch_update | bool
+    - >-
+      not (gpu_torch_error.startswith('Backend | Import torchcodec')
+      and (backend_code_dir ~ '/venv') not in (venv_unrecovered_paths | default([])))
+
+- name: "Backend | Say that the new torchcodec was refused"
+  ansible.builtin.debug:
+    msg: "WARNING: {{ gpu_torch_error }}. The venv is as it was; check the system's FFmpeg libraries."
+  when:
+    - gpu_torch_error.startswith('Backend | Import torchcodec')
     - not gpu_torch_update | bool
 
 # Read by the update's summary. A host with no GPU has nothing to report.
@@ -149,6 +190,7 @@
       {%- elif not _gpu_torch_venv.stat.exists %}no backend venv; a full run of the backend role creates it
       {%- elif gpu_torch_needed | bool %}installed, now {{ _gpu_torch_after.stdout | default('unreadable', true) }}
       {%- elif _gpu_torch_before.stdout.startswith('fits') %}unchanged, {{ _gpu_torch_before.stdout }}
+      {%- elif 'refused here' in _gpu_torch_before.stdout %}not tried again, {{ _gpu_torch_before.stdout }}
       {%- else %}left as vLLM pins them, {{ _gpu_torch_before.stdout }}{% endif %}
   when:
     - gpu_torch_update | bool

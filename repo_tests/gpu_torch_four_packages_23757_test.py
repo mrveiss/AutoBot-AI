@@ -50,6 +50,18 @@ def test_the_cuda_install_after_the_media_step_replaces_all_four_on_a_gpu_host()
     argv = tasks[cuda]["ansible.builtin.command"]["argv"]
 
     assert media < cuda
+    # The file holding it is reached only through the block that runs on a GPU host that needs it.
+    gated = [
+        t
+        for t in _role_tasks(_TASKS.replace("main.yml", "gpu_torch.yml"))
+        if t.get("when") == "gpu_torch_needed | bool"
+    ]
+    assert len(gated) == 1 and "gpu_torch_install.yml" in str(gated[0]["block"])
+    assert str(yaml.safe_load((repo_root() / _TASKS).read_text(encoding="utf-8"))).count("gpu_torch_install.yml") == 0
+    decide = next(
+        t for t in _role_tasks(_TASKS.replace("main.yml", "gpu_torch.yml")) if "Decide whether" in str(t.get("name"))
+    )
+    assert "backend_gpu_available | bool" in decide["ansible.builtin.set_fact"]["gpu_torch_needed"]
     assert set(_PACKAGES) <= set(_lines(argv[-1].rsplit("/filtered-", 1)[1]))
     assert "--upgrade" in argv
 

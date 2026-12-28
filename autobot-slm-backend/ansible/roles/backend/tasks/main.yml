@@ -20,6 +20,23 @@
   ansible.builtin.import_tasks: core_capture.yml
   tags: ['backend', 'diagnostics']
 
+# #23757: before anything syncs, chowns, deletes .pyc files in or rebuilds the backend tree: the copy an interrupted
+# update left is the venv that worked. `always`, so that no tag selection can start the service without it.
+- name: "Backend | Put back a venv an interrupted install left (#23757)"
+  ansible.builtin.include_tasks:
+    file: ../../_shared/tasks/venv_recover_interrupted.yml
+    apply:
+      tags: [always]
+  vars:
+    venv_path: "{{ backend_code_dir }}/venv"
+  tags: [always]
+
+- name: "Backend | Stop this host while an interrupted install cannot be put back (#23757)"
+  ansible.builtin.assert:
+    that: venv_recover_error | length == 0
+    fail_msg: "{{ venv_recover_error }}. Fix the cause and run again; the copy is kept."
+  tags: [always]
+
 # ============================================================
 # Per-role service account  (#926 Phase 4)
 # ============================================================
@@ -910,16 +927,6 @@
         tags: [always]
     tags: ['always']
 
-  # #23757: before anything reads or removes the venv: an interrupted update's copy is the one that worked.
-  - name: "Backend | Put back a venv an interrupted install left (#23757)"
-    ansible.builtin.include_tasks:
-      file: ../../_shared/tasks/venv_recover_interrupted.yml
-      apply:
-        tags: [backend, deps]
-    vars:
-      venv_path: "{{ backend_code_dir }}/venv"
-    tags: [backend, deps]
-
   - name: Check if venv directory itself is a symlink (legacy layout)
     ansible.builtin.stat:
       path: "{{ backend_code_dir }}/venv"
@@ -1537,12 +1544,22 @@
     # guard can never itself abort the `always` (the always must never fail-out).
     # Tagged backend,config to match the MVA-1633 stop above, so any run that can
     # stop the service (backend/config tags, or a full run) also runs the guard.
+    # #23757: a venv a failed put-back left without an interpreter cannot start; the failure above stays the report.
+    - name: "Backend | See that the venv still has its interpreter (#23757)"
+      ansible.builtin.stat:
+        path: "{{ backend_code_dir }}/venv/bin/python"
+        follow: true
+      register: _backend_interpreter
+      failed_when: false
+      tags: ['backend', 'config']
+
     - name: "Backend | Always-restart guard so backend can't be left dead (#12139)"
       ansible.builtin.systemd:
         name: autobot-backend
         state: started
         daemon_reload: true
       failed_when: false
+      when: _backend_interpreter.stat.exists | default(true)
       tags: ['backend', 'config']
 
 # Issue #863: Deploy Celery worker service for background tasks

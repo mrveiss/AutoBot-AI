@@ -16,6 +16,15 @@
 
 - name: "Backend | Install, and remove pip's temporary folder after"
   block:
+    # pip keeps an installed `2.14.1+cu132` for `==2.14.1` when the index offers `+cu130`, and repairs nothing it
+    # thinks is installed. Removed first, the four come from the configured index; a failure puts the venv back.
+    - name: "Backend | Remove the four builds so that the index's own are installed (#23757)"
+      ansible.builtin.command:
+        argv: ["{{ backend_code_dir }}/venv/bin/pip", uninstall, -y, torch, torchvision, torchaudio, torchcodec]
+      changed_when: true
+      become: true
+      become_user: "{{ backend_user }}"
+
     # #20082: a large download can drop or run out of disk. Retry it, and name the room left if it fails.
     # timeout(1) on the node, so that no pip is left writing into the venv while it is put back.
     - name: "Backend | Install CUDA torch requirements (requirements-gpu-torch.txt) (#15162)"
@@ -64,6 +73,20 @@
       ansible.builtin.command:
         argv: ["{{ backend_code_dir }}/venv/bin/python", -c, "import torch, torchvision, torchaudio"]
       changed_when: false
+      become: true
+      become_user: "{{ backend_user }}"
+
+    # Only worse is refused: where it did not import before, or was not there, a system library is likelier than
+    # the build, and no reinstall brings one.
+    - name: "Backend | Import torchcodec from the new build (needs the system's FFmpeg libraries)"
+      ansible.builtin.command:
+        argv: ["{{ backend_code_dir }}/venv/bin/python", -c, "import torchcodec"]
+      register: _gpu_torch_codec
+      changed_when: false
+      failed_when:
+        - _gpu_torch_codec.rc != 0
+        - "'torchcodec not installed' not in _gpu_torch_before.stdout"
+        - "'torchcodec does not import' not in _gpu_torch_before.stdout"
       become: true
       become_user: "{{ backend_user }}"
   always:

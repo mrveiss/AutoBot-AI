@@ -109,6 +109,23 @@
           {{ venv_install_error ~ ' ' if venv_install_error else '' }}{{ ansible_failed_task.name }}:
           {{ ansible_failed_result.msg | default('see its output') }}
 
+    # A copy still there means the venv beside it was not put back: the same fact as a failed recovery.
+    - name: "Venv | Look for a copy that was not put back"
+      ansible.builtin.stat:
+        path: "{{ venv_path }}.previous"
+      register: _venv_kept_copy
+      failed_when: false
+      become: true
+
+    - name: "Venv | Record that the venv could not be put back"
+      ansible.builtin.set_fact:
+        venv_recover_errors: >-
+          {{ venv_recover_errors | default([]) + [inventory_hostname ~ ': FAILED to put back ' ~ venv_path] }}
+        venv_unrecovered_paths: "{{ venv_unrecovered_paths | default([]) + [venv_path] }}"
+      when:
+        - _venv_kept_copy.stat.exists | default(false)
+        - venv_path not in (venv_unrecovered_paths | default([]))
+
     - name: "Venv | See what the venv imports after the failure"
       ansible.builtin.command:
         argv: ["{{ venv_path }}/bin/python", -c, "{{ venv_import_check }}"]

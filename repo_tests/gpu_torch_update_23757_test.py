@@ -9,8 +9,10 @@ import os
 import shutil
 import subprocess  # nosec B404  # runs this repository's own script and ansible-playbook
 import sys
+import zipfile
 from pathlib import Path
 
+import jinja2
 import pytest
 import yaml
 from repo_tests._paths import repo_root
@@ -24,15 +26,18 @@ _PLAYBOOK = shutil.which("ansible-playbook")
 _needs_ansible = pytest.mark.skipif(_PLAYBOOK is None, reason="ansible-playbook not installed")
 
 
-def _answer(tmp_path: Path, versions: dict[str, str], index: str = _INDEX) -> str:
-    """Run the check against packages that exist only as metadata, with no site-packages in reach."""
+def _answer(tmp_path: Path, versions: dict[str, str], index: str = _INDEX, broken: str = "", reason: str = "") -> str:
+    """Run the check against stand-ins: metadata and an empty module each, with no site-packages in reach."""
     for name, version in versions.items():
+        body = "raise OSError('a library is missing')\n" if name == broken else "class version:\n    cuda = '13.2'\n"
+        (tmp_path / f"{name}.py").write_text(body, encoding="utf-8")
         info = tmp_path / f"{name}-{version}.dist-info"
-        info.mkdir()
+        info.mkdir(exist_ok=True)
         (info / "METADATA").write_text(f"Name: {name}\nVersion: {version}\n", encoding="utf-8")
     constraints = tmp_path / "shared.txt"
     constraints.write_text("".join(f"{n}=={v}  # pin\n" for n, v in _PINS.items()), encoding="utf-8")
-    args = [sys.executable, "-S", str(_CHECK), str(constraints), index]
+    args = [sys.executable, "-S", str(_CHECK), str(constraints), index, str(tmp_path / "refused"), reason]
+    args = args if reason else args[:-1]
     env = {**os.environ, "PYTHONPATH": str(tmp_path)}
     done = subprocess.run(args, check=True, capture_output=True, text=True, env=env)  # nosec B603
     return done.stdout.strip()
@@ -63,6 +68,92 @@ def test_anything_else_is_named_as_differing(tmp_path: Path, versions: dict[str,
 
     assert line.startswith("differs: ")
     assert all(f"{name} {versions.get(name, 'not installed')}" in line for name in _PINS)
+
+
+@pytest.mark.parametrize("name", list(_PINS)[:3])
+def test_metadata_without_a_working_import_does_not_fit(tmp_path: Path, name: str) -> None:
+    line = _answer(tmp_path, _built("cu132"), broken=name)
+
+    assert line.startswith("differs: ") and f"{name} does not import (OSError: a library is missing)" in line
+
+
+def test_torchcodec_that_does_not_import_still_fits_and_says_where_to_look(tmp_path: Path) -> None:
+    line = _answer(tmp_path, _built("cu132"), broken="torchcodec")
+
+    assert line.startswith("fits: ") and "torchcodec does not import (OSError" in line and "FFmpeg" in line
+
+
+def test_a_refused_build_is_named_until_another_one_is_wanted(tmp_path: Path) -> None:
+    assert _answer(tmp_path, _built("cu130"), reason="Backend | Import torch: no\nlibrary") == ""
+
+    assert "refused here on an earlier run (Backend | Import torch: no library)" in _answer(tmp_path, _built("cu130"))
+    assert "refused here" not in _answer(tmp_path, _built("cu130"), "https://download.example/whl/cu140")
+    assert "refused here" not in _answer(tmp_path, _built("cu132"))
+
+
+def _jinja() -> jinja2.Environment:
+    env = jinja2.Environment(autoescape=False, undefined=jinja2.StrictUndefined)  # nosec B701  # an expression
+    env.filters["bool"] = lambda value: str(value).lower() in ("true", "1", "yes")
+    return env
+
+
+@pytest.mark.parametrize(
+    ("before", "rc", "refused"),
+    [
+        ("torchcodec 1.0.0+cu132", 1, True),
+        ("torchcodec 1.0.0+cu132", 0, False),
+        ("torchcodec 1.0.0+cu132; torchcodec does not import (OSError: x)", 1, False),
+        ("torchcodec 1.0.0+cu132; torchcodec does not import (OSError: x)", 0, False),
+        ("torchcodec not installed", 1, False),
+    ],
+    ids=["worse", "same-working", "same-broken", "better", "new"],
+)
+def test_the_install_refuses_torchcodec_only_when_it_got_worse(before: str, rc: int, refused: bool) -> None:
+    step = next(
+        t
+        for t in walk(load(f"{ROLE}/tasks/gpu_torch_install.yml"))
+        if t["name"] == "Backend | Import torchcodec from the new build (needs the system's FFmpeg libraries)"
+    )
+    facts = {"_gpu_torch_codec": {"rc": rc}, "_gpu_torch_before": {"stdout": before}}
+
+    assert all(_jinja().compile_expression(part)(**facts) for part in step["failed_when"]) is refused
+
+
+@pytest.mark.parametrize(("update", "needed"), [(True, "False"), (False, "True")], ids=["update", "role-run"])
+def test_an_update_does_not_try_a_refused_build_again(update: bool, needed: str) -> None:
+    decide = next(
+        t for t in walk(load(f"{ROLE}/tasks/gpu_torch.yml")) if t["name"].startswith("Backend | Decide whether")
+    )
+    said = _jinja().from_string(decide["ansible.builtin.set_fact"]["gpu_torch_needed"])
+    facts = {"backend_gpu_available": True, "_gpu_torch_venv": {"stat": {"exists": True}}, "gpu_torch_update": update}
+    refused = {"stdout": "differs: torch 2.14.1+cu130; refused here on an earlier run (x)"}
+
+    assert said.render(**facts, backend_vllm_enabled=False, _gpu_torch_before=refused).strip() == needed
+
+
+@pytest.mark.parametrize(
+    ("error", "stops"),
+    [("Backend | Import torchcodec from the new build: no", False), ("Backend | Name the failed install: no", True)],
+    ids=["torchcodec-alone", "anything-else"],
+)
+def test_a_role_run_does_not_fail_for_torchcodec_alone(error: str, stops: bool) -> None:
+    stop = next(t for t in load(f"{ROLE}/tasks/gpu_torch.yml") if t["name"].startswith("Backend | Stop this host"))
+    facts = {"gpu_torch_error": error, "gpu_torch_update": False, "backend_code_dir": "/srv/b"}
+
+    assert all(_jinja().compile_expression(part)(**facts) for part in stop["when"]) is stops
+
+
+def test_an_index_that_labels_nothing_is_not_installed_from_again(tmp_path: Path) -> None:
+    assert _answer(tmp_path, dict(_PINS), "https://mirror.example/simple").startswith("fits: ")
+
+
+def test_the_install_removes_the_four_first_and_imports_all_four() -> None:
+    """Or pip keeps a higher ``+cu`` label for ever, and leaves a broken package that looks installed."""
+    block = next(t for t in load(f"{ROLE}/tasks/gpu_torch_install.yml") if "block" in t)["block"]
+    words = [t["ansible.builtin.command"].get("argv", []) for t in block if "ansible.builtin.command" in t]
+
+    assert words[0][1:] == ["uninstall", "-y", *_PINS] and "install" in words[1]
+    assert [w[-1] for w in words if "-c" in w] == ["import torch, torchvision, torchaudio", "import torchcodec"]
 
 
 def test_vllm_in_the_venv_is_said_so_that_an_update_leaves_torch(tmp_path: Path) -> None:
@@ -98,10 +189,60 @@ def test_the_update_runs_the_role_file_before_it_restarts_the_backend() -> None:
     # A venv put back lacks what was installed since its copy; a venv a failed put-back lost takes no pip step.
     assert "backend_venv_put_back" in str(tasks[install]["when"])
     for index in (install, step, names.index("[PLAY 2] Backend | Database migration sequence (#10001)")):
-        assert "not backend_venv_lost" in str(tasks[index]["when"])
+        assert "not backend_venv_blocked" in str(tasks[index]["when"])
     for name in (names[restart], "[PLAY 2] Backend | Restart celery workers so they run the synced code (#13539)"):
         assert "backend_venv_imports | default(true) | bool" in str(tasks[names.index(name)]["when"])
     assert any("'gpu_torch_report'" in str(task.get("debug")) for task in tasks)
+
+
+def test_a_venv_that_was_not_put_back_is_left_alone_and_not_health_checked() -> None:
+    tasks = _update_tasks()
+    names = [str(task.get("name", "")) for task in tasks]
+    recover = names.index("[PLAY 2] Backend | Put back a venv an interrupted install left (#23757)")
+
+    # Every run that can restart recovers first, `--tags restart` and `--skip-tags deps` among them.
+    assert tasks[recover]["tags"] == ["always"] and recover < names.index("[PLAY 2] Backend | Deploy autobot-backend")
+    for name in ("Restart service", "Wait for API to be ready", "Check the re-aligned internal key works, and report"):
+        step = next(t for t in tasks if str(t.get("name", "")).startswith(f"[PLAY 2] Backend | {name}"))
+        assert "not backend_venv_blocked" in str(step["when"])
+
+
+def test_a_provision_recovers_first_and_starts_nothing_without_an_interpreter() -> None:
+    top = load(f"{ROLE}/tasks/main.yml")
+    names = [str(task.get("name", "")) for task in top]
+    recover = names.index("Backend | Put back a venv an interrupted install left (#23757)")
+    guard = next(t for t in walk(top) if str(t.get("name", "")).startswith("Backend | Always-restart guard"))
+
+    assert recover < names.index("Backend | Create per-role service account")
+    assert top[recover + 1]["ansible.builtin.assert"]["that"] == "venv_recover_error | length == 0"
+    assert guard["when"] == "_backend_interpreter.stat.exists | default(true)"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="hard links with cp")
+def test_pip_replaces_files_and_so_leaves_the_hard_linked_copy_as_it_was(tmp_path: Path) -> None:
+    """The copy is only a copy while pip unlinks before it writes; a tool writing in place would change both."""
+
+    def wheel(version: str) -> Path:
+        path, info = tmp_path / f"kept-{version}-py3-none-any.whl", f"kept-{version}.dist-info"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("kept.py", f"VERSION = '{version}'\n")
+            archive.writestr(f"{info}/METADATA", f"Metadata-Version: 2.1\nName: kept\nVersion: {version}\n")
+            archive.writestr(f"{info}/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+            archive.writestr(f"{info}/RECORD", f"kept.py,,\n{info}/METADATA,,\n{info}/WHEEL,,\n{info}/RECORD,,\n")
+        return path
+
+    def run(*args: str) -> None:
+        subprocess.run(args, check=True, capture_output=True, timeout=120)  # nosec B603
+
+    venv = tmp_path / "venv"
+    run(sys.executable, "-m", "venv", str(venv))
+    install = [str(venv / "bin/python"), "-m", "pip", "install", "--no-index", "--upgrade"]
+    run(*install, str(wheel("1")))
+    run("cp", "-a", "--link", str(venv), f"{venv}.previous")
+    run(*install, str(wheel("2")))
+
+    old = next(Path(f"{venv}.previous").rglob("kept.py")).read_text(encoding="utf-8")
+    assert old == "VERSION = '1'\n" and "'2'" in next(venv.rglob("kept.py")).read_text(encoding="utf-8")
 
 
 def test_the_step_exists_once_and_restarts_nothing() -> None:
@@ -122,11 +263,15 @@ def test_nothing_is_fetched_unless_the_install_is_needed() -> None:
 
 
 @_needs_ansible
-@pytest.mark.parametrize("fails", [True, False], ids=["install-fails", "install-works"])
-def test_a_failed_install_puts_the_venv_back_and_the_play_goes_on(tmp_path: Path, fails: bool) -> None:
+@pytest.mark.parametrize(
+    ("fails", "imports"),
+    [(True, True), (False, True), (True, False)],
+    ids=["install-fails", "install-works", "the-venv-put-back-does-not-import"],
+)
+def test_a_failed_install_puts_the_venv_back_and_the_play_goes_on(tmp_path: Path, fails: bool, imports: bool) -> None:
     venv = tmp_path / "venv"
     (venv / "bin").mkdir(parents=True)
-    (venv / "bin/python").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (venv / "bin/python").write_text(f"#!/bin/sh\nexit {0 if imports else 1}\n", encoding="utf-8")
     (venv / "bin/python").chmod(0o755)
     (venv / "package").write_text("before", encoding="utf-8")
     # As pip does it: the file is replaced, never written into, so the hard-linked copy keeps the old one.
@@ -161,7 +306,7 @@ def test_a_failed_install_puts_the_venv_back_and_the_play_goes_on(tmp_path: Path
     done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
 
     assert done.returncode == 0, done.stdout[-1500:]
-    assert f"SAID={fails} True" in done.stdout
+    assert f"SAID={fails} {imports}" in done.stdout
     assert (venv / "package").read_text(encoding="utf-8").strip() == ("before" if fails else "after")
     assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("venv")) == ["venv"]
 
