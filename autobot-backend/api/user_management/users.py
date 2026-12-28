@@ -154,12 +154,14 @@ async def _search_users_from_db(user_service: UserService, q: str, limit: int) -
     return UserSearchResponse(users=results, available=True, message="")
 
 
-def _user_write_refusal(exc: ReservedUsernameError | DuplicateUserError) -> HTTPException:
+def _user_write_refusal(exc: ReservedUsernameError | DuplicateUserError | UserLimitError) -> HTTPException:
     """The HTTP refusal for a create or update the user service rejected.
 
     A reserved name is a 400 (the schema refuses it first; this keeps a direct caller off a 500, #22420); a
-    duplicate is a 409 naming the field, never its value (#15736).
+    duplicate is a 409 naming the field, never its value (#15736). A full organization answers as it says (#24104).
     """
+    if isinstance(exc, UserLimitError):
+        return HTTPException(status_code=exc.status_code, detail=str(exc))
     if isinstance(exc, ReservedUsernameError):
         return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return HTTPException(
@@ -199,10 +201,8 @@ async def create_user(
             user=_user_to_response(user),
         )
 
-    except (ReservedUsernameError, DuplicateUserError) as exc:  # admin-only (#15738, #15736)
+    except (ReservedUsernameError, DuplicateUserError, UserLimitError) as exc:  # admin-only (#15738, #15736)
         raise _user_write_refusal(exc)
-    except UserLimitError as exc:  # #24104
-        raise HTTPException(status_code=exc.status_code, detail=str(exc))
 
 
 @router.get(
@@ -379,7 +379,7 @@ async def activate_user(
             detail=f"User {user_id} not found",
         )
     except UserLimitError as exc:  # #24104
-        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+        raise _user_write_refusal(exc)
 
 
 @router.post(
