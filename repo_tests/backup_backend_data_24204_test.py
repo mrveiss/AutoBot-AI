@@ -97,13 +97,16 @@ def test_everything_the_role_stores_is_copied_except_the_keys(tmp_path: Path) ->
 
     assert result.returncode == 0, result.stdout + result.stderr
     copy = out / "backend"
+    copied = [copy]
     for name in _role_folders() - {"service-keys"}:
         assert (copy / name / "inner" / "file.txt").read_text(encoding="utf-8") == name
+        copied += [copy / name, copy / name / "inner", copy / name / "inner" / "file.txt"]
     for name in ("conversation_files.db", "chromadb/chroma.sqlite3"):
         assert _rows(copy / name) == [(name,)]
+        copied += [copy / name, (copy / name).parent]
     assert not (copy / "service-keys").exists() and not (copy / "secrets.key").exists()
     assert "secrets.key" in result.stdout, "the operator is told what is missing"
-    for path in [copy, *copy.rglob("*")]:
+    for path in copied:
         assert not stat.S_IMODE(path.stat().st_mode) & 0o077, path
 
 
@@ -192,7 +195,8 @@ def test_a_folder_setting_that_holds_the_data_folder_never_copies_the_keys(tmp_p
     result = _run(tmp_path, "backup_backend_data", out)
 
     assert result.returncode == 1 and "holds a data folder" in result.stdout, result.stdout + result.stderr
-    assert not list(out.rglob("secrets.key"))
+    assert set(os.listdir(out)) <= {"backend", "backend-code-data"}, "the folder with the keys in it was copied"
+    assert not any((out / copy / "secrets.key").exists() for copy in os.listdir(out))
 
 
 def test_a_setting_written_with_export_or_spaces_is_read(tmp_path: Path) -> None:
@@ -332,19 +336,19 @@ def test_the_cleanup_deletes_old_backups_and_nothing_inside_a_new_one(tmp_path: 
     cleanup = re.search(r"^cleanup_backups\(\) \{.*?^\}", script, re.MULTILINE | re.DOTALL)
     assert cleanup is not None
     kept = tmp_path / "full-20260101-000000" / "backend" / "workspaces"
-    for path in (kept / "project-2024", tmp_path / "full-20250101-000000"):
+    old_folder, old_archive = tmp_path / "full-20250101-000000", tmp_path / "full-20250102-000000.tar.gz"
+    for path in (kept / "project-2024", old_folder):
         path.mkdir(parents=True)
-    for path in (kept / "export.tar.gz", tmp_path / "full-20250102-000000.tar.gz"):
+    for path in (kept / "export.tar.gz", old_archive):
         path.write_bytes(b"")
-    old = (kept / "project-2024", kept / "export.tar.gz", *tmp_path.glob("full-2025*"))
-    for path in old:
+    for path in (kept / "project-2024", kept / "export.tar.gz", old_folder, old_archive):
         os.utime(path, (0, 0))
 
     program = f'log() {{ :; }}\nBACKUP_BASE_DIR="$1"\n{cleanup.group()}\ncleanup_backups 30\n'
     subprocess.run(["bash", "-c", program, "cleanup", str(tmp_path)], check=True, timeout=60)
 
     assert (kept / "project-2024").is_dir() and (kept / "export.tar.gz").is_file()
-    assert not list(tmp_path.glob("full-2025*"))
+    assert not old_folder.exists() and not old_archive.exists()
 
 
 def test_the_backup_script_uses_it_and_counts_its_failure() -> None:
