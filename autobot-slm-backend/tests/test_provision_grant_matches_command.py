@@ -7,12 +7,13 @@
 import fnmatch
 import re
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 import yaml
 from jinja2 import Environment
 
-from autobot_shared.subprocess_reap import sudo_argv_within
+from api import code_sync_paths
 
 _PLAYBOOKS = Path(__file__).resolve().parents[1] / "ansible" / "playbooks"
 _VARS = {"autobot": {"base_dir": "/srv/x"}, "ansible_facts": {"date_time": {"iso8601": "now"}}}
@@ -33,10 +34,10 @@ def _granted() -> list[str]:
 
 
 def _command(seconds: float) -> str:
-    """The command line sudo sees; mirrors ``_run_python_provision_playbook``."""
-    playbook = "/srv/x/code_source/autobot-slm-backend/ansible/playbooks/provision-local-python.yml"
-    argv = sudo_argv_within(seconds, "ansible-playbook", playbook)
-    argv += ["--tags", "python314", "-i", "localhost,", "--connection", "local"]
+    """The backend's own command as sudo sees it, with ``timeout`` found in the secure path."""
+    playbook = Path("/srv/x/code_source/autobot-slm-backend/ansible/playbooks/provision-local-python.yml")
+    with patch.object(code_sync_paths, "_PYTHON_PROVISION_TIMEOUT", seconds):
+        argv = code_sync_paths.python_provision_argv(playbook)
     return " ".join(["/usr/bin/timeout", *argv[2:]])
 
 
@@ -44,7 +45,7 @@ def _allowed(command: str) -> bool:
     return any(fnmatch.fnmatchcase(command, grant.replace("\\,", ",")) for grant in _granted())
 
 
-@pytest.mark.parametrize("seconds", [120, 600, 3600])
+@pytest.mark.parametrize("seconds", [120, 600, 3600, 10000])
 def test_the_grant_allows_the_bounded_command(seconds):
     assert _allowed(_command(seconds)), _granted()
 

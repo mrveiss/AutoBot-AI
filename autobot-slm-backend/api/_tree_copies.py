@@ -1,6 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""One copy at a time into a deployed directory (#23746).
+"""One use at a time of a deployed directory: a copy into it, a snapshot of it, a restart from it (#23746).
 
 A deploy or restore ``rsync`` that outlasts its caller's wait is left running, because one that is killed
 halfway leaves files of two versions (#23741). Until it ends, this module knows about it:
@@ -8,6 +8,8 @@ halfway leaves files of two versions (#23741). Until it ends, this module knows 
 * a second sync into the directory is refused, and so is a snapshot of it;
 * a restore waits for it, and so does a restart of a service that runs from it;
 * our own restart waits for every copy, since systemd stops them together with this process.
+
+A snapshot and a restart take the directory in the same way, so no copy starts while they run.
 
 A wait has a limit. A copy still running then is stopped, and the step log says that the directory is not complete.
 The record is this process's own: a copy that a playbook makes is not in it.
@@ -18,11 +20,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-from typing import Awaitable, Callable, Dict, Iterable, List, Sequence, Tuple
+from typing import AsyncIterator, Awaitable, Callable, Dict, Iterable, List, Sequence, Tuple
 
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.subprocess_reap import GRACE_SECONDS, kill_and_reap
+from autobot_shared.subprocess_reap import GRACE_SECONDS, communicate_or_kill, kill_and_reap
 from services.deployed_dir_resolver import get_release_component_dir
 
 logger = get_logger(__name__)
@@ -86,7 +88,7 @@ async def communicate_or_leave_running(
             _log_late_end(task, what, proc.returncode)
 
     try:
-        stdout, _ = await asyncio.wait_for(_shielded(proc.communicate(), finished), timeout=timeout)
+        stdout, _ = await asyncio.wait_for(_shielded(_to_the_end(proc), finished), timeout=timeout)
         return stdout or b""
     except (asyncio.TimeoutError, asyncio.CancelledError):
         late = True
@@ -96,11 +98,11 @@ async def communicate_or_leave_running(
 
 
 class CopyInProgress(RuntimeError):
-    """Another copy is still writing the directory."""
+    """Something else is still using the directory."""
 
 
-class _Copy:
-    """One running copy: what it is, its process once started, and whether it has ended."""
+class _Use:
+    """One use of a directory: what it is, its process if it has one, and whether it has ended."""
 
     def __init__(self, what: str) -> None:
         self.what = what
@@ -108,8 +110,11 @@ class _Copy:
         self.ended = asyncio.Event()
 
 
-#: The running copies, by the real path of the directory they write.
-_COPIES: Dict[str, _Copy] = {}
+#: What uses which directory now, by its real path: a copy into it, a snapshot of it, a restart of its services.
+_IN_USE: Dict[str, _Use] = {}
+
+#: The key of a use that covers every directory.
+_EVERY_TREE = "*"
 
 
 def remote_copy_args(ssh_key: str) -> List[str]:
@@ -125,73 +130,108 @@ def _key(tree: object) -> str:
     return os.path.realpath(str(tree))
 
 
-def _end(tree: str, copy: _Copy) -> None:
-    if _COPIES.get(tree) is copy:
-        del _COPIES[tree]
-    copy.ended.set()
+def _end(tree: str, use: _Use) -> None:
+    if _IN_USE.get(tree) is use:
+        del _IN_USE[tree]
+    use.ended.set()
 
 
 def copy_in_progress(tree: object) -> str | None:
-    """Why nothing else may write or snapshot *tree* now, or None."""
-    copy = _COPIES.get(_key(tree))
-    return None if copy is None else f"{copy.what} is still writing this directory; try again when it has ended"
+    """Why nothing else may write or read *tree* now, or None."""
+    use = _IN_USE.get(_key(tree)) or _IN_USE.get(_EVERY_TREE)
+    return None if use is None else f"{use.what} is still using this directory; try again when it has ended"
 
 
-async def copy_tree(cmd: Sequence[str], tree: object, what: str, *, timeout: float) -> Tuple[int | None, bytes]:
-    """Run the rsync *cmd*, which writes *tree*; its return code and output.
+async def _to_the_end(proc: asyncio.subprocess.Process) -> Tuple[bytes, bytes]:
+    """The output of *proc*; returns or raises only after it has ended, also when its output cannot be read."""
+    try:
+        return await proc.communicate()
+    except Exception:
+        await proc.wait()
+        raise
 
-    Raises ``CopyInProgress`` when another copy is writing *tree*, and ``TimeoutError`` when *cmd* outlasts
-    *timeout*: it then runs on, and *tree* stays taken until it ends.
+
+async def copy_tree(
+    cmd: Sequence[str], tree: object, what: str, *, timeout: float, runs_on: bool = True
+) -> Tuple[int | None, bytes]:
+    """Run the rsync *cmd*, which writes *tree* or reads it for a snapshot; its return code and output.
+
+    Raises ``CopyInProgress`` when *tree* is in use, and ``TimeoutError`` when *cmd* outlasts *timeout*. It then
+    runs on, and *tree* stays taken until it ends; with *runs_on* False it is stopped instead.
     """
     if why := copy_in_progress(tree):
         raise CopyInProgress(f"not started: {why}")
-    key, copy = _key(tree), _Copy(what)
-    _COPIES[key] = copy
+    key, use = _key(tree), _Use(what)
+    _IN_USE[key] = use
     try:
-        copy.proc = await asyncio.create_subprocess_exec(
+        use.proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
         )
+        if not runs_on:
+            stdout, _ = await communicate_or_kill(use.proc, timeout=timeout)
+            _end(key, use)
+            return use.proc.returncode, stdout or b""
     except BaseException:
-        _end(key, copy)
+        _end(key, use)
         raise
-    output = await communicate_or_leave_running(copy.proc, what, timeout=timeout, on_end=lambda: _end(key, copy))
-    return copy.proc.returncode, output
+    output = await communicate_or_leave_running(use.proc, what, timeout=timeout, on_end=lambda: _end(key, use))
+    return use.proc.returncode, output
 
 
-async def _stop(tree: str, copy: _Copy) -> None:
-    """Stop *copy*, which outlasted every limit, and free its directory."""
-    if copy.proc is not None:
-        await kill_and_reap(copy.proc, terminate_first=True)
+async def _stopped(use: _Use) -> bool:
+    """Stop *use*, which outlasted every limit. False when it did not end: its directory then stays taken."""
+    if use.proc is not None:
+        await kill_and_reap(use.proc, terminate_first=True)
     with contextlib.suppress(asyncio.TimeoutError):
-        await asyncio.wait_for(copy.ended.wait(), timeout=GRACE_SECONDS)
-    _end(tree, copy)
+        await asyncio.wait_for(use.ended.wait(), timeout=GRACE_SECONDS)
+    return use.ended.is_set()
+
+
+def _how_it_ended(use: _Use) -> str:
+    if use.proc is None:
+        return "ended"
+    returncode = use.proc.returncode
+    return "ended; files copied completely" if returncode == 0 else f"failed (rc={returncode}); {NOT_COMPLETE}"
 
 
 async def end_running_copies(trees: Iterable[object] | None, steps: List[str]) -> None:
-    """Return when no copy writes any of *trees* (None: any directory), and note in *steps* how each one ended."""
-    wanted = None if trees is None else {_key(tree) for tree in trees}
-    while running := [item for item in _COPIES.items() if wanted is None or item[0] in wanted]:
-        tree, copy = running[0]
-        steps.append(f"waiting for {copy.what}, which is still copying")
-        try:
-            await asyncio.wait_for(copy.ended.wait(), timeout=COPY_WAIT_S)
-        except asyncio.TimeoutError:
-            await _stop(tree, copy)
-            logger.error("%s did not end within %ss and was stopped", copy.what, COPY_WAIT_S)
-            steps.append(f"{copy.what}: stopped after {COPY_WAIT_S}s; {NOT_COMPLETE}")
-            continue
-        returncode = copy.proc.returncode if copy.proc is not None else None
-        done = "ended; files copied completely" if returncode == 0 else f"failed (rc={returncode}); {NOT_COMPLETE}"
-        steps.append(f"{copy.what}: {done}")
+    """Return when nothing uses any of *trees* (None: any directory), and note in *steps* how each use ended.
 
-
-async def end_copies_before_restart(component: str | None, restarts_us: bool, steps: List[str]) -> None:
-    """Wait for the copies a restart of *component*'s services must not meet (#23746).
-
-    A service runs from its component's directory and the shared library. Restarting ourselves (*restarts_us*)
-    would stop every copy, whatever it writes.
+    One that outlasts the wait and cannot be stopped is named in *steps* and keeps its directory.
     """
-    if not _COPIES:
-        return
-    trees = None if restarts_us or component is None else map(get_release_component_dir, (component, "autobot_shared"))
-    await end_running_copies(trees, steps)
+    wanted = None if trees is None else {_EVERY_TREE, *map(_key, trees)}
+    stuck: List[_Use] = []
+    while waiting_for := [
+        use for tree, use in _IN_USE.items() if (wanted is None or tree in wanted) and use not in stuck
+    ]:
+        use = waiting_for[0]
+        steps.append(f"waiting for {use.what}, which is still running")
+        try:
+            await asyncio.wait_for(use.ended.wait(), timeout=COPY_WAIT_S)
+            steps.append(f"{use.what}: {_how_it_ended(use)}")
+        except asyncio.TimeoutError:
+            stopped = await _stopped(use)
+            if not stopped:
+                stuck.append(use)
+            how = "stopped" if stopped else "could not be stopped"
+            logger.error("%s did not end within %ss: %s", use.what, COPY_WAIT_S, how)
+            steps.append(f"{use.what}: {how} after {COPY_WAIT_S}s; {NOT_COMPLETE}")
+
+
+@contextlib.asynccontextmanager
+async def restart_window(components: Iterable[str], restarts_us: bool, steps: List[str]) -> AsyncIterator[None]:
+    """Wait for the copies a restart must not meet, and let no new one start while the block restarts (#23746).
+
+    *components* are those whose services restart; each also runs from the shared library. Restarting ourselves
+    (*restarts_us*) would stop every copy, whatever it writes.
+    """
+    trees = {_key(get_release_component_dir(component)) for component in {*components, "autobot_shared"}}
+    await end_running_copies(None if restarts_us else trees, steps)
+    use = _Use("a restart of its services")
+    taken = [tree for tree in ({_EVERY_TREE} if restarts_us else trees) if tree not in _IN_USE]
+    _IN_USE.update(dict.fromkeys(taken, use))  # no await since the wait ended, so nothing came between
+    try:
+        yield
+    finally:
+        for tree in taken:
+            _end(tree, use)

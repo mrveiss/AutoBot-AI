@@ -46,10 +46,9 @@ from api._rsync_paths import (  # noqa: F401 -- re-exported: callers and tests r
 from api._tree_copies import (
     COPIED_COMPLETELY,
     NOT_COMPLETE,
-    copy_in_progress,
     copy_tree,
-    end_copies_before_restart,
     remote_copy_args,
+    restart_window,
 )
 
 # _CONSTRAINTS_SOURCE_SUBDIR / _REPO_ROOT_REQUIREMENT_FILES: re-exported only —
@@ -65,6 +64,7 @@ from api.code_sync_paths import (  # noqa: F401
     _deploy_constraints_dir,
     _deploy_repo_root_requirements,
     _run_alembic_upgrade_subprocess,
+    python_provision_argv,
 )
 from api.full_tree_drift import router as full_tree_drift_router
 from api.venv_reconcile import (
@@ -85,7 +85,7 @@ from autobot_shared.release_info import read_release
 from autobot_shared.secret_redaction import redact_mapping
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
-from autobot_shared.subprocess_reap import STOPPED_BY_ROOT_TIMEOUT, communicate_or_kill, sudo_argv_within
+from autobot_shared.subprocess_reap import communicate_or_kill, communicate_within
 from autobot_shared.time_utils import utc_timestamp
 from config import settings
 from models.database import CodeStatus
@@ -1748,10 +1748,7 @@ async def _run_python_provision_playbook(target: str, steps: List[str]) -> bool:
     Invokes ansible-playbook via an ARG LIST (never a shell string) under sudo. The command matches the
     NOPASSWD sudoers grant from configure-python-provision-permissions.yml. Returns True on rc==0.
     """
-    # An inline inventory ("localhost,"): the fleet's has no localhost, so "--limit localhost" there matched
-    # nothing (#11352). The playbook is `hosts: localhost` / `connection: local`.
-    cmd = sudo_argv_within(_PYTHON_PROVISION_TIMEOUT, "ansible-playbook", str(_PROVISION_PYTHON_PLAYBOOK))
-    cmd += ["--tags", "python314", "-i", "localhost,", "--connection", "local"]  # #13843: permanent alias tag
+    cmd = python_provision_argv(_PROVISION_PYTHON_PLAYBOOK)
     steps.append(f"python-provision: installing {target} via {_PROVISION_PYTHON_PLAYBOOK.name}")
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -1762,9 +1759,7 @@ async def _run_python_provision_playbook(target: str, steps: List[str]) -> bool:
             env={**os.environ, "ANSIBLE_CONFIG": str(_ANSIBLE_CONFIG)},
             start_new_session=True,
         )
-        stdout, _ = await communicate_or_kill(proc, timeout=_PYTHON_PROVISION_TIMEOUT, process_group=True)
-        if proc.returncode in STOPPED_BY_ROOT_TIMEOUT:
-            raise asyncio.TimeoutError  # root's own limit ended it, just before ours (#23744)
+        stdout, _ = await communicate_within(proc, timeout=_PYTHON_PROVISION_TIMEOUT, process_group=True)
         out = stdout.decode(errors="replace") if stdout else ""
         failure = ansible_run_failure(out, "localhost", proc.returncode)  # #19475: exit 0 is not proof
         if not failure:
@@ -2277,10 +2272,23 @@ async def _restart_component_services(component: str, steps: List[str], services
     global _restart_pending
     if services is None:
         services = _COMPONENT_SERVICES.get(component, [])
-    await end_copies_before_restart(component, _SELF_SERVICE_NAME in services, steps)
-    await record_backend_start(services)  # #17421: the new backend reads the old one's start time
-    if component in _SELF_KILLING_COMPONENTS:
-        _restart_pending = True  # #11437: this chain restarts autobot-slm-backend itself; reject new resolve jobs
+    # Every component a restarted unit runs from: the shared library's own list names other components' units.
+    run_from = [name for name, units in _COMPONENT_SERVICES.items() if set(units) & set(services)]
+    async with restart_window([component, *run_from], _SELF_SERVICE_NAME in services, steps):
+        await record_backend_start(services)  # #17421: the new backend reads the old one's start time
+        if component in _SELF_KILLING_COMPONENTS:
+            _restart_pending = True  # #11437: this chain restarts autobot-slm-backend itself; reject new resolve jobs
+        await _restart_units(services, steps)
+
+    # #11460 review: reaching this line means the self-restart did NOT land
+    # (systemctl restart of our own unit blocks until this process dies, so a
+    # successful self-restart never returns here). Disarm the guard, or every
+    # future resolve would 409 forever after a failed restart chain.
+    _restart_pending = False
+
+
+async def _restart_units(services: List[str], steps: List[str]) -> None:
+    """Restart each unit in turn. Helper for _restart_component_services."""
     for service in services:
         steps.append(f"restart: {service}")
         returncode = None
@@ -2312,12 +2320,6 @@ async def _restart_component_services(component: str, steps: List[str], services
         if note := restart_step(service, returncode, own=service == _SELF_SERVICE_NAME):
             steps.append(note)
 
-    # #11460 review: reaching this line means the self-restart did NOT land
-    # (systemctl restart of our own unit blocks until this process dies, so a
-    # successful self-restart never returns here). Disarm the guard, or every
-    # future resolve would 409 forever after a failed restart chain.
-    _restart_pending = False
-
 
 # =============================================================================
 # #11377 — Component snapshot / rollback helpers
@@ -2337,9 +2339,6 @@ async def _snapshot_component(component: str) -> Optional[str]:
     a snapshot under _SNAPSHOT_BASE_DIR, prune old snapshots, and return its path (None on failure).
     """
     deployed_dir = get_live_dir(component)
-    if why := copy_in_progress(deployed_dir):  # it would hold files of two versions (#23746)
-        logger.warning("snapshot: not taken for %s: %s", component, why)
-        return None
     snap_base = Path(_SNAPSHOT_BASE_DIR)
     try:
         snap_base.mkdir(parents=True, exist_ok=True)
@@ -2351,15 +2350,14 @@ async def _snapshot_component(component: str) -> Optional[str]:
     backup_dir = snap_base / f"{component}_{ts}"
     keep = False
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *("rsync", *RSYNC_ARCHIVE_ARGS, "--delete", f"{deployed_dir}/", f"{backup_dir}/"),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
+        cmd = ("rsync", *RSYNC_ARCHIVE_ARGS, "--delete", f"{deployed_dir}/", f"{backup_dir}/")
+        # Refused while a copy writes the directory: it would hold files of two versions (#23746).
+        returncode, stdout = await copy_tree(
+            cmd, deployed_dir, f"a snapshot of {component}", timeout=120.0, runs_on=False
         )
-        stdout, _ = await communicate_or_kill(proc, timeout=120.0)
-        if proc.returncode != 0:
-            out = stdout.decode(errors="replace") if stdout else ""
-            logger.warning("snapshot: rsync failed for %s (rc=%d): %s", component, proc.returncode, out[-200:])
+        if returncode != 0:
+            out = stdout.decode(errors="replace")
+            logger.warning("snapshot: rsync failed for %s (rc=%d): %s", component, returncode, out[-200:])
             return None
         keep = True
         logger.info("snapshot: %s backed up to %s", component, backup_dir)
@@ -3033,9 +3031,9 @@ async def _sync_slm_from_code_source(node_id: str, job_id: str) -> None:
     await _mark_slm_node_up_to_date(db_service, node_id)
 
     # --- Phase 4: restart services ---
-    await end_copies_before_restart(None, True, [])  # #23746: our restart would cut any running copy off
-    await _restart_slm_service("autobot-slm-backend")
-    await _restart_slm_service("nginx")
+    async with restart_window((), True, []):  # #23746: our restart would cut any running copy off
+        await _restart_slm_service("autobot-slm-backend")
+        await _restart_slm_service("nginx")
     logger.info("SLM self-sync complete and services restarted")
     # NOTE: Post-restart health is monitored by heartbeat (#1604/#1605).
     # The restarted process reports crash-loop/service-failed status

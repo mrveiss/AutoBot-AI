@@ -31,7 +31,7 @@ _READ_CHUNK_BYTES = 64 * 1024
 #: Seconds between the two signals of the ``timeout`` that :func:`sudo_argv_within` runs as root.
 _ROOT_KILL_AFTER_S = 5
 #: The exit codes of that ``timeout`` when it ended the command: with SIGTERM, or with SIGKILL after it.
-STOPPED_BY_ROOT_TIMEOUT = (124, 137)
+_STOPPED_BY_ROOT_TIMEOUT = (124, 137)
 
 
 def sudo_argv_within(seconds: float, *command: str) -> list[str]:
@@ -166,6 +166,16 @@ async def communicate_or_kill(
     except (asyncio.TimeoutError, asyncio.CancelledError):
         await kill_and_reap(process, **stop)
         raise
+
+
+async def communicate_within(
+    process: asyncio.subprocess.Process, *, timeout: float, **stop: Any
+) -> tuple[bytes, bytes]:
+    """:func:`communicate_or_kill` for a :func:`sudo_argv_within` command: root's own limit is a timeout too."""
+    output = await communicate_or_kill(process, timeout=timeout, **stop)
+    if process.returncode in _STOPPED_BY_ROOT_TIMEOUT:
+        raise asyncio.TimeoutError
+    return output
 
 
 async def _read_capped(stream: asyncio.StreamReader, limit: int) -> tuple[bytes, bool]:

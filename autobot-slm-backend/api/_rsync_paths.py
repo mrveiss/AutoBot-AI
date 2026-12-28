@@ -35,7 +35,7 @@ from typing import List
 
 from api._tree_copies import NOT_COMPLETE, copy_tree, end_running_copies
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.subprocess_reap import communicate_or_kill, sudo_argv_within
+from autobot_shared.subprocess_reap import communicate_within, sudo_argv_within
 from services.deploy_artifacts import RSYNC_NEVER_WORLD_WRITABLE, rsync_artifact_excludes, rsync_host_state_args
 from services.deployed_dir_resolver import get_release_component_dir
 from services.drift_checker import deploy_only_entries, owned_subtrees
@@ -133,7 +133,7 @@ async def _chown_dist(dist_dir: Path, owner_spec: str) -> int:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
-    await communicate_or_kill(proc, timeout=_CHOWN_TIMEOUT_S)
+    await communicate_within(proc, timeout=_CHOWN_TIMEOUT_S)
     return proc.returncode
 
 
