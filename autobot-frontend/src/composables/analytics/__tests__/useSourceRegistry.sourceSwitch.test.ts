@@ -138,3 +138,19 @@ describe('handleSelectSource (#21474)', () => {
     expect(notify).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('addToKnowledgeBase with no source (#23166)', () => {
+  it('sends nothing and asks for a source, even with a root path saved', async () => {
+    route.params = {}
+    fetchWithAuth.mockReset()
+    const notify = vi.fn()
+    const r = registry(notify)
+    r.rootPath.value = '/clones/saved'
+
+    await r.addToKnowledgeBase()
+
+    expect(fetchWithAuth).not.toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledWith('analytics.codebase.impact.needsSource', 'warning')
+    expect(r.knowledgeBaseAdding.value).toBe(false)
+  })
+})

@@ -44,6 +44,34 @@ describe('useIndexingJob outcome state (#23115)', () => {
     scope.stop()
   })
 
+  it('a run with a source asks for that source and no root_path (#23166)', async () => {
+    fetchWithAuth.mockReset()
+    fetchWithAuth.mockRejectedValue(new Error('stop here'))
+    const d = deps()
+    const scope = effectScope()
+    const job = scope.run(() => useIndexingJob(d))!
+
+    await job.indexCodebase()
+
+    expect(JSON.parse(fetchWithAuth.mock.calls[0][1].body)).toEqual({ source_id: 'autobot' })
+    scope.stop()
+  })
+
+  it('with no source selected nothing is sent or cleared, and the user is asked for one (#23166)', async () => {
+    fetchWithAuth.mockReset()
+    const d = { ...deps(), selectedSource: ref(null) }
+    d.problemsReport.value = ['kept']
+    const scope = effectScope()
+    const job = scope.run(() => useIndexingJob(d))!
+
+    await job.indexCodebase()
+
+    expect(fetchWithAuth).not.toHaveBeenCalled()
+    expect(d.notify).toHaveBeenCalledWith('analytics.codebase.impact.needsSource', 'warning')
+    expect([d.analyzing.value, d.problemsReport.value]).toEqual([false, ['kept']])
+    scope.stop()
+  })
+
   it('cancelling with no active job reports no outcome', async () => {
     const d = deps()
     const scope = effectScope()

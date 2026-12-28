@@ -524,6 +524,8 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
       )
       return
     }
+    const sourceId = deps.selectedSource.value?.id // #23166: no source, no run (a bare root_path run is dev mode)
+    if (!sourceId) return deps.notify(deps.t('analytics.codebase.impact.needsSource'), 'warning')
 
     deps.analyzing.value = true
     deps.progressPercent.value = 10
@@ -543,11 +545,7 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
     try {
       const backendUrl = await appConfig.getServiceUrl('backend')
       if (isStale()) return // switched before the request was built: it would index the new source
-      const requestBody = JSON.stringify(
-        deps.selectedSource.value
-          ? { source_id: deps.selectedSource.value.id }
-          : { root_path: deps.rootPath.value },
-      )
+      const requestBody = JSON.stringify({ source_id: sourceId })
       const response = await _sendIndexRequest(
         `${backendUrl}/api/analytics/codebase/index`,
         requestBody,

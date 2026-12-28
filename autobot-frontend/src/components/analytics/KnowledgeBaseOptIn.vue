@@ -5,8 +5,8 @@
 <!--
   Issue #1133: offer to add the finished index to the Knowledge Base.
   Extracted from CodebaseAnalytics.vue, a grandfathered file that may not grow (#20513).
-  Indexing needs a source: with none selected the request would index AutoBot's own
-  files (the backend's dev root_path mode), so the action is disabled and says why.
+  Indexing needs a source: with none selected the action is disabled and says why.
+  The page never sends the backend's dev root_path mode (#23166).
   Styles: `.kb-optin-banner/-content/-text` in assets/css/components.css; the buttons are the kit's BaseButton.
 -->
 <template>

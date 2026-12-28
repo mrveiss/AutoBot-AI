@@ -3,7 +3,6 @@
     <!-- Issue #1579: Header controls extracted to AnalyticsHeaderControls -->
     <AnalyticsHeaderControls
       :analyzing="analyzing"
-      :root-path="rootPath"
       :selected-source="selectedSource"
       :scan-runner-running="scanRunner.running.value"
       :stop-disabled="analyzing && !currentJobId && !scanRunner.running.value"
@@ -80,7 +79,7 @@
         :message="$t('analytics.codebase.empty.description')"
       >
         <template #actions>
-          <BaseButton variant="success" @click="indexCodebase">
+          <BaseButton variant="success" :disabled="!selectedSource" :title="selectedSource ? undefined : $t('analytics.codebase.impact.needsSource')" @click="indexCodebase">
             <Icon name="database" />
             {{ $t('analytics.codebase.buttons.indexNow') }}
           </BaseButton>
@@ -124,7 +123,7 @@
         :unified-report-error="unifiedReportError"
         :selected-category="selectedCategory"
         :available-categories="availableCategories"
-        :analyzing="analyzing"
+        :analyzing="analyzing" :has-source="!!selectedSource"
         @export-section="handleExportSection"
         @load-unified-report="loadUnifiedReport"
         @load-chart-data="loadChartData"

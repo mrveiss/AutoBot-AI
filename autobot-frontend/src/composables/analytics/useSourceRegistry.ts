@@ -258,12 +258,10 @@ export function useSourceRegistry(deps: UseSourceRegistryDeps) {
     // source_id:` -- while every analytics panel filters on it. 11,241 problem
     // rows became permanently unreachable: present, healthy, and matched by no
     // per-source query. `sourceIdQuery` is the accessor the other #1710 calls
-    // already use; it yields `{}` when no source is selected, so the
-    // root_path-only mode the endpoint supports is unchanged.
-    // #20513: the endpoint takes EXACTLY ONE of source_id and root_path, so a
-    // selected source sends its id alone and the dev root_path mode only
-    // applies with no source selected.
-    body: () => (sourceIdQuery.value.source_id ? { ...sourceIdQuery.value } : { root_path: rootPath.value }),
+    // already use.
+    // #23166: the page never asks for the backend's dev root_path mode; with
+    // no source `addToKnowledgeBase` sends nothing and says to choose one.
+    body: () => ({ ...sourceIdQuery.value }),
     pickData: () => true, // endpoint returns status; presence = success
     onSuccess: () => {
       showKnowledgeBaseOptIn.value = false
@@ -281,7 +279,10 @@ export function useSourceRegistry(deps: UseSourceRegistryDeps) {
   })
 
   async function addToKnowledgeBase() {
-    if (!rootPath.value) return
+    if (!sourceIdQuery.value.source_id) {
+      notify(t('analytics.codebase.impact.needsSource'), 'warning')
+      return
+    }
     knowledgeBaseAdding.value = true
     try {
       await addKnowledgeBaseEndpoint.load()

@@ -20,6 +20,7 @@ import pytest
 
 from api.codebase_analytics import chromadb_storage
 from api.codebase_analytics.endpoints import indexing
+from api.codebase_analytics.endpoints.declarations import _query_chromadb_declarations
 from api.source_scope import analysis_scope, is_analysis_scope, require_source_id
 from autobot_shared.testfile_names import is_test_filename
 
@@ -97,6 +98,67 @@ def test_a_root_path_run_is_indexed_under_its_own_analysis_scope() -> None:
     assert is_analysis_scope(scope) and require_source_id(scope, "index run") == scope
     assert scope != analysis_scope("/work/other")
     assert "analysis_scope(root_path)" in Path(indexing.__file__).read_text(encoding="utf-8")
+
+
+def _matches(metadata: dict, where: dict) -> bool:
+    """The ``where`` shapes the store queries send: ``$and``, ``$in`` and equality."""
+    if "$and" in where:
+        return all(_matches(metadata, clause) for clause in where["$and"])
+    return all(metadata.get(k) in v["$in"] if isinstance(v, dict) else metadata.get(k) == v for k, v in where.items())
+
+
+class _Rows:
+    """Stored rows, read the way ``get_all_paginated`` reads a collection."""
+
+    def __init__(self) -> None:
+        self.metadatas: dict = {}
+
+    def get(self, where=None, include=None, limit=None, offset=None):
+        found = [(i, m) for i, m in self.metadatas.items() if _matches(m, where or {})]
+        page = found[offset : offset + limit]
+        return {"ids": [i for i, _ in page], "metadatas": [m for _, m in page]}
+
+
+def _analysis_results(function_name: str) -> dict:
+    """The smallest analysis result the storage stage accepts: one function."""
+    counts = ("total_files", "total_lines", "python_files", "javascript_files", "vue_files")
+    stats = dict.fromkeys(counts + ("total_functions", "total_classes"), 1)
+    return {
+        "all_functions": [{"name": function_name, "file_path": "m.py"}],
+        "all_classes": [],
+        "files": {},
+        "stats": {**stats, "last_indexed": "now"},
+    }
+
+
+async def _store(rows: _Rows, function_name: str, source_id: str) -> None:
+    ids, _documents, metadatas = await chromadb_storage._prepare_batch_data(
+        _analysis_results(function_name), "task", AsyncMock(), MagicMock(), source_id=source_id
+    )
+    rows.metadatas.update(zip(ids, metadatas))
+
+
+async def test_a_root_path_runs_rows_are_read_back_under_its_own_scope_only(monkeypatch):
+    """The scope the endpoint starts the run under is the one its rows are stored and queried by.
+
+    Storage and store query only: the HTTP route's source authorization is not exercised here.
+    """
+    start = AsyncMock(return_value={"task_id": "task", "status": "started"})
+    monkeypatch.setattr(indexing, "_validate_and_get_path", AsyncMock(return_value="/work/project"))
+    monkeypatch.setattr(indexing, "start_or_queue_index", start)
+    await indexing.index_codebase(MagicMock(), indexing.IndexCodebaseRequest(root_path="/work/project"))
+    scope = start.await_args.args[0]
+    assert scope == analysis_scope("/work/project")
+
+    rows = _Rows()
+    await _store(rows, "from_another_source", "src-a")
+    await _store(rows, "from_the_root_run", scope)
+
+    def names(source_id: str) -> list:
+        return [d["name"] for d in _query_chromadb_declarations(rows, source_id)[0]]
+
+    assert names(scope) == ["from_the_root_run"]
+    assert names("src-a") == ["from_another_source"]
 
 
 def _calls_delete_collection(source: str) -> bool:

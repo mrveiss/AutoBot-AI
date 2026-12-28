@@ -215,7 +215,12 @@
         :message="$t('analytics.codebase.problems.noChartData')"
       >
         <template #actions>
-          <button @click="emit('index-codebase')" class="btn-primary" :disabled="analyzing">
+          <button
+            @click="emit('index-codebase')"
+            class="btn-primary"
+            :disabled="analyzing || !hasSource"
+            :title="hasSource ? undefined : $t('analytics.codebase.impact.needsSource')"
+          >
             <Icon name="database" /> {{ $t('analytics.codebase.buttons.indexCodebase') }}
           </button>
         </template>
@@ -276,6 +281,8 @@ const props = defineProps<{
   selectedCategory: string
   availableCategories: AvailableCategory[]
   analyzing: boolean
+  /** A code source is selected; without one the Index button is disabled (#23166). */
+  hasSource: boolean
 }>()
 
 const emit = defineEmits<{

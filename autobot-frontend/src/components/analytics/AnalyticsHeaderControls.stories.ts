@@ -10,7 +10,6 @@ const meta = {
   tags: ['autodocs'],
   argTypes: {
     analyzing: { control: 'boolean' },
-    rootPath: { control: 'text' },
     selectedSource: { control: 'object' },
     scanRunnerRunning: { control: 'boolean' },
     loadingApiEndpoints: { control: 'boolean' },
@@ -27,7 +26,6 @@ type Story = StoryObj<Record<string, unknown>>;
 export const Default: Story = {
   args: {
     analyzing: false,
-    rootPath: '/opt/autobot',
     selectedSource: null,
     scanRunnerRunning: false,
     loadingApiEndpoints: false,
@@ -40,7 +38,6 @@ export const Default: Story = {
 export const Analyzing: Story = {
   args: {
     analyzing: true,
-    rootPath: '/opt/autobot',
     selectedSource: null,
     scanRunnerRunning: false,
     loadingApiEndpoints: false,
@@ -53,7 +50,6 @@ export const Analyzing: Story = {
 export const ScanRunnerRunning: Story = {
   args: {
     analyzing: false,
-    rootPath: '/opt/autobot',
     selectedSource: null,
     scanRunnerRunning: true,
     loadingApiEndpoints: false,
@@ -66,7 +62,6 @@ export const ScanRunnerRunning: Story = {
 export const AllOperationsActive: Story = {
   args: {
     analyzing: false,
-    rootPath: '/opt/autobot',
     selectedSource: null,
     scanRunnerRunning: true,
     loadingApiEndpoints: true,

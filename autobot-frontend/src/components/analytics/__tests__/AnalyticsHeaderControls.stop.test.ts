@@ -21,7 +21,6 @@ function stopButton(stopDisabled: boolean) {
     props: {
       analyzing: true,
       stopDisabled,
-      rootPath: '/repo',
       selectedSource: null,
       scanRunnerRunning: false,
       loadingApiEndpoints: false,

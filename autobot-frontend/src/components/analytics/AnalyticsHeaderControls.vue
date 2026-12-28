@@ -13,7 +13,12 @@
           {{ $t('analytics.codebase.buttons.backToProjects') }}
         </router-link>
 
-        <BaseButton variant="success" @click="emit('index-codebase')" :disabled="analyzing">
+        <BaseButton
+          variant="success"
+          :disabled="analyzing || !selectedSource"
+          :title="selectedSource ? undefined : $t('analytics.codebase.impact.needsSource')"
+          @click="emit('index-codebase')"
+        >
           <Icon :name="analyzing ? 'spinner' : 'database'" :spin="analyzing" />
           {{ analyzing ? $t('analytics.codebase.buttons.indexing') : $t('analytics.codebase.buttons.indexCodebase') }}
         </BaseButton>
@@ -26,7 +31,11 @@
           <Icon name="stop-circle" />
           {{ $t('analytics.codebase.actions.stop') }}
         </BaseButton>
-        <BaseButton @click="emit('run-full-analysis')" :disabled="analyzing || (!rootPath && !selectedSource)">
+        <BaseButton
+          :disabled="analyzing || !selectedSource"
+          :title="selectedSource ? undefined : $t('analytics.codebase.impact.needsSource')"
+          @click="emit('run-full-analysis')"
+        >
           <Icon :name="analyzing ? 'spinner' : 'chart-bar'" :spin="analyzing" />
           {{ analyzing ? $t('analytics.codebase.buttons.analyzing') : $t('analytics.codebase.buttons.analyzeAll') }}
         </BaseButton>
@@ -88,7 +97,6 @@ defineProps<{
   analyzing: boolean
   /** Nothing cancellable yet: this source is only queued, and cancel would stop another source's job (#20513). */
   stopDisabled?: boolean
-  rootPath: string
   selectedSource: CodeSource | null
   scanRunnerRunning: boolean
   loadingApiEndpoints: boolean
