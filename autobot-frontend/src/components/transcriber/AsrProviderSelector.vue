@@ -3,13 +3,13 @@
 <!--
   Cloud ASR (speech-to-text) provider selector (#10147c).
 
-  Lets the user pick which cloud provider transcribes recordings. Only
+  Lets the user pick which external provider, if any, recognises speech -- all of it (#23710). Only
   backend-configured providers (server-side API key present) are selectable;
   unconfigured providers are shown disabled with a "not configured" badge so
   the operator knows a key is required server-side.
 
   Privacy: selecting a cloud provider means audio leaves the box. This is
-  opt-in — the local pipeline remains the default when nothing is selected.
+  opt-in. Choosing none does not say that local recognition is set up (#24187).
 -->
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
@@ -60,7 +60,7 @@ async function load(): Promise<void> {
 }
 
 async function onSelect(event: Event): Promise<void> {
-  // The empty value is "only on this computer": the backend takes null for no cloud provider.
+  // The empty value is "no external provider": the backend takes null.
   const next = (event.target as HTMLSelectElement).value || null
   const previous = selected.value
   if (next === previous) return
@@ -70,7 +70,10 @@ async function onSelect(event: Event): Promise<void> {
   saving.value = true
   saveError.value = ''
   try {
-    await api.setAsrProvider(next)
+    const saved = await api.setAsrProvider(next)
+    if (unmounted) return
+    providers.value = saved.providers
+    selected.value = saved.selected // what was saved, not what was asked for
   } catch (err) {
     if (unmounted) return
     selected.value = previous

@@ -45,7 +45,7 @@ const mountIt = () => mount(AsrProviderSelector, { global: { plugins: [i18n] } }
 describe('AsrProviderSelector i18n and kit control', () => {
   beforeEach(() => {
     listAsrProviders.mockResolvedValue({ selected: 'a', providers: PROVIDERS })
-    setAsrProvider.mockResolvedValue(undefined)
+    setAsrProvider.mockResolvedValue({ selected: null, providers: PROVIDERS })
   })
 
   it('renders every string from the locale', async () => {

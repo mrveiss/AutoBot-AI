@@ -11520,13 +11520,13 @@
   "transcriber": {
     "asr": {
       "heading": "Speech-to-text provider",
-      "help": "Choose which cloud provider transcribes recordings. Only providers with a server-side API key configured are selectable. Selecting a cloud provider means audio is sent to that provider for processing.",
+      "help": "Choose which external provider, if any, recognises speech. The choice applies to all speech recognition, recordings and the server microphone included. Audio leaves this server only while a provider is selected. Only providers with a server-side API key configured are selectable.",
       "loading": "Loading providers…",
       "empty": "No speech-to-text providers are available. Configure a provider API key on the server to enable cloud transcription.",
       "activeProvider": "Active provider",
       "selectPlaceholder": "Select a provider…",
-      "localOnly": "Only on this computer (no cloud provider)",
-      "unlistedActive": "{id} is active: audio leaves this computer",
+      "localOnly": "No external provider",
+      "unlistedActive": "{id} is active: audio leaves this server",
       "optionNotConfigured": "{name} — not configured",
       "saving": "Saving…",
       "notConfigured": "not configured",

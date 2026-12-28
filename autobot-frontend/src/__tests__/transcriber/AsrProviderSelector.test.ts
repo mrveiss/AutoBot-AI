@@ -36,7 +36,8 @@ describe('AsrProviderSelector.vue', () => {
   beforeEach(() => {
     // Re-apply mock implementations (mockReset wipes them).
     listAsrProviders.mockResolvedValue({ selected: 'deepgram', providers: PROVIDERS })
-    setAsrProvider.mockResolvedValue(undefined)
+    // The route answers with the saved choice.
+    setAsrProvider.mockImplementation(async (id: string | null) => ({ selected: id, providers: PROVIDERS }))
   })
 
   it('renders the list of providers after load', async () => {
@@ -111,14 +112,36 @@ describe('AsrProviderSelector.vue', () => {
     expect((wrapper.find('#asr-provider-select').element as HTMLSelectElement).value).toBe('')
   })
 
-  it('names an active provider that is not in the list and says audio leaves this computer', async () => {
+  it('shows the no-external-provider entry as active when nothing is selected', async () => {
+    listAsrProviders.mockResolvedValue({ selected: null, providers: PROVIDERS })
+    const wrapper = mountSelector()
+    await flushPromises()
+
+    const select = wrapper.find('#asr-provider-select').element as HTMLSelectElement
+    // the words themselves: the entry names no place of recognition, the help says when audio leaves
+    expect(select.selectedOptions[0].textContent?.trim()).toBe('No external provider')
+    expect(wrapper.text()).toContain('Audio leaves this server only while a provider is selected.')
+  })
+
+  it('shows what was saved, not what was asked for', async () => {
+    setAsrProvider.mockResolvedValue({ selected: 'deepgram', providers: PROVIDERS })
+    const wrapper = mountSelector()
+    await flushPromises()
+
+    await wrapper.find('#asr-provider-select').setValue('')
+    await flushPromises()
+
+    expect((wrapper.find('#asr-provider-select').element as HTMLSelectElement).value).toBe('deepgram')
+  })
+
+  it('names an active provider that is not in the list and says audio leaves this server', async () => {
     listAsrProviders.mockResolvedValue({ selected: 'generic', providers: PROVIDERS })
     const wrapper = mountSelector()
     await flushPromises()
 
     const select = wrapper.find('#asr-provider-select').element as HTMLSelectElement
     expect(select.value).toBe('generic')
-    expect(wrapper.find('option[value="generic"]').text()).toBe('generic is active: audio leaves this computer')
+    expect(wrapper.find('option[value="generic"]').text()).toBe('generic is active: audio leaves this server')
   })
 
   it('shows an empty state when no providers are returned', async () => {
