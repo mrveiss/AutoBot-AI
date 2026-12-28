@@ -168,11 +168,15 @@ def test_an_update_that_changed_a_worker_file_restarts_it_once(tmp_path: Path, f
     assert done.stdout.count("RESTART-task") + done.stdout.count("RESTART-handler") == 1, done.stdout[-1500:]
 
 
-@pytest.mark.parametrize(("body", "can"), [("exit 0", True), ("exit 1", False)], ids=["imports", "does-not-import"])
-def test_applying_a_secret_writes_it_and_succeeds_only_where_the_worker_restarts(
-    tmp_path: Path, body: str, can: bool
+@pytest.mark.parametrize(
+    ("body", "readable", "applied"),
+    [("exit 0", True, True), ("exit 1", True, False), ("exit 0", False, False)],
+    ids=["imports", "does-not-import", "address-unreadable"],
+)
+def test_applying_a_secret_restarts_also_on_an_unchanged_file_and_succeeds_only_then(
+    tmp_path: Path, body: str, readable: bool, applied: bool
 ) -> None:
-    """The caller reports success as applied, so a worker left as it is fails the run, after the env file."""
+    """The caller reports success as applied. The file here already holds the value: an earlier apply wrote it."""
     play = yaml.safe_load((_ANSIBLE / "apply-secrets.yml").read_text(encoding="utf-8"))[0]
     by_name = {t["name"]: t for t in play["tasks"]}
     asked = by_name["Apply Secrets | See that the worker can start before any restart"]
@@ -183,10 +187,11 @@ def test_applying_a_secret_writes_it_and_succeeds_only_where_the_worker_restarts
     (tmp_path / "venv/bin").mkdir(parents=True)
     (tmp_path / "venv/bin/python").write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
     (tmp_path / "venv/bin/python").chmod(0o755)
+    render = by_name["Apply Secrets | Render TTS worker .env (hf_token)"]
+    (tmp_path / ".env").write_text("TOKEN=x\n", encoding="utf-8")
     written = {
-        "ansible.builtin.debug": {"msg": "ENV{{ '-written' }}"},
-        "changed_when": True,
-        "notify": handler["name"],
+        "ansible.builtin.copy": {"content": "TOKEN=x\n", "dest": str(tmp_path / ".env")},
+        **{key: render[key] for key in ("when", "changed_when", "notify") if key in render},
     }
     stub = {
         "hosts": "npu",
@@ -208,11 +213,11 @@ def test_applying_a_secret_writes_it_and_succeeds_only_where_the_worker_restarts
         "tts_user": "nobody",
         "tts_worker_import_check": "import pocket_tts",
         "ansible_become": False,
+        "redis_address_readable": readable,
     }
     args = [_PLAYBOOK, "-i", str(tmp_path / "inventory"), str(tmp_path / "play.yml"), "-e", json.dumps(facts)]
     done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
 
-    assert "ENV-written" in done.stdout
-    assert (done.returncode == 0) is can, done.stdout[-1500:]
-    assert ("RESTART-handler" in done.stdout) is can
-    assert ("the secret is not in use there" in done.stdout) is not can
+    assert (done.returncode == 0) is applied, done.stdout[-1500:]
+    assert ("RESTART-handler" in done.stdout) is applied
+    assert ("The secret is not in use" in done.stdout) is not applied
