@@ -103,18 +103,18 @@ for vm_name in "${!VMS[@]}"; do
     vm_ip="${VMS[$vm_name]}"
     if ping -c 1 -W 1 "$vm_ip" &>/dev/null; then
         log_success "$vm_name ($vm_ip) is reachable"
-        ((reachable_vms++))
+        reachable_vms=$((reachable_vms + 1))
     else
         log_warning "$vm_name ($vm_ip) is not responding to ping"
     fi
 done
 
-if [[ $reachable_vms -eq 5 ]]; then
+if [[ $reachable_vms -eq ${#VMS[@]} ]]; then
     log_success "All VMs are network reachable"
-elif [[ $reachable_vms -ge 3 ]]; then
-    log_warning "$reachable_vms/5 VMs are reachable - partial deployment possible"
+elif [[ $((reachable_vms * 2)) -gt ${#VMS[@]} ]]; then
+    log_warning "$reachable_vms/${#VMS[@]} VMs are reachable - partial deployment possible"
 else
-    log_error "Only $reachable_vms/5 VMs are reachable - check VM status"
+    log_error "Only $reachable_vms/${#VMS[@]} VMs are reachable - check VM status"
     log_info "Run: ./scripts/vm-management/status-all-vms.sh"
 fi
 
@@ -163,7 +163,7 @@ echo ""
 
 echo -e "${CYAN}Ready to Deploy:${NC}"
 echo "  Enhanced Logging System: ✅ Ready"
-echo "  VM Count: $reachable_vms/5 VMs reachable"
+echo "  VM Count: $reachable_vms/${#VMS[@]} VMs reachable"
 echo "  Disk Space: ${available_space}GB available"
 echo "  SSH Authentication: ✅ Configured"
 echo "  Docker: ✅ Available"
