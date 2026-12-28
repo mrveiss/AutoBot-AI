@@ -75,6 +75,8 @@ def _answer(user, org, team=None, membership=None):
 
     def answer(stmt):
         text = " ".join(str(stmt).split())
+        if text.startswith("SELECT organizations.max_users FROM organizations"):
+            return FakeResult([org.max_users])  # the user limit an activation keeps to (#24104)
         if "FROM organizations" in text:
             return FakeResult([] if "deleted_at IS NULL" in text and org.deleted_at else [org])
         if text.startswith("SELECT users.username FROM users"):
@@ -457,7 +459,11 @@ async def test_a_repeated_team_delete_is_404_so_not_repeating_is_true(world, sto
 async def test_a_repeated_member_removal_is_400_so_not_repeating_is_true(world, store):
     assert (await _delete(world, f"/teams/{TEAM}/members/{world.user.id}")).status_code == 200
     assert world.membership in world.session.deleted
-    world.session.default_result = lambda stmt: FakeResult([])  # the membership row is gone
+    answer = world.session.default_result
+    # The membership row is gone; the team is still there, and asked for first (#24104).
+    world.session.default_result = lambda stmt: (
+        FakeResult([]) if "FROM team_memberships" in " ".join(str(stmt).split()) else answer(stmt)
+    )
     _reconnect(world)
 
     assert (await _delete(world, f"/teams/{TEAM}/members/{world.user.id}")).status_code == 400
