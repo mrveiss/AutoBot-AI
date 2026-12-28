@@ -72,6 +72,7 @@ class VectorWriteBuffer:
         # ID → entry; new writes overwrite stale ones (last-write-wins)
         self._buffer: Dict[str, BufferedWrite] = {}
         self._lock = asyncio.Lock()
+        self._flushing = asyncio.Lock()  # held until a drained batch is in the store
         self._bg_task: Optional[asyncio.Task] = None
         self._flush_count = 0
         self._write_count = 0
@@ -152,6 +153,15 @@ class VectorWriteBuffer:
             await self._flush()
         return True
 
+    async def discard(self, id: str) -> None:
+        """Forget a write that waits for the next flush; its fact is being deleted or gets another text.
+
+        Waits for a flush that runs: the caller deletes the stored vector next, and a batch written after that would
+        bring it back.
+        """
+        async with self._flushing, self._lock:
+            self._buffer.pop(id, None)
+
     async def flush_now(self) -> int:
         """Force an immediate flush. Returns number of entries flushed."""
         return await self._flush()
@@ -171,7 +181,11 @@ class VectorWriteBuffer:
             await self._flush()
 
     async def _flush(self) -> int:
-        """Drain buffer and call flush_fn with the deduplicated batch."""
+        """Drain buffer and call flush_fn with the deduplicated batch, one batch at a time."""
+        async with self._flushing:
+            return await self._drain()
+
+    async def _drain(self) -> int:
         async with self._lock:
             if not self._buffer:
                 return 0

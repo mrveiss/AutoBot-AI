@@ -14,7 +14,7 @@ Issue #688: User ownership model for chat-derived knowledge
 import asyncio
 import json
 from enum import Enum
-from typing import Dict, List, Set
+from typing import AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
@@ -23,6 +23,8 @@ from knowledge.acl_epoch import bump_acl_epoch
 from knowledge.utils import decode_id_list
 
 logger = get_logger(__name__)
+
+_METADATA_BATCH = 500  # facts whose stored metadata is read in one round trip
 
 
 class AccessLevel(str, Enum):
@@ -595,112 +597,67 @@ class KnowledgeOwnership:
 
         return fact_ids
 
+    async def _stored_metadata(self, fact_ids: List[str]) -> AsyncIterator[tuple[str, Dict]]:
+        """Each fact's id and stored metadata, in the order given, read in batches; a missing record is left out.
+
+        Metadata that is not a JSON object reads as ``{}``: no owner and private, so it grants nobody access.
+        """
+        for start in range(0, len(fact_ids), _METADATA_BATCH):
+            batch = fact_ids[start : start + _METADATA_BATCH]
+            pipeline = self.redis_client.pipeline(transaction=False)
+            for fact_id in batch:
+                pipeline.hget(f"fact:{fact_id}", "metadata")
+            for fact_id, raw in zip(batch, await asyncio.to_thread(pipeline.execute), strict=True):
+                if raw is None:
+                    continue
+                try:
+                    metadata = json.loads(decode_redis_value(raw))
+                except (ValueError, RecursionError):  # one unreadable record must not fail the whole list
+                    metadata = {}
+                yield fact_id, metadata if isinstance(metadata, dict) else {}
+
     async def filter_accessible_facts(
         self,
         fact_ids: List[str],
         user_id: str,
-        redis_client,
         user_org_id: str | None = None,
         user_group_ids: List[str] | None = None,
-    ) -> Set[str]:
-        """Filter list of facts to only those accessible by user.
+    ) -> List[str]:
+        """The facts of *fact_ids* the user may read, in the same order (#679, #16654).
 
-        Issue #679: Extended with hierarchical access control.
-
-        Args:
-            fact_ids: List of fact IDs to filter
-            user_id: User ID requesting access
-            redis_client: Redis client for fact metadata lookup
-            user_org_id: User's organization ID
-            user_group_ids: List of group IDs user belongs to
-
-        Returns:
-            Set of accessible fact IDs
+        An index says where a fact is filed, not who may read it: ``check_access`` decides on the stored record.
         """
-        accessible = set()
+        return [
+            fact_id
+            async for fact_id, metadata in self._stored_metadata(fact_ids)
+            if await self.check_access(fact_id, user_id, metadata, user_org_id, user_group_ids)
+        ]
 
-        # Batch fetch all fact metadata
-        pipeline = redis_client.pipeline()
-        for fact_id in fact_ids:
-            pipeline.hgetall(f"fact:{fact_id}")
-        facts_data = await asyncio.to_thread(pipeline.execute)
+    async def filter_facts_by_visibility(self, fact_ids: List[str], visibility: VisibilityLevel) -> List[str]:
+        """The facts of *fact_ids* stored with *visibility*, in the same order; no access decision."""
+        return [fid async for fid, meta in self._stored_metadata(fact_ids) if meta.get("visibility") == visibility]
 
-        for fact_id, fact_data in zip(fact_ids, facts_data):
-            if not fact_data:
-                continue
-
-            # Decode and parse metadata
-            metadata_str = fact_data.get(b"metadata") or fact_data.get("metadata")
-            if metadata_str:
-                try:
-                    metadata_str = decode_redis_value(metadata_str)
-                    metadata = json.loads(metadata_str)
-
-                    if await self.check_access(fact_id, user_id, metadata, user_org_id, user_group_ids):
-                        accessible.add(fact_id)
-                except (json.JSONDecodeError, UnicodeDecodeError):
-                    # If metadata is malformed, skip this fact
-                    continue
-
-        return accessible
+    async def get_indexed_facts(
+        self, user_id: str, user_org_id: str | None = None, user_group_ids: List[str] | None = None
+    ) -> List[str]:
+        """Sorted ids filed under the user, the user's organization and groups, and the system; not access-checked."""
+        found = {
+            *await self.get_user_facts(user_id),
+            *await self.get_shared_facts(user_id),
+            *await self.get_system_facts(),
+        }
+        if user_org_id:
+            found.update(await self.get_organization_facts(user_org_id))
+        for group_id in user_group_ids or []:
+            found.update(await self.get_group_facts(group_id))
+        return sorted(found)
 
     async def get_all_accessible_facts(
-        self,
-        user_id: str,
-        user_org_id: str | None = None,
-        user_group_ids: List[str] | None = None,
-        limit: int | None = None,
-        offset: int = 0,
+        self, user_id: str, user_org_id: str | None = None, user_group_ids: List[str] | None = None
     ) -> List[str]:
-        """Get all facts accessible to a user across all scopes.
-
-        Issue #679: Aggregates facts from all accessible scopes.
-
-        Args:
-            user_id: User ID
-            user_org_id: User's organization ID
-            user_group_ids: List of group IDs user belongs to
-            limit: Optional limit on results
-            offset: Pagination offset
-
-        Returns:
-            List of fact IDs accessible to the user
-        """
-        user_group_ids = user_group_ids or []
-        all_fact_ids = set()
-
-        # Get user's own facts
-        own_facts = await self.get_user_facts(user_id)
-        all_fact_ids.update(own_facts)
-
-        # Get facts shared with user
-        shared_facts = await self.get_shared_facts(user_id)
-        all_fact_ids.update(shared_facts)
-
-        # Get system facts
-        system_facts = await self.get_system_facts()
-        all_fact_ids.update(system_facts)
-
-        # Get organization facts
-        if user_org_id:
-            org_facts = await self.get_organization_facts(user_org_id)
-            all_fact_ids.update(org_facts)
-
-        # Get group facts
-        for group_id in user_group_ids:
-            group_facts = await self.get_group_facts(group_id)
-            all_fact_ids.update(group_facts)
-
-        # Convert to sorted list
-        fact_ids = sorted(all_fact_ids)
-
-        # Apply pagination
-        if offset > 0:
-            fact_ids = fact_ids[offset:]
-        if limit is not None:
-            fact_ids = fact_ids[:limit]
-
-        return fact_ids
+        """Sorted ids of the facts the user may read across all scopes, each one checked (#679, #16654)."""
+        indexed = await self.get_indexed_facts(user_id, user_org_id, user_group_ids)
+        return await self.filter_accessible_facts(indexed, user_id, user_org_id, user_group_ids)
 
     async def cleanup_ownership_indexes(self, fact_id: str, fact_metadata: Dict):
         """Clean up Redis indexes when a fact is deleted.

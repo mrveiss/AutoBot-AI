@@ -15,10 +15,11 @@ import { useApiClient } from '@/plugins/api'
 import liveEventService, { type LiveEvent } from '@/services/LiveEventService'
 import { createLogger } from '@/utils/debugUtils'
 import type { components } from '@/types/generated/api'
+import { readDecisionFailure, versionBody, type DecisionOutcome, type Versioned } from '@/utils/approvalVersion'
 
 const logger = createLogger('useApprovalGatesStore')
 
-export type PendingApproval = components['schemas']['ApprovalGateResponse']
+export type PendingApproval = Versioned<components['schemas']['ApprovalGateResponse']>
 export type ApprovalVerb = 'approve' | 'reject'
 
 const PENDING_ENDPOINT = '/api/approval-gates/pending'
@@ -50,20 +51,29 @@ export const useApprovalGatesStore = defineStore('approvalGates', () => {
     }
   }
 
-  async function decide(id: string, verb: ApprovalVerb): Promise<boolean> {
+  /** `version` is the `content_version` of the row the person was reading when they clicked (#23882). */
+  async function decide(id: string, verb: ApprovalVerb, version?: string | null): Promise<DecisionOutcome> {
     deciding.value = new Set(deciding.value).add(id)
     try {
-      await useApiClient().post(`/api/approval-gates/${id}/${verb}`, {})
+      await useApiClient().post(`/api/approval-gates/${id}/${verb}`, versionBody(version))
       await load()
-      return true
+      return 'done'
     } catch (err) {
       logger.error('Approval decision failed', err)
-      return false
+      return await onRefusal(id, err)
     } finally {
       const next = new Set(deciding.value)
       next.delete(id)
       deciding.value = next
     }
+  }
+
+  /** Put a changed row in place, or read the list again; nothing is ever decided again from here. */
+  async function onRefusal(id: string, err: unknown): Promise<DecisionOutcome> {
+    const failure = readDecisionFailure<PendingApproval>(err)
+    if (failure.outcome === 'changed') pending.value = pending.value.map((row) => (row.id === id ? failure.current : row))
+    if (failure.outcome === 'settled') await load()
+    return failure.outcome
   }
 
   function onEvent(event: LiveEvent): void {

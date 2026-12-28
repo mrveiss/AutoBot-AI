@@ -16,7 +16,7 @@ Tests:
 8. Loop warning is injected into prompt via _inject_mid_conversation_warning.
 
 This file is self-contained: all runtime dependencies absent from the dev
-Python environment (langchain_core, langgraph, xxhash, redis) are stubbed at
+Python environment (langchain_core, langgraph, redis) are stubbed at
 module level before graph.py is loaded.  The test therefore runs with only
 Python stdlib and pytest installed.
 """
@@ -50,7 +50,6 @@ _STUBS: dict = {
     "langchain_core": _LANGCHAIN_CORE,
     "langchain_core.messages": _LANGCHAIN_CORE_MESSAGES,
     "langchain_core.runnables": _LANGCHAIN_CORE_RUNNABLES,
-    "xxhash": types.ModuleType("xxhash"),
     "redis": types.ModuleType("redis"),
     "redis.asyncio": types.ModuleType("redis.asyncio"),
     "langgraph": types.ModuleType("langgraph"),
