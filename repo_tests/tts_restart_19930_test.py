@@ -166,3 +166,53 @@ def test_an_update_that_changed_a_worker_file_restarts_it_once(tmp_path: Path, f
 
     assert done.returncode == 0, done.stdout[-1500:]
     assert done.stdout.count("RESTART-task") + done.stdout.count("RESTART-handler") == 1, done.stdout[-1500:]
+
+
+@pytest.mark.parametrize(("body", "can"), [("exit 0", True), ("exit 1", False)], ids=["imports", "does-not-import"])
+def test_applying_a_secret_writes_it_and_succeeds_only_where_the_worker_restarts(
+    tmp_path: Path, body: str, can: bool
+) -> None:
+    """The caller reports success as applied, so a worker left as it is fails the run, after the env file."""
+    play = yaml.safe_load((_ANSIBLE / "apply-secrets.yml").read_text(encoding="utf-8"))[0]
+    by_name = {t["name"]: t for t in play["tasks"]}
+    asked = by_name["Apply Secrets | See that the worker can start before any restart"]
+    failing = by_name["Apply Secrets | Fail where the worker was not restarted"]
+    handler = play["handlers"][0]
+    names = list(by_name)
+    assert names.index(asked["name"]) < names.index("Apply Secrets | Render TTS worker .env (hf_token)")
+    (tmp_path / "venv/bin").mkdir(parents=True)
+    (tmp_path / "venv/bin/python").write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    (tmp_path / "venv/bin/python").chmod(0o755)
+    written = {
+        "ansible.builtin.debug": {"msg": "ENV{{ '-written' }}"},
+        "changed_when": True,
+        "notify": handler["name"],
+    }
+    stub = {
+        "hosts": "npu",
+        "gather_facts": False,
+        "tasks": [{"ansible.builtin.include_tasks": str(_ANSIBLE / asked["ansible.builtin.include_tasks"]["file"])}],
+        "handlers": [
+            {
+                "name": handler["name"],
+                "ansible.builtin.debug": {"msg": "RESTART{{ '-handler' }}"},
+                "when": handler["when"],
+            }
+        ],
+    }
+    stub["tasks"] += [written, failing]
+    (tmp_path / "play.yml").write_text(yaml.safe_dump([stub]), encoding="utf-8")
+    (tmp_path / "inventory").write_text("[npu]\nlocalhost ansible_connection=local\n", encoding="utf-8")
+    facts = {
+        "tts_install_dir": str(tmp_path),
+        "tts_user": "nobody",
+        "tts_worker_import_check": "import pocket_tts",
+        "ansible_become": False,
+    }
+    args = [_PLAYBOOK, "-i", str(tmp_path / "inventory"), str(tmp_path / "play.yml"), "-e", json.dumps(facts)]
+    done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
+
+    assert "ENV-written" in done.stdout
+    assert (done.returncode == 0) is can, done.stdout[-1500:]
+    assert ("RESTART-handler" in done.stdout) is can
+    assert ("the secret is not in use there" in done.stdout) is not can
