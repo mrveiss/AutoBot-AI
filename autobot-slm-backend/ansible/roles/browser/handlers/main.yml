@@ -3,6 +3,12 @@
 ---
 # Browser role handlers
 
+# #24049: handlers run in the order of this file, so systemd reads a changed unit before a restart below uses it.
+- name: reload systemd
+  systemd:
+    daemon_reload: true
+  become: true
+
 - name: restart vnc
   when: autobot_restart_services | default(true) | bool  # #20743: false on a sync without restarts
   ansible.builtin.include_tasks: ../../../_shared/tasks/restart_unit.yml  # #20772: reset-failed, then restart
@@ -21,11 +27,6 @@
     restart_unit_tolerate_failure: true
   # (#2872) Intentional: Playwright service may not be deployed yet when
   # the handler fires during initial provisioning.
-
-- name: reload systemd
-  systemd:
-    daemon_reload: true
-  become: true
 
 - name: reload firewall
   ufw:
