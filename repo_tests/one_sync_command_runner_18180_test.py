@@ -8,7 +8,8 @@
 `errors="replace"`, strip ANSI, `TimeoutExpired` -> `status="timeout"`, `FileNotFoundError` ->
 127. The async path has always used it; `execute_command_sync` is its synchronous twin, built
 from the same helpers. A function that calls `subprocess.run` and then maps the outcome into its
-own dict, tuple or `CommandResult` is a second implementation of that mapping.
+own dict, tuple or `CommandResult` is a second implementation of that mapping. Handing
+`subprocess.run` to another call, as `asyncio.to_thread(subprocess.run, ...)` does, counts as a call.
 
 The marker is one function that BOTH calls `subprocess.run` AND either (a) has an `except`
 handler that returns a dict, a tuple or a `CommandResult(...)`, or (b) calls
@@ -43,12 +44,12 @@ def _is_source_python(rel: str) -> bool:
 
 
 def _is_subprocess_run(node: ast.AST) -> bool:
+    """The name `subprocess.run` itself: called on the spot or handed to a thread."""
     return (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "run"
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "subprocess"
+        isinstance(node, ast.Attribute)
+        and node.attr == "run"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "subprocess"
     )
 
 
@@ -143,6 +144,23 @@ def run(cmd):
     r = subprocess.run(cmd, capture_output=True)
     return r.stdout.decode("utf-8", errors="replace")
 """
+_THREAD_MAPPING = """
+import asyncio, subprocess
+async def run(cmd):
+    try:
+        r = await asyncio.to_thread(subprocess.run, cmd, capture_output=True)
+        return {"status": "success", "output": r.stdout}
+    except FileNotFoundError:
+        return {"status": "error"}
+"""
+_THREAD_PROBE = """
+import asyncio, subprocess
+async def probe(cmd):
+    try:
+        return (await asyncio.to_thread(subprocess.run, cmd)).returncode == 0
+    except OSError:
+        return False
+"""
 _RUN_IN_DEFAULT = """
 import subprocess
 def run(r=subprocess.run(["x"], capture_output=True)):
@@ -181,6 +199,8 @@ def outer():
         ("a dict mapping around subprocess.run", _DICT_MAPPING, {"run"}),
         ("a tuple mapping around subprocess.run", _TUPLE_MAPPING, {"run"}),
         ("a decode with errors=", _DECODE_MAPPING, {"run"}),
+        ("a dict mapping around a run in a thread", _THREAD_MAPPING, {"run"}),
+        ("a bool probe in a thread", _THREAD_PROBE, set()),
         ("a run in the def's own default", _RUN_IN_DEFAULT, {"run"}),
         ("a bool probe", _PLAIN_PROBE, set()),
         ("a mapping with no subprocess.run", _MAPPING_WITHOUT_A_RUN, set()),
