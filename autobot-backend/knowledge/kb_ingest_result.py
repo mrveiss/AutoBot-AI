@@ -11,16 +11,17 @@ from knowledge.upload_rejections import UploadRejection, UploadRejectionCode
 logger = get_logger(__name__)
 
 
-async def ingest_in_kb(kb, content: str, metadata: dict) -> dict:
+async def ingest_in_kb(kb, content: str, metadata: dict, **resume: str) -> dict:
     """Store *content* under *metadata* through the one ingest path (#18407) and return its result.
 
     An admin file upload, the only caller writing ``type: file``, is a document: SYSTEM unless something
     already claims it (#16693). ``success``, ``duplicate`` and ``partial`` come back; an ``error``, a
     ``timeout`` or any other status with nothing stored is rejected rather than reported as stored.
+    ``doc_id`` of a ``partial`` one continues after its last stored chunk.
     """
     if metadata.get("type") == "file":
         stamp_if_document(metadata)
-    result = await kb.add_document(content, metadata)
+    result = await kb.add_document(content, metadata, **resume)
     status = result.get("status")
     if status == "timeout":
         raise UploadRejection(
@@ -36,6 +37,34 @@ async def ingest_in_kb(kb, content: str, metadata: dict) -> dict:
             "Partial ingest: %s of %s chunks stored", result.get("chunks_stored"), result.get("chunks_total")
         )
     return result
+
+
+async def ingest_whole_in_kb(kb, content: str, metadata: dict) -> dict:
+    """:func:`ingest_in_kb` for a caller that reports only success: all of *content* is stored, or it is refused.
+
+    One budget may not be enough for a long text, so a ``partial`` ingest goes on for as long as it advances (#24013).
+    """
+    result = await ingest_in_kb(kb, content, metadata)
+    while result.get("status") == "partial":
+        stored, total = result.get("chunks_stored") or 0, result.get("chunks_total")
+        doc_id = result.get("document_id") or result["fact_id"]
+        try:
+            result = await ingest_in_kb(kb, content, metadata, doc_id=doc_id)
+        except UploadRejection as exc:  # its "nothing was saved" is not true here: the earlier parts are
+            raise _incomplete(stored, total) from exc
+        if result.get("status") == "partial" and (result.get("chunks_stored") or 0) <= stored:
+            raise _incomplete(stored, total)
+    return result
+
+
+def _incomplete(stored: int, total: int | None) -> UploadRejection:
+    return UploadRejection(
+        UploadRejectionCode.INGEST_INCOMPLETE,
+        f"Only {stored} of {total} parts could be stored.",
+        status_code=500,
+        stored=stored,
+        total=total,
+    )
 
 
 def stored_fact_ids(result: dict) -> list[str]:

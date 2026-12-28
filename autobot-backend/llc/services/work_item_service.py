@@ -72,6 +72,7 @@ from .work_item_own_task import (
     claim_conflict_holder,
     drop_fence,
     fence_agent,
+    fence_refusal,
     is_own_task,
     other_checkout_holder,
     refuse_past_reviewer,
@@ -267,22 +268,18 @@ class WorkItemService(LLCServiceBase):
         session: AsyncSession,
         work_item_id: Union[str, uuid.UUID],
         *,
-        company_id: Optional[str] = None,
+        company_id: str,
     ) -> Optional[LLCWorkItem]:
-        """Fetch a work item, optionally scoped to a company (#13704).
+        """Fetch a work item of *company_id* (#13704, #15989).
 
-        ``company_id`` is keyword-only and optional so the many internal callers
-        whose scope is already established stay unchanged; the chat prompt path,
-        which is the one place an untrusted id arrives, always passes it. A
-        mismatch returns ``None`` — indistinguishable from "no such item".
+        No default: a caller that names no company fails. Another company's item is ``None``, as a missing one is.
 
         ``work_item_id`` accepts a ``UUID`` as well as a string (#13756): the
         heartbeat context path holds a parsed ``UUID`` and #13704's unconditional
         ``uuid.UUID(work_item_id)`` raised ``AttributeError`` on it.
         """
-        stmt = select(LLCWorkItem).where(LLCWorkItem.id == uuid.UUID(str(work_item_id)))
-        if company_id is not None:
-            stmt = stmt.where(LLCWorkItem.company_id == uuid.UUID(str(company_id)))
+        own = LLCWorkItem.company_id == uuid.UUID(str(company_id))
+        stmt = select(LLCWorkItem).where(LLCWorkItem.id == uuid.UUID(str(work_item_id)), own)
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -290,9 +287,11 @@ class WorkItemService(LLCServiceBase):
         self,
         session: AsyncSession,
         work_item_id: str,
+        *,
+        company_id: str,
         **fields: Any,
     ) -> Optional[LLCWorkItem]:
-        item = await self.get(session, work_item_id)
+        item = await self.get(session, work_item_id, company_id=company_id)
         if item is None:
             return None
         allowed = {
@@ -417,9 +416,10 @@ class WorkItemService(LLCServiceBase):
         agent_id: str,
         run_id: Optional[str] = None,
         work_intent: Optional[str] = None,
-        company_id: Optional[str] = None,
+        *,
+        company_id: str,
     ) -> LLCWorkItem:
-        """Atomically claim a work item for an agent; with a *company_id*, only an item of that company (#16000).
+        """Atomically claim a work item of *company_id* for an agent; another company's is "not found" (#16000).
 
         Step 1: Redis SET NX EX as fast-path fence.
         Step 2: SELECT FOR UPDATE to prevent race across DB workers.
@@ -441,7 +441,7 @@ class WorkItemService(LLCServiceBase):
             if not acquired:
                 existing = await redis.get(redis_key)
                 if existing and fence_agent(existing) != agent_id:
-                    raise CheckoutConflict(f"Work item {work_item_id} already checked out by agent {existing}")
+                    raise await fence_refusal(self.get, session, work_item_id, company_id, existing)
 
         # DB-level lock
         try:
@@ -481,11 +481,12 @@ class WorkItemService(LLCServiceBase):
         work_item_id: str,
         agent_id: str,
         run_id: Optional[str] = None,
-        company_id: Optional[str] = None,
+        *,
+        company_id: str,
     ) -> LLCWorkItem:
         """Release the checkout lock held by agent_id; a given run_id must be the row's checkout generation (#21499).
 
-        With a *company_id*, only an item of that company (#16000): another's is "not found".
+        Only an item of *company_id* (#16000): another's is "not found".
 
         Raises ValueError if the caller does not hold the lock, CheckoutConflict if a person does or run_id is stale.
         """
@@ -509,8 +510,7 @@ class WorkItemService(LLCServiceBase):
         """Atomically claim a work item for a human user.
 
         The fence stores ``user:{user_id}``, so its NX check excludes agent checkouts (``<agent>#<run>``).
-        Raises CheckoutConflict if the item is already held by anyone else.
-        Raises ValueError if the item is not found.
+        Raises CheckoutConflict if anyone else holds the item, ValueError if it is not found.
         """
         redis_key = f"llc:checkout:{work_item_id}"
         redis_value = f"user:{user_id}"
@@ -522,7 +522,7 @@ class WorkItemService(LLCServiceBase):
             if not acquired:
                 existing = await redis.get(redis_key)
                 if existing and existing != redis_value:
-                    raise CheckoutConflict(f"Work item {work_item_id} is already claimed (held by {existing})")
+                    raise await fence_refusal(self.get, session, work_item_id, company_id, existing)
 
         try:
             item = await self._load_locked(session, work_item_id, company_id)
@@ -723,13 +723,13 @@ class WorkItemService(LLCServiceBase):
     # Status transitions
     # ------------------------------------------------------------------
 
-    async def _load_locked(self, session: AsyncSession, work_item_id: str, company_id: Optional[str]) -> LLCWorkItem:
+    async def _load_locked(self, session: AsyncSession, work_item_id: str, company_id: str) -> LLCWorkItem:
         """The item under its row lock; one that is missing or another company's is the same ``ValueError`` (#15952)."""
         result = await session.execute(
             select(LLCWorkItem).where(LLCWorkItem.id == uuid.UUID(work_item_id)).with_for_update()
         )
         item = result.scalar_one_or_none()
-        if item is None or (company_id is not None and not belongs_to_company(item, company_id)):
+        if not belongs_to_company(item, company_id):  # nor without a company to compare with
             raise CompanyOsNotFound(f"Work item {work_item_id} not found")
         return item
 
@@ -768,7 +768,8 @@ class WorkItemService(LLCServiceBase):
         session: AsyncSession,
         work_item_id: str,
         new_status: WorkItemStatus,
-        company_id: Optional[str] = None,
+        *,
+        company_id: str,
         relation_svc: Optional[Any] = None,
         acting_user: Optional[uuid.UUID] = None,
         done_gate: Optional[DoneGate] = None,
@@ -801,7 +802,7 @@ class WorkItemService(LLCServiceBase):
         self,
         session: AsyncSession,
         work_item_id: str,
-        company_id: Optional[str] = None,
+        company_id: str,
         *,
         actor_agent_id: Optional[str] = None,
         actor_user_id: Optional[str] = None,
@@ -816,7 +817,6 @@ class WorkItemService(LLCServiceBase):
         Raises ValueError for a missing or other company's item, InvalidTransition for a refused move.
         """
         item = await self._load_locked(session, work_item_id, company_id)
-        company_id = company_id or str(item.company_id)
         gate = DoneGate(review_gate_svc, handoff_svc, actor_agent_id, is_agent)
         current, own = self._check_move(item, acting_user, WorkItemStatus.DONE, gate)
         who = (actor_agent_id, actor_user_id, is_board_override)

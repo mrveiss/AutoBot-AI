@@ -298,6 +298,7 @@ llm-optimization-real-torch:
   - 'autobot_shared/secret_redaction_vocabulary.py'
   - 'autobot_shared/secrets_vault.py'
   - 'autobot_shared/security/__init__.py'
+  - 'autobot_shared/security/failure_description.py'
   - 'autobot_shared/security/input_sanitizer.py'
   - 'autobot_shared/security/password_weakness.py'
   - 'autobot_shared/security/path_validator.py'
