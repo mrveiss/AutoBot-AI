@@ -15,6 +15,7 @@ from autobot_shared.ssot_config import config
 logger = get_logger(__name__)
 
 VNC_SERVER_PROGRAM = "/usr/bin/vncserver"
+WEBSOCKIFY_PROGRAM = "/usr/bin/websockify"
 
 
 def _has_content(path: Path) -> bool:
@@ -26,13 +27,14 @@ def _has_content(path: Path) -> bool:
 
 
 def vnc_start_refusal() -> dict[str, str] | None:
-    """The error answer when the program, the password file or the list of login methods cannot be used, else ``None``.
+    """The error answer when a program, the password file or the list of login methods cannot be used, else ``None``.
 
     A method name the server does not know is not seen here: only the server knows its own list.
     """
-    if not os.access(VNC_SERVER_PROGRAM, os.X_OK):
-        logger.error("VNC server program %s is missing or not executable", VNC_SERVER_PROGRAM)
-        return {"status": "error", "message": "The VNC server program is not installed."}
+    for program, name in ((VNC_SERVER_PROGRAM, "server"), (WEBSOCKIFY_PROGRAM, "proxy")):
+        if not os.access(program, os.X_OK):
+            logger.error("VNC %s program %s is missing or not executable", name, program)
+            return {"status": "error", "message": f"The VNC {name} program is not installed."}
     vnc_passwd = Path.home() / ".vnc" / "passwd"
     if not _has_content(vnc_passwd):
         logger.error(

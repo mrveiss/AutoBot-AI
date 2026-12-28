@@ -15,15 +15,15 @@ from api import vnc_manager, vnc_start_checks
 from autobot_shared.ssot_vnc import VncSettings
 
 
-def _home(tmp_path, monkeypatch, *, password: str | None, methods: str, installed: bool = True) -> None:
-    """A home whose password file holds *password* (``None``: no file), and a server program that is there or not."""
-    program = tmp_path / "vncserver"
-    if installed:
-        program.touch(mode=0o755)
+def _home(tmp_path, monkeypatch, *, password: str | None, methods: str, missing: str | None = None) -> None:
+    """A home whose password file holds *password* (``None``: no file), and both programs, without the *missing* one."""
+    for name in ("VNC_SERVER_PROGRAM", "WEBSOCKIFY_PROGRAM"):
+        if name != missing:
+            (tmp_path / name).touch(mode=0o755)
+        monkeypatch.setattr(vnc_start_checks, name, str(tmp_path / name))
     if password is not None:
         (tmp_path / ".vnc").mkdir()
         (tmp_path / ".vnc" / "passwd").write_text(password, encoding="utf-8")
-    monkeypatch.setattr(vnc_start_checks, "VNC_SERVER_PROGRAM", str(program))
     monkeypatch.setattr(vnc_start_checks.Path, "home", lambda: tmp_path)
     monkeypatch.setenv("AUTOBOT_VNC_SECURITY_TYPES", methods)
     monkeypatch.setattr(vnc_start_checks, "config", SimpleNamespace(misc=VncSettings()))
@@ -31,19 +31,20 @@ def _home(tmp_path, monkeypatch, *, password: str | None, methods: str, installe
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("password", "methods", "installed", "named"),
+    ("password", "methods", "missing", "named"),
     [
-        ("x", "None", True, "AUTOBOT_VNC_SECURITY_TYPES"),
-        (None, "VncAuth", True, "vncpasswd"),
-        ("", "VncAuth", True, "vncpasswd"),
-        ("x", "VncAuth", False, "not installed"),
+        ("x", "None", None, "AUTOBOT_VNC_SECURITY_TYPES"),
+        (None, "VncAuth", None, "vncpasswd"),
+        ("", "VncAuth", None, "vncpasswd"),
+        ("x", "VncAuth", "VNC_SERVER_PROGRAM", "server program"),
+        ("x", "VncAuth", "WEBSOCKIFY_PROGRAM", "proxy program"),
     ],
-    ids=["a list without a password", "no password file", "an empty password file", "no server program"],
+    ids=["a list without a password", "no password file", "an empty password file", "no server", "no proxy"],
 )
 async def test_a_restart_that_cannot_start_again_stops_nothing(
-    tmp_path, monkeypatch, password, methods, installed, named
+    tmp_path, monkeypatch, password, methods, missing, named
 ) -> None:
-    _home(tmp_path, monkeypatch, password=password, methods=methods, installed=installed)
+    _home(tmp_path, monkeypatch, password=password, methods=methods, missing=missing)
     stop, start = AsyncMock(), MagicMock()
     monkeypatch.setattr(vnc_manager.asyncio, "create_subprocess_exec", stop)
     monkeypatch.setattr(vnc_manager.subprocess, "run", start)

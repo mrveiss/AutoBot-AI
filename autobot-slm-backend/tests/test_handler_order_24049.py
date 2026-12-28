@@ -52,7 +52,8 @@ def _is_restart(handler: dict[str, Any]) -> bool:
 
 
 def _reloads_itself(handler: dict[str, Any]) -> bool:
-    return _is_reload(handler) or bool((handler.get("vars") or {}).get("restart_unit_daemon_reload"))
+    said = (handler.get("vars") or {}).get("restart_unit_daemon_reload", False)
+    return _is_reload(handler) or str(said).lower() in ("true", "yes", "on", "1")  # a quoted "false" is a no
 
 
 def _names(value: Any) -> set[str]:
@@ -91,11 +92,26 @@ def test_the_roles_were_found() -> None:
 @pytest.mark.parametrize("role", _ROLES_WITH_HANDLERS)
 def test_a_restart_never_runs_before_the_reload_it_needs(role: str) -> None:
     handlers = (_ROLES / role / "handlers" / "main.yml").read_text(encoding="utf-8")
-    files = sorted((_ROLES / role / "tasks").rglob("*.yml"))
-    found = {path.name: _too_early(handlers, path.read_text(encoding="utf-8")) for path in files}
-    assert not {
-        name: early for name, early in found.items() if early
-    }, "put `reload systemd` first in handlers/main.yml"
+    assert not _early_in(_ROLES / role, handlers), "put `reload systemd` first in handlers/main.yml"
+
+
+def _early_in(role: Path, handlers: str) -> dict[str, list[tuple[str, str]]]:
+    """The findings per task file, by its path in the role: two folders may hold a file of one name."""
+    files = sorted((role / "tasks").rglob("*.yml"))
+    found = {str(path.relative_to(role)): _too_early(handlers, path.read_text(encoding="utf-8")) for path in files}
+    return {name: early for name, early in found.items() if early}
+
+
+def test_a_clean_file_of_the_same_name_hides_no_finding(tmp_path: Path) -> None:
+    for folder, text in (("a", _TASK), ("b", "- name: nothing\n  debug: {}\n")):
+        (tmp_path / "tasks" / folder).mkdir(parents=True)
+        (tmp_path / "tasks" / folder / "main.yml").write_text(text, encoding="utf-8")
+    assert _early_in(tmp_path, _RESTART + _RELOAD) == {"tasks/a/main.yml": [("unit", "restart x")]}
+
+
+def test_a_quoted_no_is_not_a_reload() -> None:
+    restart = _RESTART + '  vars:\n    restart_unit_daemon_reload: "false"\n'
+    assert _too_early(restart + _RELOAD, _TASK) == [("unit", "restart x")]
 
 
 _RESTART = "- name: restart x\n  ansible.builtin.include_tasks: ../../../_shared/tasks/restart_unit.yml\n"

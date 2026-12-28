@@ -7,11 +7,14 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The library loads .env into this shell. The account is what the caller says, so an .env value must not replace it.
+_caller_vnc_user="${VNC_USER:-}" _caller_autobot_vnc_user="${AUTOBOT_VNC_USER:-}"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
     echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
     exit 1
 }
+VNC_USER="${_caller_vnc_user}" AUTOBOT_VNC_USER="${_caller_autobot_vnc_user}"
 VNC_SECURITY_TYPES="$(ssot_vnc_security_types)" || exit 1  # #13148
 
 # #14036: resolve the VNC user ONCE, here, in the shell.
@@ -58,6 +61,14 @@ if ! id "${VNC_USER}" &>/dev/null; then
     exit 1
 fi
 
+# Asked before anything is stopped: without one of these the desktop would not come back.
+for program in openssl vncpasswd /usr/bin/tigervncserver /usr/bin/websockify; do
+    command -v "${program}" >/dev/null || {
+        echo "ERROR: ${program} is not installed; nothing was changed." >&2
+        exit 1
+    }
+done
+
 echo "Setting up VNC with XFCE desktop..."
 
 # Stop existing services
@@ -90,10 +101,14 @@ chown "${VNC_USER}:${VNC_USER}" ${VNC_HOME}/.vnc/xstartup
 
 # Create VNC password (random, displayed once)
 VNC_PASS=$(openssl rand -base64 12 | tr -dc 'a-zA-Z0-9' | head -c 16)
-echo "$VNC_PASS" | vncpasswd -f > ${VNC_HOME}/.vnc/passwd
+# Written beside the old file (mktemp makes it mode 600) and moved over it, so a failure leaves the old password.
+PASSWD_NEW="$(mktemp "${VNC_HOME}/.vnc/passwd.XXXXXX")"
+trap 'rm -f "${PASSWD_NEW}"' EXIT
+echo "$VNC_PASS" | vncpasswd -f > "${PASSWD_NEW}"
+[ -s "${PASSWD_NEW}" ] || { echo "ERROR: vncpasswd wrote no password; the old one is kept." >&2; exit 1; }
+chown "${VNC_USER}:${VNC_USER}" "${PASSWD_NEW}"
+mv -f "${PASSWD_NEW}" "${VNC_HOME}/.vnc/passwd"
 echo "Generated VNC password: $VNC_PASS"
-chmod 600 ${VNC_HOME}/.vnc/passwd
-chown "${VNC_USER}:${VNC_USER}" ${VNC_HOME}/.vnc/passwd
 
 # Create TigerVNC service (runs its own X server with desktop)
 cat > /etc/systemd/system/tigervnc.service << EOF

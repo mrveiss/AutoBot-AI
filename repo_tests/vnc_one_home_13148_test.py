@@ -48,7 +48,7 @@ def _text(rel: str) -> str:
 
 def _novnc_pins(compose: str) -> tuple[set[str], set[str]]:
     """Every noVNC version and archive checksum the Compose file names."""
-    versions = re.findall(r"/v([\d.]+)\.tar\.gz|/opt/noVNC-([\d.]+)", compose)
+    versions = re.findall(r"/v?([\d.]+)\.tar\.gz|/opt/noVNC-([\d.]+)", compose)
     return {a or b for a, b in versions}, set(re.findall(r"\b([0-9a-f]{64})\s+/tmp/novnc", compose))
 
 
@@ -135,3 +135,21 @@ def test_a_list_with_a_password_is_taken_and_a_blank_one_is_the_default(given: s
     assert VncSettings().vnc_login_methods == used
     assert _role_list(given) == f"{used},X509Vnc"
     assert _role_accepts(_role_list(given))
+
+
+_REPAIR = "autobot-infrastructure/shared/scripts/utilities/fix-vnc-desktop.sh"
+
+
+def test_the_repair_script_keeps_the_callers_account_and_the_old_password_until_it_has_a_new_one() -> None:
+    code = "\n".join(line.text for line in code_lines(_ROOT / _REPAIR))
+    steps = (
+        '_caller_vnc_user="${VNC_USER:-}"',  # before the library, which loads .env into the shell
+        "lib/ssot-config.sh",
+        'VNC_USER="${_caller_vnc_user}"',
+        "for program in openssl vncpasswd",
+        "systemctl stop",
+        'vncpasswd -f > "${PASSWD_NEW}"',
+        'mv -f "${PASSWD_NEW}"',
+    )
+    places = [code.find(step) for step in steps]
+    assert -1 not in places and places == sorted(places), dict(zip(steps, places, strict=True))

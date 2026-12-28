@@ -54,7 +54,7 @@ from api.schemas_system import (
 from api.vnc_blocking_probes import is_vnc_running, probe_connection_quality
 from api.vnc_host_actions import run_on_host
 from api.vnc_host_target import resolve_host_id
-from api.vnc_start_checks import VNC_SERVER_PROGRAM, vnc_start_refusal
+from api.vnc_start_checks import VNC_SERVER_PROGRAM, WEBSOCKIFY_PROGRAM, vnc_start_refusal
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -84,7 +84,7 @@ def _launch_websockify() -> None:
     vnc_target = f"{NetworkConstants.LOCALHOST_NAME}:{config.port.vnc_server}"
     subprocess.Popen(  # nosec B603 B607  # fixed argv, no user input
         [
-            "/usr/bin/websockify",
+            WEBSOCKIFY_PROGRAM,
             "--web",
             config.path.novnc_path,
             f"--cert={config.tls.remote_cert_dir}/server-cert.pem",
