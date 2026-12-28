@@ -58,6 +58,7 @@ from services.audit import integrity
 from services.audit.acceptance import as_record
 from services.audit.chain_watch import StartBeyondHead, last_result, verify_now
 from services.audit.integrity import IntegrityReport, current_head, report_summary
+from services.audit.taxonomy import AuditAction
 from services.audit_acceptance_action import ACTION as ACCEPT_ACTION
 from services.audit_acceptance_action import RESOURCE as ACCEPT_RESOURCE
 from services.audit_acceptance_action import SCOPE, describe_acceptance, register_audit_findings_accept
@@ -529,7 +530,10 @@ async def _create_acceptance_proposal(
 ):
     """Audit-log, then create, the pending proposal (the audit row names the approval it precedes)."""
     await record_cleanup_proposed(
-        approval_id, current_user, operation="audit.findings_accept_proposed", resource=ACCEPT_RESOURCE
+        approval_id,
+        current_user,
+        operation=AuditAction.AUDIT_FINDINGS_ACCEPT_PROPOSED.value,
+        resource=ACCEPT_RESOURCE,
     )
     return await service.create_approval(
         **cleanup_proposal(
