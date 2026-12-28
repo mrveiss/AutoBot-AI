@@ -199,7 +199,9 @@ def _has_gap(body: dict) -> bool:
     if not {"hot", "cold"} <= used.keys() or not {"last_run", "config", "prune_preview"} <= decay.keys():
         return True
     figures = [decay.get("prune_candidates"), *(config.get(name) for name in _DECAY_FIGURES)]
-    return not config or any(value is not None and _finite_or_none(value) is None for value in figures)
+    if not {"epoch_set", *_DECAY_FIGURES} <= config.keys():
+        return True
+    return any(value is not None and _finite_or_none(value) is None for value in figures)
 
 
 def _node_from(base_url: str, body: Any) -> NodeMemoryLifecycle:

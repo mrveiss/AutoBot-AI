@@ -1263,10 +1263,10 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             if _fact_is_protected(meta):
                 continue
             try:
-                quality = float(meta.get("quality_score", 0.0) or 0.0)
+                quality = float(meta["quality_score"])  # none when the stored metadata could not be read
                 access = int(meta.get("access_count", 0) or 0)
-            except (TypeError, ValueError):
-                continue  # unparseable usage -> keep (fail-safe)
+            except (KeyError, TypeError, ValueError):
+                continue  # unknown or unparseable usage -> keep (fail-safe)
             if access != 0 or quality >= quality_floor:
                 continue
             created = _parse_iso(fact.get("timestamp") or meta.get("timestamp"))

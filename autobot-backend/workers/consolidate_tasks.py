@@ -70,6 +70,9 @@ def consolidate_facts(self) -> dict:
     """
     run_at = utc_timestamp()
     summary = run_in_worker_loop(_run_facts_consolidation())
+    if summary and summary.get("scan_failed"):
+        logger.warning("consolidate_facts at %s: the facts could not be read, the last completed run stays", run_at)
+        return {"status": "failed", "run_at": run_at, **summary}
     try:
         _get_redis().set(_FACTS_LAST_RUN_KEY, run_at)
     except Exception as exc:  # noqa: BLE001 — bookkeeping only, never fail the task

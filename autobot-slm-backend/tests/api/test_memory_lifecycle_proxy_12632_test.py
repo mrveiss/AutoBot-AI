@@ -80,9 +80,10 @@ async def _answer() -> Dict[str, Any]:
     return (await proxy.get_memory_lifecycle(limit=5, _user=None)).model_dump(mode="json")
 
 
+_CONFIG = {"epoch_set": True, "quality_floor": 0.1, "max_age_days": 180, "max_per_run": 100, "scan_limit": 5000}
 _HEALTHY: Dict[str, Any] = {
     "reinforcement": {"hot": [{"fact_id": "a"}], "cold": [{"fact_id": "b"}]},
-    "decay": {"last_run": "2026-08-19T00:00:00Z", "config": {"epoch_set": True}, "prune_preview": []},
+    "decay": {"last_run": "2026-08-19T00:00:00Z", "config": _CONFIG, "prune_preview": []},
     "degraded": False,
 }
 
@@ -184,9 +185,10 @@ async def test_a_node_that_leaves_out_a_section_answered_only_in_part(monkeypatc
         {"reinforcement": {"hot": []}},
         {"decay": {}},
         {"decay": {**_HEALTHY["decay"], "config": {}}},
+        {"decay": {**_HEALTHY["decay"], "config": {"epoch_set": True}}},
         {"decay": {key: value for key, value in _HEALTHY["decay"].items() if key != "last_run"}},
         {"decay": {**_HEALTHY["decay"], "prune_candidates": 10**400}},
-        {"decay": {**_HEALTHY["decay"], "config": {"epoch_set": True, "max_per_run": 10**400}}},
+        {"decay": {**_HEALTHY["decay"], "config": {**_CONFIG, "max_per_run": 10**400}}},
     ],
 )
 async def test_an_answer_with_a_gap_is_not_reported_healthy(monkeypatch, changed):
