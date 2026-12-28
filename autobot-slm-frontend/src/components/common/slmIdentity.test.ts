@@ -18,11 +18,10 @@ import en from '@/locales/en.json'
 import Sidebar from './Sidebar.vue'
 
 vi.mock('@autobot/ui', () => ({
-  // The real one renders its text in the element that `describedby` names.
+  // The real one renders its content in the element that `describedby` names.
   BaseTooltip: defineComponent({
-    props: { text: { type: String, default: '' } },
-    setup: (props, { slots }) => () =>
-      h('span', [slots.default?.({ describedby: 'tip' }), h('span', { id: 'tip', role: 'tooltip' }, props.text)]),
+    setup: (_props, { slots }) => () =>
+      h('span', [slots.default?.({ describedby: 'tip' }), h('span', { id: 'tip', role: 'tooltip' }, slots.content?.())]),
   }),
   BrandMark: defineComponent({ setup: () => () => h('span') }),
   usePollingJob: () => ({ start: vi.fn() }),
@@ -86,7 +85,8 @@ describe('the SLM stripe', () => {
   it('is the first thing of the signed-in shell, painted from its token and silent', () => {
     const shell = source('../../App.vue').split('<!-- Authenticated pages')[1]
     const [stripe] = /<div [^>]*--slm-stripe[^>]*>/.exec(shell) ?? []
-    expect(stripe).toContain('bg-(--slm-stripe)')
+    const classes = /class="([^"]*)"/.exec(stripe ?? '')?.[1].split(' ')
+    expect(classes).toEqual(expect.arrayContaining(['h-1', 'shrink-0', 'bg-(--slm-stripe)']))
     expect(stripe).toContain('aria-hidden="true"')
     expect(shell.indexOf('--slm-stripe')).toBeLessThan(shell.indexOf('<Sidebar'))
   })
@@ -96,8 +96,11 @@ describe('the border of a status pill', () => {
   it('comes from the theme for every element with a pill fill, by one rule', () => {
     const rules = [...source('../../assets/styles/main.css').matchAll(/([^{}]*)\{\s*border: var\(--pill-b\);\s*\}/g)]
     expect(rules).toHaveLength(1)
-    expect(rules[0][1]).toContain("[class^='bg-autobot-pill-']")
-    expect(rules[0][1]).toContain("[class*=' bg-autobot-pill-']")
+    // The whole selector: one more exception, or a class name less, would leave pills without a border.
+    expect(rules[0][1].trim()).toBe(
+      ":is([class^='bg-autobot-pill-'], [class*=' bg-autobot-pill-'], " +
+        ".status-badge, .source-badge, .role-badge, .health-badge):not([class*='border'])",
+    )
   })
 
   it('is drawn in Contrast and Mono', () => {

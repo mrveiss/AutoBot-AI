@@ -177,8 +177,12 @@ onMounted(() => {
   >
     <!-- Logo & Title -->
     <div class="p-4 border-b border-(--slm-bar-line)">
-      <!-- #24116: the link is what the keyboard reaches, so it carries the badge's explanation -->
-      <BaseTooltip :text="$t('common.sidebar.slmBadgeExplained')" placement="right">
+      <!-- #24116: the link is what the keyboard reaches, so it carries the badge's explanation. The
+           explanation is narrower than the sidebar, so that a narrow window does not cut it off. -->
+      <BaseTooltip placement="bottom">
+        <template #content>
+          <span class="block w-48">{{ $t('common.sidebar.slmBadgeExplained') }}</span>
+        </template>
         <template #default="{ describedby }">
           <RouterLink
             to="/fleet"

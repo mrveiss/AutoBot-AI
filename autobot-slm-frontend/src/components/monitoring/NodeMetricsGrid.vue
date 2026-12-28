@@ -12,6 +12,7 @@ import { usageLevel } from '@/constants/monitoring'
 import { ref, computed } from 'vue'
 import type { NodeMetricsDetailed } from '@/composables/useFleetMetrics'
 import { formatFleetDateTime } from '@/composables/useTimezone'
+import { getStatusBadgeClass } from '@/utils/node-status'
 
 interface Props {
   nodes: NodeMetricsDetailed[]
@@ -59,17 +60,6 @@ function toggleSort(key: SortKey) {
   } else {
     sortKey.value = key
     sortOrder.value = 'asc'
-  }
-}
-
-function getStatusColor(status: string): string {
-  switch (status.toLowerCase()) {
-    case 'online':
-    case 'healthy': return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
-    case 'degraded': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
-    case 'offline':
-    case 'unhealthy': return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
-    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 
@@ -146,7 +136,7 @@ function getSortIcon(key: SortKey): string {
               <div class="text-xs text-autobot-text-tertiary">{{ node.ip_address }}</div>
             </td>
             <td class="px-6 py-4 whitespace-nowrap">
-              <span :class="['px-2 py-1 text-xs font-medium rounded-full', getStatusColor(node.status)]">
+              <span :class="['px-2 py-1 text-xs font-medium rounded-full', getStatusBadgeClass(node.status.toLowerCase())]">
                 {{ node.status }}
               </span>
             </td>
