@@ -1714,8 +1714,7 @@ async def delete_chat_by_id(
     request_id = generate_request_id()
     log_request_context(request, "delete_chat_by_id", request_id)
 
-    # One delete implementation: the canonical route owns ordering, cleanup and audit
-    # (#18316), and a missing session surfaces as its not-found error.
+    # One delete implementation (#18316): the canonical route owns ordering, cleanup, audit and "not found".
     canonical = await _canonical_delete_session(
         session_id=chat_id,
         request=request,
