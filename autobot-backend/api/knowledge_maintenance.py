@@ -77,12 +77,7 @@ from knowledge.schemas import (
 from knowledge.search_filters import parse_fact_metadata
 from knowledge.write_scope import RESERVED_CATEGORY
 from knowledge_factory import get_or_create_knowledge_base
-from services.knowledge.contradiction_detector import (
-    ContradictionDetector,
-    generate_job_id,
-    load_report,
-    store_report,
-)
+from services.knowledge.contradiction_detector import ContradictionDetector, generate_job_id, load_report, store_report
 from services.knowledge.stats_service import fetch_kb_core_stats  # Issue #11554 canonical stats
 from services.knowledge.synthesis_provenance import SynthesisProvenanceLog
 

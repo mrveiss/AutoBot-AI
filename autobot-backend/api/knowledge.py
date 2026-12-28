@@ -1886,11 +1886,7 @@ async def search_man_pages(
         results = await kb_to_use.search(query=query, similarity_top_k=limit)
 
     # Filter for man pages only
-    man_page_results = []
-    for result in results:
-        metadata = result.get("metadata", {})
-        if metadata.get("type") in MANUAL_PAGE_TYPES:  # Issue #326
-            man_page_results.append(result)
+    man_page_results = [r for r in results if r.get("metadata", {}).get("type") in MANUAL_PAGE_TYPES]  # Issue #326
     man_page_results = await filter_for_caller(man_page_results, kb_to_use, current_user)  # #16654
 
     return {
