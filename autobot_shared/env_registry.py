@@ -51,6 +51,7 @@ from autobot_shared import (  # noqa: F401
     env_registry_rum,
     env_registry_security,
     env_registry_self_model,
+    env_registry_service_endpoints,
     env_registry_slm,
     env_registry_slm_client,
     env_registry_slm_code_sync,
