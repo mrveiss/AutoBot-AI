@@ -274,7 +274,7 @@ def _log_size(log_path: str | None) -> int | None:
 
 
 def _log_parts(log_path: str, size: int) -> Iterator[str]:
-    """The first *size* bytes of a log, in parts: it can be large, and may still grow (#24129)."""
+    """A log in parts, until *size* bytes are reached: it can be large, and may still grow (#24129)."""
     tail = _LogTail()
     while tail.position < size and (added := tail.read_added(log_path)):
         yield added

@@ -131,6 +131,11 @@ async def test_a_cancelled_run_leaves_no_process(run) -> None:
     assert service._running_counts["agent"] == 0
 
 
+async def _until_the_command_ended(service: ProcessAdapterService, run_id: str) -> None:
+    while service._processes[run_id].returncode is None:
+        await asyncio.sleep(0.01)
+
+
 @pytest.mark.asyncio
 async def test_a_signal_reaches_what_the_command_left_in_the_background(run) -> None:
     """The command has ended, and its child still holds the output: the run goes on and can be stopped."""
@@ -140,6 +145,7 @@ async def test_a_signal_reaches_what_the_command_left_in_the_background(run) -> 
     running = asyncio.ensure_future(service._run_process(run_id, "agent"))
     await _until_logged(row, "\n")
     pid = int(await asyncio.to_thread(Path(row.log_path).read_text, encoding="utf-8"))
+    await asyncio.wait_for(_until_the_command_ended(service, str(run_id)), timeout=_WAIT_SECONDS)
     assert await service.signal_process(str(run_id), "SIGTERM")
     await asyncio.wait_for(running, timeout=_WAIT_SECONDS)
     await _until_gone(pid)
@@ -168,7 +174,9 @@ async def test_a_stopped_copy_waits_for_the_write_it_began(monkeypatch) -> None:
     copying = asyncio.ensure_future(process_adapter_service._copy_output(proc, None))
     assert await asyncio.to_thread(begun.wait, _WAIT_SECONDS)
     ending = asyncio.ensure_future(process_adapter_service._end_copy(copying, uuid.uuid4()))
-    await asyncio.sleep(0)
+    for _ in range(20):  # the loop comes round often enough for a copy that does not wait to be over
+        await asyncio.sleep(0)
+    assert not ending.done()
     go_on.set()
     await ending
     assert written == [b"part"] and copying.cancelled()

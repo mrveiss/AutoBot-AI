@@ -312,8 +312,9 @@ async def _copy_output(proc: asyncio.subprocess.Process, log: BinaryIO) -> None:
         writing = asyncio.ensure_future(asyncio.to_thread(_write_now, log, part))
         try:
             await asyncio.shield(writing)
-        finally:
-            await asyncio.wait({writing})  # a cancelled copy leaves no thread behind that still writes
+        except asyncio.CancelledError:
+            await writing  # a cancelled copy leaves no thread behind that still writes, and says when the write failed
+            raise
     await proc.wait()
 
 
