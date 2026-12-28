@@ -56,6 +56,8 @@ log() {
     esac
 }
 
+source "$SCRIPT_DIR/backup-transcriber.sh"
+
 # Create backup directory with timestamp
 create_backup_dir() {
     local backup_type="$1"
@@ -192,6 +194,9 @@ backup_app_data() {
 
     local data_backup_dir="$backup_dir/data"
     mkdir -p "$data_backup_dir"
+    local failed=0
+
+    backup_transcriber_data "$data_backup_dir" || failed=1
 
     # Backup backend data
     if rsync -av --compress "autobot@$BACKEND_HOST:/var/lib/autobot/data/" "$data_backup_dir/backend/"; then
@@ -211,7 +216,7 @@ backup_app_data() {
     done
 
     log "INFO" "✅ Application data backup completed"
-    return 0
+    return "$failed"
 }
 
 # Create system inventory
@@ -260,11 +265,11 @@ full_backup() {
     local success=0
 
     # Perform all backup types
-    backup_redis "$backup_dir" || ((success++))
-    backup_models "$backup_dir" || ((success++))
-    backup_configs "$backup_dir" || ((success++))
-    backup_app_data "$backup_dir" || ((success++))
-    create_inventory "$backup_dir" || ((success++))
+    backup_redis "$backup_dir" || success=$((success + 1))
+    backup_models "$backup_dir" || success=$((success + 1))
+    backup_configs "$backup_dir" || success=$((success + 1))
+    backup_app_data "$backup_dir" || success=$((success + 1))
+    create_inventory "$backup_dir" || success=$((success + 1))
 
     # Create backup manifest
     cat > "$backup_dir/backup-manifest.txt" << EOF
@@ -290,7 +295,8 @@ EOF
     # Compress backup if requested
     if [[ "${COMPRESS_BACKUP:-false}" == "true" ]]; then
         log "INFO" "🗜️ Compressing backup..."
-        tar -czf "$backup_dir.tar.gz" -C "$(dirname "$backup_dir")" "$(basename "$backup_dir")"
+        # the archive holds the recordings (#20489)
+        (umask 077 && tar -czf "$backup_dir.tar.gz" -C "$(dirname "$backup_dir")" "$(basename "$backup_dir")")
         rm -rf "$backup_dir"
         backup_dir="$backup_dir.tar.gz"
     fi
@@ -384,6 +390,10 @@ BACKUP LOCATIONS:
 
 ENVIRONMENT:
   AUTOBOT_BASE_DIR    Deployed install root when it differs from inventory/group_vars/all.yml
+
+TRANSCRIBER DATA:
+  Where it is kept is read from the backend's .env file. A setting made only
+  elsewhere (for example a systemd drop-in) is not seen.
 
 PREREQUISITES:
   - SSH key authentication to all VMs
