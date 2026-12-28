@@ -51,6 +51,7 @@ def migrate(db_url: str) -> None:
     import psycopg2
 
     from migrations.runner import _parse_db_url
+    from migrations.utils import defer
 
     # Connection to main SLM database (contains slm_users table)
     main_params = _parse_db_url(db_url)
@@ -88,6 +89,7 @@ def migrate(db_url: str) -> None:
         try:
             with slm_conn.cursor() as cur:
                 if not _table_exists(cur, "users"):
+                    defer("users")  # not done: the runner tries it again (#14654)
                     logger.warning(
                         "Table 'users' not found in slm_users database — "
                         "user_management tables may not be initialised yet. "

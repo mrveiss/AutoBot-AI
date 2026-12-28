@@ -240,3 +240,64 @@ def test_a_mid_run_exception_is_always_recorded():
 
     assert recording, "no except handler records anything into results"
     assert all(recording), "an except handler records the failure only conditionally (#14300)"
+
+
+# --------------------------------------------------------------------------
+# A migration that looks for its table by hand says so too (#14654).
+# --------------------------------------------------------------------------
+
+#: ``(migration, table)`` whose absence means the work is done, each with the reason.
+_NOTHING_LEFT_TO_DO = {
+    (
+        "consolidate_slm_users_to_uuid",
+        "slm_users",
+    ): "the table it empties and removes; without it there is no row to move",
+}
+
+
+def _calls(node) -> set[str]:
+    import ast
+
+    called = (inner.func for inner in ast.walk(node) if isinstance(inner, ast.Call))
+    return {getattr(func, "attr", getattr(func, "id", "")) for func in called}
+
+
+def _gives_up(name: str, source: str) -> list[tuple[str, bool]]:
+    """``(table, defers)`` for each place where *source* finds a table missing and returns."""
+    import ast
+
+    found = []
+    functions = [node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)]
+    for branch in (node for func in functions if func.name != "downgrade" for node in ast.walk(func)):
+        if not (isinstance(branch, ast.If) and isinstance(branch.test, ast.UnaryOp)):
+            continue
+        if not (isinstance(branch.test.op, ast.Not) and _calls(branch.test) & {"table_exists", "_table_exists"}):
+            continue
+        tables = [n.value for n in ast.walk(branch.test) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        if any(isinstance(node, ast.Return) for node in branch.body) and (name, tables[0]) not in _NOTHING_LEFT_TO_DO:
+            found.append((", ".join(tables), "defer" in _calls(branch)))
+    return found
+
+
+def _registered() -> list[str]:
+    import ast
+
+    lists = (node.value for node in ast.parse(_runner_source()).body if isinstance(node, ast.Assign))
+    return next(ast.literal_eval(value) for value in lists if isinstance(value, ast.List))
+
+
+def test_a_migration_that_returns_for_a_missing_table_defers():
+    """Without ``defer`` the runner records it as applied, and it never runs once the table is there."""
+    found = {
+        name: _gives_up(name, (_BACKEND_ROOT / "migrations" / f"{name}.py").read_text(encoding="utf-8"))
+        for name in _registered()
+    }
+    places = [(name, table, defers) for name, branches in found.items() for table, defers in branches]
+    assert len(places) >= 12, f"the search found only {places}; it no longer sees how migrations look for a table"
+    assert not [(name, table) for name, table, defers in places if not defers]
+
+
+def test_control_the_search_tells_the_two_kinds_apart():
+    source = "def migrate(url):\n    if not table_exists(cur, 'nodes'):\n        {}log()\n        return\n"
+    assert _gives_up("x", source.format("")) == [("nodes", False)]
+    assert _gives_up("x", source.format("defer('nodes'); ")) == [("nodes", True)]
