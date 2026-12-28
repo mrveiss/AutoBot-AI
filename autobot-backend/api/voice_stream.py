@@ -18,6 +18,8 @@ Protocol (JSON messages):
     {"type": "speak_sentence", "text": "...", "voice_id": "..."}  - Queue sentence (#1319)
     {"type": "flush"}                 - Signal end of sentence stream (#1319)
     {"type": "ping"}
+  "speak" and "speak_sentence" may carry "sentence_id" (a string, at most 64 characters); every answer about
+  that sentence carries it back, a refusal included.
 
   Server -> Client:
     {"type": "state", "state": "idle|listening|processing|speaking"}
@@ -71,7 +73,15 @@ async def _send_json(ws: WebSocket, data: dict) -> bool:
     return False
 
 
-async def _send_synthesis_failed(ws: WebSocket, text: str, audio_sent: bool, cancel_event: asyncio.Event) -> None:
+def _sentence_ref(msg: dict) -> dict[str, str]:
+    """The client's id for a sentence, as answers carry it; empty when it sent none that can be echoed."""
+    sentence_id = msg.get("sentence_id")
+    return {"sentence_id": sentence_id} if isinstance(sentence_id, str) and 0 < len(sentence_id) <= 64 else {}
+
+
+async def _send_synthesis_failed(
+    ws: WebSocket, text: str, audio_sent: bool, cancel_event: asyncio.Event, ref: dict[str, str]
+) -> None:
     """Say that *text* could not be synthesised, with a fixed code: the error's own text stays in the log (#13299)."""
     if cancel_event.is_set():  # an interrupted sentence must not be said again
         return
@@ -83,6 +93,7 @@ async def _send_synthesis_failed(ws: WebSocket, text: str, audio_sent: bool, can
             "message": "Speech synthesis failed",
             "text": text,
             "audio_sent": audio_sent,
+            **ref,
         },
     )
 
@@ -93,6 +104,7 @@ async def _stream_chunks_pipelined(
     cancel_event: asyncio.Event,
     voice_id: str = "",
     language: str = "",
+    ref: dict[str, str] | None = None,
 ) -> None:
     """Stream TTS audio for *text*, forwarding each ~250ms mini-WAV chunk
     from the worker the instant it is produced (#12501).
@@ -120,10 +132,11 @@ async def _stream_chunks_pipelined(
     does not leave the worker generating (and holding the model lock for)
     audio no one will hear (#12501).
     """
-    await _send_json(ws, mark_synthetic({"type": "tts_start", "text": text}))  # #23316
+    ref = ref or {}
+    await _send_json(ws, mark_synthetic({"type": "tts_start", "text": text, **ref}))  # #23316
 
     if not text:
-        await _send_json(ws, {"type": "tts_end"})
+        await _send_json(ws, {"type": "tts_end", **ref})
         return
 
     tts = get_tts_client()
@@ -137,20 +150,20 @@ async def _stream_chunks_pipelined(
                 if not wav_bytes:
                     continue
                 audio_b64 = base64.b64encode(mark_wav_synthetic(wav_bytes)).decode("ascii")
-                if not await _send_json(ws, {"type": "tts_audio", "data": audio_b64, "chunk": index + 1}):
+                if not await _send_json(ws, {"type": "tts_audio", "data": audio_b64, "chunk": index + 1, **ref}):
                     break
                 index += 1
     except asyncio.CancelledError:
         raise
     except Exception as e:
         logger.error("TTS streaming error: %s", e)
-        await _send_synthesis_failed(ws, text, index > 0, cancel_event)
+        await _send_synthesis_failed(ws, text, index > 0, cancel_event, ref)
     else:
         if index == 0:  # a stream with no audio raises nothing, and would end in silence (#13299)
             logger.warning("TTS stream held no audio")
-            await _send_synthesis_failed(ws, text, False, cancel_event)
+            await _send_synthesis_failed(ws, text, False, cancel_event, ref)
 
-    await _send_json(ws, {"type": "tts_end"})
+    await _send_json(ws, {"type": "tts_end", **ref})
 
 
 async def _synthesize_and_stream(
@@ -159,9 +172,10 @@ async def _synthesize_and_stream(
     cancel_event: asyncio.Event,
     voice_id: str = "",
     language: str = "",
+    ref: dict[str, str] | None = None,
 ) -> None:
     """Synthesize TTS for full text and stream to client (#1031)."""
-    await _stream_chunks_pipelined(ws, text, cancel_event, voice_id=voice_id, language=language)
+    await _stream_chunks_pipelined(ws, text, cancel_event, voice_id=voice_id, language=language, ref=ref)
 
 
 async def _tts_queue_worker(
@@ -171,14 +185,14 @@ async def _tts_queue_worker(
 ) -> None:
     """Drain sentence queue, streaming each sentence's audio as it arrives (#1319, #12501).
 
-    Receives (text, voice_id, language) tuples; None is the flush
+    Receives (text, voice_id, language[, sentence ref]) tuples; None is the flush
     sentinel (no-op since _stream_chunks_pipelined sends tts_end).
     """
     while True:
         item = await queue.get()
         if item is None:
             continue
-        text, voice_id, language = item
+        text, voice_id, language, *ref = item
         if cancel_event.is_set():
             continue
         await _stream_chunks_pipelined(
@@ -187,6 +201,7 @@ async def _tts_queue_worker(
             cancel_event,
             voice_id=voice_id,
             language=language,
+            ref=ref[0] if ref else None,
         )
 
 
@@ -213,6 +228,7 @@ async def _start_tts_stream(
     get_state_fn,
     voice_id: str = "",
     language: str = "",
+    ref: dict[str, str] | None = None,
 ) -> asyncio.Task | None:
     """Start TTS synthesis and stream audio to client (#1031)."""
     if not text:
@@ -226,6 +242,7 @@ async def _start_tts_stream(
             cancel_event,
             voice_id=voice_id,
             language=language,
+            ref=ref,
         )
     )
 
@@ -275,10 +292,11 @@ async def _queue_sentence(msg: dict, ws: WebSocket, queue: BoundedEventQueue) ->
         return
     language = msg.get("language", "")
     try:
-        queue.put_nowait((text, resolve_voice_id(msg.get("voice_id", ""), language), language))
+        queue.put_nowait((text, resolve_voice_id(msg.get("voice_id", ""), language), language, _sentence_ref(msg)))
     except asyncio.QueueFull:
         record_message_dropped(DROP_NS_QUEUES, DROP_REASON_QUEUE_FULL)  # #23256: a rejected sentence is a counted drop
-        await _send_json(ws, {"type": "error", "code": "sentence_queue_full", "message": "Sentence queue is full"})
+        refusal = {"type": "error", "code": "sentence_queue_full", "message": "Sentence queue is full"}
+        await _send_json(ws, {**refusal, **_sentence_ref(msg)})
 
 
 async def _handle_ws_message(
@@ -320,6 +338,7 @@ async def _handle_ws_message(
             ctx["get_state"],
             voice_id=resolve_voice_id(msg.get("voice_id", ""), language),
             language=language,
+            ref=_sentence_ref(msg),
         )
         if result is not None:
             tts_task = result

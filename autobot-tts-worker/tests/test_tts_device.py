@@ -76,7 +76,7 @@ def _worker(card_model, cpu_model):
     """The worker's own fallback and synthesis, with the model on the card."""
     worker = load_tts_worker_template(
         {"_run_synthesis"},
-        provide={"_to_wav_bytes": lambda audio, rate: audio, "_get_voice_state": lambda voice_id: "state"},
+        provide={"_to_wav_bytes": lambda audio, rate: audio, "_get_voice_state": lambda voice_id, model: "state"},
     )
     worker.update(_model=card_model, logger=logging.getLogger("tts-worker-test"))
     worker["_card"].device = "cuda"
@@ -146,7 +146,7 @@ def test_a_device_mismatch_is_not_a_failure_of_the_card_and_health_says_it():
     card.generate_audio.side_effect = RuntimeError(_MISMATCH)
     worker = load_tts_worker_template(
         {"_run_synthesis", "_compute_degraded_state"},
-        provide={"_to_wav_bytes": lambda audio, rate: audio, "_get_voice_state": lambda voice_id: "state"},
+        provide={"_to_wav_bytes": lambda audio, rate: audio, "_get_voice_state": lambda voice_id, model: "state"},
     )
     worker.update(_model=card)
     worker["_card"].device = "cuda"
@@ -193,24 +193,64 @@ def test_nothing_computed_on_the_processor_is_left_when_the_model_goes_back_to_t
     assert worker["_card"].device == "cuda" and worker["_voice_cache"] == {}
 
 
-def test_a_state_computed_while_the_model_moved_is_not_used_afterwards():
-    worker = load_tts_worker_template({"_get_voice_state"})
+def test_a_state_computed_by_a_model_that_was_replaced_meanwhile_is_not_kept():
+    worker = load_tts_worker_template({"_get_voice_state", "_adopt_model"})
+    old, new = MagicMock(), MagicMock()
 
     def compute(_voice):
-        if model.get_state_for_audio_prompt.call_count == 1:
-            worker["_card"].generation += 2  # the model moved after this state was begun
-            return "state of the old device"
-        return "state of the new device"
+        worker["_adopt_model"](new)  # the model is replaced while the old one computes
+        return "state of the old model"
 
-    model = MagicMock()
-    model.get_state_for_audio_prompt.side_effect = compute
-    worker["_model"] = model
+    old.get_state_for_audio_prompt.side_effect = compute
+    new.get_state_for_audio_prompt.return_value = "state of the new model"
+    worker["_model"] = old
 
-    worker["_get_voice_state"]("alba")
+    assert worker["_get_voice_state"]("alba", old) == "state of the old model"  # its own render still gets it
+    assert worker["_voice_cache"] == {}
+    assert worker["_get_voice_state"]("alba", new) == "state of the new model"
 
-    assert worker["_get_voice_state"]("alba") == "state of the new device"
-    assert worker["_get_voice_state"]("alba") == "state of the new device"
-    assert model.get_state_for_audio_prompt.call_count == 2
+
+def test_a_render_keeps_one_model_to_the_end_while_another_is_adopted():
+    card, other = MagicMock(sample_rate=1), MagicMock(sample_rate=2)
+    provide = {"_to_wav_bytes": lambda audio, rate: (audio, rate)}
+    worker = load_tts_worker_template({"_run_synthesis", "_adopt_model"}, provide=provide)
+    worker.update(_model=card)
+
+    def state(_voice):
+        worker["_adopt_model"](other)
+        return "state of the first"
+
+    card.get_state_for_audio_prompt.side_effect = state
+    card.generate_audio.return_value = b"audio"
+
+    assert worker["_run_synthesis"]("hi", "alba") == (b"audio", 1)
+    card.generate_audio.assert_called_once_with("state of the first", "hi")
+    other.generate_audio.assert_not_called()
+
+
+def test_cloning_is_refused_by_the_model_that_would_render_it():
+    model = MagicMock(has_voice_cloning=False)
+    worker = load_tts_worker_template(
+        {"_run_clone_synthesis", "CloningUnavailable"}, provide={"_read_reference": lambda path: None, "_model": model}
+    )
+
+    with pytest.raises(worker["CloningUnavailable"]):
+        worker["_run_clone_synthesis"]("hi", "ref.wav")
+
+    model.generate_audio.assert_not_called()
+
+
+def test_a_card_that_is_switched_off_is_not_used_at_start_nor_on_a_retry(monkeypatch):
+    monkeypatch.setenv("TTS_FORCE_CPU", "true")
+    device, now, model = _device(), [1000.0], MagicMock()
+    placement = device.Placement(2048, 300, clock=lambda: now[0])
+
+    placement.load(lambda: model)
+    now[0] += 300
+    placement.try_card_again(lambda: model, MagicMock())
+
+    assert placement.device == "cpu" and "TTS_FORCE_CPU" in placement.note
+    model.to.assert_not_called()
 
 
 def test_a_card_that_refuses_the_model_again_costs_one_load_and_keeps_the_current_one():

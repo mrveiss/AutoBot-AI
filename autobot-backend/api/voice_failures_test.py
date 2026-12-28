@@ -117,6 +117,16 @@ async def test_a_worker_that_fails_while_creating_a_voice_is_unavailable(status)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [{"error": "unavailable"}, None, ["name"]], ids=["object", "null", "items"])
+async def test_a_voice_list_that_is_no_list_is_the_service_unavailable(answer):
+    worker = _worker_answering(200, "")
+    worker.tracked_request.return_value.__aenter__.return_value.json = AsyncMock(return_value=answer)
+    with patch("services.tts_client.get_http_client", return_value=worker):
+        with pytest.raises(TTSWorkerUnavailable):
+            await TTSClient().list_voices()
+
+
+@pytest.mark.asyncio
 async def test_a_cut_off_frame_is_a_stream_failure():
     content = create_autospec(aiohttp.StreamReader, instance=True)
     content.readexactly.side_effect = [(100).to_bytes(4, "big"), asyncio.IncompleteReadError(b"short", 100)]

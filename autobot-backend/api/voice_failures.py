@@ -15,6 +15,7 @@ import aiohttp
 from fastapi import HTTPException
 
 from autobot_shared.logging_manager import get_logger
+from services.synthetic_audio import UnmarkableAudio
 from services.tts_client import TTSReferenceAudioRejected, TTSVoiceNotFound, TTSWorkerUnavailable
 from services.tts_stream_framing import STREAM_VOICE_NOT_FOUND_CODE, TTSStreamFailed
 
@@ -23,8 +24,8 @@ logger = get_logger(__name__)
 SPEECH_UNAVAILABLE_CODE = "voice.speech_unavailable"
 
 #: The speech service cannot answer: none is installed, it is not reachable, it is too slow, or it failed itself.
-#: A request it refused is not one of these.
-SPEECH_SERVICE_DOWN = (TTSWorkerUnavailable, aiohttp.ClientError, asyncio.TimeoutError, OSError)
+#: A request it refused is not one of these. Audio that cannot be marked as synthetic is not sent, so it is one.
+SPEECH_SERVICE_DOWN = (TTSWorkerUnavailable, aiohttp.ClientError, asyncio.TimeoutError, OSError, UnmarkableAudio)
 
 
 def speech_unavailable(exc: BaseException) -> HTTPException:

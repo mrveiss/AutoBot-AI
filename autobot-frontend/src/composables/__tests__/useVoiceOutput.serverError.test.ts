@@ -49,7 +49,10 @@ class FakeWebSocket {
     FakeWebSocket.last = this
     setTimeout(() => this.onopen?.(), 0)
   }
-  send() {}
+  sent: { text?: string; sentence_id?: string }[] = []
+  send(frame: string) {
+    this.sent.push(JSON.parse(frame))
+  }
   close() {}
 }
 
@@ -62,10 +65,15 @@ function saidOverHttp(): unknown[] {
   return vi.mocked(fetchWithAuth).mock.calls.map(([, init]) => (init!.body as FormData).get('text'))
 }
 
-function fails(text: string, audioSent: boolean): void {
-  serverSend({ type: 'tts_start', text })
-  serverSend({ type: 'error', code: 'voice.speech_unavailable', text, audio_sent: audioSent })
-  serverSend({ type: 'tts_end' })
+/** The id the latest frame for *text* was sent with, as the server echoes it. */
+function idOf(text: string): string | undefined {
+  return FakeWebSocket.last?.sent.filter((frame) => frame.text === text).pop()?.sentence_id
+}
+
+function fails(text: string, audioSent: boolean, id = idOf(text)): void {
+  serverSend({ type: 'tts_start', text, sentence_id: id })
+  serverSend({ type: 'error', code: 'voice.speech_unavailable', text, audio_sent: audioSent, sentence_id: id })
+  serverSend({ type: 'tts_end', sentence_id: id })
 }
 
 describe('useVoiceOutput — a sentence the server could not speak (#13299)', () => {
@@ -84,8 +92,8 @@ describe('useVoiceOutput — a sentence the server could not speak (#13299)', ()
     await speakStreaming('three')
     expect(saidOverHttp()).toEqual([])
 
-    serverSend({ type: 'tts_start', text: 'two' })
-    serverSend({ type: 'tts_end' })
+    serverSend({ type: 'tts_start', text: 'two', sentence_id: idOf('two') })
+    serverSend({ type: 'tts_end', sentence_id: idOf('two') })
 
     await vi.waitFor(() => expect(saidOverHttp()).toEqual(['one', 'three']))
     expect(mockUnavailable).toHaveBeenCalled() // the second attempt failed too, and that is said
@@ -121,5 +129,81 @@ describe('useVoiceOutput — a sentence the server could not speak (#13299)', ()
 
     expect(mockUnavailable).toHaveBeenCalledTimes(1)
     expect(saidOverHttp()).toEqual([])
+  })
+
+  it('takes a late failure of a stopped sentence for that one, not for a new one with the same words', async () => {
+    const { speakStreaming, stopSpeaking } = useVoiceOutput()
+    await speakStreaming('Yes.')
+    const old = idOf('Yes.')
+    stopSpeaking()
+    await speakStreaming('Yes.')
+
+    fails('Yes.', false, old)
+
+    expect(saidOverHttp()).toEqual([])
+    expect(mockUnavailable).not.toHaveBeenCalled()
+  })
+
+  it('drops the sentence that was refused, not the newest one', async () => {
+    const { speakStreaming } = useVoiceOutput()
+    await speakStreaming('refused')
+    await speakStreaming('kept')
+
+    serverSend({ type: 'error', code: 'sentence_queue_full', sentence_id: idOf('refused') })
+    fails('kept', false)
+
+    await vi.waitFor(() => expect(saidOverHttp()).toEqual(['kept']))
+  })
+
+  it.each([
+    ['no audio at all', new Uint8Array([0, 0, 0, 0]), false],
+    ['a body cut inside a frame', new Uint8Array([0, 0, 0, 9, 1]), false],
+    ['a connection that fails after the headers', null, true],
+  ])('says so when the second attempt brings %s', async (_name, bytes, breaks) => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        if (breaks) return controller.error(new TypeError('network error'))
+        controller.enqueue(bytes as Uint8Array)
+        controller.close()
+      },
+    })
+    const headers = { get: () => 'length-prefixed-wav' }
+    vi.mocked(fetchWithAuth).mockResolvedValueOnce({ ok: true, status: 200, headers, body } as unknown as Response)
+    await useVoiceOutput().speakStreaming('again')
+
+    fails('again', false)
+
+    await vi.waitFor(() => expect(mockUnavailable).toHaveBeenCalledTimes(1))
+  })
+
+  it('asks for the second attempt only once the audio before it is on the timeline', async () => {
+    let decoded: () => void = () => {}
+    const started = vi.fn()
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        state = 'running'
+        currentTime = 0
+        destination = {}
+        decodeAudioData = () => new Promise((resolve) => (decoded = () => resolve({ duration: 1 })))
+        createBufferSource = () => ({ connect() {}, start: started, stop() {}, onended: null })
+        createGain = () => ({ gain: { value: 1 }, connect() {} })
+      },
+    )
+    const { speakStreaming } = useVoiceOutput()
+    await speakStreaming('first')
+    await speakStreaming('second')
+
+    fails('first', false)
+    serverSend({ type: 'tts_start', text: 'second', sentence_id: idOf('second') })
+    serverSend({ type: 'tts_audio', data: btoa('wav'), sentence_id: idOf('second') })
+    serverSend({ type: 'tts_end', sentence_id: idOf('second') })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(saidOverHttp()).toEqual([])
+
+    decoded()
+
+    await vi.waitFor(() => expect(saidOverHttp()).toEqual(['first']))
+    expect(started).toHaveBeenCalledTimes(1)
   })
 })

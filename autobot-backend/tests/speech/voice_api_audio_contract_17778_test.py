@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 from api.voice import router as voice_router
 from auth_middleware import get_current_user
 from security_layer import SecurityLayer
-from services.synthetic_audio import mark_wav_synthetic
+from services.synthetic_audio import UnmarkableAudio, mark_wav_synthetic
 from services.tts_client import TTSClient
 from voice_interface import VoiceInterface
 
@@ -232,3 +232,27 @@ def test_a_cloned_voice_wav_is_marked_too(fixture_wav) -> None:
 @pytest.mark.parametrize("data", [b"wav-1", b"RIFF\xff\xff\xff\xffWAVE"], ids=["not-a-wav", "wrong-size"])
 def test_bytes_the_marker_cannot_be_placed_in_are_returned_as_they_are(data) -> None:
     assert mark_wav_synthetic(data) == data
+
+
+def _with_size(wav_bytes: bytes, at: int, size: int) -> bytes:
+    return wav_bytes[:at] + size.to_bytes(4, "little") + wav_bytes[at + 4 :]
+
+
+@pytest.mark.parametrize("placeholder", [0, 0xFFFFFFFF])
+def test_streaming_placeholders_are_replaced_by_true_sizes_and_marked(placeholder, make_wav) -> None:
+    original = make_wav(frames=240)
+    data_size_at = original.index(b"data") + 4
+    streamed = _with_size(_with_size(original, 4, placeholder), data_size_at, placeholder)
+
+    assert _is_marked_and_unchanged(mark_wav_synthetic(streamed), original)
+
+
+def test_a_wav_whose_chunks_do_not_add_up_is_not_sent(make_wav, post) -> None:
+    broken = make_wav(frames=240) + b"trailing"
+
+    with pytest.raises(UnmarkableAudio):
+        mark_wav_synthetic(broken)
+    response, _ = post(_app(), "synthesize", _tts(broken))
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "voice.speech_unavailable"

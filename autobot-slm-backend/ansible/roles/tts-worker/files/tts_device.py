@@ -11,6 +11,7 @@ language model and speech recognition share the card, so free memory is asked fo
 import getpass
 import logging
 import os
+import tempfile
 import threading
 import time
 import traceback
@@ -71,8 +72,17 @@ def check_cache_writable(models_dir: Path) -> None:
             raise SystemExit(1)
 
 
+def write_temp(data: bytes, suffix: str) -> str:
+    """*data* in a new temporary file, which the caller removes; blocking, so run off the event loop."""
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(data)
+        return tmp.name
+
+
 def card_refusal(min_free_mb: int) -> Optional[str]:
-    """Why the card is not used; ``None`` when it may be."""
+    """Why the card is not used; ``None`` when it may be. Asked at start and at every retry."""
+    if os.getenv("TTS_FORCE_CPU", "").strip().lower() == "true":  # set by the unit on a node that must not use it
+        return "the card is switched off (TTS_FORCE_CPU)"
     try:
         torch = _torch()
         if not torch.cuda.is_available():

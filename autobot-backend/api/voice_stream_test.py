@@ -277,3 +277,37 @@ class TestSentenceRejectionIsCounted:
         await _queue_sentence({"text": "two"}, ws, queue)  # full: rejected
         assert self._dropped() == before + 1
         assert ws.sent[-1]["code"] == "sentence_queue_full"
+
+
+class TestSentenceIdIsEchoed:
+    @pytest.mark.asyncio
+    async def test_every_answer_about_a_sentence_carries_its_id(self):
+        ws = _FakeWebSocket()
+
+        with patch("api.voice_stream.get_tts_client", return_value=_FakeTTSClient([b"wav-1"])):
+            await _stream_chunks_pipelined(ws, "hello", asyncio.Event(), ref={"sentence_id": "7"})
+        with patch("api.voice_stream.get_tts_client", return_value=_FakeTTSClient([])):
+            await _stream_chunks_pipelined(ws, "hello", asyncio.Event(), ref={"sentence_id": "8"})
+
+        assert [(m["type"], m["sentence_id"]) for m in ws.sent] == [
+            ("tts_start", "7"),
+            ("tts_audio", "7"),
+            ("tts_end", "7"),
+            ("tts_start", "8"),
+            ("error", "8"),
+            ("tts_end", "8"),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_refusal_names_the_refused_sentence_and_an_unusable_id_is_not_echoed(self):
+        from api.voice_stream import _queue_sentence
+        from autobot_shared.bounded_queue import BoundedEventQueue
+
+        ws, queue = _FakeWebSocket(), BoundedEventQueue(1)
+        await _queue_sentence({"text": "one", "sentence_id": "1"}, ws, queue)
+
+        await _queue_sentence({"text": "two", "sentence_id": "2"}, ws, queue)
+        await _queue_sentence({"text": "three", "sentence_id": "x" * 65}, ws, queue)
+
+        assert ws.sent[0]["sentence_id"] == "2"
+        assert "sentence_id" not in ws.sent[1]

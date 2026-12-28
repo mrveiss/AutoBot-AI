@@ -138,8 +138,9 @@ async def _synthesized_audio_response(text: str, voice_id: str, language: str, s
                 headers=mark_synthetic({AUDIO_STREAM_FRAMING_HEADER: AUDIO_STREAM_FRAMING}),
             )
         wav_bytes = await resolve_tts_provider().synthesize(text, voice_id=resolved_voice, language=language)
+        content = mark_wav_synthetic(wav_bytes)
     return Response(
-        content=mark_wav_synthetic(wav_bytes),
+        content=content,
         media_type="audio/wav",
         headers=mark_synthetic({"Content-Disposition": "attachment; filename=speech.wav"}),
     )
@@ -347,12 +348,12 @@ async def voice_clone_api(
     ref_bytes, consent = await attested_reference(reference_audio, current_user, consent_self, consent_speaker)
     try:
         with speech_failures():
-            wav_bytes = await resolve_tts_provider().clone_voice(text, ref_bytes)
+            content = mark_wav_synthetic(await resolve_tts_provider().clone_voice(text, ref_bytes))
     except TTSReferenceAudioRejected as exc:
         raise reference_rejected(exc) from exc
     security_layer.audit_log("voice_clone", user_role, "success", {"text_preview": text[:50], "consent": consent})
     return Response(
-        content=mark_wav_synthetic(wav_bytes),
+        content=content,
         media_type="audio/wav",
         headers=mark_synthetic({"Content-Disposition": "attachment; filename=cloned_speech.wav"}),
     )

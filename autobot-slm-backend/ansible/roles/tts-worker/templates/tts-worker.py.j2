@@ -90,7 +90,8 @@ _STREAM_FIXED_SCALE = 0.5
 _model = None
 _model_loaded = False
 _model_error: Optional[str] = None
-_voice_cache: dict = {}  # voice_id -> (_card.generation it was computed in, voice_state)
+_voice_cache: dict = {}  # voice_id -> voice state of the model in use; emptied when another is adopted
+_cache_lock = threading.Lock()  # makes "is this still the model in use?" and the cache access one step
 _card = tts_device.Placement(TTS_GPU_MIN_FREE_MB, TTS_GPU_RETRY_SECONDS)  # which device the model is on
 #: voice_id -> number of renders holding it (#23315). A render takes its voice before resolving it and releases it
 #: exactly once however it ends (done, failed, cancelled); a delete of a held voice is refused. One lock guards
@@ -176,11 +177,12 @@ def _new_model():
 def _adopt_model(model) -> None:
     """Serve *model* from now on: what is known about the one before it is read again or dropped."""
     global _model, _voice_cloning_loaded, _model_name
-    _model = model
+    with _cache_lock:  # a state computed for the model before cannot be used on this one
+        _model = model
+        _voice_cache.clear()
     # False when pocket_tts could not download the gated voice-cloning weights and took the public ones (#11718).
     _voice_cloning_loaded = getattr(model, "has_voice_cloning", True)
     _model_name = _loaded_model_name(model)
-    _voice_cache.clear()  # a state computed for another device cannot be used on this one
 
 
 def _load_model():
@@ -229,14 +231,19 @@ class VoiceNotFound(ValueError):
     """No built-in or stored voice has this id; a ``ValueError`` so every existing 404 mapping still applies (#23372)."""
 
 
-def _get_voice_state(voice_id: str):
-    """Get voice state, using cache for repeated calls."""
-    generation = _card.generation  # read before the model, so a move from here on makes the entry unusable
-    cached = _voice_cache.get(voice_id)
-    if cached and cached[0] == generation:
-        return cached[1]
+def _keep_state(voice_id: str, model, state) -> None:
+    """Cache *state* only while *model*, which computed it, is still the one in use."""
+    with _cache_lock:
+        if model is _model:
+            _voice_cache[voice_id] = state
 
-    model = _model
+
+def _get_voice_state(voice_id: str, model):
+    """The state of *voice_id* for *model*, the one the caller renders with from start to end."""
+    with _cache_lock:
+        if model is _model and voice_id in _voice_cache:
+            return _voice_cache[voice_id]
+
     if voice_id in BUILTIN_VOICES:
         state = model.get_state_for_audio_prompt(voice_id)
     else:
@@ -245,7 +252,7 @@ def _get_voice_state(voice_id: str):
             raise VoiceNotFound(f"Voice profile not found: {voice_id}")
         state = model.get_state_for_audio_prompt(str(sf_path))
 
-    _voice_cache[voice_id] = (generation, state)
+    _keep_state(voice_id, model, state)
     return state
 
 
@@ -256,7 +263,7 @@ def _prewarm_default_voice() -> None:
     block worker startup or mark the model unhealthy.
     """
     try:
-        _on_card_or_cpu(lambda: _get_voice_state(DEFAULT_VOICE))
+        _on_card_or_cpu(lambda: _get_voice_state(DEFAULT_VOICE, _model))
         logger.info("Pre-warmed default voice state: %s", DEFAULT_VOICE)
     except Exception as e:
         logger.warning("Failed to pre-warm default voice %s: %s", DEFAULT_VOICE, e)
@@ -380,17 +387,17 @@ def _resolve_leased(voice_id: str):
     """Resolve (and cache) *voice_id* while holding it, so no delete can land between the load and the cache
     write and leave a deleted voice's state cached (#23315)."""
     with _voice_lease(voice_id):
-        return _on_card_or_cpu(lambda: _get_voice_state(voice_id))
+        return _on_card_or_cpu(lambda: _get_voice_state(voice_id, _model))
 
 
 def _run_synthesis(text: str, voice_id: str) -> bytes:
     """Synchronous TTS synthesis with voice profile; the voice is leased for the render (#23315)."""
 
     def render() -> bytes:
+        model = _model  # one model for the whole attempt, whatever is adopted meanwhile
         with _voice_lease(voice_id):
-            voice_state = _get_voice_state(voice_id)
-            audio = _model.generate_audio(voice_state, text)
-        return _to_wav_bytes(audio, _model.sample_rate)
+            audio = model.generate_audio(_get_voice_state(voice_id, model), text)
+        return _to_wav_bytes(audio, model.sample_rate)
 
     return _on_card_or_cpu(render)
 
@@ -398,31 +405,20 @@ def _run_synthesis(text: str, voice_id: str) -> bytes:
 def _run_synthesis_stream(text: str, voice_id: str, cancel_flag: "threading.Event | None" = None):
     """Synchronous generator yielding ~250ms mini-WAV chunks (#12501).
 
-    Iterates the model's incremental ``generate_audio_stream``, accumulating
-    yielded audio frames until roughly ``_STREAM_CHUNK_MS`` worth of audio
-    has been produced, then emits one self-contained mini-WAV via
-    ``_to_wav_bytes`` (fixed-scale, see ``_STREAM_FIXED_SCALE``). The final
-    partial batch is flushed even if it did not reach the target duration.
-
-    This is a BLOCKING generator — ``generate_audio_stream`` runs model
-    inference on the calling thread. Callers on the event loop must drive
-    it from a worker thread; see ``_stream_synthesis_async``.
-
-    ``cancel_flag`` (a ``threading.Event``, NOT an ``asyncio.Event`` — this
-    runs off the event loop) is checked at the top of every frame iteration
-    so a barge-in can stop generation at the next decoded frame (~10-20ms
-    away) instead of running to the end of the abandoned utterance while
-    holding the model lock (#12501).
+    Each chunk is one self-contained WAV at the fixed scale (``_STREAM_FIXED_SCALE``); the last partial batch is
+    flushed too. BLOCKING: inference runs on the calling thread, so the event loop drives it through
+    ``_stream_synthesis_async``. ``cancel_flag`` is a ``threading.Event``, checked at every frame, so a barge-in
+    stops generation within a frame instead of running the abandoned utterance to its end (#12501).
     """
     yield from tts_device.streamed(lambda: _render_stream(text, voice_id, cancel_flag), _card_fall_back())
 
 
 def _render_stream(text: str, voice_id: str, cancel_flag: "threading.Event | None"):
-    """One attempt at the stream of ``_run_synthesis_stream``, on the model's current device."""
+    """One attempt at the stream of ``_run_synthesis_stream``, with the model in use when it starts."""
+    model = _model
     with _voice_lease(voice_id):  # released when the generator ends, fails or is closed (#23315)
-        voice_state = _get_voice_state(voice_id)
-        frames = _model.generate_audio_stream(voice_state, text)
-        yield from _batched_wav_chunks(frames, _model.sample_rate, cancel_flag)
+        frames = model.generate_audio_stream(_get_voice_state(voice_id, model), text)
+        yield from _batched_wav_chunks(frames, model.sample_rate, cancel_flag)
 
 
 def _batched_wav_chunks(frames, sample_rate: int, cancel_flag: "threading.Event | None"):
@@ -451,26 +447,9 @@ _STREAM_DONE = object()
 async def _stream_synthesis_async(text: str, voice_id: str):
     """Bridge the blocking ``_run_synthesis_stream`` generator onto the event loop (#12501).
 
-    ``generate_audio_stream`` is a synchronous generator: it parallelizes
-    latent-generation/decoding internally via threads, but the Python
-    iterator protocol itself blocks the calling thread while each chunk is
-    produced. Running it directly inside a request coroutine would stall
-    the event loop for the whole synthesis, defeating the point of
-    streaming for every other concurrent WS/HTTP client. Instead we drive
-    the generator to completion in a worker thread (``run_in_executor``)
-    and hand each mini-WAV chunk back to the loop through an
-    ``asyncio.Queue``.
-
-    A ``threading.Event`` cancel flag is set in ``finally`` whenever this
-    async generator is torn down early (GeneratorExit via the caller's
-    ``aclosing``/barge-in, CancelledError, or an error) — Python cannot
-    preempt a running thread, so without this the worker thread would keep
-    iterating ``generate_audio_stream`` to the end of the abandoned
-    utterance while HOLDING the pocket_tts model lock, making the user's
-    next (barge-in) query wait behind it. Setting the flag lets
-    ``_run_synthesis_stream`` break out at the next yielded frame
-    (~10-20ms) instead, so the model lock is freed almost immediately and
-    the worker is not left generating audio no one will hear.
+    The generator runs in a worker thread and hands each mini-WAV back through an ``asyncio.Queue``. A thread
+    cannot be preempted, so ``finally`` sets a ``threading.Event`` on any early teardown (barge-in, cancellation,
+    error): generation stops at the next frame and the model lock it holds is freed for the next request.
     """
     loop = asyncio.get_event_loop()
     queue: asyncio.Queue = asyncio.Queue()
@@ -533,6 +512,10 @@ def _read_reference(audio_path: str) -> None:
         raise
 
 
+#: The 503 for weights that cannot clone.
+CLONING_UNAVAILABLE_MESSAGE = "Voice cloning is not available: its model weights are not loaded"
+
+
 def _unsupported_audio() -> HTTPException:
     """The coded 422 for an undecodable reference; the backend's ``TTSClient`` keys on the code (#18477)."""
     return HTTPException(422, detail={"code": UNSUPPORTED_AUDIO_CODE, "message": UNSUPPORTED_AUDIO_MESSAGE})
@@ -544,8 +527,12 @@ def _run_create_voice(name: str, audio_path: str, consent: "dict | None" = None)
 
     _read_reference(audio_path)
     vid = str(uuid.uuid4())[:8]
-    generation = _card.generation
-    voice_state = _on_card_or_cpu(lambda: _model.get_state_for_audio_prompt(audio_path))
+
+    def encode():
+        model = _model
+        return model, model.get_state_for_audio_prompt(audio_path)
+
+    model, voice_state = _on_card_or_cpu(encode)
     sf_path = VOICES_DIR / f"{vid}.safetensors"
     export_model_state(voice_state, str(sf_path))
 
@@ -558,9 +545,13 @@ def _run_create_voice(name: str, audio_path: str, consent: "dict | None" = None)
             "consent": consent,
         }
         _save_metadata(meta)
-    _voice_cache[vid] = (generation, voice_state)  # if the model moved since, it is read from the file instead
+    _keep_state(vid, model, voice_state)  # if the model changed since, it is read from the file instead
     logger.info("Voice profile created: %s (%s)", name, vid)
     return vid
+
+
+class CloningUnavailable(Exception):
+    """The model about to render has only the public weights: it would answer in another voice."""
 
 
 def _run_clone_synthesis(text: str, audio_path: str) -> bytes:
@@ -574,8 +565,11 @@ def _run_clone_synthesis(text: str, audio_path: str) -> bytes:
     _read_reference(audio_path)
 
     def render() -> bytes:
-        voice_state = _model.get_state_for_audio_prompt(audio_path)
-        return _to_wav_bytes(_model.generate_audio(voice_state, text), _model.sample_rate)
+        model = _model
+        if not getattr(model, "has_voice_cloning", True):  # asked of the model that renders, not of an earlier one
+            raise CloningUnavailable()
+        voice_state = model.get_state_for_audio_prompt(audio_path)
+        return _to_wav_bytes(model.generate_audio(voice_state, text), model.sample_rate)
 
     return _on_card_or_cpu(render)
 
@@ -735,26 +729,24 @@ async def clone_voice(
         # than fail, so say so instead of shipping the wrong voice.
         raise HTTPException(503, detail=HF_LOGIN_FAILED_REASON)
     if not _voice_cloning_loaded:  # the model in use has only the public weights
-        raise HTTPException(503, detail="Voice cloning is not available: its model weights are not loaded")
-    import tempfile
-
+        raise HTTPException(503, detail=CLONING_UNAVAILABLE_MESSAGE)
     audio_bytes = await reference_audio.read()
     suffix = Path(reference_audio.filename or "reference.wav").suffix or ".wav"
-    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        tmp.write(audio_bytes)
-        tmp_path = tmp.name
+    tmp_path = await asyncio.to_thread(tts_device.write_temp, audio_bytes, suffix)
     loop = asyncio.get_event_loop()
     try:
         wav = await loop.run_in_executor(None, _run_clone_synthesis, text, tmp_path)
     except UndecodableReference as e:
         logger.warning("Voice cloning: the reference audio could not be decoded: %s", e.__cause__)
         raise _unsupported_audio() from e
+    except CloningUnavailable as e:
+        raise HTTPException(503, detail=CLONING_UNAVAILABLE_MESSAGE) from e
     except Exception as e:
         logger.error("Voice cloning error: %s", e)
         # The detail names the failure's type only: its text can carry the worker's temp-file path (#18477).
         raise HTTPException(500, detail=f"Voice cloning failed: {type(e).__name__}") from e
     finally:
-        os.unlink(tmp_path)
+        await asyncio.to_thread(os.unlink, tmp_path)
     return StreamingResponse(
         io.BytesIO(wav),
         media_type="audio/wav",
@@ -768,7 +760,7 @@ async def list_voices() -> JSONResponse:
     voices = []
     for name in BUILTIN_VOICES:
         voices.append({"id": name, "name": name, "builtin": True})
-    meta = _load_metadata()
+    meta = await asyncio.to_thread(_load_metadata)
     for vid, info in meta.get("voices", {}).items():
         voices.append(
             {
@@ -804,13 +796,9 @@ async def create_voice(
     if not _model_loaded:
         raise HTTPException(503, detail=f"Model not ready: {_model_error}")
     consent_record = _parse_consent(consent)
-    import tempfile
-
     audio_bytes = await audio.read()
     suffix = Path(audio.filename or "ref.wav").suffix or ".wav"
-    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        tmp.write(audio_bytes)
-        tmp_path = tmp.name
+    tmp_path = await asyncio.to_thread(tts_device.write_temp, audio_bytes, suffix)
     loop = asyncio.get_event_loop()
     try:
         vid = await loop.run_in_executor(None, _run_create_voice, name, tmp_path, consent_record)
@@ -822,7 +810,7 @@ async def create_voice(
         # The detail names the failure's type only: its text can carry the worker's temp-file path (#18477).
         raise HTTPException(500, detail=f"Voice creation failed: {type(e).__name__}") from e
     finally:
-        os.unlink(tmp_path)
+        await asyncio.to_thread(os.unlink, tmp_path)
     return JSONResponse({"id": vid, "name": name})
 
 

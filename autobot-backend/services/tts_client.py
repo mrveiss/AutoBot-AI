@@ -518,7 +518,10 @@ class TTSClient:
                 "GET", f"{self.base_url}/voices", timeout=timeout, suppress_error_log=True, guard_egress=EGRESS_POLICY
             ) as resp:
                 if resp.status == 200:
-                    return await resp.json()
+                    voices = await resp.json()
+                    if isinstance(voices, list) and all(isinstance(voice, dict) for voice in voices):
+                        return voices
+                    raise ValueError("the answer is not a voice list")
                 status = resp.status
         except Exception as e:
             logger.warning("Failed to list voices: %s", type(e).__name__)

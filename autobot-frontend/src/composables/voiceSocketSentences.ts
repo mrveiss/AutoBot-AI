@@ -3,52 +3,69 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 //
-// What was asked of the voice socket since the last stop and has not ended, and what an error frame means for it
-// (#13299). The server speaks the sentences in the order they were sent.
+// What was asked of the voice socket since the last stop and has not ended, what an error frame means for it
+// (#13299), and the socket audio still on its way to the timeline. Each sentence is known by the id sent with it,
+// which the server echoes: the same text can be asked for twice.
 
 import { notifySpeechUnavailable } from '@/composables/voiceOutputNotices'
 
 /** The backend's code for a sentence that could not be synthesised. */
 export const SPEECH_UNAVAILABLE_CODE = 'voice.speech_unavailable'
 
-let _awaited: string[] = []
-let _current: string | null = null
+let _awaited: { id: string; text: string }[] = []
+let _sent = 0
+let _audioScheduled: Promise<void> = Promise.resolve()
 
-export function sentenceSent(text: string): void {
-  _awaited.push(text.trim())
+const _at = (id: unknown): number => _awaited.findIndex((sentence) => sentence.id === id)
+
+export function nextSentenceId(): string {
+  return `s${++_sent}`
 }
 
-export function sentenceStarted(text: string): void {
-  _current = text
-  const at = _awaited.indexOf(text)
+export function sentenceSent(id: string, text: string): void {
+  _awaited.push({ id, text: text.trim() })
+}
+
+export function sentenceStarted(id: unknown): void {
+  const at = _at(id)
   if (at > 0) _awaited.splice(0, at) // the server dropped the ones before it
 }
 
-export function sentenceEnded(): void {
-  if (_current !== null && _awaited[0] === _current) _awaited.shift()
-  _current = null
+export function sentenceEnded(id: unknown): void {
+  const at = _at(id)
+  if (at >= 0) _awaited.splice(at, 1)
 }
 
 /** A stop, a new reply, speech switched off or a closed socket: nothing sent before is waited for. */
 export function forgetSentences(): void {
   _awaited = []
-  _current = null
 }
 
 export function sentencesAwaited(): boolean {
   return _awaited.length > 0
 }
 
+/** A chunk from the socket that is being decoded; it never rejects. */
+export function socketAudio(chunk: Promise<unknown>): void {
+  _audioScheduled = Promise.all([_audioScheduled, chunk]).then(() => undefined)
+}
+
+/** Resolves once every socket chunk received so far has its place on the timeline, or was dropped. */
+export function socketAudioScheduled(): Promise<void> {
+  return _audioScheduled
+}
+
 /** One not heard at all is said again; one that broke off is reported; one from before the last stop is neither. */
 export function handleSentenceError(
-  msg: { code?: unknown; text?: unknown; audio_sent?: unknown },
+  msg: { code?: unknown; sentence_id?: unknown; audio_sent?: unknown },
   sayAgain: (text: string) => void,
 ): void {
+  const at = _at(msg.sentence_id)
+  if (at < 0) return
   if (msg.code === 'sentence_queue_full') {
-    _awaited.pop() // the newest send was refused: nothing will end it
+    _awaited.splice(at, 1) // refused: nothing will end it
     return
   }
-  if (typeof msg.text !== 'string' || !_awaited.includes(msg.text)) return
-  if (msg.audio_sent === false) sayAgain(msg.text)
+  if (msg.audio_sent === false) sayAgain(_awaited[at].text)
   else notifySpeechUnavailable()
 }
