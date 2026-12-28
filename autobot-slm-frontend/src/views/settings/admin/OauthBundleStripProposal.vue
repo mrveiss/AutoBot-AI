@@ -34,10 +34,11 @@ const hasOldOnes = ref(false)
 const loading = ref(true)
 const loadError = ref('')
 const chosen = ref('')
-const proposing = ref(false)
 const proposeError = ref('')
 /** ID of the approval that was created; with one there is nothing left to propose. */
 const approvalId = defineModel<string>('approvalId', { default: '' })
+/** True while the proposal is being sent: a new count would take this component, and the answer with it, away. */
+const proposing = defineModel<boolean>('proposing', { default: false })
 
 function isRecent(backup: Backup): boolean {
   const age = Date.now() - Date.parse(backup.completed_at ?? '')

@@ -146,6 +146,21 @@ describe('OauthBundleStripSection (#22219)', () => {
     expect(wrapper.getComponent(OauthBundleStripProposal).props('approvalId')).toBe('appr-7')
   })
 
+  it('does not count again while the proposal is being sent (#24102)', async () => {
+    backendClient.get.mockResolvedValue(PREVIEW)
+    const wrapper = await mountAndCheck()
+    const proposal = wrapper.getComponent(OauthBundleStripProposal)
+    const button = wrapper.get('[data-testid="oauth-bundle-check"]')
+
+    proposal.vm.$emit('update:proposing', true)
+    await flushPromises()
+    expect(button.attributes('disabled')).toBeDefined()
+
+    proposal.vm.$emit('update:proposing', false)
+    await flushPromises()
+    expect(button.attributes('disabled')).toBeUndefined()
+  })
+
   it('writes nothing: its only button reads the preview again', async () => {
     backendClient.get.mockResolvedValue(PREVIEW)
     const wrapper = await mountAndCheck()

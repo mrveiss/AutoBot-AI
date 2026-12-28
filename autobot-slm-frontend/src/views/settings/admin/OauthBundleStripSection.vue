@@ -30,6 +30,7 @@ const preview = ref<OauthBundleStripPreview | null>(null)
 const loading = ref(false)
 const loadError = ref('')
 const approvalId = ref('') // kept here, so that a new count does not offer the same proposal again
+const proposing = ref(false)
 
 async function load(): Promise<void> {
   loading.value = true
@@ -101,7 +102,7 @@ const columns = computed<BaseTableColumn[]>(() => [
         </h2>
         <p class="text-sm text-autobot-text-secondary mt-1">{{ $t('dataHygiene.oauthBundles.subtitle') }}</p>
       </div>
-      <BaseButton variant="secondary" size="sm" :disabled="loading" data-testid="oauth-bundle-check" @click="load">
+      <BaseButton variant="secondary" size="sm" :disabled="loading || proposing" data-testid="oauth-bundle-check" @click="load">
         {{ $t('dataHygiene.oauthBundles.check') }}
       </BaseButton>
     </div>
@@ -123,7 +124,12 @@ const columns = computed<BaseTableColumn[]>(() => [
         :empty-title="$t('dataHygiene.oauthBundles.empty')"
         :aria-label="$t('dataHygiene.oauthBundles.title')"
       />
-      <OauthBundleStripProposal v-if="hasRemovable && !loading" v-model:approval-id="approvalId" class="mt-4" />
+      <OauthBundleStripProposal
+        v-if="hasRemovable && !loading"
+        v-model:approval-id="approvalId"
+        v-model:proposing="proposing"
+        class="mt-4"
+      />
     </template>
   </section>
 </template>
