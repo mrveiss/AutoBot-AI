@@ -172,10 +172,10 @@ const embeddingsNote = (facts?: number, embeddings?: number): string => {
 }
 
 const createBackup = async () => {
+  const asked = backupOptions.value.includeEmbeddings // as sent: the box can be changed while the backup runs
   try {
     const data = await _createBackup(backupOptions.value)
     if (data.status === 'success') {
-      const asked = backupOptions.value.includeEmbeddings
       const note = asked ? embeddingsNote(data.facts_count, data.embeddings_count) : ''
       const missing = asked && (data.embeddings_count ?? 0) < (data.facts_count ?? 0)
       const created = t('knowledge.backup.statusBackupCreated', { name: data.backup_name })
