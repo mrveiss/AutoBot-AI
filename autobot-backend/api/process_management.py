@@ -9,8 +9,6 @@ Endpoints for spawning background processes, querying their status,
 streaming logs, sending signals, and listing processes per agent.
 """
 
-import asyncio
-import codecs
 import os
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket
@@ -120,7 +118,7 @@ async def get_process_logs(
     log_path = data.get("log_path")
     if not log_path or not os.path.isfile(log_path):
         return PlainTextResponse(content=data.get("log_excerpt") or "", status_code=200)
-    return PlainTextResponse(content=await asyncio.to_thread(_read_log_file, log_path), status_code=200)
+    return PlainTextResponse(content=_read_log_file(log_path), status_code=200)
 
 
 @router.post("/processes/{process_id}/signal", response_model=DataResponse[ProcessSignalData])
@@ -205,24 +203,32 @@ async def stream_process_logs(
         return
     if await enforce_ws_authentication(websocket) is None:
         return
+    import asyncio
+
     await accept_websocket(websocket)
     svc = _get_service()
-    tail, excerpt_sent = _LogTail(), False
+    offset = 0
     try:
         while True:
             data = await svc.get_process_status(process_id)
             if data is None:
                 await websocket.send_json({"error": "Process not found"})
                 break
-            ended = data.get("status") in ("completed", "failed", "timed_out", "cancelled")
             log_path = data.get("log_path")
             if log_path and os.path.isfile(log_path):
-                if added := await asyncio.to_thread(tail.read_added, log_path, ended):
-                    await websocket.send_text(added)
-            elif data.get("log_excerpt") and not excerpt_sent and not tail.position:
+                content = _read_log_file(log_path)
+                if len(content) > offset:
+                    await websocket.send_text(content[offset:])
+                    offset = len(content)
+            elif data.get("log_excerpt") and offset == 0:
                 await websocket.send_text(data["log_excerpt"])
-                excerpt_sent = True
-            if ended:
+                offset = len(data["log_excerpt"])
+            if data.get("status") in (
+                "completed",
+                "failed",
+                "timed_out",
+                "cancelled",
+            ):
                 await websocket.send_json({"done": True, "status": data["status"]})
                 break
             await asyncio.sleep(TimingConstants.SHORT_DELAY)
@@ -236,27 +242,6 @@ async def stream_process_logs(
 
 
 # -- Internal helpers ------------------------------------------------------
-
-
-class _LogTail:
-    """Reads what a log file gained since the last read, for one viewer (#24129)."""
-
-    def __init__(self) -> None:
-        self.position = 0
-        # Keeps the first half of a character that a read cut in two until the other half arrives.
-        self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-
-    def read_added(self, log_path: str, last: bool = False) -> str:
-        """The text added since the last call; on the *last* one a character that stays cut is replaced."""
-        try:
-            with open(log_path, "rb") as fh:
-                fh.seek(self.position)
-                added = fh.read()
-        except OSError as exc:
-            logger.warning("Could not read log file %s: %s", log_path, exc)
-            return ""
-        self.position += len(added)
-        return self._decoder.decode(added, last)
 
 
 def _read_log_file(log_path: str) -> str:
