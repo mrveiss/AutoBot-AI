@@ -897,7 +897,7 @@ class NPUWorkerManager(AsyncInitializable):
             if event_type in _WORKER_FULL_DATA_EVENTS:
                 event_data["worker"] = worker_details.to_event_dict()
 
-            await publish_event("global", f"npu.{event_type}", event_data, persist=PersistStrategy.NONE)
+            await publish_event("global", f"npu.{event_type}", event_data, persist=PersistStrategy.BOTH)
             logger.debug("Emitted event %s for worker %s", event_type, worker_details.config.id)
 
         except Exception as e:
@@ -1089,7 +1089,7 @@ class NPUWorkerManager(AsyncInitializable):
                 "worker_id": worker_id,
                 "data": {"timestamp": utc_timestamp()},
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
     async def test_worker_connection(self, worker_config: NPUWorkerDefinition) -> WorkerTestResult:
