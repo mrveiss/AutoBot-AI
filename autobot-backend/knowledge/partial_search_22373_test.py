@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
@@ -161,6 +161,39 @@ class _TwoRounds:
         return await search_fn("refined"), [{"query": "refined"}]
 
 
+async def _keep_all(found):
+    return found
+
+
+@pytest.mark.asyncio
+async def test_the_refiner_and_its_log_see_only_what_the_caller_may_read(monkeypatch):
+    prompts, log = [], MagicMock()
+
+    async def _answer(_refiner, prompt):
+        prompts.append(prompt)
+        return "RELEVANT: no\nSCORE: 0.1\nREFINED_QUERY: reworded question\nREASON: too little"
+
+    async def _keep_own(found):
+        return [r for r in found if r.metadata["owner"] == "me"]
+
+    monkeypatch.setattr("rlm.rag_refiner.AdaptiveRAGRefiner._call_llm", _answer)
+    monkeypatch.setattr("rlm.rag_refiner.logger", log)
+    scores = {"semantic_score": 0.9, "keyword_score": 0.0, "hybrid_score": 0.6}
+    found = [
+        RankedResult(content=text, metadata={"owner": owner}, relevance_rank=1, source_path="", **scores)
+        for owner, text in (("me", "my entry"), ("other", "hidden entry"))
+    ]
+    optimizer = AdvancedRAGOptimizer()
+    optimizer.advanced_search = AsyncMock(return_value=(found, RAGMetrics()))
+
+    await optimizer.advanced_search_with_refinement("first question", keep=_keep_own)
+
+    assert prompts and all("my entry" in p and "hidden entry" not in p for p in prompts)
+    logged = str(log.mock_calls)
+    assert "RAG refine round" in logged
+    assert not any(text in logged for text in ("hidden entry", "first question", "reworded question"))
+
+
 @pytest.mark.asyncio
 async def test_a_failed_refinement_round_keeps_the_earlier_results(monkeypatch):
     monkeypatch.setattr("rlm.rag_refiner.AdaptiveRAGRefiner", _TwoRounds)
@@ -170,7 +203,7 @@ async def test_a_failed_refinement_round_keeps_the_earlier_results(monkeypatch):
     optimizer = AdvancedRAGOptimizer()
     optimizer.advanced_search = AsyncMock(side_effect=[([first], RAGMetrics()), failure, failure])
 
-    results, metrics, _ = await optimizer.advanced_search_with_refinement("q")
+    results, metrics, _ = await optimizer.advanced_search_with_refinement("q", keep=_keep_all)
 
     assert [r.content for r in results] == ["found first"] and metrics.degraded is True
     assert results[0].metadata[DEGRADED_KEY] is True and first.metadata == {}
