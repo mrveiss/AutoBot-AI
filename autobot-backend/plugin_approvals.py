@@ -13,12 +13,14 @@ removing one each need a durable audit entry naming the actor, as enable and dis
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterable
 from typing import Any
 
 from fastapi import HTTPException, status
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from autobot_shared.principal import resolve_audit_actor_id
 from autobot_shared.redis_client import get_async_redis_client
 from services.audit.taxonomy import AuditAction
@@ -28,8 +30,6 @@ logger = get_logger(__name__)
 
 SYSTEM_ACTOR = "system"
 APPROVAL_REMAINS = "; its stored approval could not be removed and remains"
-#: ``(package, declared)`` already reported as needing a new approval, so a read every few seconds says it once.
-_reported: set[tuple[str, tuple[str, ...]]] = set()
 
 
 def actor_of(user: dict) -> str:
@@ -68,9 +68,14 @@ async def approved_capabilities(plugin_name: str, declared: Iterable[str]) -> li
     record = json.loads(data)
     wanted = sorted(declared)
     if record["declared"] != wanted:
-        if (plugin_name, tuple(wanted)) not in _reported:
-            _reported.add((plugin_name, tuple(wanted)))
-            logger.warning("Package %s declares other capabilities than were approved: approve it anew", plugin_name)
+        # Once per declaration: the packages page reads this every few seconds.
+        log_once(
+            logger,
+            logging.WARNING,
+            f"approval:{plugin_name}:{','.join(wanted)}",
+            "Package %s declares other capabilities than were approved: approve it anew",
+            plugin_name,
+        )
         return []
     return record["approved"]
 

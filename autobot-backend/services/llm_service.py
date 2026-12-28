@@ -47,7 +47,7 @@ from llm_shared.cache import get_llm_cache
 from llm_shared.fallback_chain import get_fallback_chain_manager
 from llm_shared.models import LLMRequest, LLMResponse
 from llm_shared.optimization.prompt_compressor import CompressionConfig, PromptCompressor
-from llm_shared.provider_ownership import held_names
+from llm_shared.provider_ownership import usable_providers
 from llm_shared.rate_limit_backoff import extract_rate_limit_info
 from llm_shared.tiered_routing.base_strategy import RoutingStrategy
 from llm_shared.tiered_routing.registry import get_active_router
@@ -387,12 +387,10 @@ class LLMService(LLMResponseCacheMixin):
 
         Returns a dict of ``{provider_name: [model_id, …]}``.
         """
-
-        held = held_names(self._registry)  # a package that is not enabled offers nothing (#23844)
-        target_names = [provider_name] if provider_name else list(self._registry._providers.keys())
+        providers = usable_providers(self._registry)  # a package that is not enabled offers nothing (#23844)
         results: Dict[str, List[str]] = {}
-        for name in target_names:
-            provider = None if name in held else self._registry._providers.get(name)
+        for name in [provider_name] if provider_name else list(providers):
+            provider = providers.get(name)
             if provider is None:
                 continue
             try:
@@ -718,8 +716,7 @@ class LLMService(LLMResponseCacheMixin):
         Callers in ``api/llm_providers.py`` check ``provider_name in
         llm.provider_routing`` to validate provider existence before testing.
         """
-        held = held_names(self._registry)
-        return {name: provider for name, provider in self._registry._providers.items() if name not in held}
+        return usable_providers(self._registry)
 
     # ------------------------------------------------------------------
     # Provider health check (#3185, ported from LLMInterface._is_provider_healthy)
