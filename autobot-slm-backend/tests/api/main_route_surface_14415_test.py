@@ -18,11 +18,13 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _main_route_surface  # noqa: E402
 from _main_route_surface import (  # noqa: E402
     _all_bypass_calls,
     _app_aliases,
     _app_mounts,
     _decorator_calls,
+    _is_declared,
     _is_gated,
     _main_source,
 )
@@ -75,7 +77,7 @@ def test_a_gated_websocket_route_is_not_reported() -> None:
 def test_a_mount_that_cannot_be_read_is_reported(call: str) -> None:
     """A mount takes no dependencies, so one that passes them must not read as gated."""
     seen, unreadable = _surface(call)
-    assert seen == set() and len(unreadable) == 1
+    assert seen == set() and unreadable
 
 
 @pytest.mark.parametrize(
@@ -95,7 +97,73 @@ def test_a_mount_that_cannot_be_read_is_reported(call: str) -> None:
 def test_a_bare_name_that_may_hold_the_application_is_reported(source: str) -> None:
     """The decision of #14415: a name is skipped only when it is known to be another router."""
     seen, unreadable = _surface(source)
+    assert seen == set() and unreadable
+
+
+def test_the_routers_a_helper_mounts_are_read_with_their_gates() -> None:
+    """``mount_backend_read_routers`` puts three routers on the application outside ``main.py`` (#23533)."""
+    calls, unreadable = _all_bypass_calls(ast.parse(_main_source()))
+    assert unreadable == []
+    helped = {"services_router", "services_read_router", "roles_router"}
+    assert helped <= set(calls) and all(_is_gated(calls[name]) for name in helped)
+
+
+_HELPER_IMPORT = "from api.node_service_mounts import mount_backend_read_routers\n"
+
+
+def _helper_source(monkeypatch, tmp_path, body: str) -> None:
+    (tmp_path / "api").mkdir()
+    helper = f"def mount_backend_read_routers(target, gate):\n    {body}\n"
+    (tmp_path / "api" / "node_service_mounts.py").write_text(helper, encoding="utf-8")
+    monkeypatch.setattr(_main_route_surface, "_BACKEND_ROOT", tmp_path)
+
+
+def test_an_ungated_router_added_inside_a_helper_is_seen(monkeypatch, tmp_path) -> None:
+    _helper_source(monkeypatch, tmp_path, "target.include_router(hidden)")
+    assert _surface(_HELPER_IMPORT + "mount_backend_read_routers(app, _SM)\n") == ({"hidden"}, [])
+
+
+def test_a_helper_that_passes_the_application_on_is_reported(monkeypatch, tmp_path) -> None:
+    _helper_source(monkeypatch, tmp_path, "elsewhere(target)")
+    seen, unreadable = _surface(_HELPER_IMPORT + "mount_backend_read_routers(app, _SM)\n")
     assert seen == set() and len(unreadable) == 1
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from elsewhere import register\nregister(app)\n",
+        "registry.register(app)\n",
+        "from elsewhere import register\nregister(target=app)\n",
+        "other = app\nregister(other)\n",
+        _HELPER_IMPORT + "mount_backend_read_routers(app, [], _SM)\n",
+        "app.get('/x')(hidden)\n",
+        "app.websocket('/ws')(hidden)\n",
+        "add = app.include_router\nadd(hidden)\n",
+        "app.routes.append(hidden)\n",
+        "app.router.routes.append(hidden)\n",
+        "def register(target):\n    elsewhere(target)\nregister(app)\n",
+    ],
+)
+def test_another_way_to_the_application_is_reported(source: str) -> None:
+    assert _surface(source)[1], f"not reported: {source}"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def APIRouter():\n    return app\nsub = APIRouter()\nsub.include_router(hidden)\n",
+        "sub = APIRouter()\nmatch app:\n    case sub:\n        sub.mount('/x', hidden)\n",
+    ],
+)
+def test_a_router_name_that_is_bound_again_is_not_trusted(source: str) -> None:
+    assert _surface(source)[1], f"not reported: {source}"
+
+
+def test_a_name_inside_another_lines_reason_is_not_declared() -> None:
+    declared = '#   root (@app.get("/metrics")) — the metrics banner\n#       metrics for the scraper\n'
+    assert _is_declared("root", declared)
+    assert not _is_declared("metrics", declared)
 
 
 def test_a_router_on_router_include_beside_the_real_main_still_passes() -> None:

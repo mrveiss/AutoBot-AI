@@ -104,8 +104,7 @@ _ARCHIVE_BASENAME_RE = re.compile(r"([^/{}]+)\.tar\.gz$")
 
 
 _COMMAND_MODULES = ("shell", "ansible.builtin.shell", "command", "ansible.builtin.command")
-_JINJA_EXPRESSION_RE = re.compile(r"\{\{.*?\}\}")
-_GIT_ARCHIVE_RE = re.compile(r"\sarchive\s+(?P<tree>.*?)\s+--\s+(?P<paths>[^|>]+)")
+_GIT_ARCHIVE_RE = re.compile(r"^\s*git(?:\s[^|;&]*?)?\sarchive\s+(?P<tree>.*?)\s+--\s+(?P<paths>[^|>]+)")
 _ARCHIVE_OUTPUT_RE = re.compile(r">\s*\S.*?/([^/{}\s]+)\.tar\.gz\s*$")
 _STRIP_COMPONENTS_RE = re.compile(r"--strip-components=(\d+)$")
 
@@ -137,8 +136,8 @@ def _archived_pathspec(task: dict) -> str:
     )
     match = _GIT_ARCHIVE_RE.search(cmd)
     assert match, f"{task.get('name')}: no `git archive <tree> -- <path>` found in {cmd!r}"
-    tree = _JINJA_EXPRESSION_RE.sub("REF", match["tree"])
-    assert ":" not in tree, (
+    # The expression itself is read too: `{{ ref ~ ':sub' }}` gives the same tree.
+    assert ":" not in match["tree"], (
         f"{task.get('name')}: git archive packs the tree {match['tree']!r} -- the <ref>:<path> form drops <path> "
         "from every entry, so the files would not land where the derivation below says"
     )
@@ -190,6 +189,9 @@ def _archive_relative_landing_dir(dest: str, archive_path: str, stripped: int = 
     count eats into the tree's own directories, and nothing lands as a tree."""
     dirs = [tok for tok in archive_path.split() if tok.endswith("/")]
     assert len(dirs) == 1, f"archive path {archive_path!r} must name exactly one directory (plus optional files)"
+    # A directory may be written without its slash, and git packs it all the same: only root-level dotfiles are files.
+    unknown = [tok for tok in archive_path.split() if tok not in dirs and not re.fullmatch(r"\.[\w.-]+", tok)]
+    assert not unknown, f"archive path {archive_path!r}: cannot tell whether {unknown} are files or directories"
     segments = _path_segments(dirs[0])
     assert stripped <= len(
         segments
@@ -214,7 +216,7 @@ def _sync_module_args(task: dict) -> tuple[str, dict]:
     instead of silently reading whatever `dest` key exists."""
     for module in ("unarchive", "ansible.builtin.unarchive"):
         if module in task:
-            return "unarchive", task[module]
+            return "unarchive", {**(task.get("args") or {}), **task[module]}  # Ansible merges a task's `args:`
     for module in ("ansible.posix.synchronize", "synchronize"):
         if module in task:
             return "synchronize", task[module]
@@ -275,8 +277,11 @@ def test_unrecognized_archive_name_fails_loudly() -> None:
 
 
 def _command_spellings(command: str) -> list[dict]:
-    """One archive task per way of writing its command: every module name, as plain text and with `cmd:`."""
-    return [{module: value} for module in _COMMAND_MODULES for value in (command, {"cmd": command})]
+    """One archive task per way of writing its command: every module name, as plain text and with `cmd:`.
+
+    Named here again on purpose: taken from `_COMMAND_MODULES`, a spelling dropped there would drop its own test."""
+    modules = ("shell", "ansible.builtin.shell", "command", "ansible.builtin.command")
+    return [{module: value} for module in modules for value in (command, {"cmd": command})]
 
 
 @pytest.mark.parametrize("task", _command_spellings("git archive HEAD -- widget-src/ | gzip > out/widget.tar.gz"))
@@ -302,6 +307,7 @@ def test_an_archive_task_without_a_command_fails_loudly(task: dict) -> None:
     [
         "git archive HEAD:widget-src -- . | gzip > a",
         "git archive {{ deploy_ref }}:{{ item.path }} -- . | gzip > a",
+        "git archive {{ deploy_ref ~ ':widget-src' }} -- . | gzip > a",
     ],
 )
 def test_a_ref_and_path_tree_is_caught(command: str) -> None:
@@ -313,6 +319,26 @@ def test_a_ref_and_path_tree_is_caught(command: str) -> None:
 def test_an_archive_without_a_pathspec_fails_loudly() -> None:
     with pytest.raises(AssertionError, match="no `git archive"):
         _archived_pathspec({"shell": "git archive HEAD:widget-src | gzip > a"})
+
+
+def test_a_command_that_is_not_git_is_no_archive() -> None:
+    with pytest.raises(AssertionError, match="no `git archive"):
+        _archived_pathspec({"shell": "echo archive HEAD -- widget-src/ | gzip > a"})
+
+
+@pytest.mark.parametrize("extra", ["autobot-backend", "docs/readme.md"])
+def test_a_second_path_that_may_be_a_directory_fails_loudly(extra: str) -> None:
+    with pytest.raises(AssertionError, match="files or directories"):
+        _archive_relative_landing_dir("/opt/autobot/", f"autobot_shared/ {extra}")
+
+
+def test_unpack_options_beside_the_module_are_read() -> None:
+    task = {
+        "name": "Synthetic | Deploy widget",
+        "unarchive": {"src": "{{ deploy_tmp }}/widget.tar.gz", "dest": "/opt/autobot/w/"},
+        "args": {"extra_opts": ["--strip-components=1"]},
+    }
+    assert _actual_sync_dest(task, {"widget": "a/b/"}) == "/opt/autobot/w/b"
 
 
 def test_the_ai_stack_archive_is_read_from_its_own_task() -> None:

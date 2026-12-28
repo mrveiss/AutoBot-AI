@@ -4,8 +4,12 @@
 
 The parser behind ``test_prometheus_scrape_is_unauthenticated_14339.py`` (the
 registry of surfaces left open) and ``main_route_surface_14415_test.py``.
-Every way of adding a route ends in one of four idioms: ``include_router``, a
-route decorator, ``add_*route`` and ``mount``/``host``.
+Four idioms are read: ``include_router``, a route decorator, ``add_*route`` and
+``mount``/``host``. Two more ways in are closed around them: a call that hands
+the application to an imported function is followed into that function
+(``_handed_over``), and any other use of a route-adding attribute of the
+application, such as ``add = app.include_router`` or ``app.routes.append``, is
+reported (``_unread_app_uses``).
 
 What a receiver is (#14415): the application, or a router this module built
 itself with ``APIRouter(...)``. **Every other receiver is reported**, a bare
@@ -40,10 +44,13 @@ _HTTP_VERB_DECORATORS = {
 _ADD_ROUTE_METHODS = {"add_api_route", "add_api_websocket_route", "add_route", "add_websocket_route"}
 #: ``app.<name>(path_or_host, sub_app)``: grafts a whole application.
 _SUB_APP_METHODS = {"mount", "host"}
+_BACKEND_ROOT = Path(__file__).resolve().parents[2]
+#: Imported functions that take the application and put no route on it: they set handlers and middleware.
+_ADDS_NO_ROUTE = {"register_validation_error_handlers", "install_middleware"}
 
 
 def _main_source() -> str:
-    return (Path(__file__).resolve().parents[2] / "main.py").read_text(encoding="utf-8")
+    return (_BACKEND_ROOT / "main.py").read_text(encoding="utf-8")
 
 
 def _main_tree() -> ast.Module:
@@ -81,6 +88,7 @@ def _own_routers(tree: ast.Module) -> frozenset[str]:
     One other binding, such as a parameter, an import or a second assignment,
     and the name may hold the application, so it is not listed.
     """
+    imported = 0  # bindings of the constructor's own name that are FastAPI's; any other may return anything
     bindings: Counter[str] = Counter()
     routers: Counter[str] = Counter()
     for node in ast.walk(tree):
@@ -88,13 +96,19 @@ def _own_routers(tree: ast.Module) -> frozenset[str]:
             bindings[node.id] += 1
         elif isinstance(node, ast.arg):
             bindings[node.arg] += 1
+        elif isinstance(node, ast.ImportFrom) and node.module == "fastapi":
+            imported += sum(alias.name == "APIRouter" and alias.asname is None for alias in node.names)
         elif isinstance(node, ast.alias):
             bindings[(node.asname or node.name).split(".")[0]] += 1
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             bindings[node.name] += 1
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar, ast.ExceptHandler)) and node.name:
+            bindings[node.name] += 1
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
             if ast.unparse(node.value.func).split(".")[-1] == "APIRouter":
                 routers.update(target.id for target in node.targets if isinstance(target, ast.Name))
+    if bindings["APIRouter"] != imported:
+        return frozenset()
     return frozenset(name for name, count in routers.items() if bindings[name] == count)
 
 
@@ -233,7 +247,9 @@ def _record(calls: dict, unparseable: list, idiom: str, name: str, node, lineno:
         )
 
 
-def _app_mounts(tree: ast.Module | None = None) -> tuple[dict[str, ast.Call], list[str]]:
+def _app_mounts(
+    tree: ast.Module | None = None, aliases: frozenset[str] | None = None
+) -> tuple[dict[str, ast.Call], list[str]]:
     """`app.include_router(...)` calls, split into readable and unreadable.
 
     Read structurally rather than executed: importing `main` works from a shell
@@ -260,7 +276,8 @@ def _app_mounts(tree: ast.Module | None = None) -> tuple[dict[str, ast.Call], li
     `_receiver_kind` classifies it (#14366).
     """
     tree = tree if tree is not None else _main_tree()
-    aliases, routers = _app_aliases(tree), _own_routers(tree)
+    aliases = _app_aliases(tree) if aliases is None else aliases
+    routers = _own_routers(tree)
     calls: dict[str, ast.Call] = {}
     unparseable: list[str] = []
     for node in ast.walk(tree):
@@ -391,7 +408,91 @@ def _sub_app_mounts(tree: ast.Module, aliases: frozenset[str]) -> tuple[dict[str
     return {name: node for name, (_, node) in calls.items()}, unparseable
 
 
-def _all_bypass_calls(tree: ast.Module | None = None) -> tuple[dict[str, ast.AST], list[str]]:
+def _unread_app_uses(tree: ast.Module, aliases: frozenset[str]) -> list[str]:
+    """Route-adding attributes of the application used in a way no collector reads.
+
+    The collectors read a call ``app.mount(...)`` and a decorator ``@app.get(...)``. The same attribute kept in
+    a name, passed on, or called outside a decorator (``app.get("/x")(handler)``) adds a route they never see,
+    and so does the route list itself (``app.routes``, ``app.router``).
+    """
+    read: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            read |= {id(deco.func) for deco in node.decorator_list if isinstance(deco, ast.Call)}
+        elif isinstance(node, ast.Call) and getattr(node.func, "attr", "") not in _HTTP_VERB_DECORATORS:
+            read.add(id(node.func))
+    adding = _HTTP_VERB_DECORATORS | _ADD_ROUTE_METHODS | _SUB_APP_METHODS | {"include_router"}
+    return [
+        f"line {node.lineno}: {ast.unparse(node)} used outside a plain call or decorator"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and _is_app_receiver(node.value, aliases)
+        and (node.attr in {"router", "routes"} or (node.attr in adding and id(node) not in read))
+    ]
+
+
+def _imported_function(tree: ast.Module, name: str) -> ast.FunctionDef | None:
+    """The function *name* that *tree* imports from a module of this backend, or None if it cannot be read."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom) or node.level or not node.module:
+            continue
+        original = next((a.name for a in node.names if (a.asname or a.name) == name), None)
+        source = _BACKEND_ROOT / f"{node.module.replace('.', '/')}.py"
+        if original and source.is_file():
+            body = ast.parse(source.read_text(encoding="utf-8")).body
+            return next((f for f in body if isinstance(f, ast.FunctionDef) and f.name == original), None)
+    return None
+
+
+def _is_empty_gate(value: ast.expr) -> bool:
+    """An argument that gates nothing where a helper expects its dependencies."""
+    return not _is_gated(ast.Call(func=ast.Name("f"), args=[], keywords=[ast.keyword("dependencies", value)]))
+
+
+def _read_helper(tree: ast.Module, call: ast.Call, aliases: frozenset[str]) -> tuple[dict[str, ast.AST], list[str]]:
+    """The routes the imported function called by *call* puts on the application it is handed.
+
+    Read only in the one shape ``mount_backend_read_routers`` has: the application is the first argument, and
+    nothing else handed over is an empty gate. The function's own hand-overs are not followed any further; all
+    of this is reported instead.
+    """
+    site = f"line {call.lineno}: {ast.unparse(call)[:80]}"
+    helper = _imported_function(tree, call.func.id) if isinstance(call.func, ast.Name) else None
+    rest = [*call.args[1:], *(kw.value for kw in call.keywords)]
+    readable = helper is not None and helper.args.args and call.args and _is_app_receiver(call.args[0], aliases)
+    if not readable or any(_is_empty_gate(value) or _is_app_receiver(value, aliases) for value in rest):
+        return {}, [f"{site} hands the application to something this check cannot read"]
+    body = ast.Module(body=helper.body, type_ignores=[])
+    # The helper's own parameter is the application there, and main.py's names mean nothing in it.
+    calls, unreadable = _all_bypass_calls(body, frozenset({helper.args.args[0].arg}))
+    return calls, [f"{site}: {problem}" for problem in unreadable]
+
+
+def _handed_over(tree: ast.Module, aliases: frozenset[str]) -> tuple[dict[str, ast.AST], list[str]]:
+    """Routes added by functions the application is handed to; ``main.py`` mounts three routers this way (#23533).
+
+    Every call that takes the application is followed or reported, except the two in ``_ADDS_NO_ROUTE``. One to
+    a function defined in *tree* itself is reported: a parameter is not known to be the application in there.
+    """
+    calls: dict[str, tuple[str, ast.AST]] = {}
+    unreadable: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if not any(_is_app_receiver(value, aliases) for value in [*node.args, *(kw.value for kw in node.keywords)]):
+            continue
+        if isinstance(node.func, ast.Name) and node.func.id in _ADDS_NO_ROUTE:
+            continue
+        found, problems = _read_helper(tree, node, aliases)
+        unreadable += problems
+        for name, call in found.items():
+            _record(calls, unreadable, "include_router", name, call, node.lineno)
+    return {name: node for name, (_, node) in calls.items()}, unreadable
+
+
+def _all_bypass_calls(
+    tree: ast.Module | None = None, aliases: frozenset[str] | None = None
+) -> tuple[dict[str, ast.AST], list[str]]:
     """Every route-adding call in `main.py` that can make a route reachable
     from outside, across all four idioms the registry must see (#14363,
     #14366, #14415): `app.include_router(...)`, `@app.<verb>(...)`,
@@ -404,14 +505,15 @@ def _all_bypass_calls(tree: ast.Module | None = None) -> tuple[dict[str, ast.AST
     one gate, not adding a second one beside it.
     """
     tree = tree if tree is not None else _main_tree()
-    aliases = _app_aliases(tree)
-    router_calls, unparseable = _app_mounts(tree)
+    aliases = _app_aliases(tree) if aliases is None else aliases
+    router_calls, unparseable = _app_mounts(tree, aliases)
     decorator_calls, decorator_unparseable = _decorator_calls(tree, aliases)
     api_route_calls, api_route_unparseable = _add_api_route_calls(tree, aliases)
 
     mounted, mounted_unparseable = _sub_app_mounts(tree, aliases)
+    handed_over, handed_over_unparseable = _handed_over(tree, aliases)
 
-    # NOT `dict.update` across the four. That is the same name-keyed collapse
+    # NOT `dict.update` across them. That is the same name-keyed collapse
     # the collectors themselves had, one layer up: a name registered by two
     # different idioms silently kept the last, and when the colliding name was
     # already on the registry's open list the resulting ungated route passed
@@ -419,11 +521,13 @@ def _all_bypass_calls(tree: ast.Module | None = None) -> tuple[dict[str, ast.AST
     # judged by the same rule wherever it came from.
     calls: dict[str, tuple[str, ast.AST]] = {}
     merged: list[str] = [*unparseable, *decorator_unparseable, *api_route_unparseable, *mounted_unparseable]
+    merged += [*handed_over_unparseable, *_unread_app_uses(tree, aliases)]
     for idiom, source in (
         ("include_router", router_calls),
         ("decorator", decorator_calls),
         ("add_api_route", api_route_calls),
         ("mount", mounted),
+        ("include_router", handed_over),
     ):
         for name, node in source.items():
             _record(calls, merged, idiom, name, node, getattr(node, "lineno", 0))
@@ -466,11 +570,14 @@ def _keywords(call: ast.Call) -> set[str]:
 
 
 def _is_declared(name: str, declared: str) -> bool:
-    """Whether *name* appears in the registry block as a whole word.
+    """Whether *name* has a line of its own in the registry block: the name first, then ``—``, ``-`` or ``(``.
+
+    A name that only occurs in some other line's text is not declared: ``metrics`` stands in the reason given for
+    ``/metrics``, and a sub-application of that name would have passed as declared (#14415).
 
     A function rather than an inline expression so a test can pin the decision
     itself. Inline, reverting this to a substring check went undetected: the
     whole-word test asserted the technique on its own synthetic string and never
     touched the line that actually decides.
     """
-    return bool(re.search(rf"\b{re.escape(name)}\b", declared))
+    return bool(re.search(rf"^\s*#\s*{re.escape(name)}\s*[—(-]", declared, re.MULTILINE))

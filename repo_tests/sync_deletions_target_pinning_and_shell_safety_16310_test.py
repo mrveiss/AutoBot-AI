@@ -398,9 +398,13 @@ def _cleanups_without_a_warning(always_tasks: list[dict]) -> list[str]:
 
     `failed_when: false` hides it, so the result must be registered and read by
     a `debug` task that prints a WARNING when the result carries a `msg` (what
-    a failed module returns; `is failed` is false under `failed_when: false`)."""
+    a failed module returns; `is failed` is false under `failed_when: false`).
+    That must be the whole condition: one more term could keep it from printing."""
     warnings = [
-        str(t) for t in always_tasks if "WARNING" in str(t.get("ansible.builtin.debug")) and ".msg is defined" in str(t)
+        str(t)
+        for t in always_tasks
+        if "WARNING" in str(t.get("ansible.builtin.debug"))
+        and re.fullmatch(r"[\w.]+\.msg is defined", str(t.get("when")))
     ]
     return [
         str(t.get("name"))
@@ -423,6 +427,8 @@ def test_planted_regression_a_silent_cleanup_is_caught() -> None:
     assert _cleanups_without_a_warning([{**cleanup, "register": "_sd_b"}, warning]) == ["planted"]
     never_true = {**warning, "when": "_sd_a is failed"}
     assert _cleanups_without_a_warning([{**cleanup, "register": "_sd_a"}, never_true]) == ["planted"]
+    switched_off = {**warning, "when": "false and _sd_a.msg is defined"}
+    assert _cleanups_without_a_warning([{**cleanup, "register": "_sd_a"}, switched_off]) == ["planted"]
 
 
 # --------------------------------------------------------------------------
