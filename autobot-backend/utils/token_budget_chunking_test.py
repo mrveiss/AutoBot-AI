@@ -5,8 +5,8 @@
 """#14485: the extracted token-budget chunker is byte-identical to the pipeline's algorithm.
 
 The reference below is the pipeline chunker's algorithm, verbatim (as pinned by the #17855
-test), including its offset rule. The same corpus is also run through the live pipeline class
-so the extraction is proven exact against what ships, not only against a copy.
+test), including its offset rule. The same corpus is also run through the live pipeline class,
+which hands its settings to this module and must lose nothing on the way (#22696).
 """
 
 import asyncio

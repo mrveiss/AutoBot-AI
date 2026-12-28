@@ -6,8 +6,8 @@
 
 Owner decision 2026-10-10: the canonical chunker is `SemanticChunkerBase` with its CPU
 (`utils/semantic_chunker.py`) and GPU (`utils/semantic_chunker_gpu.py`) subclasses; both stay.
-The ingest pipeline's token-budget chunker is the second fork: its algorithm now lives in
-`utils/token_budget_chunking.py`, and its class becomes a thin adapter after #17855 merges.
+The ingest pipeline's token-budget chunker was the second fork: its algorithm lives in
+`utils/token_budget_chunking.py`, and its class is a thin adapter over that (#22696).
 
 Two markers, both read from the syntax tree so prose naming them is not a definition:
 a class named `...SemanticChunker` or deriving from `SemanticChunkerBase` outside the
@@ -36,14 +36,9 @@ _BASE = "SemanticChunkerBase"
 _SUFFIX = "SemanticChunker"
 _REGISTRATION = "chunk_text"
 
-#: Dated, issue-tied exemption: the pipeline's chunker class still exists because its file is
-#: owned by an unmerged branch. Not permanent -- `test_the_pending_entry_is_not_stale` fails
-#: the moment the class is gone, and the entry must then be deleted.
-_PENDING_ADAPTER = {
-    "autobot-backend/knowledge/pipeline/extractors/semantic_chunker.py": (
-        "#14485 adapter lands after #17855 merges (2026-10-10)"
-    ),
-}
+#: The pipeline's extractor: a class because the pipeline's registry takes one, with no algorithm
+#: of its own. `test_the_pipeline_adapter_has_no_algorithm_of_its_own` holds it to that.
+_ADAPTER = "autobot-backend/knowledge/pipeline/extractors/semantic_chunker.py"
 
 
 def _base_name(node: ast.expr) -> str:
@@ -185,7 +180,7 @@ def test_the_scan_is_not_vacuous() -> None:
 
 def test_no_second_semantic_chunker_family() -> None:
     classes, _, _ = _scan()
-    allowed = set(_CANONICAL) | set(_PENDING_ADAPTER)
+    allowed = {*_CANONICAL, _ADAPTER}
     forks = {rel: names for rel, names in classes.items() if rel not in allowed}
     assert not forks, (
         f"#14485: chunker classes outside the canonical family: {forks}. Extend "
@@ -199,8 +194,14 @@ def test_exactly_one_chunk_text_extractor_is_registered() -> None:
     assert sum(registrations.values()) == 1, f"#14485: chunk_text registered in {registrations}; expected one"
 
 
-def test_the_pending_entry_is_not_stale() -> None:
-    """Each exempt file must still define the class; once it does not, delete the entry."""
-    classes, _, _ = _scan()
-    stale = [rel for rel in _PENDING_ADAPTER if rel not in classes]
-    assert not stale, f"#14485: {stale} no longer define a chunker class; remove them from _PENDING_ADAPTER"
+def _functions_and_calls(source: str) -> tuple[set[str], set[str]]:
+    """Every function *source* defines, and the plain names it calls."""
+    walked = list(ast.walk(parse_cache.parse(source)))
+    functions = {node.name for node in walked if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    return functions, {_base_name(node.func) for node in walked if isinstance(node, ast.Call)}
+
+
+def test_the_pipeline_adapter_has_no_algorithm_of_its_own() -> None:
+    functions, calls = _functions_and_calls(_read(_ADAPTER))
+    assert functions == {"__init__", "process"}, f"#22696: {_ADAPTER} defines {functions}; the algorithm is not its"
+    assert "chunk_by_token_budget" in calls, f"#22696: {_ADAPTER} no longer uses utils/token_budget_chunking.py"
