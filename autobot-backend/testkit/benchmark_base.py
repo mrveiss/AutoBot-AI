@@ -82,10 +82,10 @@ class BenchmarkTimer:
 
 
 async def _call(func: Callable) -> None:
-    if inspect.iscoroutinefunction(func):
-        await func()
-    else:
-        func()
+    """Run *func*, and what it returns when that is awaitable: ``lambda: operation()`` is no coroutine function."""
+    outcome = func()
+    if inspect.isawaitable(outcome):
+        await outcome
 
 
 def _percentile(sorted_times: list[float], share: float) -> float:
@@ -147,7 +147,7 @@ class BenchmarkRunner:
         teardown: Callable | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> TimingResult:
-        """``run_benchmark`` for callables that may be coroutine functions."""
+        """``run_benchmark`` for callables that may return an awaitable."""
         if setup:
             await _call(setup)
         for _ in range(self.warmup_iterations):
@@ -172,7 +172,9 @@ class BenchmarkRunner:
     def _record(
         self, name: str, times_ms: list[float], error: str | None, metadata: dict[str, Any] | None
     ) -> TimingResult:
-        """Keep and return the statistics of one run; no timed iteration gives zeros."""
+        """Keep and return the statistics of one run; no timed iteration gives zeros and a failed result."""
+        if not times_ms and error is None:
+            error = "no iteration was timed"
         times = sorted(times_ms) or [0.0]
         average = statistics.mean(times)
         result = TimingResult(

@@ -15,7 +15,7 @@ import pytest
 
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.perf_work_budget import recording_work_units
+from autobot_shared.perf_work_budget import assert_within_work_budget, recording_work_units
 from autobot_shared.ssot_config import config
 from constants.api_constants import PATH_API_HEALTH
 from testkit.benchmark_base import BenchmarkRunner, assert_performance
@@ -26,7 +26,8 @@ logger = get_logger(__name__)
 
 # The budgets are work units (`autobot_shared.perf_work_budget`), not milliseconds (#15055). No run has measured these
 # sites yet, because nothing could start the suite before #21680: each figure is the former millisecond ceiling, one
-# unit for one millisecond. Lower them to what the first runs report, with headroom.
+# unit for one millisecond. Lower them to what the first runs report, with headroom. A benchmark that never had a
+# ceiling only checks that the operation succeeds: a budget comes from a measurement, never from a guess.
 
 # Build URLs from centralized configuration
 BASE_URL = config.backend_url
@@ -90,6 +91,7 @@ class TestAPIEndpointBenchmarks:
 
         assert result.passed
         assert_performance(result, budget_units=100.0)
+        assert_within_work_budget(result.p95_time_ms, 200.0, f"{result.name} p95")
 
     @pytest.mark.asyncio
     async def test_chat_endpoint_benchmark(self, runner, mock_httpx_client):

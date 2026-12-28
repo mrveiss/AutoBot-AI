@@ -143,7 +143,9 @@ echo ""
 if [ "$SAVE_RESULTS" = true ]; then
     if [ ! -s "$RESULTS_FILE" ]; then
         echo -e "${RED}Benchmark report generation FAILED - ${RESULTS_FILE} is absent or empty${NC}" >&2
-        exit 1
+        # Pytest's own code says why, e.g. 4 for a usage error; a green run without a report is still a failure.
+        [ "$BENCHMARK_EXIT_CODE" -ne 0 ] || BENCHMARK_EXIT_CODE=1
+        exit "$BENCHMARK_EXIT_CODE"
     fi
     echo -e "${GREEN}Results saved to: ${RESULTS_FILE}${NC}"
 fi
@@ -153,11 +155,10 @@ if [ "$COMPARE_BASELINE" = true ]; then
     BASELINE_FILE="$RESULTS_DIR/baseline.json"
     if [ -f "$BASELINE_FILE" ]; then
         echo -e "${BLUE}Comparing against baseline...${NC}"
-        # Comparison would be done by Python script
         echo -e "${YELLOW}Baseline comparison not yet implemented${NC}"
     else
         echo -e "${YELLOW}No baseline file found at: ${BASELINE_FILE}${NC}"
-        echo -e "To set baseline: cp ${RESULTS_FILE} ${BASELINE_FILE}"
+        echo "A baseline is a file written by BenchmarkRunner.save_results, not the pytest report of this script."
     fi
 fi
 

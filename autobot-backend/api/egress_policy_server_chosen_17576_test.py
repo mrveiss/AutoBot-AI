@@ -196,6 +196,8 @@ async def test_service_monitor_reports_a_refused_target_offline(net):
 
 
 def test_the_backend_origin_the_api_benchmarks_call_is_an_internal_one():
+    from api import api_endpoints_performance_test as benchmarks
     from autobot_shared.ssot_config import config
 
-    assert al.normalize_origin(config.backend_url) in al.static_internal_origins()
+    assert benchmarks.BASE_URL == config.backend_url
+    assert al.normalize_origin(benchmarks.BASE_URL) in al.static_internal_origins()

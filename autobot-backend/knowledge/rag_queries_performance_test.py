@@ -9,7 +9,6 @@ Author: mrveiss
 """
 
 import random
-import time
 
 import pytest
 
@@ -310,8 +309,7 @@ class TestRAGPipelineBenchmarks:
             query = "What is the best approach for performance optimization?"
             [hash(query + str(i)) % 1000 / 1000.0 for i in range(384)]
 
-            # 2. Vector search (simulated - quick sleep for realism)
-            time.sleep(0.001)  # Simulate 1ms DB query
+            # 2. Vector search (simulated without a sleep: a wake-up is no work, so no work unit measures it)
             retrieved_docs = [{"content": f"Doc {i}", "score": 0.9 - i * 0.05} for i in range(5)]
 
             # 3. Reranking (simulated)

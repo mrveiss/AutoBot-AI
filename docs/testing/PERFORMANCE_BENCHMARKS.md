@@ -246,6 +246,10 @@ reports/benchmarks/
 
 ### Result Format
 
+`run_benchmarks.sh` saves the report of `pytest-json-report`: which tests ran, and how they ended. The timings are in
+the format below, which `BenchmarkRunner.save_results` writes and `BenchmarkRunner.load_baselines` reads. The two are
+not interchangeable: `load_baselines` finds no benchmark in a pytest report.
+
 ```json
 {
   "timestamp": "2025-11-16T14:30:00",
@@ -279,14 +283,17 @@ reports/benchmarks/
 ### Running with Pytest
 
 ```bash
-# All benchmarks
-python -m pytest autobot-backend -m performance -v
+# All benchmarks: the three files that run_benchmarks.sh --all runs
+python -m pytest -v \
+  autobot-backend/api/api_endpoints_performance_test.py \
+  autobot-backend/knowledge/rag_queries_performance_test.py \
+  autobot-backend/knowledge/rag_retrieval_precision_test.py
 
 # Specific test
 python -m pytest autobot-backend/api/api_endpoints_performance_test.py::TestAPIEndpointBenchmarks::test_health_endpoint_benchmark -v
 
 # With output capture disabled (see print statements)
-python -m pytest autobot-backend -m performance -s
+python -m pytest autobot-backend/api/api_endpoints_performance_test.py -s
 ```
 
 ### Markers
@@ -354,7 +361,9 @@ jobs:
           python-version: '3.14'
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: >
+          pip install -r requirements.txt -r autobot-backend/requirements.txt -r requirements-ci-test.txt
+          -r autobot-infrastructure/shared/scripts/requirements.txt
 
       - name: Run benchmarks
         run: bash autobot-infrastructure/shared/scripts/run_benchmarks.sh --all

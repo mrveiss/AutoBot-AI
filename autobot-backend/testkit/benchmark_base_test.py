@@ -33,6 +33,21 @@ async def test_a_coroutine_function_is_awaited():
     assert (len(calls), result.iterations) == (4, 3)
 
 
+@pytest.mark.asyncio
+async def test_a_coroutine_from_a_plain_function_is_awaited_too():
+    async def operation() -> None:
+        _boom()
+
+    result = await BenchmarkRunner(warmup_iterations=0).run_async_benchmark("op", lambda: operation(), iterations=3)
+    assert (result.passed, result.error) == (False, "no such document")
+
+
+@pytest.mark.parametrize("iterations", [0, -1])
+def test_a_run_without_an_iteration_does_not_pass(iterations):
+    result = BenchmarkRunner(warmup_iterations=0).run_benchmark("op", lambda: None, iterations=iterations)
+    assert (result.passed, result.error, result.iterations) == (False, "no iteration was timed", 0)
+
+
 def test_a_failure_is_in_the_result_and_in_the_report():
     runner = BenchmarkRunner()
     result = runner.run_benchmark("op", _boom)
