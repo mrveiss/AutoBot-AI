@@ -22,12 +22,6 @@ tts_pip_upgrade_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_UPGRADE_TIMEOUT') | 
 tts_host: "0.0.0.0"
 tts_port: 8083  # Issue #3431: 8082 is WSL2/Hyper-V reserved (Windows NPU worker)
 
-# Model (#10566, #19734): names what the engine runs. Pocket TTS's load_model() takes no model id and
-# loads its own Kyutai checkpoints, so this does not choose a model. It is a label for logs and health,
-# and its namespace decides whether a token is demanded. Without a token the engine falls back to its
-# public weights, so this namespace is not treated as gated.
-tts_model_id: "kyutai/pocket-tts"
-
 # Pre-download the model into tts_models_dir at provision time (#10566) so the
 # built-in voices are available immediately instead of failing on first start
 # ("no speech voices installed"). Non-fatal: when the box has no network or the
@@ -35,7 +29,7 @@ tts_model_id: "kyutai/pocket-tts"
 # the download on its own first start.
 tts_predownload_model: true
 
-# HuggingFace token (required for gated models — the default model IS gated)
+# HuggingFace token (needed for the engine's gated voice-cloning weights)
 tts_hf_token: "{{ vault_hf_token | default('') }}"
 
 # Redis connection

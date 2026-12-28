@@ -374,7 +374,6 @@
     cmd: "{{ tts_install_dir }}/venv/bin/python {{ tts_install_dir }}/predownload-model.py"
   become_user: "{{ tts_user }}"
   environment:
-    TTS_MODEL_ID: "{{ tts_model_id }}"
     TTS_MODELS_DIR: "{{ tts_models_dir }}"
     HF_HOME: "{{ tts_models_dir }}"
     XDG_CACHE_HOME: "{{ tts_models_dir }}"
@@ -400,10 +399,9 @@
 - name: "TTS Worker | Warn when the model could not be pre-downloaded"
   ansible.builtin.debug:
     msg: >-
-      Pocket TTS model '{{ tts_model_id }}' was not pre-downloaded
-      (built-in voices will be unavailable until the worker downloads it on
-      first start). Most common cause: the model is gated and tts_hf_token
-      (vault_hf_token) is not set, or the host has no network access.
+      The Pocket TTS model was not pre-downloaded (built-in voices will be
+      unavailable until the worker downloads it on first start). Most common
+      cause: the host has no network access.
   when:
     - tts_predownload_model | default(true) | bool
     - _tts_predownload.rc | default(0) == 2

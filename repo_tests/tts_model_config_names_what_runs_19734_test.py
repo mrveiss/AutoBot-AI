@@ -1,31 +1,34 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""#19734: the configured TTS model is what the engine runs, and the predownload is not skipped for a token."""
+"""#19734: no setting names a TTS model; the worker names the one the engine loaded."""
 
 from __future__ import annotations
 
 import ast
 import re
+import types
 
 import pytest
-import yaml
 from repo_tests._paths import repo_root
 
+from testkit.tts_worker_template import load_tts_worker_template
 from tools.lint import _parse_cache as parse_cache
 
 _ROLE = "autobot-slm-backend/ansible/roles/tts-worker"
+#: The engine's own weights repository, which no setting chooses.
+_ENGINE_MODEL = "kyutai/pocket-tts"
 
 
 def _read(rel: str) -> str:
     return (repo_root() / _ROLE / rel).read_text(encoding="utf-8")
 
 
-def _default() -> str:
-    return yaml.safe_load(_read("defaults/main.yml"))["tts_model_id"]
-
-
-def test_the_default_is_the_engine_s_own_model() -> None:
-    assert _default().startswith("kyutai/pocket-tts")
+def test_no_setting_names_a_model() -> None:
+    """The engine takes no model id, so a setting that named one would name a model that may not load."""
+    for path in (repo_root() / _ROLE).rglob("*"):
+        if path.is_file() and "__pycache__" not in path.parts:  # bytecode is not the role's text, nor UTF-8
+            text = path.read_text(encoding="utf-8")
+            assert "tts_model_id" not in text and "TTS_MODEL_ID" not in text, path.name
 
 
 @pytest.mark.parametrize(
@@ -35,19 +38,20 @@ def test_the_licence_link_opens_the_model_that_runs(links: str) -> None:
     """The setup wizard asked people to accept the licence of a model the worker never loads (#23921)."""
     text = (repo_root() / links).read_text(encoding="utf-8")
     linked = re.findall(r"https://huggingface\.co/([\w./-]+)", text)
-    assert [page for page in linked if page != "settings/tokens"] == [_default()]
+    assert [page for page in linked if page != "settings/tokens"] == [_ENGINE_MODEL]
 
 
-def test_the_worker_s_fallback_renders_from_the_one_setting() -> None:
-    assert 'os.getenv("TTS_MODEL_ID", "{{ tts_model_id }}")' in _read("templates/tts-worker.py.j2")
+@pytest.mark.parametrize(
+    "cloning, expected", [(True, _ENGINE_MODEL), (False, f"{_ENGINE_MODEL}-without-voice-cloning")]
+)
+def test_the_loaded_model_is_named_from_the_engine_s_own_weights(cloning: bool, expected: str) -> None:
+    config = types.SimpleNamespace(
+        weights_path=f"hf://{_ENGINE_MODEL}/model.safetensors@abc",
+        weights_path_without_voice_cloning=f"hf://{_ENGINE_MODEL}-without-voice-cloning/model.safetensors@abc",
+    )
+    model = types.SimpleNamespace(config=config, has_voice_cloning=cloning)
 
-
-def test_the_default_is_not_treated_as_gated_in_either_place() -> None:
-    for template in ("templates/tts-worker.py.j2", "templates/predownload-model.py.j2"):
-        block = re.search(r"GATED[A-Z_]*\b[^=]*=\s*\((.*?)\)", _read(template), re.S)
-        assert block, f"{template} has no gated-model prefix tuple"
-        prefixes = re.findall(r'"([^"]+)"', block.group(1))
-        assert prefixes and not any(_default().startswith(prefix) for prefix in prefixes), template
+    assert load_tts_worker_template({"_loaded_model_name"})["_loaded_model_name"](model) == expected
 
 
 def _as_python(template: str) -> str:
@@ -91,5 +95,8 @@ def test_the_loader_check_counts_only_an_active_call(source: str, active: bool) 
     assert _calls_load_model(source) is active
 
 
-def test_the_startup_log_labels_the_configured_id_as_configured() -> None:
-    assert "Pocket TTS model loaded (configured TTS_MODEL_ID=%s" in _read("templates/tts-worker.py.j2")
+def test_the_startup_log_and_health_name_the_loaded_model() -> None:
+    worker = _read("templates/tts-worker.py.j2")
+
+    assert '"Pocket TTS model %s loaded' in worker
+    assert '"model": _model_name,' in worker

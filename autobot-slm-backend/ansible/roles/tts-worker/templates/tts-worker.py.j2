@@ -100,6 +100,8 @@ VOICE_IN_USE_CODE = "voice.in_use"
 _hf_auth_ok: bool = True
 _hf_auth_error: Optional[str] = None
 _voice_cloning_loaded: bool = True
+#: The repository the loaded weights came from; ``None`` until a model is loaded (#19734).
+_model_name: Optional[str] = None
 
 
 @asynccontextmanager
@@ -119,15 +121,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="AutoBot TTS Worker", version="2.0.0", lifespan=lifespan)
 
 
-_GATED_MODEL_PREFIXES = (
-    "meta-llama/",
-    "mistralai/",
-    "liquid-ai/",
-    "stabilityai/",
-)
-
 HF_TOKEN: Optional[str] = os.getenv("HF_TOKEN") or os.getenv("HUGGING_FACE_HUB_TOKEN")
-TTS_MODEL_ID: str = os.getenv("TTS_MODEL_ID", "{{ tts_model_id }}")
 
 
 def _check_cache_writable(models_dir: Path) -> None:
@@ -166,29 +160,6 @@ def _check_cache_writable(models_dir: Path) -> None:
             raise SystemExit(1)
 
 
-def _is_gated_model(model_id: str) -> bool:
-    """Return True when model_id belongs to a known gated-model namespace."""
-    return any(model_id.startswith(prefix) for prefix in _GATED_MODEL_PREFIXES)
-
-
-def _warn_missing_token(model_id: str) -> None:
-    """Log a clear warning when HF_TOKEN is absent for a potentially gated model."""
-    if _is_gated_model(model_id):
-        logger.warning(
-            "HF_TOKEN is not set and model '%s' may be gated. "
-            "Set the HF_TOKEN environment variable (via vault_hf_token in Ansible) "
-            "to authenticate with HuggingFace Hub. "
-            "Model download will fail with a 401/403 error if access is restricted.",
-            model_id,
-        )
-    else:
-        logger.info(
-            "HF_TOKEN is not set. Model '%s' will be downloaded without authentication. "
-            "This is fine for public models.",
-            model_id,
-        )
-
-
 def _configure_hf_token() -> None:
     """Authenticate with HuggingFace Hub using HF_TOKEN when present.
 
@@ -210,15 +181,24 @@ def _configure_hf_token() -> None:
             _hf_auth_ok = False
             _hf_auth_error = str(exc)
     else:
-        _warn_missing_token(TTS_MODEL_ID)
-        if _is_gated_model(TTS_MODEL_ID):
-            _hf_auth_ok = False
-            _hf_auth_error = "HF_TOKEN is not set for a gated model"
+        logger.info(
+            "HF_TOKEN is not set: the model is downloaded without authentication, and without the gated "
+            "voice-cloning weights when the model page's terms were not accepted."
+        )
+
+
+def _loaded_model_name(model) -> str:
+    """The repository the loaded weights came from, read from the engine's own configuration (#19734)."""
+    weights = "weights_path" if getattr(model, "has_voice_cloning", True) else "weights_path_without_voice_cloning"
+    source = str(getattr(getattr(model, "config", None), weights, "") or "")
+    if not source.startswith("hf://"):
+        return "pocket-tts"
+    return "/".join(source[len("hf://") :].split("/")[:2])
 
 
 def _load_model():
     """Load Pocket TTS model. Returns (success, error_msg)."""
-    global _model, _voice_cloning_loaded
+    global _model, _voice_cloning_loaded, _model_name
     try:
         _check_cache_writable(MODELS_DIR)
         from pocket_tts import TTSModel
@@ -227,12 +207,12 @@ def _load_model():
         _configure_hf_token()
         _model = TTSModel.load_model()
         # has_voice_cloning is False when pocket_tts could not download the
-        # gated voice-cloning weights and fell back to the public model
-        # (#11718) — this is the real "loaded model != configured model" signal.
+        # gated voice-cloning weights and fell back to the public ones (#11718).
         _voice_cloning_loaded = getattr(_model, "has_voice_cloning", True)
+        _model_name = _loaded_model_name(_model)
         logger.info(
-            "Pocket TTS model loaded (configured TTS_MODEL_ID=%s; sample_rate=%d, voice_cloning=%s)",
-            TTS_MODEL_ID,
+            "Pocket TTS model %s loaded (sample_rate=%d, voice_cloning=%s)",
+            _model_name,
             _model.sample_rate,
             _voice_cloning_loaded,
         )
@@ -243,18 +223,9 @@ def _load_model():
 
 
 def _compute_degraded_state() -> tuple[bool, Optional[str]]:
-    """Return (engine_degraded, reason) — HF auth failure or gated fallback (#11718).
-
-    Degraded when HF authentication failed, or the configured model is gated
-    but the worker fell back to the public (non-voice-cloning) weights.
-    """
+    """Return (engine_degraded, reason): a HuggingFace authentication that failed (#11718)."""
     if not _hf_auth_ok:
         return True, f"HuggingFace authentication failed: {_hf_auth_error}"
-    if _is_gated_model(TTS_MODEL_ID) and not _voice_cloning_loaded:
-        return True, (
-            f"Configured model '{TTS_MODEL_ID}' requires gated voice-cloning "
-            "weights, but the worker fell back to the public model."
-        )
     return False, None
 
 
@@ -603,8 +574,8 @@ async def health() -> JSONResponse:
 
     ``status`` reflects whether the service is up and can serve requests.
     ``engine_degraded`` (#11718) is a separate signal: it is True when HF
-    auth failed or the configured gated model could not be loaded, even
-    though the worker is otherwise healthy (serving the fallback model).
+    auth failed, even though the worker is otherwise healthy. ``model`` names
+    the loaded weights and ``voice_cloning`` says whether they can clone.
     """
     engine_degraded, degraded_reason = _compute_degraded_state()
     payload = {
@@ -613,6 +584,8 @@ async def health() -> JSONResponse:
         "version": "2.0.0",
         "engine": "pocket-tts",
         "model_loaded": _model_loaded,
+        "model": _model_name,
+        "voice_cloning": _voice_cloning_loaded,
         "sample_rate": _model.sample_rate if _model else 0,
         "engine_degraded": engine_degraded,
         "degraded_reason": degraded_reason,
@@ -883,7 +856,6 @@ def main() -> None:
     logger.info("=" * 60)
     logger.info("TTS Worker starting (Pocket TTS)")
     logger.info("Binding to %s:%d", TTS_HOST, TTS_PORT)
-    logger.info("Model ID:   %s", TTS_MODEL_ID)
     logger.info("Voices dir: %s", VOICES_DIR)
     logger.info("Models dir: %s", MODELS_DIR)
     logger.info("HF_TOKEN:   %s", "set" if HF_TOKEN else "NOT SET")
