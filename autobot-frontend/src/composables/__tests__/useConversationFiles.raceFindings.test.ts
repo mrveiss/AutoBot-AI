@@ -217,6 +217,19 @@ describe('a failure after a conversation switch stays out of the new conversatio
     expect(f.error.value).toBeNull()
   })
 
+  it('uploadFiles: the rest of a batch stays in the conversation that started it (#21226)', async () => {
+    const { f, session } = await setup()
+    post.mockImplementation(async () => {
+      session.value = 's2'
+      f.resetForSession()
+      return { success: true }
+    })
+    expect(await f.uploadFiles([new File(['1'], 'one.txt'), new File(['2'], 'two.txt')])).toBe(true)
+    expect(post.mock.calls.map(([url]) => url)).toEqual(Array(2).fill('/api/conversation-files/conversation/s1/upload'))
+    expect(f.uploadProgress.value).toBe(0)
+    expect(f.error.value).toBeNull()
+  })
+
   it('downloadFile: a failure after the switch is not shown in the new conversation', async () => {
     const { f, session } = await setup()
     let fail: (e: unknown) => void = () => {}

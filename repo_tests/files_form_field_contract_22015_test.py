@@ -26,7 +26,7 @@ SUBJECTS = ("backend", "frontend")
 
 _FRONTEND = repo_root() / "autobot-frontend" / "src" / "composables"
 _FILE_BROWSER = _FRONTEND / "file-browser" / "useFileBrowser.ts"
-_CONVERSATION = _FRONTEND / "useConversationFiles.ts"
+_CONVERSATION = _FRONTEND / "useConversationFileUpload.ts"
 
 
 def _body_field_names(router, suffix: str) -> set[str]:
@@ -94,12 +94,12 @@ def test_sibling_form_posts_send_exactly_the_declared_fields(marker, suffix):
 def test_conversation_upload_sends_the_declared_file_field():
     from api.conversation_files import router
 
-    sent = _literal_appends(_section_of_send_upload(_CONVERSATION.read_text(encoding="utf-8")))
+    sent = _literal_appends(_section_of_post_file(_CONVERSATION.read_text(encoding="utf-8")))
     declared = _body_field_names(router, "/upload")
     assert sent and sent <= declared, f"sends {sorted(sent)}, route declares {sorted(declared)}"
     assert "file" in sent
 
 
-def _section_of_send_upload(source: str) -> str:
-    start = source.index("const postEach")
-    return source[start : source.index("const uploadFiles", start)]
+def _section_of_post_file(source: str) -> str:
+    start = source.index("async function postFile")
+    return source[start : source.index("async function postEach", start)]
