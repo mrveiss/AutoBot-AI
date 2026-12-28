@@ -29,5 +29,7 @@ def refusal_without_code_source(executor: Any, fallback: Path, playbook_name: st
         f"Cannot run {playbook_name}: the code_source checkout is missing, and running from the deployed "
         "copy could read stale files. Run install.sh on this host, which creates code_source, then try again."
     )
+    if not fallback.is_dir():  # #14574: neither place exists, so name both
+        message += f" Tried {executor._code_source_ansible_dir()} and {fallback}; neither exists."
     logger.error(message)
     return {"success": False, "output": message, "returncode": -1, "timed_out": False}

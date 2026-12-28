@@ -17,6 +17,7 @@ import os
 import stat
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -413,6 +414,8 @@ def _run_enrollment(deployment, monkeypatch, tmp_path, returncode: int, deploy: 
     svc = deployment.DeploymentService()
     (tmp_path / "playbooks").mkdir()
     (tmp_path / deployment._ENROLLMENT_PLAYBOOK).write_text("---\n", encoding="utf-8")
+    (tmp_path / "inventory" / "group_vars").mkdir(parents=True)  # the role deploy links it (#15348)
+    (tmp_path / "inventory" / "group_vars" / "all.yml").write_text("---\n", encoding="utf-8")
     (tmp_path / "deploy.yml").write_text("---\n", encoding="utf-8")
     svc.ansible_dir = tmp_path
 
@@ -425,7 +428,8 @@ def _run_enrollment(deployment, monkeypatch, tmp_path, returncode: int, deploy: 
     monkeypatch.setattr(deployment.asyncio, "create_subprocess_exec", fake_exec)
     try:
         if deploy:
-            asyncio.run(svc._execute_ansible_playbook("h", ["r"], "u", 22, ssh_password=_SECRET))
+            node = SimpleNamespace(ip_address="h", roles=[], detected_roles=[])
+            asyncio.run(svc._execute_ansible_playbook(node, ["r"], "u", 22, ssh_password=_SECRET))
         else:
             asyncio.run(svc._execute_enrollment_playbook("h", "n1", "u", 22, ssh_password=_SECRET))
     except RuntimeError:
