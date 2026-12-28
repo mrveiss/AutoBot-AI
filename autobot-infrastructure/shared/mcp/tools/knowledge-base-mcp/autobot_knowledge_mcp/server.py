@@ -18,7 +18,7 @@ Usage:
 Configuration (environment variables):
     AUTOBOT_BACKEND_HOST: Backend API host (default: 127.0.0.1)
     AUTOBOT_BACKEND_PORT: Backend API port (default: 8001)
-    AUTOBOT_KB_TIMEOUT: Request timeout in seconds (default: 30)
+    AUTOBOT_KB_TIMEOUT: Request timeout in seconds, 1 to 300 (default: 30)
 """
 
 import asyncio
@@ -28,11 +28,10 @@ import sys
 from typing import Any
 
 import httpx
-from pydantic import BaseModel, Field
-
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
-from mcp.types import TextContent, Tool
+from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, TextContent, Tool
+from pydantic import BaseModel, Field
 
 # Configure logging to stderr (stdout is for MCP protocol)
 logging.basicConfig(
@@ -42,10 +41,29 @@ logging.basicConfig(
 )
 logger = logging.getLogger("autobot-knowledge-mcp")
 
+
+def _timeout_seconds(raw: str | None, default: int = 30, lowest: int = 1, highest: int = 300) -> int:
+    """The request timeout from its environment variable; a value that cannot be read must not stop the server.
+
+    A copy on purpose (#15709): this package is installed on its own, without the platform's ``autobot_shared``
+    and its ``env_int_clamped``. Default and range are those of ``AUTOBOT_KB_TIMEOUT`` in the platform's registry.
+    """
+    if not (raw or "").strip():
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning("AUTOBOT_KB_TIMEOUT is not a whole number; using %d seconds", default)
+        return default
+    if not lowest <= value <= highest:
+        logger.warning("AUTOBOT_KB_TIMEOUT is outside %d to %d seconds; using the nearest limit", lowest, highest)
+    return min(max(value, lowest), highest)
+
+
 # Configuration from environment
 BACKEND_HOST = os.getenv("AUTOBOT_BACKEND_HOST") or "127.0.0.1"  # blank means unset, as .env.base ships it
 BACKEND_PORT = os.getenv("AUTOBOT_BACKEND_PORT", "8001")
-KB_TIMEOUT = int(os.getenv("AUTOBOT_KB_TIMEOUT", "30"))
+KB_TIMEOUT = _timeout_seconds(os.getenv("AUTOBOT_KB_TIMEOUT"))
 BASE_URL = f"http://{BACKEND_HOST}:{BACKEND_PORT}/api/knowledge"
 
 
@@ -92,48 +110,37 @@ class KnowledgeBaseMCPServer:
 
     def __init__(self):
         """Initialize the MCP server."""
-        self.server = Server("autobot-knowledge-base")
+        self.server = Server(
+            "autobot-knowledge-base", on_list_tools=self._on_list_tools, on_call_tool=self._on_call_tool
+        )
         self.http_client: httpx.AsyncClient | None = None
-        self._setup_handlers()
 
-    def _setup_handlers(self):
-        """Set up MCP request handlers."""
-
-        @self.server.list_tools()
-        async def list_tools() -> list[Tool]:
-            """Return the list of available tools."""
-            return [
+    async def _on_list_tools(self, _context: Any, _params: Any) -> ListToolsResult:
+        """Answer ``tools/list``."""
+        return ListToolsResult(
+            tools=[
                 self._get_search_knowledge_tool(),
                 self._get_add_knowledge_tool(),
                 self._get_knowledge_stats_tool(),
                 self._get_summarize_topic_tool(),
                 self._get_vector_search_tool(),
             ]
+        )
 
-        @self.server.call_tool()
-        async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
-            """Handle tool calls."""
-            try:
-                return await self._dispatch_tool_call(name, arguments)
-            except httpx.RequestError as e:
-                logger.error("HTTP request failed: %s", e)
-                return [
-                    TextContent(
-                        type="text",
-                        text=f"Error: Failed to connect to AutoBot backend at {BASE_URL}. Is it running?",
-                    )
-                ]
-            except Exception as e:
-                logger.error("Tool execution failed: %s", e)
-                return [
-                    TextContent(
-                        type="text",
-                        text=f"Error executing {name}: {str(e)}",
-                    )
-                ]
+    async def _on_call_tool(self, _context: Any, params: CallToolRequestParams) -> CallToolResult:
+        """Answer ``tools/call``; a failure is marked as one, so the client need not read it out of the text."""
+        try:
+            return CallToolResult(content=await self._dispatch_tool_call(params.name, params.arguments or {}))
+        except httpx.RequestError as e:
+            logger.error("HTTP request failed: %s", e)
+            text = f"Error: Failed to connect to AutoBot backend at {BASE_URL}. Is it running?"
+        except Exception as e:
+            logger.error("Tool execution failed: %s", e)
+            text = f"Error executing {params.name}: {str(e)}"
+        return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
 
     async def _dispatch_tool_call(self, name: str, arguments: dict[str, Any]) -> list[TextContent]:
-        """Dispatch tool call to appropriate handler. Helper for _setup_handlers (Issue #665)."""
+        """Dispatch tool call to appropriate handler. Issue #665."""
         handlers = {
             "search_knowledge": self._search_knowledge,
             "add_knowledge": self._add_knowledge,
@@ -147,7 +154,7 @@ class KnowledgeBaseMCPServer:
         return await handler(arguments)
 
     def _get_search_knowledge_tool(self) -> Tool:
-        """Return search_knowledge Tool definition. Helper for _setup_handlers (Issue #665)."""
+        """Return search_knowledge Tool definition. Issue #665."""
         return Tool(
             name="search_knowledge",
             description=(
@@ -183,7 +190,7 @@ class KnowledgeBaseMCPServer:
         )
 
     def _get_add_knowledge_tool(self) -> Tool:
-        """Return add_knowledge Tool definition. Helper for _setup_handlers (Issue #665)."""
+        """Return add_knowledge Tool definition. Issue #665."""
         return Tool(
             name="add_knowledge",
             description=(
@@ -214,7 +221,7 @@ class KnowledgeBaseMCPServer:
         )
 
     def _get_knowledge_stats_tool(self) -> Tool:
-        """Return knowledge_stats Tool definition. Helper for _setup_handlers (Issue #665)."""
+        """Return knowledge_stats Tool definition. Issue #665."""
         return Tool(
             name="knowledge_stats",
             description=(
@@ -234,7 +241,7 @@ class KnowledgeBaseMCPServer:
         )
 
     def _get_summarize_topic_tool(self) -> Tool:
-        """Return summarize_topic Tool definition. Helper for _setup_handlers (Issue #665)."""
+        """Return summarize_topic Tool definition. Issue #665."""
         return Tool(
             name="summarize_topic",
             description=(
@@ -259,7 +266,7 @@ class KnowledgeBaseMCPServer:
         )
 
     def _get_vector_search_tool(self) -> Tool:
-        """Return vector_search Tool definition. Helper for _setup_handlers (Issue #665)."""
+        """Return vector_search Tool definition. Issue #665."""
         return Tool(
             name="vector_search",
             description=(
@@ -311,12 +318,7 @@ class KnowledgeBaseMCPServer:
         data = response.json()
 
         if not data.get("success"):
-            return [
-                TextContent(
-                    type="text",
-                    text=f"Search failed: {data.get('error', 'Unknown error')}",
-                )
-            ]
+            raise RuntimeError(f"Search failed: {data.get('error', 'Unknown error')}")
 
         results = data.get("results", [])
         if not results:
@@ -358,16 +360,11 @@ class KnowledgeBaseMCPServer:
             return [
                 TextContent(
                     type="text",
-                    text=f"Successfully added document to knowledge base.\nDocument ID: {doc_id}",
+                    text=f"{data.get('message') or 'Document added successfully'}.\nDocument ID: {doc_id}",
                 )
             ]
         else:
-            return [
-                TextContent(
-                    type="text",
-                    text=f"Failed to add document: {data.get('error', 'Unknown error')}",
-                )
-            ]
+            raise RuntimeError(f"Failed to add document: {data.get('error', 'Unknown error')}")
 
     async def _knowledge_stats(self, arguments: dict[str, Any]) -> list[TextContent]:
         """Get knowledge base statistics."""
@@ -382,12 +379,7 @@ class KnowledgeBaseMCPServer:
         data = response.json()
 
         if not data.get("success"):
-            return [
-                TextContent(
-                    type="text",
-                    text=f"Failed to get stats: {data.get('error', 'Unknown error')}",
-                )
-            ]
+            raise RuntimeError(f"Failed to get stats: {data.get('error', 'Unknown error')}")
 
         stats = data.get("stats", {})
         lines = ["**Knowledge Base Statistics**\n"]
@@ -412,12 +404,7 @@ class KnowledgeBaseMCPServer:
         data = response.json()
 
         if not data.get("success"):
-            return [
-                TextContent(
-                    type="text",
-                    text=f"Failed to summarize: {data.get('error', 'Unknown error')}",
-                )
-            ]
+            raise RuntimeError(f"Failed to summarize: {data.get('error', 'Unknown error')}")
 
         summary = data.get("summary", "No summary available")
         source_count = data.get("source_count", 0)
@@ -431,7 +418,9 @@ class KnowledgeBaseMCPServer:
 
     async def _vector_search(self, arguments: dict[str, Any]) -> list[TextContent]:
         """Perform vector similarity search."""
-        query = arguments.get("query", "")
+        query = arguments.get("query")
+        if not query:
+            raise ValueError("vector_search needs a query")
         top_k = arguments.get("top_k", 10)
         threshold = arguments.get("threshold", 0.7)
 
@@ -449,12 +438,7 @@ class KnowledgeBaseMCPServer:
         data = response.json()
 
         if not data.get("success"):
-            return [
-                TextContent(
-                    type="text",
-                    text=f"Vector search failed: {data.get('error', 'Unknown error')}",
-                )
-            ]
+            raise RuntimeError(f"Vector search failed: {data.get('error', 'Unknown error')}")
 
         results = data.get("results", [])
         if not results:

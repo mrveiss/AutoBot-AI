@@ -519,7 +519,7 @@ async def _event_is_for_user(event_data: dict, current_user_id: str, owner_cache
     Issue #14814 made ``/ws`` delivery additive so several clients could receive
     events. That fixed delivery but widened an existing leak: this endpoint has
     no channel scoping, so every connected client would otherwise see every
-    ``PersistStrategy.NONE`` event, including other users' sessions.
+    ``PersistStrategy.BOTH`` event, including other users' sessions.
 
     Scoping rules, in order:
 
