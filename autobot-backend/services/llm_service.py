@@ -579,7 +579,7 @@ class LLMService(LLMResponseCacheMixin):
         await self._switch.clear()
 
     async def get_active_provider(self) -> Dict[str, Any]:
-        """``{"active_provider", "switched", "switch_error"}`` as default requests are served now."""
+        """Who serves a default request now (switch, else registry), not the panel's selection (#18216)."""
         return await active_provider(self._switch, self._registry)
 
     async def _route(
