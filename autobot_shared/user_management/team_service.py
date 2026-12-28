@@ -155,6 +155,7 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
         effective_owner = owner_id or self.context.user_id
         if effective_owner:
             await self.add_member(team.id, effective_owner, role=self.ROLE_OWNER)
+        await self.session.refresh(team, ["memberships"])  # read before the owner's was added (#24086)
 
         await self._log_team_creation(team, name, is_default, effective_owner)
         logger.info("Created team: %s (id=%s)", name, team.id)
@@ -375,7 +376,7 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
             role: Membership role (owner, admin, member)
 
         Returns:
-            Created TeamMembership instance
+            Created TeamMembership instance, with its user
 
         Raises:
             TeamNotFoundError: If team not found
@@ -394,6 +395,7 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
             details={"user_id": str(user_id), "role": role},
         )
 
+        await self.session.refresh(membership, ["user"])  # the caller answers with it (#24086)
         logger.info("Added user %s to team %s with role %s", user_id, team_id, role)
         return membership
 
@@ -491,15 +493,7 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
         new_role: str,
     ) -> TeamMembership:
         """
-        Change a member's role in a team.
-
-        Args:
-            team_id: Team ID
-            user_id: User ID
-            new_role: New role
-
-        Returns:
-            Updated TeamMembership instance
+        Change a member's role in a team. Returns the membership with its user.
 
         Raises:
             MembershipError: If invalid role or operation not allowed
@@ -519,6 +513,7 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
         await self.session.flush()
 
         await self._log_role_change(team_id, user_id, old_role, new_role)
+        await self.session.refresh(membership, ["user"])  # the caller answers with it (#24086)
         return membership
 
     async def get_team_members(

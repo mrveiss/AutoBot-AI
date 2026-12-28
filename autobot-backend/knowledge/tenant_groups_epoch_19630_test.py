@@ -98,6 +98,7 @@ def _session(with_commit_scope: bool = True) -> MagicMock:
     session = MagicMock()
     session.info = {POST_COMMIT_CALLBACKS: []} if with_commit_scope else {}
     session.flush = AsyncMock()
+    session.refresh = AsyncMock()
     session.delete = AsyncMock()
     return session
 
