@@ -85,7 +85,8 @@ def test_a_human_upload_is_charged_to_the_uploader_as_before(small):
 def test_a_row_stored_before_the_column_is_still_charged_to_its_uploaded_by(small):
     _upload(small, "a.txt", b"u" * 20)
     conn = sqlite3.connect(small.db)
-    conn.execute("UPDATE conversation_files SET quota_owner = NULL")  # what a pre-#20678 row looks like
+    # what a pre-#20678 row looks like: no quota_owner, and the writer stored by name (by id since #22338)
+    conn.execute("UPDATE conversation_files SET quota_owner = NULL, uploaded_by = 'alice'")
     conn.commit()
     conn.close()
     assert _upload(small, "b.txt", b"v").status_code == 413
