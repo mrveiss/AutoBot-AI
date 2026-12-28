@@ -601,7 +601,7 @@ def test_ldap_login_success_writes_audit_log():
 
     login_data = MagicMock()
     login_data.username = "ldapuser"
-    login_data.password = "secret"  # nosec B106
+    login_data.password = "secret"  # nosec B106  # test value
     login_data.provider_id = fake_provider_id
 
     response = MagicMock()
@@ -642,7 +642,7 @@ def test_ldap_login_failure_writes_audit_log():
 
     login_data = MagicMock()
     login_data.username = "ldapuser"
-    login_data.password = "wrongpass"  # nosec B106
+    login_data.password = "wrongpass"  # nosec B106  # test value
     login_data.provider_id = fake_provider_id
 
     response = MagicMock()
@@ -751,7 +751,7 @@ def test_ldap_login_succeeds_even_when_audit_db_fails():
 
     login_data = MagicMock()
     login_data.username = "ldapuser"
-    login_data.password = "secret"  # nosec B106
+    login_data.password = "secret"  # nosec B106  # test value
     login_data.provider_id = fake_provider_id
 
     response = MagicMock()
