@@ -124,6 +124,7 @@ async def test_a_write_to_a_parent_or_one_that_cannot_be_checked_is_refused(sess
         (CHILD, PARENT, False),
         (CHILD, SIBLING, False),
         (CHILD, LOOP_A, False),
+        (LOOP_A, LOOP_B, False),
         (GRANDPARENT, DELETED, False),
         (GRANDPARENT, ORPHAN, False),
         (DELETED, ORPHAN, False),

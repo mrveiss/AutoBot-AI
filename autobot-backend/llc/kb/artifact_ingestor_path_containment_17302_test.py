@@ -236,16 +236,17 @@ async def test_a_refusal_is_a_clean_skip_not_a_swallowed_exception(
 async def test_the_file_is_read_outside_the_event_loop(llc_root: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A large file on slow storage must not hold up everything else on the loop (#24064)."""
     product_file = _plant(llc_root / _COMPANY / "notes.md", "text\n")
-    readers: List[int] = []
-    read = artifact_ingestor._read_product_file  # opens and reads, so its thread is the thread of both
+    seen: List[tuple] = []
+    for name in ("_contained_storage_path", "_read_product_file"):  # the check, and the function around both
 
-    def spy(path: str) -> str:
-        readers.append(threading.get_ident())
-        return read(path)
+        def spy(*args, _name=name, _real=getattr(artifact_ingestor, name)):
+            seen.append((_name, threading.get_ident()))
+            return _real(*args)
 
-    monkeypatch.setattr(artifact_ingestor, "_read_product_file", spy)
+        monkeypatch.setattr(artifact_ingestor, name, spy)
     assert await ArtifactIngestor()._resolve_text(_Product(str(product_file))) == "text\n"
-    assert readers and threading.get_ident() not in readers
+    assert [name for name, _ in seen] == ["_read_product_file", "_contained_storage_path"]
+    assert threading.get_ident() not in {thread for _, thread in seen}
 
 
 @pytest.mark.asyncio

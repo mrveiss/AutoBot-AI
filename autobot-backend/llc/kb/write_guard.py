@@ -91,18 +91,18 @@ async def assert_not_writing_to_ancestor_kb(
 async def is_company_below(company_id: str, other_id: str) -> bool:
     """Whether *other_id* is a living company below *company_id*: the module's rule for the Knowledge base (#24050).
 
-    Walks up from *other_id*. An id or a company that cannot be read is a no.
+    Walks up from *other_id* to the top. An id or a company on the way that cannot be read is a no, and so are
+    companies that are each other's parents: nothing says which of them is above.
     """
+    chain: list[uuid.UUID] = []
     try:
         company, current = _company_uuid(company_id), _company_uuid(other_id)
         async with get_async_session_factory()() as session:
-            seen: set[uuid.UUID] = set()
-            while current is not None and current not in seen:
-                seen.add(current)
+            while current is not None:
+                if current in chain:
+                    return False
+                chain.append(current)
                 current = await _parent_company(session, current)
-                if current is not None and current == company:
-                    await _parent_company(session, company)  # the caller's own company must be a living one too
-                    return True
     except HTTPException:
         return False
-    return False
+    return company in chain[1:]
