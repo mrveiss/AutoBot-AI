@@ -128,7 +128,7 @@ def test_my_teams_stays_open_to_a_logged_in_member():
     response = _client(_MEMBER, team_service=service).get("/user-management/teams/my-teams")
     assert response.status_code == 200, response.text
     assert response.json() == []
-    service.get_user_teams.assert_awaited_once_with(_CALLER)
+    service.get_user_teams.assert_awaited_once_with(_CALLER, with_memberships=True)
 
 
 def _refuse_login():

@@ -318,7 +318,7 @@ class StartupCoordinator:
 
                 env, cwd = self._get_component_env_and_cwd(component)
 
-                process = subprocess.Popen(  # nosec B603 -- fixed argv from this module, no shell (#19496)
+                process = subprocess.Popen(  # nosec B603  # fixed argv from this module, no shell (#19496)
                     component.start_command,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
