@@ -66,9 +66,9 @@ class ConversationHandlerMixin:
     _redis_retry_at: float = 0.0  # monotonic time before which a missing client is not asked for again
 
     async def _chat_redis(self):
-        """The chat Redis client, re-acquired when init found none (Redis disabled or down); may be None.
+        """The chat Redis client, re-acquired when init found none (breaker open or Redis down); may be None.
 
-        The accessor is not cheap while Redis is disabled (it logs per call) or down with the breaker still closed
+        The accessor is not cheap with the breaker open (it logs per call) or Redis down and the breaker still closed
         (it tries a connect), so after a None the next ask waits ``REDIS_REACQUIRE_INTERVAL_S`` (#23287).
         """
         if self.redis_client is not None:

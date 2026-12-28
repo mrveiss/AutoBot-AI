@@ -22,12 +22,10 @@ def _source(source_id, clone_path):
 
 @pytest.fixture(autouse=True)
 def _no_redis(monkeypatch):
-    """Redis disabled by config: the only case where the claim is process-local (enabled but unreachable is
-    CONTENDED, #22435, and would skip every source); no test needs a live one."""
-    monkeypatch.setattr("api.codebase_analytics.index_dedup.config.redis.enabled", False)
+    """No test needs a live Redis: the acquire is answered here, and the rest of the claim runs without a client."""
+    monkeypatch.setattr("api.codebase_analytics.index_dedup._try_set", AsyncMock(return_value=True))
     monkeypatch.setattr("api.codebase_analytics.index_dedup.get_async_redis_client", AsyncMock(return_value=None))
     monkeypatch.setattr("api.codebase_analytics.index_dedup._running", {})
-    monkeypatch.setattr("api.codebase_analytics.index_dedup._local_only", {})
 
 
 @pytest.fixture

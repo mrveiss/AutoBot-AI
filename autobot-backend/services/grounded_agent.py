@@ -547,7 +547,7 @@ Format as JSON array of objects with fields: claim_text, subject, predicate, obj
         logger.info("Resolving conflict %s to fact %s", conflict_id, chosen_fact_id)
 
         # Store resolution in Redis. get_async_redis_client is typed
-        # Redis | None (None when Redis is disabled or the circuit breaker is
+        # Redis | None (None when the circuit breaker is
         # open) — a human's resolution must never be silently dropped, so fail
         # explicitly instead of crashing with AttributeError on None (#11834).
         redis = await get_async_redis_client()

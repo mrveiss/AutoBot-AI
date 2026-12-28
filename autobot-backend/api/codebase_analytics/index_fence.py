@@ -30,7 +30,6 @@ from typing import Any
 from api.codebase_analytics.index_dedup import (
     OWNER_GUARD_LUA,
     claim_redis,
-    holds_local_claim,
     inflight_key,
     owner_keys,
     run_ownership,
@@ -168,7 +167,6 @@ class InflightWrite:
     claim while any mark is live, so a replacement cannot start before this write has landed (or its process died,
     when the mark lapses with it). Renewal stops after ``INFLIGHT_MAX_S`` so a hung write cannot refuse the source for
     ever: a write still running past that may land after a replacement claims (accepted residual, warned about).
-    With no Redis the claim is process-local and there is nothing shared to mark.
     """
 
     def __init__(self, key: str, task_id: str, lost: type[Exception] = IndexLeaseLost) -> None:
@@ -178,8 +176,6 @@ class InflightWrite:
         self._renewer: asyncio.Task | None = None
 
     async def __aenter__(self) -> "InflightWrite":
-        if holds_local_claim(self.key, self.task_id):
-            return self
         self._redis = await claim_redis(self.key)
         if self._redis is None:
             raise self._refuse("Redis is unavailable, ownership cannot be confirmed", confirmed=False)

@@ -235,8 +235,8 @@ class QuotaHeadroomStore:
     async def _get_redis(self):
         """The shared async Redis client, or raise if there is none to use.
 
-        ``get_async_redis_client()`` returns ``None`` when Redis is disabled
-        or its circuit breaker is open -- not an exception. Raising here
+        ``get_async_redis_client()`` returns ``None`` when its circuit
+        breaker is open -- not an exception. Raising here
         instead of returning ``None`` gives every caller one fallback path:
         without this, ``record``/``get``/``all_entries`` would each need
         their own ``if redis is None`` branch, or hit an AttributeError from

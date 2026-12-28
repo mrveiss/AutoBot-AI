@@ -50,7 +50,11 @@ _UNREADABLE = (OSError, ValueError, RecursionError, yaml.YAMLError)
 
 
 class RulesetUnavailable(Exception):
-    """The base ruleset is missing, unreadable or not a ruleset."""
+    """A ruleset is missing, unreadable or not a ruleset; ``reason`` is the kind, with no file content."""
+
+    def __init__(self, message: str, reason: str) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 def base_ruleset_path(root: Path | None = None) -> Path:
@@ -89,10 +93,11 @@ def read_rules(path: Path) -> Dict[str, List[Dict[str, Any]]]:
     try:
         data = _load(path)
     except _UNREADABLE as exc:
-        raise RulesetUnavailable(f"cannot read {path}: {type(exc).__name__}") from exc
+        kind = type(exc).__name__
+        raise RulesetUnavailable(f"cannot read {path}: {kind}", kind) from exc
     defaults = data.get("default_rules") if isinstance(data, dict) else None
     if not isinstance(defaults, dict) or not isinstance(defaults.get("deny"), list):
-        raise RulesetUnavailable(f"{path} has no default_rules.deny list")
+        raise RulesetUnavailable(f"{path} has no default_rules.deny list", "no_deny_list")
     return {
         "allow": _reviewed_only(_entries(defaults, "allow", path), path),
         "ask": _entries(defaults, "ask", path),
@@ -104,7 +109,7 @@ def _entries(defaults: Dict[str, Any], action: str, path: Path) -> List[Dict[str
     """The entries under *action*; one malformed entry makes the whole ruleset unavailable."""
     entries = defaults.get(action, [])
     if not isinstance(entries, list) or not all(_is_rule(entry) for entry in entries):
-        raise RulesetUnavailable(f"{path} has a malformed default_rules.{action} entry")
+        raise RulesetUnavailable(f"{path} has a malformed default_rules.{action} entry", "malformed_rule")
     return entries
 
 

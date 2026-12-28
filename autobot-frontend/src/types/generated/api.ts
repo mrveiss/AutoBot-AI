@@ -67806,6 +67806,8 @@ export interface components {
             rules_count: {
                 [key: string]: unknown;
             };
+            /** Extra Rules Error */
+            extra_rules_error?: string | null;
         } & {
             [key: string]: unknown;
         };

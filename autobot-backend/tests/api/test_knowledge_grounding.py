@@ -389,8 +389,8 @@ async def test_resolve_conflict_success(grounded_agent):
 async def test_resolve_conflict_redis_unavailable_raises(grounded_agent):
     """Redis down must raise, never silently drop a human's resolution (#11834).
 
-    get_async_redis_client is typed Redis | None — None when Redis is disabled
-    or the circuit breaker is open.
+    get_async_redis_client is typed Redis | None — None when the circuit
+    breaker is open.
     """
     from unittest.mock import patch
 

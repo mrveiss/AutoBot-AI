@@ -8,6 +8,7 @@ from datetime import date, timedelta
 
 from autobot_shared import env_drift_detector as det
 from autobot_shared import env_unknown_keys as unknown
+from autobot_shared import ssot_config
 
 DECLARED = {"AUTOBOT_REDIS_HOST", "AUTOBOT_BACKEND_PORT", "AUTOBOT_SSH_USER"}
 #: Enough names that the detector is not asserting against its own fixtures.
@@ -84,3 +85,17 @@ def test_a_retired_key_warns_and_is_never_refused_while_an_unknown_key_still_is(
     env_file.write_text(f"{retired}=/x\n", encoding="utf-8")
     only_retired = det.check_env_drift(str(env_file))
     assert only_retired.retired_keys == [retired] and not only_retired.refused
+
+
+def test_an_old_env_file_with_the_retired_redis_switch_still_starts(tmp_path, monkeypatch) -> None:
+    """#23734: the settings load, the key is reported as retired, and the refuse policy lets it through."""
+    env_file = tmp_path / ".env"
+    env_file.write_text("AUTOBOT_REDIS_ENABLED=false\n", encoding="utf-8")
+    monkeypatch.setenv("AUTOBOT_REDIS_ENABLED", "false")
+    monkeypatch.setattr(det, "resolve_policy", lambda: unknown.POLICY_REFUSE)
+
+    report = det.check_env_drift(str(env_file))
+
+    assert report.retired_keys == ["AUTOBOT_REDIS_ENABLED"] and not report.refused
+    assert "AUTOBOT_REDIS_ENABLED" not in unknown.declared_env_names()
+    assert not hasattr(ssot_config.RedisConfig(_env_file=str(env_file)), "enabled")

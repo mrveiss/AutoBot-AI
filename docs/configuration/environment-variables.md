@@ -75,7 +75,8 @@ Proactive per-provider token-bucket rate limiter (Redis-backed, shared across al
 |----------|---------|-------------|
 | `AUTOBOT_REDIS_HOST` | `localhost` | Redis server host |
 | `AUTOBOT_REDIS_PORT` | `6379` | Redis server port |
-| `AUTOBOT_REDIS_ENABLED` | `false` | Enable Redis for memory storage |
+
+Redis is a required service and has no on/off switch: `AUTOBOT_REDIS_ENABLED` is retired (#23734). A `.env` that still carries it starts and logs a warning; remove the line.
 
 ## Chat Configuration
 
@@ -185,9 +186,8 @@ export AUTOBOT_BACKEND_API_ENDPOINT="http://localhost:8002"
 export VITE_API_BASE_URL="http://localhost:8002"
 ```
 
-### Enable Redis
+### Point at a Redis server
 ```bash
-export AUTOBOT_REDIS_ENABLED=true
 export AUTOBOT_REDIS_HOST="redis.example.com"
 export AUTOBOT_REDIS_PORT=6380
 ```

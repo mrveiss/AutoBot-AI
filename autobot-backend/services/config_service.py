@@ -194,7 +194,6 @@ class ConfigService:
                 "collection_name": get("memory.chromadb.collection_name", "autobot_memory"),
             },
             "redis": {
-                "enabled": get("memory.redis.enabled", False),
                 "host": get("memory.redis.host", default_redis_host),
                 "port": get("memory.redis.port", default_redis_port),
             },

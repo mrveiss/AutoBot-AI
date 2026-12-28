@@ -18,7 +18,7 @@ def require_redis_client(database: RedisDatabase | str = "main", decode_response
     """Return a sync client for *database*, or raise ``ConnectionError`` if there is none.
 
     For callers that cannot run without Redis (scripts, health checks): ``get_redis_client``
-    returns ``None`` when Redis is disabled or the circuit is open, which would otherwise surface
+    returns ``None`` when the circuit is open or it cannot connect, which would otherwise surface
     as an ``AttributeError`` at the first command. Sync only; there is deliberately no
     ``async_client`` parameter.
     """

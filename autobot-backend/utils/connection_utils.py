@@ -249,7 +249,7 @@ class ConnectionTester:
         Issue #665: Extracted from test_redis_connection to reduce function length.
 
         Returns:
-            Tuple of (redis_host, redis_port, error_response or None)
+            Tuple of (redis_host, redis_port)
         """
         # Check task_transport config (backwards compatibility)
         task_transport_config = config_manager.get("task_transport", {})
@@ -258,25 +258,15 @@ class ConnectionTester:
             redis_config = task_transport_config.get("redis", {})
             host = redis_config.get("host", _ssot_config.vm.redis)
             port = redis_config.get("port", _ssot_config.port.redis)
-            return host, port, None
+            return host, port
 
         # Check memory.redis config (current structure)
         memory_config = config_manager.get("memory", {})
         redis_config = memory_config.get("redis", {})
 
-        if not redis_config.get("enabled", False):
-            return (
-                None,
-                None,
-                {
-                    "status": "not_configured",
-                    "message": "Redis is not enabled in memory configuration",
-                },
-            )
-
         host = redis_config.get("host", _ssot_config.vm.redis)
         port = redis_config.get("port", _ssot_config.port.redis)
-        return host, port, None
+        return host, port
 
     @staticmethod
     def test_redis_connection() -> Metadata:
@@ -287,9 +277,7 @@ class ConnectionTester:
         """
         try:
             # Issue #665: Use helper for config loading
-            redis_host, redis_port, error = ConnectionTester._get_redis_config_values()
-            if error:
-                return error
+            redis_host, redis_port = ConnectionTester._get_redis_config_values()
 
             if not redis_host or not redis_port:
                 return {

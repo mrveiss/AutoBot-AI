@@ -121,7 +121,7 @@ class TestVerifyTaskOwner:
         """#17060: the scenario in the issue title, mocked where production breaks.
 
         A real outage does NOT raise. `get_async_redis_client` returns None when
-        Redis is disabled or the circuit breaker is open, and `redis_get` turns
+        the circuit breaker is open, and `redis_get` turns
         that into the same None it returns for a missing key. The first version of
         this fix caught `Exception` and was verified with a test that RAISED from
         `redis_get` -- a path production never takes. Green suite, live hole.

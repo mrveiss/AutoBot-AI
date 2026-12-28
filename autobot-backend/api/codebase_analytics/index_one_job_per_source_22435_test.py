@@ -42,7 +42,6 @@ async def started(monkeypatch):
     redis = fakeredis.FakeAsyncRedis(server=fakeredis.FakeServer(), decode_responses=True)  # the production default
     monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=redis))
     monkeypatch.setattr(index_dedup, "_running", {})
-    monkeypatch.setattr(index_dedup, "_local_only", {})
     monkeypatch.setattr(index_dedup, "_local_tasks", {})
     monkeypatch.setattr(index_dedup, "_keepalives", {})
     states = {}  # task id -> the task state Redis holds; absent = not saved yet
@@ -353,14 +352,6 @@ async def test_a_contended_set_with_no_holder_to_name_is_never_a_claim(started, 
     monkeypatch.setattr(indexing, "INDEX_CONTENDED_RETRY_S", 0)
     answer = await indexing.start_or_queue_index("atlas", "/clone/atlas")
     assert (answer["status"], answer["task_id"]) == ("contended", None) and not started.launched
-
-
-@pytest.mark.asyncio
-async def test_redis_disabled_by_config_still_claims_in_process(started, monkeypatch):
-    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
-    monkeypatch.setattr(index_dedup.config.redis, "enabled", False)
-    assert await index_dedup.claim_run("source:atlas", "t1") is None
-    assert await index_dedup.claim_run("source:atlas", "t2") == "t1"
 
 
 @pytest.mark.asyncio

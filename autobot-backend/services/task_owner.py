@@ -47,7 +47,7 @@ def _key(task_id: str) -> str:
 #: recorded". #17060: this is the whole fix. ``redis_get`` returns ``None`` for
 #: BOTH -- ``autobot_shared/redis_client.py:471-474`` acquires a client and
 #: returns ``None`` when there is none, and ``get_async_redis_client`` itself
-#: returns ``None`` when Redis is disabled or the circuit breaker is open. It
+#: returns ``None`` when the circuit breaker is open. It
 #: does not raise. So an outage is indistinguishable from an unowned task at that
 #: wrapper, in the direction that GRANTS access -- and an ``except`` block around
 #: it never runs, which is how a fail-closed fix and a green test suite coexisted

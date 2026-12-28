@@ -276,7 +276,7 @@ def _reject_duplicate_ids(layout: DashboardLayout) -> None:
 
 
 async def _layout_store():
-    """The Redis client that holds layouts; 503 when Redis is disabled or its breaker is open."""
+    """The Redis client that holds layouts; 503 when there is none (breaker open)."""
     client = await get_async_redis_client(database=RedisDatabase.MAIN)
     if client is None:
         logger.warning("Dashboard layout store unavailable: no Redis client")

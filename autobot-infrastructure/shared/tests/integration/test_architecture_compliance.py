@@ -270,7 +270,7 @@ class TestRedisConnection:
         failure names which one broke:
 
         1. ``get_redis_client()`` returns a client at all. It is documented to return
-           ``None`` when Redis is disabled or the connection fails inside the manager,
+           ``None`` when the circuit is open or the connection fails inside the manager,
            and the old body would have raised ``AttributeError`` on that path rather
            than reporting it.
         2. The pool's host and port are the ones ``config_manager`` declares,
@@ -299,7 +299,7 @@ class TestRedisConnection:
             # Use canonical get_redis_client() pattern for consistency
             client = get_redis_client(async_client=False, database="main")
             assert client is not None, (
-                "get_redis_client(database='main') returned None — Redis is disabled, "
+                "get_redis_client(database='main') returned None — the circuit is open, "
                 "or the connection failed inside the canonical accessor"
             )
 

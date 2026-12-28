@@ -92,7 +92,7 @@ export interface MemorySettings {
   short_term: { enabled: boolean; duration_minutes: number }
   vector_storage: { enabled: boolean; update_frequency_days: number }
   chromadb: { enabled: boolean; path: string; collection_name: string }
-  redis: { enabled: boolean; host: string; port: number }
+  redis: { host: string; port: number }
 }
 
 export interface DeveloperSettings {

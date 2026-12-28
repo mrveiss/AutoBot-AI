@@ -206,7 +206,6 @@ def _validate_types(self) -> List[ValidationResult]:
         "backend.server_port": int,
         "backend.timeout": int,
         "backend.streaming": bool,
-        "memory.redis.enabled": bool,
         "memory.redis.port": int,
         # ... more specs
     }

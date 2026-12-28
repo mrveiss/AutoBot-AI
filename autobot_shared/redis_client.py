@@ -223,7 +223,7 @@ def get_redis_client(
         Union[redis.Redis, async_redis.Redis, None]:
             - redis.Redis: Synchronous client (if async_client=False)
             - async_redis.Redis: Async client coroutine (if async_client=True)
-            - None: If Redis is disabled or connection fails
+            - None: If the circuit breaker is open or the connection fails
 
     Examples:
         Basic usage (backward compatible - existing code works unchanged):
@@ -311,8 +311,8 @@ async def get_async_redis_client(
     ``decode_responses=None`` keeps the YAML setting; ``False`` returns a bytes client (#18553, #14187).
 
     Returns:
-        redis.asyncio.Redis instance on success, or None if Redis is disabled
-        or the circuit breaker is open.
+        redis.asyncio.Redis instance on success, or None if the circuit breaker
+        is open.
     """
     return await _get_connection_manager().get_async_client(database, decode_responses)
 
