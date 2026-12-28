@@ -1893,15 +1893,13 @@ async def _init_plugin_manager(app: FastAPI) -> None:
         # separates it from an empty tree) is observable on app.state instead of discarded with the manager.
         app.state.plugin_manager = plugin_manager
         await start_plugin_manager(plugin_manager)  # #17421: a gate failure retries in the background
-        # #13677: the load tally, not just per-plugin statuses. A status map
-        # nobody totals is why 0-of-7 read the same as "no plugins installed".
+        # #13677: the load tally too; statuses nobody totals made 0-of-7 read the same as "no plugins installed".
         logger.info(
             "PluginManager started — %s | %s", plugin_manager.get_load_report(), plugin_manager.get_plugin_status()
         )
     except Exception as pm_err:
         logger.warning("Plugin manager startup failed (non-critical): %s", pm_err, exc_info=True)
-        # Report the tally here too: this is the crashed-discovery path, and it
-        # is the only place `completed=False` can be seen.
+        # Report the tally here too: only this crashed-discovery path can show `completed=False`.
         manager = getattr(app.state, "plugin_manager", None)
         if manager is not None:
             logger.warning("PluginManager load report after failure: %s", manager.get_load_report())

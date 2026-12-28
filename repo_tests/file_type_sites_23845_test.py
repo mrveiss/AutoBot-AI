@@ -15,8 +15,11 @@ import ast
 from pathlib import Path
 
 from repo_tests._paths import repo_root
+from repo_tests._reach import declare
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOTS = ("autobot-backend", "autobot_shared")
 
@@ -39,16 +42,27 @@ REASONS: dict[str, str] = {
 }
 
 
-def _production(root: Path) -> list[Path]:
-    return sorted(
-        path
-        for top in _ROOTS
-        for path in (root / top).rglob("*.py")
-        if not {"tests", "__pycache__", "venv", ".venv", "node_modules"} & set(path.parts)
-        and not path.name.endswith("_test.py")
-        and not path.name.startswith("test_")
-        and path.name != "conftest.py"
-    )
+def _production(root: Path) -> list[str]:
+    """Tracked non-test python. An empty enumeration is REACH's to refuse, not an exception."""
+    try:
+        tracked = tracked_paths(root, *_ROOTS)
+    except EmptyEnumeration:
+        return []
+    return [
+        relative
+        for relative in tracked
+        if relative.endswith(".py") and not is_test_filename(relative) and "tests" not in relative.split("/")
+    ]
+
+
+REACH = declare(
+    "file-type-sites-23845",
+    discover=_production,
+    what="non-test python source",
+    roots=_ROOTS,
+    growth=300,
+    floor=3844,  # mid-window: population 3994, window (3694, 3994); pins until it lands (#19676)
+)
 
 
 def writes_the_literal(source: str) -> bool:
@@ -59,9 +73,9 @@ def writes_the_literal(source: str) -> bool:
 def test_every_docx_literal_is_classified() -> None:
     root = repo_root()
     found = {
-        path.relative_to(root).as_posix()
-        for path in _production(root)
-        if ".docx" in (text := path.read_text(encoding="utf-8")) and writes_the_literal(text)
+        relative
+        for relative in REACH.examined(root)
+        if ".docx" in (text := (root / relative).read_text(encoding="utf-8")) and writes_the_literal(text)
     }
 
     assert found - set(REASONS) == set(), "ask file_type_registry, or add the file with its reason"

@@ -359,11 +359,8 @@ async def _run_sync_background(connector_id: str, incremental: bool) -> None:
         sync_result = None
 
     if sync_result is not None and await record_last_sync(instance, _connector_key(connector_id), sync_result):
-
         completed_at = sync_result.completed_at
-        duration_seconds = None
-        if completed_at is not None:
-            duration_seconds = (completed_at - sync_result.started_at).total_seconds()
+        duration_seconds = (completed_at - sync_result.started_at).total_seconds() if completed_at else None
         history_entry = {
             "connector_id": connector_id,
             "started_at": sync_result.started_at.isoformat(),
