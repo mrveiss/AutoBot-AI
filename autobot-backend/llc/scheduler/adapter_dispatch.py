@@ -128,7 +128,7 @@ async def _run_to_completion(
         raise
     finally:
         if key_record is not None:
-            await _revoke_run_key(agent_id, key_record.id, company_id or None)
+            await _revoke_run_key(agent_id, key_record.id, company_id)
 
 
 async def _dispatch_registry_adapter(adapter: Any, agent: Dict[str, Any], context: Dict[str, Any]) -> Optional[str]:

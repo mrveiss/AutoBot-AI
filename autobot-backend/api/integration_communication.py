@@ -25,6 +25,7 @@ from api.schemas_workflows import (
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from integrations.base import IntegrationConfig, IntegrationHealth
 from integrations.communication_integration import (
     DiscordIntegration,
@@ -323,7 +324,7 @@ async def send_webhook_message(
         result = await integration.execute_action("send_message", params)
         return result
     except Exception as exc:
-        logger.exception("Failed to send webhook message")
+        logger.error("Failed to send webhook message: %s", describe_failure(exc))  # the address holds a token
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Internal server error",

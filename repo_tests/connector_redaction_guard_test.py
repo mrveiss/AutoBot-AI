@@ -19,7 +19,7 @@ external_adapter.py's message-stream handler and web_crawler.py's
 batch-result handler both bypass _process_change but still call
 _ingest_content directly; and audio_connector's separate API bypass
 (api/knowledge.py's _ingest_audio_source) calls fetch_content directly but
-stores through _store_fact_in_kb, which also calls kb.store_fact. Every
+stores through _store_entry_of_caller, which also ends in kb.store_fact. Every
 connector is case (a): already covered, nothing left to fix in connector
 code. This guard is what's left: proof that stays true, so a 12th connector
 -- or a "cheaper" write path added to an existing one -- can't quietly stop
@@ -189,17 +189,17 @@ def test_the_audio_api_bypass_also_reaches_store_fact():
     api/knowledge.py's _ingest_audio_source, bypassing _process_change (and
     therefore the class-hierarchy sweep above) entirely -- a separate call
     site the class sweep cannot see, so it needs its own explicit check.
-    Stores via _store_fact_in_kb, not _ingest_content -- a different name,
+    Stores via _store_entry_of_caller (#24013), not _ingest_content -- a different name,
     same destination (kb.store_fact), verified as a real call chain, not
     just a string both functions happen to contain.
     """
     from api.knowledge import _ingest_audio_source
 
     bypass_source = inspect.getsource(_ingest_audio_source)
-    assert "_store_fact_in_kb(" in bypass_source, (
+    assert "_store_entry_of_caller(" in bypass_source, (
         "_ingest_audio_source (api/knowledge.py) calls AudioConnector.fetch_content directly, "
         "bypassing AbstractConnector._ingest_content's chokepoint -- it must still reach "
-        "kb.store_fact through _store_fact_in_kb, which this source no longer calls (#16985)."
+        "kb.store_fact through _store_entry_of_caller, which this source no longer calls (#16985)."
     )
 
     for link, needle in _audio_sink_chain():
@@ -210,19 +210,24 @@ def test_the_audio_api_bypass_also_reaches_store_fact():
 
 
 def _audio_sink_chain() -> list[tuple[str, tuple[str, str]]]:
-    """(link name, (its source, the call the next link needs)) for _store_fact_in_kb -> store_fact.
+    """(link name, (its source, the call the next link needs)) for _store_entry_of_caller -> store_fact.
 
-    _store_fact_in_kb -> ingest_in_kb -> kb.add_document -> ingest_document -> kb._add_document_internal
-    -> kb.store_fact -> sanitize_fact_content (the redaction). Every link is read from source.
+    _store_entry_of_caller -> _store_fact_in_kb -> ingest_whole_in_kb -> ingest_in_kb -> kb.add_document
+    -> ingest_document -> kb._add_document_internal -> kb.store_fact -> sanitize_fact_content (the redaction).
+    Every link is read from source.
     """
-    from api.knowledge import _store_fact_in_kb
+    from api.knowledge import _store_entry_of_caller, _store_fact_in_kb
     from knowledge.document_ingest import ingest_document
     from knowledge.documents import DocumentsMixin
     from knowledge.facts import FactsMixin
-    from knowledge.kb_ingest_result import ingest_in_kb
+    from knowledge.kb_ingest_result import ingest_in_kb, ingest_whole_in_kb
 
-    first = ("_store_fact_in_kb", (inspect.getsource(_store_fact_in_kb), "ingest_in_kb("))
-    return [first] + _chain_links(ingest_in_kb, ingest_document, DocumentsMixin, FactsMixin)
+    first = [
+        ("_store_entry_of_caller", (inspect.getsource(_store_entry_of_caller), "_store_fact_in_kb(")),
+        ("_store_fact_in_kb", (inspect.getsource(_store_fact_in_kb), "ingest_whole_in_kb(")),
+        ("ingest_whole_in_kb", (inspect.getsource(ingest_whole_in_kb), "await ingest_in_kb(")),
+    ]
+    return first + _chain_links(ingest_in_kb, ingest_document, DocumentsMixin, FactsMixin)
 
 
 def _chain_links(store_fn, ingest_fn, documents_cls, facts_cls):
@@ -265,4 +270,4 @@ def test_negative_control_a_bypass_helper_that_skips_store_fact_is_caught():
         return content_result.content  # never reaches store_fact
 
     source = inspect.getsource(_fake_bypass_helper)
-    assert "_store_fact_in_kb(" not in source, "negative control itself contains a _store_fact_in_kb(...) call"
+    assert "_store_entry_of_caller(" not in source, "the negative control itself makes the call"
