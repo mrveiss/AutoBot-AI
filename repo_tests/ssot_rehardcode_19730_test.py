@@ -90,7 +90,6 @@ DISTINCT_ARGUMENTS: dict[str, tuple[int, str]] = {
     "autobot-slm-backend/services/sync_orchestrator.py::timeout=120": (2, _COMMAND),
     "autobot_shared/circuit_breaker.py::failure_threshold=3": (1, "a demo decorator, not the LLM breaker"),
     # Stored under a key or attribute, or fallen back to (#23747).
-    "autobot-backend/api/api_benchmarks.py::log_level='INFO'": (1, "a sample payload to serialise, not a setting"),
     "autobot-backend/api/sequential_thinking_mcp.py::default='default'": (1, "a session id, not a permission mode"),
     "autobot-backend/api/structured_thinking_mcp.py::default='default'": (3, "a session id, not a permission mode"),
     "autobot-backend/api/vnc_mcp.py::default='default'": (1, "a session id, not a permission mode"),
