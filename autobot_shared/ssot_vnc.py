@@ -4,9 +4,9 @@
 # Author: mrveiss
 """What a VNC server of this project accepts as a login: one home for every place that starts one (#13148).
 
-Python reads ``config.misc.vnc_security_types``; shell scripts get the same setting from
-``autobot-infrastructure/shared/scripts/lib/ssot-config.sh``, and the Ansible role ``vnc`` reads it on the control
-node. ``repo_tests/vnc_one_home_13148_test.py`` holds the copies of the default together.
+Python reads ``config.misc.vnc_login_methods``. Shell scripts call ``ssot_vnc_security_types`` of
+``autobot-infrastructure/shared/scripts/lib/ssot-config.sh``. The Ansible role ``vnc`` reads the setting on the control
+node and checks it there. ``repo_tests/vnc_one_home_13148_test.py`` holds the copies of the default together.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ _PROXY_LOGIN = "VncAuth"
 
 
 class VncSettings(BaseSettings):
-    """The ``config.misc.vnc_security_types`` field."""
+    """The setting as it was given, and ``config.misc.vnc_login_methods``, the checked list a server is started with."""
 
     #: TigerVNC's ``-SecurityTypes``: ``TLSVnc`` is the same password inside an encrypted connection.
     vnc_security_types: str = Field(default="VncAuth,TLSVnc", alias="AUTOBOT_VNC_SECURITY_TYPES")
@@ -31,10 +31,14 @@ class VncSettings(BaseSettings):
         blank = isinstance(value, str) and not value.strip()
         return cls.model_fields["vnc_security_types"].default if blank else value
 
-    @field_validator("vnc_security_types")
-    @classmethod
-    def _asks_for_a_password(cls, value: str) -> str:
-        """Refuse a list that lets anybody in (``None``, ``TLSNone``, ``X509None``) or locks the proxy out."""
+    @property
+    def vnc_login_methods(self) -> str:
+        """The list; ``ValueError`` if it lets anybody in (``None``, ``TLSNone``, ``X509None``) or locks the proxy out.
+
+        Checked where a server is started, not when the settings load: a typo here must not keep the backend or the
+        SLM from starting.
+        """
+        value = self.vnc_security_types
         types = value.split(",")
         if _PROXY_LOGIN not in types or any(not name.isalnum() or name.lower().endswith("none") for name in types):
             raise ValueError(

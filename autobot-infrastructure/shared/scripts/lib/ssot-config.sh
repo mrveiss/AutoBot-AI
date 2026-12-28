@@ -284,18 +284,24 @@ fi
 : "${AUTOBOT_VNC_SERVER_HOST:=${AUTOBOT_BACKEND_HOST}}"
 : "${AUTOBOT_VNC_SERVER_PORT:=5901}"
 # Login methods of a VNC server (TigerVNC -SecurityTypes); home: autobot_shared/ssot_vnc.py (#13148).
+# Only spaces count as unset, as they do there.
+if [[ "${AUTOBOT_VNC_SECURITY_TYPES:-}" != *[![:space:]]* ]]; then AUTOBOT_VNC_SECURITY_TYPES=""; fi
 : "${AUTOBOT_VNC_SECURITY_TYPES:=VncAuth,TLSVnc}"
-# The same rule as there: VncAuth is named, and no method that asks for no password (None, TLSNone, X509None).
-case ",${AUTOBOT_VNC_SECURITY_TYPES}," in
-    *[Nn][Oo][Nn][Ee],* | *[!A-Za-z0-9,]*) _vnc_types_ok=false ;;
-    *,VncAuth,*) _vnc_types_ok=true ;;
-    *) _vnc_types_ok=false ;;
-esac
-if [ "$_vnc_types_ok" = false ]; then
+
+# ssot_vnc_security_types -- print the list for the script that is about to start a VNC server, or fail. The same rule
+# as config.misc.vnc_login_methods: VncAuth is named, and no method that asks for no password (None, TLSNone,
+# X509None). A function, so that a wrong value stops the scripts that start a server and none of the others.
+ssot_vnc_security_types() {
+    case ",${AUTOBOT_VNC_SECURITY_TYPES}," in
+        *[Nn][Oo][Nn][Ee],* | *[!A-Za-z0-9,]* | *,,*) ;;
+        *,VncAuth,*)
+            printf '%s\n' "${AUTOBOT_VNC_SECURITY_TYPES}"
+            return 0
+            ;;
+    esac
     echo "FATAL: AUTOBOT_VNC_SECURITY_TYPES must name VncAuth and no type without a password, got '${AUTOBOT_VNC_SECURITY_TYPES}'" >&2
-    return 1 2>/dev/null || exit 1
-fi
-unset _vnc_types_ok
+    return 1
+}
 
 # NodeSource: the base URL and the Node major each have one home (#19662). The major is
 # the repo-root .nvmrc; a checkout that does not ship it leaves NODE_MAJOR unset and the

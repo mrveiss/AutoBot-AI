@@ -124,7 +124,7 @@ def start_vnc_server() -> Dict[str, str]:
                 "-localhost",
                 "no",
                 "-SecurityTypes",
-                config.misc.vnc_security_types,
+                config.misc.vnc_login_methods,
                 "-rfbport",
                 str(config.port.vnc_server),
                 "-geometry",

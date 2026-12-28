@@ -227,9 +227,9 @@ register_env_var(
         type=str,
         default="VncAuth,TLSVnc",
         description=(
-            "Login methods a VNC server is started with (TigerVNC -SecurityTypes; config.misc.vnc_security_types). "
-            "It must name VncAuth and no method without a password. The Ansible role vnc adds X509Vnc, because it "
-            "installs the certificate that needs."
+            "Login methods a VNC server is started with (TigerVNC -SecurityTypes; config.misc.vnc_login_methods). "
+            "It must name VncAuth and no method without a password, or no server is started. "
+            "The Ansible role vnc adds X509Vnc, because it installs the certificate that needs."
         ),
         component="desktop",
     )

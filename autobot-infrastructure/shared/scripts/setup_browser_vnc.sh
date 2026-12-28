@@ -67,9 +67,10 @@ echo "  Cleanup complete"
 
 # Step 4: Start VNC server with password auth
 echo "[4/7] Starting VNC server on display :1 (VncAuth)..."
+VNC_SECURITY_TYPES="$(ssot_vnc_security_types)" || exit 1  # #13148
 run_on_browser_vm "/usr/bin/vncserver :1 \
     -localhost no \
-    -SecurityTypes ${AUTOBOT_VNC_SECURITY_TYPES} \
+    -SecurityTypes ${VNC_SECURITY_TYPES} \
     -rfbport ${AUTOBOT_VNC_SERVER_PORT} \
     -geometry 1920x1080 \
     -depth 24"

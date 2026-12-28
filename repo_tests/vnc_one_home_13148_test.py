@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import re
 
+import jinja2
 import pytest
-from pydantic import ValidationError
+import yaml
 from repo_tests._paths import repo_root
 
 from autobot_shared.ssot_vnc import VncSettings
@@ -26,16 +27,16 @@ _SCRIPTS = "autobot-infrastructure/shared/scripts"
 _DEFAULT = VncSettings.model_fields["vnc_security_types"].default
 #: Every file that starts a VNC server or configures one, and how the login methods stand there.
 _STARTS = {
-    "autobot-backend/api/vnc_manager.py": "config.misc.vnc_security_types",
-    f"{_SCRIPTS}/setup_browser_vnc.sh": "-SecurityTypes ${AUTOBOT_VNC_SECURITY_TYPES} ",
-    f"{_SCRIPTS}/utilities/start-isolated-vnc.sh": "-SecurityTypes ${AUTOBOT_VNC_SECURITY_TYPES} ",
-    f"{_SCRIPTS}/utilities/fix-vnc-desktop.sh": "-SecurityTypes ${AUTOBOT_VNC_SECURITY_TYPES} ",
-    f"{_SCRIPTS}/infrastructure/deploy_browser_vnc_services.sh": "-SecurityTypes ${AUTOBOT_VNC_SECURITY_TYPES}|",
+    "autobot-backend/api/vnc_manager.py": "config.misc.vnc_login_methods",
+    f"{_SCRIPTS}/setup_browser_vnc.sh": "-SecurityTypes ${VNC_SECURITY_TYPES} ",
+    f"{_SCRIPTS}/utilities/start-isolated-vnc.sh": "-SecurityTypes ${VNC_SECURITY_TYPES} ",
+    f"{_SCRIPTS}/utilities/fix-vnc-desktop.sh": "-SecurityTypes ${VNC_SECURITY_TYPES} ",
+    f"{_SCRIPTS}/infrastructure/deploy_browser_vnc_services.sh": "-SecurityTypes ${VNC_SECURITY_TYPES}|",
     "autobot-slm-backend/ansible/roles/vnc/templates/vnc-config.j2": "SecurityTypes={{ vnc_security_type }}",
     # Copies of the default: the deploy script above puts the configured list into the installed unit.
     f"{_SCRIPTS}/infrastructure/browser-vnc.service": f"-SecurityTypes {_DEFAULT} ",
     f"{_SCRIPTS}/lib/ssot-config.sh": f': "${{AUTOBOT_VNC_SECURITY_TYPES:={_DEFAULT}}}"',
-    _ROLE: f"lookup('env', 'AUTOBOT_VNC_SECURITY_TYPES') | default('{_DEFAULT}', true)",
+    _ROLE: f"lookup('env', 'AUTOBOT_VNC_SECURITY_TYPES') | trim | default('{_DEFAULT}', true)",
     ".env.example": f"AUTOBOT_VNC_SECURITY_TYPES={_DEFAULT}",
 }
 
@@ -73,16 +74,49 @@ def test_no_place_that_reads_the_home_names_a_method_itself(rel: str) -> None:
     assert not re.search(r"SecurityTypes[=\s\"',]+(VncAuth|TLS|X509|None|VeNCrypt)", code)
 
 
-@pytest.mark.parametrize(
-    "types", ["None", "VncAuth,None", "VncAuth,TLSNone", "VncAuth,x509none", "TLSVnc", "VncAuth, TLSVnc", "VncAuth;id"]
-)
-def test_a_list_that_asks_for_no_password_is_refused(types: str, monkeypatch) -> None:
+@pytest.mark.parametrize("rel", [rel for rel in _STARTS if "${VNC_SECURITY_TYPES}" in _STARTS[rel]])
+def test_each_script_takes_the_checked_list_before_it_starts_a_server(rel: str) -> None:
+    code = "\n".join(line.text for line in code_lines(_ROOT / rel))
+    assert code.index('VNC_SECURITY_TYPES="$(ssot_vnc_security_types)" || exit 1') < code.index(_STARTS[rel])
+
+
+def _role_accepts(types: str) -> bool:
+    """What the role's check says to the list that would reach ``~/.vnc/config``."""
+    tasks = yaml.safe_load(_text("autobot-slm-backend/ansible/roles/vnc/tasks/main.yml"))
+    names = [str(task.get("name")) for task in tasks]
+    check = next(i for i, name in enumerate(names) if "(#13148)" in name)
+    assert check < names.index("Deploy VNC config file")
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)  # nosec B701  # evaluates conditions, renders no page
+    env.tests["match"] = lambda value, pattern, ignorecase: bool(re.match(pattern, value, re.I if ignorecase else 0))
+    conditions = tasks[check]["ansible.builtin.assert"]["that"]
+    return all(env.compile_expression(condition)(vnc_security_type=types) for condition in conditions)
+
+
+_REFUSED = [
+    "None",
+    "VncAuth,None",
+    "VncAuth,TLSNone",
+    "VncAuth,x509none",
+    "None,VncAuth",
+    "TLSVnc",
+    "VncAuth, TLSVnc",
+    "VncAuth;id",
+    "VncAuth,",
+    "VncAuth,,TLSVnc",
+]
+
+
+@pytest.mark.parametrize("types", _REFUSED)
+def test_a_list_that_asks_for_no_password_starts_no_server(types: str, monkeypatch) -> None:
     monkeypatch.setenv("AUTOBOT_VNC_SECURITY_TYPES", types)
-    with pytest.raises(ValidationError):
-        VncSettings()
+    settings = VncSettings()  # a wrong list must not keep a process from starting
+    with pytest.raises(ValueError, match="AUTOBOT_VNC_SECURITY_TYPES"):
+        _ = settings.vnc_login_methods
+    assert not _role_accepts(types)
 
 
 @pytest.mark.parametrize(("given", "used"), [("TLSVnc,VncAuth,X509Vnc", "TLSVnc,VncAuth,X509Vnc"), (" ", _DEFAULT)])
 def test_a_list_with_a_password_is_taken_and_a_blank_one_is_the_default(given: str, used: str, monkeypatch) -> None:
     monkeypatch.setenv("AUTOBOT_VNC_SECURITY_TYPES", given)
-    assert VncSettings().vnc_security_types == used
+    assert VncSettings().vnc_login_methods == used
+    assert _role_accepts(used)
