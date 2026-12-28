@@ -86,7 +86,7 @@ async def test_the_prometheus_server_lists_and_runs_its_tools(prometheus, monkey
         listed = [tool.name for tool in (await client.list_tools()).tools]
         answer = await client.call_tool("query_metric", {"query": "cpu"})
         failed = await client.call_tool("query_metric", {})
-    assert len(listed) == len(set(listed)) == 6 and "query_metric" in listed
+    assert sorted(listed) == sorted({*_PROMETHEUS_READS, "list_available_metrics"})
     assert (answer.content[0].text, answer.is_error) == ("cpu 12 %", False)
     assert failed.is_error and "query_metric" in failed.content[0].text
     query.assert_awaited_once_with("cpu")
@@ -126,12 +126,44 @@ async def test_a_refused_list_of_metrics_is_a_failure(prometheus, monkeypatch, s
     assert answer.is_error and "did not return the list" in answer.content[0].text
 
 
-async def test_a_machine_without_a_cpu_figure_is_still_listed(prometheus, monkeypatch):
-    load = {"result": [{"metric": {"instance": "node:9100"}, "value": [0, "0.5"]}]}
-    monkeypatch.setattr(prometheus, "query_instant", AsyncMock(side_effect=[load, {"result": []}, {"result": []}]))
+@pytest.mark.parametrize("known, missing", [(0, "CPU: N/A"), (1, "Load (1m): N/A"), (2, "Load (1m): N/A")])
+async def test_a_machine_with_only_one_figure_is_still_listed(prometheus, monkeypatch, known, missing):
+    """The three queries are load, CPU and memory, in this order; only one of them knows the machine."""
+    answers = [{"result": []}, {"result": []}, {"result": []}]
+    answers[known] = {"result": [{"metric": {"instance": "node:9100"}, "value": [0, "0.5"]}]}
+    monkeypatch.setattr(prometheus, "query_instant", AsyncMock(side_effect=answers))
     async with Client(prometheus.app) as client:
         answer = await client.call_tool("get_system_metrics", {})
-    assert not answer.is_error and "CPU: N/A" in answer.content[0].text
+    assert not answer.is_error and "node:9100" in answer.content[0].text and missing in answer.content[0].text
+
+
+async def test_a_time_range_that_is_not_known_is_refused_and_not_answered_with_another(prometheus, monkeypatch):
+    asked = AsyncMock(return_value=[])
+    monkeypatch.setattr(prometheus, "query_range_series", asked)
+    async with Client(prometheus.app) as client:
+        refused = await client.call_tool("query_range", {"query": "up", "duration": "2h"})
+        answered = await client.call_tool("query_range", {"query": "up", "duration": "6h"})
+    assert refused.is_error
+    assert not answered.is_error and asked.await_count == 1 and asked.await_args.args[1] == 6
+    with pytest.raises(ValueError, match="15m, 1h, 6h, 1d, 7d"):
+        await prometheus.render_query_range("up", "2h", "15s")
+
+
+async def test_a_document_that_was_stored_in_part_is_reported_as_such(knowledge):
+    stored = {"success": True, "document_id": "d-1", "message": "Document partly added: 2 of 5 chunks"}
+    reply = MagicMock(json=MagicMock(return_value=stored))
+    knowledge._get_client = AsyncMock(return_value=MagicMock(post=AsyncMock(return_value=reply)))
+    async with Client(knowledge.server) as client:
+        answer = await client.call_tool("add_knowledge", {"content": "The relay restarts at three."})
+    assert "2 of 5 chunks" in answer.content[0].text and "d-1" in answer.content[0].text
+
+
+async def test_a_vector_search_without_a_query_asks_the_backend_nothing(knowledge):
+    knowledge._get_client = AsyncMock()
+    async with Client(knowledge.server) as client:
+        answer = await client.call_tool("vector_search", {})
+    assert answer.is_error
+    knowledge._get_client.assert_not_awaited()
 
 
 async def test_the_prometheus_resource_can_be_read(prometheus, monkeypatch):

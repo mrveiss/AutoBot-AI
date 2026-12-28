@@ -60,6 +60,15 @@ async def _query_range_series(query: str, hours: float, step: str) -> List[dict[
     return _answered(await query_range_series(query, hours, step, base_url=PROMETHEUS_URL), query)
 
 
+#: The time ranges ``query_range`` answers; any other is refused, not answered with another range.
+_DURATIONS = {
+    "15m": timedelta(minutes=15),
+    "1h": timedelta(hours=1),
+    "6h": timedelta(hours=6),
+    "1d": timedelta(days=1),
+    "7d": timedelta(days=7),
+}
+
 # Tool definitions extracted as module-level constant (#639)
 _PROMQL_QUERY_SCHEMA = {
     "type": "object",
@@ -78,7 +87,8 @@ _RANGE_QUERY_SCHEMA = {
         "query": {"type": "string", "description": "PromQL query expression"},
         "duration": {
             "type": "string",
-            "description": "Time duration (e.g., '1h', '6h', '1d')",
+            "description": "How far back to look",
+            "enum": list(_DURATIONS),
             "default": "1h",
         },
         "step": {
@@ -203,17 +213,9 @@ async def query_metric(query: str) -> List[TextContent]:
 
 async def render_query_range(query: str, duration: str, step: str) -> List[TextContent]:
     """Render the ``query_range`` MCP tool: the last points of each series as text."""
-    # Parse duration
-    duration_map = {
-        "15m": timedelta(minutes=15),
-        "1h": timedelta(hours=1),
-        "6h": timedelta(hours=6),
-        "1d": timedelta(days=1),
-        "7d": timedelta(days=7),
-    }
-
-    delta = duration_map.get(duration, timedelta(hours=1))
-    series_list = await _query_range_series(query, delta.total_seconds() / 3600, step)
+    if duration not in _DURATIONS:
+        raise ValueError(f"Unknown duration '{duration}'; use one of: {', '.join(_DURATIONS)}")
+    series_list = await _query_range_series(query, _DURATIONS[duration].total_seconds() / 3600, step)
 
     if not series_list:
         return [TextContent(type="text", text=f"No data found for query: {query}")]
@@ -254,7 +256,7 @@ async def get_system_metrics() -> List[TextContent]:
     cpu_data = await _query_instant("100 - (avg by (instance) (rate(node_cpu_seconds_total{mode='idle'}[5m])) * 100)")
     memory_data = await _query_instant("(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100")
 
-    if not load_data or not load_data.get("result"):
+    if not any(data and data.get("result") for data in (load_data, cpu_data, memory_data)):
         return [
             TextContent(
                 type="text",
@@ -268,24 +270,22 @@ async def get_system_metrics() -> List[TextContent]:
     vms = {}
 
     # Load averages
-    for result in load_data.get("result", []):
+    for result in load_data.get("result", []) if load_data else []:
         instance = result["metric"]["instance"]
         load = float(result["value"][1])
-        vms[instance] = {"load": load}
+        vms.setdefault(instance, {})["load"] = load
 
     # CPU usage
     for result in cpu_data.get("result", []) if cpu_data else []:
         instance = result["metric"]["instance"]
         cpu = float(result["value"][1])
-        if instance in vms:
-            vms[instance]["cpu"] = cpu
+        vms.setdefault(instance, {})["cpu"] = cpu
 
     # Memory usage
     for result in memory_data.get("result", []) if memory_data else []:
         instance = result["metric"]["instance"]
         memory = float(result["value"][1])
-        if instance in vms:
-            vms[instance]["memory"] = memory
+        vms.setdefault(instance, {})["memory"] = memory
 
     # Format output
     for instance, metrics in sorted(vms.items()):

@@ -360,7 +360,7 @@ class KnowledgeBaseMCPServer:
             return [
                 TextContent(
                     type="text",
-                    text=f"Successfully added document to knowledge base.\nDocument ID: {doc_id}",
+                    text=f"{data.get('message') or 'Document added successfully'}.\nDocument ID: {doc_id}",
                 )
             ]
         else:
@@ -418,7 +418,9 @@ class KnowledgeBaseMCPServer:
 
     async def _vector_search(self, arguments: dict[str, Any]) -> list[TextContent]:
         """Perform vector similarity search."""
-        query = arguments.get("query", "")
+        query = arguments.get("query")
+        if not query:
+            raise ValueError("vector_search needs a query")
         top_k = arguments.get("top_k", 10)
         threshold = arguments.get("threshold", 0.7)
 
