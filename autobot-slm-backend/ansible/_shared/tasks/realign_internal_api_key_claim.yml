@@ -82,7 +82,9 @@
           FINDING #20750: re-aligning this node's backend key to the SLM's is
           {{ 'awaiting a decision in the Approvals inbox (approval ' ~ _internal_key_realign_proposal.json.approval_id ~ ')'
              if _internal_key_realign_proposal.json.status | default('') == 'pending'
-             else ('approved; applying it in this run' if _internal_key_realign_proposal.json.status | default('') == 'approved'
+             else (('approved; applying it in this run'
+                    if internal_api_key_realign_can_apply | bool and internal_api_key_canonical | length > 0
+                    else 'approved; left for a later run') if _internal_key_realign_proposal.json.status | default('') == 'approved'
              else 'NOT recorded: the backend did not take the proposal (HTTP ' ~ (_internal_key_realign_proposal.status | default('?')) ~ ')') }}.
       when: _internal_key_realign_proposal.status is defined
 

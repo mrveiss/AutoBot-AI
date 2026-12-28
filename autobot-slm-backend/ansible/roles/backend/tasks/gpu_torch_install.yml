@@ -18,9 +18,51 @@
   block:
     # #20082: a large download can drop or run out of disk. Retry it, and name the room left if it fails.
     # timeout(1) on the node, so that no pip is left writing into the venv while it is put back.
-    # The four only, forced: pip keeps an installed `+cu132` for `==2.14.1` when the index offers `+cu130`, and
-    # repairs nothing it thinks is installed. It downloads all four before it replaces any, so a running backend is
-    # without torch only while they unpack. What they depend on follows.
+    - name: "Backend | Name the exact CUDA torch builds wanted (#23757)"
+      ansible.builtin.set_fact:
+        _gpu_torch_pins: >-
+          {{ dict(lookup('ansible.builtin.file', code_source_dir ~ '/constraints/shared.txt')
+             | regex_findall('(?m)^(torch(?:vision|audio|codec)?)==([0-9][0-9.]*)')) }}
+        _gpu_torch_label: >-
+          {{ backend_torch_cuda_index_url | regex_findall('(cu[0-9]+)/*$') | map('regex_replace', '^', '+') | join }}
+
+    # pip takes some installs as done that are not: an installed version under an index that labels nothing, and a
+    # build of the pinned version that does not import. Those four are reinstalled first, forced and without
+    # dependencies, so here alone torch is replaced before what a new build depends on is on disk.
+    - name: "Backend | Reinstall the four where their label cannot select them (#23757)"
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - -k
+          - "30"
+          - "1800"
+          - "{{ backend_code_dir }}/venv/bin/pip"
+          - install
+          - --upgrade
+          - --force-reinstall
+          - --no-deps
+          - --index-url
+          - "{{ backend_torch_cuda_index_url }}"
+          - -r
+          - "{{ backend_code_dir }}/filtered-requirements-gpu-torch.txt"
+      become: true
+      become_user: "{{ backend_user }}"
+      environment:
+        PIP_DEFAULT_TIMEOUT: "120"
+        TMPDIR: "{{ backend_code_dir }}/.pip-tmp"
+      register: _gpu_torch_forced
+      until: _gpu_torch_forced is succeeded
+      retries: "{{ backend_torch_install_retries }}"
+      delay: "{{ backend_torch_install_retry_delay }}"
+      changed_when: true
+      ignore_errors: true
+      when: >-
+        backend_torch_cuda_index_url is not search('cu[0-9]+/*$')
+        or _gpu_torch_before.stdout is search('; torch(vision|audio)? does not import')
+
+    # One command for the builds and what they depend on: pip has everything on disk before it replaces the first
+    # package, so a refused or unreachable index leaves the old ones. The label is named, or pip keeps an installed
+    # `+cu132` for `==2.14.1` when the index offers `+cu130`.
     - name: "Backend | Install CUDA torch requirements (requirements-gpu-torch.txt) (#15162)"
       ansible.builtin.command:
         argv:
@@ -32,10 +74,12 @@
           - install
           # #19805: `==2.14.1` also matches an installed +cpu build, so without --upgrade pip keeps it.
           - --upgrade
-          - --force-reinstall
-          - --no-deps
           - --index-url
           - "{{ backend_torch_cuda_index_url }}"
+          - "torch=={{ _gpu_torch_pins.torch }}{{ _gpu_torch_label }}"
+          - "torchvision=={{ _gpu_torch_pins.torchvision }}{{ _gpu_torch_label }}"
+          - "torchaudio=={{ _gpu_torch_pins.torchaudio }}{{ _gpu_torch_label }}"
+          - "torchcodec=={{ _gpu_torch_pins.torchcodec }}{{ _gpu_torch_label }}"
           - -r
           - "{{ backend_code_dir }}/filtered-requirements-gpu-torch.txt"
       become: true
@@ -49,6 +93,7 @@
       delay: "{{ backend_torch_install_retry_delay }}"
       changed_when: true
       ignore_errors: true
+      when: _gpu_torch_forced is not failed
 
     - name: "Backend | Read the free disk space for a failed CUDA torch install"
       ansible.builtin.command:
@@ -56,39 +101,14 @@
       register: _gpu_torch_disk
       changed_when: false
       failed_when: false
-      when: _gpu_torch_install is failed
+      when: _gpu_torch_forced is failed or _gpu_torch_install is failed
 
     - name: "Backend | Name the failed CUDA torch install"
       ansible.builtin.fail:
         msg: >-
           Installing CUDA torch failed after {{ backend_torch_install_retries }} retries.
           Free space for {{ backend_code_dir }}: {{ _gpu_torch_disk.stdout_lines | default([]) | last | default('unknown') }}.
-      when: _gpu_torch_install is failed
-
-    - name: "Backend | Install what the new CUDA torch builds depend on (#23757)"
-      ansible.builtin.command:
-        argv:
-          - timeout
-          - -k
-          - "30"
-          - "1800"
-          - "{{ backend_code_dir }}/venv/bin/pip"
-          - install
-          - --upgrade
-          - --index-url
-          - "{{ backend_torch_cuda_index_url }}"
-          - -r
-          - "{{ backend_code_dir }}/filtered-requirements-gpu-torch.txt"
-      become: true
-      become_user: "{{ backend_user }}"
-      environment:
-        PIP_DEFAULT_TIMEOUT: "120"
-        TMPDIR: "{{ backend_code_dir }}/.pip-tmp"
-      register: _gpu_torch_dependencies
-      until: _gpu_torch_dependencies is succeeded
-      retries: "{{ backend_torch_install_retries }}"
-      delay: "{{ backend_torch_install_retry_delay }}"
-      changed_when: true
+      when: _gpu_torch_forced is failed or _gpu_torch_install is failed
 
     - name: "Backend | Import torch, torchvision and torchaudio from the new builds"
       ansible.builtin.command:

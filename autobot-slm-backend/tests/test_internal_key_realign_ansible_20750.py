@@ -172,14 +172,16 @@ def test_a_realign_the_backend_does_not_take_is_reported_failed_and_stops_loudly
 def test_an_approval_is_not_spent_when_this_run_cannot_apply_it(tmp_path: Path, canonical: str, restart: bool) -> None:
     """Never an empty credential, and a no-restart sync leaves the approval for the next full update."""
     backend = _Backend("approved", accepts={_BACKEND, _SLM})
-    render, ok, _out = _run(tmp_path, backend, canonical=canonical, restart=restart, verify=False)
+    render, ok, out = _run(tmp_path, backend, canonical=canonical, restart=restart, verify=False)
     assert ok and render == _BACKEND
     assert "claim" not in [step for step, _key in backend.steps()]
+    assert "applying it in this run" not in out
 
 
 def test_no_key_reaches_the_output(tmp_path: Path) -> None:
     backend = _Backend("approved", accepts={_BACKEND, _SLM})
     _render, _ok, out = _run(tmp_path, backend)
+    assert "approved; applying it in this run" in out
     shown = [line for line in out.splitlines() if "RENDER" not in line]
     assert not [line for line in shown if _SLM in line or _BACKEND in line or _SIGNING in line]
     assert "X-Service-Signature" not in "".join(shown), "nor a signed header"
@@ -228,9 +230,10 @@ def test_the_updater_claims_before_it_renders_and_verifies_after_the_backend_is_
 def test_a_run_that_wont_restart_or_verify_does_not_spend_the_approval(tmp_path: Path, flags) -> None:
     """Claim -> render -> restart -> verify -> outcome is one unit: no claim when the run skips part of it."""
     backend = _Backend("approved", accepts={_BACKEND, _SLM})
-    render, ok, _out = _run(tmp_path, backend, verify=False, flags=flags)
+    render, ok, out = _run(tmp_path, backend, verify=False, flags=flags)
     assert ok and render == _BACKEND
     assert "claim" not in [step for step, _key in backend.steps()]
+    assert "approved; left for a later run" in out and "applying it in this run" not in out
 
 
 def test_an_outcome_that_cannot_be_signed_is_said_and_does_not_stop_the_update(tmp_path: Path) -> None:
