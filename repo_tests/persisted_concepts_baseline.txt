@@ -116,6 +116,7 @@ process autobot-backend/initialization/lifespan.py:app_state
 process autobot-backend/initialization/router_registry/loader.py:_LOAD_RESULTS
 process autobot-backend/knowledge/connectors/registry.py:ConnectorRegistry._connectors
 process autobot-backend/knowledge/connectors/registry.py:ConnectorRegistry._instances
+process autobot-backend/knowledge/connectors/scheduler.py:ConnectorScheduler._intervals
 process autobot-backend/knowledge/connectors/scheduler.py:ConnectorScheduler._tasks
 process autobot-backend/knowledge/embedding_cache.py:EmbeddingCache._b1
 process autobot-backend/knowledge/embedding_cache.py:EmbeddingCache._b2
@@ -439,6 +440,7 @@ process autobot_shared/worker_loop.py:_ABANDONED_THREADS
 process scripts/migrate_connector_credentials.py:_AUTH_TYPE_MAP
 redis ?autobot-backend/agents/development_speedup_agent.py
 redis ?autobot-backend/agents/npu_code_search_agent.py
+redis ?autobot-backend/api/_connector_keys.py
 redis ?autobot-backend/api/_connector_sync_result.py
 redis ?autobot-backend/api/analytics_bug_prediction.py
 redis ?autobot-backend/api/analytics_code_generation.py
