@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from types import SimpleNamespace
 from typing import AsyncIterator
@@ -15,13 +16,16 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 import pytest_asyncio
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import asyncpg
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from llc.kb import capability_indexer
 from llc.kb.capability_indexer import AgentCapabilityIndexer
 from llc.models.activity import ActorType
 from llc.models.enums import ActivityEventType
-from llc.services import capability_index
+from llc.services import agent_hire_service, capability_index
 from llc.services.after_commit import after_commit_tasks
+from llc.services.agent_hire_service import HirePayload, insert_hired_agent
 from llc.services.capability_index import index_after_commit
 from llc.services.portability import PortabilityService, TemplateImportError
 from services.agent_org_service import AgentOrgService
@@ -170,7 +174,31 @@ async def test_round_trips_of_a_forty_agent_import_one_by_one_and_together() -> 
     assert now.documents == before.documents
 
 
-async def _import(queue: MagicMock, goals: AsyncMock) -> dict:
+def _on_postgres(statement: sa.TextClause) -> str:
+    """The SQL the production driver sends, with the type it gives each value."""
+    return str(statement.compile(dialect=asyncpg.dialect(), compile_kwargs={"render_postcompile": True}))
+
+
+@pytest.mark.asyncio
+async def test_the_company_is_compared_as_a_uuid_when_agents_are_read() -> None:
+    """A string is sent as VARCHAR, and PostgreSQL does not compare a UUID column with that: every run failed."""
+    asked = FakeAsyncSession()
+    asked.execute = AsyncMock(return_value=MagicMock())
+    with patch("user_management.database.get_async_session_factory", return_value=lambda: asked):
+        await capability_indexer._fetch_agent_rows(["a", "b"], _COMPANY)
+    sql = _on_postgres(asked.execute.await_args.args[0])
+    assert re.search(r"company_id = \$\d+::UUID", sql), sql
+
+
+@pytest.mark.asyncio
+async def test_the_company_is_compared_as_a_uuid_when_an_import_looks_for_taken_names() -> None:
+    asked = AsyncMock(execute=AsyncMock(return_value=[("one",)]))
+    assert await PortabilityService(asked)._agent_names_exist(["one"], uuid.UUID(_COMPANY)) == ["one"]
+    sql = _on_postgres(asked.execute.await_args.args[0])
+    assert re.search(r"company_id = \$\d+::UUID", sql), sql
+
+
+async def _import(queue: "MagicMock | None", goals: AsyncMock, session: "AsyncSession | None" = None) -> dict:
     async def lands(agent: dict, *_args: object, **_kwargs: object) -> "str | None":
         return None if agent["name"] == "skipped" else f"new-{agent['name']}"
 
@@ -181,9 +209,9 @@ async def _import(queue: MagicMock, goals: AsyncMock) -> dict:
         patch.object(PortabilityService, "_import_agent", side_effect=lands),
         patch.object(PortabilityService, "_import_goals", goals),
         patch("llc.services.portability.settle_imported_ceo", AsyncMock()),
-        patch("llc.services.portability.index_after_commit", queue),
+        patch("llc.services.portability.index_after_commit", queue or index_after_commit),
     ):
-        return await PortabilityService(FakeAsyncSession()).execute_import({"agents": agents})
+        return await PortabilityService(session or FakeAsyncSession()).execute_import({"agents": agents})
 
 
 @pytest.mark.asyncio
@@ -197,14 +225,41 @@ async def test_an_import_queues_one_run_for_the_agents_that_landed() -> None:
 
 @pytest.mark.asyncio
 async def test_an_import_that_fails_later_rolls_the_queued_run_back_with_it(session, indexed) -> None:
-    savepoint = await session.begin_nested()
-    index_after_commit(session, ["a"], _COMPANY)
-    await savepoint.rollback()
+    """The caller may still commit what it did itself; the agents of the import are gone."""
+    with pytest.raises(TemplateImportError):
+        await _import(None, AsyncMock(side_effect=ValueError("bad goal")), session)
     await session.commit()
     await _finish_tasks()
     indexed.assert_not_called()
-    with pytest.raises(TemplateImportError):
-        await _import(MagicMock(), AsyncMock(side_effect=ValueError("bad goal")))
+
+
+@pytest.mark.asyncio
+async def test_a_hired_agent_is_queued_for_its_company() -> None:
+    """Both ways to hire, with and without an approval, end in this function."""
+    session, company = AsyncMock(add=MagicMock()), uuid.UUID(_COMPANY)
+    hire = HirePayload(
+        agent_id="new", agent_name="New", org_role="worker", adapter_config={}, model="m", instructions_file_path="i.md"
+    )
+    budget = MagicMock(provision_budget=AsyncMock())
+    with (
+        patch.object(agent_hire_service, "get_budget_service", return_value=budget),
+        patch.object(agent_hire_service, "index_after_commit") as queue,
+    ):
+        await insert_hired_agent(session, company, hire)
+    queue.assert_called_once_with(session, ["new"], company)
+
+
+@pytest.mark.asyncio
+async def test_a_saved_agent_is_queued_for_its_company() -> None:
+    session, company = AsyncMock(), uuid.UUID(_COMPANY)
+    node = SimpleNamespace(agent_id="a", company_id=company, reports_to=None, org_role="worker")
+    service = AgentOrgService(session)
+    with (
+        patch.object(service, "get_node", AsyncMock(return_value=node)),
+        patch("llc.services.capability_index.index_after_commit") as queue,
+    ):
+        await service.upsert_node("a", "A", capabilities="audits")
+    queue.assert_called_once_with(session, ["a"], company)
 
 
 @pytest.mark.asyncio

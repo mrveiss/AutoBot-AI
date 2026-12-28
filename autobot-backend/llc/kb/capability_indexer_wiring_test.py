@@ -33,7 +33,7 @@ from llc.kb.capability_indexer import AgentCapabilityIndexer
 from testkit.fake_async_session import FakeAsyncSession
 
 AGENT_ID = "agent-1"
-COMPANY_ID = "co-1"
+COMPANY_ID = "0b6a3c1e-5f2d-4c8a-9d27-3e1f4a5b6c7d"
 
 _ROW = {
     "agent_id": AGENT_ID,

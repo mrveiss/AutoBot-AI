@@ -329,7 +329,7 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
             return []
         rows = await self.session.execute(
             text("SELECT name FROM agent_org_nodes WHERE name = ANY(:names) AND company_id = :company_id").bindparams(
-                names=names, company_id=str(company_id)
+                names=names, company_id=company_id  # as text it would be VARCHAR, which a UUID column refuses
             )
         )
         return [r[0] for r in rows]

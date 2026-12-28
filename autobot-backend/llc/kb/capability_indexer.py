@@ -11,6 +11,7 @@ collection ``company:{company_id}:agents`` so they can be discovered via RAG que
 On agent capability update or termination, documents are updated or deleted.
 """
 
+import uuid
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from autobot_shared.logging_manager import get_logger
@@ -25,7 +26,10 @@ Document = Tuple[str, str, Dict[str, Any]]
 
 
 async def _fetch_agent_rows(agent_ids: Sequence[str], company_id: str) -> List[Dict[str, Any]]:
-    """Read the agents' data from agent_org_nodes, in one query. An agent that is not there has no row."""
+    """Read the agents' data from agent_org_nodes, in one query. An agent that is not there has no row.
+
+    The company is bound as a UUID: as text it reaches PostgreSQL as VARCHAR, which the column does not compare with.
+    """
     from sqlalchemy import bindparam, text
 
     from user_management.database import get_async_session_factory
@@ -38,7 +42,9 @@ async def _fetch_agent_rows(agent_ids: Sequence[str], company_id: str) -> List[D
                 LEFT JOIN agent_org_nodes mgr ON mgr.agent_id = aon.reports_to
                 WHERE aon.agent_id IN :agent_ids
                   AND aon.company_id = :company_id
-            """).bindparams(bindparam("agent_ids", value=list(agent_ids), expanding=True), company_id=company_id)
+            """).bindparams(
+        bindparam("agent_ids", value=list(agent_ids), expanding=True), company_id=uuid.UUID(company_id)
+    )
     factory = get_async_session_factory()
     async with factory() as session:
         result = await session.execute(query)
