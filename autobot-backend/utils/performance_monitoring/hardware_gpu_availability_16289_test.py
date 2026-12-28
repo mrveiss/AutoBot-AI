@@ -56,4 +56,4 @@ def test_the_exported_metric_says_what_was_detected_also_without_a_measurement(d
     monitor._push_npu_metrics_to_prometheus(None)
 
     assert [c.args[0] for c in monitor._prometheus.set_gpu_available.call_args_list] == exported
-    assert [c.args[0] for c in monitor._prometheus.set_npu_available.call_args_list] == exported
+    monitor._prometheus.set_npu_available.assert_called_once_with(detected)

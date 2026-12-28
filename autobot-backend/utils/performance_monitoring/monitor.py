@@ -361,7 +361,7 @@ class PerformanceMonitor:
                 utilization=getattr(npu_metrics, "utilization_percent", 0),
                 acceleration_ratio=getattr(npu_metrics, "acceleration_ratio", 0),
             )
-        elif self.npu_available is not None:
+        else:
             self._prometheus.set_npu_available(self.npu_available)
 
     def _push_multimodal_metrics_to_prometheus(self, multimodal_metrics) -> None:

@@ -4,6 +4,8 @@
 # Author: mrveiss
 """GPU series carry the node they were measured on (#16281)."""
 
+import math
+
 from prometheus_client import CollectorRegistry
 
 from autobot_shared.monitoring.metrics.performance import LOCAL_NODE, PerformanceMetricsRecorder
@@ -60,3 +62,14 @@ def test_removing_a_node_drops_only_its_series():
     assert registry.get_sample_value("autobot_gpu_available", {"node": "worker-1"}) is None
     assert registry.get_sample_value("autobot_gpu_utilization_percent", _labels("worker-2")) == 12.0
     assert registry.get_sample_value("autobot_gpu_available", {"node": "worker-2"}) == 1.0
+
+
+def test_an_npu_that_could_not_be_looked_for_is_neither_there_nor_absent():
+    registry, recorder = _recorder()
+
+    for available, exported in ((True, 1.0), (False, 0.0)):
+        recorder.set_npu_available(available)
+        assert registry.get_sample_value("autobot_npu_available") == exported
+
+    recorder.set_npu_available(None)
+    assert math.isnan(registry.get_sample_value("autobot_npu_available"))

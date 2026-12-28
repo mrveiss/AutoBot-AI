@@ -123,7 +123,7 @@ def test_a_failed_detection_is_unknown_and_leaves_the_other_kind_alone(host):
     assert npu == {"available": None, "error": "Detection failed"}
 
 
-@pytest.mark.parametrize("hidden", [{"smi": True}, {"wsl": True}])
+@pytest.mark.parametrize("hidden", [{"smi": True}, {"smi": True, "smi_rows": [{"name": "late"}]}, {"wsl": True}])
 def test_no_gpu_found_is_unknown_when_the_host_cannot_tell(host, hidden):
     host(**hidden)
     gpu, _ = _routes_and_overview()

@@ -62,7 +62,7 @@ describe('SLO compliance without traces (#22160)', () => {
   it.each(PAGES)('%s says that there is no data', (_name, page) => {
     const text = textOf(page)
     expect(text).toContain(NO_DATA)
-    expect(text).not.toMatch(/\b0(\.0+)?(ms|s|%)/)
+    expect(text).not.toMatch(/(?<![\d.])0(\.0+)?(ms|s|%)/)
     expect(text).not.toContain('Breached')
   })
 

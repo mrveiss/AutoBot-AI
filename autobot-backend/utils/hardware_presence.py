@@ -53,8 +53,8 @@ class Accelerator(NamedTuple):
 
 def _gpu_could_be_hidden() -> bool:
     """Whether finding no GPU proves nothing: nvidia-smi is there but fails, or this is WSL."""
-    if shutil.which("nvidia-smi") and query_nvidia_gpus(NODE_QUERY_FIELDS) is None:
-        return True
+    if shutil.which("nvidia-smi") and query_nvidia_gpus(NODE_QUERY_FIELDS) != []:
+        return True  # no answer, or one now that it did not give in time before
     return _WSL_GPU_DEVICE.exists()
 
 
