@@ -21,8 +21,9 @@ from autobot_shared.service_registry_core import SERVICE_DEFINITIONS
 
 #: Dispatched in the backend process.
 LOCATION_BACKEND = SERVICE_DEFINITIONS["backend"].name
-#: Dispatched to a worker node through ``ToolRegistry._execute_worker_task``.
-LOCATION_WORKER = "worker-node"
+#: Dispatched as a worker task (``ToolRegistry._execute_worker_task``), which runs in the backend process and
+#: needs a ``WorkerNode``.
+LOCATION_WORKER_TASK = "worker-node"
 #: Driven through ``browser_mcp`` against the browser service.
 LOCATION_BROWSER = SERVICE_DEFINITIONS["playwright-vnc"].name
 
@@ -49,6 +50,7 @@ class ToolSpec:
     prompt_rank: Optional[int] = (
         None  # position in the model's prompt list; unranked tools follow, in declaration order
     )
+    in_chat: bool = True  # False: cannot be run in chat, so agent prompts leave it out; still catalogued
 
 
 def declares_tool(
@@ -61,12 +63,21 @@ def declares_tool(
     listed: bool = True,
     flag_gated: bool = False,
     prompt_rank: Optional[int] = None,
+    in_chat: bool = True,
 ) -> Callable[[_F], _F]:
     """Declare the decorated handler as a catalogue tool; *name* defaults to the method name."""
 
     def mark(handler: _F) -> _F:
         spec = ToolSpec(
-            name or handler.__name__, category, location, permission, requires, listed, flag_gated, prompt_rank
+            name or handler.__name__,
+            category,
+            location,
+            permission,
+            requires,
+            listed,
+            flag_gated,
+            prompt_rank,
+            in_chat,
         )
         setattr(handler, _SPEC_ATTR, spec)
         return handler

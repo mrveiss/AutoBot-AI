@@ -161,6 +161,8 @@ def format_entity(entity: Dict[str, Any]) -> str:
         parts.append(f"node={entity['node_id']}")
     if entity.get("version"):
         parts.append(f"version={entity['version']}")
+    if (entity.get("attrs") or {}).get("in_chat") is False:
+        parts.append("cannot be run in chat")
     if not entity.get("available", True):
         parts.append("UNAVAILABLE (needs " + ", ".join(entity["unavailable_because"]) + ")")
     return " | ".join(parts)

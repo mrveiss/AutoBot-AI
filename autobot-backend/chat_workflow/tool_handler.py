@@ -95,7 +95,6 @@ from chat_workflow.web_search_results import (
 )
 from services.remote_approval import APPROVAL_LIFETIME_SECONDS, APPROVAL_MISMATCH_GRACE_SECONDS
 from services.remote_approval_sender import mirror_approval_request
-from tools.code_interpreter import CODE_INTERPRETER_SCHEMA
 from tools.tool_records import permission_value_for, tool_names_in_category
 from utils.errors import RepairableException
 from web_search_schema import WEB_SEARCH_SCHEMA  # noqa: F401  (re-exported: the schema lives in one module, #21877)
@@ -511,11 +510,6 @@ _BUILTIN_TOOL_SCHEMAS: dict[str, dict] = {
     "select_index": SELECT_INDEX_SCHEMA,
     "hover_index": HOVER_INDEX_SCHEMA,
     "browser_state": BROWSER_STATE_SCHEMA,
-    # Imported from tools.code_interpreter — single source of truth for the schema.
-    # Issue #4561: was missing, causing code_interpreter args to bypass validation
-    # (Issue #4562).  All future built-in tool schemas should follow this pattern:
-    # define the schema constant in the tool module and import it here.
-    "code_interpreter": CODE_INTERPRETER_SCHEMA["parameters"],
     # Issue #7509: Web research tools — direct internal dispatch via web_fetch package.
     "scrape_url": SCRAPE_URL_SCHEMA,
     "crawl_site": CRAWL_SITE_SCHEMA,
@@ -523,8 +517,6 @@ _BUILTIN_TOOL_SCHEMAS: dict[str, dict] = {
     "extract_structured_data": EXTRACT_STRUCTURED_DATA_SCHEMA,
     # Issue #11540: goal-directed extraction from the current live page.
     "extract_content": EXTRACT_CONTENT_SCHEMA,
-    # #10932: Unified content_reach gateway (5 source chains).
-    "content_reach": CONTENT_REACH_SCHEMA,
 }
 
 # GH#11568: compose tool — sandboxed Python script with injectable RPC shims.

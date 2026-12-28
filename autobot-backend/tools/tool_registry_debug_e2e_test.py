@@ -37,7 +37,8 @@ def test_tool_registry_singleton_has_tools_wired():
     """The real tool-dispatch surface is the canonical ``get_tool_registry()`` singleton."""
     registry = get_tool_registry()
     available = registry.get_available_tools()
-    assert "respond_conversationally" in available
+    assert "search_knowledge_base" in available
+    assert "respond_conversationally" not in available  # #22304: no chat route
     logger.info("Tool registry has %d tools wired: %s", len(available), available[:5])
 
 

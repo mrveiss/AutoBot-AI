@@ -25,17 +25,19 @@ def _make_registry():
 
 
 # ---------------------------------------------------------------------------
-# B3 — content_reach in get_available_tools()
+# B3 — content_reach in the catalogue
 # ---------------------------------------------------------------------------
 
 
-def test_content_reach_in_get_available_tools() -> None:
-    """'content_reach' appears in get_available_tools()."""
+def test_content_reach_is_catalogued_and_not_listed_in_prompts() -> None:
+    """'content_reach' is in the catalogue; it cannot run in chat, so agent prompts leave it out (#22304)."""
     with patch("chat_workflow.tool_handler.BROWSER_TOOL_NAMES", frozenset()):
-        registry = _make_registry()
-        tools = registry.get_available_tools()
+        from tools.tool_records import REGISTRY_TOOLS
 
-    assert "content_reach" in tools
+        tools = _make_registry().get_available_tools()
+
+    assert "content_reach" in REGISTRY_TOOLS
+    assert "content_reach" not in tools
 
 
 # ---------------------------------------------------------------------------
@@ -51,23 +53,22 @@ def test_dispatch_contentreach_resolves() -> None:
 
 
 # ---------------------------------------------------------------------------
-# B4 — CONTENT_REACH_SCHEMA in _BUILTIN_TOOL_SCHEMAS with 5-source enum
+# B4 — CONTENT_REACH_SCHEMA with 5-source enum
 # ---------------------------------------------------------------------------
 
 
-def test_content_reach_schema_in_builtin_tool_schemas() -> None:
-    """'content_reach' key is present in _BUILTIN_TOOL_SCHEMAS."""
+def test_content_reach_has_no_builtin_chat_schema() -> None:
+    """Chat has no route for 'content_reach', so it has no builtin dispatch schema either (#22304)."""
     from chat_workflow.tool_handler import _BUILTIN_TOOL_SCHEMAS
 
-    assert "content_reach" in _BUILTIN_TOOL_SCHEMAS
+    assert "content_reach" not in _BUILTIN_TOOL_SCHEMAS
 
 
 def test_content_reach_schema_has_five_source_enum() -> None:
     """CONTENT_REACH_SCHEMA source enum lists all 5 sources."""
-    from chat_workflow.tool_handler import _BUILTIN_TOOL_SCHEMAS
+    from chat_workflow.tool_handler import CONTENT_REACH_SCHEMA
 
-    schema = _BUILTIN_TOOL_SCHEMAS["content_reach"]
-    enum_values = set(schema["properties"]["source"]["enum"])
+    enum_values = set(CONTENT_REACH_SCHEMA["properties"]["source"]["enum"])
     assert enum_values == {"web_search", "web_page", "youtube", "reddit", "social"}
 
 
