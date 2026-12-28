@@ -135,10 +135,13 @@ def merge_into_persisted(incoming: Dict[str, Any]) -> Dict[str, Any]:
     return deep_merge(_load_persisted_raw(), incoming)
 
 
-def merged_keeping_credentials(incoming: Dict[str, Any]) -> Dict[str, Any]:
-    """:func:`merge_into_persisted`, refused when the save would lose a stored credential (#23908)."""
+def merged_keeping_credentials(incoming: Dict[str, Any], remove: Iterable[KeyPath] = ()) -> Dict[str, Any]:
+    """:func:`merge_into_persisted` without the *remove* paths (#23146), refused when it loses a credential (#23908)."""
     held = merge_into_persisted({})
+    refuse_unknown_paths(held, remove)
     merged = merge_into_persisted(incoming)
+    for path in remove:
+        drop_config_path(merged, path)
     refuse_credential_loss(held, merged)
     refuse_dropped_mappings(held, merged)
     return merged

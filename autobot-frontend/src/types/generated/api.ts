@@ -86225,7 +86225,9 @@ export interface operations {
     };
     save_full_config_api_settings_config_post: {
         parameters: {
-            query?: never;
+            query?: {
+                remove?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;

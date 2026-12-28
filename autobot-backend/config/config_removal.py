@@ -144,7 +144,7 @@ def refuse_dropped_mappings(before: Dict[str, Any], after: Dict[str, Any], secti
         named = ", ".join(f"'{path}'" for path in dropped)
         raise ConfigRemovalRefused(
             f"This would drop the settings stored under {named}, so nothing was saved. "
-            "Keys are only removed by name, with 'remove' on the backend settings."
+            "Keys are only removed by name, with 'remove'."
         )
 
 

@@ -202,3 +202,49 @@ def test_a_full_save_does_not_lose_a_stored_credential(stored, writer, value):
 
     assert stored() == _BACKEND
     assert json.loads(settings_file.read_text(encoding="utf-8")) == {"backend": _BACKEND}
+
+
+def test_the_full_config_route_removes_only_the_named_key(client, stored):
+    http, revision = client
+
+    response = http.post("/api/settings/config?remove=backend.extra", json={"backend": {"timeout": 9}})
+
+    assert response.status_code == 200, response.text
+    assert stored() == {"timeout": 9, "llm": _BACKEND["llm"]}
+    recorded = revision.await_args.kwargs
+    assert recorded["before_config"]["backend"]["extra"] == "x" and "extra" not in recorded["after_config"]["backend"]
+
+
+def test_the_full_config_route_records_the_removal_of_a_key_no_page_shows(client, stored):
+    http, revision = client
+    path = config_service.config_manager.base_config_file
+    path.write_text(yaml.dump({"backend": _BACKEND, "unlisted": {"old": 1, "kept": 2}}), encoding="utf-8")
+
+    response = http.post("/api/settings/config?remove=unlisted.old", json={})
+
+    assert response.status_code == 200, response.text
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["unlisted"] == {"kept": 2}
+    recorded = revision.await_args.kwargs
+    assert recorded["before_config"]["unlisted"] == {"old": 1, "kept": 2}
+    assert recorded["after_config"]["unlisted"] == {"kept": 2}
+
+
+def test_the_full_config_route_without_remove_removes_nothing(client, stored):
+    http, _ = client
+
+    response = http.post("/api/settings/config", json={"backend": {"timeout": 9}})
+
+    assert response.status_code == 200, response.text
+    assert stored() == {**_BACKEND, "timeout": 9}
+
+
+@pytest.mark.parametrize("path", ["backend.llm.cloud.api_key", "backend.llm", "backend", "backend.extr"])
+def test_the_full_config_route_refuses_a_credential_or_an_unknown_key(client, stored, path):
+    http, revision = client
+
+    response = http.post(f"/api/settings/config?remove={path}", json={"backend": {"timeout": 9}})
+
+    assert response.status_code == 400, response.text
+    assert _KEY not in response.text
+    assert stored() == _BACKEND
+    revision.assert_not_awaited()

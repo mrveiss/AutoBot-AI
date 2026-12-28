@@ -46,6 +46,7 @@ from autobot_shared.settings_version import (
     stale_conflict,
 )
 from config.config_removal import KeyPath, parse_key_paths, state_after_save
+from services.config_merge import full_view
 from services.config_revision_service import ConfigRevisionService
 from services.config_service import ConfigService
 from utils.catalog_http_exceptions import raise_server_error
@@ -107,14 +108,17 @@ async def _save_with_revision(
     save: Callable[..., Dict[str, str]],
     data: dict,
     remove: Iterable[KeyPath] = (),
+    recorded: Callable[[], Any] | None = None,
 ) -> Dict[str, str]:
     """Save ``data`` and record the audit revision (#1747).
 
     A masked placeholder in ``data`` keeps the stored value (#18207); a stale ``If-Match`` is a 409 that
-    changes nothing (#18493).
+    changes nothing (#18493). ``recorded`` reads what the revision compares with, where ``read`` leaves keys out.
     """
+    recorded_before = recorded() if recorded else None
     before_config, result = _guarded_save(request, entity_id, read, save, data)
     response.headers[ETAG_HEADER] = format_etag(compute_settings_version(read()))  # the next write's If-Match
+    before_config = before_config if recorded_before is None else recorded_before
     await ConfigRevisionService(session).create_revision(
         entity_type="system",
         entity_id=entity_id,
@@ -289,8 +293,13 @@ async def save_full_config(
     config_data: dict,
     session: AsyncSession = Depends(get_db_session),
     actor: str = Depends(require_settings_admin),
+    remove: List[str] = Query(default_factory=list, description="Dotted key paths to remove from the config"),
 ):
-    """Save complete application configuration (#1747: audit trail)."""
+    """Merge into the stored configuration (#1747: audit trail).
+
+    A key the body leaves out stays; ``remove`` names the keys to remove, and a stored credential is refused (#23146).
+    """
+    paths = parse_key_paths(remove)
     return await _save_with_revision(
         request,
         response,
@@ -298,8 +307,10 @@ async def save_full_config(
         actor,
         entity_id="config",
         read=ConfigService.get_full_config,
-        save=ConfigService.save_full_config,
+        save=partial(ConfigService.save_full_config, remove=paths) if paths else ConfigService.save_full_config,
         data=config_data,
+        remove=paths,
+        recorded=partial(full_view, ConfigService) if paths else None,  # a removed key may be one no page shows
     )
 
 
