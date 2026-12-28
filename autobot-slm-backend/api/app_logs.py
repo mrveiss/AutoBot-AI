@@ -1,0 +1,265 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""
+Application-log API (#11302, #22159)
+
+The error logs of AutoBot's own services live on the managed nodes as FILES, written through the
+units' ``StandardError=append:``. They never reach journald, so the journalctl-based
+``/nodes/{node_id}/services/{service_name}/logs`` cannot show them. These routes list the services
+of a node that log this way and tail one of their files with the guarded execute primitives of
+``api.nodes_execution`` (#3406). ``api/__init__.py`` mounts the router on the monitoring router, so
+they are served as ``/api/monitoring/app-logs`` behind monitoring's guards and their own admin one.
+"""
+
+import logging
+import re
+from datetime import datetime, timedelta, timezone
+from typing import Dict, Iterable, List
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from typing_extensions import Annotated
+
+from api.nodes_execution import _is_local_ip, _require_online_node, _run_command, _run_via_ssh
+from autobot_shared.auth.permissions import Permission
+from autobot_shared.env_utils import env_int_clamped, env_raw
+from autobot_shared.secret_redaction import redact_text
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
+from models.database import Node, Service
+from services.auth import require_permission
+from services.database import get_db
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/app-logs")
+
+# Where the units append their logs on every node: the roles' ``*_log_dir`` default.
+APP_LOG_DIR = env_raw("SLM_APP_LOG_DIR") or "/var/log/autobot"
+
+# Lines read through ``tail``: the whole file is never loaded.
+APP_LOG_TAIL_LINES = env_int_clamped("SLM_APP_LOG_TAIL_LINES", 2000, min_v=1, max_v=50_000)
+APP_LOG_TAIL_TIMEOUT_SECONDS = env_int_clamped("SLM_APP_LOG_TAIL_TIMEOUT_SECONDS", 15, min_v=1)
+
+# Every unit template of ours follows one rule: ``autobot-<name>.service`` appends its errors to
+# ``<name>-error.log``, and an instance ``autobot-<name>@<instance>`` to ``<name>-<instance>-error.log``.
+# So the registry of a node's units names its log files, and a new service needs no entry here.
+_UNIT_PREFIX = "autobot-"
+# A registered name is node-controlled input: one that could leave the directory names no file.
+_LOG_SERVICE_RE = re.compile(r"[A-Za-z0-9_-]{1,64}(?:@[A-Za-z0-9_-]{1,64})?")
+
+# Timestamp prefix at the start of a log line, e.g. "2026-07-23 10:00:00,123"
+# or "2026-07-23T10:00:00.123Z".
+_APP_LOG_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?")
+_APP_LOG_LEVEL_RE = re.compile(r"\b(CRITICAL|ERROR|WARNING|WARN|INFO|DEBUG)\b")
+
+
+class AppLogEntry(BaseModel):
+    """A single parsed line from an on-node application log file (Issue #11302)."""
+
+    line_number: int
+    timestamp: datetime | None = None
+    severity: str | None = None
+    message: str
+
+
+class AppLogsResponse(BaseModel):
+    """Paginated application-log query response (Issue #11302)."""
+
+    entries: List[AppLogEntry]
+    total: int
+    page: int
+    per_page: int
+    node_id: str
+    service: str
+    # False when the file is not there or could not be read: no entries is then not the same as nothing logged
+    log_available: bool
+
+
+class AppLogServicesResponse(BaseModel):
+    """The services of a node whose application log can be asked for (#22159)."""
+
+    node_id: str
+    services: List[str]
+
+
+def app_log_files(unit_names: Iterable[str]) -> Dict[str, str]:
+    """Service name -> log file name, for the AutoBot units among *unit_names*, sorted by service."""
+    files: Dict[str, str] = {}
+    for unit in unit_names:
+        service = unit.removesuffix(".service")
+        if not service.startswith(_UNIT_PREFIX):
+            continue
+        service = service.removeprefix(_UNIT_PREFIX)
+        if _LOG_SERVICE_RE.fullmatch(service):
+            files[service] = f"{service.replace('@', '-')}-error.log"
+    return dict(sorted(files.items()))
+
+
+async def _registered_log_files(db: AsyncSession, node_id: str) -> Dict[str, str]:
+    """The log files of the services registered for *node_id*: the one list both routes use."""
+    result = await db.execute(select(Service.service_name).where(Service.node_id == node_id))
+    return app_log_files(result.scalars().all())
+
+
+def _parse_app_log_timestamp(prefix: str) -> datetime | None:
+    """Best-effort parse of a log line's leading timestamp; None if unparseable."""
+    candidate = prefix.replace(",", ".")
+    if candidate.endswith("Z"):
+        candidate = candidate[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(candidate)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _parse_app_log_line(raw: str, line_number: int) -> AppLogEntry:
+    """Parse one raw log line into an AppLogEntry (best-effort timestamp/level, redacted message).
+
+    Every returned line passes the one redactor (#12242, #17336): the viewer never shows a secret a service logged.
+    """
+    ts_match = _APP_LOG_TS_RE.match(raw)
+    timestamp = _parse_app_log_timestamp(ts_match.group(0)) if ts_match else None
+
+    level_match = _APP_LOG_LEVEL_RE.search(raw[:200])
+    severity = level_match.group(1).upper() if level_match else None
+    if severity == "WARN":
+        severity = "WARNING"
+
+    return AppLogEntry(
+        line_number=line_number,
+        timestamp=timestamp,
+        severity=severity,
+        message=redact_text(raw),
+    )
+
+
+async def _tail_app_log_file(node: Node, filename: str) -> List[str] | None:
+    """Tail the last APP_LOG_TAIL_LINES lines of *filename* on *node*; None when it could not be read.
+
+    Reuses the guarded local/SSH execution helpers from api.nodes_execution
+    (#3406): each token reaches tail as written (#23785). A missing file (or any
+    other non-zero exit from tail) is no 500: the caller says there is no log to read.
+    """
+    abs_path = f"{APP_LOG_DIR.rstrip('/')}/{filename}"
+    tokens = ["tail", "-n", str(APP_LOG_TAIL_LINES), abs_path]
+
+    if _is_local_ip(node.ip_address or ""):
+        exit_code, stdout, stderr = await _run_command(tokens, APP_LOG_TAIL_TIMEOUT_SECONDS)
+    else:
+        ssh_user = effective_ssh_user(node.ssh_user)
+        ssh_port = effective_ssh_port(node.ssh_port)
+        exit_code, stdout, stderr = await _run_via_ssh(
+            node.ip_address, ssh_user, ssh_port, tokens, APP_LOG_TAIL_TIMEOUT_SECONDS
+        )
+
+    if exit_code != 0:
+        logger.info(
+            "app-logs: tail non-zero exit for %s on node=%s (exit=%d): %s",
+            filename,
+            node.node_id,
+            exit_code,
+            stderr.strip(),
+        )
+        return None
+    return stdout.splitlines()
+
+
+def _filter_app_log_entries(
+    entries: List[AppLogEntry],
+    severity: str | None,
+    q: str | None,
+    cutoff: datetime,
+) -> List[AppLogEntry]:
+    """Apply severity/text/since filters to parsed app-log entries."""
+    filtered = entries
+    if severity:
+        want = severity.upper()
+        want = "WARNING" if want == "WARN" else want
+        filtered = [e for e in filtered if e.severity == want]
+    if q:
+        needle = q.lower()
+        filtered = [e for e in filtered if needle in e.message.lower()]
+    filtered = [e for e in filtered if e.timestamp is None or e.timestamp >= cutoff]
+    return filtered
+
+
+def _paginate_app_log_entries(entries: List[AppLogEntry], page: int, per_page: int) -> tuple[List[AppLogEntry], int]:
+    """Return (page slice, total count) for the newest-first entry list."""
+    total = len(entries)
+    start = (page - 1) * per_page
+    return entries[start : start + per_page], total
+
+
+def _build_app_log_entries(raw_lines: List[str]) -> List[AppLogEntry]:
+    """Parse raw tailed lines into newest-first AppLogEntry objects."""
+    entries = [_parse_app_log_line(line, idx + 1) for idx, line in enumerate(raw_lines)]
+    entries.reverse()  # newest-first, matching /logs ordering
+    return entries
+
+
+async def _get_app_logs_core(
+    db: AsyncSession,
+    node_id: str,
+    service: str,
+    severity: str | None = None,
+    hours: int = 1,
+    q: str | None = None,
+    page: int = 1,
+    per_page: int = 100,
+) -> AppLogsResponse:
+    """Core app-logs implementation with plain (non-Query) defaults — unit-testable in isolation (#11302)."""
+    # Only a registered name reaches the file system, as the file name derived from it: never the request's text
+    filename = (await _registered_log_files(db, node_id)).get(service)
+    if filename is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown service {service!r}: it is not registered on this node",
+        )
+    node = await _require_online_node(node_id, db)
+
+    raw_lines = await _tail_app_log_file(node, filename)
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+    filtered = _filter_app_log_entries(_build_app_log_entries(raw_lines or []), severity, q, cutoff)
+    page_entries, total = _paginate_app_log_entries(filtered, page, per_page)
+
+    return AppLogsResponse(
+        entries=page_entries,
+        total=total,
+        page=page,
+        per_page=per_page,
+        node_id=node_id,
+        service=service,
+        log_available=raw_lines is not None,
+    )
+
+
+@router.get("/services", response_model=AppLogServicesResponse)
+async def get_app_log_services(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _: Annotated[dict, Depends(require_permission(Permission.ADMIN_SYSTEM))],
+    node_id: str = Query(...),
+) -> AppLogServicesResponse:
+    """The services registered on a node that keep an application log (#22159)."""
+    return AppLogServicesResponse(node_id=node_id, services=list(await _registered_log_files(db, node_id)))
+
+
+@router.get("", response_model=AppLogsResponse)
+async def get_app_logs(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _: Annotated[dict, Depends(require_permission(Permission.ADMIN_SYSTEM))],
+    node_id: str = Query(...),
+    service: str = Query(...),
+    severity: str | None = Query(None),
+    hours: int = Query(1, ge=1, le=168),
+    q: str | None = Query(None, max_length=256),
+    page: int = Query(1, ge=1),
+    per_page: int = Query(100, ge=1, le=500),
+) -> AppLogsResponse:
+    """Tail an application-log file on a node, filtered/paginated (Issue #11302)."""
+    return await _get_app_logs_core(db, node_id, service, severity, hours, q, page, per_page)

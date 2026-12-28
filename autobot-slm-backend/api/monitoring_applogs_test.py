@@ -5,19 +5,22 @@
 """
 Tests for the Application-log viewer API (#11302).
 
-GET /monitoring/app-logs tails an allowlisted application-log file on a
+GET /monitoring/app-logs tails the application-log file of a service registered on a
 managed node via the guarded execute primitives from api.nodes_execution
 (#3406) — never a shell, never a user-supplied path.
 
 Covers:
-- Non-allowlisted `service` -> HTTP 400 with no execute-helper call attempted.
-- Server-side filename mapping means path traversal via `service` is impossible.
+- The list of services comes from the node's registry (#22159), through the unit-name rule that every systemd
+  template of ours follows; no list of names exists here or in the frontend.
+- A `service` that is not registered on the node -> HTTP 400 with no execute-helper call attempted.
+- A registered name that could leave the log directory names no file.
 - Secret patterns (tokens, passwords, Authorization headers) are redacted.
 - Pagination bounds (page/per_page) are honoured.
 - severity and q (text) filters narrow the result set.
-- A missing log file (non-zero tail exit) yields an empty result, not HTTP 500.
+- A missing log file (non-zero tail exit) yields an empty result that says so, not HTTP 500.
 """
 
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -34,7 +37,7 @@ _backend_root = Path(__file__).parent.parent
 sys.path.insert(0, str(_backend_root))
 
 # Stub heavy dependencies before importing the module under test. Mirrors the
-# approach in api/nodes_execution_test.py — monitoring.py pulls in config,
+# approach in api/nodes_execution_test.py — app_logs.py pulls in config,
 # real DB models, and the auth/db service layers, none of which are needed to
 # unit-test the app-logs slice.
 _models_stub = MagicMock()
@@ -74,7 +77,7 @@ sys.modules.setdefault("sqlalchemy.ext.asyncio", MagicMock())
 
 # api.nodes_execution helpers are the reused execution primitives (#3406).
 # Stubbed here at import time; individual tests monkeypatch the bound
-# references on the loaded monitoring module to control behaviour per-case.
+# references on the loaded app_logs module to control behaviour per-case.
 sys.modules.setdefault("api", MagicMock())
 _nodes_execution_stub = MagicMock()
 _nodes_execution_stub._is_local_ip = MagicMock(return_value=True)
@@ -85,12 +88,12 @@ sys.modules.setdefault("api.nodes_execution", _nodes_execution_stub)
 
 import importlib.util  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("monitoring", Path(__file__).parent / "monitoring.py")
+_spec = importlib.util.spec_from_file_location("app_logs", Path(__file__).parent / "app_logs.py")
 _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
 
-_resolve_app_log_filename = _mod._resolve_app_log_filename
-# Redaction is now the canonical autobot_shared util (#12242); monitoring calls it directly.
+app_log_files = _mod.app_log_files
+# Redaction is now the canonical autobot_shared util (#12242); app_logs calls it directly.
 from autobot_shared.security.redaction import redact_text as _redact_app_log_line  # noqa: E402
 
 _parse_app_log_line = _mod._parse_app_log_line
@@ -99,7 +102,6 @@ _paginate_app_log_entries = _mod._paginate_app_log_entries
 _tail_app_log_file = _mod._tail_app_log_file
 _get_app_logs_core = _mod._get_app_logs_core
 AppLogEntry = _mod.AppLogEntry
-_APP_LOG_SERVICE_FILES = _mod._APP_LOG_SERVICE_FILES
 
 
 def _fmt_now() -> str:
@@ -117,59 +119,72 @@ def _make_node(node_id="node-1", ip="10.0.0.5"):
     return node
 
 
-# ---------------------------------------------------------------------------
-# _resolve_app_log_filename — server-side allowlist, no user-supplied path
-# ---------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def _no_real_query(monkeypatch):
+    """The session is a stand-in: the query itself runs in tests/api/test_app_log_services_22159.py."""
+    monkeypatch.setattr(_mod, "select", MagicMock())
 
 
-class TestResolveAppLogFilename:
+def _registry(*units: str):
+    """A database session whose service registry holds *units* for every node."""
+    db = MagicMock()
+    db.execute = AsyncMock()
+    db.execute.return_value.scalars = MagicMock(return_value=MagicMock(all=MagicMock(return_value=list(units))))
+    return db
+
+
+# ---------------------------------------------------------------------------
+# app_log_files — the services of a node, named by its registered units
+# ---------------------------------------------------------------------------
+
+_ROLES = _backend_root / "ansible" / "roles"
+_APPENDS_ERRORS_TO = re.compile(r"^StandardError=append:.*/([^/\s]+)$", re.MULTILINE)
+
+
+def _unit_templates() -> dict:
+    """Unit name -> the file its template appends errors to, for every unit template that logs to a file."""
+    found = {}
+    for template in _ROLES.glob("*/templates/*.service.j2"):
+        match = _APPENDS_ERRORS_TO.search(template.read_text(encoding="utf-8"))
+        if match:
+            found[template.name.removesuffix(".service.j2")] = match.group(1)
+    return found
+
+
+class TestAppLogFiles:
+    def test_every_unit_template_that_logs_to_a_file_follows_the_rule(self):
+        """The list has no names of its own, so a unit that broke the rule would silently have no log."""
+        templates = _unit_templates()
+        assert {"autobot-backend", "autobot-ai-stack", "autobot-npu-worker", "autobot-tts-worker"} <= set(templates)
+        for unit, log_file in templates.items():
+            instance = "blue" if unit.endswith("@") else ""
+            assert list(app_log_files([unit + instance]).values()) == [log_file.replace("%i", instance)], unit
+
+    def test_lists_only_our_units_and_sorts_them(self):
+        units = ["nginx", "autobot-tts-worker.service", "redis-stack", "autobot-mcp-bridge@default", "autobot-ai-stack"]
+        assert app_log_files(units) == {
+            "ai-stack": "ai-stack-error.log",
+            "mcp-bridge@default": "mcp-bridge-default-error.log",
+            "tts-worker": "tts-worker-error.log",
+        }
+
     @pytest.mark.parametrize(
-        "service,expected",
+        "unit",
         [
-            ("backend", "backend-error.log"),
-            ("celery", "celery-error.log"),
-            ("celery-beat", "celery-beat-error.log"),
-            ("chromadb", "chromadb-error.log"),
+            "autobot-../../etc/passwd",
+            "autobot-..",
+            "autobot-a/b",
+            "autobot-a@../b",
+            "autobot-a@",
+            "autobot-a b",
+            "autobot-a\n",
+            "autobot-",
+            "autobot-" + "x" * 65,
         ],
     )
-    def test_known_services_map_to_fixed_filenames(self, service, expected):
-        assert _resolve_app_log_filename(service, None) == expected
-
-    def test_mcp_bridge_default_instance(self):
-        assert _resolve_app_log_filename("mcp-bridge", None) == "mcp-bridge-default-error.log"
-
-    def test_mcp_bridge_explicit_instance(self):
-        assert _resolve_app_log_filename("mcp-bridge", "worker1") == "mcp-bridge-worker1-error.log"
-
-    @pytest.mark.parametrize(
-        "bad_instance",
-        ["../../etc/passwd", "worker/1", "worker;rm -rf", "a" * 65],
-    )
-    def test_mcp_bridge_rejects_unsafe_instance(self, bad_instance):
-        with pytest.raises(HTTPException) as exc_info:
-            _resolve_app_log_filename("mcp-bridge", bad_instance)
-        assert exc_info.value.status_code == 400
-
-    def test_mcp_bridge_empty_instance_falls_back_to_default(self):
-        """An empty-string instance is treated as 'not provided' (falsy) -> default."""
-        assert _resolve_app_log_filename("mcp-bridge", "") == "mcp-bridge-default-error.log"
-
-    @pytest.mark.parametrize(
-        "service",
-        ["../../etc/shadow", "backend/../../etc/passwd", "nginx", "unknown-service", ""],
-    )
-    def test_non_allowlisted_service_rejected(self, service):
-        """A service not in the map is rejected with HTTP 400 — no file is ever read."""
-        with pytest.raises(HTTPException) as exc_info:
-            _resolve_app_log_filename(service, None)
-        assert exc_info.value.status_code == 400
-        assert "Unknown service" in exc_info.value.detail
-
-    def test_allowlist_only_contains_fixed_basenames(self):
-        """No allowlist entry contains a path separator or traversal token."""
-        for filename in _APP_LOG_SERVICE_FILES.values():
-            assert "/" not in filename
-            assert ".." not in filename
+    def test_a_registered_name_that_is_no_plain_name_has_no_file(self, unit):
+        """The registry holds what the node reported: it is not trusted to name a path."""
+        assert app_log_files([unit]) == {}
 
 
 # ---------------------------------------------------------------------------
@@ -295,13 +310,13 @@ class TestPaginateAppLogEntries:
 
 
 # ---------------------------------------------------------------------------
-# _tail_app_log_file — missing file is empty, not an exception
+# _tail_app_log_file — a missing file is no log, not an exception
 # ---------------------------------------------------------------------------
 
 
 class TestTailAppLogFile:
     @pytest.mark.asyncio
-    async def test_missing_file_returns_empty_list(self, monkeypatch):
+    async def test_missing_file_is_no_log(self, monkeypatch):
         node = _make_node()
         monkeypatch.setattr(_mod, "_is_local_ip", lambda ip: True)
         monkeypatch.setattr(
@@ -310,7 +325,7 @@ class TestTailAppLogFile:
             AsyncMock(return_value=(1, "", "tail: cannot open '/var/log/autobot/backend-error.log': No such file")),
         )
         lines = await _tail_app_log_file(node, "backend-error.log")
-        assert lines == []
+        assert lines is None
 
     @pytest.mark.asyncio
     async def test_existing_file_returns_lines(self, monkeypatch):
@@ -345,18 +360,37 @@ class TestTailAppLogFile:
 
 class TestGetAppLogsEndpoint:
     @pytest.mark.asyncio
-    async def test_non_allowlisted_service_rejected_before_any_node_lookup(self, monkeypatch):
+    async def test_unregistered_service_rejected_before_any_node_lookup(self, monkeypatch):
         require_online_mock = AsyncMock()
         monkeypatch.setattr(_mod, "_require_online_node", require_online_mock)
 
-        with pytest.raises(HTTPException) as exc_info:
-            await _get_app_logs_core(
-                db=MagicMock(),
-                node_id="node-1",
-                service="totally-not-a-real-service",
-            )
-        assert exc_info.value.status_code == 400
+        for service in ("celery", "../../etc/shadow", "autobot-backend", "backend-error.log", ""):
+            with pytest.raises(HTTPException) as exc_info:
+                await _get_app_logs_core(db=_registry("autobot-backend"), node_id="node-1", service=service)
+            assert exc_info.value.status_code == 400
+            assert "not registered" in exc_info.value.detail
         require_online_mock.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_service_only_this_node_has_is_listed_and_readable(self, monkeypatch):
+        """#22159: ai-stack, npu-worker and tts-worker were refused although their files existed."""
+        units = ("autobot-ai-stack", "autobot-npu-worker", "autobot-tts-worker", "autobot-only-here", "sshd")
+        run = AsyncMock(return_value=(0, f"{_fmt_now()} INFO started", ""))
+        monkeypatch.setattr(_mod, "_require_online_node", AsyncMock(return_value=_make_node()))
+        monkeypatch.setattr(_mod, "_is_local_ip", lambda ip: True)
+        monkeypatch.setattr(_mod, "_run_command", run)
+
+        listed = await _mod.get_app_log_services(db=_registry(*units), _={}, node_id="node-1")
+        assert listed.services == ["ai-stack", "npu-worker", "only-here", "tts-worker"]
+        for service in listed.services:
+            response = await _get_app_logs_core(db=_registry(*units), node_id="node-1", service=service)
+            assert (response.total, response.log_available) == (1, True)
+            assert run.await_args.args[0][-1] == f"{_mod.APP_LOG_DIR}/{service}-error.log"
+
+    @pytest.mark.asyncio
+    async def test_a_node_without_registered_services_lists_none(self):
+        listed = await _mod.get_app_log_services(db=_registry(), _={}, node_id="node-1")
+        assert listed.services == []
 
     @pytest.mark.asyncio
     async def test_seeded_token_is_redacted_in_response(self, monkeypatch):
@@ -371,7 +405,7 @@ class TestGetAppLogsEndpoint:
         )
 
         response = await _get_app_logs_core(
-            db=MagicMock(),
+            db=_registry("autobot-backend"),
             node_id="node-1",
             service="backend",
             hours=24,
@@ -389,7 +423,7 @@ class TestGetAppLogsEndpoint:
         monkeypatch.setattr(_mod, "_run_command", AsyncMock(return_value=(0, raw, "")))
 
         response = await _get_app_logs_core(
-            db=MagicMock(),
+            db=_registry("autobot-backend"),
             node_id="node-1",
             service="backend",
             hours=24,
@@ -411,7 +445,7 @@ class TestGetAppLogsEndpoint:
         monkeypatch.setattr(_mod, "_run_command", AsyncMock(return_value=(0, raw, "")))
 
         response = await _get_app_logs_core(
-            db=MagicMock(),
+            db=_registry("autobot-backend"),
             node_id="node-1",
             service="backend",
             severity="error",
@@ -430,7 +464,7 @@ class TestGetAppLogsEndpoint:
         monkeypatch.setattr(_mod, "_run_command", AsyncMock(return_value=(0, raw, "")))
 
         response = await _get_app_logs_core(
-            db=MagicMock(),
+            db=_registry("autobot-backend"),
             node_id="node-1",
             service="backend",
             q="disk",
@@ -451,9 +485,10 @@ class TestGetAppLogsEndpoint:
         )
 
         response = await _get_app_logs_core(
-            db=MagicMock(),
+            db=_registry("autobot-backend"),
             node_id="node-1",
             service="backend",
         )
         assert response.total == 0
         assert response.entries == []
+        assert response.log_available is False
