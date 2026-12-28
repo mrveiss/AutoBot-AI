@@ -275,7 +275,7 @@ onMounted(() => {
                 <span
                   v-for="tag in agent.tags"
                   :key="tag"
-                  class="px-1.5 py-0.5 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm text-xs"
+                  class="px-1.5 py-0.5 bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm text-xs"
                 >
                   {{ tag }}
                 </span>
@@ -454,7 +454,7 @@ onMounted(() => {
                 <span
                   v-for="tag in detailAgent.tags"
                   :key="tag"
-                  class="px-1.5 py-0.5 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm text-xs"
+                  class="px-1.5 py-0.5 bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm text-xs"
                 >
                   {{ tag }}
                 </span>

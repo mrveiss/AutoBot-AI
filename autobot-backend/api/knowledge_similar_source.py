@@ -9,9 +9,8 @@ The one place the similar-documents route calls the canonical admin-aware fact r
 whole suggestions router (``repo_tests/kb_admin_read_bypass_guard_test.py``).
 """
 
-import asyncio
-
 from fastapi import HTTPException
+from redis.exceptions import RedisError
 
 from autobot_shared.logging_manager import get_logger
 from knowledge.search_filters import authorize_fact_read
@@ -19,28 +18,10 @@ from knowledge.search_filters import authorize_fact_read
 logger = get_logger(__name__)
 
 
-async def require_store_reachable(redis_client) -> None:
-    """503 unless the knowledge store answers a ping (#18751)."""
+async def authorize_similar_source(kb, document_id: str, current_user) -> dict:
+    """authorize_fact_read, with a store outage as a 503 instead of an unhandled error (#18751, #22373)."""
     try:
-        await asyncio.to_thread(redis_client.ping)
-    except Exception:
+        return await authorize_fact_read(kb, document_id, current_user)
+    except RedisError:
         logger.error("Similar documents: knowledge store unreachable", exc_info=True)
         raise HTTPException(status_code=503, detail="Knowledge base not available")
-
-
-async def authorize_similar_source(kb, document_id: str, current_user) -> dict:
-    """authorize_fact_read, but 503 instead of 404 when the 404 is really a Redis outage (#18751).
-
-    ``kb.get_fact`` swallows a Redis error and returns None, which reads as "absent"; a 404 is
-    re-checked against the store so an outage is not reported as an unknown document. When the
-    store answers, the read is retried once: the 404 may predate the store's recovery.
-    Refs #22373 (remove the ping and the retry once get_fact raises a typed error).
-    """
-    try:
-        return await authorize_fact_read(kb, document_id, current_user)
-    except HTTPException as exc:
-        redis_client = getattr(kb, "redis_client", None)
-        if exc.status_code != 404 or redis_client is None:
-            raise
-        await require_store_reachable(redis_client)
-        return await authorize_fact_read(kb, document_id, current_user)

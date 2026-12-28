@@ -756,7 +756,7 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
                   </span>
                 </td>
                 <td class="py-3 px-4">
-                  <span :class="['px-2 py-0.5 rounded-full text-xs font-medium', provider.is_active ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg' : 'bg-autobot-bg-tertiary text-autobot-text-secondary']">
+                  <span :class="['px-2 py-0.5 rounded-full text-xs font-medium', provider.is_active ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg' : 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg']">
                     {{ provider.is_active ? $t('settings.admin.userManagementSettings.active') : $t('settings.admin.userManagementSettings.inactive') }}
                   </span>
                 </td>

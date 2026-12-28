@@ -5371,5 +5371,24 @@
     "label": "Smilšu kastes failu koks",
     "empty": "Smilšu kaste ir tukša",
     "loading": "Notiek ielāde…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "Šis pieprasījums mainījās pēc tam, kad to atvērāt. Izlasiet to vēlreiz un tad izlemiet.",
+      "read": "Esmu izlasījis jauno versiju",
+      "reload": "Pirms lemšanas pārlādējiet lapu. Šajā lapā nav pašreizējās pieprasījuma versijas.",
+      "settled": "Par šo pieprasījumu jau ir izlemts, vai tas ir atsaukts. Saraksts ir atjaunināts.",
+      "reviewInInbox": "Pārskatīt iesūtnē",
+      "fields": "Mainītie lauki: {fields}"
+    },
+    "details": {
+      "show": "Rādīt detaļas",
+      "hide": "Paslēpt detaļas",
+      "openToApprove": "Pirms apstiprināšanas atveriet detaļas.",
+      "label": "Pieprasījuma detaļas"
+    },
+    "requester": {
+      "named": "{id} (dēvē sevi: {name})"
+    }
   }
 }

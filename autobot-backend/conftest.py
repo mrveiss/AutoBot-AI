@@ -82,10 +82,10 @@ if not isinstance(getattr(sys.modules["chromadb.errors"], "NotFoundError", None)
 
 # Stub optional heavy dependencies that may not be installed in the dev venv.
 # These are only needed at runtime on the target VM; tests use mocks.
-# Simple (leaf) modules that don't need submodule resolution:
+# Simple (leaf) modules that don't need submodule resolution. ``xxhash`` is not one of them: it is a hard
+# requirement, and a mock of it accepts what the real library refuses (#14731, #14741).
 _SIMPLE_STUBS = [
     "prometheus_client",
-    "xxhash",
     "asyncpg",
     "psycopg2",
     "alembic",
