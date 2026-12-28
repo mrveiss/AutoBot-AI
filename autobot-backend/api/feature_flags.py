@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.principal import resolve_audit_actor_id
 from constants.threshold_constants import CategoryDefaults
 from services.access_control_metrics import AccessControlMetrics, get_metrics_service
 from services.audit.taxonomy import AuditAction
@@ -123,7 +124,7 @@ async def update_enforcement_mode(
         await audit_log(
             operation=AuditAction.CONFIG_UPDATE.value,
             result="success",
-            user_id=admin.get("username", "admin"),
+            user_id=resolve_audit_actor_id(admin) or "unknown",
             resource="feature_flag:access_control:enforcement_mode",
             details={
                 "previous_mode": CategoryDefaults.UNKNOWN,  # Could fetch from history
@@ -185,7 +186,7 @@ async def set_endpoint_enforcement(
         await audit_log(
             operation=AuditAction.CONFIG_UPDATE.value,
             result="success",
-            user_id=admin.get("username", "admin"),
+            user_id=resolve_audit_actor_id(admin) or "unknown",
             resource=f"feature_flag:endpoint:{endpoint}",
             details={"endpoint": endpoint, "new_mode": update.mode.value},
         )

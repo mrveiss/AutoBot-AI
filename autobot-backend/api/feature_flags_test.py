@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from api.feature_flags import update_enforcement_mode
+from api.feature_flags import set_endpoint_enforcement, update_enforcement_mode
 from api.schemas_system import EnforcementModeUpdate
 from constants.threshold_constants import CategoryDefaults
 from services.feature_flags import EnforcementMode
@@ -31,3 +31,23 @@ async def test_previous_mode_defaults_to_unknown_in_audit_log():
 
     _, kwargs = mock_audit_log.call_args
     assert kwargs["details"]["previous_mode"] == CategoryDefaults.UNKNOWN
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("route", "setter", "args"),
+    [
+        (update_enforcement_mode, "set_enforcement_mode", ()),
+        (set_endpoint_enforcement, "set_endpoint_enforcement", ("/api/x",)),
+    ],
+)
+async def test_the_audited_actor_is_the_principal_id(route, setter, args):
+    """#22338: never the mutable username."""
+    mock_flags = AsyncMock()
+    getattr(mock_flags, setter).return_value = True
+    update = EnforcementModeUpdate(mode=EnforcementMode.ENFORCED)
+
+    with patch("api.feature_flags.audit_log", new_callable=AsyncMock) as mock_audit_log:
+        await route(*args, update, {"username": "root", "sub": "u-root"}, mock_flags)
+
+    assert mock_audit_log.call_args.kwargs["user_id"] == "u-root"

@@ -4,7 +4,7 @@
 
 Real ``ConversationFileManager`` on real SQLite, through the routes. An agent's file is charged to the
 human who owns the conversation (``quota_owner``) while ``uploaded_by`` keeps naming the writer; a human
-upload is charged to its uploader as before; the column is added to an older database without touching rows.
+upload is charged to the uploader's username as before; the column is added to an older database without touching rows.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from api.conversation_files_owner_upload_20133_test import _BOB, world  # noqa: 
 from api.conversation_files_real_manager_20225_test import (  # noqa: F401
     _as_admin,
     _rows,
+    _seed,
     _upload,
     real,
 )
@@ -77,7 +78,7 @@ def test_an_agent_write_in_a_conversation_with_no_recorded_owner_is_charged_to_t
 
 def test_a_human_upload_is_charged_to_the_uploader_as_before(small):
     assert _upload(small, "a.txt", b"u" * 20).status_code == 200
-    assert _rows(small, _COLUMNS) == [("s-real", "alice", "alice", 20)]
+    assert _rows(small, _COLUMNS) == [("s-real", "u-alice", "alice", 20)]
     assert _upload(small, "b.txt", b"v").status_code == 413  # alice is at her quota
 
 
@@ -133,3 +134,14 @@ def test_the_column_is_added_to_an_older_database_and_no_row_changes(tmp_path):
     indexes = [r[1] for r in conn.execute("PRAGMA index_list(conversation_files)")]
     assert "idx_conversation_files_quota_owner" in indexes
     conn.close()
+
+
+def test_uploads_before_and_after_the_writer_became_the_id_share_one_quota(small):
+    """#22338: an old row names the username as writer, a new row the id; both count against the username."""
+    _seed(small, "old.txt", b"o" * 15)
+    assert _upload(small, "new.txt", b"n" * 6).status_code == 413
+    assert _upload(small, "new.txt", b"n" * 5).status_code == 200
+    assert _rows(small, "SELECT uploaded_by, quota_owner FROM conversation_files ORDER BY file_size") == [
+        ("u-alice", "alice"),
+        ("alice", "alice"),
+    ]
