@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from api.feature_flags import require_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.principal import resolve_audit_actor_id
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 from services.scheduler_toggles import (
@@ -80,7 +81,7 @@ async def set_scheduler(
     await audit_log(
         operation=AuditAction.CONFIG_UPDATE.value,
         result="success",
-        user_id=admin.get("username", "admin"),
+        user_id=resolve_audit_actor_id(admin) or "unknown",
         resource=f"scheduler:{name}",
         details={"scheduler": name, "enabled": update.enabled},
     )
@@ -108,7 +109,7 @@ async def clear_scheduler(
     await audit_log(
         operation=AuditAction.CONFIG_UPDATE.value,
         result="success",
-        user_id=admin.get("username", "admin"),
+        user_id=resolve_audit_actor_id(admin) or "unknown",
         resource=f"scheduler:{name}",
         details={"scheduler": name, "override_cleared": True, "reverted_to": job.default_enabled},
     )
