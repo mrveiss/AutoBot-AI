@@ -13,7 +13,7 @@ paragraph-splitting ``_chunk_text`` copies in
 implementation. Every caller passes its own ``max_chars`` and flags so
 output is byte-identical to the pre-convergence behavior.
 
-Two other ``_chunk_text`` forks (``utils/payload_optimizer.py`` and
+Two other chunkers (``utils/payload_optimizer.py`` and
 ``utils/token_budget_chunking.py``) use genuinely
 different algorithms (fixed-size sliding window with overlap, and
 token-count-based segmentation with overlap-by-segment respectively)

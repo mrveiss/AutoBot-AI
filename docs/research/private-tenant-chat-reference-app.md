@@ -256,7 +256,7 @@ re-ranking. AutoBot has a cross-encoder re-ranking stage on by default
 retrieval), plus MMR diversity, staleness and recency scoring
 (`search_components/reranking.py:125-195`), and two genuinely structure-aware
 chunkers (`autobot_shared/doc_chunking.py:98-189` header-then-paragraph with a
-token budget; `knowledge/pipeline/extractors/semantic_chunker.py:74-121`
+token budget; `utils/token_budget_chunking.py`
 paragraph→sentence with token overlap).
 
 **Tool definition.** The source lets any user author a tool as a row: JSON schema
