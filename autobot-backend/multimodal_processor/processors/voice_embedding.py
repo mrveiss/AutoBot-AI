@@ -8,6 +8,7 @@ Loading and running block, so a caller on the event loop uses a worker thread.
 """
 
 import threading
+import time
 from functools import partial
 from typing import Any
 
@@ -71,11 +72,13 @@ class VoiceEmbedder:
     def embed(self, audio: np.ndarray, sampling_rate: int, wait_seconds: float) -> np.ndarray:
         """The mean hidden state of *audio*, once more on the processor if the card fails. BLOCKING.
 
-        ``TimeoutError`` when another clip still holds the model after *wait_seconds*.
+        ``TimeoutError`` when the model is not free within *wait_seconds*, preparing the input included.
         """
+        until = time.monotonic() + wait_seconds
         inputs = self.processor(audio, sampling_rate=sampling_rate, return_tensors="pt", padding=True)
-        if not self._lock.acquire(timeout=max(0.0, wait_seconds)):
-            raise TimeoutError("the embedding model is busy")
+        left = until - time.monotonic()
+        if left <= 0 or not self._lock.acquire(timeout=left):  # the caller has stopped waiting: leave the card alone
+            raise TimeoutError("no time left for the embedding")
         try:  # one clip at a time: a fallback moves the model itself
             return cpu_fallback.retry_on_cpu(self._placed, partial(self._run, inputs), lambda: None)
         finally:

@@ -117,6 +117,26 @@ async def test_no_embedding_is_started_when_no_time_is_left(processor) -> None:
     embed.assert_not_called()
 
 
+def test_input_that_took_all_the_time_never_reaches_the_model(monkeypatch) -> None:
+    model = _loaded()
+    embedder = _embedder(model)
+    before_and_after_preparing = iter([0.0, 5.0])
+    monkeypatch.setattr(voice_embedding, "time", SimpleNamespace(monotonic=lambda: next(before_and_after_preparing)))
+    with pytest.raises(TimeoutError):
+        embedder.embed(_CLIP, 16_000, 4.0)
+    model.wav2vec2.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_the_text_is_returned_when_the_card_cannot_release_its_memory(processor, monkeypatch) -> None:
+    broken = MagicMock(**{"cuda.empty_cache.side_effect": RuntimeError("CUDA error: driver")})
+    monkeypatch.setattr(cpu_fallback, "lazy_torch", lambda: broken)
+    processor._embedder = SimpleNamespace(embed=MagicMock(return_value=np.ones((1, 4))), model=None)
+    result = await _heard(processor)
+    broken.cuda.empty_cache.assert_called_once_with()
+    assert result["transcribed_text"] == "open the door" and "error" not in result
+
+
 def test_a_model_that_did_not_load_does_not_stop_transcription(processor) -> None:
     assert processor.wav2vec_model is None
     with (

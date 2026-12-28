@@ -104,12 +104,17 @@ def _come_back(pipe: Any, device: str, dtype: Any) -> None:
     setattr(pipe, _RETURN, (time.monotonic() + COOL_DOWN_SECONDS, device, dtype))
 
 
-def _free_gpu_memory() -> None:
-    gc.collect()
+def release_cached_memory() -> None:
+    """Give memory torch keeps for later back to the card. BLOCKING; never raises."""
     try:
         lazy_torch().cuda.empty_cache()
     except Exception as exc:  # a broken driver must not stop the retry on the processor
         logger.warning("Could not release graphics memory: %s", type(exc).__name__)
+
+
+def _free_gpu_memory() -> None:
+    gc.collect()
+    release_cached_memory()
 
 
 def _move(pipe: Any, device: str, dtype: Any) -> None:

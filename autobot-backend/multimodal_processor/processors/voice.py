@@ -23,6 +23,7 @@ from autobot_shared.logging_manager import get_logger
 from config import get_config_section
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available
 from media.audio.chunked_transcription import transcribe_long_recording
+from media.audio.cpu_fallback import release_cached_memory
 from media.audio.decode import UndecodableAudioError, decode_audio_bytes, decoded_audio
 from media.audio.disk_reserve import MediaLimitError
 from media.audio.pipeline import (
@@ -362,8 +363,6 @@ class VoiceProcessor(BaseModalProcessor):
 
     async def _process_audio(self, input_data: MultiModalInput) -> Dict[str, Any]:
         """Process audio input with GPU-accelerated Whisper and Wav2Vec2 models. Issue #620."""
-        torch = _get_torch()
-
         self._validate_audio_models_available()
         # leaves the rest of processing_timeout to answer in, should the embedding stall
         deadline = asyncio.get_running_loop().time() + self.processing_timeout * 0.9
@@ -384,9 +383,7 @@ class VoiceProcessor(BaseModalProcessor):
             # Determine command type from transcription
             command_type = self._classify_command(transcribed_text)
 
-            # Clear GPU cache if using CUDA
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            await asyncio.to_thread(release_cached_memory)  # a failing card must not cost the text (#24181)
 
             # Build and return result (Issue #620 - extracted method)
             return self._build_voice_result(
@@ -399,9 +396,7 @@ class VoiceProcessor(BaseModalProcessor):
 
         except Exception as e:
             self.logger.error("Error during GPU-accelerated audio processing: %s", e)
-            # Clear GPU cache on error
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            await asyncio.to_thread(release_cached_memory)
             # Return error result (Issue #620 - extracted method)
             return self._build_error_result(e)
 
