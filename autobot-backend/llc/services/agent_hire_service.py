@@ -27,6 +27,7 @@ from ..models.enums import ActivityEventType
 from .accessors import get_budget_service
 from .activity_log import LLCActivityLogService
 from .actor import audit, resolve_actor
+from .capability_index import index_after_commit
 
 if TYPE_CHECKING:  # approval.py imports this module through approval_hooks
     from .approval import ApprovalService
@@ -115,6 +116,7 @@ async def insert_hired_agent(
     await get_budget_service().provision_budget(
         session, hire.agent_id, str(company_id), actor_user_id=str(actor_user_id) if actor_user_id else None
     )
+    index_after_commit(session, [hire.agent_id], company_id)
     return node_id
 
 
