@@ -118,6 +118,12 @@ _ADMIN_ONLY: set[str] = set()
 _DECIDER_ATTR = "_verified_decider_id"
 
 
+async def add_system_comment(approval: "Approval", session: "AsyncSession", body: str) -> None:
+    """Append one ``system`` comment to *approval* and commit it: an action handler's own trail."""
+    session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
+    await session.commit()
+
+
 async def review_decision(approval: "Approval", session: "AsyncSession", decider: "uuid.UUID | None") -> bool:
     """Run the action's decider check before the decision commits; True for a flagged self-approval.
 
@@ -331,7 +337,7 @@ async def _publish_completion(approval: "Approval", outcome: str, reason: str | 
             "global",
             event_type=COMPLETION_EVENT,
             payload={"approval_id": str(approval.id), "outcome": outcome, "reason": reason},
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
     except Exception as exc:
         logger.warning("Failed to publish %s for approval %s: %s", COMPLETION_EVENT, approval.id, type(exc).__name__)

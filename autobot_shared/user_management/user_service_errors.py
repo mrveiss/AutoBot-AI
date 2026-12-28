@@ -37,6 +37,15 @@ class ReservedUsernameError(UserServiceError):
     field = "username"
 
 
+class UserLimitError(UserServiceError):
+    """Raised when a user would be one more than the organization's limit allows (#24104)."""
+
+    status_code = 409
+
+    def __init__(self, limit: int):
+        super().__init__(f"This organization has reached its user limit ({limit} active users).")
+
+
 class InvalidCredentialsError(UserServiceError):
     """Raised when authentication fails."""
 

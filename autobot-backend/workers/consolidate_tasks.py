@@ -13,25 +13,16 @@ Registered in ``celery_app.py`` beat schedule under ``memory.consolidate_traject
 lives in ``TrajectoryStore.consolidate`` which is fully delete-only.
 """
 
-import os
-
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import utc_timestamp
 from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
+from knowledge.prune_mode import FACTS_PRUNE_ONLY_REPORTS
 
 logger = get_logger(__name__)
 
 _LAST_RUN_KEY = "memory:consolidate_trajectories:last_run"
 _FACTS_LAST_RUN_KEY = "memory:consolidate_facts:last_run"
-
-# A3 (#12554): first ship enforces nothing — the task logs prune candidates until
-# the counts are reviewed, then this flips to False (or is overridden per run).
-_FACTS_CONSOLIDATE_DRY_RUN = os.environ.get("AUTOBOT_FACTS_CONSOLIDATE_DRY_RUN", "1").lower() not in (
-    "0",
-    "false",
-    "no",
-)
 
 
 def _get_redis():
@@ -67,7 +58,7 @@ async def _run_facts_consolidation() -> dict:
     from knowledge._composed import get_knowledge_base
 
     kb = await get_knowledge_base()
-    return await kb.consolidate_facts(dry_run=_FACTS_CONSOLIDATE_DRY_RUN)
+    return await kb.consolidate_facts(dry_run=FACTS_PRUNE_ONLY_REPORTS)
 
 
 @celery_app.task(bind=True, name="memory.consolidate_facts")
@@ -79,6 +70,9 @@ def consolidate_facts(self) -> dict:
     """
     run_at = utc_timestamp()
     summary = run_in_worker_loop(_run_facts_consolidation())
+    if summary and summary.get("scan_failed"):
+        logger.warning("consolidate_facts at %s: the facts could not be read, the last completed run stays", run_at)
+        return {"status": "failed", "run_at": run_at, **summary}
     try:
         _get_redis().set(_FACTS_LAST_RUN_KEY, run_at)
     except Exception as exc:  # noqa: BLE001 — bookkeeping only, never fail the task

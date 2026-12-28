@@ -560,7 +560,7 @@ class ApprovalGateService:
                     "risk_tier": approval.risk_tier,
                     "expires_at": approval.expires_at.isoformat() if approval.expires_at else None,
                 },
-                persist=PersistStrategy.NONE,
+                persist=PersistStrategy.BOTH,
             )
             if approval.workflow_id:
                 await publish_event(
@@ -572,7 +572,7 @@ class ApprovalGateService:
                         "workflow_id": approval.workflow_id,
                         "workflow_step": approval.workflow_step,
                     },
-                    persist=PersistStrategy.NONE,
+                    persist=PersistStrategy.BOTH,
                 )
         except Exception as exc:
             logger.warning(

@@ -11,9 +11,10 @@ a concurrency slot opens.
 
 Boundary with long_running_operations (#1751):
     ProcessAdapterService — OS-level subprocess management.
-        Runs external programs via asyncio.create_subprocess_exec, captures
-        stdout/stderr, enforces timeouts and per-agent concurrency, persists
-        exit codes and logs to the process_runs SQL table.
+        Runs external programs via asyncio.create_subprocess_exec, copies
+        stdout/stderr to a log file as they arrive, enforces timeouts and
+        per-agent concurrency, persists exit codes and the log's path and
+        first part to the process_runs SQL table.
 
     long_running_operations (utils/) — In-process async task framework.
         Manages Python coroutines (indexing, test suites, security scans)
@@ -26,26 +27,30 @@ Boundary with long_running_operations (#1751):
 """
 
 import asyncio
+import codecs
 import contextlib
 import os
 import signal as signal_module
 import uuid
-from typing import Any, Dict, List
+from pathlib import Path
+from typing import Any, BinaryIO, Dict, List
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.log_dir import resolve_logs_dir
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.subprocess_reap import kill_and_reap
+from autobot_shared.subprocess_reap import GRACE_SECONDS, kill_and_reap
 from autobot_shared.time_utils import now_utc
 from constants.threshold_constants import TimingConstants
 from models.process_run import ProcessRun, ProcessRunStatus
 
 logger = get_logger(__name__)
 
-_LOG_DIR = "/var/log/autobot/processes"
+_LOG_SUBDIR = "processes"
 _LOG_EXCERPT_MAX = 8 * 1024  # 8 KB
+_COPY_CHUNK = 64 * 1024
 _DEFAULT_TIMEOUT = 300
 _DEFAULT_MAX_CONCURRENCY = 1
 _ABS_MAX_CONCURRENCY = 10
@@ -117,24 +122,20 @@ class ProcessAdapterService:
 
     async def signal_process(self, process_id: str, sig: str) -> bool:
         """
-        Send a POSIX signal to a running process (#1406).
+        Send a POSIX signal to a running process and what it started (#1406, #24129).
 
-        Returns True if the signal was delivered, False otherwise.
+        A run lasts as long as its output, so what the command left in the background gets the signal also
+        after the command itself has ended. Returns True if the signal was delivered, False otherwise.
         """
         sig_val = _VALID_SIGNALS.get(sig.upper())
         if sig_val is None:
             raise ValueError(f"Unknown signal: {sig!r}. Allowed: {list(_VALID_SIGNALS)}")
         proc = self._processes.get(process_id)
-        if proc is None or proc.returncode is not None:
+        if proc is None or not _signal_group(proc.pid, sig_val):
             logger.warning("Signal %s ignored: process %s not running", sig, process_id)
             return False
-        try:
-            proc.send_signal(sig_val)
-            logger.info("Signal %s sent to process %s", sig, process_id)
-            return True
-        except ProcessLookupError:
-            logger.warning("Signal %s failed: process %s already exited", sig, process_id)
-            return False
+        logger.info("Signal %s sent to process %s", sig, process_id)
+        return True
 
     async def get_agent_processes(
         self,
@@ -179,83 +180,93 @@ class ProcessAdapterService:
 
     async def _run_process(self, run_id: uuid.UUID, agent_id: str) -> None:
         """Execute subprocess and persist outcome (#1406)."""
+        log_path = None
         try:
-            command, args, timeout = await self._mark_running(run_id)
-            proc = await _spawn_subprocess(command, args)
-            self._processes[str(run_id)] = proc
-            stdout, stderr, timed_out = await self._collect_output(proc, run_id, timeout)
-            exit_code = proc.returncode if not timed_out else None
-            sig_name = "SIGKILL" if timed_out else None
-            status = (
-                ProcessRunStatus.TIMED_OUT.value
-                if timed_out
-                else (ProcessRunStatus.COMPLETED.value if exit_code == 0 else ProcessRunStatus.FAILED.value)
-            )
-            excerpt, log_path = await _persist_log(run_id, stdout, stderr)
-            await self._finalize_run(run_id, status, exit_code, sig_name, excerpt, log_path)
+            log_path = _log_path(run_id)
+            with await asyncio.to_thread(_create_log, log_path) as log:
+                command, args, timeout = await self._mark_running(run_id, log_path)
+                proc = await _spawn_subprocess(command, args)
+                self._processes[str(run_id)] = proc
+                timed_out = await self._log_until_end(proc, log, run_id, timeout)
+            if timed_out:
+                await asyncio.to_thread(_append_line, log_path, "timeout exceeded")
+            await self._finalize_run(run_id, proc.returncode, timed_out, await asyncio.to_thread(_excerpt, log_path))
+        except asyncio.CancelledError:
+            await self._mark_ended(run_id, ProcessRunStatus.CANCELLED, "Stopped before it ended", log_path)
+            raise
         except Exception:
             logger.exception("Unexpected error in process run %s", run_id)
-            await self._mark_failed(run_id, "Internal process runner error")
+            await self._mark_ended(run_id, ProcessRunStatus.FAILED, "Internal process runner error", log_path)
         finally:
             self._processes.pop(str(run_id), None)
             self._running_counts[agent_id] = max(0, self._running_counts.get(agent_id, 1) - 1)
             logger.info("Process slot released for agent %s", agent_id)
 
-    async def _mark_running(self, run_id: uuid.UUID) -> tuple[str, List[str], int]:
-        """Transition row to RUNNING; return (command, args, timeout) (#1406)."""
+    async def _mark_running(self, run_id: uuid.UUID, log_path: Path) -> tuple[str, List[str], int]:
+        """Transition row to RUNNING with its log; return (command, args, timeout) (#1406, #24129)."""
         async with self._session_factory() as session:
             row = await session.get(ProcessRun, run_id)
             row.status = ProcessRunStatus.RUNNING.value
             row.started_at = now_utc()
+            row.log_path = str(log_path)
             cmd, args, timeout = row.command, row.args or [], row.timeout_seconds
             await session.commit()
         logger.info("Process %s started", run_id)
         return cmd, args, timeout
 
-    async def _collect_output(
-        self,
-        proc: asyncio.subprocess.Process,
-        run_id: uuid.UUID,
-        timeout: int,
-    ) -> tuple[bytes, bytes, bool]:
-        """Wait for subprocess with timeout. Return (stdout, stderr, timed_out) (#1406)."""
-        try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=float(timeout))
-            return stdout or b"", stderr or b"", False
-        except asyncio.TimeoutError:
-            logger.warning("Process %s timed out after %ss", run_id, timeout)
-            with contextlib.suppress(OSError):  # a stop that fails must not turn the timeout result into a raise
-                await kill_and_reap(proc, bounded=True)
-            return b"", b"timeout exceeded", True
+    async def _log_until_end(
+        self, proc: asyncio.subprocess.Process, log: BinaryIO, run_id: uuid.UUID, timeout: int
+    ) -> bool:
+        """Copy the output to *log* until it ends; after *timeout* seconds stop the run. Returns whether it was stopped.
 
-    async def _finalize_run(
-        self,
-        run_id: uuid.UUID,
-        status: str,
-        exit_code: int | None,
-        sig_name: str | None,
-        excerpt: str,
-        log_path: str,
-    ) -> None:
-        """Persist final status, exit_code, logs to DB (#1406)."""
+        The end is the end of the output, so a child that still holds it belongs to the run. One that gave the output
+        up lives on after a run that ended by itself; a run that is stopped, or fails, takes the whole group with it.
+        However this is left, nothing is written to the log after it.
+        """
+        copying = asyncio.ensure_future(_copy_output(proc, log))
+        try:
+            ended, _ = await asyncio.wait({copying}, timeout=timeout)
+            if ended:
+                await copying  # raises when the log could not be written
+                return False
+            logger.warning("Process %s timed out after %ss", run_id, timeout)
+            await _stop_group(proc)
+            await asyncio.wait({copying}, timeout=GRACE_SECONDS)  # what the process had printed before it was stopped
+            return True
+        except BaseException:
+            await _stop_group(proc)
+            raise
+        finally:
+            await _end_copy(copying, run_id)
+
+    async def _finalize_run(self, run_id: uuid.UUID, returncode: int | None, timed_out: bool, excerpt: str) -> None:
+        """Persist final status, exit_code and log excerpt to DB (#1406)."""
+        if timed_out:
+            status = ProcessRunStatus.TIMED_OUT.value
+        else:
+            status = ProcessRunStatus.COMPLETED.value if returncode == 0 else ProcessRunStatus.FAILED.value
+        exit_code = None if timed_out else returncode
         async with self._session_factory() as session:
             row = await session.get(ProcessRun, run_id)
             if row:
                 row.status = status
                 row.exit_code = exit_code
-                row.signal = sig_name
+                row.signal = "SIGKILL" if timed_out else None
                 row.log_excerpt = excerpt
-                row.log_path = log_path
                 row.completed_at = now_utc()
             await session.commit()
         logger.info("Process %s finalised: status=%s exit=%s", run_id, status, exit_code)
 
-    async def _mark_failed(self, run_id: uuid.UUID, reason: str) -> None:
-        """Set status=failed with a short reason in log_excerpt (#1406)."""
+    async def _mark_ended(
+        self, run_id: uuid.UUID, status: ProcessRunStatus, reason: str, log_path: Path | None
+    ) -> None:
+        """Set *status* with a short reason in log_excerpt and at the end of a log that exists (#1406, #24129)."""
+        if log_path is not None:
+            await asyncio.to_thread(_append_line, log_path, reason)
         async with self._session_factory() as session:
             row = await session.get(ProcessRun, run_id)
             if row:
-                row.status = ProcessRunStatus.FAILED.value
+                row.status = status.value
                 row.log_excerpt = reason[:_LOG_EXCERPT_MAX]
                 row.completed_at = now_utc()
             await session.commit()
@@ -290,29 +301,98 @@ class ProcessAdapterService:
 
 
 async def _spawn_subprocess(command: str, args: List[str]) -> asyncio.subprocess.Process:
-    """Launch the subprocess. Raises OSError on failure (#1406)."""
+    """Launch the subprocess as the leader of its own group. Raises OSError on failure (#1406).
+
+    Its output is a pipe and not the log itself: a command that opens /dev/stderr anew would empty a file (#24129).
+    """
     return await asyncio.create_subprocess_exec(
-        command,
-        *args,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+        command, *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True
     )
 
 
-async def _persist_log(run_id: uuid.UUID, stdout: bytes, stderr: bytes) -> tuple[str, str]:
-    """
-    Write combined output to a log file; return (excerpt, log_path) (#1406).
+async def _copy_output(proc: asyncio.subprocess.Process, log: BinaryIO) -> None:
+    """Write each part of the output to *log* as it arrives, then wait for the exit code (#24129)."""
+    while part := await proc.stdout.read(_COPY_CHUNK):
+        writing = asyncio.ensure_future(asyncio.to_thread(_write_now, log, part))
+        try:
+            await asyncio.shield(writing)
+        except asyncio.CancelledError:
+            await writing  # a cancelled copy leaves no thread behind that still writes, and says when the write failed
+            raise
+    await proc.wait()
 
-    Excerpt is capped at _LOG_EXCERPT_MAX bytes. The full log is written
-    to _LOG_DIR/<run_id>.log using UTF-8 encoding.
+
+async def _end_copy(copying: asyncio.Future, run_id: uuid.UUID) -> None:
+    """End the copy together with the write it has begun, and say when the log misses output."""
+    copying.cancel()
+    await asyncio.wait({copying})
+    if copying.cancelled():
+        logger.warning("The log of process %s ends before its output did", run_id)
+    elif error := copying.exception():
+        logger.warning("The log of process %s is not complete: %s", run_id, error)
+
+
+def _write_now(log: BinaryIO, part: bytes) -> None:
+    log.write(part)
+    log.flush()
+
+
+def _signal_group(group: int, sig: int) -> bool:
+    """Signal the process that leads *group* and what it started; False when nobody got the signal."""
+    if group <= 1:  # killpg(1) would reach every process of this user
+        return False
+    try:
+        os.killpg(group, sig)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        logger.warning("Not permitted to signal process group %d (it runs as another user)", group)
+        return False
+    return True
+
+
+async def _stop_group(proc: asyncio.subprocess.Process) -> None:
+    """Kill the process and what it started; a stop that fails must not hide why the run is stopped."""
+    with contextlib.suppress(OSError):
+        await kill_and_reap(proc, process_group=True)
+
+
+def _log_path(run_id: uuid.UUID) -> Path:
+    """Where the output of *run_id* goes."""
+    return resolve_logs_dir() / _LOG_SUBDIR / f"{run_id}.log"
+
+
+def _create_log(log_path: Path) -> BinaryIO:
+    """Open the log of one run."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    return open(log_path, "ab")
+
+
+def _append_line(log_path: Path, line: str) -> None:
+    """Add *line* on a line of its own; a log that cannot be written is reported and ends nothing."""
+    try:
+        with open(log_path, "ab+") as log:
+            if log.tell():
+                log.seek(-1, os.SEEK_END)
+                if log.read(1) != b"\n":
+                    log.write(b"\n")
+            log.write(f"{line}\n".encode("utf-8"))
+    except OSError as exc:
+        logger.warning("Could not add to the process log: %s", exc)
+
+
+def _excerpt(log_path: Path) -> str:
+    """The first _LOG_EXCERPT_MAX bytes of the log, without a character cut at the end (#1406).
+
+    A NUL is replaced: PostgreSQL stores none in a text column, and the run would count as failed for it (#24129).
     """
-    combined = stdout + stderr
-    excerpt = combined[:_LOG_EXCERPT_MAX].decode("utf-8", errors="replace")
-    os.makedirs(_LOG_DIR, exist_ok=True)
-    log_path = os.path.join(_LOG_DIR, f"{run_id}.log")
-    with open(log_path, "w", encoding="utf-8") as fh:
-        fh.write(combined.decode("utf-8", errors="replace"))
-    return excerpt, log_path
+    try:
+        with open(log_path, "rb") as log:
+            text = codecs.getincrementaldecoder("utf-8")(errors="replace").decode(log.read(_LOG_EXCERPT_MAX))
+        return text.replace("\0", "\N{REPLACEMENT CHARACTER}")
+    except OSError as exc:  # the run ended as it did, whatever happened to its log
+        logger.warning("Could not read the process log: %s", exc)
+        return ""
 
 
 async def _query_agent_runs(

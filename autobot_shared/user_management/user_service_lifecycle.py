@@ -34,6 +34,7 @@ from autobot_shared.user_management.last_platform_admin import (
     LastPlatformAdminRetry,
     ensure_not_last_platform_admin,
 )
+from autobot_shared.user_management.login_eligibility import login_refusal
 from autobot_shared.user_management.models.audit import AuditLog, AuditResourceType, IdentityAuditAction
 from autobot_shared.user_management.models.team import Team, TeamMembership
 from autobot_shared.user_management.models.user import UserCore
@@ -45,6 +46,7 @@ from autobot_shared.user_management.password_epoch import (
     get_password_epoch,
     set_password_epoch,
 )
+from autobot_shared.user_management.user_limit import refuse_beyond_user_limit
 from autobot_shared.user_management.user_service_base import UserServiceBase
 from autobot_shared.user_management.user_service_errors import (
     InvalidCredentialsError,
@@ -168,10 +170,12 @@ class UserLifecycleMixin(UserServiceBase):
         await self._guard_last_admin(user_id, IdentityAuditAction.USER_DEACTIVATED, "deactivate")
 
     async def _set_active(self, user_id: uuid.UUID, active: bool) -> bool:
-        """Set ``is_active`` and audit it; raises ``UserNotFoundError``."""
+        """Set ``is_active`` and audit it; raises ``UserNotFoundError``, or ``UserLimitError`` (#24104)."""
         user = await self._require_user(user_id)
         if not active:
             await self.guard_deactivation(user_id)
+        elif login_refusal(user):  # an active user has a place already
+            await refuse_beyond_user_limit(self.session, self.user_model, user.org_id, activating=user_id)
         handover = {} if active else await self.reassign_sessions(user_id)  # before the flip: a refusal changes nothing
         user.is_active = active
         user.updated_at = now_utc()
@@ -275,7 +279,7 @@ class UserLifecycleMixin(UserServiceBase):
         return await self._set_active(user_id, False)
 
     async def activate_user(self, user_id: uuid.UUID) -> bool:
-        """Activate a user account; raises ``UserNotFoundError``."""
+        """Activate a user account; raises ``UserNotFoundError``, or ``UserLimitError`` without a free place."""
         return await self._set_active(user_id, True)
 
     async def _reassign_before_delete(
