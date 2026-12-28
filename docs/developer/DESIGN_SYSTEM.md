@@ -178,9 +178,20 @@ status pill `bg-autobot-pill-bad-bg` with `text-autobot-pill-bad-fg`; on the con
 `card` (it paints its own background in High Contrast), takes the tint `bg-autobot-error-bg` instead. A theme
 with its own surfaces must set `--alert-text`.
 
+Two more checks came from the code analysis panels. `ds-fixed-dark-surface` (`rules/ds_fixed_dark_surface.mjs`,
+#24014) refuses a background in one of the old dark theme's slate colours: it stays dark in the light themes while
+the text on it follows the theme. Use `var(--bg-card)`, and `var(--bg-tertiary)` for a second level. Good, warning
+and info words are `--ok-fg`, `--warn-fg` and `--info-fg`, on their own pill or straight on a surface; the contrast
+script measures both in every theme. `ds-analysis-panel-unstyled` (`rules/ds_analysis_panel_unstyled.mjs`, #24015)
+refuses a component under `components/analytics` that uses a class of `analysis-panel-shared.css` without loading it
+or styling the class itself.
+
 A token redefined inside a component's `<style>` is not on this list on purpose: #17567 measured
 it and found zero (the component-local custom properties are aliases assigned *from* tokens, the
 pattern the system is for).
+
+`--text-on-primary` is for text on a filled button. `ds-button-text-on-surface` refuses it in a rule that paints a
+surface of the theme behind it (#24096); it doesn't see a surface that another rule paints.
 
 Each ratchet freezes the measured population in a baseline module and fails only on growth, with
 a message that names the token to use. Baselines move one way: when a count falls, lower its

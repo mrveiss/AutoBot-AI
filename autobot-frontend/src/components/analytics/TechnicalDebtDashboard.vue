@@ -925,7 +925,7 @@ watch(selectedPeriod, () => {
 
 .card-trend.negative {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .card-trend.neutral {
@@ -941,7 +941,7 @@ watch(selectedPeriod, () => {
 
 .card-priority {
   font-size: var(--text-xs);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .health-bar {
@@ -1219,7 +1219,7 @@ watch(selectedPeriod, () => {
 
 .stat-severity.critical {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .stat-severity.high {
@@ -1447,7 +1447,7 @@ watch(selectedPeriod, () => {
 }
 
 .stat-value.negative {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Table Panel */
@@ -1546,7 +1546,7 @@ watch(selectedPeriod, () => {
 
 .severity-badge.critical {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .severity-badge.high {

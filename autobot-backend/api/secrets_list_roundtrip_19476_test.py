@@ -136,7 +136,7 @@ async def test_list_failure_logs_message_and_never_the_value(tmp_path, monkeypat
 
 
 def test_describe_failure_names_the_cause_but_not_a_value() -> None:
-    from api.secrets_failure_log import describe_failure
+    from autobot_shared.security.failure_description import describe_failure
 
     def raise_it(exc):
         raise exc

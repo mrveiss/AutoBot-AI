@@ -38,6 +38,8 @@ from typing import Any, Dict
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.auth.jwt_core import JWTDecodeError, JWTExpiredError
 from autobot_shared.logging_manager import get_logger, setup_logging
+from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.ssot_config import config
 
 logger = get_logger("mcp_worker")
@@ -150,7 +152,7 @@ async def _handle_request(bridge: Any, req: Dict[str, Any]) -> Dict[str, Any]:
     try:
         await _validate_run_jwt_param(params)
     except PermissionError as exc:
-        logger.warning("worker: JWT auth rejected: %s", exc)
+        logger.warning("worker: JWT auth rejected: %s", safe_log_text(exc))
         return {
             "jsonrpc": _JSONRPC,
             "id": req_id,
@@ -163,7 +165,7 @@ async def _handle_request(bridge: Any, req: Dict[str, Any]) -> Dict[str, Any]:
         result = await _invoke_tool(bridge, tool, args)
         return {"jsonrpc": _JSONRPC, "id": req_id, "result": result}
     except Exception as exc:  # surface to parent via RPC error
-        logger.exception("worker: tool %s raised", tool)
+        logger.error("worker: tool %s raised %s", tool, describe_failure(exc))
         return {
             "jsonrpc": _JSONRPC,
             "id": req_id,

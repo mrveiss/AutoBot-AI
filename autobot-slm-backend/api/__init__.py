@@ -40,6 +40,7 @@ from .node_post_sync import router as node_post_sync_router
 from .node_post_sync import runs_router as post_sync_runs_router
 from .nodes import router as nodes_router
 from .nodes_execution import router as nodes_execution_router
+from .nodes_redis_cli import router as nodes_redis_cli_router
 from .npu import router as npu_router
 from .orchestration import router as orchestration_router
 from .rdp import node_rdp_router, rdp_router
@@ -109,6 +110,7 @@ health_router.include_router(legacy_email_internal_router)
 # _SM_OR_AGENT on both). Mounted here, not added to api/nodes.py or api/code_sync.py,
 # which sit at their file-size ceilings.
 nodes_router.include_router(node_post_sync_router)
+nodes_execution_router.include_router(nodes_redis_cli_router)  # #23853: same permission, node check and audit
 code_sync_router.include_router(post_sync_runs_router)
 code_sync_router.include_router(update_report_router)
 code_sync_router.include_router(code_rollback_router)  # #20214: rollback to a chosen commit

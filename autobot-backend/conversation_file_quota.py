@@ -42,7 +42,7 @@ QUOTA_EXCEEDED = "conversation_file_quota_exceeded"
 # The three statements below embed only this module constant; the owner and sizes are bound parameters (B608).
 _CHARGED = "COALESCE(quota_owner, uploaded_by)"  # who pays (#20678); a pre-#20678 row has no quota_owner
 _HELD = (
-    f"{_CHARGED} IS ? AND (is_deleted = 0 OR file_id IN "  # nosec B608 -- constants only, owner is bound
+    f"{_CHARGED} IS ? AND (is_deleted = 0 OR file_id IN "  # nosec B608  # constants only, owner is bound
     "(SELECT file_id FROM file_cleanup_queue WHERE is_processed = 0))"
 )
 _USAGE_SQL = (

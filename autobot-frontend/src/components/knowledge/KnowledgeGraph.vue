@@ -1402,7 +1402,7 @@ watch(layoutMode, () => {
 }
 
 .error-notification i.fa-exclamation-circle {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .error-notification span {
@@ -1636,7 +1636,7 @@ watch(layoutMode, () => {
   width: var(--spacing-10);
   height: var(--spacing-10);
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border-radius: 50%;
   font-weight: bold;
   font-size: var(--text-xl);
