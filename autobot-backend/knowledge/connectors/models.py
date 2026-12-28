@@ -115,6 +115,10 @@ class ConnectorStatus:
     last_error: str | None = None
 
 
+class SourceLeftOut(Exception):
+    """Raised by ``fetch_content`` for a source that must not be taken in: a decision, not a failure (#24146)."""
+
+
 @dataclass
 class SyncResult:
     """Summary of a completed (or failed) sync operation."""
@@ -135,3 +139,4 @@ class SyncResult:
     sources_total: int = 0
     sources_done: int = 0
     sources_failed: int = 0
+    sources_left_out: int = 0  # refused on purpose (:class:`SourceLeftOut`); the run still counts as a success

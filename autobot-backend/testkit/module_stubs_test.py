@@ -97,6 +97,14 @@ def test_a_module_level_getattr_shim_is_not_mistaken_for_a_real_module(clean_mod
     assert sys.modules["scratchpkg"] is placeholder
 
 
+def test_a_package_stub_has_no_file_so_the_obvious_check_tells_it_from_a_real_module(clean_modules):
+    """#13234: a mock ``__file__`` made ``getattr(mod, "__file__", None) is None`` call every stub real."""
+    stub = module_stubs.make_pkg_stub("scratchpkg")
+    assert getattr(stub, "__file__", None) is None and not hasattr(stub, "__file__")
+    assert getattr(module_stubs, "__file__", None) is not None, "the contrast: a real module has one"
+    assert isinstance(stub.anything, MagicMock) and isinstance(stub.__version__, MagicMock)
+
+
 def test_reattach_refuses_to_displace_a_module_imported_while_detached(clean_modules, tmp_path):
     """Rule 2 enforced only in the safe window is rule 2 not enforced.
 

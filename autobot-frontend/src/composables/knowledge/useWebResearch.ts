@@ -12,6 +12,7 @@
  *   POST /knowledge/extract  → ExtractResponse
  */
 
+import { httpErrorFrom } from '@autobot/ui'
 import apiClient from '@/utils/ApiClient'
 import { getApiBase } from '@/config/ssot-config'
 
@@ -35,6 +36,8 @@ export interface ScrapeResponse {
   html?: string
   metadata: ScrapeMetadata
   indexed: boolean
+  /** Why the page was not stored: the server's sentence, read from a response header (#23753). */
+  notIndexedReason?: string | null
 }
 
 // ── Crawl ──────────────────────────────────────────────────────────────────
@@ -103,8 +106,12 @@ export interface ExtractResponse {
 export function useWebResearch() {
   const base = getApiBase()
 
-  function scrapePage(req: ScrapeRequest): Promise<ScrapeResponse> {
-    return apiClient.post<ScrapeResponse>(`${base}/knowledge/scrape`, req)
+  async function scrapePage(req: ScrapeRequest): Promise<ScrapeResponse> {
+    // rawRequest, not post: the reason a page was not stored arrives in a header (#23753).
+    const res = await apiClient.rawRequest(`${base}/knowledge/scrape`, { method: 'POST', body: req })
+    if (!res.ok) throw await httpErrorFrom(res)
+    const answer = (await res.json()) as ScrapeResponse
+    return { ...answer, notIndexedReason: res.headers.get('X-Not-Indexed-Reason') }
   }
 
   function crawlSite(req: CrawlRequest): Promise<CrawlResponse> {
