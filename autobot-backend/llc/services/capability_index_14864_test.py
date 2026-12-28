@@ -245,6 +245,7 @@ async def _import(
         patch.object(PortabilityService, "_resolve_or_create_company", AsyncMock(return_value=uuid.UUID(_COMPANY))),
         patch.object(PortabilityService, "_import_agent", side_effect=lands),
         patch.object(PortabilityService, "_import_goals", goals),
+        patch.object(PortabilityService, "_import_work", AsyncMock(return_value=[])),
         patch("llc.services.portability.settle_imported_ceo", AsyncMock()),
         patch("llc.services.portability.index_after_commit", queue),
     ):

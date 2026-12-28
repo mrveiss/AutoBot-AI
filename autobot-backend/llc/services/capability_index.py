@@ -49,8 +49,9 @@ async def _record_failure(agent_ids: List[str], company_id: str, reason: str) ->
     try:
         from user_management.database import get_async_session_factory  # noqa: PLC0415 -- as the other llc jobs do
 
+        log = LLCActivityLogService()
         async with async_session_scope(get_async_session_factory()) as session:
-            await LLCActivityLogService().record(
+            await log.record(
                 session,
                 company_id=company_id,
                 actor_type=ActorType.SYSTEM,
