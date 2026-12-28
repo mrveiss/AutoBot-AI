@@ -93,7 +93,7 @@ export function useReloadNotice(rows: () => VersionedRow[]) {
   }
 
   function settle(): void {
-    for (const [id, was] of [...refused.value]) {
+    for (const [id, was] of refused.value) {
       const row = rowOf(id)
       if (!row || (row.content_version && row.content_version !== was)) refused.value.delete(id)
     }
