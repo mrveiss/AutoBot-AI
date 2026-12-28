@@ -86,7 +86,6 @@ WRITE_PATHS: dict[str, tuple[str, str]] = {
     _B + "api/knowledge_maintenance.py": (ROUTE_ADMIN, "man-page vectorization: metadata built by code"),
     _B + "api/knowledge_population.py": (ROUTE_ADMIN, "population routes: metadata built by code"),
     _B + "api/knowledge_ai_stack_extraction.py": (ROUTE_BUILT, "extraction route"),
-    _B + "api/transcripts.py": (ROUTE_BUILT, "transcript push: owner stamped from the verified caller"),
     _B + "api/workflow.py": (SYSTEM, "workflow step result: metadata built by code"),
     _B + "api/chat_knowledge_manager.py": (ROUTE_ADMIN, "guarded at site with drop_ownership_unless_admin"),
     _B + "conversation_file_manager.py": (ROUTE_BUILT, "conversation uploads"),

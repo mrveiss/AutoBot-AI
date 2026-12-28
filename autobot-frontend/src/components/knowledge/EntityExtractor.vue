@@ -644,7 +644,7 @@ const formatTime = createDateFormatter({ kind: 'time', locale: () => locale.valu
 }
 
 .error-notification i.fa-exclamation-circle {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .error-notification span {
@@ -750,7 +750,7 @@ const formatTime = createDateFormatter({ kind: 'time', locale: () => locale.valu
 
 .history-status.error {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 @media (max-width: 768px) {

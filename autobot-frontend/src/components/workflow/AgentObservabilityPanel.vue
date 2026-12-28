@@ -316,7 +316,7 @@ function formatPercent(score: number): string {
 
 .agent-avatar.reliability-low {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .agent-name-block {
@@ -359,7 +359,7 @@ function formatPercent(score: number): string {
 
 .reliability-badge.reliability-low {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Metrics */
@@ -385,7 +385,7 @@ function formatPercent(score: number): string {
 }
 
 .metric-value.success { color: var(--color-success); }
-.metric-value.failed { color: var(--color-error); }
+.metric-value.failed { color: var(--alert-text); }
 
 .metric-label {
   font-size: var(--text-xs);

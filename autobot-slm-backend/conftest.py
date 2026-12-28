@@ -135,6 +135,7 @@ _REAL_SERVICE_MODULES = (
     "pending_role_resume",
     "pending_role_provisioning",
     "ssh_utils",
+    "node_command_rules",  # #23786: api/nodes_execution.py judges commands by it; a stub would accept all
     "deploy_artifacts",
     "ansible_extra_vars",  # #19005: inventory_builder imports it, so it loads first
     "certificate_deployment",  # #23971: its own test runs it, and api/tls.py imports it
@@ -146,6 +147,7 @@ _REAL_SERVICE_MODULES = (
     "hf_token_validator",
     "service_extra_data",
     "ansible_utils",
+    "temp_inventory",  # #15348: playbook_executor imports it, also where a test swaps `services` for a mock
     "provision_progress",
     "process_divergence",
     "unit_names",  # #18359: stdlib-only validators; journal_fetch imports it
@@ -218,6 +220,9 @@ _REAL_SERVICE_MODULES = (
     "role_manifest_shape",
     "manifest_loader",
     "manifest_units",
+    "node_health_status",  # #24073: role_removal_dir reads a report's time with it
+    "role_removal_dir",  # #24073: a mock here would call every report fresh
+    "deploy_inventory",  # #24073: deployment and blue_green import it
     "purge_playbook",
 )
 

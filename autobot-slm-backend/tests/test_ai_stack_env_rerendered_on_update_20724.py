@@ -121,7 +121,7 @@ def test_an_empty_credential_is_never_rendered_over_a_real_one() -> None:
 def test_the_probe_tells_absent_from_unreadable(tmp_path) -> None:
     """The task's own argv: absent is 1, a password is 0, a file it can't read is 2 (and refuses, above)."""
     import os
-    import subprocess  # nosec B404 -- runs the task's own probe on temporary files
+    import subprocess  # nosec B404  # runs the task's own probe on temporary files
 
     argv = _tasks("env_files.yml")[_named(_tasks("env_files.yml"), "already carry a Redis password")]
     argv = argv["ansible.builtin.command"]["argv"]
