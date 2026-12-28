@@ -135,6 +135,7 @@ _REAL_SERVICE_MODULES = (
     "pending_role_resume",
     "pending_role_provisioning",
     "ssh_utils",
+    "node_command_rules",  # #23786: api/nodes_execution.py judges commands by it; a stub would accept all
     "deploy_artifacts",
     "ansible_extra_vars",  # #19005: inventory_builder imports it, so it loads first
     "certificate_deployment",  # #23971: its own test runs it, and api/tls.py imports it
