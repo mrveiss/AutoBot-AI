@@ -65,7 +65,7 @@ _SETTLE_LUA = """
 if redis.call('GET', KEYS[1]) ~= ARGV[1] or redis.call('LREM', KEYS[2], 1, ARGV[2]) == 0 then
   return 0
 end
-if ARGV[3] ~= '' then
+if ARGV[3] then
   redis.call('RPUSH', KEYS[3], ARGV[3])
 end
 return 1
@@ -131,7 +131,7 @@ def _entry(raw: str) -> tuple[str, int]:
         try:
             entry = json.loads(raw)
             return str(entry["doc_id"]), int(entry["attempts"])
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, OverflowError, TypeError, ValueError):  # OverflowError: a count such as 1e999
             pass  # a file whose name begins with a brace
     return raw, 0
 
@@ -218,14 +218,15 @@ class ReembedConsumer:
             return
         await self._settle(raw)
 
-    async def _settle(self, raw: str, destination: str = DEAD_KEY, following: str = "") -> bool:
+    async def _settle(self, raw: str, destination: str = DEAD_KEY, following: str | None = None) -> bool:
         """Take the entry off the processing list and put *following* on *destination*, both or neither (#21781).
 
         False when it is no longer this worker's: the successor has returned it to the queue. When Redis fails here,
         the entry stays on the list and the next tick takes it up again.
         """
         keys = (LEASE_KEY, PROCESSING_KEY, destination)
-        settled = await self._redis.eval(_SETTLE_LUA, len(keys), *keys, self.lease.worker_id, raw, following)
+        entries = [raw] if following is None else [raw, following]  # an empty id is one too, and gets its dead letter
+        settled = await self._redis.eval(_SETTLE_LUA, len(keys), *keys, self.lease.worker_id, *entries)
         if not settled:
             logger.warning("Re-embed: the lease ended while an item was in hand; the next holder takes it again")
         return bool(settled)

@@ -337,6 +337,18 @@ def test_any_id_the_producer_writes_is_read_as_it_is(name):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("item", ["", '{"doc_id": "", "attempts": 1}', '{"doc_id": "a.md", "attempts": 1e999}'])
+async def test_an_item_without_an_id_or_a_count_that_can_be_read_gets_a_dead_letter(redis, docs, item):
+    """#21781: the empty id left no trace, and the count that is no whole number came back for ever."""
+    reindex = AsyncMock()
+    await redis.rpush(rc.QUEUE_KEY, item)
+    assert await _consumer(redis, docs, reindex).drain() == 1
+    reindex.assert_not_awaited()
+    assert await redis.lrange(rc.DEAD_KEY, 0, -1) == [rc._entry(item)[0]]
+    assert await redis.llen(rc.PROCESSING_KEY) + await redis.llen(rc.QUEUE_KEY) == 0
+
+
+@pytest.mark.asyncio
 async def test_an_id_no_file_can_have_does_not_hold_up_the_others(redis, docs):
     """#21781: a NUL in it raised outside the item and ended the pass."""
     reindex = AsyncMock()
