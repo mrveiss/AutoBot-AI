@@ -125,7 +125,6 @@ python-pptx
 odfpy
 networkx
 bleach
-xxhash
 
 # --- Content Reach optional source backends (#10932) -----------------------
 # (ddgs, trafilatura, yt-dlp were REMOVED from this group — see
