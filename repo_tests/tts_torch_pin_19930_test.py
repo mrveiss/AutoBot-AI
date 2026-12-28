@@ -315,18 +315,15 @@ def test_the_shared_tasks_copy_first_and_put_back_by_renaming() -> None:
 
 
 def test_the_update_restarts_only_a_worker_that_can_import_and_only_once() -> None:
-    update = _UPDATE.read_text(encoding="utf-8")
     handlers = yaml.safe_load((_PACKAGES.parents[1] / "handlers" / "main.yml").read_text(encoding="utf-8"))
     handler = next(h for h in handlers if h["name"] == "restart tts-worker")
 
-    assert "tts_venv_imports | default(true) | bool" in update
     condition = handler["when"][1]
     assert _value(condition, tts_packages_update=True) is False
     assert _value(condition, tts_packages_update=True, ansible_run_tags=["tts"]) is False
     assert _value(condition, tts_packages_update=True, ansible_run_tags=["deps"]) is True
     assert _value(condition) is True
-    assert handler["when"][2] == "tts_venv_imports | default(true) | bool"
-    assert handler["when"][3] == "not (tts_venv_missing | default(false) | bool)"
+    assert handler["when"][2] == "tts_worker_can_start | default(false) | bool"
 
 
 def test_a_node_without_speech_is_told_so_and_raises_no_warning() -> None:
@@ -335,10 +332,9 @@ def test_a_node_without_speech_is_told_so_and_raises_no_warning() -> None:
     title = next(line for line in update.splitlines() if "Fleet Update Complete" in line)
 
     # The title reads tts_venv_imports and the failed put-backs; a node without a venv sets neither.
-    assert "tts_venv_imports" not in missing and missing["tts_venv_missing"] is True
+    assert "tts_venv_imports" not in missing
     assert "not installed" in missing["tts_packages_report"] and "tts-worker role" in missing["tts_packages_report"]
-    assert "'tts_venv_imports'" in title and "'venv_recover_errors'" in title and "tts_venv_missing" not in title
-    assert "not tts_venv_missing | default(false) | bool" in update
+    assert "'tts_venv_imports'" in title and "'venv_recover_errors'" in title and "tts_worker_can_start" not in title
 
 
 def test_every_step_of_the_update_is_inside_the_rescued_block() -> None:
@@ -361,11 +357,11 @@ def test_an_interrupted_update_is_put_back_before_anything_else_touches_the_venv
 
 def test_a_venv_that_was_not_put_back_is_neither_installed_into_nor_restarted() -> None:
     first = _task_file("recover.yml")
-    missing = first[-1]["ansible.builtin.set_fact"]["tts_venv_missing"]
+    asked = _task_file("can_start.yml")[2]["ansible.builtin.set_fact"]["tts_worker_can_start"]
     top = _task_file("packages_update.yml")[0]
 
-    assert [task["tags"] for task in first] == [["always"]] * 3
-    assert "venv_unrecovered_paths" in missing and "_tts_interpreter.stat.exists" in missing
+    assert [task["tags"] for task in first] == [["always"]]
+    assert "venv_unrecovered_paths" in asked and "_tts_start_import.rc" in asked
     assert "venv_unrecovered_paths" in top["vars"]["_tts_venv_blocked"]
     assert "not _tts_venv_blocked" in _update_task("TTS Worker | Update the venv")["when"]
 

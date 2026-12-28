@@ -193,3 +193,16 @@ register_env_var(
         range=(1, 86400),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="TTS_FORCE_CPU",
+        type=bool,
+        default=False,
+        description=(
+            "Speech worker: keep the model off the graphics card even where torch is a CUDA build. The tts-worker "
+            "role sets it when tts_has_gpu is false (#13766)."
+        ),
+        component="voice",
+    )
+)

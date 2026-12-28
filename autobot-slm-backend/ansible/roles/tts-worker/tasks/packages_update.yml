@@ -28,7 +28,6 @@
           {{ inventory_hostname }}: {{ 'FAILED to put back an interrupted update, so no packages were installed and
           the worker was not restarted' if _tts_venv_blocked | bool else 'speech is not installed there (no speech
           venv), so no packages were installed; a full run of the tts-worker role installs it' }}
-        tts_venv_missing: true  # read by the restart: there is nothing to restart the worker on
       when: not _tts_update_venv.stat.exists or _tts_venv_blocked | bool
       tags: ['tts', 'packages', 'deps']
 
@@ -54,11 +53,10 @@
             venv_install_tasks: "{{ role_path }}/tasks/packages_install.yml"
           tags: ['tts', 'packages', 'deps']
 
-        # tts_venv_imports is read by the restart task: a worker that could not import is not restarted.
+        # tts_venv_imports is read by the update's title; can_start.yml decides the restart.
         - name: "TTS Worker | Report what the update did to the speech packages"
           ansible.builtin.set_fact:
             tts_venv_imports: "{{ venv_imports }}"
-            tts_venv_missing: "{{ _tts_venv_blocked }}"  # the install's own put-back can fail too
             tts_packages_report: >-
               {{ inventory_hostname }}:
               {% if venv_install_error %}FAILED at {{ venv_install_error }}; {{ 'the speech venv imports'
@@ -86,7 +84,6 @@
     - name: "TTS Worker | Report that the package step failed"
       ansible.builtin.set_fact:
         tts_venv_imports: "{{ _tts_after_failure.rc | default(1) == 0 }}"
-        tts_venv_missing: "{{ _tts_venv_blocked }}"
         tts_packages_report: >-
           {{ inventory_hostname }}: FAILED at "{{ ansible_failed_task.name }}", see the step's output{{
           '' if _tts_after_failure.rc | default(1) == 0

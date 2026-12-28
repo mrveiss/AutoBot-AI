@@ -1,0 +1,109 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+"""#19930: the update restarts the speech worker only after its venv was seen to import what the worker needs.
+
+Run on the path where the dependency step is skipped (``--skip-tags deps``, ``--tags restart``): the check is all
+that stands before the restart. The playbook's own ``when`` and the handler's are evaluated by ansible.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess  # nosec B404  # runs ansible-playbook on this repository's task files
+from pathlib import Path
+
+import pytest
+import yaml
+from repo_tests._paths import repo_root
+
+_ANSIBLE = repo_root() / "autobot-slm-backend/ansible"
+_ROLE = _ANSIBLE / "roles/tts-worker"
+_PLAYBOOK = shutil.which("ansible-playbook")
+
+pytestmark = pytest.mark.skipif(_PLAYBOOK is None, reason="ansible-playbook not installed")
+
+
+def _restart_conditions() -> list[str]:
+    """The ``when`` of the update's restart task, and the last condition of the role's restart handler."""
+    plays = yaml.safe_load((_ANSIBLE / "playbooks/update-all-nodes.yml").read_text(encoding="utf-8"))
+    tasks = [task for play in plays for task in play.get("tasks") or []]
+    restart = next(task for task in tasks if task.get("name") == "[PLAY 2] TTS | Restart service")
+    handlers = yaml.safe_load((_ROLE / "handlers/main.yml").read_text(encoding="utf-8"))
+    handler = next(h for h in handlers if h["name"] == "restart tts-worker")
+    return [restart["when"], handler["when"][-1]]
+
+
+def _restarts(tmp_path: Path, venv: str, check: bool = True) -> list[bool]:
+    """Whether each of the two would restart, for a venv that imports, does not, is absent, or is a symlink."""
+    install = tmp_path / "worker"
+    install.mkdir()
+    if venv != "absent":
+        real = tmp_path / "elsewhere" if venv == "symlinked-broken" else install / "venv"
+        (real / "bin").mkdir(parents=True)
+        (real / "bin/python").write_text(f"#!/bin/sh\nexit {0 if venv == 'imports' else 1}\n", encoding="utf-8")
+        (real / "bin/python").chmod(0o755)
+        if venv == "symlinked-broken":
+            (install / "venv").symlink_to(real)
+    tasks: list[dict] = [{"ansible.builtin.include_tasks": str(_ROLE / "tasks/can_start.yml")}] if check else []
+    for index, condition in enumerate(_restart_conditions()):
+        tasks.append({"ansible.builtin.debug": {"msg": f"RESTART{{{{ '-{index}' }}}}"}, "when": condition})
+    play = tmp_path / "play.yml"
+    play.write_text(yaml.safe_dump([{"hosts": "npu", "gather_facts": False, "tasks": tasks}]), encoding="utf-8")
+    inventory = tmp_path / "inventory"
+    inventory.write_text("[npu]\nlocalhost ansible_connection=local\n", encoding="utf-8")
+    facts = {
+        "tts_install_dir": str(install),
+        "tts_user": "nobody",
+        "tts_worker_import_check": "import pocket_tts",
+        "ansible_become": False,
+    }
+    args = [_PLAYBOOK, "-i", str(inventory), str(play), "-e", json.dumps(facts)]
+    done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
+    assert done.returncode == 0, done.stdout[-1500:]
+    return [f"RESTART-{index}" in done.stdout for index in (0, 1)]
+
+
+@pytest.mark.parametrize(
+    ("venv", "restarts"),
+    [("imports", True), ("does-not-import", False), ("symlinked-broken", False), ("absent", False)],
+)
+def test_only_a_venv_seen_to_import_is_restarted_onto(tmp_path: Path, venv: str, restarts: bool) -> None:
+    assert _restarts(tmp_path, venv) == [restarts, restarts]
+
+
+def test_a_venv_nobody_asked_is_not_restarted_onto(tmp_path: Path) -> None:
+    """An undefined answer is not a yes."""
+    assert _restarts(tmp_path, "imports", check=False) == [False, False]
+
+
+def test_the_check_runs_whatever_the_update_is_told_to_run() -> None:
+    text = (_ANSIBLE / "playbooks/update-all-nodes.yml").read_text(encoding="utf-8")
+    plays = yaml.safe_load(text)
+    tasks = [task for play in plays for task in play.get("tasks") or []]
+    names = [task.get("name") for task in tasks]
+    check = names.index("[PLAY 2] TTS | See that the worker can start before any restart (#19930)")
+
+    assert tasks[check]["tags"] == ["always"] and tasks[check]["ansible.builtin.include_role"]["apply"]["tags"] == [
+        "always"
+    ]
+    packages = names.index("[PLAY 2] TTS | Bring the speech packages to what a new install has (#19930)")
+    assert packages < check < names.index("[PLAY 2] TTS | Restart service")
+
+
+@pytest.mark.parametrize(
+    ("setting", "forced"), [("auto", "false"), (True, "false"), (False, "true"), ("false", "true")]
+)
+def test_a_node_said_to_have_no_card_keeps_speech_off_it(tmp_path: Path, setting: object, forced: str) -> None:
+    line = next(
+        line
+        for line in (_ROLE / "templates/tts-worker.env.j2").read_text(encoding="utf-8").splitlines()
+        if line.startswith("TTS_FORCE_CPU=")
+    )
+    play = tmp_path / "play.yml"
+    task = {"ansible.builtin.debug": {"msg": line}}
+    play.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False, "tasks": [task]}]), encoding="utf-8")
+    args = [_PLAYBOOK, "-i", "localhost,", "-c", "local", str(play), "-e", json.dumps({"tts_has_gpu": setting})]
+    done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
+
+    assert f"TTS_FORCE_CPU={forced}" in done.stdout, done.stdout[-1500:]

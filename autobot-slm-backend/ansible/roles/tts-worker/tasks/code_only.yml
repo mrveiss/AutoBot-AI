@@ -96,3 +96,11 @@
     - reload systemd
     - restart tts-worker
   tags: ['tts', 'deploy']
+
+# Every path that deploys these files may notify the restart, so each leaves the handler its answer.
+- name: "TTS Worker | See that the worker can start before any restart"
+  ansible.builtin.include_tasks:
+    file: can_start.yml
+    apply:
+      tags: [always]
+  tags: ['tts', 'deploy']

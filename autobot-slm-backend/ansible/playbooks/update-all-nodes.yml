@@ -1975,6 +1975,16 @@
 
     # A task, not the role's handler (#12886): a handler is lost when the play dies later (#12912) and never
     # fires once the files are current. No `failed_when: false`: a worker left serving old code must be seen.
+    - name: "[PLAY 2] TTS | See that the worker can start before any restart (#19930)"
+      ansible.builtin.include_role:
+        name: tts-worker
+        tasks_from: can_start
+        apply:
+          become: true
+          tags: [always]  # whatever restarts the worker reads this, the handler at the end of the play too
+      when: "'npu' in group_names"
+      tags: [always]
+
     - name: "[PLAY 2] TTS | Restart service"
       ansible.builtin.include_tasks:
         file: ../_shared/tasks/restart_unit.yml
@@ -1982,7 +1992,7 @@
           tags: [tts, tts-worker, restart]
       vars:
         restart_unit_name: autobot-tts-worker
-      when: "'npu' in group_names and tts_venv_imports | default(true) | bool and not tts_venv_missing | default(false) | bool"  # #19930
+      when: "'npu' in group_names and tts_worker_can_start | default(false) | bool"  # #19930
       tags: [tts, tts-worker, restart]
 
     # ----- Browser Worker -----

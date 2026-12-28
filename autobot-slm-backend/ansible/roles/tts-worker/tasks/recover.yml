@@ -14,20 +14,3 @@
   vars:
     venv_path: "{{ tts_install_dir }}/venv"
   tags: [always]
-
-- name: "TTS Worker | Find the worker interpreter"
-  ansible.builtin.stat:
-    path: "{{ tts_install_dir }}/venv/bin/python"
-    follow: true
-  register: _tts_interpreter
-  failed_when: false
-  become: true
-  tags: [always]
-
-# Read by the restart task and the restart handler, on every run that reaches either.
-- name: "TTS Worker | Leave the worker alone without a usable venv"
-  ansible.builtin.set_fact:
-    tts_venv_missing: >-
-      {{ not (_tts_interpreter.stat.exists | default(false))
-         or (tts_install_dir ~ '/venv') in (venv_unrecovered_paths | default([])) }}
-  tags: [always]
