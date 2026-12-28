@@ -727,7 +727,7 @@ const scoreColor = computed(() => {
                       ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
                       : event.is_acknowledged
                       ? 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
-                      : 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+                      : 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
                   ]"
                 >
                   {{ event.is_resolved ? $t('securityView.resolved') : event.is_acknowledged ? $t('securityView.acknowledged') : $t('securityView.new') }}
