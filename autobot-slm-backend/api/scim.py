@@ -40,6 +40,7 @@ from autobot_shared.user_management.revocation_outcome import (
 )
 from autobot_shared.user_management.user_service_errors import (
     DuplicateUserError,
+    UserLimitError,
     UserNotFoundError,
 )
 from services.database import db_service
@@ -367,7 +368,11 @@ async def _apply_active_flag(user: User, active: bool, user_svc: UserService) ->
         await user_svc.deactivate_user(user.id)  # the last-admin guard already ran, see _refuse_before_changes
     else:
         # Also for an active user: a repeat of a reactivation whose epoch bump failed must queue it again (#20443).
-        await user_svc.activate_user(user.id)
+        try:
+            await user_svc.activate_user(user.id)
+        except UserLimitError as exc:  # #24104; nothing of the request is committed
+            code = exc.status_code
+            raise HTTPException(status_code=code, detail=scim_error(str(exc), None, code)) from exc
 
 
 @router.delete("/Users/{user_id}", dependencies=[Depends(_require_scim_bearer)], status_code=204)

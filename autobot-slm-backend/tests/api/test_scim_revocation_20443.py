@@ -221,6 +221,26 @@ async def test_repeating_the_reactivation_for_an_already_active_user_queues_the_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["PUT", "PATCH"])
+async def test_reactivating_a_user_beyond_the_limit_is_a_scim_409_that_changes_nothing(monkeypatch, method):
+    """#24104"""
+    user = _user(active=False)
+    session, transport = _client(user, monkeypatch)
+
+    async def over_the_limit(self, _user_id):
+        raise scim.UserLimitError(5)
+
+    monkeypatch.setattr(provisioning.UserService, "activate_user", over_the_limit)
+    patch_active = {"Operations": [{"op": "replace", "path": "active", "value": True}]}
+    body = patch_active if method == "PATCH" else {**_put_inactive(), "active": True}
+
+    response = await _call(transport, method, f"/scim/v2/Users/{user.id}", json=body)
+
+    assert response.status_code == 409 and "user limit (5 " in response.json()["detail"]["detail"]
+    assert user.is_active is False and session.commits == 0
+
+
+@pytest.mark.asyncio
 async def test_a_failed_commit_writes_no_marker(store, monkeypatch):
     user = _user()
     session, transport = _client(user, monkeypatch)

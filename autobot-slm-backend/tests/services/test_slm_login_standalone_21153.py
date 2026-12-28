@@ -130,6 +130,7 @@ _SQLALCHEMY_NAMES_READ_AT_CALL_TIME = [
     (_SHARED + "user_service_base", ("func", "or_", "select")),
     (_SHARED + "user_service_access", ("select",)),
     (_SHARED + "user_service_lifecycle", ("select",)),
+    (_SHARED + "user_limit", ("func", "select")),
     (_SHARED + "email_normalization", ()),  # no sqlalchemy names on main; add "func" once #23062 lands
     (_SHARED + "user_service_conflict", ()),  # none either: only pinned as rebuilt
 ]

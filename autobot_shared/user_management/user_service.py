@@ -31,6 +31,7 @@ from autobot_shared.user_management.models.audit import AuditResourceType, Ident
 from autobot_shared.user_management.models.role import UserRole
 from autobot_shared.user_management.models.user import UserCore
 from autobot_shared.user_management.schemas.user import refuse_reserved_username
+from autobot_shared.user_management.user_limit import refuse_beyond_user_limit
 from autobot_shared.user_management.user_service_access import UserAccessMixin
 from autobot_shared.user_management.user_service_conflict import insert_user_or_raise_duplicate
 from autobot_shared.user_management.user_service_errors import (
@@ -134,11 +135,13 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
             DuplicateUserError: the email or username is taken, including by a
                 concurrent insert that won the race.
             ReservedUsernameError: the username is reserved (#22420).
+            UserLimitError: the organization has no free place (#24104).
         """
         refuse_reserved_username(username)
         email_lower, username_lower = normalize_email(email), username.lower()
         await self._check_duplicate_user(email, username, email_lower, username_lower)
         effective_org_id = org_id or self.context.org_id
+        await refuse_beyond_user_limit(self.session, self.user_model, effective_org_id)
         user = self._build_user_object(
             email_lower, username_lower, password, display_name, username, effective_org_id, is_platform_admin
         )

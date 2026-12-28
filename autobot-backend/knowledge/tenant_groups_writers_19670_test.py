@@ -106,7 +106,9 @@ async def _read(worker: TTLCache, table: dict) -> list[str]:
 
 def _user_service(session) -> _UserSvc:
     svc = _UserSvc(session, TenantContext(org_id=ORG_1))
-    svc.get_user = AsyncMock(return_value=SimpleNamespace(username="gone", id=USER_U, org_id=ORG_1, deleted_at=None))
+    svc.get_user = AsyncMock(
+        return_value=SimpleNamespace(username="gone", id=USER_U, org_id=ORG_1, deleted_at=None, is_active=True)
+    )
     svc._audit_log = AsyncMock()
     return svc
 

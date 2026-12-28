@@ -53,6 +53,7 @@ from autobot_shared.user_management.user_service_errors import (
     DuplicateUserError,
     ReservedUsernameError,
     SessionReassignError,
+    UserLimitError,
     UserNotFoundError,
 )
 from user_management.schemas import (
@@ -200,6 +201,8 @@ async def create_user(
 
     except (ReservedUsernameError, DuplicateUserError) as exc:  # admin-only (#15738, #15736)
         raise _user_write_refusal(exc)
+    except UserLimitError as exc:  # #24104
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
 
 
 @router.get(
@@ -375,6 +378,8 @@ async def activate_user(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"User {user_id} not found",
         )
+    except UserLimitError as exc:  # #24104
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
 
 
 @router.post(
