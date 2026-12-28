@@ -67,9 +67,9 @@ class CompanyIssuePrefixConflictError(Exception):
 
 
 class CompanyHasChildrenError(OrganizationDeletionRefusedError):
-    """Raised when attempting to delete a company that still has active child companies."""
+    """Raised when attempting to delete a company that still has child companies, also ones that are off."""
 
-    public_detail = "This organization has active child companies. Move or delete them first."
+    public_detail = "This organization still has child companies. Move or delete them first."
 
 
 class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
@@ -92,7 +92,7 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
         await self._assert_prefix_unique(data.issue_prefix)
 
         if data.parent_org_id is not None:
-            parent = await self._get_or_404(data.parent_org_id)
+            parent = await self._get_or_404(data.parent_org_id, for_update=True)  # not one being deleted (#24103)
             await self._assert_budget_fits(parent, data.budget_monthly_cents)
 
         org = Organization(
@@ -343,7 +343,7 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
     async def prepare_deletion(self, company_id: uuid.UUID, actor_user_id: Optional[str] = None) -> Organization:
         """Everything a deletion of the company needs besides the row itself, whichever route deletes it (#24103).
 
-        Raises CompanyHasChildrenError when active child companies exist, preventing
+        Raises CompanyHasChildrenError when child companies exist, also ones that are off, preventing
         orphaned children that ON DELETE SET NULL cannot handle for soft-deletes.
 
         #13969 review M2: the company's contacts are pure PII with their own "deletion removes PII" criterion. No
@@ -354,7 +354,7 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
         children = await self.list_children(company_id)
         if children:
             raise CompanyHasChildrenError(
-                f"Company {company_id} has {len(children)} active child company(s); "
+                f"Company {company_id} has {len(children)} child company(s); "
                 "re-parent or delete children before deleting the parent"
             )
         await CompanyCEOService().stop_company_heartbeats(self.session, company_id, actor_user_id)

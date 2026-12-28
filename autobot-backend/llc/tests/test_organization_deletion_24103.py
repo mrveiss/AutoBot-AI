@@ -17,11 +17,13 @@ from autobot_shared import after_commit
 from autobot_shared.user_management import organization_service as shared_service
 from autobot_shared.user_management.base_service import TenantContext
 from llc.kb.collections import KbCollectionManager
+from llc.models.company import CompanyCreate
 from llc.models.contact import LLCContact
 from llc.scheduler import dispatch_gate
-from llc.services.company import CompanyHasChildrenError, CompanyService
+from llc.services.company import CompanyHasChildrenError, CompanyNotFoundError, CompanyService
 from llc.services.company_ceo import CompanyCEOService
 from llc.services.contact import ContactService
+from llc.services.delete_guard import keep_company
 from llc.tests import test_llc_org_chart as _org_chart_harness
 from models.agent_org import AgentOrgNode, OrgRole
 from module_connections import ORGANIZATION_DELETION, connections
@@ -152,17 +154,44 @@ async def test_a_package_that_cannot_be_loaded_refuses_it(monkeypatch, hard_dele
 
 
 @pytest.mark.asyncio
-async def test_a_permanent_delete_goes_through_the_steps_first(monkeypatch) -> None:  # noqa: ANN001
-    """Its own commit is tested on PostgreSQL: tests/migrations/test_organization_hard_delete_24103.py."""
-    order: list = []
-    session = MagicMock(flush=AsyncMock(), delete=AsyncMock(side_effect=lambda org: order.append("delete")))
-    service = OrganizationService(session, TenantContext(is_platform_admin=True))
-    monkeypatch.setattr(service, "get_organization", AsyncMock(return_value=MagicMock(deleted_at=None)))
-    monkeypatch.setattr(service, "before_deletion", AsyncMock(side_effect=lambda org_id: order.append("steps")))
+async def test_a_permanent_delete_goes_through_the_steps_first(
+    session_factory, dropped, monkeypatch
+) -> None:  # noqa: ANN001
+    """The row itself goes on PostgreSQL: tests/migrations/test_organization_hard_delete_24103.py."""
+    company = await _company(session_factory)
+    found: list = []
 
-    await service.delete_organization(uuid.uuid4(), hard_delete=True)
+    async with session_factory() as session:
 
-    assert order == ["steps", "delete"]
+        async def _row_goes(org) -> None:  # noqa: ANN001
+            awake = sa.select(sa.func.count()).where(AgentOrgNode.heartbeat_enabled.is_(True))
+            contacts = sa.select(sa.func.count()).select_from(LLCContact)
+            found.append((org.id, await session.scalar(awake), await session.scalar(contacts)))
+
+        monkeypatch.setattr(session, "delete", _row_goes)
+        service = OrganizationService(session, TenantContext(is_platform_admin=True))
+        await service.delete_organization(company, hard_delete=True)
+        assert dropped == [], "the knowledge goes only once the deletion is committed"
+        await session.commit()
+        await asyncio.gather(*after_commit.after_commit_tasks)
+
+    assert found == [(company, 0, 0)] and len(set(dropped)) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_company_takes_no_child_and_no_contact(session_factory, dropped) -> None:  # noqa: ANN001
+    """While it is being deleted: tests/migrations/test_company_deletion_race_24103.py."""
+    company, other = await _company(session_factory), await _company(session_factory)
+    await _delete(session_factory, company, "company")
+
+    async with session_factory() as session:
+        with pytest.raises(CompanyNotFoundError):
+            await CompanyService(session).create(CompanyCreate(name="Late", slug="late", parent_org_id=company))
+        with pytest.raises(HTTPException) as refused:
+            await keep_company(session, company)
+        await keep_company(session, other)
+
+    assert (refused.value.status_code, refused.value.detail) == (404, "Company not found")
 
 
 @pytest.mark.asyncio
