@@ -137,6 +137,9 @@ python:
   - 'autobot-backend/config/permission_rules.yaml'
   - 'autobot-backend/static/error_messages.yaml'
   - 'autobot-monitoring/prometheus.yml'
+  # #22763: promtool_rules_test.py checks the alert rules and runs their tests.
+  - 'autobot-monitoring/alerts-*.yml'
+  - '**/*.promtool-test.yml'
   - 'autobot-monitoring/grafana/provisioning/datasources/prometheus.yml'
   - 'autobot-backend/config/llm_models.yaml'
   # #20884: claude_model_id_ssot_20884_test.py holds this table to the Claude ID SSOT; the pinned-ID

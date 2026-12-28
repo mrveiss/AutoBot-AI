@@ -13,6 +13,8 @@ fixtures are test data, so the sweep skips this file (``_SELF_AND_ITS_RECORD``).
 from __future__ import annotations
 
 import pytest
+from repo_tests._glob_prefix_reads import prefix_glob_files, reads_uncovered
+from repo_tests._python_filter_match import _filter_patterns
 from repo_tests.glob_declared_reads_15900_test import _NAMED_GLOB, _QUOTED_GLOB, _is_path_like, glob_declarations_in
 
 
@@ -28,6 +30,8 @@ from repo_tests.glob_declared_reads_15900_test import _NAMED_GLOB, _QUOTED_GLOB,
         'x = "*Containerfile"',
         'x = "Makefile*"',
         'x = "*Jenkinsfile"',
+        'x = "requirements*.txt"',
+        'x = "requirements*/*.txt"',
     ],
     ids=[
         "root-suffix",
@@ -39,6 +43,8 @@ from repo_tests.glob_declared_reads_15900_test import _NAMED_GLOB, _QUOTED_GLOB,
         "dotless-head",
         "makefile",
         "jenkinsfile",
+        "literal-prefix",
+        "glob-first-segment",
     ],
 )
 def test_the_detector_accepts_every_supported_glob_form(declaration: str) -> None:
@@ -118,6 +124,36 @@ def test_the_pathspec_filter_alone_stops_a_candidate_before_the_filesystem(candi
     real directories, and the over-long head reaches `is_dir()`, which raises ENAMETOOLONG on 3.10.
     """
     assert not _is_path_like(candidate)
+
+
+def test_a_literal_prefix_glob_is_judged_by_the_files_it_names() -> None:
+    """`requirements*.txt` was invisible, and so was `requirements*/*.txt` (#22763).
+
+    The contrast is the same glob against a filter that covers only some of its files: one uncovered
+    file is enough, which a single made-up path could not show.
+    """
+    patterns = _filter_patterns()
+    for glob in ("requirements*.txt", "requirements*/*.txt"):
+        assert prefix_glob_files(glob), f"{glob} names no tracked file any more"
+        assert not reads_uncovered(glob, patterns)
+        assert reads_uncovered(glob, ["requirements-ci/agent.txt"])
+
+
+def test_an_uncovered_literal_prefix_glob_is_flagged() -> None:
+    """The alert rules: their guard did not run when only they changed, and nothing said so (#22763)."""
+    without = [p for p in _filter_patterns() if "alerts-" not in p]
+    assert glob_declarations_in('x = "alerts-*.yml"') == {"alerts-*.yml"}
+    assert reads_uncovered("alerts-*.yml", without)
+    assert not reads_uncovered("alerts-*.yml", _filter_patterns())
+
+
+@pytest.mark.parametrize(
+    "source",
+    ['x = "no-such-name-*.md"', 'x = "no-such-tree-*/a.yml"', 'x = "*/tasks/*.yml"'],
+    ids=["names-no-file", "names-no-directory", "walked-from-elsewhere"],
+)
+def test_a_literal_prefix_glob_that_names_nothing_is_not_a_declaration(source: str) -> None:
+    assert glob_declarations_in(source) == set()
 
 
 def test_the_named_glob_pattern_stays_linear() -> None:
