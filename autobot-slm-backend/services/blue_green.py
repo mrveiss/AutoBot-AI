@@ -778,7 +778,8 @@ class BlueGreenService:
 
         # Restore services on blue node
         blue_node = await self._get_node(db, deployment.blue_node_id)
-        await self._deploy_roles_to_node(blue_node, deployment.blue_roles)
+        if not await self._deploy_roles_to_node(blue_node, deployment.blue_roles):
+            raise RuntimeError("the roles could not be deployed to the blue node; the green node keeps them, stopped")
 
         # Restore node roles
         blue_node.roles = list(set(blue_node.roles or []) | set(deployment.blue_roles))

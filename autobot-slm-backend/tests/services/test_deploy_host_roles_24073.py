@@ -10,6 +10,7 @@ deployment's inventory gives them, so they ask what the clean-up asks.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,11 +19,19 @@ import pytest
 import yaml
 
 from services import deploy_inventory, temp_inventory
+from services.role_removal_dir import record_role_report
 
 _ANSIBLE = Path(__file__).resolve().parents[2] / "ansible"
 _GATE = _ANSIBLE / "roles" / "_shared" / "tasks" / "clean_wrong_node_dir.yml"
 _HOST = "192.0.2.10"
 _MANAGER = ["slm-backend", "slm-frontend", "slm-database", "slm-agent"]
+
+
+@pytest.fixture(autouse=True)
+def _report_age_limit(monkeypatch) -> None:
+    """The configuration is a stub in this directory; a report counts for three missed heartbeats of 30 seconds."""
+    limits = SimpleNamespace(heartbeat_interval=30, unhealthy_threshold=3)
+    monkeypatch.setattr(deploy_inventory, "settings", limits)
 
 
 class _Tolerant(yaml.SafeLoader):
@@ -38,12 +47,12 @@ def _environment() -> jinja2.Environment:
     return env
 
 
-def _scope(node: SimpleNamespace, deploying: list[str], monkeypatch, tmp_path) -> dict:
+def _scope(node: SimpleNamespace, deploying: list[str], monkeypatch, tmp_path, playbook="deploy.yml") -> dict:
     """The variables Ansible has for the host: its host variables, and the groups of the written inventory."""
     monkeypatch.setattr(temp_inventory, "ANSIBLE_LOCAL_TMP", str(tmp_path / "ansible_tmp"))
 
     async def read() -> dict:
-        async with deploy_inventory.role_deploy_inventory(node, deploying, _ANSIBLE) as inventory:
+        async with deploy_inventory.role_deploy_inventory(node, deploying, _ANSIBLE, playbook) as inventory:
             return yaml.safe_load(await asyncio.to_thread(inventory.read_text, encoding="utf-8"))["all"]
 
     document = asyncio.run(read())
@@ -62,8 +71,11 @@ def _facts(scope: dict) -> dict[str, str]:
     return {**facts, "chromadb_service_owner": owner}
 
 
-def _node(roles=(), detected=()) -> SimpleNamespace:
-    return SimpleNamespace(ip_address=_HOST, roles=list(roles), detected_roles=list(detected))
+def _node(roles=(), detected=(), reported_ago=timedelta(0)) -> SimpleNamespace:
+    node = SimpleNamespace(ip_address=_HOST, roles=list(roles), detected_roles=[], extra_data=None)
+    if detected:
+        record_role_report(node, list(detected), datetime.now(timezone.utc) - reported_ago)
+    return node
 
 
 def _active(facts: dict[str, str]) -> set[str]:
@@ -112,10 +124,36 @@ def _token(scope: dict, fact: str) -> str:
     return env.from_string(template).render(role_check_fact=fact, **scope).strip()
 
 
-def test_a_host_with_no_known_role_never_reads_as_not_belonging(monkeypatch, tmp_path) -> None:
-    """An empty list means nothing was reported yet, so the clean-up gets no answer and keeps the directory."""
-    unknown = _scope(_node(), ["frontend"], monkeypatch, tmp_path)
+@pytest.mark.parametrize(
+    "node",
+    [_node(), _node(["slm-agent"]), _node(["backend"]), _node(["backend"], ["backend"], timedelta(days=1))],
+    ids=["nothing", "only-the-agent-declared", "declared-not-reported", "old-report"],
+)
+def test_a_host_whose_roles_are_not_reported_keeps_every_directory(node, monkeypatch, tmp_path) -> None:
+    """What is declared proves nothing about the rest, so the clean-up gets no answer."""
+    unknown = _scope(node, ["frontend"], monkeypatch, tmp_path)
     assert _facts(unknown)["role_slm_active"] == "False" and _token(unknown, "role_slm_active") == ""
-    known = _scope(_node(["backend"]), ["frontend"], monkeypatch, tmp_path)
-    assert _token(known, "role_slm_active") == "false", "with known roles the clean-up still works"
+
+
+def test_a_host_that_reported_its_roles_is_still_cleaned_up(monkeypatch, tmp_path) -> None:
+    known = _scope(_node(["slm-agent", "backend"], ["backend"]), ["frontend"], monkeypatch, tmp_path)
+    assert _token(known, "role_slm_active") == "false"
     assert _token(known, "role_backend_active") == "true"
+
+
+def test_deploy_yml_counts_a_detected_role_as_declared(monkeypatch, tmp_path) -> None:
+    """There the facts only decide what is removed, and a role that runs must not be."""
+    scope = _scope(_node(["frontend"], ["backend"]), ["browser-service"], monkeypatch, tmp_path)
+    assert scope["node_roles_declared"] == scope["node_roles"] == ["frontend", "browser-service", "backend"]
+    assert "role_backend_active" in _active(_facts(scope))
+
+
+def test_another_playbook_does_not_deploy_a_role_that_is_only_detected(monkeypatch, tmp_path) -> None:
+    """It may deploy by these facts (#14560). Its clean-up gets no answer, as the detected role is held back."""
+    node = _node(["frontend"], ["backend"])
+    scope = _scope(node, ["browser-service"], monkeypatch, tmp_path, "provision-fleet-roles.yml")
+    assert scope["node_roles_declared"] == ["frontend", "browser-service"]
+    active = _active(_facts(scope))
+    assert {"role_frontend_active", "role_browser_active"} <= active
+    assert "role_backend_active" not in active and "backend" not in scope["groups"]
+    assert _token(scope, "role_backend_active") == ""

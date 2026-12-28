@@ -14,6 +14,7 @@ import importlib.util
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 import yaml
@@ -129,6 +130,25 @@ def test_an_ansible_dir_without_group_vars_starts_nothing(modules, scratch, monk
     with pytest.raises(RuntimeError, match="group_vars"):
         asyncio.run(service._execute_ansible_playbook(_node(), ["frontend"]))
     assert seen == {} and list(scratch.iterdir()) == []
+
+
+def test_a_rollback_whose_redeploy_fails_leaves_the_green_node_its_roles(modules) -> None:
+    """It went on: green was purged and the rollback reported as complete, with the roles running nowhere (#24073)."""
+    service = modules["blue_green"].BlueGreenService()
+    blue, green = _node(["frontend"]), _node(["frontend", "redis"])
+    deployment = SimpleNamespace(
+        green_node_id="green",
+        blue_node_id="blue",
+        borrowed_roles=["redis"],
+        blue_roles=["redis"],
+        green_original_roles=["frontend"],
+    )
+    service._get_node = AsyncMock(side_effect=lambda _db, name: green if name == "green" else blue)
+    service._stop_role_services = AsyncMock()
+    service._deploy_roles_to_node = AsyncMock(return_value=False)
+    with pytest.raises(RuntimeError, match="blue node"):
+        asyncio.run(service._rollback_restore_blue(AsyncMock(), deployment))
+    assert green.roles == ["frontend", "redis"] and blue.roles == ["frontend"]
 
 
 def test_two_runs_from_different_ansible_dirs_do_not_share_a_link(scratch, tmp_path) -> None:

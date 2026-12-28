@@ -117,11 +117,14 @@ def test_missing_group_vars_source_is_noop(tmp_path):
 
 def test_missing_shared_settings_refuse_the_run_instead_of_taking_the_static_inventory(tmp_path):
     """#15348: no play loads the file by itself any more, and the static file names other hosts."""
-    ex = _executor(tmp_path)
-    ex.inventory_path = tmp_path / "slm-nodes.yml"
+    ex = _executor(_fake_ansible_dir(tmp_path))
+    ex.inventory_path = ex.ansible_dir / "inventory" / "slm-nodes.yml"
     ex.inventory_path.write_text("all: {}\n", encoding="utf-8")
     ex._build_dynamic_inventory = AsyncMock(side_effect=GroupVarsMissing("no group_vars"))
     with pytest.raises(GroupVarsMissing):
         asyncio.run(ex._select_inventory(None, None))
     ex._build_dynamic_inventory = AsyncMock(side_effect=RuntimeError("no database"))
     assert asyncio.run(ex._select_inventory(None, None)) == (ex.inventory_path, None), "other failures still fall back"
+    (ex.ansible_dir / "inventory" / "group_vars" / "all.yml").unlink()
+    with pytest.raises(GroupVarsMissing):
+        asyncio.run(ex._select_inventory(None, None))

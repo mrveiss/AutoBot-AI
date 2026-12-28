@@ -1124,6 +1124,7 @@ class PlaybookExecutor:
             logger.warning("execute_playbook: dynamic inventory failed (%s); falling back to static slm-nodes.yml", exc)
             if not self.inventory_path.exists():
                 raise FileNotFoundError(f"Inventory not found: {self.inventory_path}") from exc
+            require_group_vars(self.inventory_path, self.ansible_dir)
             return self.inventory_path, None
 
     @staticmethod

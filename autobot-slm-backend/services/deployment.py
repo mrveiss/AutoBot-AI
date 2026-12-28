@@ -32,7 +32,7 @@ from models.schemas import DeploymentCreate, DeploymentResponse
 from services.ansible_utils import _find_ansible_playbook as _resolve_ansible_playbook
 from services.ansible_utils import ansible_config_env, ansible_run_failure, bare_inventory_args, linked_inventory_args
 from services.code_tree_lock import reader_argv
-from services.deploy_inventory import role_deploy_inventory
+from services.deploy_inventory import DEPLOY_PLAYBOOK, role_deploy_inventory
 from services.encryption import decrypt_data
 from services.node_ssh_password import propose_password_deletion
 from services.yaml_scalar import yaml_double_quoted
@@ -388,12 +388,13 @@ class DeploymentService:
         Returns:
             Ansible playbook output
         """
-        playbook_path = self.ansible_dir / (playbook or "deploy.yml")
+        playbook = playbook or DEPLOY_PLAYBOOK
+        playbook_path = self.ansible_dir / playbook
 
         if not playbook_path.exists():
             raise FileNotFoundError(f"Playbook not found: {playbook_path}")
 
-        async with role_deploy_inventory(node, roles, self.ansible_dir) as inventory:
+        async with role_deploy_inventory(node, roles, self.ansible_dir, playbook) as inventory:
             cmd = self._build_ansible_base_command(playbook_path, inventory, node.ip_address, roles)
             self._add_ssh_options_to_command(cmd, ssh_user, ssh_port)
             logger.debug("Running deployment: %s", " ".join(cmd[:10]) + " ...")
