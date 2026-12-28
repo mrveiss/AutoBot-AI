@@ -23,14 +23,16 @@ from typing import Any, Callable, Iterator
 import numpy as np
 
 from autobot_shared.audio_params import STT_SAMPLE_RATE
-from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL, is_language_speech_model
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available, recorded_failure
-from media.audio import model_load
+from media.audio import cpu_fallback, model_load
 from media.audio.decode import NotPcmWavError, decode_audio_bytes
+from media.audio.input_length import container_seconds_at_most as _container_seconds_at_most
+from media.audio.input_length import wav_seconds as _wav_seconds
+from media.audio.mime_suffixes import WHISPER_MIME_SUFFIXES, suffix_for_mime  # noqa: F401  (re-exported)
 from media.audio.wav_reader import open_wav
 
 # Optional: transformers Whisper pipeline for transcription, resolved on first use. Importing transformers here
@@ -150,27 +152,6 @@ _whisper_integrity_error: Exception | None = None
 WHISPER_MODEL = SPEECH_TO_TEXT_MODEL  # the one definition: autobot_shared/ssot_hf_models.py (#19869)
 WHISPER_LOAD_RETRY_SECONDS = env_float("AUTOBOT_WHISPER_LOAD_RETRY_SECONDS", 60.0)
 
-#: MIME type -> temp-file suffix, for the one Whisper transcription path (#17780).
-#: There were two of these maps, already drifted: this one had 8 entries and
-#: ``api/voice.py`` had 6, missing ``audio/aac`` and ``audio/flac``. The same
-#: mapping in two places is one mapping that disagrees with itself, so the
-#: superset lives here and both callers read it.
-WHISPER_MIME_SUFFIXES = {
-    "audio/mpeg": ".mp3",
-    "audio/wav": ".wav",
-    "audio/x-wav": ".wav",
-    "audio/ogg": ".ogg",
-    "audio/mp4": ".m4a",
-    "audio/aac": ".aac",
-    "audio/flac": ".flac",
-    "audio/webm": ".webm",
-}
-
-
-def suffix_for_mime(mime: str) -> str:
-    """Temp-file suffix for *mime*, defaulting to ``.wav`` as both callers did."""
-    return WHISPER_MIME_SUFFIXES.get(mime, ".wav")
-
 
 @dataclass(frozen=True)
 class WhisperTranscription:
@@ -201,7 +182,7 @@ def whisper_device_kwargs() -> dict:
     if choice not in ("cpu", "auto"):
         logger.warning("AUTOBOT_WHISPER_DEVICE=%r is not cpu|auto; using cpu", choice)
         return {}
-    if choice == "cpu":
+    if choice == "cpu" or cpu_fallback.forced():  # #20095: the card has failed once
         return {}
     torch = lazy_torch()  # a failed torch import is recorded once, not retried after the load-retry deadline
 
@@ -282,11 +263,35 @@ def get_whisper_pipeline() -> Any | None:
 
 def build_speech_pipeline(model_id: str, revision: str) -> Any:
     """The one place a speech recognition pipeline is built; call it inside ``load_verified``. BLOCKING."""
-    kwargs, model = whisper_device_kwargs(), model_id
-    if is_language_speech_model(model_id):
-        model = _local_copy(model_id)
-        kwargs = kwargs or {"torch_dtype": "float32"}  # stored as float16, which a CPU computes badly
-    return hf_pipeline("automatic-speech-recognition", model=model, revision=revision, **kwargs)
+
+    def build() -> Any:
+        kwargs, model = whisper_device_kwargs(), model_id
+        if is_language_speech_model(model_id):
+            model = _local_copy(model_id)
+            kwargs = kwargs or {"torch_dtype": "float32"}  # stored as float16, which a CPU computes badly
+        return hf_pipeline("automatic-speech-recognition", model=model, revision=revision, **kwargs)
+
+    return cpu_fallback.build_with_fallback(build)
+
+
+def _drop_pipeline(pipe: Any) -> None:
+    global _whisper_pipeline  # noqa: PLW0603
+    if _whisper_pipeline is pipe:
+        _whisper_pipeline = None
+
+
+cpu_fallback.on_unusable(_drop_pipeline)
+
+
+def _on_engine(pipe: Any, seconds: float | None, call: Callable[[], Any]) -> Any:
+    """*call* under the engine lock, retried on the processor when the graphics card fails (#20095)."""
+
+    def renew() -> None:
+        global _holder_deadline  # noqa: PLW0603
+        _holder_deadline = time.monotonic() + inference_budget_seconds(seconds)
+
+    with _inference(seconds):
+        return cpu_fallback.retry_on_cpu(pipe, call, renew)
 
 
 def _local_copy(model_id: str) -> str:
@@ -344,9 +349,12 @@ def _call_pipe(pipe: Any, inputs: Any, *, timestamps: bool | str, generate_kwarg
     ``generate_kwargs`` is always a dict: the ASR pipeline runs ``forward_params.update(generate_kwargs)``, so an
     explicit ``None`` (no language hint, nothing to tune) raised ``TypeError`` on every auto-detect call (#23518).
     """
-    with _inference(_input_seconds(inputs)):
-        output = pipe(inputs, return_timestamps=timestamps, generate_kwargs=generate_kwargs or {})
-    return _as_transcription(output)
+
+    def call() -> Any:
+        given = dict(inputs) if isinstance(inputs, dict) else inputs  # the pipeline empties the dict it is handed
+        return pipe(given, return_timestamps=timestamps, generate_kwargs=generate_kwargs or {})
+
+    return _as_transcription(_on_engine(pipe, _input_seconds(inputs), call))
 
 
 def transcribe_path(
@@ -378,23 +386,6 @@ def transcribe_path(
     except ValueError:
         logger.info("Short-form transcription of a container raised; retrying with long-form timestamps")
         return _call_pipe(pipe, path, timestamps=True, generate_kwargs=generate_kwargs)
-
-
-def _wav_seconds(path: str) -> float | None:
-    """Duration of the PCM WAV at *path*, or ``None`` when it is not one (a container, or unreadable)."""
-    try:
-        with open_wav(path) as wav:
-            return wav_duration_seconds(wav, file_bytes=os.path.getsize(path))
-    except (wave.Error, EOFError, OSError):
-        return None
-
-
-def _container_seconds_at_most(path: str) -> float | None:
-    """The longest audio a compressed file of this size is taken to hold; a budget only, never a duration."""
-    try:
-        return os.path.getsize(path) * 8 / env("AUTOBOT_WHISPER_CONTAINER_MIN_BITS_PER_SECOND")
-    except OSError:
-        return None
 
 
 def transcribe_array(
@@ -479,14 +470,18 @@ def transcription_score(pipe: Any, path: str, language: str) -> float | None:
     if clip is None:
         return None
     torch = lazy_torch()
-    try:
+
+    def call() -> Any:
         features = pipe.feature_extractor(clip, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt").input_features
         features = features.to(device=pipe.model.device, dtype=pipe.model.dtype)
-        with _inference(len(clip) / STT_SAMPLE_RATE), torch.no_grad():
+        with torch.no_grad():
             out = pipe.model.generate(
                 features, language=language, task="transcribe", return_dict_in_generate=True, output_scores=True
             )
-            scores = pipe.model.compute_transition_scores(out.sequences, out.scores, normalize_logits=True)
+            return pipe.model.compute_transition_scores(out.sequences, out.scores, normalize_logits=True)
+
+    try:
+        scores = _on_engine(pipe, len(clip) / STT_SAMPLE_RATE, call)
         finite = scores[torch.isfinite(scores)]
         return float(finite.mean()) if finite.numel() else None
     except TranscriptionEngineHung:
@@ -500,12 +495,15 @@ def _first_step_logits(pipe: Any, clip: np.ndarray) -> np.ndarray:
     """One decoder step from the start token over *clip*'s features; the logits row it predicts."""
     torch = lazy_torch()
     model = pipe.model
-    features = pipe.feature_extractor(clip, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt").input_features
-    features = features.to(device=model.device, dtype=model.dtype)
-    start = torch.tensor([[model.config.decoder_start_token_id]], device=model.device)
-    with _inference(len(clip) / STT_SAMPLE_RATE), torch.no_grad():
-        logits = model(input_features=features, decoder_input_ids=start, use_cache=False).logits
-    return logits[0, -1].float().cpu().numpy()
+
+    def call() -> Any:
+        features = pipe.feature_extractor(clip, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt").input_features
+        features = features.to(device=model.device, dtype=model.dtype)
+        start = torch.tensor([[model.config.decoder_start_token_id]], device=model.device)
+        with torch.no_grad():
+            return model(input_features=features, decoder_input_ids=start, use_cache=False).logits
+
+    return _on_engine(pipe, len(clip) / STT_SAMPLE_RATE, call)[0, -1].float().cpu().numpy()
 
 
 def _leading_clip(path: str, seconds: float) -> np.ndarray | None:

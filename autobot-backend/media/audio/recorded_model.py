@@ -35,7 +35,7 @@ from autobot_shared.pinned_model_registry import (
 )
 from autobot_shared.ssot_hf_models import RECORDED_SPEECH_MODELS, LanguageSpeechModel, language_speech_model
 from llm_shared.torch_loader import lazy_torch
-from media.audio import model_load, pipeline
+from media.audio import cpu_fallback, model_load, pipeline
 from media.audio.pipeline import (
     WHISPER_LOAD_RETRY_SECONDS,
     WHISPER_MODEL,
@@ -55,6 +55,15 @@ NOTE_LOADING = "language_model_loading"
 _LOCK_POLL_SECONDS = 1.0
 
 _loaded: dict[str, Any] = {}
+
+
+def _forget(pipe: Any) -> None:
+    """Drop a pipeline that could not be moved off a failed graphics card (#20095)."""
+    for model_id in [key for key, value in _loaded.items() if value is pipe]:
+        del _loaded[model_id]
+
+
+cpu_fallback.on_unusable(_forget)
 _retry_at: dict[str, float] = {}  # a failed load is tried again after this moment, as in pipeline.py
 _integrity_errors: dict[str, ModelIntegrityError] = {}  # remembered: a tampered model is never re-read or replaced
 _locks: dict[str, threading.Lock] = {}  # one per model: a caller of a model that is loading waits for it here
