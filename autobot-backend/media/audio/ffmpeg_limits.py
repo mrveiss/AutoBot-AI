@@ -61,6 +61,7 @@ def _probe_network_prefix() -> list[str]:
     if unshare:
         with contextlib.suppress(OSError, subprocess.SubprocessError):
             prefix = [unshare, "--map-root-user", "--net", "--"]
+            # Fixed argv, no shell.
             if subprocess.run([*prefix, "true"], capture_output=True, timeout=10).returncode == 0:  # nosec B603
                 return prefix
     log_once(

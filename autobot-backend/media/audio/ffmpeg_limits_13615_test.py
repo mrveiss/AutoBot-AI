@@ -25,7 +25,7 @@ def _mkv(path) -> str:
     """Two seconds of a tone and a video track in one Matroska file."""
     command = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=2", "-f", "lavfi"]
     command += ["-i", "color=size=32x32:duration=2", "-c:v", "mpeg4", "-c:a", "pcm_s16le", "-y", str(path)]
-    subprocess.run(command, check=True, timeout=60)  # nosec B603
+    subprocess.run(command, check=True, timeout=60)  # nosec B603  # fixed argv, no shell
     return str(path)
 
 
@@ -55,6 +55,7 @@ def _assert_confined(argv: list[str]) -> None:
     report = [*argv[:at], "cat", "/proc/self/limits", "/proc/self/net/dev"]
     if not os.path.exists("/proc/self/limits"):
         return
+    # Fixed argv, no shell.
     out = subprocess.run(report, capture_output=True, text=True, check=True, timeout=30).stdout  # nosec B603
     if shutil.which("prlimit"):
         space = next(line for line in out.splitlines() if line.startswith("Max address space"))
