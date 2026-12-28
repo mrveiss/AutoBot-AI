@@ -195,7 +195,9 @@ async def tail_report(published: Published) -> IntegrityReport:
         await _snapshot(session)
         head_seq, head_hash = await current_head(session)
         report = IntegrityReport(ok=True, checked_at=datetime.now(timezone.utc), from_seq=head_seq + 1)
-        report.acceptances, _unsealed = await acceptance.load(session, chain_key)  # a verification reports those
+        report.acceptances, _unsealed = await acceptance.load_acceptances(
+            session, chain_key
+        )  # a verification reports those
         report.head_seq, report.head_hash = head_seq, head_hash
         await _check_tail(session, report, published)
         genesis = await _genesis(session) if report.tail_findings else None
@@ -429,7 +431,7 @@ async def _snapshot(session: Any) -> None:
 async def _run(session: Any, from_seq: int | None, published: Published) -> IntegrityReport:
     await _snapshot(session)
     genesis = await _genesis(session)
-    accepted, unsealed = await acceptance.load(session, chain_key)
+    accepted, unsealed = await acceptance.load_acceptances(session, chain_key)
     if genesis is None:
         report = await _without_genesis(session, accepted)
     else:

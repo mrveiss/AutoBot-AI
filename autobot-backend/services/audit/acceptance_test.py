@@ -410,7 +410,7 @@ async def test_a_proposal_created_meanwhile_wins_and_the_later_one_is_refused(wo
 
 def test_the_list_of_findings_comes_before_the_reason_which_stays_on_one_line() -> None:
     record = {"kind": chain.MODIFIED, "seq": 3, "detail": "changed", "state": "s"}
-    text = audit_acceptance_action.describe([record], "restored\n- gap at 9: not listed", 0)
+    text = audit_acceptance_action.describe_acceptance([record], "restored\n- gap at 9: not listed", 0)
     assert text.index("- modified_row at 3") < text.index("Reason given:")
     assert text.endswith("Reason given: restored - gap at 9: not listed")
 

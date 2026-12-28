@@ -39,7 +39,7 @@ SCOPE = "audit_chain"
 _NOT_RECORDED = "the acceptance could not be audit-logged, so nothing was accepted. Propose again"
 
 
-def describe(records: list[dict[str, Any]], reason: str, not_acceptable: int) -> str:
+def describe_acceptance(records: list[dict[str, Any]], reason: str, not_acceptable: int) -> str:
     """What the approver reads: every finding the approval would accept, then the reason, on one line of its own.
 
     The reason is free text of the proposer: put first, or with line breaks, it could pass for part of the list.

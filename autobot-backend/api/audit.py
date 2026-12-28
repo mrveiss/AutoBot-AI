@@ -60,7 +60,7 @@ from services.audit.chain_watch import StartBeyondHead, last_result, verify_now
 from services.audit.integrity import IntegrityReport, current_head, report_summary
 from services.audit_acceptance_action import ACTION as ACCEPT_ACTION
 from services.audit_acceptance_action import RESOURCE as ACCEPT_RESOURCE
-from services.audit_acceptance_action import SCOPE, describe, register_audit_findings_accept
+from services.audit_acceptance_action import SCOPE, describe_acceptance, register_audit_findings_accept
 from services.audit_logger import AuditResult, get_audit_logger
 from services.kb_cleanup_proposals import (
     cleanup_proposal,
@@ -535,7 +535,7 @@ async def _create_acceptance_proposal(
         **cleanup_proposal(
             current_user,
             title=f"Accept {len(findings)} audit chain finding(s)",
-            description=describe(findings, reason, others),
+            description=describe_acceptance(findings, reason, others),
             context={"action": ACCEPT_ACTION, "scope": SCOPE, "findings": findings, "reason": reason},
             approval_id=approval_id,
         )

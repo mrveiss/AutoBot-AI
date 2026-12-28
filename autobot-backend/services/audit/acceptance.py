@@ -92,7 +92,7 @@ async def _anchors(session: Any):
         after = int(rows[-1].seq)
 
 
-async def load(
+async def load_acceptances(
     session: Any, chain_key: Callable[[], tuple[bytes, str]]
 ) -> tuple[dict[tuple[str, int, str], Accepted], list[Finding]]:
     """``(what was accepted, by finding identity; a finding for each acceptance that does not verify)``."""
