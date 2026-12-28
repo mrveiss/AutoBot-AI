@@ -104,7 +104,10 @@ _ARCHIVE_BASENAME_RE = re.compile(r"([^/{}]+)\.tar\.gz$")
 
 
 _COMMAND_MODULES = ("shell", "ansible.builtin.shell", "command", "ansible.builtin.command")
-_GIT_ARCHIVE_RE = re.compile(r"^\s*git(?:\s[^|;&]*?)?\sarchive\s+(?P<tree>.*?)\s+--\s+(?P<paths>[^|>]+)")
+# The one accepted preamble is what the real tasks start with (#20782); any other command before git is not read.
+_GIT_ARCHIVE_RE = re.compile(
+    r"^\s*(?:set -o pipefail;\s*)?git(?:\s[^|;&]*?)?\sarchive\s+(?P<tree>.*?)\s+--\s+(?P<paths>[^|>]+)"
+)
 _ARCHIVE_OUTPUT_RE = re.compile(r">\s*\S.*?/([^/{}\s]+)\.tar\.gz\s*$")
 _STRIP_COMPONENTS_RE = re.compile(r"--strip-components=(\d+)$")
 
@@ -287,6 +290,21 @@ def _command_spellings(command: str) -> list[dict]:
 @pytest.mark.parametrize("task", _command_spellings("git archive HEAD -- widget-src/ | gzip > out/widget.tar.gz"))
 def test_every_spelling_of_the_archive_command_is_read(task: dict) -> None:
     assert _archived_pathspec(task) == "widget-src/"
+
+
+_REAL_SHAPE = "git -c safe.directory=/r -C /r archive {{ deploy_ref }} -- widget-src/ | gzip > out/widget.tar.gz"
+
+
+@pytest.mark.parametrize("task", _command_spellings(f"set -o pipefail; {_REAL_SHAPE}"))
+def test_the_pipefail_preamble_of_the_real_tasks_is_read(task: dict) -> None:
+    """Both archive tasks start with it, so a failing `git archive` fails the step (#20782)."""
+    assert _archived_pathspec(task) == "widget-src/"
+
+
+@pytest.mark.parametrize("preamble", ["cd elsewhere;", "set +e;", "echo"])
+def test_another_command_before_git_is_not_read(preamble: str) -> None:
+    with pytest.raises(AssertionError, match="no `git archive"):
+        _archived_pathspec({"shell": f"{preamble} {_REAL_SHAPE}"})
 
 
 @pytest.mark.parametrize("task", _command_spellings("git archive HEAD --prefix=renamed/ -- widget-src/ | gzip > a"))

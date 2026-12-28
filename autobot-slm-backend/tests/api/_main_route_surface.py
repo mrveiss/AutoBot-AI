@@ -47,6 +47,8 @@ _SUB_APP_METHODS = {"mount", "host"}
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 #: Imported functions that take the application and put no route on it: they set handlers and middleware.
 _ADDS_NO_ROUTE = {"register_validation_error_handlers", "install_middleware"}
+#: Attributes ``main.py`` reads that share a route-adding method's name; ``settings`` is the configuration.
+_NOT_A_ROUTE = {"settings.host"}
 
 
 def _main_source() -> str:
@@ -168,12 +170,7 @@ def _is_empty_constructor(value: ast.expr) -> bool:
 def _is_gated(call: ast.AST) -> bool:
     """Whether a registration actually carries a gate, not merely the keyword.
 
-    Three rounds of this were patched one empty-form at a time — first
-    `dependencies=[]`, then `dependencies=None`, FastAPI's own default and
-    functionally identical to omitting the keyword. Each patch enumerated the
-    forms it had thought of and kept a permissive catch-all underneath, so the
-    next unlisted form read as gated. The rule is stated by kind now rather
-    than by example:
+    Stated by kind, not as a list of empty forms, so an unlisted form does not read as gated:
 
     * **Any constant is ungated.** `None`, `False`, `0`, `""` — no constant is
       a sequence of dependencies, so none of them can gate anything.
@@ -267,13 +264,6 @@ def _app_mounts(
     "looks mounted but is not" — a 404, not an exposure — so it cannot hide a
     leak. Closing it means making `main` importable under pytest, which is a
     separate problem from this one.
-
-    Two further gaps recorded here previously are now closed rather than
-    open: a route added with `@app.get(...)` or `app.add_api_route(...)`
-    instead of `include_router` is now caught by `_decorator_calls` and
-    `_add_api_route_calls` (#14363), and a receiver reached through a
-    module-level alias of `app` is now resolved by `_app_aliases` before
-    `_receiver_kind` classifies it (#14366).
     """
     tree = tree if tree is not None else _main_tree()
     aliases = _app_aliases(tree) if aliases is None else aliases
@@ -408,8 +398,23 @@ def _sub_app_mounts(tree: ast.Module, aliases: frozenset[str]) -> tuple[dict[str
     return {name: node for name, (_, node) in calls.items()}, unparseable
 
 
+def _may_add_a_route(node: ast.Attribute, aliases: frozenset[str], routers: frozenset[str], read: set[int]) -> bool:
+    """Whether *node*, which no collector reads, can put a route on the application.
+
+    Any receiver but a router built here may be the application, as in `_receiver_kind`. A verb such as ``get``
+    counts on a bare name only: on a longer chain it is nearly always a mapping's.
+    """
+    kind = _receiver_kind(node.value, aliases, routers)
+    if kind == "app" and node.attr in {"router", "routes"}:
+        return True
+    adding = _ADD_ROUTE_METHODS | _SUB_APP_METHODS | {"include_router"}
+    if isinstance(node.value, ast.Name):
+        adding |= _HTTP_VERB_DECORATORS
+    return kind != "skip" and node.attr in adding and id(node) not in read and ast.unparse(node) not in _NOT_A_ROUTE
+
+
 def _unread_app_uses(tree: ast.Module, aliases: frozenset[str]) -> list[str]:
-    """Route-adding attributes of the application used in a way no collector reads.
+    """Route-adding attributes used in a way no collector reads, on the application or on what may be it.
 
     The collectors read a call ``app.mount(...)`` and a decorator ``@app.get(...)``. The same attribute kept in
     a name, passed on, or called outside a decorator (``app.get("/x")(handler)``) adds a route they never see,
@@ -421,13 +426,11 @@ def _unread_app_uses(tree: ast.Module, aliases: frozenset[str]) -> list[str]:
             read |= {id(deco.func) for deco in node.decorator_list if isinstance(deco, ast.Call)}
         elif isinstance(node, ast.Call) and getattr(node.func, "attr", "") not in _HTTP_VERB_DECORATORS:
             read.add(id(node.func))
-    adding = _HTTP_VERB_DECORATORS | _ADD_ROUTE_METHODS | _SUB_APP_METHODS | {"include_router"}
+    routers = _own_routers(tree)
     return [
         f"line {node.lineno}: {ast.unparse(node)} used outside a plain call or decorator"
         for node in ast.walk(tree)
-        if isinstance(node, ast.Attribute)
-        and _is_app_receiver(node.value, aliases)
-        and (node.attr in {"router", "routes"} or (node.attr in adding and id(node) not in read))
+        if isinstance(node, ast.Attribute) and _may_add_a_route(node, aliases, routers, read)
     ]
 
 
@@ -449,23 +452,42 @@ def _is_empty_gate(value: ast.expr) -> bool:
     return not _is_gated(ast.Call(func=ast.Name("f"), args=[], keywords=[ast.keyword("dependencies", value)]))
 
 
+def _takes_exactly(helper: ast.FunctionDef, call: ast.Call) -> bool:
+    """Whether *call* fills every parameter of *helper* by position, and *helper* has only plain ones.
+
+    A default or a ``*gate`` left out by the caller gates nothing, and the body does not show it.
+    """
+    spec = helper.args
+    plain = not (spec.defaults or spec.vararg or spec.kwonlyargs or spec.kwarg or spec.posonlyargs)
+    positional = not call.keywords and not any(isinstance(arg, ast.Starred) for arg in call.args)
+    return plain and positional and 0 < len(call.args) == len(spec.args)
+
+
 def _read_helper(tree: ast.Module, call: ast.Call, aliases: frozenset[str]) -> tuple[dict[str, ast.AST], list[str]]:
     """The routes the imported function called by *call* puts on the application it is handed.
 
-    Read only in the one shape ``mount_backend_read_routers`` has: the application is the first argument, and
-    nothing else handed over is an empty gate. The function's own hand-overs are not followed any further; all
-    of this is reported instead.
+    Read only in the one shape ``mount_backend_read_routers`` has: plain parameters, each filled by position,
+    the application first and no empty gate among the others. The function's own hand-overs are not followed any
+    further; all of this is reported instead.
     """
     site = f"line {call.lineno}: {ast.unparse(call)[:80]}"
     helper = _imported_function(tree, call.func.id) if isinstance(call.func, ast.Name) else None
-    rest = [*call.args[1:], *(kw.value for kw in call.keywords)]
-    readable = helper is not None and helper.args.args and call.args and _is_app_receiver(call.args[0], aliases)
-    if not readable or any(_is_empty_gate(value) or _is_app_receiver(value, aliases) for value in rest):
+    readable = helper is not None and _takes_exactly(helper, call) and _is_app_receiver(call.args[0], aliases)
+    if not readable or any(_is_empty_gate(value) or _is_app_receiver(value, aliases) for value in call.args[1:]):
         return {}, [f"{site} hands the application to something this check cannot read"]
     body = ast.Module(body=helper.body, type_ignores=[])
     # The helper's own parameter is the application there, and main.py's names mean nothing in it.
     calls, unreadable = _all_bypass_calls(body, frozenset({helper.args.args[0].arg}))
     return calls, [f"{site}: {problem}" for problem in unreadable]
+
+
+def _idiom(call: ast.Call) -> str:
+    """The idiom that a collected registration used, read from the call itself so that no merge can relabel it."""
+    if call.func.attr in _HTTP_VERB_DECORATORS:
+        return "decorator"
+    if call.func.attr in _ADD_ROUTE_METHODS:
+        return "add_api_route"
+    return "mount" if call.func.attr in _SUB_APP_METHODS else "include_router"
 
 
 def _handed_over(tree: ast.Module, aliases: frozenset[str]) -> tuple[dict[str, ast.AST], list[str]]:
@@ -486,7 +508,7 @@ def _handed_over(tree: ast.Module, aliases: frozenset[str]) -> tuple[dict[str, a
         found, problems = _read_helper(tree, node, aliases)
         unreadable += problems
         for name, call in found.items():
-            _record(calls, unreadable, "include_router", name, call, node.lineno)
+            _record(calls, unreadable, _idiom(call), name, call, node.lineno)
     return {name: node for name, (_, node) in calls.items()}, unreadable
 
 
@@ -522,15 +544,9 @@ def _all_bypass_calls(
     calls: dict[str, tuple[str, ast.AST]] = {}
     merged: list[str] = [*unparseable, *decorator_unparseable, *api_route_unparseable, *mounted_unparseable]
     merged += [*handed_over_unparseable, *_unread_app_uses(tree, aliases)]
-    for idiom, source in (
-        ("include_router", router_calls),
-        ("decorator", decorator_calls),
-        ("add_api_route", api_route_calls),
-        ("mount", mounted),
-        ("include_router", handed_over),
-    ):
+    for source in (router_calls, decorator_calls, api_route_calls, mounted, handed_over):
         for name, node in source.items():
-            _record(calls, merged, idiom, name, node, getattr(node, "lineno", 0))
+            _record(calls, merged, _idiom(node), name, node, getattr(node, "lineno", 0))
     return {name: node for name, (_, node) in calls.items()}, merged
 
 

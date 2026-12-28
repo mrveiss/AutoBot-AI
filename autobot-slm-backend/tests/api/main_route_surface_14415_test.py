@@ -111,9 +111,9 @@ def test_the_routers_a_helper_mounts_are_read_with_their_gates() -> None:
 _HELPER_IMPORT = "from api.node_service_mounts import mount_backend_read_routers\n"
 
 
-def _helper_source(monkeypatch, tmp_path, body: str) -> None:
+def _helper_source(monkeypatch, tmp_path, body: str, parameters: str = "target, gate") -> None:
     (tmp_path / "api").mkdir()
-    helper = f"def mount_backend_read_routers(target, gate):\n    {body}\n"
+    helper = f"def mount_backend_read_routers({parameters}):\n    {body}\n"
     (tmp_path / "api" / "node_service_mounts.py").write_text(helper, encoding="utf-8")
     monkeypatch.setattr(_main_route_surface, "_BACKEND_ROOT", tmp_path)
 
@@ -121,6 +121,50 @@ def _helper_source(monkeypatch, tmp_path, body: str) -> None:
 def test_an_ungated_router_added_inside_a_helper_is_seen(monkeypatch, tmp_path) -> None:
     _helper_source(monkeypatch, tmp_path, "target.include_router(hidden)")
     assert _surface(_HELPER_IMPORT + "mount_backend_read_routers(app, _SM)\n") == ({"hidden"}, [])
+
+
+@pytest.mark.parametrize(
+    ("parameters", "call"),
+    [
+        ("target, gate=()", "app"),
+        ("target, gate=()", "app, _SM"),
+        ("target, *gate", "app"),
+        ("target, *, gate=()", "app"),
+        ("target, **gate", "app"),
+        ("target, gate", "app, *_SM"),
+        ("target, gate", "app, gate=_SM"),
+    ],
+)
+def test_a_helper_whose_gate_may_be_left_out_is_reported(monkeypatch, tmp_path, parameters: str, call: str) -> None:
+    """The body says ``dependencies=gate``, and the call does not show that the gate is empty."""
+    _helper_source(monkeypatch, tmp_path, "target.include_router(hidden, dependencies=gate)", parameters)
+    seen, unreadable = _surface(_HELPER_IMPORT + f"mount_backend_read_routers({call})\n")
+    assert seen == set() and len(unreadable) == 1
+
+
+def test_a_helper_whose_gate_is_filled_by_position_is_read(monkeypatch, tmp_path) -> None:
+    _helper_source(monkeypatch, tmp_path, "target.include_router(hidden, dependencies=gate)")
+    assert _surface(_HELPER_IMPORT + "mount_backend_read_routers(app, _SM)\n") == (set(), [])
+
+
+def test_a_route_added_through_a_second_name_inside_a_helper_is_reported(monkeypatch, tmp_path) -> None:
+    _helper_source(monkeypatch, tmp_path, "other = target; add = other.include_router; add(hidden)")
+    assert _surface(_HELPER_IMPORT + "mount_backend_read_routers(app, _SM)\n")[1]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "target.mount('/extra', health_router)",
+        "target.add_api_route('/extra', health_router)",
+        "exec('')\n    @target.get('/extra')\n    def health_router(): pass",
+    ],
+)
+def test_a_helpers_route_named_after_a_router_is_reported(monkeypatch, tmp_path, body: str) -> None:
+    """The registry line of the router must not cover another surface that has its name."""
+    _helper_source(monkeypatch, tmp_path, body)
+    source = _HELPER_IMPORT + "app.include_router(health_router)\nmount_backend_read_routers(app, _SM)\n"
+    assert any("registered as both" in problem for problem in _surface(source)[1])
 
 
 def test_a_helper_that_passes_the_application_on_is_reported(monkeypatch, tmp_path) -> None:
@@ -140,6 +184,10 @@ def test_a_helper_that_passes_the_application_on_is_reported(monkeypatch, tmp_pa
         "app.get('/x')(hidden)\n",
         "app.websocket('/ws')(hidden)\n",
         "add = app.include_router\nadd(hidden)\n",
+        "add = other.include_router\nadd(hidden)\n",
+        "add = other.add_api_route\nadd('/x', hidden)\n",
+        "add = other.get\nadd('/x')(hidden)\n",
+        "add = holder.app.include_router\nadd(hidden)\n",
         "app.routes.append(hidden)\n",
         "app.router.routes.append(hidden)\n",
         "def register(target):\n    elsewhere(target)\nregister(app)\n",
@@ -158,6 +206,10 @@ def test_another_way_to_the_application_is_reported(source: str) -> None:
 )
 def test_a_router_name_that_is_bound_again_is_not_trusted(source: str) -> None:
     assert _surface(source)[1], f"not reported: {source}"
+
+
+def test_a_method_kept_from_a_router_built_here_is_not_reported() -> None:
+    assert _surface("sub = APIRouter()\nadd = sub.include_router\nadd(hidden)\n") == (set(), [])
 
 
 def test_a_name_inside_another_lines_reason_is_not_declared() -> None:
