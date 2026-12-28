@@ -175,6 +175,11 @@ body {
     transition: all var(--transition-fast);
   }
 
+  /* A tab names one side (`border-b-2`): the invisible border above must not turn its colour into a box. */
+  button:where([class*='border-b-'], [class*='border-t-'], [class*='border-l-'], [class*='border-r-']) {
+    border-width: 0;
+  }
+
   button:hover {
     transform: translateY(-1px);
   }
