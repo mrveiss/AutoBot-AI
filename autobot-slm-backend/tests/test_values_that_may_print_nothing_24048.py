@@ -22,7 +22,8 @@ from jinja2 import Environment, TemplateSyntaxError, nodes
 
 _ANSIBLE = Path(__file__).resolve().parents[1] / "ansible"
 _JINJA = Environment(  # nosec B701  # templates are parsed here and never rendered
-    extensions=["jinja2.ext.do", "jinja2.ext.loopcontrols"]
+    trim_blocks=True,  # as Ansible has it: the line end after a block prints nothing
+    extensions=["jinja2.ext.do", "jinja2.ext.loopcontrols"],
 )
 #: Written without braces: the whole string is an expression.
 _BARE = frozenset({"when", "that", "until", "failed_when", "changed_when"})
@@ -90,9 +91,12 @@ def _templates(data: object, bare: bool = False) -> Iterator[str]:
 
 
 def _replaces_none(default: nodes.Filter) -> bool:
-    """Whether a ``default`` also stands in for a None, which it does only with a true second argument."""
-    flags = [*default.args[1:2], *(kwarg.value for kwarg in default.kwargs if kwarg.key == "boolean")]
-    return any(isinstance(flag, nodes.Const) and bool(flag.value) for flag in flags)
+    """Whether a ``default`` replaces a None: its second argument is true, and its first is no None itself."""
+    named = {kwarg.key: kwarg.value for kwarg in default.kwargs}
+    fallback, flag = [*default.args, *[None] * 2][:2]
+    fallback, flag = named.get("default_value", fallback), named.get("boolean", flag)
+    gives_none = isinstance(fallback, nodes.Const) and fallback.value is None
+    return isinstance(flag, nodes.Const) and bool(flag.value) and not gives_none
 
 
 def _behind_defaults(node: nodes.Node | None) -> nodes.Node | None:
@@ -135,8 +139,8 @@ def _tree() -> list[tuple[str, object]]:
 
 def test_no_value_that_can_be_nothing_is_taken_as_text() -> None:
     tree = _tree()
+    assert len(tree) > 100, f"the walk read {len(tree)} documents"
     names = {name for _file, data in tree for name in _names_that_can_be_nothing(data)}
-    assert names, "no such value was found: the walk read nothing"
     offenders = [(file, sorted(used)) for file, data in tree if (used := names & _names_taken_as_text(data))]
     assert not offenders, f"add `| default('', true)` before the filter, or make the value a list: {offenders}"
 
@@ -151,6 +155,7 @@ _JOINED = "{%- for s in all_services -%}{%- if s in mine -%}{{ s }}{%- endif -%}
         ("{% if a %}one{% endif %}", True),
         ("{% if a %}one{% elif b %}two{% endif %}", True),
         ("{% set x = 1 %}", True),
+        ("{% set x = 1 %}\n{% if a %}one{% endif %}", True),
         ("{% if a %}one{% elif b %}two{% else %}three{% endif %}", False),
         ("{% if a %}{% if b %}one{% endif %}{% else %}two{% endif %}", True),
         ("{% if a %}one{% endif %}{{ b }}", False),
@@ -171,6 +176,7 @@ def test_the_guard_knows_which_template_can_print_nothing(value: str, expected: 
         ({"when": "sid | default('', true) | length > 0"}, set()),
         ({"when": "sid | default('', boolean=true) | length > 0"}, set()),
         ({"when": "sid | default('') | length > 0"}, {"sid"}),
+        ({"when": "sid | default(none, true) | length > 0"}, {"sid"}),
         ({"when": "sid | d('', false) | trim | length > 0"}, {"sid"}),
         ({"debug": {"msg": "sid | length > 0"}}, set()),
         ({"when": "sid is defined"}, set()),

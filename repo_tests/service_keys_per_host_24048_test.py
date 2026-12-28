@@ -85,6 +85,21 @@ def _facts(task: dict) -> dict:
     return task.get("ansible.builtin.set_fact", {})
 
 
+def _loops_over_services(task: dict) -> bool:
+    return task.get("loop") == "{{ service_ids }}" and task.get("loop_control", {}).get("loop_var") == "service_id"
+
+
+def _loops_over_their_results(task: dict, tasks: list[dict]) -> bool:
+    """Whether *task* takes, one by one, what a task that ran once per service has registered."""
+    per_service = {f"{{{{ {other['register']}.results }}}}" for other in tasks if _is_kept_per_service(other)}
+    variable = task.get("loop_control", {}).get("loop_var")
+    return task.get("loop") in per_service and f"{variable}.service_id" in _text(task)
+
+
+def _is_kept_per_service(task: dict) -> bool:
+    return "register" in task and _loops_over_services(task)
+
+
 def _tasks(path: Path) -> list[dict]:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     return [task for entry in data for task in entry.get("tasks", [entry])]
@@ -92,13 +107,20 @@ def _tasks(path: Path) -> list[dict]:
 
 @pytest.mark.parametrize("path", [_ROLE / "tasks" / "deploy-keys.yml", _ROTATE], ids=lambda path: path.stem)
 def test_every_task_that_names_a_service_runs_once_for_each(path: Path) -> None:
-    named = [task for task in _tasks(path) if "service_id" in _text(task).replace("service_ids", "")]
+    tasks = _tasks(path)
+    named = [task for task in tasks if "service_id" in _text(task).replace("service_ids", "")]
     assert len(named) >= 3
     for task in named:
-        loop, variable = str(task.get("loop", "")), task.get("loop_control", {}).get("loop_var")
-        over_services = loop == "{{ service_ids }}" and variable == "service_id"
-        over_results = loop.endswith(".results }}") and f"{variable}.service_id" in _text(task)
-        assert over_services or over_results, task["name"]
+        assert _loops_over_services(task) or _loops_over_their_results(task, tasks), task["name"]
+
+
+def test_results_of_another_task_do_not_count_as_one_round_per_service() -> None:
+    control = {"loop_var": "service_id"}
+    stat = {"register": "found", "loop": "{{ service_ids }}", "loop_control": control}
+    use = {"msg": "{{ item.service_id }}", "loop": "{{ found.results }}", "loop_control": {"loop_var": "item"}}
+    assert _loops_over_their_results(use, [stat])
+    assert not _loops_over_their_results(use, [{**stat, "loop": "{{ others }}"}])
+    assert not _loops_over_their_results({**use, "loop": "{{ nobody.results }}"}, [stat])
 
 
 def test_a_key_file_holds_the_key_of_its_own_service() -> None:
