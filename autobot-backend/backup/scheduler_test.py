@@ -12,7 +12,7 @@ status went on saying "running".
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -97,13 +97,42 @@ async def test_a_loop_that_died_is_not_running_and_can_be_started_again(monkeypa
 async def test_the_time_and_the_result_are_of_the_same_run(monkeypatch) -> None:
     import knowledge._composed as composed
 
-    async def _no_knowledge_base():
-        raise RuntimeError("down")
+    clock = [_utc(2026, 12, 28, 2)]
 
-    monkeypatch.setattr(composed, "get_knowledge_base", _no_knowledge_base)
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    class _KnowledgeBase:
+        """The first backup works, the next one fails; each takes an hour."""
+
+        runs = 0
+
+        async def create_backup(self) -> dict:
+            self.runs += 1
+            clock[0] += timedelta(hours=1)
+            if self.runs > 1:
+                raise RuntimeError("disk full")
+            return {"status": "success", "run": self.runs}
+
+    knowledge_base = _KnowledgeBase()
+
+    async def _get_knowledge_base() -> _KnowledgeBase:
+        return knowledge_base
+
+    monkeypatch.setattr(composed, "get_knowledge_base", _get_knowledge_base)
+    monkeypatch.setattr(module, "datetime", _Clock)
     scheduler = BackupScheduler()
     assert scheduler.get_status()["last_backup_at"] is None
+
     await scheduler._run_backup()
     status = scheduler.get_status()
-    assert status["last_backup_at"] is not None
-    assert status["last_backup_result"]["status"] == "error"
+    assert status["last_backup_at"] == "2026-12-28T03:00:00+00:00"  # its end, not its start
+    assert status["last_backup_result"] == {"status": "success", "run": 1}
+
+    clock[0] = _utc(2026, 12, 29, 2)
+    await scheduler._run_backup()
+    status = scheduler.get_status()
+    assert status["last_backup_at"] == "2026-12-29T03:00:00+00:00"
+    assert status["last_backup_result"] == {"status": "error", "message": "disk full"}
