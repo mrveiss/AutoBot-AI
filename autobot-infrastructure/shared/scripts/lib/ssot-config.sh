@@ -203,7 +203,15 @@ _autobot_redis_number() {
 autobot_redis_db() {
     local -A yaml=() accepted=() source=() final=()
     local name number entry other parsed changed=1
-    while read -r name number; do yaml[$name]=$number; done < <(_autobot_redis_yaml_table)
+    # A declared number obeys the override rule too (database_overrides.declared_number, #19751).
+    while read -r name number; do
+        if parsed="$(_autobot_redis_number "${number}")"; then
+            yaml[$name]=$parsed
+        elif [ "$name" = "$1" ]; then
+            echo "ssot-config.sh: redis-databases.yaml: '$1' declares db '${number}', which is not a Redis database number (0-${_AUTOBOT_REDIS_MAX_DB})" >&2
+            return 1
+        fi
+    done < <(_autobot_redis_yaml_table)
     if [ -z "${yaml[$1]:-}" ]; then
         echo "ssot-config.sh: no Redis database '$1' in ${_AUTOBOT_REDIS_DATABASES_YAML}" >&2
         return 1
