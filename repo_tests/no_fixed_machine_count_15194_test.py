@@ -12,9 +12,10 @@ Read: every git-tracked file outside changelogs, the same files as the "no Pro e
 because history may say what was true then: ``docs/archives/``, the decision records in ``docs/adr/``,
 the mockups' sample chats, and a document that says near its top, in a quoted note, that it is historical.
 
-Found: "6-VM", "five VMs", "3/5 VMs" and "all 9 nodes" (or hosts, machines, servers). Not found, so an
-empty result does not speak for them: one machine, a number above nineteen, and a count of nodes without
-"all", which mostly speaks of graphs and clusters.
+Found: "6-VM", "five VMs", "3/5 VMs", "all 9 nodes" (or hosts, machines, servers) and "AutoBot needs five
+machines" (or hosts, servers). Not found, so an empty result does not speak for them: one machine, a number
+above nineteen, a count of nodes without "all", which mostly speaks of graphs and clusters, and a count of
+hosts, machines or servers in a sentence with neither "all" nor "AutoBot" before it.
 """
 
 from __future__ import annotations
@@ -32,15 +33,19 @@ _N = r"(?:[2-9]|1\d|two|three|four|five|six|seven|eight|nine|ten)"
 FIXED_COUNT = re.compile(
     rf"(?<![\d.#§\w-]){_N}[- ](?:VMs?|virtual[- ]machines?)\b"
     r"|\b\d+/\d+ VMs?\b"
-    rf"|\ball (?:the )?{_N} (?:fleet |AutoBot )?(?:VMs|nodes|hosts|machines|servers)\b",
+    rf"|\ball (?:the )?{_N} (?:fleet |AutoBot )?(?:VMs|nodes|hosts|machines|servers)\b"
+    rf"|\bAutoBot (?:\w+ ){{1,4}}{_N} (?:\w+ )?(?:machines|hosts|servers)\b",
     re.IGNORECASE,
 )
 
 #: Every text FIXED_COUNT can match holds one of these.
-_WORDS = ("vm", "virtual", "all ")
+_WORDS = ("vm", "virtual", "all ", "machines", "hosts", "servers")
 
 #: A quoted note that marks the whole document as history, or corrects its count.
-_HISTORICAL_NOTE = re.compile(r"^> .*(?:\bhistorical\b|#15194\))", re.IGNORECASE)
+_HISTORICAL_NOTE = re.compile(
+    r"^> (?:\W*(?:Freshness\W+|SUPERSEDED\W+)?historical\b|.*\bhistorical (?:record|reference)\b|.*#15194\))",
+    re.IGNORECASE,
+)
 
 #: (path, the words found): places that do not describe the architecture.
 _ALLOWED = frozenset(
@@ -112,6 +117,8 @@ def test_the_detector_finds_each_way_a_count_is_written() -> None:
         "Create all 5 AutoBot VMs",
         "scrapes all 9 fleet nodes",
         "certificates for all 6 hosts",
+        "AutoBot requires five machines",
+        "AutoBot runs on 6 dedicated hosts",
     ):
         assert counts_in(f"first line\n{text}\n"), text
         assert counts_in(text)[0][0] == 1
@@ -136,4 +143,5 @@ def test_only_a_note_near_the_top_makes_a_document_history() -> None:
     assert is_history("docs/x.md", "> **Correction (2026-08-30, #15194):** the count is one example.\n")
     assert is_history("docs/archives/x.md", "")
     assert not is_history("docs/x.md", "# Title\n" * _NOTE_LINES + note)
+    assert not is_history("docs/x.md", "> We keep historical metrics for 30 days.\n")
     assert not is_history("docs/x.md", "# Title\n\nThis historical text is no note.\n")

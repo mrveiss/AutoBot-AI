@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 import subprocess  # nosec B404  # fixed argv, no shell
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, NonCallableMagicMock
 
 import pytest
 import yaml
@@ -29,7 +29,7 @@ def test_a_tree_without_mock_paths_passes(tmp_path):
     assert done.returncode == 0, done.stdout + done.stderr
 
 
-@pytest.mark.parametrize("kind", [MagicMock, AsyncMock])
+@pytest.mark.parametrize("kind", [MagicMock, AsyncMock, NonCallableMagicMock])
 def test_the_directory_a_real_mock_creates_is_red(tmp_path, kind):
     """The path is the one the mock itself answers with, one level down, where the SLM tests run."""
     made = tmp_path / "autobot-slm-backend" / os.fspath(kind(name="settings").backup_dir)

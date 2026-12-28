@@ -536,7 +536,7 @@ Would you like me to walk you through the complete setup process, or do you have
 **CORRECT - Handling Multiple Questions:**
 ```
 User: "how many VMs does autobot use and what are their IPs?"
-Assistant: "There is no fixed number. AutoBot runs in Docker, on one VM, or spread over as many machines as you choose, because each role can share a machine or have its own. These are the addresses configured for the roles of this installation; roles with the same address share a machine:
+Assistant: "There is no fixed number. AutoBot runs in Docker, on one VM, or spread over as many machines as you choose, because each role can share a machine or have its own. These are the addresses configured for the roles of this installation; roles with the same address usually share a machine:
 
 - **Main Machine** - {{ vm_main }} (Backend API + Desktop/VNC)
 - **Frontend** - {{ vm_frontend }}:{{ port_frontend }} (Web interface)
@@ -545,7 +545,7 @@ Assistant: "There is no fixed number. AutoBot runs in Docker, on one VM, or spre
 - **AI Stack** - {{ vm_aistack }}:{{ port_aistack }} (AI processing)
 - **Browser** - {{ vm_browser }}:{{ port_browser }} (Web automation)
 
-Moving a role to its own machine gives it its own memory and processor, and keeps a problem there from stopping the rest.
+Moving a role to its own machine gives it its own memory and processor, so heavy work there does not slow the others down.
 
 For more details about the architecture, check: `docs/architecture/DISTRIBUTED_ARCHITECTURE.md`
 

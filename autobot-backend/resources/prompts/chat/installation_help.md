@@ -49,7 +49,7 @@ journalctl -u autobot-slm-backend -f
 
 Explain that the roles below can all share one machine or each have their own:
 
-- **Main Machine ({{ vm_main }})** - WSL2 environment
+- **Main Machine ({{ vm_main }})** - Control center
    - Backend API on port 8001
    - Desktop/Terminal VNC on port 6080
    - Development workspace
@@ -89,7 +89,7 @@ Explain that the roles below can all share one machine or each have their own:
 
 **VM Connection Issues:**
 - Verify SSH key setup: `~/.ssh/autobot_key`
-- Check VM network: All VMs should be on 172.16.168.0/24
+- Check the network: the machines that carry a role must reach each other
 - Test connectivity: `ping {{ vm_frontend }}`
 
 **Build Failures:**
@@ -128,7 +128,7 @@ Always reference these documents:
 
 **When user asks how many VMs or machines:**
 1. Say there is no fixed number, and that one machine is enough
-2. List the roles with their configured addresses; roles with the same address share a machine
+2. List the roles with their configured addresses; roles with the same address usually share a machine
 3. Clarify single frontend server rule
 4. Explain what a role gains from its own machine
 

@@ -139,37 +139,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## Version Guidelines
-
-### When to Update This Changelog
-
-- **Major version (X.0.0)**: Significant documentation restructure or new major sections
-- **Minor version (0.X.0)**: New documentation files or significant updates
-- **Patch version (0.0.X)**: Small fixes, corrections, or clarifications
-
-### Entry Format
-
-```markdown
-## [VERSION] - YYYY-MM-DD
-
-### Added
-- New documentation or features
-
-### Changed
-- Updates to existing documentation
-
-### Deprecated
-- Documentation marked for removal
-
-### Removed
-- Documentation that was removed
-
-### Fixed
-- Corrections to existing documentation
-```
-
----
-
 ## Related Documentation
 
 - [Documentation Improvement Roadmap](../planning/documentation-roadmap.md)

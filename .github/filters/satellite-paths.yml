@@ -247,6 +247,10 @@ hardened-smoke-test:
   - 'docker-compose*.yml'
   - '.dockerignore'
   - '.env.example'
+  # What is installed in the images: a package can write to a place of its own at import.
+  - '**/Dockerfile*'
+  - '**/requirements*.txt'
+  - 'constraints/**'
   - '.github/smoke/**'
   - '.github/workflows/hardened-smoke-test.yml'
   - '.github/actions/build-smoke-images/**'
@@ -255,13 +259,17 @@ hardened-smoke-test:
   # Where a process puts its files: a new place outside the volumes meets the read-only root filesystem.
   - 'autobot_shared/ssot_config.py'
   - 'autobot_shared/log_dir.py'
+  - 'autobot_shared/runtime_data_paths.py'
   - 'autobot_shared/logging_manager.py'
   - 'autobot-backend/initialization/lifespan.py'
   - 'autobot-backend/api/secrets.py'
+  - 'autobot-backend/services/secrets_service.py'
+  - 'autobot-backend/conversation_file_manager.py'
   # The secrets read from files, and both ends of the token slm_service_jwt_probe.py sends.
   - 'autobot_shared/ssot_jwt_secret_file.py'
   - 'autobot_shared/slm_rest_url.py'
   - 'autobot_shared/ws_no_redirect.py'
+  - 'autobot_shared/websocket_subprotocol.py'
   - 'autobot_shared/auth/interactive_principal.py'
   - 'autobot-backend/services/slm_client.py'
   - 'autobot-slm-backend/config.py'
