@@ -51,7 +51,7 @@ from autobot_shared.redis_client import get_redis_client
 # AttributeError: 'AutoBotConfig' object has no attribute 'get_nested' (#11971).
 from config import config_manager
 from events.bus import PersistStrategy, publish_event
-from knowledge_factory import get_knowledge_base_async
+from knowledge_factory import resolve_knowledge_base_async
 from security_layer import SecurityLayer
 from services.llm_service import get_llm_service
 from system_integration import SystemIntegration
@@ -129,10 +129,7 @@ class WorkerNode:
 
     async def resolve_knowledge_base(self):
         """Return the canonical KnowledgeBase (an injected one wins); raise while it is unavailable."""
-        kb = self.knowledge_base or await get_knowledge_base_async()
-        if kb is None:
-            raise RuntimeError("Knowledge base unavailable (init failed or cooling down)")
-        return kb
+        return await resolve_knowledge_base_async(self.knowledge_base)
 
     def detect_capabilities(self) -> Dict[str, Any]:
         """Detects and returns hardware and software capabilities."""
@@ -296,7 +293,7 @@ class WorkerNode:
             logger.info("Worker capabilities reported to Redis channel '%s'.", channel)
         else:
             logger.debug("Worker capabilities detected (local mode): %s", capabilities)
-            await publish_event("global", "worker_capability_report", capabilities, persist=PersistStrategy.NONE)
+            await publish_event("global", "worker_capability_report", capabilities, persist=PersistStrategy.BOTH)
 
     def _validate_user_role(self, task_type: str, task_id: str, user_role: str | None) -> Dict[str, Any] | None:
         """Validate that user_role is provided for task execution.
@@ -397,7 +394,7 @@ class WorkerNode:
             "global",
             "worker_task_start",
             {"worker_id": self.worker_id, "task_id": task_id, "type": task_type},
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
         logger.info(
             "Worker %s executing task %s of type '%s' for role '%s'",
@@ -413,7 +410,7 @@ class WorkerNode:
             "global",
             "worker_task_end",
             {"worker_id": self.worker_id, "task_id": task_id, "result": result},
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
         logger.info(
             "Worker %s finished task %s with status: %s",

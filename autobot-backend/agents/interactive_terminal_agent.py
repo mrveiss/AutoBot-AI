@@ -195,7 +195,7 @@ class InteractiveTerminalAgent(StandardizedAgent):
                 "command": command,
                 "pid": self.process.pid,
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
     async def start_session(self, command: str, env: dict = None, cwd: str = None) -> None:
@@ -330,7 +330,7 @@ class InteractiveTerminalAgent(StandardizedAgent):
                 "input_type": "password",
                 "message": ("🔐 Sudo password required. " "Click 'Send Input' to provide password."),
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
         # Switch to user input mode for password
@@ -349,7 +349,7 @@ class InteractiveTerminalAgent(StandardizedAgent):
                 "input_type": "text",
                 "message": "⌨️ Input required. Enter your response.",
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
     async def _send_to_chat(self, output: str):
@@ -363,7 +363,7 @@ class InteractiveTerminalAgent(StandardizedAgent):
                 "type": "output",
                 "timestamp": datetime.now(tz=timezone.utc).isoformat(),
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
     async def _send_error(self, error: str):
@@ -377,7 +377,7 @@ class InteractiveTerminalAgent(StandardizedAgent):
                 "type": "error",
                 "timestamp": datetime.now(tz=timezone.utc).isoformat(),
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
     async def send_input(self, user_input: str, is_password: bool = False):
@@ -419,7 +419,7 @@ class InteractiveTerminalAgent(StandardizedAgent):
                 "status": "user_control",
                 "message": ("🎮 You now have control of the terminal. " "Type commands directly."),
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
     async def return_control(self):
@@ -433,7 +433,7 @@ class InteractiveTerminalAgent(StandardizedAgent):
                 "status": "agent_control",
                 "message": "🤖 Agent has resumed control of the terminal.",
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
     async def resize_terminal(self, cols: int, rows: int):
@@ -493,7 +493,7 @@ class InteractiveTerminalAgent(StandardizedAgent):
                 "duration": duration,
                 "output_lines": output_lines,
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
         # Cleanup

@@ -415,6 +415,14 @@ _HERE_DECLARED_SCOPES = {
     "slm-node-enum-members-exist": ("autobot-slm-backend",),
     "browser-worker-one-manifest-21852": ("autobot-browser-worker",),
     "one-playwright-server-scan": ("autobot-browser-worker", "autobot-infrastructure", "autobot-frontend"),
+    "one-browser-server-launch-scan": (
+        "autobot-slm-backend",
+        "autobot-infrastructure",
+        "autobot-browser-worker",
+        "docker/",
+        "docker-compose",
+        "run_agent.sh",
+    ),
     "extraction-registry-sweep": (
         "autobot-backend",
         "autobot-slm-backend",
@@ -573,6 +581,7 @@ _HERE_DECLARED_SCOPES = {
         "autobot-npu-worker/",
         "autobot-infrastructure/",
     ),
+    "routes-on-own-router-22134": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
 }
 
 DECLARED_SCOPES = _merged_scopes(_HERE_DECLARED_SCOPES, MORE_DECLARED_SCOPES)

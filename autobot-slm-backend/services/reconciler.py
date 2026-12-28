@@ -57,6 +57,7 @@ from services.node_health_status import (
     strip_reserved,
 )
 from services.node_reachability import ping_all
+from services.node_run import undo_declared_roles
 from services.pending_role_provisioning import provisioner_holds, set_role_status_if_unchanged
 from services.remediation_pass import (
     NodeSelection,
@@ -1555,7 +1556,7 @@ class ReconcilerService:
                 message=f"Auto-rollback completed for deployment {deployment.deployment_id}",
                 details={
                     "deployment_id": deployment.deployment_id,
-                    "roles_removed": deployment.roles,
+                    "roles_removed": deployment.extra_data["auto_rollback_roles"],
                     "success": True,
                 },
             )
@@ -1609,19 +1610,17 @@ class ReconcilerService:
         Returns True if successful, False otherwise.
         """
         try:
+            removed = await undo_declared_roles(db, deployment)
+
             # Mark deployment as rolled back
             deployment.status = DeploymentStatus.ROLLED_BACK.value
             deployment.extra_data = {
                 **(deployment.extra_data or {}),
                 "auto_rollback_attempted": True,
+                "auto_rollback_roles": removed,
                 "auto_rollback_reason": f"Node status: {node.status}",
                 "auto_rollback_time": utc_timestamp(),
             }
-
-            # Remove deployed roles from node
-            current_roles = set(node.roles or [])
-            deployed_roles = set(deployment.roles or [])
-            node.roles = list(current_roles - deployed_roles)
 
             await db.commit()
 
@@ -1629,7 +1628,7 @@ class ReconcilerService:
                 "Auto-rollback completed for deployment %s on node %s - removed roles: %s",
                 deployment.deployment_id,
                 node.node_id,
-                deployment.roles,
+                removed,
             )
             return True
 

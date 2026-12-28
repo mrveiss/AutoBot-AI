@@ -26,6 +26,7 @@ from typing import Any, Dict, FrozenSet, List, Set
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
 from code_intelligence.python_files import TEST_FILE_PATTERN, discover_files, matches_exclusion, read_source_text
+from code_intelligence.shared.ast_names import get_call_name
 
 logger = get_logger(__name__)
 
@@ -283,20 +284,7 @@ class RedisASTVisitor(ast.NodeVisitor):
 
         self.generic_visit(node)
 
-    def _get_call_name(self, node: ast.Call) -> str | None:
-        """Get the full name of a function call."""
-        if isinstance(node.func, ast.Name):
-            return node.func.id
-        elif isinstance(node.func, ast.Attribute):
-            parts = []
-            current = node.func
-            while isinstance(current, ast.Attribute):
-                parts.append(current.attr)
-                current = current.value
-            if isinstance(current, ast.Name):
-                parts.append(current.id)
-            return ".".join(reversed(parts))
-        return None
+    _get_call_name = staticmethod(get_call_name)
 
     def _check_self_redis_attr(self, func_value: ast.Attribute) -> bool:
         """Check if attribute is self.redis-like (Issue #335 - extracted helper)."""

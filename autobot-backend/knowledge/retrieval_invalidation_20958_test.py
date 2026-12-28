@@ -375,7 +375,6 @@ _VECTOR_WRITES: dict[tuple[str, str], str] = {
     ("knowledge/index.py", "_prepare_target_collection"): "HNSW rebuild copies the same vectors: content is unchanged",
     ("knowledge/pipeline/loaders/chromadb_loader.py", "_upsert_chunk_batch"): _NOT_RAG,
     ("knowledge/pipeline/loaders/chromadb_loader.py", "_upsert_summary_batch"): _NOT_RAG,
-    ("knowledge/rag_benchmarks.py", "chroma_collection"): "benchmark scratch collection",
     ("knowledge/write_buffer.py", "_flush"): _ENTRY,
     ("services/knowledge/analyzer_service.py", "store_lessons"): _NOT_RAG,
     ("services/knowledge/code_indexer.py", "_upsert_edges"): _NOT_RAG,

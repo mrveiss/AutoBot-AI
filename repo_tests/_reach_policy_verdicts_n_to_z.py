@@ -125,6 +125,11 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Tracked .js under three roots is a subset of those trees; the unrelated-script share drifts.",
     ),
+    "one-browser-server-launch-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test deployment files by extension under the deployment trees; the other-code share drifts.",
+    ),
     "one-system-knowledge-template-tree": (
         ABSOLUTE,
         "SUBSET_DRIFTS",

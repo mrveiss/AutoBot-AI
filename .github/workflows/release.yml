@@ -38,16 +38,9 @@ concurrency:
 
 jobs:
   release:
-    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
-    # runs; a fork, bot or external-author run stays hosted.
-    runs-on: >-
-      ${{ vars.HEAVY_RUNNER == 'on' &&
-      ((github.event_name == 'pull_request' &&
-      github.event.pull_request.user.login == github.repository_owner &&
-      github.event.pull_request.head.repo.full_name == github.repository) ||
-      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
-      !endsWith(github.actor, '[bot]'))) &&
-      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+    # #24167: a GitHub-hosted machine, on purpose. This job commits on `release`, and a self-hosted workspace keeps the
+    # repo's pre-commit hook, which refuses exactly that. The published installer comes from a machine without leftovers.
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -57,9 +50,9 @@ jobs:
 
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
-      - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
+      - uses: ./.github/actions/setup-gh   # a no-op on a hosted machine
       - name: Set up Python from .python-version
-        # #23424: pre-commit too, for the repo hook a self-hosted workspace keeps in .git/hooks (#13517 route).
+        # #23424: pre-commit too, like in every job that commits (repo_tests/bot_commit_installs_pre_commit_23424_test.py).
         uses: ./.github/actions/setup-python-ci
         with:
           extra-packages: pre-commit

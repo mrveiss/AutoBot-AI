@@ -27,7 +27,7 @@ from autobot_shared.security.path_validator import require_path_string
 from autobot_shared.time_utils import parse_utc_iso
 from constants.threshold_constants import CategoryDefaults
 from knowledge.backup_audit import audit_backup_action, resolve_backup_name, run_audited
-from knowledge.backup_embeddings import fetch_backup_embeddings, restore_backup_embedding
+from knowledge.backup_embeddings import fetch_backup_embeddings, has_embedding, restore_backup_embedding
 from knowledge.backup_stream import write_backup
 from knowledge.export_fields import filter_fact_fields
 from knowledge.quarantine import BACKUP_AUDIT_ACTOR, EXPORT_AUDIT_ACTOR, QuarantineAuditFailed, read_every_fact
@@ -313,15 +313,15 @@ class BulkOperationsMixin:
         return fact
 
     async def _get_facts_by_ids(self, fact_ids: List[str]) -> List[Dict[str, Any]]:
-        """Get specific facts by their IDs (Issue #398: refactored)."""
+        """Those of *fact_ids* that exist; a failed read raises, one that is damaged is left out (#24142)."""
         facts = []
         for fact_id in fact_ids:
+            fact_data = await asyncio.to_thread(self.redis_client.hgetall, f"fact:{fact_id}")
             try:
-                fact_data = await asyncio.to_thread(self.redis_client.hgetall, f"fact:{fact_id}")
                 if fact_data:
                     facts.append(self._parse_fact_data(fact_id, fact_data))
             except Exception as e:
-                logger.warning("Failed to get fact %s: %s", fact_id, e)
+                logger.warning("The stored fact %s cannot be read: %s", fact_id, e)
         return facts
 
     async def _fetch_embeddings_from_vector_store(self, fact_ids: List[str]) -> Dict[str, Dict[str, Any]]:
@@ -1589,7 +1589,7 @@ class BulkOperationsMixin:
     def _build_dry_run_response(self, backup_data: Dict[str, Any]) -> Dict[str, Any]:
         """What a backup file holds, with a preview; its embeddings are counted, not taken from its word (#24132)."""
         facts = backup_data.get("facts", [])
-        embeddings_count = sum(bool(fact.get("embedding")) for fact in facts)
+        embeddings_count = sum(has_embedding(fact) for fact in facts)
         return {
             "status": "success",
             "mode": "dry_run",
@@ -1727,7 +1727,7 @@ class BulkOperationsMixin:
         if result.get("status") != "success":
             return {"action": "error", "reason": "store_failed"}
 
-        if restore_embeddings and fact_data.get("embedding") and self.vector_store:
+        if restore_embeddings and has_embedding(fact_data) and self.vector_store:
             return await self._restore_fact_embedding(result.get("fact_id", fact_id), fact_data)
 
         return {"action": "restored", "embedding": False}
