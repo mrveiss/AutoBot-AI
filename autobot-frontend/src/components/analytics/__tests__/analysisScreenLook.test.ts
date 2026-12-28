@@ -12,11 +12,14 @@ import HealthScoreGauge from '../HealthScoreGauge.vue'
 
 const ROW = 50
 const FIRST_SHOWN = 4
+const ALL = 20
 vi.mock('@/composables/useVirtualList', () => ({
   useVirtualList: (items: { value: unknown[] }) => ({
     containerRef: ref(null),
-    totalHeight: ref(ROW * 20),
-    visibleItems: computed(() => items.value.map((data, i) => ({ data, index: FIRST_SHOWN + i, offset: (FIRST_SHOWN + i) * ROW }))),
+    totalHeight: ref(ROW * ALL),
+    visibleItems: computed(() =>
+      items.value.map((data, i) => ({ data, index: FIRST_SHOWN + i, offset: (FIRST_SHOWN + i) * ROW })),
+    ),
   }),
 }))
 
@@ -26,15 +29,18 @@ beforeAll(() => {
 })
 
 describe('the table of findings', () => {
-  const finding = (n: number) => ({ severity: 'high' as const, file_path: `a/b${n}.py`, line_number: n, message: `m${n}` })
+  const place = (n: number) => ({ file_path: `a/b${n}.py`, line_number: n })
+  const finding = (n: number) => ({ severity: 'high' as const, message: `m${n}`, ...place(n) })
 
-  it('moves every row by the rows left out above, not each by its own place as well', () => {
+  it('leaves the height of the rows not shown above and below, and neither moves nor stretches a row', () => {
     const wrapper = mount(FindingsTable, {
       props: { findings: [1, 2, 3].map(finding), loading: false, emptyMessage: '' },
       global: { plugins: [i18n] },
     })
-    const rows = wrapper.findAll('tr.finding-row').map((row) => (row.element as HTMLElement).style.transform)
-    expect(rows).toEqual(Array(3).fill(`translateY(${FIRST_SHOWN * ROW}px)`))
+    const spacers = wrapper.findAll('.spacer-row td').map((cell) => (cell.element as HTMLElement).style.height)
+    expect(spacers).toEqual([`${FIRST_SHOWN * ROW}px`, `${(ALL - FIRST_SHOWN - 3) * ROW}px`])
+    expect(wrapper.get('tbody').attributes('style')).toBeUndefined()
+    expect(wrapper.findAll('tr.finding-row').map((row) => row.attributes('style'))).toEqual(Array(3).fill(undefined))
   })
 })
 

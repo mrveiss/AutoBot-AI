@@ -12,6 +12,7 @@ afterEach(() => {
   root.removeAttribute('style')
   root.removeAttribute('data-theme')
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 /** A mutation observer reports after the running task; the computed is read after that. */
@@ -35,6 +36,7 @@ describe('getCssVar', () => {
   })
 
   it('gives an oklch colour as hex, and a see-through one as rgba', () => {
+    vi.stubGlobal('CSS', { supports: (_property: string, value: string) => value in pixels })
     let filled = ''
     const pixels: Record<string, number[]> = {
       'oklch(72% 0.19 149)': [34, 197, 94, 255],
@@ -52,6 +54,8 @@ describe('getCssVar', () => {
     expect(getCssVar('--probe')).toBe('#22c55e')
     root.style.setProperty('--probe', 'oklch(60% 0.2 292 / 0.2)')
     expect(getCssVar('--probe')).toBe('rgba(139, 92, 246, 0.20)')
+    root.style.setProperty('--probe', 'oklch(broken)')
+    expect(getCssVar('--probe', '#123456')).toBe('#123456')
   })
 
   it('leaves everything else as it is, and falls back when there is nothing', () => {

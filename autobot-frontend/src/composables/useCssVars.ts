@@ -22,12 +22,13 @@ function watchTheme(): void {
 const MODERN_COLOR = /^(?:oklch|oklab|lch|lab|color|color-mix)\(/i
 const plainColors = new Map<string, string>()
 
-/** *value* as hex, or as `rgba()` when it is see-through; the browser works it out on one pixel. */
-function plainColor(value: string): string {
+/** *value* as hex, or as `rgba()` when it is see-through, worked out on one pixel; nothing for no colour. */
+function plainColor(value: string): string | undefined {
   const known = plainColors.get(value)
   if (known) return known
+  if (!globalThis.CSS?.supports?.('color', value)) return undefined // the canvas would keep its black
   const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
-  if (!pixel) return value
+  if (!pixel) return undefined
   pixel.fillStyle = value
   pixel.fillRect(0, 0, 1, 1)
   const [red, green, blue, alpha] = pixel.getImageData(0, 0, 1, 1).data
@@ -57,7 +58,7 @@ export function getCssVar(name: string, fallback = ''): string {
   watchTheme()
   void themeVersion.value
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-  return MODERN_COLOR.test(value) ? plainColor(value) : value || fallback
+  return (MODERN_COLOR.test(value) ? plainColor(value) : value) || fallback || value
 }
 
 /**

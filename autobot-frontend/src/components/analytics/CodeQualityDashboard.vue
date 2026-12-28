@@ -432,7 +432,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch, reactive } from 'vue';
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { createDateFormatter, formatLocalTime } from '@/utils/formatHelpers'
 import TruncationNotice from './TruncationNotice.vue';
 import { useShowMore, BaseButton, saveTextFile, ownValue } from '@autobot/ui'
@@ -485,10 +485,8 @@ const {
   fetchUnwiredTrackers,
 } = useUnwiredTrackers(withSourceId);
 
-// Helper to get CSS variable value for JavaScript usage (SVG, charts, etc.)
-
-// Reactive chart colors that read from CSS variables
-const chartColors = reactive({
+// Read again when the theme changes
+const chartColors = computed(() => ({
   success: getCssVar('--color-success', '#22c55e'),
   warning: getCssVar('--color-warning', '#f59e0b'),
   orange: getCssVar('--chart-orange', '#f97316'),
@@ -500,7 +498,7 @@ const chartColors = reactive({
   textPrimary: getCssVar('--text-primary', '#ffffff'),
   textMuted: getCssVar('--text-muted', '#888888'),
   textTertiary: getCssVar('--text-tertiary', '#666666'),
-});
+}));
 
 // Types
 interface HealthScore {
@@ -999,18 +997,6 @@ const vClickOutside = {
 onMounted(() => {
   refreshData();
   connectWebSocket();
-  // Update chart colors after mount to ensure CSS variables are available
-  chartColors.success = getCssVar('--color-success', '#22c55e');
-  chartColors.warning = getCssVar('--color-warning', '#f59e0b');
-  chartColors.orange = getCssVar('--chart-orange', '#f97316');
-  chartColors.error = getCssVar('--color-error', '#ef4444');
-  chartColors.info = getCssVar('--color-info', '#3b82f6');
-  chartColors.bgPrimary = getCssVar('--bg-primary', '#0a0a0f');
-  chartColors.bgSurface = getCssVar('--bg-surface', '#1a1a2e');
-  chartColors.borderSubtle = getCssVar('--border-subtle', '#2a2a3e');
-  chartColors.textPrimary = getCssVar('--text-primary', '#ffffff');
-  chartColors.textMuted = getCssVar('--text-muted', '#888888');
-  chartColors.textTertiary = getCssVar('--text-tertiary', '#666666');
 });
 
 onUnmounted(() => {

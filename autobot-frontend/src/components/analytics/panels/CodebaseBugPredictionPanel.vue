@@ -425,7 +425,6 @@ const topRiskFactors = computed((): TopRiskFactor[] => {
       severity: getSeverityForFactor(name, count),
     }))
     .sort((a, b) => b.count - a.count)
-    .slice(0, 4)
 })
 
 function setFilter(filter: 'high' | 'medium' | 'low'): void {

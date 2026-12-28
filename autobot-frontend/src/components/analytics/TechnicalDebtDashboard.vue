@@ -227,13 +227,10 @@
             <!-- X-Axis Labels -->
             <g class="x-axis">
               <text
-                v-for="(point, i) in trendData.slice(0, 10)"
-                :key="'x' + i"
-                :x="50 + i * 73"
-                y="195"
-                text-anchor="middle"
-                class="chart-axis-label"
-                font-size="9"
+                v-for="point in trendPoints.filter((shown) => shown.dated)"
+                :key="'x' + point.date"
+                :x="point.x"
+                y="195" text-anchor="middle" class="chart-axis-label" font-size="9"
               >
                 {{ formatTrendDate(point.date) }}
               </text>
@@ -502,9 +499,6 @@ const getCategoryColors = (): Record<string, string> => ({
   dead_code: getCssVar('--chart-pink', '#a855f7'),
 })
 
-// Category colors - computed on access to get current theme values
-const categoryColors = getCategoryColors();
-
 // Category icons
 const categoryIcons: Record<string, string> = {
   code_complexity: '🔄',
@@ -574,6 +568,7 @@ const categorySegments = computed(() => {
   const total = categoryBreakdown.value.reduce((sum, cat) => sum + cat.count, 0);
   const circumference = 2 * Math.PI * 70;
   let offset = 0;
+  const categoryColors = getCategoryColors(); // here, so that the ring follows the theme
 
   return categoryBreakdown.value.map(cat => {
     const percentage = cat.count / total;
@@ -614,6 +609,7 @@ const yAxisLabels = computed(() => {
   return [max, Math.round(max * 0.75), Math.round(max * 0.5), Math.round(max * 0.25), 0].map(String);
 });
 
+const MAX_TREND_DATES = 10; // more dates than that run into each other; every point is drawn
 const trendPoints = computed(() => {
   if (trendData.value.length === 0) return [];
 
@@ -622,11 +618,14 @@ const trendPoints = computed(() => {
   const chartHeight = 140;
   const startX = 50;
 
-  return trendData.value.slice(0, 10).map((point, i) => ({
+  const step = Math.ceil(trendData.value.length / MAX_TREND_DATES);
+
+  return trendData.value.map((point, i) => ({
     x: startX + (i / Math.max(trendData.value.length - 1, 1)) * chartWidth,
     y: 10 + chartHeight - (point.total_items / max) * chartHeight,
     count: point.total_items,
     date: point.date,
+    dated: i % step === 0,
   }));
 });
 

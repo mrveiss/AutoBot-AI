@@ -49,8 +49,11 @@
             <th class="col-message">{{ $t('analytics.findings.table.message') }}</th>
           </tr>
         </thead>
-        <tbody :style="{ height: totalHeight + 'px', position: 'relative' }">
-          <!-- Virtualized findings rows -->
+        <tbody>
+          <!-- Virtualized findings rows; the rows left out above and below leave their height -->
+          <tr v-if="hiddenAbove > 0" class="spacer-row" aria-hidden="true">
+            <td colspan="4" :style="{ height: `${hiddenAbove}px` }"></td>
+          </tr>
           <template v-for="virtualItem in visibleItems" :key="virtualItem.index">
             <tr
               @click="toggleExpand(virtualItem.index)"
@@ -62,7 +65,6 @@
               :aria-label="`${virtualItem.data.severity} severity finding in ${virtualItem.data.file_path}, click to expand details`"
               @keydown.enter="toggleExpand(virtualItem.index)"
               @keydown.space.prevent="toggleExpand(virtualItem.index)"
-              :style="rowPosition"
             >
               <td class="col-severity">
                 <span :class="['severity-badge', virtualItem.data.severity]">
@@ -76,7 +78,7 @@
               <td class="col-message">{{ truncateMessage(virtualItem.data.message) }}</td>
             </tr>
             <!-- Expanded detail card -->
-            <tr v-if="isRowExpanded(virtualItem.index)" class="detail-row" :style="rowPosition">
+            <tr v-if="isRowExpanded(virtualItem.index)" class="detail-row">
               <td colspan="4">
                 <div class="detail-card">
                   <div class="detail-section">
@@ -104,6 +106,9 @@
               </td>
             </tr>
           </template>
+          <tr v-if="hiddenBelow > 0" class="spacer-row" aria-hidden="true">
+            <td colspan="4" :style="{ height: `${hiddenBelow}px` }"></td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -167,14 +172,17 @@ const filteredFindings = computed<(Finding & { id: string })[]>(() => {
     })) as (Finding & { id: string })[]
 })
 
+const ROW_HEIGHT = 50 // pixels
 // Virtual scrolling composable - Issue #4037
 // Each finding row is approximately 50px, expanded detail rows are ~300px
 // Use a conservative estimate to avoid layout shift
-const { containerRef, visibleItems, totalHeight } = useVirtualList(filteredFindings, 50, 3)
+const { containerRef, visibleItems, totalHeight } = useVirtualList(filteredFindings, ROW_HEIGHT, 3)
 
-// The rows follow each other in the table, so all of them move by the height of the rows left out above the
-// first one. Each moved by its own offset as well, and stood twice as far down (#24015).
-const rowPosition = computed(() => ({ transform: `translateY(${visibleItems.value[0]?.offset ?? 0}px)` }))
+// A height on the body is shared out among the rows shown, so a hundred findings made each row 350px high (#24015)
+const hiddenAbove = computed(() => visibleItems.value[0]?.offset ?? 0)
+const hiddenBelow = computed(
+  () => totalHeight.value - hiddenAbove.value - visibleItems.value.length * ROW_HEIGHT,
+)
 
 function getSeverityIcon(severity: Severity): string {
   const icons: Record<Severity, string> = {
@@ -341,6 +349,7 @@ th {
 }
 
 .finding-row {
+  height: 50px; /* ROW_HEIGHT in the script */
   cursor: pointer;
   transition: background var(--duration-150);
   position: relative;
@@ -366,6 +375,11 @@ code {
   color: var(--text-primary);
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+}
+
+.spacer-row td {
+  padding: var(--spacing-0);
+  border: none;
 }
 
 .detail-row td {
