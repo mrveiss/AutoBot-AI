@@ -120,3 +120,49 @@ def test_a_node_said_to_have_no_card_keeps_speech_off_it(tmp_path: Path, setting
     done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
 
     assert f"TTS_FORCE_CPU={forced}" in done.stdout, done.stdout[-1500:]
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [[], ["--skip-tags", "deps"], ["--tags", "deps"], ["--skip-tags", "restart"]],
+    ids=["full", "no-deps", "deps-only", "no-restart-task"],
+)
+def test_an_update_that_changed_a_worker_file_restarts_it_once(tmp_path: Path, flags: list[str]) -> None:
+    """The play's restart task and the role's handler, each with its own condition and the run's tags."""
+    plays = yaml.safe_load((_ANSIBLE / "playbooks/update-all-nodes.yml").read_text(encoding="utf-8"))
+    play = next(
+        p for p in plays if any(t.get("name") == "[PLAY 2] TTS | Restart service" for t in p.get("tasks") or [])
+    )
+    restart = next(t for t in play["tasks"] if t.get("name") == "[PLAY 2] TTS | Restart service")
+    handlers = yaml.safe_load((_ROLE / "handlers/main.yml").read_text(encoding="utf-8"))
+    handler = next(h for h in handlers if h["name"] == "restart tts-worker")
+    changed = [  # a worker file (code_only.yml), and a package (packages.yml): each notifies under its own tag
+        {"ansible.builtin.debug": {"msg": tag}, "changed_when": True, "notify": "restart tts-worker", "tags": [tag]}
+        for tag in ("deploy", "deps")
+    ]
+    explicit = {
+        "ansible.builtin.debug": {"msg": "RESTART{{ '-task' }}"},
+        "when": restart["when"],
+        "tags": restart["tags"],
+    }
+    stub = {
+        "hosts": "npu",
+        "gather_facts": False,
+        "vars": {"tts_update_restarts": play["vars"]["tts_update_restarts"]},
+        "tasks": [*changed, explicit],
+        "handlers": [
+            {
+                "name": handler["name"],
+                "ansible.builtin.debug": {"msg": "RESTART{{ '-handler' }}"},
+                "when": handler["when"],
+            }
+        ],
+    }
+    (tmp_path / "play.yml").write_text(yaml.safe_dump([stub]), encoding="utf-8")
+    (tmp_path / "inventory").write_text("[npu]\nlocalhost ansible_connection=local\n", encoding="utf-8")
+    facts = json.dumps({"tts_worker_can_start": True})
+    args = [_PLAYBOOK, "-i", str(tmp_path / "inventory"), str(tmp_path / "play.yml"), "-e", facts, *flags]
+    done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
+
+    assert done.returncode == 0, done.stdout[-1500:]
+    assert done.stdout.count("RESTART-task") + done.stdout.count("RESTART-handler") == 1, done.stdout[-1500:]

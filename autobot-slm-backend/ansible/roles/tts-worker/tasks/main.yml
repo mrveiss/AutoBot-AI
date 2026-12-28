@@ -374,10 +374,19 @@
 # ============================================================
 # Enable and start
 # ============================================================
+- name: "TTS Worker | Enable the service"
+  ansible.builtin.systemd:
+    name: autobot-tts-worker
+    enabled: true
+    daemon_reload: true
+  tags: ['tts', 'service']
+
+# A stopped worker whose venv does not import what it needs is left stopped (can_start.yml, above).
 - name: "TTS Worker | Enable and start service"
   ansible.builtin.systemd:
     name: autobot-tts-worker
     state: started
     enabled: true
     daemon_reload: true
+  when: tts_worker_can_start | default(false) | bool
   tags: ['tts', 'service']

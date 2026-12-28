@@ -945,6 +945,7 @@
     node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
     backend_venv_blocked: "{{ (autobot.base_dir ~ '/autobot-backend/venv') in venv_unrecovered_paths | default([]) }}"
     backend_venv_put_back: "{{ (autobot.base_dir ~ '/autobot-backend/venv') in venv_put_back_paths | default([]) }}"
+    tts_update_restarts: true  # this play restarts the speech worker itself: its handler stands down (#19930)
 
   pre_tasks:
     - name: "[PLAY 2] Resolve the SLM admin password (#19318)"

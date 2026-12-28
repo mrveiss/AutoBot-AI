@@ -319,11 +319,23 @@ def test_the_update_restarts_only_a_worker_that_can_import_and_only_once() -> No
     handler = next(h for h in handlers if h["name"] == "restart tts-worker")
 
     condition = handler["when"][1]
-    assert _value(condition, tts_packages_update=True) is False
-    assert _value(condition, tts_packages_update=True, ansible_run_tags=["tts"]) is False
-    assert _value(condition, tts_packages_update=True, ansible_run_tags=["deps"]) is True
+    assert _value(condition, tts_update_restarts=True) is False  # `--skip-tags deps` too: no package step ran
+    assert _value(condition, tts_update_restarts=True, ansible_run_tags=["tts"]) is False
+    assert _value(condition, tts_update_restarts=True, ansible_run_tags=["deps"]) is True
+    assert _value(condition, tts_update_restarts=True, ansible_skip_tags=["restart"]) is True
     assert _value(condition) is True
     assert handler["when"][2] == "tts_worker_can_start | default(false) | bool"
+
+
+@pytest.mark.parametrize(("can", "starts"), [(True, True), (False, False)], ids=["imports", "does-not-import"])
+def test_a_role_run_starts_only_a_worker_that_can_import(can: bool, starts: bool) -> None:
+    tasks = yaml.safe_load((_PACKAGES.parent / "main.yml").read_text(encoding="utf-8"))
+    by_name = {t["name"]: t for t in tasks}
+    start = by_name["TTS Worker | Enable and start service"]
+
+    assert start["ansible.builtin.systemd"]["state"] == "started"
+    assert bool(_value(start["when"], tts_worker_can_start=can)) is starts
+    assert "state" not in by_name["TTS Worker | Enable the service"]["ansible.builtin.systemd"]
 
 
 def test_a_node_without_speech_is_told_so_and_raises_no_warning() -> None:

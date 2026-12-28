@@ -10,11 +10,12 @@
 - name: restart tts-worker
   when:
     - autobot_restart_services | default(true) | bool  # #20743: false on a sync without restarts
-    # #19930: the update restarts the worker itself, so this is skipped only when that task is selected: a run
-    # with `--tags deps` leaves it out, and the handler then restarts after a package change.
+    # #19930: the update restarts the worker itself, so this is skipped where that task is selected: one restart a
+    # run. With `--tags deps` or `--skip-tags restart` it is left out, and the handler restarts after a change.
     - >-
-      not (tts_packages_update | default(false) | bool
-      and ['all', 'restart', 'tts', 'tts-worker'] | select('in', ansible_run_tags | default(['all'])) | list | length > 0)
+      not (tts_update_restarts | default(false) | bool
+      and ['all', 'restart', 'tts', 'tts-worker'] | select('in', ansible_run_tags | default(['all'])) | list | length > 0
+      and ['restart', 'tts', 'tts-worker'] | select('in', ansible_skip_tags | default([])) | list | length == 0)
     - tts_worker_can_start | default(false) | bool  # #19930: tasks/can_start.yml; not asked means no restart
   ansible.builtin.include_tasks: ../../../_shared/tasks/restart_unit.yml  # #20772: reset-failed, then restart
   vars:
