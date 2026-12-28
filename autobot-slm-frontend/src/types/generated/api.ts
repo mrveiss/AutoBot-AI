@@ -9690,7 +9690,7 @@ export interface components {
             /** P99 Latency Ms */
             p99_latency_ms: number;
             /** Slo Compliance Percent */
-            slo_compliance_percent: number;
+            slo_compliance_percent: number | null;
             /** Throughput Rpm */
             throughput_rpm: number;
             /** Top Slow Traces */

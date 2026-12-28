@@ -206,7 +206,7 @@ class PerformanceOverviewResponse(BaseModel):
     error_rate_percent: float
     total_traces: int
     active_slos: int
-    slo_compliance_percent: float
+    slo_compliance_percent: float | None = Field(..., description="None: no traces to judge an enabled SLO by")
     top_slow_traces: List[Dict[str, Any]]
 
 
@@ -328,32 +328,37 @@ def _alert_rule_to_model(rule: AlertRule) -> AlertRuleModel:
     )
 
 
+def _slo_condition(slo: SLODefinition) -> Any:
+    """Which traces count for *slo*: the compliant ones, or the errors of an error rate. None: unknown metric."""
+    if slo.metric_type == "latency":
+        return PerformanceTrace.duration_ms <= slo.threshold_value * (1000 if slo.threshold_unit == "s" else 1)
+    status_counted = {"availability": "ok", "error_rate": "error"}.get(slo.metric_type)
+    return None if status_counted is None else PerformanceTrace.status == status_counted
+
+
 async def _calculate_slo_compliance(db: AsyncSession, slo: SLODefinition) -> float | None:
-    """Calculate SLO compliance percentage. Helper for performance.py (Issue #752)."""
-    cutoff = datetime.now(timezone.utc) - timedelta(days=slo.window_days)
-    query = select(PerformanceTrace).where(PerformanceTrace.created_at >= cutoff)
+    """How well the traces of its window meet *slo*, in percent; None without traces. Counted in SQL (#22160)."""
+    condition = _slo_condition(slo)
+    if condition is None:
+        return None
+    query = select(func.count(PerformanceTrace.id), func.sum(case((condition, 1), else_=0))).where(
+        PerformanceTrace.created_at >= datetime.now(timezone.utc) - timedelta(days=slo.window_days)
+    )
     if slo.node_id:
         query = query.where(PerformanceTrace.source_node_id == slo.node_id)
-
-    result = await db.execute(query)
-    traces = result.scalars().all()
-
-    if not traces:
+    total, counted = (await db.execute(query)).one()
+    if not total:
         return None
+    percent = int(counted) / total * 100
+    if slo.metric_type == "error_rate":
+        return 100.0 if percent <= slo.threshold_value else 0.0
+    return percent
 
-    if slo.metric_type == "latency":
-        compliant = sum(1 for t in traces if t.duration_ms <= slo.threshold_value)
-    elif slo.metric_type == "availability":
-        compliant = sum(1 for t in traces if t.status == "ok")
-    elif slo.metric_type == "error_rate":
-        error_count = sum(1 for t in traces if t.status == "error")
-        error_rate = (error_count / len(traces)) * 100
-        compliant = sum(1 for _ in [error_rate] if error_rate <= slo.threshold_value)
-        return (compliant / 1) * 100 if compliant else 0.0
-    else:
-        return None
 
-    return (compliant / len(traces)) * 100
+async def _measure_slos(db: AsyncSession, slos: List[SLODefinition]) -> List[tuple[SLODefinition, float]]:
+    """The SLOs that have traces to judge them by, each with its compliance."""
+    measured = [(slo, await _calculate_slo_compliance(db, slo)) for slo in slos]
+    return [(slo, percent) for slo, percent in measured if percent is not None]
 
 
 # #14361: fixed, bounded histogram buckets (milliseconds) for
@@ -433,7 +438,7 @@ async def _fetch_trace_duration_histograms(db: AsyncSession, cutoff: datetime) -
     return histograms
 
 
-def _generate_prometheus_metrics(histograms: List[_StatusHistogram], slos: List[SLODefinition]) -> str:
+def _generate_prometheus_metrics(histograms: List[_StatusHistogram], slos: List[tuple[SLODefinition, float]]) -> str:
     """Generate Prometheus text format. Helper for performance.py (Issue #752).
 
     #14361: `trace_id` used to be a label on this metric, so every request
@@ -464,9 +469,9 @@ def _generate_prometheus_metrics(histograms: List[_StatusHistogram], slos: List[
     lines.append("# HELP autobot_slo_compliance_percent SLO compliance percentage")
     lines.append("# TYPE autobot_slo_compliance_percent gauge")
 
-    for slo in slos:
+    for slo, percent in slos:
         labels = f'{{slo_id="{slo.slo_id}",name="{slo.name}"}}'
-        lines.append(f"autobot_slo_compliance_percent{labels} 0")
+        lines.append(f"autobot_slo_compliance_percent{labels} {percent}")
 
     return "\n".join(lines)
 
@@ -503,8 +508,8 @@ _metrics_cache = _MetricsCache()
 
 
 async def _get_prometheus_metrics_text(db: AsyncSession, cache: "_MetricsCache" = _metrics_cache) -> str:
-    """Return rendered Prometheus text, running the two aggregate queries at
-    most once per TTL.
+    """Return rendered Prometheus text, running its queries at most
+    once per TTL.
 
     #14362: this route is intentionally unauthenticated (Prometheus cannot
     authenticate, #14339), so nothing app-level rate-limits it and the nginx
@@ -513,7 +518,8 @@ async def _get_prometheus_metrics_text(db: AsyncSession, cache: "_MetricsCache" 
     cutoff-filtered set (`_fetch_trace_duration_histograms` — no row is ever
     materialized), the SLO query pushes its `enabled` filter into SQL, and
     the assembled text is cached for `settings.metrics_cache_ttl_seconds` so
-    a scrape inside the TTL skips both queries entirely. A DB *session* is
+    a scrape inside the TTL skips every query. An SLO without traces has no
+    sample: 0 would read as a missed target (#22160). A DB *session* is
     still checked out on every call via `Depends(get_db)` even on a cache
     hit — the TTL avoids re-querying, not the session checkout itself.
     """
@@ -525,8 +531,7 @@ async def _get_prometheus_metrics_text(db: AsyncSession, cache: "_MetricsCache" 
         cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
         histograms = await _fetch_trace_duration_histograms(db, cutoff)
 
-        slos_result = await db.execute(select(SLODefinition).where(SLODefinition.enabled.is_(True)))
-        slos = slos_result.scalars().all()
+        slos = await _measure_slos(db, await _fetch_active_slos(db))
 
         text = _generate_prometheus_metrics(histograms, slos)
         cache.text = text
@@ -534,25 +539,10 @@ async def _get_prometheus_metrics_text(db: AsyncSession, cache: "_MetricsCache" 
         return text
 
 
-def _build_empty_overview() -> PerformanceOverviewResponse:
-    """Build empty performance overview. Helper for performance.py (Issue #752)."""
-    return PerformanceOverviewResponse(
-        avg_latency_ms=0.0,
-        p95_latency_ms=0.0,
-        p99_latency_ms=0.0,
-        throughput_rpm=0.0,
-        error_rate_percent=0.0,
-        total_traces=0,
-        active_slos=0,
-        slo_compliance_percent=0.0,
-        top_slow_traces=[],
-    )
-
-
-async def _fetch_active_slos_count(db: AsyncSession) -> int:
-    """Fetch count of active SLOs. Helper for performance.py (Issue #752)."""
+async def _fetch_active_slos(db: AsyncSession) -> List[SLODefinition]:
+    """Fetch the enabled SLOs. Helper for performance.py (Issue #752)."""
     result = await db.execute(select(SLODefinition).where(SLODefinition.enabled.is_(True)))
-    return len(result.scalars().all())
+    return list(result.scalars().all())
 
 
 async def _fetch_top_slow_traces(db: AsyncSession, cutoff: datetime, limit: int) -> List[Dict[str, Any]]:
@@ -583,25 +573,25 @@ async def get_performance_overview(
     result = await db.execute(select(PerformanceTrace).where(PerformanceTrace.created_at >= cutoff))
     traces = result.scalars().all()
 
-    if not traces:
-        return _build_empty_overview()
-
+    # The mean over the enabled SLOs that have traces in their own window; None when none has (#22160)
+    slos = await _fetch_active_slos(db)
+    measured = [percent for _slo, percent in await _measure_slos(db, slos)]
+    slo_compliance = sum(measured) / len(measured) if measured else None
     durations = [t.duration_ms for t in traces]
     errors = sum(1 for t in traces if t.status == "error")
     time_span_minutes = (datetime.now(timezone.utc) - cutoff).total_seconds() / 60
 
-    active_slos = await _fetch_active_slos_count(db)
     top_slow_traces = await _fetch_top_slow_traces(db, cutoff, settings.top_slow_traces_limit)
 
     return PerformanceOverviewResponse(
-        avg_latency_ms=sum(durations) / len(durations),
+        avg_latency_ms=sum(durations) / len(durations) if durations else 0.0,
         p95_latency_ms=_calculate_percentile(durations, 95),
         p99_latency_ms=_calculate_percentile(durations, 99),
         throughput_rpm=(len(traces) / time_span_minutes if time_span_minutes > 0 else 0.0),
-        error_rate_percent=(errors / len(traces)) * 100,
+        error_rate_percent=(errors / len(traces)) * 100 if traces else 0.0,
         total_traces=len(traces),
-        active_slos=active_slos,
-        slo_compliance_percent=100.0,
+        active_slos=len(slos),
+        slo_compliance_percent=slo_compliance,
         top_slow_traces=top_slow_traces,
     )
 

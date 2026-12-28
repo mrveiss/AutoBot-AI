@@ -309,6 +309,7 @@ async def test_disabled_slo_never_reaches_the_output(db):
     """
     db.add(_slo("slo-enabled", "Enabled SLO", enabled=True))
     db.add(_slo("slo-disabled", "Disabled SLO", enabled=False))
+    db.add(_trace("trace-1", "ok", 5.0))  # an SLO without traces has no sample (#22160)
     await db.commit()
 
     text = await performance._get_prometheus_metrics_text(db, cache=performance._MetricsCache())
@@ -370,3 +371,86 @@ async def test_the_cache_expires_and_requeries_after_the_ttl(db, monkeypatch):
     fake_clock[0] += 2.0  # past the 1s TTL
     await performance._get_prometheus_metrics_text(db, cache=cache)
     assert calls["n"] == 4, f"expected a fresh pair of queries once the TTL elapsed, got {calls['n']} total calls"
+
+
+# ---------------------------------------------------------------------------
+# #22160 — SLO compliance is measured, and "no data" without traces
+# ---------------------------------------------------------------------------
+
+
+async def _overview(db):
+    return await performance.get_performance_overview(db, {}, 24)
+
+
+@pytest.fixture
+def _slow_traces_limit(monkeypatch):
+    monkeypatch.setattr(performance.settings, "top_slow_traces_limit", 10, raising=False)
+
+
+async def test_an_slo_without_traces_has_no_compliance_anywhere(db, _slow_traces_limit):
+    db.add(_slo("slo-1", "Latency", enabled=True))
+    await db.commit()
+
+    overview = await _overview(db)
+    text = await performance._get_prometheus_metrics_text(db, cache=performance._MetricsCache())
+
+    assert (overview.slo_compliance_percent, overview.active_slos, overview.total_traces) == (None, 1, 0)
+    assert "autobot_slo_compliance_percent{" not in text
+
+
+async def test_traces_without_an_slo_have_no_compliance_either(db, _slow_traces_limit):
+    db.add(_trace("trace-1", "ok", 5.0))
+    await db.commit()
+
+    overview = await _overview(db)
+
+    assert (overview.slo_compliance_percent, overview.total_traces) == (None, 1)
+
+
+async def test_compliance_is_counted_from_the_traces(db, _slow_traces_limit):
+    """Three of four traces are within 100 ms; the disabled SLO, which none meets, is left out."""
+    never = _slo("slo-off", "Off", enabled=False)
+    never.threshold_value = 0.0
+    db.add_all([_slo("slo-1", "Latency", enabled=True), never])
+    db.add_all([_trace(f"trace-{i}", "ok", ms) for i, ms in enumerate((5.0, 50.0, 100.0, 500.0))])
+    await db.commit()
+
+    overview = await _overview(db)
+    text = await performance._get_prometheus_metrics_text(db, cache=performance._MetricsCache())
+
+    assert overview.slo_compliance_percent == 75.0
+    assert 'autobot_slo_compliance_percent{slo_id="slo-1",name="Latency"} 75.0' in text
+
+
+@pytest.mark.parametrize(
+    ("metric_type", "threshold", "expected"),
+    [("availability", 0.0, 75.0), ("error_rate", 25.0, 100.0), ("error_rate", 24.0, 0.0), ("something_new", 1.0, None)],
+)
+async def test_each_metric_type_judges_the_status_of_the_traces(db, metric_type, threshold, expected):
+    slo = _slo("slo-1", "SLO", enabled=True)
+    slo.metric_type, slo.threshold_value = metric_type, threshold
+    db.add(slo)
+    db.add_all([_trace("trace-0", "error", 5.0), *(_trace(f"trace-{i}", "ok", 5.0) for i in (1, 2, 3))])
+    await db.commit()
+
+    assert await performance._calculate_slo_compliance(db, slo) == expected
+
+
+async def test_only_the_traces_of_its_window_and_node_count(db):
+    slo = _slo("slo-1", "SLO", enabled=True)
+    slo.window_days, slo.node_id = 1, "node-a"
+    wanted, old = _trace("trace-1", "ok", 5.0), _trace("trace-2", "ok", 500.0, age_seconds=2 * 86400)
+    wanted.source_node_id = old.source_node_id = "node-a"
+    db.add_all([slo, wanted, old, _trace("trace-3", "ok", 500.0)])
+    await db.commit()
+
+    assert await performance._calculate_slo_compliance(db, slo) == 100.0
+
+
+async def test_a_latency_threshold_in_seconds_is_compared_in_seconds(db):
+    slo = _slo("slo-1", "SLO", enabled=True)
+    slo.threshold_value, slo.threshold_unit = 2.0, "s"
+    db.add_all([slo, _trace("trace-1", "ok", 1500.0), _trace("trace-2", "ok", 2500.0)])
+    await db.commit()
+
+    assert await performance._calculate_slo_compliance(db, slo) == 50.0
