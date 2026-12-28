@@ -350,3 +350,4 @@ class TestSpeakReplacesSpeak:
 
         ids = [m["sentence_id"] for m in ws.sent]
         assert ids[ids.index("2") :] == ["2", "2", "2"]
+        assert {"type": "tts_end", "sentence_id": "1"} in ws.sent

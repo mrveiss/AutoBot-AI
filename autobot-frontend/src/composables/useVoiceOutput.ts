@@ -32,6 +32,7 @@ import {
   sentencesAwaited,
   socketAudio,
   socketAudioScheduled,
+  socketClosed,
   wantsAudio,
 } from '@/composables/voiceSocketSentences'
 import { usePreferences } from '@/composables/usePreferences'
@@ -676,6 +677,7 @@ function _resetTtsWsIdleTimer(): void {
   if (_ttsWsIdleTimer) clearTimeout(_ttsWsIdleTimer)
   _ttsWsIdleTimer = setTimeout(() => {
     if (_ttsWs) {
+      forgetSentences() // an idle close says nothing
       _ttsWs.close()
       _ttsWs = null
     }
@@ -733,7 +735,7 @@ function _connectTtsWs(): Promise<WebSocket> {
       _ttsWs = null
       _ttsWsConnecting = null
       wsConnected.value = false
-      forgetSentences()
+      socketClosed()
       _drainWhenFree()
     }
     ws.onmessage = (event) => {
@@ -1056,12 +1058,12 @@ export function useVoiceOutput() {
     const stopSeq = _stopSeq
     try {
       const ws = await _connectTtsWs()
-      const reply = payload.type === 'speak' && typeof payload.text === 'string' ? payload.text : ''
+      const reply = payload.type === 'speak' && typeof payload.text === 'string' ? payload.text.trim() : ''
       if (reply && stopSeq !== _stopSeq) return // a stopped reply; other frames still go
       if (reply && (_speakDraining || _speakQueue.length > 0)) _stopCurrentAudio() // a new reply replaces the retry
       const id = nextSentenceId()
       ws.send(JSON.stringify(reply ? { ...payload, sentence_id: id } : payload))
-      if (reply) sentenceSent(id, reply)
+      if (reply) sentenceSent(id, reply, true)
     } catch {
       logger.warn('sendVoiceFrame: WS unavailable')
     }

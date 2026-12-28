@@ -193,7 +193,8 @@ async def _tts_queue_worker(
         if item is None:
             continue
         text, voice_id, language, *ref = item
-        if cancel_event.is_set():
+        if cancel_event.is_set():  # interrupted: not said, but the client still hears that it ended
+            await _send_json(ws, {"type": "tts_end", **(ref[0] if ref else {})})
             continue
         await _stream_chunks_pipelined(
             ws,
@@ -254,7 +255,9 @@ async def _start_tts_stream(
     async def _on_done(t: asyncio.Task) -> None:
         try:
             await t
-        except (asyncio.CancelledError, Exception):
+        except asyncio.CancelledError:  # a cancelled task sends no end of its own, and the client waits for one
+            await _send_json(ws, {"type": "tts_end", **(ref or {})})
+        except Exception:
             pass
         if get_state_fn() == "speaking":
             await set_state_fn("idle")

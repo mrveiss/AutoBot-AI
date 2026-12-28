@@ -12,7 +12,8 @@ import { notifySpeechUnavailable } from '@/composables/voiceOutputNotices'
 /** The backend's code for a sentence that could not be synthesised. */
 export const SPEECH_UNAVAILABLE_CODE = 'voice.speech_unavailable'
 
-let _awaited: { id: string; text: string }[] = []
+/** `reply` marks a "speak": the server streams it beside its sentence queue. */
+let _awaited: { id: string; text: string; reply: boolean }[] = []
 let _sent = 0
 let _audioScheduled: Promise<void> = Promise.resolve()
 let _lastDecoded: Promise<unknown> = Promise.resolve()
@@ -23,13 +24,16 @@ export function nextSentenceId(): string {
   return `s${++_sent}`
 }
 
-export function sentenceSent(id: string, text: string): void {
-  _awaited.push({ id, text: text.trim() })
+export function sentenceSent(id: string, text: string, reply = false): void {
+  _awaited.push({ id, text: text.trim(), reply })
 }
 
+/** A start retires only earlier ones of its own kind: a "speak" replaces a "speak", the queue runs in turn. */
 export function sentenceStarted(id: unknown): void {
   const at = _at(id)
-  if (at > 0) _awaited.splice(0, at) // the server dropped the ones before it
+  if (at < 0) return
+  const { reply } = _awaited[at]
+  _awaited = _awaited.filter((sentence, i) => i >= at || sentence.reply !== reply)
 }
 
 /** An end without an id (an older server) settles the oldest one: answers come in the order asked. */
@@ -50,9 +54,15 @@ export function inArrivalOrder<T>(decoding: Promise<T>): Promise<T> {
   return turn
 }
 
-/** A stop, a new reply, speech switched off or a closed socket: nothing sent before is waited for. */
+/** A stop, a new reply, speech switched off or an idle close: nothing sent before is waited for. */
 export function forgetSentences(): void {
   _awaited = []
+}
+
+/** The socket closed: nothing is said again, as what was heard cannot be known, but a loss is said. */
+export function socketClosed(): void {
+  if (_awaited.length > 0) notifySpeechUnavailable()
+  forgetSentences()
 }
 
 export function sentencesAwaited(): boolean {

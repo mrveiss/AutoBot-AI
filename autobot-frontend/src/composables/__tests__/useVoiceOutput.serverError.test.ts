@@ -58,6 +58,7 @@ class FakeWebSocket {
     FakeWebSocket.last = this
     setTimeout(() => this.onopen?.(), 0)
   }
+  onclose: (() => void) | null = null
   sent: { text?: string; sentence_id?: string }[] = []
   send(frame: string) {
     this.sent.push(JSON.parse(frame))
@@ -331,5 +332,46 @@ describe('useVoiceOutput — what a stop, a late answer and a slow decode leave 
     sentenceEnded(undefined)
 
     expect(sentencesAwaited()).toBe(false)
+  })
+})
+
+describe('useVoiceOutput — a speak beside the sentence queue, and a socket that closes (#13766)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+    useVoiceOutput().stopSpeaking()
+    vi.clearAllMocks()
+    audio.state = 'running'
+    audio.decode = () => Promise.resolve({ duration: 1 })
+  })
+
+  it('keeps playing the queued sentences after a speak starts beside them', async () => {
+    const { speakStreaming, sendVoiceFrame } = useVoiceOutput()
+    await speakStreaming('queued A')
+    await speakStreaming('queued B')
+    await sendVoiceFrame({ type: 'speak', text: 'reply C' })
+    const say = (type: string, text: string) => serverSend({ type, data: btoa('wav'), sentence_id: idOf(text) })
+
+    say('tts_start', 'queued A')
+    say('tts_start', 'reply C')
+    say('tts_audio', 'queued A')
+    say('tts_end', 'queued A')
+    say('tts_start', 'queued B')
+    say('tts_audio', 'queued B')
+
+    await vi.waitFor(() => expect(audio.started).toHaveBeenCalledTimes(2))
+  })
+
+  it('says that speech was lost when the socket closes on unanswered sentences, unless it was stopped', async () => {
+    await useVoiceOutput().speakStreaming('stopped')
+    useVoiceOutput().stopSpeaking()
+    FakeWebSocket.last?.onclose?.()
+    expect(mockUnavailable).not.toHaveBeenCalled()
+
+    await useVoiceOutput().speakStreaming('lost')
+    FakeWebSocket.last?.onclose?.()
+
+    expect(mockUnavailable).toHaveBeenCalledTimes(1)
+    expect(saidOverHttp()).toEqual([])
   })
 })
