@@ -59,7 +59,6 @@ from __future__ import annotations
 
 import ast
 import re
-import subprocess
 from pathlib import Path
 from typing import Iterable, Iterator, List, Tuple
 
@@ -67,9 +66,9 @@ import pytest
 from repo_tests._docstring_restatement import docstring_node_ids
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._comment_syntax import code_lines
+from tools.lint._scan_helpers import tracked_paths
 
 REPO_ROOT = repo_root()
 
@@ -133,16 +132,8 @@ Offender = Tuple[str, int, str]
 
 def _tracked_sources() -> List[str]:
     """Repo-relative paths of every tracked Python, shell and git-hook file."""
-    completed = subprocess.run(
-        ["git", "ls-files", "-z"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    )
     kept: List[str] = []
-    for name in completed.stdout.split("\0"):
+    for name in tracked_paths(REPO_ROOT):
         # Relative, never absolute: an absolute prefix does not match inside a
         # worktree, which is where this suite actually runs (#14484).
         if not name or name.startswith(".worktrees/"):
@@ -323,16 +314,8 @@ def test_python_join_and_docstring_handling(source: str, should_flag: bool) -> N
 
 def _tracked_deploy_configs() -> List[str]:
     """Repo-relative paths of every tracked Ansible YAML and Jinja template."""
-    completed = subprocess.run(
-        ["git", "ls-files", "-z"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    )
     kept: List[str] = []
-    for name in completed.stdout.split("\0"):
+    for name in tracked_paths(REPO_ROOT):
         if not name or name.startswith(".worktrees/"):
             continue
         if name.endswith((".yml", ".yaml", ".j2")):

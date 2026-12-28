@@ -16,9 +16,12 @@ from file_issues import (
     check_duplicate_issue,
     create_issue_body,
     load_inventory,
+    main,
     process_broken_claims,
     save_inventory,
 )
+
+_REPO = "example/other"
 
 
 @pytest.fixture
@@ -110,7 +113,7 @@ class TestCheckDuplicateIssue:
             returncode=0,
         )
 
-        result = check_duplicate_issue("Test Capability", "Some claim text")
+        result = check_duplicate_issue("Test Capability", "Some claim text", _REPO)
         assert result == "https://github.com/mrveiss/AutoBot-AI/issues/1234"
         mock_run.assert_called_once()
 
@@ -119,7 +122,7 @@ class TestCheckDuplicateIssue:
         """Test when no duplicate is found."""
         mock_run.return_value = MagicMock(stdout=json.dumps([]), returncode=0)
 
-        result = check_duplicate_issue("Test Capability", "Some claim text")
+        result = check_duplicate_issue("Test Capability", "Some claim text", _REPO)
         assert result is None
 
     @patch("subprocess.run")
@@ -127,7 +130,7 @@ class TestCheckDuplicateIssue:
         """Test error handling when gh command fails."""
         mock_run.side_effect = Exception("Command failed")
 
-        result = check_duplicate_issue("Test Capability", "Some claim text")
+        result = check_duplicate_issue("Test Capability", "Some claim text", _REPO)
         assert result is None
 
 
@@ -181,7 +184,7 @@ class TestProcessBrokenClaims:
         with patch("file_issues.file_issue") as mock_file:
             mock_file.return_value = None
 
-            filed = process_broken_claims(sample_inventory, dry_run=True)
+            filed = process_broken_claims(sample_inventory, _REPO, dry_run=True)
 
             # Should process the one broken claim without discovery_issue
             assert mock_file.call_count == 1
@@ -197,7 +200,7 @@ class TestProcessBrokenClaims:
         # gh issue create succeeds
         mock_run.return_value = MagicMock(stdout="https://github.com/mrveiss/AutoBot-AI/issues/5555\n", returncode=0)
 
-        filed = process_broken_claims(sample_inventory, dry_run=False)
+        filed = process_broken_claims(sample_inventory, _REPO, dry_run=False)
 
         assert len(filed) == 1
         assert filed[0]["capability"] == "Test Broken Feature"
@@ -210,7 +213,7 @@ class TestProcessBrokenClaims:
     def test_process_broken_claims_skips_already_filed(self, sample_inventory):
         """Test that already-filed claims are skipped."""
         with patch("file_issues.file_issue") as mock_file:
-            process_broken_claims(sample_inventory, dry_run=False)
+            process_broken_claims(sample_inventory, _REPO, dry_run=False)
 
             # Should only process the one claim without discovery_issue
             # The claim with existing discovery_issue should be skipped
@@ -219,10 +222,31 @@ class TestProcessBrokenClaims:
     def test_process_broken_claims_skips_wired(self, sample_inventory):
         """Test that wired claims are not processed."""
         with patch("file_issues.file_issue"):
-            filed = process_broken_claims(sample_inventory, dry_run=False)
+            filed = process_broken_claims(sample_inventory, _REPO, dry_run=False)
 
             # Should not process wired claims
             assert all(c["capability"] != "Test Wired Feature" for c in filed)
+
+
+class TestTargetRepository:
+    """The repository is the caller's decision (#16153)."""
+
+    @patch("subprocess.run")
+    def test_the_search_and_the_issue_go_to_the_same_named_repository(self, mock_run, sample_inventory):
+        mock_run.side_effect = [MagicMock(stdout="[]"), MagicMock(stdout="https://github.com/example/other/issues/1\n")]
+        process_broken_claims(sample_inventory, _REPO)
+
+        searched, created = (call.args[0] for call in mock_run.call_args_list)
+        assert searched[:3] == ["gh", "issue", "list"] and created[:3] == ["gh", "issue", "create"]
+        for argv in (searched, created):
+            assert argv[argv.index("--repo") + 1] == _REPO
+        assert "repo:" not in searched[searched.index("--search") + 1]
+
+    def test_without_a_repository_nothing_runs(self, monkeypatch, capsys):
+        monkeypatch.setattr("sys.argv", ["file_issues.py", "--dry-run"])
+        with pytest.raises(SystemExit) as refused:
+            main()
+        assert refused.value.code == 2 and "--repo" in capsys.readouterr().err
 
 
 if __name__ == "__main__":

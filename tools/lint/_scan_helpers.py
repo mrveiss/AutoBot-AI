@@ -205,6 +205,18 @@ def tracked_paths(repo_root: Path, *patterns: str, exclude: Sequence[str] = ()) 
     return _ls_files(repo_root, [*patterns, *excludes], " ".join(patterns) or "<all>")
 
 
+def tracked_paths_if_any(repo_root: Path, *patterns: str) -> List[str]:
+    """:func:`tracked_paths` for a question that "nothing" answers: does this pattern match, is this tree empty?
+
+    A function of its own and not an option (#15926), so that a sweep never loses the refusal of an empty listing
+    by leaving something out. A git failure still raises.
+    """
+    try:
+        return tracked_paths(repo_root, *patterns)
+    except EmptyEnumeration:
+        return []
+
+
 def tracked_modes(repo_root: Path, *patterns: str) -> List[Tuple[str, str]]:
     """``(mode, path)`` for each tracked path matching *patterns* (``git ls-files -s``).
 

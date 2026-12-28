@@ -5,9 +5,11 @@
 File discovery issues for broken claims found during verification.
 
 Usage:
-    python file_issues.py [--inventory-path PATH] [--dry-run]
+    python file_issues.py --repo OWNER/NAME [--inventory-path PATH] [--dry-run]
 
 Options:
+    --repo OWNER/NAME       The repository whose files change when the claim is fixed: the issues go there, and
+                            so does the search for duplicates (#16153)
     --inventory-path PATH   Path to verification-inventory.json (default: docs/verification-inventory.json)
     --dry-run              Print what would be filed without actually creating issues
 """
@@ -37,14 +39,14 @@ def save_inventory(inventory: Dict, inventory_path: Path) -> None:
         f.write("\n")  # trailing newline
 
 
-def check_duplicate_issue(capability: str, claim: str) -> Optional[str]:
+def check_duplicate_issue(capability: str, claim: str, repo: str) -> Optional[str]:
     """
-    Check if an issue already exists for this claim.
+    Check if an issue already exists for this claim in *repo*.
 
     Returns the issue URL if found, None otherwise.
     """
     # Search GitHub for existing discovery issues matching this capability
-    search_query = f"discovery {capability} in:title repo:mrveiss/AutoBot-AI"
+    search_query = f"discovery {capability} in:title"
 
     try:
         result = subprocess.run(
@@ -53,7 +55,7 @@ def check_duplicate_issue(capability: str, claim: str) -> Optional[str]:
                 "issue",
                 "list",
                 "--repo",
-                "mrveiss/AutoBot-AI",
+                repo,
                 "--search",
                 search_query,
                 "--json",
@@ -143,9 +145,9 @@ documented and actual functionality.
     return body
 
 
-def file_issue(claim_data: Dict, dry_run: bool = False) -> Optional[str]:
+def file_issue(claim_data: Dict, repo: str, dry_run: bool = False) -> Optional[str]:
     """
-    File a discovery issue for a broken claim.
+    File a discovery issue for a broken claim in *repo*.
 
     Returns the issue URL if created, None if skipped or failed.
     """
@@ -153,7 +155,7 @@ def file_issue(claim_data: Dict, dry_run: bool = False) -> Optional[str]:
     claim_text = claim_data["claim"]
 
     # Check for duplicates first
-    existing_url = check_duplicate_issue(capability, claim_text)
+    existing_url = check_duplicate_issue(capability, claim_text, repo)
     if existing_url:
         print(f"  ⏭️  Skipped (duplicate found): {existing_url}")  # noqa: print
         return existing_url
@@ -167,7 +169,7 @@ def file_issue(claim_data: Dict, dry_run: bool = False) -> Optional[str]:
     body = create_issue_body(claim_data)
 
     if dry_run:
-        print("  [DRY RUN] Would file issue:")  # noqa: print
+        print(f"  [DRY RUN] Would file issue in {repo}:")  # noqa: print
         print(f"    Title: {title}")  # noqa: print
         print("    Labels: tech-debt, docs")  # noqa: print
         print(f"    Body preview: {body[:200]}...")  # noqa: print
@@ -181,7 +183,7 @@ def file_issue(claim_data: Dict, dry_run: bool = False) -> Optional[str]:
                 "issue",
                 "create",
                 "--repo",
-                "mrveiss/AutoBot-AI",
+                repo,
                 "--title",
                 title,
                 "--label",
@@ -203,9 +205,9 @@ def file_issue(claim_data: Dict, dry_run: bool = False) -> Optional[str]:
         return None
 
 
-def process_broken_claims(inventory: Dict, dry_run: bool = False) -> List[Dict]:
+def process_broken_claims(inventory: Dict, repo: str, dry_run: bool = False) -> List[Dict]:
     """
-    Process all broken claims and file issues for them.
+    Process all broken claims and file issues for them in *repo*.
 
     Returns a list of filed issues with metadata.
     """
@@ -223,7 +225,7 @@ def process_broken_claims(inventory: Dict, dry_run: bool = False) -> List[Dict]:
 
         print(f"📝 Processing: {claim['capability']}")  # noqa: print
 
-        issue_url = file_issue(claim, dry_run=dry_run)
+        issue_url = file_issue(claim, repo, dry_run=dry_run)
 
         if issue_url:
             # Update the claim with the discovery issue URL
@@ -238,6 +240,10 @@ def main():
         description="File discovery issues for broken claims",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
+    )
+    # No default: the place an issue goes to is decided once per run, not taken from where the script happens to sit.
+    parser.add_argument(
+        "--repo", required=True, metavar="OWNER/NAME", help="Repository whose files change when the claims are fixed"
     )
     parser.add_argument(
         "--inventory-path",
@@ -259,7 +265,7 @@ def main():
 
     # Process broken claims
     print("\n🔍 Processing broken claims...")  # noqa: print
-    filed_issues = process_broken_claims(inventory, dry_run=args.dry_run)
+    filed_issues = process_broken_claims(inventory, args.repo, dry_run=args.dry_run)
 
     # Save updated inventory (unless dry run)
     if not args.dry_run and filed_issues:

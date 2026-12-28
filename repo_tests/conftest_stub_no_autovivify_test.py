@@ -69,15 +69,14 @@ a scan narrowed back to one tree.
 from __future__ import annotations
 
 import ast
-import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import pytest
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import tracked_paths
 
 _REPO = repo_root()
 
@@ -96,15 +95,7 @@ _MOCK_CTOR_NAMES = frozenset({"MagicMock", "Mock", "AsyncMock"})
 
 def _tracked_reach_paths() -> List[Path]:
     """Every tracked ``conftest.py`` plus every tracked file under ``testkit/``."""
-    listing = subprocess.run(
-        ["git", "ls-files", "-z", "--", "*conftest.py", "*testkit/*.py"],
-        cwd=_REPO,
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    ).stdout
-    return [_REPO / relative for relative in listing.split("\0") if relative]
+    return [_REPO / relative for relative in tracked_paths(_REPO, "*conftest.py", "*testkit/*.py")]
 
 
 def _is_mock_ctor_call(node: Optional[ast.expr]) -> bool:
