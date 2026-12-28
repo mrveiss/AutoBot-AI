@@ -99,7 +99,7 @@ def worker(tmp_path):
             "torch": torch,
             "app": _App(),
             "VOICES_DIR": tmp_path,
-            "_voice_cache": {_VOICE: _STATE},
+            "_voice_cache": {_VOICE: (0, _STATE)},  # computed where the model still is
         },
     )
     with patch.dict("sys.modules", {"soundfile": _soundfile()}):

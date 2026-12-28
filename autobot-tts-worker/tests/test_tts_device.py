@@ -1,0 +1,274 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""#13766: the speech model runs on the card when it can, and moves to the processor when the card fails.
+
+Runs the deployed ``tts_device.py`` and the worker's OWN fallback, with torch and pocket_tts faked.
+"""
+
+import asyncio
+import logging
+import sys
+import types
+import weakref
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from testkit.tts_worker_template import load_tts_device, load_tts_worker_template, render_template
+
+_OUT_OF_MEMORY = RuntimeError("CUDA out of memory. Tried to allocate 20.00 MiB")
+
+
+def _device(available: bool = True, free_mb: int = 8000):
+    device = load_tts_device()
+    torch = MagicMock()
+    torch.cuda.is_available.return_value = available
+    torch.cuda.mem_get_info.return_value = (free_mb * 2**20, 0)
+    device._torch = lambda: torch
+    return device
+
+
+def test_a_card_with_room_takes_the_model():
+    model = MagicMock()
+
+    assert _device().load_on_best_device(lambda: model, 2048) == (model, "cuda", None)
+    model.to.assert_called_once_with("cuda")
+
+
+@pytest.mark.parametrize(
+    ("available", "free_mb", "why"),
+    [(False, 8000, "no NVIDIA card"), (True, 100, "100 MiB free")],
+    ids=["no-card", "card-full"],
+)
+def test_without_a_usable_card_the_model_stays_on_the_processor(available, free_mb, why):
+    model = MagicMock()
+
+    loaded, device, note = _device(available, free_mb).load_on_best_device(lambda: model, 2048)
+
+    assert (loaded, device) == (model, "cpu") and why in note
+    model.to.assert_not_called()
+
+
+def test_a_move_that_fails_loads_a_fresh_model_on_the_processor():
+    first, second = MagicMock(), MagicMock()
+    first.to.side_effect = _OUT_OF_MEMORY
+    load = MagicMock(side_effect=[first, second])
+
+    assert _device().load_on_best_device(load, 2048)[:2] == (second, "cpu")
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (_OUT_OF_MEMORY, True),
+        (RuntimeError("cuDNN error"), True),
+        (RuntimeError("bad text"), False),
+        (ValueError("cuda"), False),
+    ],
+)
+def test_only_a_failure_of_the_card_moves_the_model(error, expected):
+    assert load_tts_device().is_card_failure(error) is expected
+
+
+def _worker(card_model, cpu_model):
+    """The worker's own fallback and synthesis, with the model on the card."""
+    worker = load_tts_worker_template(
+        {"_run_synthesis"},
+        provide={"_to_wav_bytes": lambda audio, rate: audio, "_get_voice_state": lambda voice_id: "state"},
+    )
+    worker.update(_model=card_model, logger=logging.getLogger("tts-worker-test"))
+    worker["_card"].device = "cuda"
+    pocket = types.SimpleNamespace(TTSModel=types.SimpleNamespace(load_model=lambda: cpu_model))
+    return worker, patch.dict(sys.modules, {"pocket_tts": pocket})
+
+
+def test_a_render_that_runs_out_of_card_memory_is_done_on_the_processor():
+    card, cpu = MagicMock(), MagicMock()
+    card.generate_audio.side_effect = _OUT_OF_MEMORY
+    cpu.generate_audio.return_value = b"audio"
+    worker, pocket = _worker(card, cpu)
+
+    with pocket:
+        assert worker["_run_synthesis"]("hi", "alba") == b"audio"
+
+    assert worker["_card"].device == "cpu" and "the card failed" in worker["_card"].note
+
+
+def test_any_other_failure_is_not_retried():
+    card = MagicMock()
+    card.generate_audio.side_effect = RuntimeError("bad text")
+    worker, pocket = _worker(card, MagicMock())
+
+    with pocket, pytest.raises(RuntimeError, match="bad text"):
+        worker["_run_synthesis"]("hi", "alba")
+
+    assert card.generate_audio.call_count == 1
+
+
+@pytest.mark.parametrize(("sent_first", "expected"), [(False, ["a", "b"]), (True, None)])
+def test_a_stream_starts_again_only_when_nothing_was_sent(sent_first, expected):
+    attempts = []
+
+    def render():
+        attempts.append(1)
+        if len(attempts) == 1:
+            if sent_first:
+                yield "a"
+            raise _OUT_OF_MEMORY
+        yield from ["a", "b"]
+
+    fall_back = MagicMock(return_value=True)
+    chunks = load_tts_device().streamed(render, fall_back)
+
+    if expected is None:
+        with pytest.raises(RuntimeError):
+            list(chunks)
+    else:
+        assert list(chunks) == expected
+    fall_back.assert_called_once()
+
+
+def test_the_startup_log_and_health_say_which_device_is_used() -> None:
+    source = render_template()
+
+    assert '"device": _card.device,' in source
+    assert '"device_note": _card.note,' in source
+    assert "loaded on %s" in source
+
+
+_MISMATCH = "Expected all tensors to be on the same device, but found at least two devices, cuda:0 and cpu!"
+
+
+def test_a_device_mismatch_is_not_a_failure_of_the_card_and_health_says_it():
+    card = MagicMock()
+    card.generate_audio.side_effect = RuntimeError(_MISMATCH)
+    worker = load_tts_worker_template(
+        {"_run_synthesis", "_compute_degraded_state"},
+        provide={"_to_wav_bytes": lambda audio, rate: audio, "_get_voice_state": lambda voice_id: "state"},
+    )
+    worker.update(_model=card)
+    worker["_card"].device = "cuda"
+
+    with pytest.raises(RuntimeError, match="same device"):
+        worker["_run_synthesis"]("hi", "alba")
+
+    assert card.generate_audio.call_count == 1 and worker["_card"].device == "cuda"
+    degraded, reason = worker["_compute_degraded_state"]()
+    assert degraded and "different devices" in reason and "cuda:0" not in reason
+
+
+def test_the_processor_s_model_is_read_again_and_nothing_of_the_card_s_is_left_when_memory_is_given_back():
+    card, cpu = MagicMock(), MagicMock(has_voice_cloning=False)
+    card.generate_audio.side_effect = RuntimeError("CUDA out of memory")
+    worker, pocket = _worker(card, cpu)
+    worker["_voice_cache"]["alba"] = "state on the card"
+    seen = []
+    worker["tts_device"].release_card = lambda: seen.append((worker["_model"] is cpu, dict(worker["_voice_cache"])))
+
+    with pocket:
+        worker["_run_synthesis"]("hi", "alba")
+
+    assert seen == [(True, {})]
+    assert worker["_voice_cloning_loaded"] is False
+
+
+def test_nothing_computed_on_the_processor_is_left_when_the_model_goes_back_to_the_card():
+    """A voice state made on one device fails on the other, so a move in either direction empties the cache."""
+    card, cpu = MagicMock(), MagicMock()
+    card.generate_audio.side_effect = _OUT_OF_MEMORY
+    worker, pocket = _worker(card, cpu)
+    torch = MagicMock()
+    torch.cuda.is_available.return_value = True
+    torch.cuda.mem_get_info.return_value = (8000 * 2**20, 0)
+    worker["tts_device"]._torch = lambda: torch
+
+    with pocket:
+        worker["_run_synthesis"]("hi", "alba")
+        worker["_voice_cache"]["alba"] = "state on the processor"
+        worker["_card"]._clock = lambda: float("inf")
+        worker["_card"].try_card_again(worker["_new_model"], worker["_adopt_model"])
+
+    assert worker["_card"].device == "cuda" and worker["_voice_cache"] == {}
+
+
+def test_a_state_computed_while_the_model_moved_is_not_used_afterwards():
+    worker = load_tts_worker_template({"_get_voice_state"})
+
+    def compute(_voice):
+        if model.get_state_for_audio_prompt.call_count == 1:
+            worker["_card"].generation += 2  # the model moved after this state was begun
+            return "state of the old device"
+        return "state of the new device"
+
+    model = MagicMock()
+    model.get_state_for_audio_prompt.side_effect = compute
+    worker["_model"] = model
+
+    worker["_get_voice_state"]("alba")
+
+    assert worker["_get_voice_state"]("alba") == "state of the new device"
+    assert worker["_get_voice_state"]("alba") == "state of the new device"
+    assert model.get_state_for_audio_prompt.call_count == 2
+
+
+def test_a_card_that_refuses_the_model_again_costs_one_load_and_keeps_the_current_one():
+    device, now, adopted = _device(), [1000.0], []
+    placement = device.Placement(2048, 300, clock=lambda: now[0])
+    placement.load(MagicMock)
+    placement.fall_back(RuntimeError("CUDA out of memory"), placement.generation, MagicMock, adopted.append)
+    model = MagicMock()
+    model.to.side_effect = _OUT_OF_MEMORY
+    load = MagicMock(return_value=model)
+
+    now[0] += 300
+    placement.try_card_again(load, adopted.append)
+
+    assert load.call_count == 1 and len(adopted) == 1 and placement.device == "cpu"
+
+
+def test_clone_voice_says_not_available_when_the_cloning_weights_are_not_loaded():
+    app = types.SimpleNamespace(post=lambda *_a, **_k: lambda route: route)
+    provide = {"app": app, "_model_loaded": True, "_hf_auth_ok": True, "_voice_cloning_loaded": False}
+    worker = load_tts_worker_template({"clone_voice"}, provide=provide)
+
+    with pytest.raises(worker["HTTPException"]) as refused:
+        asyncio.run(worker["clone_voice"]("hi", MagicMock()))
+
+    assert refused.value.status_code == 503
+
+
+def test_a_half_moved_model_is_dropped_before_the_card_s_memory_is_given_back():
+    device = _device()
+    loaded, alive = [], []
+
+    class _Model:
+        def to(self, where):
+            raise RuntimeError("CUDA out of memory")
+
+    def load():
+        model = _Model()
+        loaded.append(weakref.ref(model))
+        return model
+
+    device.release_card = lambda: alive.append(loaded[0]() is not None)
+
+    device.load_on_best_device(load, 2048)
+
+    assert alive == [False]
+
+
+@pytest.mark.parametrize(("rest", "waited", "device_after"), [(300, 299, "cpu"), (300, 300, "cuda"), (0, 9999, "cpu")])
+def test_the_card_is_tried_again_after_it_has_rested(rest, waited, device_after):
+    device, now, adopted = _device(), [1000.0], []
+    placement = device.Placement(2048, rest, clock=lambda: now[0])
+    placement.load(MagicMock)
+    placement.fall_back(RuntimeError("CUDA out of memory"), placement.generation, MagicMock, adopted.append)
+    assert placement.device == "cpu"
+
+    now[0] += waited
+    placement.try_card_again(MagicMock, adopted.append)
+
+    assert placement.device == device_after
+    assert len(adopted) == (2 if device_after == "cuda" else 1)

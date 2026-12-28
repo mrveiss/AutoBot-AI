@@ -34,7 +34,8 @@ ansible-playbook playbooks/deploy-full.yml --tags tts-worker
 |----------|---------|-------------|
 | `TTS_HOST` | `0.0.0.0` | Bind address |
 | `TTS_PORT` | `8083` | Listen port, rendered from `tts_port` in the tts-worker role, which is authoritative. 8082 is WSL2/Hyper-V reserved on the NPU host class (#3431, incident #3464). |
-| `TTS_DEVICE` | `cpu` | Inference device (`cpu`, `cuda`, `mps`) |
+| `TTS_GPU_MIN_FREE_MB` | `2048` | Free memory on the NVIDIA card needed before the model is loaded onto it; with less, or when the card fails, the worker runs on the processor (#13766). `/health` names the device |
+| `TTS_GPU_RETRY_SECONDS` | `300` | Seconds after leaving the card before it is tried again; 0 waits for a restart |
 | `TTS_MODELS_DIR` | `/var/lib/autobot/models/tts` | Model cache directory |
 | `HF_TOKEN` | *(unset)* | HuggingFace auth token — needed for the gated voice-cloning weights. Set via `vault_hf_token` in Ansible vault. |
 

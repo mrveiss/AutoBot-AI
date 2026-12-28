@@ -25,6 +25,7 @@ from typing import Optional
 
 import numpy as np
 import torch
+import tts_device
 import uvicorn
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -41,6 +42,11 @@ VOICES_DIR = Path(os.getenv("TTS_VOICES_DIR", "{{ tts_voices_dir }}"))
 MODELS_DIR = Path(os.getenv("TTS_MODELS_DIR", "{{ tts_models_dir }}"))
 # AudioSeal watermark on every synthesized sample (#23316); off unless the admin switch renders "true".
 TTS_WATERMARK = os.getenv("TTS_WATERMARK", "false").strip().lower() == "true"
+
+# Card or processor (#13766). Free card memory needed before the model moves there: the language model and speech
+# recognition share the card. The thread count is not set here: pocket-tts sets one thread when it is imported.
+TTS_GPU_MIN_FREE_MB = int(os.getenv("TTS_GPU_MIN_FREE_MB", "{{ tts_gpu_min_free_mb }}"))
+TTS_GPU_RETRY_SECONDS = int(os.getenv("TTS_GPU_RETRY_SECONDS", "{{ tts_gpu_retry_seconds }}"))  # 0: never again
 
 # Built-in Pocket TTS voices
 BUILTIN_VOICES = [
@@ -84,7 +90,8 @@ _STREAM_FIXED_SCALE = 0.5
 _model = None
 _model_loaded = False
 _model_error: Optional[str] = None
-_voice_cache: dict = {}  # voice_id -> voice_state
+_voice_cache: dict = {}  # voice_id -> (_card.generation it was computed in, voice_state)
+_card = tts_device.Placement(TTS_GPU_MIN_FREE_MB, TTS_GPU_RETRY_SECONDS)  # which device the model is on
 #: voice_id -> number of renders holding it (#23315). A render takes its voice before resolving it and releases it
 #: exactly once however it ends (done, failed, cancelled); a delete of a held voice is refused. One lock guards
 #: both sides, so no render can take a voice between a delete's check and the delete. It also serialises every
@@ -98,7 +105,8 @@ VOICE_IN_USE_CODE = "voice.in_use"
 # reported "healthy" with no signal. These globals let /health distinguish
 # "configured gated model loaded" from "fell back, HF auth failed".
 _hf_auth_ok: bool = True
-_hf_auth_error: Optional[str] = None
+#: What ``/health`` and a refusal say about a failed login; the error's own text stays in the log.
+HF_LOGIN_FAILED_REASON = "HuggingFace authentication failed: check the token; voice cloning may be unavailable"
 _voice_cloning_loaded: bool = True
 #: The repository the loaded weights came from; ``None`` until a model is loaded (#19734).
 _model_name: Optional[str] = None
@@ -124,42 +132,6 @@ app = FastAPI(title="AutoBot TTS Worker", version="2.0.0", lifespan=lifespan)
 HF_TOKEN: Optional[str] = os.getenv("HF_TOKEN") or os.getenv("HUGGING_FACE_HUB_TOKEN")
 
 
-def _check_cache_writable(models_dir: Path) -> None:
-    """Validate that the TTS model cache directory and its HF subdirs are writable.
-
-    pocket_tts catches PermissionError and re-raises with a misleading
-    'accept terms / hf auth login' message. This check surfaces the real
-    cause early so the operator sees the correct fix (#3466, #3471).
-    """
-    import getpass
-
-    try:
-        models_dir.mkdir(parents=True, exist_ok=True)
-    except PermissionError:
-        pass  # fall through to the access check below
-
-    # Check root dir plus the HuggingFace Hub cache subdirs where
-    # pocket_tts actually reads/writes model shards (#3471).
-    subdirs_to_check = [models_dir]
-    for subdir_name in ("hub", "xet"):
-        subdir = models_dir / subdir_name
-        if subdir.exists():
-            subdirs_to_check.append(subdir)
-
-    for check_path in subdirs_to_check:
-        if not os.access(check_path, os.W_OK):
-            user = getpass.getuser()
-            logger.error(
-                "TTS model cache directory %s is not writable by %s. "
-                "Run: sudo chown -R autobot-tts:autobot-tts %s  "
-                "Or re-run setup provisioning to fix automatically. (#3466)",
-                check_path,
-                user,
-                models_dir,
-            )
-            raise SystemExit(1)
-
-
 def _configure_hf_token() -> None:
     """Authenticate with HuggingFace Hub using HF_TOKEN when present.
 
@@ -167,7 +139,7 @@ def _configure_hf_token() -> None:
     automatically, but calling login() here logs a clear confirmation and
     ensures the token is active for all downstream hub calls (issue #3078).
     """
-    global _hf_auth_ok, _hf_auth_error
+    global _hf_auth_ok
     if HF_TOKEN:
         try:
             import huggingface_hub
@@ -175,11 +147,9 @@ def _configure_hf_token() -> None:
             huggingface_hub.login(token=HF_TOKEN, add_to_git_credential=False)
             logger.info("HuggingFace Hub authenticated via HF_TOKEN.")
             _hf_auth_ok = True
-            _hf_auth_error = None
         except Exception as exc:
             logger.error("HuggingFace Hub login failed: %s", exc)
             _hf_auth_ok = False
-            _hf_auth_error = str(exc)
     else:
         logger.info(
             "HF_TOKEN is not set: the model is downloaded without authentication, and without the gated "
@@ -196,37 +166,63 @@ def _loaded_model_name(model) -> str:
     return "/".join(source[len("hf://") :].split("/")[:2])
 
 
+def _new_model():
+    """A new model, on the processor."""
+    from pocket_tts import TTSModel
+
+    return TTSModel.load_model()
+
+
+def _adopt_model(model) -> None:
+    """Serve *model* from now on: what is known about the one before it is read again or dropped."""
+    global _model, _voice_cloning_loaded, _model_name
+    _model = model
+    # False when pocket_tts could not download the gated voice-cloning weights and took the public ones (#11718).
+    _voice_cloning_loaded = getattr(model, "has_voice_cloning", True)
+    _model_name = _loaded_model_name(model)
+    _voice_cache.clear()  # a state computed for another device cannot be used on this one
+
+
 def _load_model():
     """Load Pocket TTS model. Returns (success, error_msg)."""
-    global _model, _voice_cloning_loaded, _model_name
     try:
-        _check_cache_writable(MODELS_DIR)
-        from pocket_tts import TTSModel
-
+        tts_device.check_cache_writable(MODELS_DIR)
         VOICES_DIR.mkdir(parents=True, exist_ok=True)
         _configure_hf_token()
-        _model = TTSModel.load_model()
-        # has_voice_cloning is False when pocket_tts could not download the
-        # gated voice-cloning weights and fell back to the public ones (#11718).
-        _voice_cloning_loaded = getattr(_model, "has_voice_cloning", True)
-        _model_name = _loaded_model_name(_model)
+        _adopt_model(_card.load(_new_model))
         logger.info(
-            "Pocket TTS model %s loaded (sample_rate=%d, voice_cloning=%s)",
+            "Pocket TTS model %s loaded on %s (%s; sample_rate=%d, voice_cloning=%s)",
             _model_name,
+            _card.device,
+            _card.note or "the card",
             _model.sample_rate,
             _voice_cloning_loaded,
         )
         return True, None
     except Exception as e:
         logger.error("Failed to load Pocket TTS: %s", e)
-        return False, str(e)
+        return False, f"The speech model could not be loaded ({type(e).__name__}); see the worker's log"
 
 
 def _compute_degraded_state() -> tuple[bool, Optional[str]]:
-    """Return (engine_degraded, reason): a HuggingFace authentication that failed (#11718)."""
+    """Return (engine_degraded, reason): a failed HuggingFace login (#11718) or a device fault (#13766)."""
     if not _hf_auth_ok:
-        return True, f"HuggingFace authentication failed: {_hf_auth_error}"
+        return True, HF_LOGIN_FAILED_REASON
+    if _card.fault:
+        return True, f"Speech failed: {_card.fault}"
     return False, None
+
+
+def _card_fall_back():
+    """Try a rested card, and return how a failure of the render that starts now is handled."""
+    _card.try_card_again(_new_model, _adopt_model)
+    since = _card.generation
+    return lambda error: _card.fall_back(error, since, _new_model, _adopt_model)
+
+
+def _on_card_or_cpu(render):
+    """``render()``, once more on the processor when the card failed or ran out of memory."""
+    return tts_device.rendered(render, _card_fall_back())
 
 
 class VoiceNotFound(ValueError):
@@ -235,18 +231,21 @@ class VoiceNotFound(ValueError):
 
 def _get_voice_state(voice_id: str):
     """Get voice state, using cache for repeated calls."""
-    if voice_id in _voice_cache:
-        return _voice_cache[voice_id]
+    generation = _card.generation  # read before the model, so a move from here on makes the entry unusable
+    cached = _voice_cache.get(voice_id)
+    if cached and cached[0] == generation:
+        return cached[1]
 
+    model = _model
     if voice_id in BUILTIN_VOICES:
-        state = _model.get_state_for_audio_prompt(voice_id)
+        state = model.get_state_for_audio_prompt(voice_id)
     else:
         sf_path = VOICES_DIR / f"{voice_id}.safetensors"
         if not sf_path.exists():
             raise VoiceNotFound(f"Voice profile not found: {voice_id}")
-        state = _model.get_state_for_audio_prompt(str(sf_path))
+        state = model.get_state_for_audio_prompt(str(sf_path))
 
-    _voice_cache[voice_id] = state
+    _voice_cache[voice_id] = (generation, state)
     return state
 
 
@@ -257,7 +256,7 @@ def _prewarm_default_voice() -> None:
     block worker startup or mark the model unhealthy.
     """
     try:
-        _get_voice_state(DEFAULT_VOICE)
+        _on_card_or_cpu(lambda: _get_voice_state(DEFAULT_VOICE))
         logger.info("Pre-warmed default voice state: %s", DEFAULT_VOICE)
     except Exception as e:
         logger.warning("Failed to pre-warm default voice %s: %s", DEFAULT_VOICE, e)
@@ -344,7 +343,7 @@ def _to_wav_bytes(audio_tensor, sample_rate: int, fixed_scale: Optional[float] =
     """
     import soundfile as sf
 
-    audio_np = audio_tensor.numpy().astype(np.float32)
+    audio_np = tts_device.on_host(audio_tensor).numpy().astype(np.float32)
     if audio_np.ndim > 1:
         audio_np = audio_np.squeeze()
     if fixed_scale is None:
@@ -381,15 +380,19 @@ def _resolve_leased(voice_id: str):
     """Resolve (and cache) *voice_id* while holding it, so no delete can land between the load and the cache
     write and leave a deleted voice's state cached (#23315)."""
     with _voice_lease(voice_id):
-        return _get_voice_state(voice_id)
+        return _on_card_or_cpu(lambda: _get_voice_state(voice_id))
 
 
 def _run_synthesis(text: str, voice_id: str) -> bytes:
     """Synchronous TTS synthesis with voice profile; the voice is leased for the render (#23315)."""
-    with _voice_lease(voice_id):
-        voice_state = _get_voice_state(voice_id)
-        audio = _model.generate_audio(voice_state, text)
-    return _to_wav_bytes(audio, _model.sample_rate)
+
+    def render() -> bytes:
+        with _voice_lease(voice_id):
+            voice_state = _get_voice_state(voice_id)
+            audio = _model.generate_audio(voice_state, text)
+        return _to_wav_bytes(audio, _model.sample_rate)
+
+    return _on_card_or_cpu(render)
 
 
 def _run_synthesis_stream(text: str, voice_id: str, cancel_flag: "threading.Event | None" = None):
@@ -411,6 +414,11 @@ def _run_synthesis_stream(text: str, voice_id: str, cancel_flag: "threading.Even
     away) instead of running to the end of the abandoned utterance while
     holding the model lock (#12501).
     """
+    yield from tts_device.streamed(lambda: _render_stream(text, voice_id, cancel_flag), _card_fall_back())
+
+
+def _render_stream(text: str, voice_id: str, cancel_flag: "threading.Event | None"):
+    """One attempt at the stream of ``_run_synthesis_stream``, on the model's current device."""
     with _voice_lease(voice_id):  # released when the generator ends, fails or is closed (#23315)
         voice_state = _get_voice_state(voice_id)
         frames = _model.generate_audio_stream(voice_state, text)
@@ -536,7 +544,8 @@ def _run_create_voice(name: str, audio_path: str, consent: "dict | None" = None)
 
     _read_reference(audio_path)
     vid = str(uuid.uuid4())[:8]
-    voice_state = _model.get_state_for_audio_prompt(audio_path)
+    generation = _card.generation
+    voice_state = _on_card_or_cpu(lambda: _model.get_state_for_audio_prompt(audio_path))
     sf_path = VOICES_DIR / f"{vid}.safetensors"
     export_model_state(voice_state, str(sf_path))
 
@@ -549,7 +558,7 @@ def _run_create_voice(name: str, audio_path: str, consent: "dict | None" = None)
             "consent": consent,
         }
         _save_metadata(meta)
-    _voice_cache[vid] = voice_state
+    _voice_cache[vid] = (generation, voice_state)  # if the model moved since, it is read from the file instead
     logger.info("Voice profile created: %s (%s)", name, vid)
     return vid
 
@@ -563,9 +572,12 @@ def _run_clone_synthesis(text: str, audio_path: str) -> bytes:
     the endpoint for a reusable voice.
     """
     _read_reference(audio_path)
-    voice_state = _model.get_state_for_audio_prompt(audio_path)
-    audio = _model.generate_audio(voice_state, text)
-    return _to_wav_bytes(audio, _model.sample_rate)
+
+    def render() -> bytes:
+        voice_state = _model.get_state_for_audio_prompt(audio_path)
+        return _to_wav_bytes(_model.generate_audio(voice_state, text), _model.sample_rate)
+
+    return _on_card_or_cpu(render)
 
 
 @app.get("/health")
@@ -586,6 +598,8 @@ async def health() -> JSONResponse:
         "model_loaded": _model_loaded,
         "model": _model_name,
         "voice_cloning": _voice_cloning_loaded,
+        "device": _card.device,
+        "device_note": _card.note,
         "sample_rate": _model.sample_rate if _model else 0,
         "engine_degraded": engine_degraded,
         "degraded_reason": degraded_reason,
@@ -606,8 +620,8 @@ async def synthesize(
     loop = asyncio.get_event_loop()
     try:
         wav = await loop.run_in_executor(None, _run_synthesis, text, voice_id)
-    except ValueError as e:
-        raise HTTPException(404, detail=str(e)) from e
+    except VoiceNotFound as e:
+        raise HTTPException(404, detail="Voice profile not found") from e
     except Exception as e:
         logger.error("Synthesis error: %s", e)
         # Type only: the text of a voice-state load failure names the worker's voices directory (#18477).
@@ -688,8 +702,11 @@ async def synthesize_stream(
         # Leased, so a delete cannot interleave with the cache write (#23315). A delete after this returns and
         # before the stream's own lease is taken still ends the stream early, as an unknown voice did before.
         await loop.run_in_executor(None, _resolve_leased, voice_id)
-    except ValueError as e:
-        raise HTTPException(404, detail=str(e)) from e
+    except VoiceNotFound as e:
+        raise HTTPException(404, detail="Voice profile not found") from e
+    except Exception as e:
+        logger.error("Voice could not be prepared: %s", e)
+        raise HTTPException(500, detail=f"Synthesis failed: {type(e).__name__}") from e
 
     terminal = stream_end == "1"
     return StreamingResponse(
@@ -712,12 +729,13 @@ async def clone_voice(
     """
     if not _model_loaded:
         raise HTTPException(503, detail=f"Model not ready: {_model_error}")
-    degraded, reason = _compute_degraded_state()
-    if degraded:
+    if not _hf_auth_ok:
         # The public fallback weights cannot reproduce the reference
         # speaker — they would return audio in some *other* voice rather
         # than fail, so say so instead of shipping the wrong voice.
-        raise HTTPException(503, detail=reason or "Voice cloning unavailable")
+        raise HTTPException(503, detail=HF_LOGIN_FAILED_REASON)
+    if not _voice_cloning_loaded:  # the model in use has only the public weights
+        raise HTTPException(503, detail="Voice cloning is not available: its model weights are not loaded")
     import tempfile
 
     audio_bytes = await reference_audio.read()

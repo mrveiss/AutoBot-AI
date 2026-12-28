@@ -31,18 +31,20 @@ def test_a_token_logs_in_and_records_auth_ok(caplog):
         worker = _configure_hf_token("hf_testtoken123", hub)
 
     hub.login.assert_called_once_with(token="hf_testtoken123", add_to_git_credential=False)
-    assert (worker["_hf_auth_ok"], worker["_hf_auth_error"]) == (True, None)
+    assert worker["_hf_auth_ok"] is True
     assert "HuggingFace Hub authenticated" in caplog.text
 
 
-def test_a_failed_login_records_the_reason():
+def test_a_failed_login_is_recorded_and_its_text_only_logged(caplog):
     hub = MagicMock()
     hub.login.side_effect = RuntimeError("Invalid user token")
 
-    worker = _configure_hf_token("hf_bad", hub)
+    with caplog.at_level(logging.ERROR, logger="tts-worker"):
+        worker = _configure_hf_token("hf_bad", hub)
 
     assert worker["_hf_auth_ok"] is False
-    assert "Invalid user token" in worker["_hf_auth_error"]
+    assert "Invalid user token" in caplog.text
+    assert "Invalid user token" not in str({k: v for k, v in worker.items() if k.startswith("_hf")})
 
 
 @pytest.mark.parametrize("token", [None, ""], ids=["unset", "empty"])
@@ -56,10 +58,10 @@ def test_no_token_does_not_log_in_and_is_not_a_failure(token, caplog):
     assert "HF_TOKEN is not set" in caplog.text
 
 
-def test_a_login_that_swallows_the_failure_makes_the_check_fail(monkeypatch):
+def test_a_login_that_swallows_the_failure_makes_the_check_fail(monkeypatch, caplog):
     """#21363: the check above, run against an edited template, does not pass."""
     edited = loader_with_edit("            _hf_auth_ok = False\n", "            _hf_auth_ok = True\n")
     monkeypatch.setitem(globals(), "load_tts_worker_template", edited)
 
     with pytest.raises(AssertionError):
-        test_a_failed_login_records_the_reason()
+        test_a_failed_login_is_recorded_and_its_text_only_logged(caplog)
