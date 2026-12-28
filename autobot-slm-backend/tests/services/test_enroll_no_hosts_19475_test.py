@@ -111,10 +111,12 @@ def _enroll(deployment, monkeypatch, tmp_path, output: str):
         extra_data={"ssh_password": "stored-secret"},  # pragma: allowlist secret
     )
     db = MagicMock()
-    db.commit = AsyncMock()
+    db.commit = db.refresh = AsyncMock()
     db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: node))
     svc = _runner(deployment, monkeypatch, tmp_path, output)
     (tmp_path / "playbooks").mkdir()
+    (tmp_path / "inventory" / "group_vars").mkdir(parents=True)  # the enrollment links it (#24074)
+    (tmp_path / "inventory" / "group_vars" / "all.yml").write_text("---\n", encoding="utf-8")
     (tmp_path / deployment._ENROLLMENT_PLAYBOOK).write_text("---\n", encoding="utf-8")
     monkeypatch.setattr(svc, "_get_slm_public_key", AsyncMock(return_value="ssh-rsa AAAA k"))
     monkeypatch.setattr(svc, "_find_ansible_playbook", lambda: "ansible-playbook")

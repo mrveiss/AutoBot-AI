@@ -31,7 +31,18 @@ _ROOT = repo_root()
 #: Shell, env and YAML files share the ``#`` comment syntax; the helper selects it by suffix.
 _HASH_COMMENT_FILE = "x.sh"
 _ENUM_FILE = "autobot-backend/user_management/config.py"
-_PATTERNS = ("*.md", "*.env*", "*.yml", "*.yaml", "*.j2", "*.sh", "*.json", "Dockerfile*")
+_PATTERNS = (
+    "*.md",
+    "*.env*",
+    "*.yml",
+    "*.yaml",
+    "*.j2",
+    "*.sh",
+    "*.json",
+    "Dockerfile*",
+    "**/Dockerfile*",
+    "*.Dockerfile",
+)
 #: Historical records describe what was true then; they are not instructions.
 _HISTORY = ("CHANGELOG.md", "changelog/", "docs/reports/", "docs/superpowers/plans/", "docs/archive/")
 #: The tenancy values the docs used before #10636 retired the single-user mode.
@@ -101,6 +112,14 @@ def test_no_doc_or_deployment_file_sets_tenancy_through_the_wrong_variable() -> 
     findings = {p: misassignments(t, modes, p.endswith(".md")) for p, t in texts.items()}
     bad = [f"{p}:{hit}" for p, hits in findings.items() for hit in hits]
     assert not bad, "tenancy is AUTOBOT_USER_MODE=single_company|multi_company|provider:\n" + "\n".join(bad)
+
+
+def test_every_tracked_dockerfile_is_swept() -> None:
+    """#23863: a bare ``Dockerfile*`` matches at the repository root only; ``**/`` matches below it."""
+    root = _ROOT
+    names = {rel: rel.rsplit("/", 1)[-1] for rel in tracked_paths(root)}
+    dockerfiles = {rel for rel, name in names.items() if name.startswith("Dockerfile") or name.endswith(".Dockerfile")}
+    assert dockerfiles and dockerfiles <= set(REACH.examined(root))
 
 
 def test_the_enum_is_read_not_assumed() -> None:
