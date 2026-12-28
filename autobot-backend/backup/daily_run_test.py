@@ -184,3 +184,39 @@ async def test_without_redis_no_worker_makes_one_and_the_last_run_is_not_known(m
     backup.assert_not_awaited()
     with pytest.raises(ConnectionError):
         await daily_run.read_last_run()
+
+
+async def _workers_start(due: datetime, backup) -> None:
+    await _within(5, *(daily_run.make_up_missed_backup(due, backup, _lease(name)) for name in "ab"))
+
+
+async def test_a_missed_backup_is_made_up_by_one_worker_when_they_start(redis) -> None:
+    """The backend was down, or restarting, when it was due: the record names the one of the night before."""
+    due, backup = _now(), AsyncMock(return_value=_DONE)
+    await daily_run.make_daily_backup(due - timedelta(days=1) + timedelta(seconds=5), backup, _lease("a"))
+    backup.reset_mock()
+
+    await _workers_start(due, backup)
+
+    backup.assert_awaited_once()
+    assert (await daily_run.read_last_run())["due"] == due.isoformat()
+
+
+async def test_a_start_after_a_night_with_a_backup_makes_none(redis) -> None:
+    due, backup = _now(), AsyncMock(return_value=_DONE)
+    await daily_run.make_daily_backup(due, backup, _lease("a"))
+    backup.reset_mock()
+
+    await _workers_start(due, backup)
+    await _workers_start(due - timedelta(hours=3), backup)  # the scheduled hour was changed since
+
+    backup.assert_not_awaited()
+
+
+async def test_a_system_that_never_made_one_makes_none_when_it_starts(redis) -> None:
+    backup = AsyncMock(return_value=_DONE)
+
+    await _workers_start(_now(), backup)
+
+    backup.assert_not_awaited()
+    assert await daily_run.read_last_run() == {}

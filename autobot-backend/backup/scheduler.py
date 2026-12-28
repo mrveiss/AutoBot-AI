@@ -6,7 +6,8 @@
 
 Runs a background asyncio task in every backend worker that wakes once per day at the
 configured UTC hour. One of the workers then calls KnowledgeBase.create_backup(), and
-all of them report its result (backup/daily_run.py, #24082).  Referenced in:
+all of them report its result (backup/daily_run.py, #24082). A backup that was due while no
+worker ran is made up when the workers start (#24088).  Referenced in:
   - initialization/lifespan.py::_init_backup_scheduler
   - api/system.py::get_backup_status
   - services/scheduler_registry.py (registry entry)
@@ -23,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
-from backup.daily_run import make_daily_backup, read_last_run
+from backup.daily_run import make_daily_backup, make_up_missed_backup, read_last_run
 
 logger = get_logger(__name__)
 
@@ -101,6 +102,7 @@ class BackupScheduler:
 
     async def _loop(self) -> None:
         due = _next_run(datetime.now(tz=timezone.utc), self._schedule_hour)
+        await make_up_missed_backup(due - timedelta(days=1), self._run_backup)
         while self._running:
             seconds_until = max((due - datetime.now(tz=timezone.utc)).total_seconds(), 1.0)
             logger.debug("BackupScheduler sleeping %.0f s until %02d:00 UTC", seconds_until, self._schedule_hour)

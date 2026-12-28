@@ -37,6 +37,18 @@ def last_run(monkeypatch) -> dict:
     return record
 
 
+@pytest.fixture(autouse=True)
+def made_up(monkeypatch) -> list[datetime]:
+    """The moments whose backup the loop asked to be made up at its start."""
+    asked: list[datetime] = []
+
+    async def _make_up(due: datetime, backup) -> None:
+        asked.append(due)
+
+    monkeypatch.setattr(module, "make_up_missed_backup", _make_up)
+    return asked
+
+
 @pytest.mark.parametrize(
     "now, expected",
     [
@@ -57,7 +69,7 @@ class _LastDayOfTheMonth(datetime):
         return _utc(2026, 12, 31, 2, 0, 7)
 
 
-async def test_the_loop_and_the_status_work_on_the_last_day_of_a_month(monkeypatch) -> None:
+async def test_the_loop_and_the_status_work_on_the_last_day_of_a_month(monkeypatch, made_up) -> None:
     waits: list[float] = []
     made: list[datetime] = []
     ran = asyncio.Event()
@@ -84,6 +96,7 @@ async def test_the_loop_and_the_status_work_on_the_last_day_of_a_month(monkeypat
     await scheduler.stop()
     assert waits == [24 * 3600 - 7, 48 * 3600 - 7]  # until the next run, and until the one after it
     assert made == [_utc(2027, 1, 1, 2)]
+    assert made_up == [_utc(2026, 12, 31, 2)]  # once, at the start: the one that was due last
     assert (await scheduler.get_status())["status"] == "stopped"
 
 

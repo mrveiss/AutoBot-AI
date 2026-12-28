@@ -43,13 +43,14 @@ async def read_last_run() -> Dict[str, Any]:
     return json.loads(decode_redis_value(raw)) if raw else {}
 
 
-async def _is_made(due: datetime) -> bool:
-    return (await read_last_run()).get("due") == due.isoformat()
+def _covers(last_run: Dict[str, Any], due: datetime) -> bool:
+    """Whether *last_run* is the backup due at *due*, or one that was due later (the hour can be changed)."""
+    return bool(last_run) and datetime.fromisoformat(last_run["due"]) >= due
 
 
 async def _make_and_record(due: datetime, backup: Backup) -> None:
     """Under the lease. A failed backup is recorded too: the next one is due a day later."""
-    if await _is_made(due):  # by a worker that let go of the lease just before this one got it
+    if _covers(await read_last_run(), due):  # by a worker that let go of the lease just before this one got it
         return
     result = await backup()
     if asyncio.current_task().cancelling():  # a backup that is cut off can end as a failed one: leave it to the others
@@ -61,13 +62,19 @@ async def _make_and_record(due: datetime, backup: Backup) -> None:
         logger.error("The knowledge backup due at %s ended, but could not be recorded: %s", record["due"], exc)
 
 
-async def make_daily_backup(due: datetime, backup: Backup, lease: LeaderLease | None = None) -> None:
-    """See that the backup due at *due* is made by one worker. Returns once it is, or after a day."""
+async def make_daily_backup(
+    due: datetime, backup: Backup, lease: LeaderLease | None = None, *, make_the_first: bool = True
+) -> None:
+    """See that the backup due at *due* is made by one worker. Returns once it is, or after a day.
+
+    Without *make_the_first*, nothing is done on a system that has never made a daily backup.
+    """
     lease = lease or LeaderLease(LEASE_KEY, database=_DATABASE, label="Daily knowledge backup")
     until = due + timedelta(days=1)
     while datetime.now(tz=timezone.utc) < until:
         try:
-            if await _is_made(due):
+            last_run = await read_last_run()
+            if _covers(last_run, due) or not (last_run or make_the_first):
                 return
             if await lease.hold_or_refresh():
                 await lease.run_while_held(lambda: _make_and_record(due, backup))
@@ -76,3 +83,11 @@ async def make_daily_backup(due: datetime, backup: Backup, lease: LeaderLease | 
             logger.warning("The knowledge backup due at %s is not made yet: %s", due.isoformat(), exc)
         await asyncio.sleep(lease.poll_s)
     logger.error("No worker made the knowledge backup that was due at %s", due.isoformat())
+
+
+async def make_up_missed_backup(due: datetime, backup: Backup, lease: LeaderLease | None = None) -> None:
+    """When a worker starts: the same for the backup that was due last, which may have found no worker (#24088).
+
+    The first daily backup of a system is left to its hour: a new install has nothing to make up.
+    """
+    await make_daily_backup(due, backup, lease, make_the_first=False)
