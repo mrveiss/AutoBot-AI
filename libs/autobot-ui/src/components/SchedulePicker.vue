@@ -23,6 +23,7 @@ import { useSchedulePreview, type PreviewError } from '../composables/useSchedul
 import { useScheduleFields } from '../composables/useScheduleFields'
 import { useScheduleMessages } from '../composables/useScheduleMessages'
 import { useScheduleState } from '../composables/useScheduleState'
+import BaseSegmented from './BaseSegmented.vue'
 import ScheduleTimeField from './ScheduleTimeField.vue'
 
 const props = withDefaults(
@@ -65,6 +66,7 @@ const zones = computed(() =>
   props.timezones?.length ? [...props.timezones] : listZones(props.defaultTimezone, props.companyTimezone ?? '', timezone.value),
 )
 const { minutes, hourly, daily, weekly, monthly, once, windowOn, hourOf, setHour, onMinuteDay, onWeekDay, monthlyMode, onDay, onNth } = useScheduleFields(rule)
+const MONTHLY_MODES = ['day', 'lastDay', 'nth'] as const
 const nthKey = (n: number) => (n === -1 ? 'last' : String(n))
 
 const zoneLabel = computed(() =>
@@ -83,6 +85,14 @@ const { errorText, previewNote } = useScheduleMessages(t, error, pv)
 const gated = computed(() => pv.available.value !== true)
 watch(() => pv.available.value === true, (v) => emit('update:previewAvailable', v), { immediate: true })
 
+// A gated choice stays selectable while it is the saved one.
+const repeatOptions = computed(() => REPEATS.map((value) => ({
+  value, label: t(`schedule.repeat.${value}`), disabled: gated.value && value === 'once' && rule.value?.repeat !== 'once',
+})))
+const monthlyOptions = computed(() => MONTHLY_MODES.map((value) => ({
+  value, label: t(`schedule.monthly.${value}`), disabled: gated.value && value !== 'day' && monthlyMode.value !== value,
+})))
+
 const dayName = (d: Weekday, style: 'long' | 'short') => weekdayName(d, props.locale, style)
 const fmtRun = createDateFormatter({
   locale: () => props.locale,
@@ -96,12 +106,7 @@ const fmtRun = createDateFormatter({
 
     <div class="aui-sched__row">
       <span :id="`${uid}-rep`" class="aui-sched__label">{{ t('schedule.repeats') }}</span>
-      <div class="aui-seg" role="radiogroup" :aria-labelledby="`${uid}-rep`">
-        <label v-for="r in REPEATS" :key="r" class="aui-seg__item" :class="{ 'is-on': rule?.repeat === r }">
-          <input data-slot="schedule-segment" class="aui-seg__input" type="radio" :name="`${uid}-repeat`" :value="r" :checked="rule?.repeat === r" :disabled="gated && r === 'once' && rule?.repeat !== 'once'" @change="choose(r)" />
-          <span>{{ t(`schedule.repeat.${r}`) }}</span>
-        </label>
-      </div>
+      <BaseSegmented :aria-labelledby="`${uid}-rep`" :model-value="rule?.repeat" :options="repeatOptions" @update:model-value="choose" />
     </div>
 
     <p v-if="gated" class="aui-sched__note">{{ t('schedule.gatedNote') }}</p>
@@ -169,12 +174,7 @@ const fmtRun = createDateFormatter({
     <template v-if="monthly">
       <div class="aui-sched__row">
         <span :id="`${uid}-mm`" class="aui-sched__label">{{ t('schedule.monthly.which') }}</span>
-        <div class="aui-seg" role="radiogroup" :aria-labelledby="`${uid}-mm`">
-          <label v-for="m in (['day', 'lastDay', 'nth'] as const)" :key="m" class="aui-seg__item" :class="{ 'is-on': monthlyMode === m }">
-            <input data-slot="schedule-segment" class="aui-seg__input" type="radio" :name="`${uid}-mmode`" :value="m" :checked="monthlyMode === m" :disabled="gated && m !== 'day' && monthlyMode !== m" @change="monthlyMode = m" />
-            <span>{{ t(`schedule.monthly.${m}`) }}</span>
-          </label>
-        </div>
+        <BaseSegmented v-model="monthlyMode" :aria-labelledby="`${uid}-mm`" :options="monthlyOptions" />
       </div>
       <div v-if="onDay" class="aui-sched__row">
         <label :for="`${uid}-mday`">{{ t('schedule.monthly.onDay') }}</label>
@@ -297,32 +297,11 @@ const fmtRun = createDateFormatter({
   padding-inline-start: var(--aui-space-5);
   font-family: var(--aui-font-mono);
 }
-.aui-seg {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--aui-space-1);
-}
-.aui-seg__item {
-  position: relative;
-  padding: var(--aui-space-1) var(--aui-space-3);
-  border: 1px solid var(--aui-color-border-strong);
-  border-radius: var(--aui-radius-md);
-  background: var(--aui-color-surface);
-  cursor: pointer;
-}
-.aui-seg__item.is-on,
 .aui-chip.is-on {
   border-color: var(--aui-color-primary);
   background: var(--aui-color-primary);
   color: var(--aui-color-primary-contrast);
 }
-.aui-seg__input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-.aui-seg__item:focus-within,
 .aui-chip:focus-visible,
 .aui-field:focus-visible,
 .aui-link:focus-visible {
