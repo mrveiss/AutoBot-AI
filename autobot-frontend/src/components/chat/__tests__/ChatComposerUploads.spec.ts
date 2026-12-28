@@ -42,6 +42,18 @@ describe('ChatComposerUploads', () => {
     w.unmount()
   })
 
+  it('names a refused file and its reason, with no Retry and no progress, and can be dismissed (#22202)', async () => {
+    const w = render({ uploads: [upload({ phase: 'failed', refused: true, error: 'Failed · over 10 MB' })] })
+    const row = w.get('[data-testid="composer-upload"]')
+    expect(row.text()).toContain('a.csv')
+    expect(row.text()).toContain('Failed · over 10 MB')
+    expect(row.findAll('button')).toHaveLength(1)
+    expect(row.find(`[aria-label="${en.chat.input.retryUpload}"]`).exists()).toBe(false)
+    await row.get('[aria-label="Remove a.csv"]').trigger('click')
+    expect(w.emitted('dismiss')).toEqual([['u1']])
+    w.unmount()
+  })
+
   it('offers a named Cancel only while the upload is cancellable', async () => {
     const w = render({ uploads: [upload()], isCancellable: () => true })
     const cancel = w.get('[aria-label="Cancel upload of a.csv"]')

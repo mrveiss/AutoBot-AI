@@ -95,6 +95,12 @@ export type { TimelineItem, TimelineStatus, TimelineLabels } from './src/compone
 
 export { default as BaseFormField } from './src/components/BaseFormField.vue'
 
+// The one place to drop or pick files (#22365); it checks and emits, the caller uploads.
+export { default as BaseDropZone } from './src/components/BaseDropZone.vue'
+export type { DropZoneVariant } from './src/components/BaseDropZone.vue'
+export { useFileDrop, matchesAccept } from './src/composables/useFileDrop'
+export type { FileRefusal, FileRefusalReason, UseFileDropOptions } from './src/composables/useFileDrop'
+
 // Page title row and trail (#17563).
 export { default as PageHeader } from './src/components/PageHeader.vue'
 export { default as Breadcrumb } from './src/components/Breadcrumb.vue'

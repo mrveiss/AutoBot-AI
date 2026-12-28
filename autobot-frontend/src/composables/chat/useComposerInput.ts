@@ -41,6 +41,8 @@ export function useComposerInput(deps: ComposerInputDeps) {
   const slash = useSlashCommands(messageText)
 
   const characterCount = computed(() => messageText.value.length)
+  /** Nothing is cut (#22202): past the limit the counter says by how much, and the draft can't be sent. */
+  const isOverLimit = computed(() => characterCount.value > MAX_CHARACTERS)
   const isNearLimit = computed(() => characterCount.value > MAX_CHARACTERS * NEAR_LIMIT_RATIO)
   const isTypingIndicatorVisible = computed(() => messageText.value.length > 0 && isInputFocused.value)
 
@@ -86,10 +88,6 @@ export function useComposerInput(deps: ComposerInputDeps) {
 
   function handleInput(event: Event): void {
     const target = event.target as HTMLTextAreaElement
-    if (target.value.length > MAX_CHARACTERS) {
-      target.value = target.value.slice(0, MAX_CHARACTERS)
-      messageText.value = target.value
-    }
     autoResize(target)
     slash.onInput()
   }
@@ -99,7 +97,7 @@ export function useComposerInput(deps: ComposerInputDeps) {
   }
 
   return {
-    isInputFocused, characterCount, isNearLimit, isTypingIndicatorVisible,
+    isInputFocused, characterCount, isNearLimit, isOverLimit, isTypingIndicatorVisible,
     slashSuggestions: slash.suggestions, showSlashDropdown: slash.showDropdown,
     slashSelectedIndex: slash.selectedIndex, setSlashIndex: slash.setSelectedIndex, fetchPresets: slash.fetchPresets,
     applySlashPreset, handleKeydown, handleInput, focusInput,

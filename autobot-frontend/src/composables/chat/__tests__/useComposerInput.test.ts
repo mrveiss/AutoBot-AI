@@ -5,7 +5,7 @@
 /**
  * Behaviour parity for the composer's text box, moved out of ChatInput.vue (#18243): Enter sends and
  * Shift+Enter breaks the line, the slash dropdown owns the arrow, Escape, Tab and Enter keys while it is
- * open, and the draft is cut at the character limit.
+ * open, and a draft over the character limit is kept whole and flagged (#22202).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
@@ -136,13 +136,16 @@ describe('slash dropdown keys while it is open', () => {
 })
 
 describe('input handling', () => {
-  it('cuts the draft at the character limit and tells the slash detector', () => {
+  it('keeps a draft over the character limit whole, flags it and tells the slash detector', () => {
     const { api, messageText } = setup()
     const target = document.createElement('textarea')
-    target.value = 'x'.repeat(MAX_CHARACTERS + 25)
+    messageText.value = 'x'.repeat(MAX_CHARACTERS)
+    expect(api.isOverLimit.value).toBe(false)
+    messageText.value = target.value = 'x'.repeat(MAX_CHARACTERS + 25)
     api.handleInput({ target } as unknown as Event)
-    expect(target.value).toHaveLength(MAX_CHARACTERS)
-    expect(messageText.value).toHaveLength(MAX_CHARACTERS)
+    expect(target.value).toHaveLength(MAX_CHARACTERS + 25)
+    expect(messageText.value).toHaveLength(MAX_CHARACTERS + 25)
+    expect(api.isOverLimit.value).toBe(true)
     expect(fns.onInput).toHaveBeenCalledTimes(1)
   })
 

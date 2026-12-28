@@ -20,6 +20,7 @@ const m = vi.hoisted(() => ({
   createNewSession: vi.fn(),
   store: {
     currentSessionId: 'sess-1' as string | null,
+    isTyping: false,
     unlisted: '', // an open-chat id the list lacks (#23167: a company chat restored on /chat)
     sessions: [] as { id: string }[], // read by expectDraftAdoption when a send starts with no listed chat
     get currentSession() {
@@ -45,6 +46,7 @@ vi.mock('../useChatKnowledge', async (importOriginal) => {
 })
 
 import { useComposerSend } from '../useComposerSend'
+import { MAX_CHARACTERS } from '../useComposerInput'
 import { cancelDraftAdoption, resetChatKnowledgeState, useChatKnowledge } from '../useChatKnowledge'
 
 interface Harness {
@@ -99,6 +101,7 @@ beforeEach(() => {
   m.reasoning.value = 'auto'
   m.store.currentSessionId = 'sess-1'
   m.store.unlisted = ''
+  m.store.isTyping = false
   m.createNewSession.mockImplementation(async () => (m.store.currentSessionId = 'sess-new'))
   resetChatKnowledgeState()
 })
@@ -112,6 +115,21 @@ describe('canSend', () => {
     h1.text.value = 'x'
     h1.recording.value = true
     expect(h1.api.canSend.value).toBe(false)
+  })
+})
+
+describe('canSend at the limit and while a reply streams (#22202)', () => {
+  it('is false for a draft over the character limit', () => {
+    const h1 = setup(false)
+    h1.text.value = 'x'.repeat(MAX_CHARACTERS)
+    expect(h1.api.canSend.value).toBe(true)
+    h1.text.value += 'x'
+    expect(h1.api.canSend.value).toBe(false)
+  })
+
+  it('is false while a reply streams', () => {
+    m.store.isTyping = true
+    expect(setup(false).api.canSend.value).toBe(false)
   })
 })
 
@@ -201,6 +219,19 @@ describe('sendMessage, normal route', () => {
     expect(h1.text.value).toBe('hello')
     expect(h1.files.value).toEqual([file])
     expect(h1.api.isSending.value).toBe(false)
+  })
+})
+
+describe('a failed send while the next message is being written', () => {
+  it('puts the text back ahead of the new draft', async () => {
+    let fail!: (e: Error) => void
+    m.sendMessage.mockReturnValue(new Promise((_, reject) => { fail = reject }))
+    const h1 = setup(false)
+    const sending = h1.api.sendMessage()
+    h1.text.value = 'next'
+    fail(new Error('offline'))
+    await sending
+    expect(h1.text.value).toBe('hello\nnext')
   })
 })
 

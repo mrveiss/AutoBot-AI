@@ -10,12 +10,12 @@ import { createI18n } from 'vue-i18n'
 import { ref } from 'vue'
 import en from '@/i18n/locales/en.json'
 
-const m = vi.hoisted(() => ({ sendMessage: vi.fn(), toggleOverseer: vi.fn() }))
+const m = vi.hoisted(() => ({ sendMessage: vi.fn(), toggleOverseer: vi.fn(), stop: vi.fn() }))
 
 vi.mock('@/models/controllers', () => ({ useChatController: () => ({ sendMessage: m.sendMessage }) }))
 vi.mock('@/composables/useVoiceOutput', () => ({ useVoiceOutput: () => ({ unlockAudio: vi.fn() }) }))
 vi.mock('@/composables/usePreferences', () => ({ usePreferences: () => ({ reasoningEffort: { value: 'auto' } }) }))
-vi.mock('@/composables/useStopGeneration', () => ({ useStopGeneration: () => ({ stopping: ref(false), failed: ref(false), stop: vi.fn() }) }))
+vi.mock('@/composables/useStopGeneration', () => ({ useStopGeneration: () => ({ stopping: ref(false), failed: ref(false), stop: m.stop }) }))
 vi.mock('@/composables/useSlashCommands', async () => {
   const { ref: r, computed } = await import('vue')
   const noop = vi.fn()
@@ -44,6 +44,7 @@ vi.mock('@/composables/useThinkingMode', async () => {
 })
 
 import ChatInput from '../ChatInput.vue'
+import { useChatStore } from '@/stores/useChatStore'
 import { resetChatKnowledgeState, useChatKnowledge } from '@/composables/chat/useChatKnowledge'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
@@ -68,6 +69,7 @@ const textarea = (w: ReturnType<typeof render>) => w.get('#chat-message-input')
 beforeEach(() => {
   m.sendMessage.mockReset().mockResolvedValue('id')
   m.toggleOverseer.mockReset()
+  m.stop.mockReset()
   setActivePinia(createPinia())
   resetChatKnowledgeState()
 })
@@ -151,6 +153,73 @@ describe('ChatInput', () => {
     const click = vi.spyOn(input, 'click')
     await w.get(`[aria-label="${en.chat.input.attachFile}"]`).trigger('click')
     expect(click).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+})
+
+describe('files dropped on the composer (#22202)', () => {
+  /** jsdom has no DragEvent: a plain event with a `dataTransfer`. */
+  const drag = async (w: ReturnType<typeof render>, type: string, files: File[] = []) =>
+    textarea(w).trigger(type, { dataTransfer: { types: ['Files'], files } })
+
+  it('shows what can be dropped while files are over the card', async () => {
+    const w = render()
+    expect(w.text()).not.toContain(en.chat.input.dropTitle)
+    await drag(w, 'dragenter')
+    expect(w.get('[data-slot="drop-zone-prompt"]').text()).toContain(en.chat.input.dropTitle)
+    expect(w.get('[data-slot="drop-zone-hint"]').text()).toContain('10 MB')
+    w.unmount()
+  })
+
+  it('checks them as it checks picked ones, and names a refused one in the list', async () => {
+    const w = render()
+    const big = new File(['x'], 'big.pdf')
+    Object.defineProperty(big, 'size', { value: 10 * 1024 * 1024 + 1 })
+    await drag(w, 'drop', [new File(['x'], 'setup.exe'), big])
+    const rows = w.findAll('[data-testid="composer-upload"]').map((row) => row.text())
+    expect(rows).toEqual([
+      expect.stringMatching(new RegExp(`setup\\.exe.*${en.chat.input.refusedType}`)),
+      expect.stringMatching(/big\.pdf.*Failed · over 10 MB/),
+    ])
+    w.unmount()
+  })
+})
+
+describe('while a reply streams (#22202)', () => {
+  async function streaming() {
+    const w = render()
+    useChatStore().createNewSession('t', 'session-1')
+    useChatStore().setTyping(true)
+    await flushPromises()
+    return w
+  }
+
+  it('the next message can be written, Enter does not send it, and Send is Stop', async () => {
+    const w = await streaming()
+    await textarea(w).setValue('next')
+    expect(textarea(w).attributes('disabled')).toBeUndefined()
+    await textarea(w).trigger('keydown', { key: 'Enter' })
+    expect(m.sendMessage).not.toHaveBeenCalled()
+    await w.get('[data-testid="stop-generating"]').trigger('click')
+    expect(m.stop).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('Esc in the composer stops it, but not when it closed a menu, nor when nothing streams', async () => {
+    const w = await streaming()
+    const escape = (prevented = false) => {
+      const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      if (prevented) event.preventDefault()
+      textarea(w).element.dispatchEvent(event)
+    }
+    escape(true)
+    expect(m.stop).not.toHaveBeenCalled()
+    escape()
+    expect(m.stop).toHaveBeenCalledTimes(1)
+    useChatStore().setTyping(false)
+    await flushPromises()
+    escape()
+    expect(m.stop).toHaveBeenCalledTimes(1)
     w.unmount()
   })
 })

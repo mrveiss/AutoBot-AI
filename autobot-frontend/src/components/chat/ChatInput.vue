@@ -6,14 +6,27 @@
   panels, and composes the parts and composables that hold the behaviour: uploads (`useComposerUploads`,
   ChatComposerUploads), the text box and slash commands (`useComposerInput`, SlashCommandDropdown), send and the
   Overseer route (`useComposerSend`), dictation (`useComposerVoice`), the option chips (ChatComposerToggles), the
-  icon row (ChatComposerActions), the image dialog and the status bar. Layout and tokens follow the Chat mockup.
+  icon row (ChatComposerActions), the image dialog and the status bar. The card is the kit's drop zone, which checks
+  dropped and picked files alike (#22365). Layout and tokens follow the Chat mockup.
 -->
 <template>
   <div class="relative border-t border-[var(--aui-color-border)] bg-[var(--aui-color-surface)] px-4 py-3">
-    <div
+    <BaseDropZone
+      ref="dropZone"
+      variant="overlay"
+      :title="$t('chat.input.dropTitle')"
+      :hint="$t('chat.input.dropHint', { max: formatFileSize(MAX_FILE_SIZE) })"
+      :accept="ACCEPTED_FILE_TYPES"
+      :max-size="MAX_FILE_SIZE"
+      :disabled="isDisabled"
+      :refusal-text="refusalText"
       class="flex flex-col gap-2 rounded-[var(--aui-radius-lg)] border bg-[var(--aui-color-surface)] p-3 transition-colors"
       :class="isInputFocused ? 'border-[var(--aui-color-border-strong)] ring-1 ring-[var(--aui-color-focus-ring)]' : 'border-[var(--aui-color-border)]'"
+      @files="uploadFiles"
+      @refused="showRefused"
+      @keydown="stopOnEscape"
     >
+      <template #icon><Icon name="upload" size="lg" /></template>
       <label for="chat-message-input" class="sr-only">{{ $t('chat.input.chatMessage') }}</label>
       <textarea
         id="chat-message-input"
@@ -21,8 +34,9 @@
         v-model="messageText"
         :placeholder="inputPlaceholder"
         class="max-h-[9.5rem] min-h-11 w-full resize-none border-0 bg-transparent p-0 text-base leading-normal text-[var(--aui-color-text)] outline-hidden disabled:text-[var(--aui-color-text-muted)]"
-        :disabled="isDisabled"
+        :disabled="isVoiceRecording"
         :aria-label="$t('chat.input.ariaLabel')"
+        :aria-invalid="isOverLimit ? 'true' : undefined"
         aria-describedby="chat-input-help"
         rows="1"
         @keydown="handleKeydown"
@@ -38,19 +52,19 @@
         :is-cancellable="isCancellable"
         @cancel="cancelUpload"
         @retry="retryUpload"
+        @dismiss="dismissUpload"
         @remove="removeFile"
         @clear-all="clearAllFiles"
       />
 
       <div class="flex flex-wrap items-center gap-2 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:[scrollbar-width:none]">
-        <input ref="fileInput" type="file" multiple hidden :accept="ACCEPTED_FILE_TYPES" @change="handleFileSelect" />
         <ChatComposerActions
           :disabled="isDisabled"
           :voice-recording="isVoiceRecording"
           :image-generating="imageGenerating"
           :emoji-open="showEmojiPicker"
           :quick-actions="quickActions"
-          @attach="fileInput?.click()"
+          @attach="dropZone?.open()"
           @voice="toggleVoiceInput"
           @vision="showVisionModal = true"
           @presets="showPresetsModal = true"
@@ -77,15 +91,27 @@
           :disabled="isDisabled"
           @retry="fetchModels"
         />
-        <ChatComposerSendButton :can-send="canSend" :sending="isSending" :queue-length="messageQueueLength" @send="sendMessage" />
+        <ChatComposerSendButton
+          :can-send="canSend"
+          :sending="isSending"
+          :streaming="isStreaming"
+          :stopping="stopping"
+          :over-limit="isOverLimit"
+          :queue-length="messageQueueLength"
+          @send="sendMessage"
+          @stop="stop"
+        />
       </div>
-    </div>
+    </BaseDropZone>
 
     <ChatInputStatusBar
       :typing-visible="isTypingIndicatorVisible"
       :character-count="characterCount"
       :max-characters="MAX_CHARACTERS"
       :near-limit="isNearLimit"
+      :over-limit="isOverLimit"
+      :streaming="isStreaming"
+      :stop-failed="stopFailed && isStreaming"
       :voice-recording="isVoiceRecording"
       :hidden-active="hiddenActive"
     />
@@ -123,12 +149,16 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, onUnmounted, ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { BaseDropZone } from '@autobot/ui'
+import Icon from '@/components/ui/Icon.vue'
 import { useChatStore } from '@/stores/useChatStore'
 import type { MultiModalResponse } from '@/utils/VisionMultimodalApiClient'
+import { formatFileSize } from '@/utils/formatHelpers'
+import { useStopGeneration } from '@/composables/useStopGeneration'
 import { useThinkingMode } from '@/composables/useThinkingMode'
 import { useChatModelSelection } from '@/composables/chat/useChatModelSelection'
 import { useChatKnowledge } from '@/composables/chat/useChatKnowledge'
-import { useComposerUploads } from '@/composables/chat/useComposerUploads'
+import { MAX_FILE_SIZE, useComposerUploads } from '@/composables/chat/useComposerUploads'
 import { useComposerVoice } from '@/composables/chat/useComposerVoice'
 import { useComposerSend } from '@/composables/chat/useComposerSend'
 import { MAX_CHARACTERS, resetTextareaHeight, useComposerInput } from '@/composables/chat/useComposerInput'
@@ -166,7 +196,7 @@ const toggleOverseer = inject<() => void>('toggleOverseer', () => {})
 
 const messageText = ref('')
 const messageInput = ref<HTMLTextAreaElement>()
-const fileInput = ref<HTMLInputElement>()
+const dropZone = ref<InstanceType<typeof BaseDropZone>>()
 const emojiPicker = ref<HTMLElement>()
 const showEmojiPicker = ref(false)
 const showVisionModal = ref(false)
@@ -174,8 +204,9 @@ const showPresetsModal = ref(false)
 const messageQueueLength = ref(0) // no producer yet: nothing queues chat messages
 
 const { enabled: useKnowledge } = useChatKnowledge()
-const { attachedFiles, uploadProgress, hasPendingUploads, isCancellable, cancelUpload, serverFileIds, handleFileSelect, retryUpload, removeFile, clearAllFiles, chatKey, restoreFiles } =
+const { attachedFiles, uploadProgress, hasPendingUploads, isCancellable, cancelUpload, serverFileIds, uploadFiles, showRefused, refusalText, dismissUpload, retryUpload, removeFile, clearAllFiles, chatKey, restoreFiles } =
   useComposerUploads()
+const { stopping, failed: stopFailed, stop } = useStopGeneration()
 const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(messageText)
 const thinking = useThinkingMode(() => store.currentSessionId)
 const { enabled: thinkingEnabled, budgetTokens: thinkingBudget, toggle: toggleThinking, setBudget: setThinkingBudget } = thinking
@@ -185,7 +216,7 @@ const { isSending, canSend, sendMessage } = useComposerSend({
   resetTextareaHeight: () => resetTextareaHeight(messageInput),
 })
 const {
-  isInputFocused, characterCount, isNearLimit, isTypingIndicatorVisible, slashSuggestions, showSlashDropdown,
+  isInputFocused, characterCount, isNearLimit, isOverLimit, isTypingIndicatorVisible, slashSuggestions, showSlashDropdown,
   slashSelectedIndex, setSlashIndex, fetchPresets, applySlashPreset, handleKeydown, handleInput, focusInput,
 } = useComposerInput({ messageText, messageInput, canSend, sendMessage })
 const { imageGenerating, showImageGenModal, imagePrompt, imageProvider, submitImageGeneration } = useComposerImageGen()
@@ -199,12 +230,21 @@ const hiddenActive = computed<string[]>(() => [
   ...(selectedModel.value ? [t('chat.modelPicker.label')] : []),
 ])
 
-const isDisabled = computed(() => isSending.value || isVoiceRecording.value)
+/** The reply streams into the open chat: the next message can be drafted, with its files and options. */
+const isStreaming = computed(() => store.isTyping && !!store.currentSession)
+const isDisabled = computed(() => isVoiceRecording.value || (isSending.value && !isStreaming.value))
+
+/** Esc in the composer stops the reply (#22202), unless it closed a menu there. */
+function stopOnEscape(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !isStreaming.value || showEmojiPicker.value) return
+  event.preventDefault()
+  stop()
+}
 
 const inputPlaceholder = computed(() => {
   if (isVoiceRecording.value) return t('voice.listening')
-  if (isSending.value) return t('chat.input.sendingMessage')
   if (store.isTyping) return t('chat.input.aiResponding')
+  if (isSending.value) return t('chat.input.sendingMessage')
   return t('chat.input.typeMessage')
 })
 

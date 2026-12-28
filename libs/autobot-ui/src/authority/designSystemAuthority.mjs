@@ -28,6 +28,7 @@ export const AUTHORITY = Object.freeze({
   "badge": { status: "canonical", owner: "libs/autobot-ui/src/components/BaseBadge.vue", issue: "#14776" },
   "empty-state": { status: "canonical", owner: "libs/autobot-ui/src/components/EmptyState.vue", issue: "#14776" },
   "table": { status: "canonical", owner: "libs/autobot-ui/src/components/BaseTable.vue", issue: "#17562" },
+  "drop-zone": { status: "canonical", owner: "libs/autobot-ui/src/components/BaseDropZone.vue", issue: "#22365" },
   "toast": { status: "canonical", owner: "libs/autobot-ui/src/composables/useToast.ts", issue: "#14907" },
   "token-contract": {
     status: "canonical",

@@ -11,7 +11,6 @@ import { computed, nextTick, ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useChatStore } from '@/stores/useChatStore'
 import type { IconName } from '@/components/ui/Icon.vue'
-import { MAX_CHARACTERS } from './useComposerInput'
 
 export interface QuickAction {
   id: string
@@ -64,10 +63,8 @@ export function useComposerQuickActions(messageText: Ref<string>, messageInput: 
     if (!textarea) return
     const start = textarea.selectionStart
     const end = textarea.selectionEnd
-    // the same character limit the textarea enforces on typing
-    const next = (messageText.value.slice(0, start) + insert + messageText.value.slice(end)).slice(0, MAX_CHARACTERS)
-    messageText.value = next
-    const caret = Math.min(start + insert.length, next.length)
+    messageText.value = messageText.value.slice(0, start) + insert + messageText.value.slice(end)
+    const caret = start + insert.length
     nextTick(() => {
       textarea.setSelectionRange(caret, caret)
       textarea.focus()
@@ -75,7 +72,7 @@ export function useComposerQuickActions(messageText: Ref<string>, messageInput: 
   }
 
   function handlePromptInsert(text: string): void {
-    messageText.value = text.slice(0, MAX_CHARACTERS)
+    messageText.value = text
     nextTick(() => messageInput.value?.focus())
   }
 

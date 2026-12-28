@@ -3,8 +3,8 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 /**
- * Behaviour parity for the composer's attachments, moved out of ChatInput.vue (#18243): an oversize file is
- * refused with a toast, files upload in parallel, a failed upload keeps its row for a retry, and only server
+ * Behaviour parity for the composer's attachments, moved out of ChatInput.vue (#18243): a refused file is
+ * named in the list with the reason, files upload in parallel, a failed upload keeps its row for a retry, and only server
  * ids reach a send (#20195).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -52,8 +52,6 @@ vi.mock('@/composables/useUploadCancel', () => ({
 
 import { MAX_FILE_SIZE, useComposerUploads } from '../useComposerUploads'
 
-const pick = (...files: File[]) => ({ target: { files, value: 'x' } }) as unknown as Event
-
 beforeEach(() => {
   Object.values(m).forEach((f) => { if (typeof f === 'function') f.mockReset() })
   m.ensure.mockResolvedValue('session-1')
@@ -62,22 +60,43 @@ beforeEach(() => {
 })
 
 describe('useComposerUploads', () => {
-  it('refuses an oversize file with a toast and never lists it', async () => {
+  it('names each refused file in the list with its reason, and uploads none of them', () => {
     const u = useComposerUploads()
-    const big = new File(['x'], 'big.bin')
-    Object.defineProperty(big, 'size', { value: MAX_FILE_SIZE + 1 })
-    await u.handleFileSelect(pick(big))
-    expect(m.showToast).toHaveBeenCalledWith(expect.stringContaining('chat.input.fileTooLarge'), 'warning')
-    expect(u.uploadProgress.value).toEqual([])
+    u.showRefused([{ file: new File(['x'], 'big.pdf'), reason: 'size' }, { file: new File(['x'], 'a.exe'), reason: 'type' }])
+    expect(u.uploadProgress.value.map((row) => [row.filename, row.phase, row.refused, row.file, row.error])).toEqual([
+      ['big.pdf', 'failed', true, undefined, `chat.input.refusedSize:{"max":"${MAX_FILE_SIZE}B"}`],
+      ['a.exe', 'failed', true, undefined, 'chat.input.refusedType'],
+    ])
     expect(u.attachedFiles.value).toEqual([])
+    expect(u.hasPendingUploads.value).toBe(false) // a refused file holds back no send
     expect(m.post).not.toHaveBeenCalled()
+  })
+
+  it('says a refused file with its name for the screen reader', () => {
+    const { refusalText } = useComposerUploads()
+    expect(refusalText({ file: new File(['x'], 'big.pdf'), reason: 'size' })).toBe(`chat.input.fileTooLarge:{"name":"big.pdf","max":"${MAX_FILE_SIZE}B"}`)
+    expect(refusalText({ file: new File(['x'], 'a.exe'), reason: 'type' })).toBe('chat.input.refusedTypeNamed:{"name":"a.exe"}')
+  })
+
+  it('a refused row goes with the next files, or when it is dismissed; a failed upload stays', async () => {
+    m.post.mockRejectedValue(new Error('boom'))
+    const u = useComposerUploads()
+    const refused = { file: new File(['x'], 'a.exe'), reason: 'type' as const }
+    const rows = () => u.uploadProgress.value.map((row) => row.filename)
+    await u.uploadFiles([new File(['a'], 'a.txt')])
+    u.showRefused([refused])
+    expect(rows()).toEqual(['a.txt', 'a.exe'])
+    await u.uploadFiles([new File(['b'], 'b.txt')])
+    expect(rows()).toEqual(['a.txt', 'b.txt'])
+    u.dismissUpload(u.uploadProgress.value[0].id)
+    expect(rows()).toEqual(['b.txt'])
   })
 
   it('attaches a file once uploaded and maps it to its server id', async () => {
     m.post.mockResolvedValue({ file_info: { file_id: 'srv-1' }, upload_id: 'up-1' })
     const u = useComposerUploads()
     const file = new File(['a'], 'a.txt')
-    await u.handleFileSelect(pick(file))
+    await u.uploadFiles([file])
     expect(u.attachedFiles.value).toEqual([file])
     expect(u.serverFileIds([file])).toEqual(['srv-1'])
     expect(u.serverFileIds([new File(['b'], 'b.txt')])).toEqual([]) // an unuploaded file contributes no id
@@ -88,7 +107,7 @@ describe('useComposerUploads', () => {
     const finish: Array<(v: unknown) => void> = []
     m.post.mockImplementation(() => new Promise((resolve) => { finish.push(resolve) }))
     const u = useComposerUploads()
-    const selecting = u.handleFileSelect(pick(new File(['a'], 'a.txt'), new File(['b'], 'b.txt')))
+    const selecting = u.uploadFiles([new File(['a'], 'a.txt'), new File(['b'], 'b.txt')])
     await vi.waitFor(() => expect(m.post).toHaveBeenCalledTimes(2)) // a sequential upload would have started one
     finish.forEach((resolve) => resolve({ file_info: { file_id: 'f' } }))
     await selecting
@@ -99,7 +118,7 @@ describe('useComposerUploads', () => {
     m.post.mockResolvedValue({ file_info: { file_id: 'srv-1' } })
     const u = useComposerUploads()
     const file = new File(['a'], 'a.txt')
-    await u.handleFileSelect(pick(file))
+    await u.uploadFiles([file])
     m.store.currentSessionId = 'session-2'
     expect(u.attachedFiles.value).toEqual([]) // B shows none of A's
     expect(u.serverFileIds([file])).toEqual([]) // and a send in B carries none of A's ids
@@ -113,7 +132,7 @@ describe('useComposerUploads', () => {
     m.post.mockReturnValue(new Promise((resolve) => { finish = resolve }))
     const u = useComposerUploads()
     const file = new File(['a'], 'a.txt')
-    const selecting = u.handleFileSelect(pick(file))
+    const selecting = u.uploadFiles([file])
     await vi.waitFor(() => expect(m.post).toHaveBeenCalled())
     m.store.currentSessionId = 'session-2' // the upload keeps going; nothing is aborted
     finish({ file_info: { file_id: 'srv-1' } })
@@ -130,7 +149,7 @@ describe('useComposerUploads', () => {
     m.post.mockResolvedValue({ file_info: { file_id: 'srv-1' } })
     const u = useComposerUploads()
     const file = new File(['a'], 'a.txt')
-    await u.handleFileSelect(pick(file))
+    await u.uploadFiles([file])
     await nextTick()
     expect(u.attachedFiles.value).toEqual([file])
     expect(u.serverFileIds([file])).toEqual(['srv-1'])
@@ -139,7 +158,7 @@ describe('useComposerUploads', () => {
   it('keeps a failed upload as an error row, with the described reason, and attaches nothing', async () => {
     m.post.mockRejectedValue(new Error('boom'))
     const u = useComposerUploads()
-    await u.handleFileSelect(pick(new File(['a'], 'a.txt')))
+    await u.uploadFiles([new File(['a'], 'a.txt')])
     expect(u.attachedFiles.value).toEqual([])
     expect(u.uploadProgress.value[0]).toMatchObject({ phase: 'failed', error: 'described:boom', progress: 0 })
   })
@@ -148,7 +167,7 @@ describe('useComposerUploads', () => {
     m.post.mockRejectedValueOnce(new Error('boom')).mockResolvedValue({ file_info: { file_id: 'srv-2' } })
     const u = useComposerUploads()
     const file = new File(['a'], 'a.txt')
-    await u.handleFileSelect(pick(file))
+    await u.uploadFiles([file])
     await u.retryUpload(u.uploadProgress.value[0].id)
     await u.retryUpload(u.uploadProgress.value[0].id)
     expect(u.attachedFiles.value).toEqual([file])
@@ -158,7 +177,7 @@ describe('useComposerUploads', () => {
     let finish!: (v: unknown) => void
     m.post.mockReturnValue(new Promise((resolve) => { finish = resolve }))
     const u = useComposerUploads()
-    const selecting = u.handleFileSelect(pick(new File(['a'], 'a.txt')))
+    const selecting = u.uploadFiles([new File(['a'], 'a.txt')])
     await Promise.resolve()
     expect(u.hasPendingUploads.value).toBe(true)
     finish({ file_info: { file_id: 'f' } })
@@ -171,8 +190,8 @@ describe('useComposerUploads', () => {
     const u = useComposerUploads()
     const first = new File(['a'], 'report.txt')
     const second = new File(['b'], 'report.txt')
-    await u.handleFileSelect(pick(first))
-    await u.handleFileSelect(pick(second))
+    await u.uploadFiles([first])
+    await u.uploadFiles([second])
     await u.retryUpload(u.uploadProgress.value.find((r) => r.phase === 'failed')!.id)
     expect(u.attachedFiles.value).toEqual([first, second])
   })
@@ -180,24 +199,17 @@ describe('useComposerUploads', () => {
   it('removes one attached file and clears them all', async () => {
     m.post.mockResolvedValue({ file_info: { file_id: 'f' } })
     const u = useComposerUploads()
-    await u.handleFileSelect(pick(new File(['a'], 'a.txt'), new File(['b'], 'b.txt')))
+    await u.uploadFiles([new File(['a'], 'a.txt'), new File(['b'], 'b.txt')])
     u.removeFile(0)
     expect(u.attachedFiles.value.map((f) => f.name)).toEqual(['b.txt'])
     u.clearAllFiles()
     expect(u.attachedFiles.value).toEqual([])
   })
 
-  it('clears the file input so the same file can be picked again', async () => {
-    m.post.mockResolvedValue({})
-    const event = pick(new File(['a'], 'a.txt'))
-    await useComposerUploads().handleFileSelect(event)
-    expect((event.target as HTMLInputElement).value).toBe('')
-  })
-
   it('deleting a chat drops its attachments, so nothing keeps its files alive', async () => {
     m.post.mockResolvedValue({ file_info: { file_id: 'srv-1' } })
     const u = useComposerUploads()
-    await u.handleFileSelect(pick(new File(['a'], 'a.txt')))
+    await u.uploadFiles([new File(['a'], 'a.txt')])
     expect(u.chatsWithFiles.value).toEqual(['session-1'])
     m.store.sessions = m.store.sessions.filter((s) => s.id !== 'session-1') // the chat is deleted
     await nextTick()
@@ -207,12 +219,12 @@ describe('useComposerUploads', () => {
   it('clearing, removing the last file or restoring nothing leaves no empty entry', async () => {
     m.post.mockResolvedValue({ file_info: { file_id: 'f' } })
     const u = useComposerUploads()
-    await u.handleFileSelect(pick(new File(['a'], 'a.txt'), new File(['b'], 'b.txt')))
+    await u.uploadFiles([new File(['a'], 'a.txt'), new File(['b'], 'b.txt')])
     u.removeFile(0)
     expect(u.chatsWithFiles.value).toEqual(['session-1'])
     u.removeFile(0)
     expect(u.chatsWithFiles.value).toEqual([])
-    await u.handleFileSelect(pick(new File(['c'], 'c.txt')))
+    await u.uploadFiles([new File(['c'], 'c.txt')])
     u.clearAllFiles()
     expect(u.chatsWithFiles.value).toEqual([])
     u.restoreFiles('session-2', [])
@@ -224,7 +236,7 @@ describe('useComposerUploads', () => {
     const u = useComposerUploads()
     const taken = new File(['a'], 'a.txt')
     const later = new File(['b'], 'b.txt')
-    await u.handleFileSelect(pick(later))
+    await u.uploadFiles([later])
     u.restoreFiles('session-1', [taken])
     expect(u.attachedFiles.value).toEqual([taken, later])
     m.store.currentSessionId = 'session-2'

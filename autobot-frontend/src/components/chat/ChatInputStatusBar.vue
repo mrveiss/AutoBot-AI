@@ -5,8 +5,8 @@
   Author: mrveiss
 
   ChatInputStatusBar -- the line under the chat input: typing hint, character counter (with the room left near the
-  limit), voice status, keyboard hint, and the Stop control while a reply is streaming (#17829). Kit button and
-  tokens only (#18243).
+  limit, or how much is too much past it), voice status, keyboard hint, and the word that a stop failed (#17829; Stop
+  itself is the Send button, #22202). Kit tokens only (#18243).
 -->
 <template>
   <div class="mt-2 flex items-center justify-between gap-3 text-xs text-[var(--aui-color-text-muted)]">
@@ -27,51 +27,41 @@
       <span
         v-if="characterCount > 0"
         class="font-mono transition-colors"
-        :class="nearLimit ? 'font-medium text-[var(--aui-color-warning-text)]' : ''"
+        :class="overLimit ? 'font-medium text-autobot-error' : nearLimit ? 'font-medium text-[var(--aui-color-warning-text)]' : ''"
         data-testid="character-count"
       >
-        {{ characterCount }}/{{ maxCharacters }}<template v-if="nearLimit"> · {{ $t('chat.input.charactersLeft', { count: maxCharacters - characterCount }) }}</template>
+        {{ characterCount }}/{{ maxCharacters }}<template v-if="overLimit"> · {{ $t('chat.input.charactersOver', { count: characterCount - maxCharacters }) }}</template><template v-else-if="nearLimit"> · {{ $t('chat.input.charactersLeft', { count: maxCharacters - characterCount }) }}</template>
       </span>
+      <!-- Said once when the limit is passed, not with every letter. -->
+      <span class="sr-only" role="status" data-testid="over-limit">{{ overLimit ? $t('chat.input.overLimit') : '' }}</span>
     </div>
 
     <div class="flex items-center gap-3">
-      <BaseButton
-        v-if="store.isTyping"
-        variant="secondary"
-        size="xs"
-        :loading="stopping"
-        data-testid="stop-generating"
-        @click="stop"
-      >
-        <template #icon-left><Icon name="stop" size="sm" aria-hidden="true" /></template>
-        {{ $t('chat.stopGenerating') }}
-      </BaseButton>
-      <span v-if="failed" class="text-[var(--aui-color-error-text)]" role="status" data-testid="stop-failed">{{ $t('chat.input.stopFailed') }}</span>
+      <span v-if="stopFailed" class="text-autobot-error" role="status" data-testid="stop-failed">{{ $t('chat.input.stopFailed') }}</span>
       <span v-if="voiceRecording" class="inline-flex items-center gap-1 text-[var(--aui-color-error-text)]" role="status">
         <Icon name="circle" size="xs" class="animate-pulse fill-current motion-reduce:animate-none" />
         {{ $t('chat.input.recording') }}
       </span>
-      <span class="hidden sm:block">{{ $t('chat.input.keyboardHint') }}<span class="adv"> · {{ $t('chat.input.keyboardHintAdvanced') }}</span></span>
+      <span class="hidden sm:block">{{ $t(streaming ? 'chat.input.stopHint' : 'chat.input.keyboardHint') }}<span class="adv"> · {{ $t('chat.input.keyboardHintAdvanced') }}</span></span>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { BaseButton } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
-import { useChatStore } from '@/stores/useChatStore'
-import { useStopGeneration } from '@/composables/useStopGeneration'
 
 withDefaults(defineProps<{
   typingVisible: boolean
   characterCount: number
   maxCharacters: number
   nearLimit: boolean
+  overLimit?: boolean
+  /** The server did not take the last request to stop the reply. */
+  stopFailed?: boolean
   voiceRecording: boolean
+  /** A reply streams: Esc stops it. */
+  streaming?: boolean
   /** Translated names of the options that are on but hidden in Minimal mode. */
   hiddenActive?: string[]
-}>(), { hiddenActive: () => [] })
-
-const store = useChatStore()
-const { stopping, failed, stop } = useStopGeneration()
+}>(), { hiddenActive: () => [], overLimit: false, stopFailed: false, streaming: false })
 </script>

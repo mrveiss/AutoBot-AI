@@ -3,7 +3,7 @@
   SPDX-License-Identifier: Apache-2.0
 
   ChatComposerUploads -- the files of the message being composed (#18243): uploads in flight (progress,
-  cancel, retry) and the attached files (remove one, clear all), as the Refined composer's file chips.
+  cancel, retry, dismiss), the refused files with their reason (#22202) and the attached files (remove one, clear all), as the Refined composer's file chips.
   Presentational: the state lives in `useComposerUploads`; this emits intents only.
 -->
 <template>
@@ -16,6 +16,7 @@
             {{ upload.error || statusLabel(upload) }}
           </span>
           <ProgressBar
+            v-if="!upload.refused"
             :progress="upload.progress"
             :variant="upload.error ? 'error' : 'info'"
             :current="upload.current"
@@ -34,8 +35,17 @@
         >
           <Icon name="times" />
         </BaseButton>
-        <BaseButton v-if="upload.error" variant="error" size="xs" :aria-label="$t('chat.input.retryUpload')" @click="emit('retry', upload.id)">
+        <BaseButton v-if="upload.error && !upload.refused" variant="error" size="xs" :aria-label="$t('chat.input.retryUpload')" @click="emit('retry', upload.id)">
           <Icon name="redo" />
+        </BaseButton>
+        <BaseButton
+          v-if="upload.error"
+          variant="ghost"
+          size="xs"
+          :aria-label="$t('chat.input.removeFileNamed', { name: upload.filename })"
+          @click="emit('dismiss', upload.id)"
+        >
+          <Icon name="times" />
         </BaseButton>
       </li>
     </ul>
@@ -78,7 +88,7 @@ defineProps<{
   files: File[]
   isCancellable: (upload: UploadItem) => boolean
 }>()
-const emit = defineEmits<{ cancel: [id: string]; retry: [id: string]; remove: [index: number]; 'clear-all': [] }>()
+const emit = defineEmits<{ cancel: [id: string]; retry: [id: string]; dismiss: [id: string]; remove: [index: number]; 'clear-all': [] }>()
 
 const { t } = useI18n()
 

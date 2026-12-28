@@ -58,16 +58,16 @@ describe('useComposerQuickActions', () => {
     expect(textarea.selectionStart).toBe(3)
   })
 
-  it('an insert at the limit is cut, as typing is', async () => {
+  it('an insert past the limit is kept whole, as typing is (#22202)', async () => {
     const full = 'x'.repeat(MAX_CHARACTERS)
     const { api, messageText, textarea } = setup(full)
     textarea.value = full
     textarea.setSelectionRange(MAX_CHARACTERS, MAX_CHARACTERS)
     api.insertAtCaret('🔥')
     await nextTick()
-    expect(messageText.value).toHaveLength(MAX_CHARACTERS)
+    expect(messageText.value).toBe(`${full}🔥`)
     api.handlePromptInsert('y'.repeat(MAX_CHARACTERS + 10))
-    expect(messageText.value).toHaveLength(MAX_CHARACTERS)
+    expect(messageText.value).toHaveLength(MAX_CHARACTERS + 10)
   })
 
   it('a prompt template replaces the draft and focuses the box', async () => {

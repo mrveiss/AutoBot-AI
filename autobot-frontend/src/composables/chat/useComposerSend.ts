@@ -15,6 +15,7 @@ import { usePreferences } from '@/composables/usePreferences'
 import { useVoiceOutput } from '@/composables/useVoiceOutput'
 import { usesCanonicalRoute } from '@/utils/conversationFileUpload'
 import { createLogger } from '@/utils/debugUtils'
+import { MAX_CHARACTERS } from './useComposerInput'
 import { cancelDraftAdoption, expectDraftAdoption, useChatKnowledge } from './useChatKnowledge'
 
 const logger = createLogger('ChatInput')
@@ -47,9 +48,11 @@ export function useComposerSend(deps: ComposerSendDeps) {
   const submitOverseerQuery = inject<(query: string) => Promise<boolean>>('submitOverseerQuery', async () => false)
 
   const isSending = ref(false)
-  const canSend = computed(
-    () => deps.messageText.value.trim().length > 0 && !isSending.value && !deps.isVoiceRecording.value && !deps.hasPendingUploads.value,
-  )
+  /** The draft itself is one that can go out: not empty, and not over the limit (#22202: it is never cut). */
+  const isSendable = computed(() => deps.messageText.value.trim().length > 0 && deps.messageText.value.length <= MAX_CHARACTERS)
+  // While a reply streams the next message can be written, not sent: Send is Stop then
+  const isBusy = computed(() => isSending.value || store.isTyping || deps.isVoiceRecording.value || deps.hasPendingUploads.value)
+  const canSend = computed(() => isSendable.value && !isBusy.value)
 
   function sendOptionsFor(attachmentIds: string[]): Record<string, unknown> {
     return {
@@ -99,7 +102,7 @@ export function useComposerSend(deps: ComposerSendDeps) {
       return true
     } catch (error) {
       logger.error('Failed to send message:', error)
-      deps.messageText.value = message
+      deps.messageText.value = [message, deps.messageText.value].filter(Boolean).join('\n') // ahead of a next draft
       deps.restoreFiles(filesChat, files) // ahead of a file that finished uploading meanwhile
       return false
     } finally {

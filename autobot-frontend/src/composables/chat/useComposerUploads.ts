@@ -3,7 +3,7 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 /**
- * The composer's attachments: pick, validate, upload in parallel, retry, cancel, remove (#18243,
+ * The composer's attachments: take, upload in parallel, retry, cancel, remove (#18243,
  * moved unchanged in behaviour out of ChatInput.vue). Transport and bearer are
  * `utils/conversationFileUpload.ts`; only the server ids ever reach a send (#20195). An upload belongs to the
  * chat it was sent to and keeps uploading when the person opens another: the finished file joins that chat's own
@@ -12,7 +12,7 @@
  */
 import { computed, ref, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useToast, ownValue } from '@autobot/ui'
+import { useToast, ownValue, type FileRefusal } from '@autobot/ui'
 import { useChatStore } from '@/stores/useChatStore'
 import { useChatController } from '@/models/controllers'
 import { formatFileSize } from '@/utils/formatHelpers'
@@ -40,6 +40,7 @@ export interface UploadItem {
   total: number
   eta?: number
   error?: string
+  refused?: boolean // never uploaded: of a type or a size that the composer doesn't take (#22202)
   file?: File
   fileId?: string
   uploadId?: string
@@ -134,11 +135,21 @@ export function useComposerUploads() {
     }
   }
 
-  /** A file past the size limit is refused with a toast and never enters the list. */
-  function acceptFile(file: File): boolean {
-    if (file.size <= MAX_FILE_SIZE) return true
-    showToast(t('chat.input.fileTooLarge', { name: file.name, max: formatFileSize(MAX_FILE_SIZE) }), 'warning')
-    return false
+  const maxSize = formatFileSize(MAX_FILE_SIZE)
+  const refusalReason = ({ reason }: FileRefusal): string =>
+    reason === 'size' ? t('chat.input.refusedSize', { max: maxSize }) : t('chat.input.refusedType')
+  /** A refused file and why, in one sentence for the screen reader. */
+  const refusalText = ({ file, reason }: FileRefusal): string =>
+    reason === 'size' ? t('chat.input.fileTooLarge', { name: file.name, max: maxSize }) : t('chat.input.refusedTypeNamed', { name: file.name })
+
+  const dropRefusedRows = (): void => { uploadProgress.value = uploadProgress.value.filter((u) => !u.refused) }
+
+  /** Name each refused file in the list, with the reason; the rows go with the next files or one by one. */
+  function showRefused(refusals: FileRefusal[]): void {
+    dropRefusedRows()
+    refusals.forEach((refusal) => Object.assign(trackUpload(refusal.file), {
+      phase: 'failed', refused: true, error: refusalReason(refusal), file: undefined,
+    }))
   }
 
   function trackUpload(file: File): UploadItem {
@@ -158,10 +169,9 @@ export function useComposerUploads() {
     })
   }
 
-  /** The hidden file input's change handler: all files upload in parallel (no N+1 sequential uploads). */
-  async function handleFileSelect(event: Event): Promise<void> {
-    const target = event.target as HTMLInputElement
-    const files = Array.from(target.files || []).filter(acceptFile)
+  /** Upload the files that were dropped or picked, all in parallel (no N+1 sequential uploads). */
+  async function uploadFiles(files: File[]): Promise<void> {
+    dropRefusedRows()
     const uploads = files.map(trackUpload)
     pendingUploads.value++
     try {
@@ -173,7 +183,6 @@ export function useComposerUploads() {
     } finally {
       pendingUploads.value--
     }
-    target.value = ''
   }
 
   async function retryUpload(uploadId: string): Promise<void> {
@@ -196,11 +205,12 @@ export function useComposerUploads() {
     }
   }
 
+  const dismissUpload = (id: string): void => { uploadProgress.value = uploadProgress.value.filter((u) => u.id !== id) }
   const removeFile = (index: number): void => { attachedFiles.value = attachedFiles.value.filter((_, i) => i !== index) }
   const clearAllFiles = (): void => { attachedFiles.value = [] }
 
   return {
     attachedFiles, uploadProgress, hasPendingUploads, isCancellable, cancelUpload,
-    serverFileIds, handleFileSelect, retryUpload, removeFile, clearAllFiles, chatKey, restoreFiles, chatsWithFiles,
+    serverFileIds, uploadFiles, showRefused, refusalText, dismissUpload, retryUpload, removeFile, clearAllFiles, chatKey, restoreFiles, chatsWithFiles,
   }
 }

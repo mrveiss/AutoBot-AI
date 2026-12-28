@@ -18,6 +18,9 @@ describe('ChatComposerSendButton', () => {
     [{ canSend: false, sending: false }, en.chat.input.enterMessage, true],
     [{ canSend: true, sending: false }, en.chat.input.sendMessage, false],
     [{ canSend: true, sending: true }, en.chat.input.sending, true],
+    [{ canSend: false, sending: false, overLimit: true }, en.chat.input.overLimit, true],
+    [{ canSend: false, sending: true, streaming: true }, en.chat.stopGenerating, false],
+    [{ canSend: false, sending: true, streaming: true, stopping: true }, en.chat.stopGenerating, true],
   ])('%j is named %s and is disabled=%s', (props, name, disabled) => {
     const w = render(props)
     expect(w.attributes('aria-label')).toBe(name)
@@ -29,6 +32,30 @@ describe('ChatComposerSendButton', () => {
     const w = render({ canSend: true, sending: false })
     await w.trigger('click')
     expect(w.emitted('send')).toHaveLength(1)
+    w.unmount()
+  })
+
+  it('is Stop while a reply streams, and Send again after it, as one element that keeps the focus (#22202)', async () => {
+    const w = render({ canSend: true, sending: false })
+    const button = w.element as HTMLButtonElement
+    button.focus()
+    await w.setProps({ canSend: false, sending: true, streaming: true })
+    expect(w.text()).toBe(en.chat.input.stop)
+    expect(document.activeElement).toBe(button)
+    await w.trigger('click')
+    expect([w.emitted('stop'), w.emitted('send')]).toEqual([[[]], undefined])
+    await w.setProps({ canSend: true, sending: false, streaming: false })
+    expect(w.element).toBe(button)
+    expect(w.text()).toBe('')
+    w.unmount()
+  })
+
+  it('does not stop on the second click of a double click on Send', async () => {
+    const w = render({ canSend: false, sending: true, streaming: true })
+    await w.trigger('click', { detail: 2 })
+    expect(w.emitted('stop')).toBeUndefined()
+    await w.trigger('click', { detail: 1 })
+    expect(w.emitted('stop')).toHaveLength(1)
     w.unmount()
   })
 

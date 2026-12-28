@@ -3,25 +3,17 @@
 //
 // ChatInputStatusBar (#18243): the character counter appears with the first character, names the room left near
 // the limit, and the recording and typing hints follow their props.
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
-
-vi.mock('@/composables/useStopGeneration', async () => {
-  const { ref } = await import('vue')
-  return { useStopGeneration: () => ({ stopping: ref(false), failed: ref(false), stop: vi.fn() }) }
-})
 
 import ChatInputStatusBar from '../ChatInputStatusBar.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 const base = { typingVisible: false, characterCount: 0, maxCharacters: 4000, nearLimit: false, voiceRecording: false }
-const render = (props: Record<string, unknown> = {}) => {
-  setActivePinia(createPinia())
-  return mount(ChatInputStatusBar, { props: { ...base, ...props }, global: { plugins: [i18n] } })
-}
+const render = (props: Record<string, unknown> = {}) =>
+  mount(ChatInputStatusBar, { props: { ...base, ...props }, global: { plugins: [i18n] } })
 
 describe('ChatInputStatusBar', () => {
   it('shows no counter for an empty draft', () => {
@@ -39,6 +31,24 @@ describe('ChatInputStatusBar', () => {
     const count = w.get('[data-testid="character-count"]')
     expect(count.text()).toBe('3870/4000 · 130 left')
     expect(count.classes()).toContain('text-[var(--aui-color-warning-text)]')
+  })
+
+  it('says by how much a draft is too long, and tells the screen reader once (#22202)', async () => {
+    const w = render({ characterCount: 4000, nearLimit: true, overLimit: false })
+    expect(w.get('[data-testid="over-limit"]').text()).toBe('')
+    await w.setProps({ characterCount: 4112, overLimit: true })
+    const count = w.get('[data-testid="character-count"]')
+    expect(count.text()).toBe('4112/4000 · 112 over')
+    expect(count.classes()).toContain('text-autobot-error')
+    expect(w.get('[data-testid="over-limit"]').text()).toBe(en.chat.input.overLimit)
+  })
+
+  it('names Esc while a reply streams, and says when stopping it failed', () => {
+    expect(render().text()).toContain(en.chat.input.keyboardHint)
+    const w = render({ streaming: true, stopFailed: true })
+    expect(w.text()).toContain(en.chat.input.stopHint)
+    expect(w.get('[data-testid="stop-failed"]').text()).toBe(en.chat.input.stopFailed)
+    expect(render().find('[data-testid="stop-failed"]').exists()).toBe(false)
   })
 
   it('names the hidden options that are active, in the Minimal-only note, and nothing when none is', () => {

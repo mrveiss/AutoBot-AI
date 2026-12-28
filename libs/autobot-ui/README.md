@@ -149,6 +149,7 @@ attribute, and the primitive's stylesheet targets it (`[data-slot="card-body"] {
 | `EmptyState` | `empty`, `empty-icon`, `empty-title`, `empty-description`, `empty-actions` |
 | `BaseButton` | `button`, `button-label`, `button-spinner` |
 | `BaseBadge` | `badge`, `badge-remove` |
+| `BaseDropZone` | `drop-zone`, `drop-zone-prompt`, `drop-zone-icon`, `drop-zone-title`, `drop-zone-hint`, `drop-zone-error` |
 
 Class names (`aui-*`) stay on the elements as a compatibility alias and for state modifiers (`aui-table__row--selected`, `aui-btn--primary`, ...). The kit stylesheet targets `data-slot`; modifiers remain classes because they are state, not parts.
 
