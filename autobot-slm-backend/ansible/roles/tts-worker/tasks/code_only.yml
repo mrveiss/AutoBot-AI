@@ -8,9 +8,10 @@
 # a deployed TTS worker without re-running provisioning.
 #
 # Everything main.yml does around these — creating the service account, building
-# the venv, pip-installing torch/pocket-tts, pre-downloading a gated HuggingFace
-# model — is provisioning work that must NOT run on every update. Those steps are
-# slow, need network, and can fail on a box that is already correctly installed.
+# the venv, pre-downloading a gated HuggingFace model — is provisioning work that
+# must NOT run on every update. Those steps are slow, need network, and can fail on
+# a box that is already correctly installed. The Python packages are the exception:
+# the update runs them through packages_update.yml (#19930).
 #
 # main.yml includes this file rather than repeating it, so there is exactly one
 # definition of "deploy the TTS service files". Copying the tasks into the

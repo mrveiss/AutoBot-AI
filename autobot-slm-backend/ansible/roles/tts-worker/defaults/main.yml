@@ -31,6 +31,44 @@ tts_gpu_min_free_mb: 2048
 # Seconds the card rests after it was left before the worker tries it again; 0 leaves it until a restart.
 tts_gpu_retry_seconds: 300
 
+# Free disk space, in MiB, needed before torch is downloaded, where the venv and the temporary folder are
+# (#19930). The CUDA build brings NVIDIA's libraries with it, a few GB. Allowances, not measurements.
+tts_torch_cuda_free_mb: 10240
+tts_torch_cpu_free_mb: 2048
+
+# What the worker imports, as one statement the venv's python can run: a venv is only called working when it does.
+tts_worker_import_check: >-
+  import torch, pocket_tts, fastapi, uvicorn, numpy, multipart, soundfile, huggingface_hub{{
+  ', audioseal' if tts_watermark_enabled | bool else '' }}
+# pip's temporary folder, beside the venv: one file system to have room on, not a small /tmp as well.
+tts_pip_tmp_dir: "{{ tts_install_dir }}/pip-tmp"
+
+# The longest one pip run may take on the node, in seconds. A CUDA build of torch is several times larger than the
+# other packages; AudioSeal pulls omegaconf and einops.
+tts_pip_torch_cuda_timeout: 1800
+tts_pip_timeout: 600
+tts_pip_watermark_timeout: 900
+
+# What the venv is filled with besides torch. These follow constraints/shared.txt:
+tts_constrained_python_packages:
+  # #15568: numpy carries no floor here -- constraints/shared.txt is its single source of truth (#10524), and
+  # `autobot-tts-worker/requirements.txt` lists it bare against that constraint.
+  - numpy
+  # #18060: the server dependencies' floors live in constraints/shared.txt too, passed to pip as `-c`.
+  - fastapi
+  - uvicorn[standard]
+  - python-multipart
+  - aiofiles
+  - scipy
+# These have their own floor or pin, and are not in constraints/shared.txt:
+tts_speech_python_packages:
+  # One exact version, stated once, in autobot-tts-worker/requirements.txt (#13766): the worker moves the model to
+  # the card, which the library does not document, and calls load_model, generate_audio and generate_audio_stream
+  # (#12501). A new version is checked against those before the pin moves.
+  - "{{ _tts_manifest_requirements['pocket-tts'] }}"
+  # #15598: the floor `autobot-tts-worker/requirements.txt` declares for this worker.
+  - soundfile>=0.14.0
+
 # Pre-download the model into tts_models_dir at provision time (#10566) so the
 # built-in voices are available immediately instead of failing on first start
 # ("no speech voices installed"). Non-fatal: when the box has no network or the

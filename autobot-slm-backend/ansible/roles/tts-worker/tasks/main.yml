@@ -185,6 +185,16 @@
       tags: [tts, venv]
   tags: ['tts', 'venv']
 
+# #19930: before anything reads or rebuilds the venv: an interrupted update's copy is the one that worked.
+- name: "TTS Worker | Put back a venv an interrupted update left"
+  ansible.builtin.include_tasks:
+    file: ../../_shared/tasks/venv_recover_interrupted.yml
+    apply:
+      tags: [tts, venv]
+  vars:
+    venv_path: "{{ tts_install_dir }}/venv"
+  tags: ['tts', 'venv']
+
 - name: "TTS Worker | Enforce venv target Python version (env-drift fix)"
   ansible.builtin.include_role:
     name: python_interpreter
@@ -228,247 +238,13 @@
   timeout: "{{ tts_pip_upgrade_timeout }}"  # Issue #2835: prevent indefinite hang on network issues
   tags: ['tts', 'venv']
 
-# The requirements this role installs outside the shared-constraint pip task are READ from
-# the component manifest (#18127, #23316) in manifest_requirements.yml, the one place that
-# does it, shared with watermark_packages.yml so the watermark install reads the same manifest.
-- name: "TTS Worker | Read the manifest requirements this role installs (#18127, #23316)"
-  ansible.builtin.include_tasks: manifest_requirements.yml
-  args:
-    apply:
-      tags: [tts, packages]
-  tags: ['tts', 'packages']
-
-# #19930: the manifest lists torch bare, and a bare name takes whatever the index holds newest. The version is
-# therefore read from constraints/shared.txt, on the controller by the same anchor manifest_requirements.yml uses;
-# torch only, not the torchvision it is paired with there: the worker imports no torchvision.
-- name: "TTS Worker | Read the pinned torch from constraints/shared.txt (#19930)"
-  ansible.builtin.set_fact:
-    _tts_torch_pin: >-
-      {{ lookup('file', role_path ~ '/../../../../constraints/shared.txt')
-         | regex_search('^torch==[0-9][0-9.]*', multiline=True) | default('', true) }}
-  tags: ['tts', 'packages']
-
-- name: "TTS Worker | The torch version must be pinned (#19930)"
-  ansible.builtin.assert:
-    that: _tts_torch_pin.startswith('torch==')
-    fail_msg: >-
-      constraints/shared.txt holds no `torch==<version>` line, so the worker's torch would be
-      whatever the index holds newest.
-  tags: ['tts', 'packages']
-
-# #13766: a node with a usable NVIDIA card gets the CUDA build, every other node the CPU build. The detection and
-# the CUDA index are the ones the backend role uses.
-- name: "TTS Worker | Detect NVIDIA GPU (#13766)"
+# The Python packages, torch included. One task file, because the builtin update runs it too (#19930).
+- name: "TTS Worker | Install the Python packages"
   ansible.builtin.include_tasks:
-    file: ../../_shared/tasks/detect_nvidia_gpu.yml
+    file: packages.yml
     apply:
-      tags: [tts, packages]
-  when: tts_has_gpu | string == 'auto'
-  tags: ['tts', 'packages']
-
-- name: "TTS Worker | Choose the torch build for this node (#13766)"
-  ansible.builtin.set_fact:
-    _tts_torch_cuda: >-
-      {{ (nvidia_smi_probe.rc | default(1)) == 0 and (nvidia_smi_probe.stdout | default('') | trim | length > 0)
-         if tts_has_gpu | string == 'auto' else (tts_has_gpu | bool) }}
-  tags: ['tts', 'packages']
-
-# #13766: a node whose index cannot be reached keeps the torch it has, if that one works; without one the run fails.
-- name: "TTS Worker | Put the torch build for this node into the venv (#13766)"
-  block:
-    - name: "TTS Worker | Install torch from the index for this node"
-      ansible.builtin.pip:
-        name:
-          - "{{ _tts_torch_pin }}"
-        virtualenv: "{{ tts_install_dir }}/venv"
-        # #16641: see "TTS Worker | Upgrade pip in venv" above.
-        virtualenv_command: "{{ python_interpreter_binary }} -m venv"
-        # --upgrade, as for the backend (#19805): a bare `==` also matches an installed CPU build of that version.
-        state: present
-        extra_args: >-
-          --upgrade --index-url {{ backend_torch_cuda_index_url if _tts_torch_cuda | bool else tts_torch_cpu_index_url }}
-          --timeout 300
-      become_user: "{{ tts_user }}"
-      environment:
-        PIP_DEFAULT_TIMEOUT: "300"
-      timeout: "{{ 1800 if _tts_torch_cuda | bool else 600 }}"  # Issue #2835: a CUDA build is several times larger
-      notify: restart tts-worker  # the running service still holds the torch it loaded
-      tags: ['tts', 'packages']
-
-    # pip orders local labels as text, so --upgrade moves a CPU build ("+cpu") to a CUDA one ("+cu...") but keeps a
-    # CUDA build over the CPU one. A node with no card therefore has that one package reinstalled. The installed
-    # build is read from the package metadata, which keeps the label and needs no working import.
-    - name: "TTS Worker | Read which torch build is installed (#19930)"
-      ansible.builtin.command:
-        argv:
-          - "{{ tts_install_dir }}/venv/bin/python"
-          - -c
-          - import importlib.metadata as m; print(m.version('torch'))
-      register: _tts_torch_build
-      changed_when: false
-      become_user: "{{ tts_user }}"
-      when: not ansible_check_mode
-      tags: ['tts', 'packages']
-
-    - name: "TTS Worker | Replace a CUDA build of torch on a node with no card (#19930)"
-      ansible.builtin.pip:
-        name:
-          - "{{ _tts_torch_pin }}"
-        virtualenv: "{{ tts_install_dir }}/venv"
-        # #16641: see "TTS Worker | Upgrade pip in venv" above.
-        virtualenv_command: "{{ python_interpreter_binary }} -m venv"
-        state: forcereinstall
-        extra_args: "--no-deps --index-url {{ tts_torch_cpu_index_url }} --timeout 300"
-      become_user: "{{ tts_user }}"
-      environment:
-        PIP_DEFAULT_TIMEOUT: "300"
-      timeout: 600
-      when:
-        - not ansible_check_mode
-        - not (_tts_torch_cuda | bool)
-        - "'+cu' in _tts_torch_build.stdout"
-      notify: restart tts-worker
-      tags: ['tts', 'packages']
-  rescue:
-    - name: "TTS Worker | Keep the installed torch if it works (#13766)"
-      ansible.builtin.command:
-        argv:
-          - "{{ tts_install_dir }}/venv/bin/python"
-          - -c
-          - import torch; print(torch.__version__)
-      register: _tts_torch_kept
-      changed_when: false
-      become_user: "{{ tts_user }}"
-      tags: ['tts', 'packages']
-
-    - name: "TTS Worker | Say that the installed torch was kept (#13766)"
-      ansible.builtin.debug:
-        msg: >-
-          torch {{ _tts_torch_pin }} for this node could not be installed, so torch {{ _tts_torch_kept.stdout }}, which
-          is already installed and imports, is kept. Check that the index is reachable
-          (AUTOBOT_TORCH_CUDA_INDEX_URL or AUTOBOT_TORCH_CPU_INDEX_URL) and run the role again.
-      tags: ['tts', 'packages']
-  tags: ['tts', 'packages']
-
-- name: "TTS Worker | Load torch and ask it about the card (#13766)"
-  ansible.builtin.command:
-    argv:
-      - "{{ tts_install_dir }}/venv/bin/python"
-      - -c
-      - import torch; print(torch.__version__, torch.cuda.is_available())
-  register: _tts_torch_build_after
-  changed_when: false
-  become_user: "{{ tts_user }}"
-  when: not ansible_check_mode
-  tags: ['tts', 'packages']
-
-- name: "TTS Worker | The installed torch build must match the node (#19930)"
-  ansible.builtin.assert:
-    that: "('+cu' in _tts_torch_build_after.stdout) == (_tts_torch_cuda | bool)"
-    fail_msg: >-
-      The worker venv holds torch {{ _tts_torch_build_after.stdout }}, which does not match a node
-      {{ 'with' if _tts_torch_cuda | bool else 'without' }} an NVIDIA card. Check that the index for it
-      (AUTOBOT_TORCH_CUDA_INDEX_URL or AUTOBOT_TORCH_CPU_INDEX_URL) offers {{ _tts_torch_pin }}.
-  when:
-    - not ansible_check_mode
-    - _tts_torch_kept is not defined  # kept after a failed install: said above, not failed here
-  tags: ['tts', 'packages']
-
-# Not a failure: the worker then runs on the processor and says why in its log.
-- name: "TTS Worker | Say when torch cannot use the card (#13766)"
-  ansible.builtin.debug:
-    msg: >-
-      This node has an NVIDIA card, but the installed torch build cannot use it (a driver older than the build
-      needs is the usual cause). The speech worker will run on the processor.
-  when:
-    - not ansible_check_mode
-    - _tts_torch_cuda | bool
-    - _tts_torch_kept is not defined
-    - "'False' in _tts_torch_build_after.stdout"
-  tags: ['tts', 'packages']
-
-# #17246: `code_source` is the controller's git checkout and no task syncs it
-# to a node, so this constraints path did not exist here -- the #17242 class,
-# caught by the widened detector rather than by another failed provision. The
-# file is staged onto the node first and read from there.
-- name: "Stage the manifests this node's pip step reads (#17246, #17331)"
-  ansible.builtin.include_tasks: ../../_shared/tasks/stage_shared_manifests.yml
-  args:
-    apply:
-      tags: [always]
-  when: not (autobot_shared_manifests_staged | default(false))
-  # Tagged `always` for the reason update-all-nodes.yml gives at its own
-  # staging task: the staged file is a precondition of the pip step below,
-  # so a tag selection that runs the install but not the staging would
-  # constrain against a file that is not there. Enumerating the consumer
-  # tags would go stale; `always` cannot.
-  tags: [always]
-
-# #18060: names whose floors live in constraints/shared.txt. `latest`, not `present`: the pip module
-# treats an installed bare name as satisfied without calling pip, so on a re-provision the `-c` would
-# never be consulted. `latest` installs the newest release satisfying shared.txt; only names with an
-# upper bound there (today numpy) are capped, the floor-only names float upward on each re-provision.
-- name: "TTS Worker | Install the packages constrained by constraints/shared.txt (#18060)"
-  ansible.builtin.pip:
-    name:
-      # #15568: numpy carries no floor here -- constraints/shared.txt is the
-      # single source of truth for it (#10524), and `autobot-tts-worker/
-      # requirements.txt` already lists it bare against that constraint. The
-      # `>=1.24.0` this replaced admitted numpy 1.x into the very venv the
-      # requirements file pins to >=2.5.2, which is the ABI skew the SSOT
-      # exists to prevent. Same bare-name + `-c` shape as roles/npu-worker.
-      # The `-c` fallback derives from `autobot.base_dir` (inventory/group_vars/all.yml)
-      # rather than restating a literal: an override of `code_source_dir` is still
-      # honoured, but the default no longer hardcodes a path. #15601 brought
-      # roles/npu-worker, roles/agent_config/openvino and roles/browser onto this
-      # same shape, so all five pip constraint sites now agree.
-      - numpy
-      # #18060: fastapi's floor lives in constraints/shared.txt, so it is installed here,
-      # in a task that carries the `-c` for it.
-      - fastapi
-      # #18060: the server dependencies moved here from their own task: their floors live in
-      # constraints/shared.txt, which only this task (after the staging above) can pass as `-c`.
-      - uvicorn[standard]
-      - python-multipart
-      - aiofiles
-      - scipy
-    virtualenv: "{{ tts_install_dir }}/venv"
-    # #16641: see "TTS Worker | Upgrade pip in venv" above.
-    virtualenv_command: "{{ python_interpreter_binary }} -m venv"
-    state: latest
-    extra_args: >-
-      --timeout 300
-      -c {{ autobot.base_dir }}/constraints/shared.txt
-  become_user: "{{ tts_user }}"
-  environment:
-    PIP_DEFAULT_TIMEOUT: "300"
-  timeout: 600  # Issue #2835: prevent indefinite hang on dependency resolution conflicts
-  tags: ['tts', 'packages']
-
-- name: "TTS Worker | Install pocket-tts and audio dependencies"
-  ansible.builtin.pip:
-    name:
-      # One exact version, stated once, in autobot-tts-worker/requirements.txt (#13766): the worker moves the model
-      # to the card, which the library does not document, and calls load_model, generate_audio and
-      # generate_audio_stream (#12501). A new version is checked against those before the pin moves.
-      - "{{ _tts_manifest_requirements['pocket-tts'] }}"
-      # #15598: `>=0.14.0` is the floor `autobot-tts-worker/requirements.txt`
-      # declares for this worker; `>=0.12.0` here undercut it by two minors.
-      - soundfile>=0.14.0
-    virtualenv: "{{ tts_install_dir }}/venv"
-    # #16641: see "TTS Worker | Upgrade pip in venv" above.
-    virtualenv_command: "{{ python_interpreter_binary }} -m venv"
-    # Only names with their own floor above: nothing here is in constraints/shared.txt, so `latest`
-    # would float across majors on every re-provision. The `-c` still bounds what they pull in.
-    state: present
-    extra_args: >-
-      --timeout 300
-      -c {{ autobot.base_dir }}/constraints/shared.txt
-  become_user: "{{ tts_user }}"
-  environment:
-    PIP_DEFAULT_TIMEOUT: "300"
-  timeout: 600  # Issue #2835: prevent indefinite hang on dependency resolution conflicts
-  tags: ['tts', 'packages']
+      tags: [tts, packages, deps]
+  tags: ['tts', 'packages', 'deps']
 
 # ============================================================
 # Pre-download model so BUILTIN_VOICES are available (#10566)
@@ -534,6 +310,18 @@
       tags: [tts, packages]
   when: tts_watermark_enabled | bool
   tags: ['tts', 'packages']
+
+# #19930: once this run's venv imports, a copy an interrupted update left is out of date.
+- name: "TTS Worker | Clear the venv copies an interrupted update left"
+  ansible.builtin.include_tasks:
+    file: ../../_shared/tasks/venv_clear_copies.yml
+    apply:
+      tags: [tts, packages, deps]
+  vars:
+    venv_path: "{{ tts_install_dir }}/venv"
+    venv_user: "{{ tts_user }}"
+    venv_import_check: "{{ tts_worker_import_check }}"
+  tags: ['tts', 'packages', 'deps']
 
 # ============================================================
 # Deploy service files

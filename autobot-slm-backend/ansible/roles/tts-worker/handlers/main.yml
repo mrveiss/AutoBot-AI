@@ -8,7 +8,15 @@
     daemon_reload: true
 
 - name: restart tts-worker
-  when: autobot_restart_services | default(true) | bool  # #20743: false on a sync without restarts
+  when:
+    - autobot_restart_services | default(true) | bool  # #20743: false on a sync without restarts
+    # #19930: the update restarts the worker itself, so this is skipped only when that task is selected: a run
+    # with `--tags deps` leaves it out, and the handler then restarts after a package change.
+    - >-
+      not (tts_packages_update | default(false) | bool
+      and ['all', 'restart', 'tts', 'tts-worker'] | select('in', ansible_run_tags | default(['all'])) | list | length > 0)
+    - tts_venv_imports | default(true) | bool  # #19930: a worker that cannot import is left running
+    - not (tts_venv_missing | default(false) | bool)  # no speech venv on this node
   ansible.builtin.include_tasks: ../../../_shared/tasks/restart_unit.yml  # #20772: reset-failed, then restart
   vars:
     restart_unit_name: autobot-tts-worker
