@@ -176,7 +176,8 @@ body {
   }
 
   /* A tab names one side (`border-b-2`): the invisible border above must not turn its colour into a box. */
-  button:where([class*='border-b-'], [class*='border-t-'], [class*='border-l-'], [class*='border-r-']) {
+  button:where([class*='border-b-'], [class*='border-t-'], [class*='border-l-'], [class*='border-r-']),
+  button:where([class~='border-b'], [class~='border-t'], [class~='border-l'], [class~='border-r']) {
     border-width: 0;
   }
 
@@ -316,7 +317,8 @@ button:focus-visible {
   outline-offset: 2px;
 }
 
-input:focus,
+/* Tick boxes and radios are drawn by the browser: they keep the outline above, a border colour does not show on them. */
+input:where(:not([type='checkbox'], [type='radio'])):focus,
 textarea:focus,
 select:focus {
   outline: none;

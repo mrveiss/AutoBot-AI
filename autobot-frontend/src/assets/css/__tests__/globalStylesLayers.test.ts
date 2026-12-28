@@ -21,7 +21,7 @@ function unlayered(css: string): string[] {
   document.head.appendChild(style)
   return Array.from(style.sheet!.cssRules)
     .filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule)
-    .map((rule) => rule.selectorText.replace(/\s+/g, ' '))
+    .map((rule) => rule.selectorText.replace(/\s+/g, ' ').replace(/"/g, "'"))
 }
 
 const SCROLLBAR = ['', '-track', '-thumb', '-thumb:hover'].map((part) => `::-webkit-scrollbar${part}`)
@@ -46,7 +46,7 @@ describe('global rules that may beat a Tailwind class', () => {
       ':focus-visible',
       'a:focus-visible',
       'button:focus-visible',
-      'input:focus, textarea:focus, select:focus',
+      "input:where(:not([type='checkbox'], [type='radio'])):focus, textarea:focus, select:focus",
     ])
     expect(read('base.css')).toMatch(/\n\* \{\s*scrollbar-width:[^;]*;\s*scrollbar-color:[^;]*;\s*\}/)
   })
