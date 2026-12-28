@@ -40,10 +40,7 @@ from autobot_shared.time_utils import now_utc
 from autobot_shared.user_management.audit_rows import audit_row
 from autobot_shared.user_management.base_service import BaseService
 from autobot_shared.user_management.login_eligibility import usable_account_criteria
-from autobot_shared.user_management.models.audit import (
-    AuditResourceType,
-    IdentityAuditAction,
-)
+from autobot_shared.user_management.models.audit import AuditResourceType, IdentityAuditAction
 from autobot_shared.user_management.models.team import Team, TeamMembership
 from autobot_shared.user_management.team_membership_requests import (  # noqa: F401 -- the errors are re-exported
     DuplicateTeamError,
