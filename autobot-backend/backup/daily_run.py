@@ -37,10 +37,25 @@ async def _redis() -> Any:
     return redis
 
 
+_unreadable_reported = False
+
+
 async def read_last_run() -> Dict[str, Any]:
-    """``due``, ``at`` and ``result`` of the last daily backup of any worker; empty before the first one."""
+    """``due``, ``at`` and ``result`` of the last daily backup of any worker; empty before the first one.
+
+    A record that cannot be read counts as none, so that the next nightly backup replaces it.
+    """
+    global _unreadable_reported
     raw = await (await _redis()).get(LAST_RUN_KEY)
-    return json.loads(decode_redis_value(raw)) if raw else {}
+    try:
+        record = json.loads(decode_redis_value(raw)) if raw else {}
+    except ValueError:
+        record = None
+    unreadable = not isinstance(record, dict)
+    if unreadable and not _unreadable_reported:  # once, not each time a waiting worker looks
+        logger.warning("The record of the last knowledge backup cannot be read, so it counts as none")
+    _unreadable_reported = unreadable
+    return {} if unreadable else record
 
 
 def _covers(last_run: Dict[str, Any], due: datetime) -> bool:

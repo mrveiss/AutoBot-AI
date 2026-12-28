@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import fakeredis
 import pytest
@@ -222,7 +222,11 @@ async def test_a_system_that_never_made_one_makes_none_when_it_starts(redis) -> 
     assert await daily_run.read_last_run() == {}
 
 
-@pytest.mark.parametrize("record", ['{"result": {}}', '{"due": null}', '{"due": "yesterday"}', '{"due": "2026-12-28"}'])
+_NO_MOMENT = ['{"result": {}}', '{"due": null}', '{"due": "yesterday"}', '{"due": "2026-12-28"}']
+_UNREADABLE = ['{"due": "2026-12-28T02:', "[]", "7", "null"]
+
+
+@pytest.mark.parametrize("record", _NO_MOMENT + _UNREADABLE)
 async def test_a_record_that_names_no_moment_does_not_stop_the_backup(redis, record) -> None:
     due, backup = _now(), AsyncMock(return_value=_DONE)
     await redis.set(daily_run.LAST_RUN_KEY, record)
@@ -231,3 +235,15 @@ async def test_a_record_that_names_no_moment_does_not_stop_the_backup(redis, rec
 
     backup.assert_awaited_once()
     assert (await daily_run.read_last_run())["due"] == due.isoformat()
+
+
+@pytest.mark.parametrize("record", _UNREADABLE)
+async def test_an_unreadable_record_counts_as_none_and_is_reported_once(redis, monkeypatch, record) -> None:
+    warned = MagicMock()
+    monkeypatch.setattr(daily_run, "logger", warned)
+    monkeypatch.setattr(daily_run, "_unreadable_reported", False)
+    await redis.set(daily_run.LAST_RUN_KEY, record)
+
+    assert [await daily_run.read_last_run() for _ in range(3)] == [{}, {}, {}]
+
+    warned.warning.assert_called_once()
