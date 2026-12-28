@@ -22,7 +22,13 @@ from autobot_shared.fact_key_families import FACT_VERSION_META_PREFIX, FACT_VERS
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import utc_timestamp
-from knowledge.ingest_sanitize import CREDENTIAL_REDACTED, INJECTION_ROUTE, INJECTION_RULES_HIT, INJECTION_SANITIZED
+from knowledge.ingest_sanitize import (
+    CREDENTIAL_REDACTED,
+    INJECTION_ROUTE,
+    INJECTION_RULES_HIT,
+    INJECTION_SANITIZED,
+    redact_url_metadata_fields,
+)
 from knowledge.vector_metadata_sync import SEARCH_FILTER_KEYS
 from knowledge.vector_repair import VECTORIZATION_STATE_FIELDS
 
@@ -37,13 +43,14 @@ logger = get_logger(__name__)
 MAX_VERSIONS = 20
 
 #: What a revert leaves as it is today, whatever the old version recorded: who may see the fact, its quarantine
-#: and review state, and what the write path derives itself (#19144).
+#: and review state, what keeps it from being cleaned up, and what the write path derives itself (#19144).
 KEPT_ON_REVERT = SEARCH_FILTER_KEYS.union(
     VECTORIZATION_STATE_FIELDS,
     ("board_id", "company_id", "tenant_id"),
     ("requires_human_review", "verification_method", "verified_by", "verified_at", "quality_score"),
     ("promoted_at", "promotion_confidence", "promotion_evidence_count"),
     (INJECTION_ROUTE, INJECTION_SANITIZED, INJECTION_RULES_HIT, CREDENTIAL_REDACTED),
+    ("preserve", "important", "pinned", "unique_key", "source_connector_id", "source_session_id"),
     ("fact_id", "category", "category_id", "content_fingerprint"),
 )
 
@@ -245,7 +252,7 @@ class VersioningMixin:
             await self.create_version(
                 fact_id=fact_id,
                 content=target_version["content"],
-                metadata=target_version.get("metadata"),
+                metadata=redact_url_metadata_fields(dict(target_version.get("metadata") or {})),
                 change_summary=revert_summary,
                 created_by=created_by,
             )

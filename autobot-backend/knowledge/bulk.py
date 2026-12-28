@@ -29,7 +29,13 @@ from knowledge.backup_audit import audit_backup_action, resolve_backup_name, run
 from knowledge.backup_embeddings import fetch_backup_embeddings, restore_backup_embedding
 from knowledge.backup_stream import backup_result, write_backup
 from knowledge.export_fields import filter_fact_fields
-from knowledge.quarantine import BACKUP_AUDIT_ACTOR, EXPORT_AUDIT_ACTOR, QuarantineAuditFailed, read_every_fact
+from knowledge.quarantine import (
+    BACKUP_AUDIT_ACTOR,
+    EXPORT_AUDIT_ACTOR,
+    QuarantineAuditFailed,
+    apply_quarantine,
+    read_every_fact,
+)
 from services.audit.taxonomy import AuditAction
 
 if TYPE_CHECKING:
@@ -152,7 +158,10 @@ class BulkOperationsMixin:
         audit_actor: str,
     ) -> List[Dict[str, Any]]:
         """Get and filter facts for export (Issue #398: extracted)."""
-        facts = await self._get_facts_by_ids(fact_ids) if fact_ids else await read_every_fact(self, audit_actor)
+        if fact_ids:  # named facts may be held ones: the same entry is owed as for reading every fact (#19144)
+            facts = await apply_quarantine(await self._get_facts_by_ids(fact_ids), True, audit_actor)
+        else:
+            facts = await read_every_fact(self, audit_actor)
         facts = self._apply_category_filter(facts, category)
         facts = self._apply_categories_filter(facts, categories)
         facts = self._apply_tags_filter(facts, tags)

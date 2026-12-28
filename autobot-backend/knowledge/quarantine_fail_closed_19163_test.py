@@ -112,6 +112,18 @@ async def test_export_facts_and_export_all_data_serve_nothing_when_the_audit_fai
 
 
 @pytest.mark.asyncio
+async def test_an_export_of_named_facts_serves_no_held_one_when_the_audit_fails(failed_audit):
+    kb = _KB()
+    kb._get_facts_by_ids = AsyncMock(return_value=await _Facts().get_all_facts(include_quarantined=False))
+    assert (await kb.export_facts(fact_ids=["good"]))["status"] == "success"
+    held = {"fact_id": "held", "content": "x", "metadata": {"collection": config.research_quarantine_collection}}
+    kb._get_facts_by_ids = AsyncMock(return_value=[held])
+
+    with pytest.raises(QuarantineAuditFailed):
+        await kb.export_facts(fact_ids=["held"])
+
+
+@pytest.mark.asyncio
 async def test_okf_export_raises_and_writes_nothing_when_the_audit_fails(tmp_path, failed_audit):
     with pytest.raises(QuarantineAuditFailed):
         await OKFAdapter(_KB()).export_from_kb(str(tmp_path))

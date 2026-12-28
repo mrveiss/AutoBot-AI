@@ -141,6 +141,8 @@ _PROTECTED = {
     "superseded_pending": False,
     "verification_status": "verified",
     "requires_human_review": False,
+    "preserve": False,
+    "source_connector_id": None,
     "category": "today",
     "category_id": "c1",
 }
@@ -156,6 +158,15 @@ async def test_a_revert_is_an_update_that_leaves_access_quarantine_and_review_st
     assert result["status"] == "success" and result["reverted_to"] == 1
     assert kb.redis_client.lpush.call_count == 1  # the revert is recorded as a new version
     assert not [c for c in kb.redis_client.hset.call_args_list if "content" in c.kwargs.get("mapping", {})]
+
+
+@pytest.mark.asyncio
+async def test_the_version_a_revert_records_holds_no_credential_from_an_address():
+    kb = _Versioned({"source": "https://user:hunter2@example.org/page"})  # pragma: allowlist secret -- a sample
+
+    await kb.revert_to_version("f", 1)
+
+    assert "hunter2" not in str(kb.redis_client.lpush.call_args)
 
 
 @pytest.mark.asyncio
