@@ -43,6 +43,7 @@ INGEST_HELPERS = frozenset(
     {
         "ingest_in_kb",
         "ingest_whole_in_kb",
+        "ingest_upload",
         "ingest_document",
         "ingest_markdown",
         "ingest_watched_file",
