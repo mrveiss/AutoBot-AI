@@ -1411,7 +1411,7 @@ watch(viewMode, async (newMode) => {
   width: var(--spacing-10);
   height: var(--spacing-10);
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border-radius: 50%;
   font-size: var(--text-xl);
   font-weight: var(--font-bold);
@@ -1894,7 +1894,7 @@ watch(viewMode, async (newMode) => {
 
 .close-btn:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .detail-content {

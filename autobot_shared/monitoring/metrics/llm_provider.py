@@ -244,11 +244,15 @@ class LLMProviderMetricsRecorder(BaseMetricsRecorder):
         output_tokens: int,
     ) -> None:
         """Record token usage for a request."""
+        # token_type is a metric label, not a credential.
         self.tokens_total.labels(provider=provider, model=model, token_type="input").inc(input_tokens)  # nosec B106
+        # token_type is a metric label, not a credential.
         self.tokens_total.labels(provider=provider, model=model, token_type="output").inc(output_tokens)  # nosec B106
+        # token_type is a metric label, not a credential.
         self.tokens_per_request.labels(provider=provider, model=model, token_type="input").observe(  # nosec B106
             input_tokens
         )
+        # token_type is a metric label, not a credential.
         self.tokens_per_request.labels(provider=provider, model=model, token_type="output").observe(  # nosec B106
             output_tokens
         )

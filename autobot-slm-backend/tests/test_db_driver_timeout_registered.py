@@ -4,6 +4,8 @@
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -78,3 +80,23 @@ async def test_driver_timeout_is_read_from_its_registered_env_var(monkeypatch, r
     with pytest.raises(_Stop):
         await slm_database.DatabaseService().initialize()
     assert seen["connect_args"] == {"timeout": _ENV_TIMEOUT, "command_timeout": _ENV_TIMEOUT}
+
+
+@pytest.mark.asyncio
+async def test_the_slm_database_is_waited_for_before_its_tables_are_created(monkeypatch, real_database):
+    """#23429: it is the first database the SLM reaches, so the retry has to start here."""
+    engine, verified = MagicMock(), []
+
+    async def _verify(asked):
+        verified.append(asked)
+        raise _Stop
+
+    monkeypatch.setattr(real_database, "require_chain_key", lambda: None)
+    monkeypatch.setattr(real_database, "create_async_engine", lambda *_a, **_k: engine)
+    monkeypatch.setattr(real_database, "async_sessionmaker", MagicMock())
+    monkeypatch.setattr(real_database, "verify_engine", _verify)
+    monkeypatch.setitem(sys.modules, "services.password_epoch_store", SimpleNamespace(install=lambda: None))
+    with pytest.raises(_Stop):
+        await real_database.DatabaseService().initialize()
+    assert verified == [engine]
+    engine.begin.assert_not_called()
