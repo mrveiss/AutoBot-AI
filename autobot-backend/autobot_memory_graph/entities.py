@@ -263,7 +263,7 @@ class EntityOperationsMixin:
             )
         else:
             results = await self.search_entities(query=entity_name, limit=self._NAME_RESOLUTION_CANDIDATES, owner=owner)
-        results = [found for found in results if not entity_upsert.is_claimed(found)]  # #23904
+        results = [found for found in results if not entity_upsert.entity_is_claimed(found)]  # #23904
         if not results:
             return None
 

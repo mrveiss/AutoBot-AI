@@ -117,7 +117,7 @@ class FakeGraphRedis:
     def _claim_and_write(self, index_key, doc_key, new_id, document, prefix):
         existing = self.strings.get(index_key)
         if existing and f"{prefix}{existing}" in self.docs:
-            if not entity_upsert.is_claimed(self.docs[f"{prefix}{existing}"]):
+            if not entity_upsert.entity_is_claimed(self.docs[f"{prefix}{existing}"]):
                 return existing
         self.strings[index_key], self.docs[doc_key] = new_id, json.loads(document)
         return new_id

@@ -71,7 +71,7 @@ def name_index_key(name: str) -> str:
     return f"memory:entity_name:{digest}"
 
 
-def is_claimed(entity: Dict[str, Any]) -> bool:
+def entity_is_claimed(entity: Dict[str, Any]) -> bool:
     """True when a chat delete has claimed *entity*: it is going, and no name may lead to it (#23904)."""
     return isinstance((entity.get("metadata") or {}).get("deleting"), str)
 
@@ -82,14 +82,14 @@ async def indexed_entity(graph: AutoBotMemoryGraphCore, name: str) -> Dict[str, 
     if not claimed:
         return None
     entity = await graph.redis_client.json().get(f"{ENTITY_KEY_PREFIX}{decode_redis_value(claimed)}")
-    return None if entity and is_claimed(entity) else entity
+    return None if entity and entity_is_claimed(entity) else entity
 
 
 async def adopt_legacy_entity(graph: AutoBotMemoryGraphCore, name: str) -> Dict[str, Any] | None:
     """Index an exact-name entity that predates the index. The lookup is strict: it raises."""
     # Name-index maintenance, not a read for a caller: the owner check happens in get_or_create.
     legacy = await graph.get_entity(entity_name=name, strict=True, owner=UNSCOPED_ALL_USERS)
-    if not legacy or legacy.get("_resolution") != "exact" or is_claimed(legacy):
+    if not legacy or legacy.get("_resolution") != "exact" or entity_is_claimed(legacy):
         return None
     await graph.redis_client.set(name_index_key(name), legacy["id"], nx=True)
     return await indexed_entity(graph, name) or legacy
