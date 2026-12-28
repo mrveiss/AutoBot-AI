@@ -762,7 +762,7 @@ class AgentTerminalService(InterpretationOwnershipMixin):
 
         Issue #281: Refactored from 182 lines to use extracted helper methods.
         """
-        session, refusal = await claim_for_decision(self.session_manager, session_id)
+        session, refusal = await claim_for_decision(self.session_manager, session_id, approved)
         if refusal:
             return refusal
 

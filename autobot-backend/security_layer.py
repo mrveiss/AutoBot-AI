@@ -14,6 +14,7 @@ and audit logging (command executor, approval workflow — folded in per #10666 
 
 import asyncio
 import datetime
+import itertools
 from datetime import timezone
 from typing import Any, Dict, List
 
@@ -107,6 +108,7 @@ class SecurityLayer:
         # Approval queue for async command approvals
         self.pending_approvals: Dict[str, asyncio.Event] = {}
         self.approval_results: Dict[str, bool] = {}
+        self._approval_serial = itertools.count()
 
         logger.info("SecurityLayer initialized. Authentication enabled: %s", self.enable_auth)
         logger.debug("Command security enabled: %s", self.enable_command_security)
@@ -150,9 +152,8 @@ class SecurityLayer:
             user="system",
             outcome="pending",
             details={
-                "command": approval_data["command"],
-                "risk": approval_data["risk"],
-                "reasons": approval_data["reasons"],
+                **{key: approval_data[key] for key in ("command", "risk", "reasons")},
+                "permission_ask": bool(approval_data.get("permission_ask")),
                 "command_id": command_id,
             },
         )
@@ -163,7 +164,7 @@ class SecurityLayer:
         Returns:
             True if auto-approved, None if approval still required.
         """
-        if approval_data["risk"] != CommandRisk.MODERATE.value:
+        if approval_data["risk"] != CommandRisk.MODERATE.value or approval_data.get("permission_ask"):
             return None
         if not self.security_config.get("auto_approve_moderate", False):
             return None
@@ -211,7 +212,8 @@ class SecurityLayer:
 
         Can be extended to integrate with UI or notification systems.
         """
-        command_id = f"cmd_{int(approval_data['timestamp'])}"
+        serial = next(self._approval_serial)  # two requests in one second never share an id
+        command_id = f"cmd_{int(approval_data['timestamp'])}" + (f"_{serial}" if serial else "")
         self._log_approval_request(command_id, approval_data)
 
         # Check for auto-approval of moderate risk commands
@@ -223,10 +225,7 @@ class SecurityLayer:
         return await self._wait_for_approval_response(command_id)
 
     def approve_command(self, command_id: str, approved: bool = True) -> None:
-        """Approve or deny a pending command.
-
-        Called from UI or API endpoint.
-        """
+        """Approve or deny a pending command; called from the UI or an API endpoint."""
         if command_id in self.pending_approvals:
             self.approval_results[command_id] = approved
             self.pending_approvals[command_id].set()

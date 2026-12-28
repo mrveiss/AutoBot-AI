@@ -84,7 +84,9 @@ class TestAtomicCheckout:
             "llc.services.work_item_service.get_async_redis_client",
             new=AsyncMock(return_value=mock_redis),
         ):
-            result = await service.checkout(mock_session, str(item.id), agent_id, run_id=run_id)
+            result = await service.checkout(
+                mock_session, str(item.id), agent_id, run_id=run_id, company_id=str(item.company_id)
+            )
 
         assert result.checkout_run_id == run_id
         assert result.checkout_locked_at is not None
@@ -105,7 +107,24 @@ class TestAtomicCheckout:
             new=AsyncMock(return_value=mock_redis),
         ):
             with pytest.raises(CheckoutConflict):
-                await service.checkout(mock_session, str(item.id), agent_id)
+                await service.checkout(mock_session, str(item.id), agent_id, company_id=str(item.company_id))
+
+    @pytest.mark.parametrize("claim", ["checkout", "claim_human"])
+    async def test_another_company_does_not_learn_who_holds_the_item(self, service, mock_session, mock_redis, claim):
+        """The fence is read before the row: a foreign item must still be "not found" (#15989)."""
+        mock_redis.set.return_value = False
+        mock_redis.get.return_value = holder = str(uuid.uuid4())
+        mock_session._db_result.scalar_one_or_none.return_value = None  # what the scoped query gives
+
+        with patch(
+            "llc.services.work_item_service.get_async_redis_client",
+            new=AsyncMock(return_value=mock_redis),
+        ):
+            with pytest.raises(ValueError, match="not found") as refused:
+                await getattr(service, claim)(
+                    mock_session, str(uuid.uuid4()), str(uuid.uuid4()), company_id=str(uuid.uuid4())
+                )
+        assert holder not in str(refused.value)
 
     async def test_checkout_same_agent_idempotent(self, service, mock_session, mock_redis):
         """NX returns False but existing key belongs to same agent — allowed."""
@@ -123,7 +142,9 @@ class TestAtomicCheckout:
             "llc.services.work_item_service.get_async_redis_client",
             new=AsyncMock(return_value=mock_redis),
         ):
-            result = await service.checkout(mock_session, str(item.id), agent_id, run_id=run_id)
+            result = await service.checkout(
+                mock_session, str(item.id), agent_id, run_id=run_id, company_id=str(item.company_id)
+            )
         # Should not raise; item returned
         assert result is item
 
@@ -137,7 +158,7 @@ class TestAtomicCheckout:
             "llc.services.work_item_service.get_async_redis_client",
             new=AsyncMock(return_value=None),
         ):
-            result = await service.checkout(mock_session, str(item.id), agent_id)
+            result = await service.checkout(mock_session, str(item.id), agent_id, company_id=str(item.company_id))
 
         assert result.assignee_agent_id == uuid.UUID(agent_id)
 
@@ -148,7 +169,7 @@ class TestAtomicCheckout:
             new=AsyncMock(return_value=mock_redis),
         ):
             with pytest.raises(ValueError, match="not found"):
-                await service.checkout(mock_session, str(uuid.uuid4()), str(uuid.uuid4()))
+                await service.checkout(mock_session, str(uuid.uuid4()), str(uuid.uuid4()), company_id=str(uuid.uuid4()))
 
 
 class TestRelease:
@@ -161,7 +182,7 @@ class TestRelease:
         )
         mock_session._db_result.scalar_one_or_none.return_value = item
 
-        result = await service.release(mock_session, str(item.id), agent_id)
+        result = await service.release(mock_session, str(item.id), agent_id, company_id=str(item.company_id))
 
         assert result.checkout_run_id is None
         assert result.checkout_locked_at is None
@@ -174,4 +195,4 @@ class TestRelease:
         mock_session._db_result.scalar_one_or_none.return_value = item
 
         with pytest.raises(ValueError, match="does not hold checkout"):
-            await service.release(mock_session, str(item.id), wrong_agent)
+            await service.release(mock_session, str(item.id), wrong_agent, company_id=str(item.company_id))

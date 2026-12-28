@@ -88,23 +88,17 @@ async def test_a_foreign_ancestor_is_absent_from_the_walk(session):  # noqa: ANN
     assert [a.title for a in ancestors] == [], "another company's goal was returned as an ancestor"
 
 
-async def test_the_walk_is_scoped_even_when_the_caller_omits_the_company(session):  # noqa: ANN001
-    """The actual defect at the route, and the reason the default changed.
+async def test_a_walk_that_names_no_company_fails(session):  # noqa: ANN001
+    """The actual defect at the route: `goals.py` called this with no `company_id`.
 
-    `goals.py` called this with no `company_id`. An optional tenant scope is off
-    by default, so the check was skipped — not because anyone chose to skip it,
-    but because the call site predated the parameter and no diff showed it.
-
-    The scope now derives from the starting goal, which is the goal the caller
-    was authorised for.
+    An optional tenant scope is off by default, and no diff showed that the call
+    site skipped it. Since #15989 the parameter has no default, so such a call
+    cannot run at all.
     """
-    mine, theirs = str(uuid.uuid4()), str(uuid.uuid4())
-    foreign_root = await _goal(session, theirs, "their strategy", level=GoalLevel.OBJECTIVE)
-    leaf = await _goal(session, mine, "my objective", parent=foreign_root, level=GoalLevel.KEY_RESULT)
+    leaf = await _goal(session, str(uuid.uuid4()), "my objective")
 
-    ancestors = await GoalService().get_ancestors(session, leaf.id)
-
-    assert [a.title for a in ancestors] == [], "the unscoped default leaked another company's ancestor"
+    with pytest.raises(TypeError, match="company_id"):
+        await GoalService().get_ancestors(session, leaf.id)
 
 
 async def test_an_own_company_chain_is_returned_in_full(session):  # noqa: ANN001
@@ -115,7 +109,7 @@ async def test_an_own_company_chain_is_returned_in_full(session):  # noqa: ANN00
     mid = await _goal(session, mine, "objective", parent=root, level=GoalLevel.KEY_RESULT)
     leaf = await _goal(session, mine, "key result", parent=mid, level=GoalLevel.KEY_RESULT)
 
-    ancestors = await GoalService().get_ancestors(session, leaf.id)
+    ancestors = await GoalService().get_ancestors(session, leaf.id, company_id=mine)
 
     assert [a.title for a in ancestors] == ["strategy", "objective"], "root-first own-company chain"
 
