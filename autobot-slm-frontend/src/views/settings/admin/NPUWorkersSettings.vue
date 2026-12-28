@@ -251,9 +251,9 @@ function getStatusColor(status: string): string {
   switch (status) {
     case 'online': return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
     case 'busy': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
-    case 'offline': return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+    case 'offline': return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
     case 'error': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 
@@ -481,13 +481,13 @@ onMounted(() => {
                   <span
                     v-for="cap in worker.capabilities?.slice(0, 3)"
                     :key="cap"
-                    class="px-2 py-0.5 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm text-xs"
+                    class="px-2 py-0.5 bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm text-xs"
                   >
                     {{ cap }}
                   </span>
                   <span
                     v-if="(worker.capabilities?.length || 0) > 3"
-                    class="px-2 py-0.5 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm text-xs"
+                    class="px-2 py-0.5 bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm text-xs"
                   >
                     +{{ (worker.capabilities?.length || 0) - 3 }}
                   </span>

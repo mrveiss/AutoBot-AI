@@ -13,6 +13,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
 from autobot_shared.ssot_constants import TTL_1_HOUR
 from autobot_shared.status_enums import Severity
 
@@ -48,7 +49,7 @@ class FixTemplate:
     risk_level: str
 
 
-class AutomatedFixGenerator:
+class AutomatedFixGenerator(AsyncRedisAttributeMixin):
     """Generates automated code fixes based on analysis results"""
 
     def __init__(self, redis_client=None):
@@ -68,13 +69,6 @@ class AutomatedFixGenerator:
         self.fix_templates = self._initialize_fix_templates()
 
         logger.info("Automated Fix Generator initialized")
-
-    async def _ensure_redis(self):
-        """Lazy-init async Redis client on first use (#2725)."""
-        if self.redis_client is None:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            self.redis_client = await get_async_redis_client()
 
     def _initialize_fix_templates(self) -> Dict[str, List[FixTemplate]]:
         """Initialize fix templates for common code issues.
@@ -378,7 +372,7 @@ class AutomatedFixGenerator:
                             file_path=files[0],  # Primary file
                             line_number=1,
                             original_code="# Duplicate code block",
-                            fixed_code=f"# Extract to shared function in utils/",
+                            fixed_code="# Extract to shared function in utils/",
                             description="Extract duplicate code to shared utility function",
                             explanation=f'Found {group.get("count")} similar code blocks. Extract common functionality.',
                             confidence=0.7,

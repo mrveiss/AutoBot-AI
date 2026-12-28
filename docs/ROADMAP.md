@@ -308,7 +308,7 @@ AUTOBOT_REASONING_MODEL=qwen3.5:9b
 | Auto tool install | ✓ | Package manager detection | ✅ |
 | Installation tracking | ✓ | Rollback capability | ✅ |
 | Dangerous pattern detection | Added | Safety validation | ✅ |
-| Multi-host SSH | Added | 5 VM support | ✅ |
+| Multi-host SSH | Added | Every configured host | ✅ |
 
 ---
 
@@ -589,7 +589,7 @@ AUTOBOT_REASONING_MODEL=qwen3.5:9b
 - ✅ Real-time dashboard (15-second refresh)
 - ✅ Alert system with thresholds
 - ✅ Error tracking and exception monitoring
-- ✅ Centralized log aggregation across 5 VMs
+- ✅ Centralized log aggregation across all machines
 - ✅ Audit logging for compliance
 
 ---

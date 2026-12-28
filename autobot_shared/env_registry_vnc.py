@@ -233,3 +233,17 @@ register_env_var(
         component="desktop",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VNC_SECURITY_TYPES",
+        type=str,
+        default="VncAuth,TLSVnc",
+        description=(
+            "Login methods a VNC server is started with (TigerVNC -SecurityTypes; config.misc.vnc_login_methods). "
+            "It must name VncAuth and no method without a password, or no server is started. "
+            "The Ansible role vnc adds X509Vnc, because it installs the certificate that needs."
+        ),
+        component="desktop",
+    )
+)

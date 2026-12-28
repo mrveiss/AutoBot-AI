@@ -426,7 +426,7 @@ const closeDialog = async () => {
 }
 
 .search-status--error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .search-result-item {
@@ -532,7 +532,7 @@ const closeDialog = async () => {
   border: none;
   padding: var(--spacing-2);
   cursor: pointer;
-  color: var(--color-error);
+  color: var(--alert-text);
   border-radius: var(--radius-default);
   transition: background-color var(--duration-200);
 }

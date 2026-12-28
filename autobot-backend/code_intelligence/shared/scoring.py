@@ -28,6 +28,8 @@ Part of EPIC #217 - Advanced Code Intelligence Methods
 import math
 from typing import Any, Dict
 
+from autobot_shared.status_enums import RiskLevel
+
 # Default severity weights for score calculation
 DEFAULT_SEVERITY_WEIGHTS: Dict[str, float] = {
     "critical": 25.0,
@@ -162,6 +164,32 @@ def get_risk_level_from_score(score: float) -> str:
     if score >= 40:
         return "high"
     return "critical"
+
+
+def get_bug_risk_level(score: float) -> RiskLevel:
+    """Convert risk score to level."""
+    if score >= 80:
+        return RiskLevel.CRITICAL
+    if score >= 60:
+        return RiskLevel.HIGH
+    if score >= 40:
+        return RiskLevel.MEDIUM
+    if score >= 20:
+        return RiskLevel.LOW
+    return RiskLevel.MINIMAL
+
+
+def get_bug_risk_recommendation(risk_score: float) -> str:
+    """Generate a recommendation based on risk analysis."""
+    if risk_score >= 80:
+        return "CRITICAL: Immediate attention required. Consider comprehensive code review and refactoring."
+    if risk_score >= 60:
+        return "HIGH RISK: Prioritize testing and code review. Add monitoring for this file."
+    if risk_score >= 40:
+        return "MODERATE: Regular monitoring recommended. Consider improving test coverage."
+    if risk_score >= 20:
+        return "LOW RISK: Standard maintenance practices sufficient."
+    return "MINIMAL RISK: File is well-maintained with low bug probability."
 
 
 def get_status_message(

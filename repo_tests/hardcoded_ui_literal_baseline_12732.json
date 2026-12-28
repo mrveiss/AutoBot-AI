@@ -789,10 +789,6 @@
   "ebf2ee40",
   "f66d9184"
  ],
- "autobot-slm-frontend/src/components/monitoring/GrafanaDashboard.vue": [
-  "640d369f",
-  "9942d16f"
- ],
  "autobot-slm-frontend/src/components/orchestration/RestartConfirmDialog.vue": [
   "dd2f7d75"
  ],

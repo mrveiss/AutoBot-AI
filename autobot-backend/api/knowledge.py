@@ -64,6 +64,7 @@ from api.schemas_knowledge import (
     AddUrlRequest,
     DocsBrowseRequest,
     OrgKnowledgeConfigPayload,
+    SearchRequest,
     WatchFolderControlRequest,
     WatchFolderCreateRequest,
     WatchFolderListResponse,
@@ -85,7 +86,8 @@ from knowledge.entry_access import contradictory_access, default_visibility, ent
 from knowledge.fact_aggregate import fact_rows
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
-from knowledge.kb_ingest_result import ingest_in_kb, ingest_whole_in_kb, partial_note
+from knowledge.kb_ingest_result import ingest_upload, ingest_whole_in_kb, partial_note, stored_or_refused
+from knowledge.organization_write import CROSS_ORG_KB_ROLES, require_writable_organization
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.schemas.documents import (
     DocsBrowseResponse,
@@ -127,6 +129,7 @@ from knowledge.schemas.stats import (
     KnowledgeMainCategoriesResponse,
     KnowledgeStatsBasic,
 )
+from knowledge.search_filters import filter_for_caller
 from knowledge.upload_limit import MAX_FILE_SIZE_BYTES, MAX_FILE_SIZE_MB, reject_oversize_file, reject_oversize_request
 from knowledge.upload_pages import clean_upload_text
 from knowledge.upload_rejections import (
@@ -638,18 +641,8 @@ async def add_text_to_knowledge(
         board_id,
     ) = _extract_add_text_fields(request)
 
-    # GH#8598: block sub-company agents from writing to parent-company KB
-    if organization_id:
-        from llc.kb.write_guard import CROSS_ORG_KB_ROLES, assert_not_writing_to_ancestor_kb
-        from user_management.database import get_async_session_factory
-
-        _requester = get_auth_middleware().get_user_from_request(req)
-        _requester_role = (_requester or {}).get("role", "")
-        if _requester_role not in CROSS_ORG_KB_ROLES:  # #12786: the guard's own set, not a third copy
-            _requester_org_id = (_requester or {}).get("org_id")
-            _session_factory = get_async_session_factory()
-            async with _session_factory() as _session:
-                await assert_not_writing_to_ancestor_kb(_requester_org_id, organization_id, _session)
+    if organization_id:  # GH#8598, #24050
+        await require_writable_organization(get_auth_middleware().get_user_from_request(req), organization_id)
 
     metadata = _build_ownership_metadata(
         title,
@@ -694,16 +687,17 @@ async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict,
     user = user or get_auth_middleware().get_user_from_request(req)
     owned = with_owner(metadata, user)
     with entry_write_scope(owned, user):
-        fact_id = await _store_fact_in_kb(kb, content, owned)
+        fact_id, refused = await stored_or_refused(_store_fact_in_kb(kb, content, owned))
     audit_record(
         user_id=require_principal_id(user),
         action=AuditAction.KNOWLEDGE_ADD,
         resource_type="knowledge_doc",
         resource_id=fact_id,
         ip_address=req.client.host if req and req.client else "unknown",
-        session_id=None,
-        outcome="success",
+        outcome="partial" if refused else "success",
     )
+    if refused:
+        raise refused
     return fact_id
 
 
@@ -1211,9 +1205,9 @@ async def upload_file_to_knowledge(
 
 
 async def ingest_uploaded_document(
-    kb_to_use, req: Request, filename: str, file_content: bytes, title: str, category: str, tags: list
+    kb_to_use, req, filename: str, file_content: bytes, title: str, category: str, tags: list, user=None, whole=False
 ) -> UploadFileResponse:
-    """Extract, clean and store a document whose bytes have passed the size gate of the way they arrived."""
+    """Extract, clean and store a document whose bytes have passed the size gate; *whole* as in ``ingest_upload``."""
     content, extracted_doc = await extract_within_deadline(_extract_file_content, filename, file_content)
     if not _has_usable_content(content, extracted_doc):
         # #13884: "could not read it" isn't "it is empty". A scanned PDF parses fine and yields nothing,
@@ -1241,20 +1235,19 @@ async def ingest_uploaded_document(
     }
     fact_metadata.update(page_metadata)
 
-    ingested = await ingest_in_kb(kb_to_use, content, fact_metadata)
+    ingested, refused = await ingest_upload(kb_to_use, content, fact_metadata, whole)
     fact_id = ingested["fact_id"]
-
-    _user = get_auth_middleware().get_user_from_request(req)
+    user = user or get_auth_middleware().get_user_from_request(req)
     audit_record(
-        user_id=str((_user or {}).get("user_id", "unknown")),
+        user_id=str((user or {}).get("user_id", "unknown")),
         action=AuditAction.KNOWLEDGE_ADD,
         resource_type="knowledge_doc",
         resource_id=fact_id,
         ip_address=req.client.host if req and req.client else "unknown",
-        session_id=None,
-        outcome="success",
+        outcome="partial" if ingested["status"] == "partial" else "success",
     )
-
+    if refused:
+        raise refused
     word_count = len(content.split())
     return UploadFileResponse(
         success=True,
@@ -1857,6 +1850,7 @@ async def search_man_pages(
     req: Request = None,
     query: str = None,
     limit: int = QueryDefaults.DEFAULT_SEARCH_LIMIT,
+    current_user: dict = Depends(get_current_user),
 ):
     """Search specifically for man pages in knowledge base
 
@@ -1883,11 +1877,8 @@ async def search_man_pages(
         results = await kb_to_use.search(query=query, similarity_top_k=limit)
 
     # Filter for man pages only
-    man_page_results = []
-    for result in results:
-        metadata = result.get("metadata", {})
-        if metadata.get("type") in MANUAL_PAGE_TYPES:  # Issue #326
-            man_page_results.append(result)
+    man_page_results = [r for r in results if r.get("metadata", {}).get("type") in MANUAL_PAGE_TYPES]  # Issue #326
+    man_page_results = await filter_for_caller(man_page_results, kb_to_use, current_user)  # #16654
 
     return {
         "results": man_page_results,
@@ -1944,18 +1935,18 @@ async def add_document_to_knowledge(
     error_code_prefix="KNOWLEDGE",
 )
 async def query_knowledge(
+    request: SearchRequest,
+    req: Request,
     admin_check: bool = Depends(check_admin_permission),
-    request: dict = None,
-    req: Request = None,
+    current_user: dict = Depends(get_current_user),
 ):
     """Legacy endpoint - redirects to search (now in knowledge_search.py)
 
     Issue #744: Requires admin authentication.
     """
-    # Import search function from knowledge_search module
-    from api.knowledge_search import search_knowledge
+    from api.knowledge_search import search as search_knowledge
 
-    return await search_knowledge(request, req)
+    return await search_knowledge(request, req, current_user)
 
 
 # NOTE: _enhance_search_with_rag helper moved to knowledge_search.py (Issue #209)
@@ -2776,7 +2767,6 @@ def _resolve_target_org_id(current_user: dict, override_org_id: str | None) -> s
     """
     if override_org_id:
         from autobot_shared.auth.permissions import is_admin_role  # noqa: PLC0415
-        from llc.kb.write_guard import CROSS_ORG_KB_ROLES  # noqa: PLC0415
 
         role = (current_user or {}).get("role", "")
         # #12786: the same two sets this file already depends on, unioned

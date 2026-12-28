@@ -375,7 +375,7 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
 
         Token format: ``<secret>:<scope1>,<scope2>`` — the secret portion is
         the Redis lookup key under ``mcp:token:by_secret:{secret}``.  On a
-        successful lookup ``last_used`` is updated in-place.
+        successful lookup ``last_used`` is updated in-place; a token removed meanwhile is refused (#24080).
 
         This method is called as a fallback when ``_validate_token()`` rejects
         the token (i.e. the secret does not match the static env-var secret).
@@ -405,8 +405,8 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
                 return None
 
             record["last_used"] = time.time()
-            await redis.set(key, json.dumps(record, ensure_ascii=False))
-            return scopes
+            kept = await redis.set(key, json.dumps(record, ensure_ascii=False), xx=True)
+            return scopes if kept else None
         except Exception as exc:
             logger.warning("_validate_redis_token: unexpected error: %s", describe_failure(exc))
             return None

@@ -17,6 +17,7 @@ from typing import Any, Dict, List
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
+from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
 from autobot_shared.ssot_constants import TTL_1_HOUR
 from utils.line_index import LineIndex  # #12884
 
@@ -102,7 +103,7 @@ class FrontendIssue:
     framework: str  # vue, react, angular, etc.
 
 
-class FrontendAnalyzer:
+class FrontendAnalyzer(AsyncRedisAttributeMixin):
     """Analyzes frontend code for JavaScript, TypeScript, Vue, React, Angular"""
 
     @staticmethod
@@ -254,13 +255,6 @@ class FrontendAnalyzer:
             for category, pattern_list in self.frontend_issues.items()
         }
         logger.info("Frontend Analyzer initialized")
-
-    async def _ensure_redis(self):
-        """Lazy-init async Redis client on first use (#2725)."""
-        if self.redis_client is None:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            self.redis_client = await get_async_redis_client()
 
     async def analyze_frontend_code(self, root_path: str = ".", patterns: List[str] = None) -> Dict[str, Any]:
         """Analyze frontend code for issues and patterns"""

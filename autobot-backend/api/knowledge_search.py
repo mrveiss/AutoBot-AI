@@ -39,7 +39,7 @@ from knowledge.search_filters import (
     extract_user_context_from_request,
     filter_search_results_by_permission,
 )
-from knowledge.serving import servable_response
+from knowledge.serving import readable_answer, servable_response
 from knowledge.stale_filter import drop_stale
 from knowledge.vector_search_engine import VectorSearchResult, get_vector_search_engine
 from knowledge_factory import get_or_create_knowledge_base
@@ -652,7 +652,7 @@ async def _aistack_search(
     do not inherit SearchMixin.
 
     #16665: every branch's results are filtered to what *user_id* may see
-    before returning.
+    before returning; grouped results follow the same rules (#16654).
     """
     kb_class_name = kb_to_use.__class__.__name__
 
@@ -661,17 +661,11 @@ async def _aistack_search(
 
     # Unified search() handles both enhanced and advanced params (#10666)
     if request.uses_advanced_features() and hasattr(kb_to_use, "search"):
-        result = await kb_to_use.search(**request.to_advanced_params())
-        result["results"] = await _filtered(result.get("results", []))
-        result["total_results"] = len(result["results"])
-        return result
+        return await readable_answer(await kb_to_use.search(**request.to_advanced_params()), _filtered)
 
     # Use search() with legacy params when advanced features not needed
     if hasattr(kb_to_use, "search"):
-        result = await kb_to_use.search(**request.to_legacy_params())
-        result["results"] = await _filtered(result.get("results", []))
-        result["total_results"] = len(result["results"])
-        return result
+        return await readable_answer(await kb_to_use.search(**request.to_legacy_params()), _filtered)
 
     # Fallback: basic search with post-filtering
     results = await _execute_kb_search(

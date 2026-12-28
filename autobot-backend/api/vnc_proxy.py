@@ -33,7 +33,7 @@ from api.schemas_system import (
 )
 from api.vnc_handshake_bridge import get_vnc_password
 from api.vnc_host_target import DesktopVm, desktop_vm_password, find_desktop_vm, resolve_desktop_vm, resolve_host_id
-from api.ws_security import enforce_ws_desktop_auth, enforce_ws_origin
+from api.ws_security import enforce_ws_desktop_auth, enforce_ws_origin, require_ws_desktop
 from auth_middleware import get_current_user
 from autobot_shared.env_utils import env_int
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
@@ -49,7 +49,7 @@ from constants.network_constants import NetworkConstants
 from services.vnc_observations import BROWSER_VNC, DESKTOP_VNC
 from type_defs.common import Metadata
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_ws_desktop)])  # every WebSocket route, also a later one (#14963)
 logger = get_logger(__name__)
 
 VNC_OBSERVATION_TIMEOUT_S = env_int("AUTOBOT_VNC_OBSERVATION_TIMEOUT_S", 1)

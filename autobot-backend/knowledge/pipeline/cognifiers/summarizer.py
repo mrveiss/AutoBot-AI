@@ -46,6 +46,16 @@ Text:
 """
 
 
+def resolve_entity_ids(entity_names: List[str], entity_map: Dict[str, Entity]) -> List[UUID]:
+    """Resolve entity names to IDs; a name with no entity is left out."""
+    ids = []
+    for name in entity_names:
+        entity = entity_map.get(name.lower())
+        if entity:
+            ids.append(entity.id)
+    return ids
+
+
 @TaskRegistry.register_cognifier("summarize")
 class HierarchicalSummarizer(BaseCognifier):
     """Generate hierarchical summaries at multiple levels."""
@@ -270,18 +280,7 @@ class HierarchicalSummarizer(BaseCognifier):
             return raw
         return {"summary": content, "key_topics": [], "key_entities": []}
 
-    def _resolve_entity_ids(
-        self,
-        entity_names: List[str],
-        entity_map: Dict[str, Entity],
-    ) -> List[UUID]:
-        """Resolve entity names to IDs."""
-        ids = []
-        for name in entity_names:
-            entity = entity_map.get(name.lower())
-            if entity:
-                ids.append(entity.id)
-        return ids
+    _resolve_entity_ids = staticmethod(resolve_entity_ids)
 
     # ---- RAPTOR recursive clustering (#2027) ----
 

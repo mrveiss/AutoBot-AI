@@ -37,7 +37,6 @@ autobot-backend/api/envelope_secrets.py	imports-module	1
 autobot-backend/api/heartbeat.py	imports-module	1
 autobot-backend/api/heartbeat_scope.py	imports-module	1
 autobot-backend/api/integration_credential_ref.py	imports-module	1
-autobot-backend/api/knowledge.py	imports-module	2
 autobot-backend/api/knowledge_code_indexing.py	imports-module	7
 autobot-backend/api/live_events.py	imports-module	4
 autobot-backend/api/natural_language_search.py	imports-module	1
@@ -119,7 +118,7 @@ autobot-backend/protocols/agent_presence_feeds.py	imports-module	3
 autobot-backend/push_notifications/mobile_push.py	env-read-outside-ssot	7
 autobot-backend/security/content_firewall.py	env-read-outside-ssot	2
 autobot-backend/security/session_company.py	imports-api	1
-autobot-backend/services/agent_org_service.py	imports-module	3
+autobot-backend/services/agent_org_service.py	imports-module	2
 autobot-backend/services/agent_registry_service.py	imports-api	1
 autobot-backend/services/agent_terminal/command_executor.py	imports-module	1
 autobot-backend/services/agent_terminal/pty_registration.py	imports-api	1

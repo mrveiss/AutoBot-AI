@@ -13,7 +13,7 @@
     >
       <div class="flex items-start justify-between mb-2">
         <span class="font-semibold text-autobot-text-primary">{{ draft.name }}</span>
-        <span class="text-xs text-autobot-warning bg-autobot-warning/10 border border-autobot-warning/30
+        <span class="text-xs text-autobot-pill-warn-fg bg-autobot-pill-warn-bg
                      px-2 py-0.5 rounded">{{ $t('skills.draftsTab.draft') }}</span>
       </div>
       <p v-if="draft.gap_reason" class="text-sm text-autobot-text-tertiary mb-3">{{ draft.gap_reason }}</p>
