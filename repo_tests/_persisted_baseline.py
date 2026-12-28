@@ -29,7 +29,7 @@ from repo_tests._persisted_concepts import concept_scope, persisted_in
 from repo_tests.store_authority_test import _declared_write_sites
 
 from autobot_shared.paths import scrubbed_git_env
-from tools.lint._scan_helpers import tracked_paths
+from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 REPO_ROOT = repo_root()
 BASELINE = "repo_tests/persisted_concepts_baseline.txt"
@@ -75,11 +75,18 @@ def _at(ref: str, paths: list[str]) -> Iterator[tuple[str, str]]:
         start = end + 1
 
 
+def product_modules(root: Path) -> list[str]:
+    """Every tracked product module under *root*; none for an empty tree, which is the guard's reach to refuse."""
+    try:
+        return [path for path in tracked_paths(root, "*.py") if concept_scope(path)]
+    except EmptyEnumeration:
+        return []
+
+
 def sources(ref: str | None = None) -> Iterator[tuple[str, str]]:
     """``(path, text)`` of every product module: the working tree, or *ref* with this tree's changes on it."""
     if ref is None:
-        here = tracked_paths(REPO_ROOT, "*.py")
-        yield from ((path, _read(path)) for path in here if concept_scope(path) and (REPO_ROOT / path).is_file())
+        yield from ((path, _read(path)) for path in product_modules(REPO_ROOT) if (REPO_ROOT / path).is_file())
         return
     base = _git("merge-base", "HEAD", ref).strip()
     mine = set(_listed("diff", "-z", "--name-only", "--no-renames", base))

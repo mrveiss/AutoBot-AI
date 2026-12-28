@@ -19,19 +19,27 @@ from typing import Callable
 
 import pytest
 from repo_tests._paths import repo_root
-from repo_tests._persisted_baseline import BASELINE, scan, sources, undeclared
+from repo_tests._persisted_baseline import BASELINE, product_modules, scan, sources, undeclared
 from repo_tests._persisted_caches import TRUE_CACHES
 from repo_tests._persisted_concepts import persisted_in
 from repo_tests._ratchet_base import added_entries, base_text
+from repo_tests._reach import declare
 from repo_tests.store_authority_test import _declared_write_sites
 
 from tools.lint._comment_syntax import code_lines
 
 REPO_ROOT = repo_root()
-#: Floor on modules read, not on concepts found: a scan that stops reading reports a clean tree.
-_MIN_MODULES_READ = 3000
 #: An entry that names a module, and in a process entry the store in it.
 _PLACED = re.compile(r"(process|redis \?) ?([^:]+\.py):?(.*)")
+
+#: On modules read, not on concepts found: a scan that stops reading reports a clean tree.
+REACH = declare(
+    "persisted-concepts-17450",
+    discover=product_modules,
+    what="tracked product Python modules",
+    growth=300,
+    floor=4478,  # mid-window: population 4628, window (4328, 4628); pins until it lands (#19676)
+)
 
 
 @functools.lru_cache(maxsize=1)
@@ -178,7 +186,8 @@ def test_the_backlog_is_sorted_with_no_entry_twice() -> None:
 
 def test_the_scan_is_not_empty() -> None:
     found, read = _scan()
-    assert read >= _MIN_MODULES_READ, f"only {read} modules read"
+    REACH.examined(REPO_ROOT)
+    REACH.completed(read, REPO_ROOT)
     assert {concept.split()[0] for concept in found} == {"redis", "table", "process"}
     assert _baseline(), "an empty backlog from a non-empty tree means the file was not read"
 
