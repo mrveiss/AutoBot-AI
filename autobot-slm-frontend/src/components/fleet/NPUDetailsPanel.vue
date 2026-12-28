@@ -316,7 +316,7 @@ watch(
             </span>
             <span
               v-else
-              class="px-2 py-0.5 bg-autobot-bg-tertiary text-autobot-text-secondary text-xs rounded-sm"
+              class="px-2 py-0.5 bg-autobot-pill-idle-bg text-autobot-pill-idle-fg text-xs rounded-sm"
             >
               {{ $t('fleet.nPUDetailsPanel.available') }}
             </span>

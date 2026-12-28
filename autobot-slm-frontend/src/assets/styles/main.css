@@ -30,7 +30,29 @@
   }
 }
 
+/* #24116: the one border of every status pill, from the theme: none in Light and Dark, 1.5px in
+   Contrast, 1px in Mono. It follows the pill fills, so no pill has to ask for it; an element with a
+   border of its own keeps that. The classes are pills that take their fill from their own styles. The last
+   line is the small tags, such as a node's roles: their tint is white in Contrast. */
+@layer components {
+  :is(
+    [class^='bg-autobot-pill-'], [class*=' bg-autobot-pill-'], .status-badge, .source-badge, .role-badge, .health-badge,
+    span[class*='px-']:is([class*='bg-autobot-illus-'], [class*='bg-autobot-primary-bg'])
+  ):not([class*='border']) {
+    border: var(--pill-b);
+  }
+
+  /* The design's `.dot`: a thin outline in every theme. In Contrast the dot of what is off is white, and only
+     the outline shows it. A dot has one of these widths: bars, counts, toggles and round buttons have not. The
+     round mark inside a chosen option has the colour of the card and stays as it is. */
+  .rounded-full:is(.w-1\.5, .w-2, .w-2\.5, .w-3, .w-4):not([class*='border'], [class*='bg-autobot-bg-']) {
+    border: 1px solid var(--stroke);
+  }
+}
+
+/* Every button has the border of its theme, so that all are of one height; only the secondary one shows it. */
 @utility btn {
+  border: var(--bw) solid var(--btn-border, transparent);
   @apply px-4 py-2 rounded-lg font-medium transition-colors duration-200;
 }
 
@@ -39,7 +61,8 @@
 }
 
 @utility btn-secondary {
-  @apply bg-autobot-bg-active text-autobot-text-secondary enabled:hover:bg-autobot-border-strong;
+  --btn-border: var(--border);
+  @apply bg-autobot-bg-secondary text-autobot-text-primary enabled:hover:bg-autobot-bg-hover;
 }
 
 @utility btn-success {

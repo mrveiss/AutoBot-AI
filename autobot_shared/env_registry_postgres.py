@@ -177,8 +177,9 @@ register_env_var(
         type=int,
         default=5,
         description=(
-            "Attempts the backend makes to reach the users database at startup before it gives up (#12293). Only a "
-            "transient fault is retried; a credential or missing-database fault fails fast on the first attempt."
+            "Attempts the backend and the SLM each make to reach a database at startup before they give up "
+            "(#12293, #23429). Only a transient fault is retried; a credential or missing-database fault fails "
+            "fast on the first attempt."
         ),
         component="postgres",
         range=(1, None),
@@ -190,9 +191,25 @@ register_env_var(
         name="AUTOBOT_DB_INIT_RETRY_DELAY_SECONDS",
         type=float,
         default=3.0,
-        description="Seconds between the backend's startup attempts to reach the users database (#12293).",
+        description=(
+            "Seconds between the startup attempts of the backend and the SLM to reach a database (#12293, #23429)."
+        ),
         component="postgres",
         range=(0.0, None),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_USERS_DB_HEALTH_TIMEOUT_SECONDS",
+        type=float,
+        default=1.5,
+        description=(
+            "Seconds a users-database health check may take before it is reported unhealthy (#23431). Below the 2 "
+            "seconds the backend gives each health probe, so the answer names the database."
+        ),
+        component="postgres",
+        range=(0.0, 1.9),
     )
 )
 

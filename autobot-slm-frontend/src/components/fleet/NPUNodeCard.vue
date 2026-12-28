@@ -35,7 +35,7 @@ const statusColor = computed(() => {
     case 'error':
       return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     default:
-      return 'bg-autobot-bg-tertiary text-autobot-text-primary'
+      return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 })
 
@@ -54,7 +54,7 @@ const deviceTypeLabel = computed(() => {
 })
 
 const deviceTypeColor = computed(() => {
-  if (!props.npuStatus?.capabilities?.deviceType) return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+  if (!props.npuStatus?.capabilities?.deviceType) return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   switch (props.npuStatus.capabilities.deviceType) {
     case 'intel-npu':
       return 'bg-autobot-pill-info-bg text-autobot-pill-info-fg'
@@ -63,7 +63,7 @@ const deviceTypeColor = computed(() => {
     case 'amd-gpu':
       return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     default:
-      return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+      return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 })
 

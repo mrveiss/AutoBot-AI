@@ -78,7 +78,7 @@ _RECORDED = {
     # Superadmin ONLY: the root-read predicate, ``is_superadmin_role`` (admin is not root).
     ("autobot-backend/knowledge/root_read.py", "literal"): 1,
     # Cross-org KB writes: platform_admin / superadmin, a platform-level concept (#12786).
-    ("autobot-backend/llc/kb/write_guard.py", "set"): 1,
+    ("autobot-backend/knowledge/organization_write.py", "set"): 1,
     # Company membership roles (owner / admin of ONE company), not the system admin role: the one board-role set.
     ("autobot-backend/llc/services/authz.py", "set"): 1,
 }

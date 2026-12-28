@@ -466,7 +466,7 @@ class NotificationService:
                     if smtp_user:
                         server.login(smtp_user, smtp_password)
                     server.sendmail(smtp_from, [to], msg.as_string())
-            logger.info("Email sent to %s (subject=%s)", to, subject)
+            logger.info("Email sent to %s (subject=%s)", masked_to, subject)
         except smtplib.SMTPException as exc:
             logger.error("SMTP error sending email to %s: %s", masked_to, describe_failure(exc))
             raise

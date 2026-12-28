@@ -152,7 +152,7 @@ defineEmits<Emits>()
 }
 
 .error-state .icon {
-  color: var(--color-error);
+  color: var(--alert-text);
   width: var(--text-2xl);
   height: var(--text-2xl);
 }

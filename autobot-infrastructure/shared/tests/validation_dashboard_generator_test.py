@@ -149,3 +149,14 @@ def test_phase_html_still_renders_a_figure_when_one_exists():
 
     assert "<strong>100.0%</strong>" in html
     assert "not scored" not in html
+
+
+def test_a_phase_at_zero_percent_is_stalled_and_an_unscored_one_is_not():
+    phases = {f"zero {n}": {"completion_percentage": 0.0} for n in range(4)}
+    phases["unscored"] = {}
+    results = {"overall_assessment": {"structural_presence_score": 80.0}, "phases": phases}
+
+    alerts = _bare_generator()._check_system_alerts(results, {"recent_changes": ["one"]})
+
+    messages = [a["message"] for a in alerts if a["title"] == "Multiple Stalled Phases"]
+    assert messages == ["4 phases have very low completion rates"]

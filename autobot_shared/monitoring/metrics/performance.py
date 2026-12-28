@@ -344,7 +344,7 @@ class PerformanceMetricsRecorder(BaseMetricsRecorder):
         self.npu_acceleration_ratio.set(_or_nan(acceleration_ratio))
 
     def set_npu_available(self, available: bool | None) -> None:
-        """Set NPU availability status; None is unknown, exported as NaN: the gauge starts at 0 (#22160)."""
+        """Set NPU availability status; None is unknown, exported as NaN (#22160)."""
         self.npu_available.set(_or_nan(available))
 
     def set_npu_wsl_limitation(self, limited: bool) -> None:

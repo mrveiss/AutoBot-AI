@@ -91,7 +91,6 @@ KNOWN_RESTATEMENTS: dict[str, frozenset[str]] = {
     "autobot-backend/dependency_container.py": frozenset({"add_shutdown_hook"}),
     "autobot-backend/initialization/lifespan_shutdown.py": frozenset({"stop_gateway"}),
     "autobot-backend/knowledge/metadata.py": frozenset({"delete_metadata_template"}),
-    "autobot-backend/knowledge/rag_benchmarks.py": frozenset({"test_vector_similarity_computation_benchmark"}),
     "autobot-backend/knowledge/relations.py": frozenset({"get_fact_relations"}),
     "autobot_shared/knowledge_categories.py": frozenset({"get_category_color"}),
     "autobot-backend/knowledge_sync_incremental.py": frozenset({"start_background_sync_daemon"}),

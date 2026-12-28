@@ -21,7 +21,6 @@ client = httpx.Client(
 
 response = client.post("/api/nodes/node-001/execute", json={
     "command":  "df -h /",
-    "language": "bash",
     "timeout":  30,
 })
 
@@ -62,7 +61,7 @@ async def execute_on_node(
     try:
         resp = await client.post(
             f"/api/nodes/{node_id}/execute",
-            json={"command": command, "language": "bash", "timeout": timeout},
+            json={"command": command, "timeout": timeout},
             timeout=timeout + 10,
         )
         resp.raise_for_status()
@@ -149,7 +148,6 @@ wf = client.post("/workflows", json={
         "data": {
             "nodes":    ["node-001", "node-002", "node-003"],
             "script":   "df -h /",
-            "language": "bash",
             "timeout":  30,
         },
     }],
@@ -182,8 +180,7 @@ for step_id, step_result in result.get("step_results", {}).items():
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `command` | string | required | One allowlisted command, run without a shell (max 4096 characters) |
-| `language` | string | `bash` | Ignored: no shell runs |
+| `command` | string | required | One read-only diagnostic command, run without a shell (max 4096 characters) |
 | `timeout` | integer | `300` | Execution timeout in seconds (1–3600) |
 
 ### Response shape
@@ -203,9 +200,17 @@ for step_id, step_result in result.get("step_results", {}).items():
 
 The SLM runs one command per request, and no shell interprets it (also over SSH, where every word is quoted).
 A standalone operator (`&&`, `||`, `|`, `;`, `&`, a redirection) is refused.
-`$(...)`, `$VAR`, `~` and file name patterns reach the program as plain text.
-The first word must be in `ALLOWED_EXECUTABLES`, and `cat`, `head` and `tail` cannot read restricted paths
-or secret files. See `autobot-slm-backend/api/nodes_execution.py`.
+The route runs read-only diagnostics. Each program it runs has a rule for its subcommands and options,
+and a word without a rule is refused: `systemctl` (status and list verbs), `journalctl`, `service NAME status`,
+`ping`, `ss`, `netstat`, `ip` (show, list, get), `ps`, `top`, `uptime`, `free`, `df`, `du`, `lsof`, `ls`, `cat`,
+`head`, `tail`, `stat`, `file`, `dpkg` and `rpm` (package queries), `autobot-status`, `autobot-health`.
+`curl`, `wget`, `git`, `find`, `apt`, `yum`, `dnf`, `nmap` and `htop` are not run.
+`ping` needs `-c` (at most 100). `ps` takes BSD words (`ps aux`) or dash options (`ps -ef`), not both, and not full format with a column list.
+Only the first 8 MiB of each output stream is kept.
+`cat`, `head` and `tail` take absolute paths; links are followed on the node, and restricted paths and secret
+files are not read. The rules are in `autobot-slm-backend/services/node_command_rules.py`.
+
+The workflow step refuses, before sending, a script that needs a shell.
 
 ## Environment variables required
 

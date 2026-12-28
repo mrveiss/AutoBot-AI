@@ -13,6 +13,7 @@ webhook.
 import asyncio
 import importlib
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -71,7 +72,7 @@ async def _drain(app) -> None:
 class TestOffsetPersistence:
     @pytest.mark.asyncio
     async def test_restart_resumes_after_last_dispatched_update(self, harness):
-        await tp.save_ingest_mode(tp.INGEST_MODE_POLLING)
+        harness.redis.data[tp.TELEGRAM_INGEST_MODE_KEY] = tp.INGEST_MODE_POLLING
         harness.batches = [[_update(7), _update(8)], []]
 
         first_app = SimpleNamespace(state=SimpleNamespace())
@@ -88,7 +89,7 @@ class TestBackpressure:
     @pytest.mark.asyncio
     async def test_full_queue_fetches_nothing_and_holds_the_offset(self, harness, monkeypatch):
         monkeypatch.setattr(tp, "MAX_PENDING_REPLIES", 3)
-        await tp.save_ingest_mode(tp.INGEST_MODE_POLLING)
+        harness.redis.data[tp.TELEGRAM_INGEST_MODE_KEY] = tp.INGEST_MODE_POLLING
         gate = asyncio.Event()
 
         async def slow_process(app, update):
@@ -117,7 +118,7 @@ class TestBackpressure:
 class TestOffsetIsPerBot:
     @pytest.mark.asyncio
     async def test_token_swap_starts_from_the_new_bots_own_offset(self, harness):
-        await tp.save_ingest_mode(tp.INGEST_MODE_POLLING)
+        harness.redis.data[tp.TELEGRAM_INGEST_MODE_KEY] = tp.INGEST_MODE_POLLING
         harness.batches = [[_update(500)], [_update(3)], []]
         for token in ("111:secret-a", "222:secret-b", "111:secret-a"):
             harness.token = token
@@ -164,7 +165,7 @@ class TestHttpBudgetFitsTheLease:
 class TestModeSwitch:
     @pytest.mark.asyncio
     async def test_webhook_mode_never_polls(self, harness):
-        await tp.save_ingest_mode(tp.INGEST_MODE_WEBHOOK)
+        harness.redis.data[tp.TELEGRAM_INGEST_MODE_KEY] = tp.INGEST_MODE_WEBHOOK
         harness.batches = [[_update(1)]]
 
         assert await tp.poll_once(SimpleNamespace(state=SimpleNamespace())) is None
@@ -174,31 +175,25 @@ class TestModeSwitch:
     async def test_unset_mode_defaults_to_webhook(self, harness):
         assert await tp.get_ingest_mode() == tp.INGEST_MODE_WEBHOOK
 
-    @pytest.mark.asyncio
-    async def test_unknown_mode_is_rejected(self, harness):
-        with pytest.raises(ValueError):
-            await tp.save_ingest_mode("both")
+    def test_unknown_mode_is_rejected(self):
+        from pydantic import ValidationError
 
-    @pytest.mark.asyncio
-    async def test_selecting_polling_deletes_webhook(self, harness, monkeypatch):
-        from api import telegram_bot as tg
         from api.schemas_telegram import TelegramBotConfigRequest
 
-        calls: list = []
+        with pytest.raises(ValidationError):
+            TelegramBotConfigRequest(bot_token="t", ingest_mode="both")
 
-        async def fake_delete(service):
-            calls.append("deleteWebhook")
+    @pytest.mark.asyncio
+    async def test_a_refusal_carries_telegrams_code_24100(self, monkeypatch):
+        response = SimpleNamespace(json=AsyncMock(return_value={"ok": False, "error_code": 401, "description": "no"}))
+        answered = MagicMock(__aenter__=AsyncMock(return_value=response), __aexit__=AsyncMock(return_value=False))
+        client = SimpleNamespace(tracked_request=MagicMock(return_value=answered))
+        monkeypatch.setattr(tp, "get_http_client", lambda: client)
 
-        async def fake_set(url, secret):
-            calls.append("setWebhook")
+        with pytest.raises(tp.TelegramRequestFailed, match="deleteWebhook failed: no") as refused:
+            await tp.delete_webhook(tp.TelegramBotService(bot_token="111:t"))
 
-        monkeypatch.setattr(tg, "delete_webhook", fake_delete)
-        service = SimpleNamespace(set_webhook=fake_set)
-        req = TelegramBotConfigRequest(bot_token="t", ingest_mode="polling")
-
-        assert await tg._apply_ingest_mode(service, req) is None
-        assert calls == ["deleteWebhook"]
-        assert await tp.get_ingest_mode() == tp.INGEST_MODE_POLLING
+        assert refused.value.status == 401
 
     def test_polling_request_with_webhook_url_is_invalid(self):
         from pydantic import ValidationError
@@ -322,7 +317,7 @@ class TestLifecycle:
 
     @pytest.mark.asyncio
     async def test_idle_tick_waits_instead_of_spinning(self, harness, monkeypatch):
-        await tp.save_ingest_mode(tp.INGEST_MODE_WEBHOOK)
+        harness.redis.data[tp.TELEGRAM_INGEST_MODE_KEY] = tp.INGEST_MODE_WEBHOOK
         slept: list = []
         ticks: list = []
 

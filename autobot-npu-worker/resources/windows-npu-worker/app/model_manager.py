@@ -117,7 +117,7 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
             # vanilla BertModel with nothing to trust.
             logger.info(f"Loading tokenizer for {model_name}...")
             trust_remote_code = SUPPORTED_MODELS.get(model_name, {}).get("trust_remote_code", False)
-            # nosec B615 -- str(model_path) is the LOCAL directory ensure_model_downloaded()
+            # B615: str(model_path) is the LOCAL directory ensure_model_downloaded()
             # already populated via _download_and_convert(), which downloaded and verified
             # this exact model against its pinned revision (#17087). No Hub resolution happens
             # here, so a revision= kwarg would be a no-op, not an additional guarantee.

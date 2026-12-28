@@ -40,13 +40,13 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 # `pipeline-scripts` is not an importable package name, so the sibling module is
 # reached by path -- the idiom ci_red_cause.py documents. The HTTP client is
 # REUSED rather than re-written: one transport, one place a failure becomes a
-# status code. #15411 tracks extracting it; until then this is the one client.
+# status code (#15411).
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pipeline-scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from child_ref import blockers, child_ref  # noqa: E402
-from ci_dispatch_watchdog import GitHubApi  # noqa: E402
 from drift_cli import base_parser, configure_cli_logging, resolve_credentials  # noqa: E402
+from github_api import GitHubApi  # noqa: E402
 
 # Plain stdlib logging, deliberately (#1082): this runs as a bare script, where
 # autobot_shared.logging_manager would pull in config a CLI does not have.

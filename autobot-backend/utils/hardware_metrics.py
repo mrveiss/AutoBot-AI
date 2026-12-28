@@ -130,7 +130,7 @@ class HardwarePerformanceMonitor:
                 driver_available=True,
                 openvino_support=True,
                 **npu_metric_fields(npu_stats),
-                wsl_limitation=self._check_wsl_environment(),
+                wsl_limitation=HardwareDetector.check_wsl_environment(),
             )
 
         except Exception as e:
@@ -161,15 +161,6 @@ class HardwarePerformanceMonitor:
         except Exception:
             return {}
 
-    def _check_wsl_environment(self) -> bool:
-        """Check if running in WSL environment"""
-        try:
-            with open("/proc/version", "r", encoding="utf-8") as f:
-                version_info = f.read()
-                return "WSL" in version_info or "Microsoft" in version_info
-        except Exception:
-            return False
-
     async def collect_multimodal_metrics(self) -> MultiModalMetrics | None:
         """Collect multi-modal AI processing performance metrics"""
         try:
@@ -197,34 +188,6 @@ class HardwarePerformanceMonitor:
         except Exception as e:
             self.logger.error(f"Error collecting multimodal metrics: {e}")
             return None
-
-    def _create_empty_system_metrics(self) -> SystemPerformanceMetrics:
-        """Create empty system metrics for error fallback. Issue #620."""
-        return SystemPerformanceMetrics(
-            timestamp=time.time(),
-            cpu_usage_percent=0,
-            cpu_cores_physical=0,
-            cpu_cores_logical=0,
-            cpu_frequency_mhz=0,
-            cpu_load_1m=0,
-            cpu_load_5m=0,
-            cpu_load_15m=0,
-            memory_total_gb=0,
-            memory_used_gb=0,
-            memory_available_gb=0,
-            memory_usage_percent=0,
-            swap_usage_percent=0,
-            disk_read_mb_s=0,
-            disk_write_mb_s=0,
-            disk_usage_percent=0,
-            disk_queue_depth=0,
-            network_upload_mb_s=0,
-            network_download_mb_s=0,
-            network_latency_ms=0,
-            network_packet_loss_percent=0,
-            autobot_memory_usage_mb=0,
-            autobot_cpu_usage_percent=0,
-        )
 
     def _collect_cpu_metrics(self) -> Dict[str, Any]:
         """
@@ -309,7 +272,7 @@ class HardwarePerformanceMonitor:
 
         except Exception as e:
             self.logger.error(f"Error collecting system performance metrics: {e}")
-            return self._create_empty_system_metrics()
+            return SystemPerformanceMetrics.empty()
 
     def _is_autobot_process(self, cmdline: str) -> bool:
         """

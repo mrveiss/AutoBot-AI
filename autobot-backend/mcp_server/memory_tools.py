@@ -7,7 +7,7 @@
 Every graph read runs under ``current_owner()`` -- the authenticated MCP principal bound for
 the request (#18825). A caller with no identity (the stdio transport) gets ``OwnerScopeRequired``,
 which the dispatcher answers with a 403-class error: there is no unscoped graph read here.
-``memory.verbatim_search`` is a different store (#16727) and keeps its own explicit sentinel.
+``memory.verbatim_search`` reads a different store under the same principal (#16727).
 """
 
 from typing import Any, Dict
@@ -180,9 +180,9 @@ class MemoryToolsMixin:
 
     async def _memory_verbatim_search(self, query: str, session_filter: str | None = None) -> Any:
         from api.schemas_knowledge import MemoryVerbatimSearchRequest
-        from memory.verbatim_store import UNSCOPED_ALL_USERS, VerbatimStore
+        from memory.verbatim_store import VerbatimStore
 
         args = MemoryVerbatimSearchRequest(query=query, session_filter=session_filter)
-        store = VerbatimStore()
-        results = await store.search(args.query, user_id=UNSCOPED_ALL_USERS, session_filter=args.session_filter)
+        owner = current_owner()  # the authenticated principal; fails closed without one (#16701, #16727)
+        results = await VerbatimStore().search(args.query, user_id=owner.user_id, session_filter=args.session_filter)
         return {"results": results, "count": len(results)}

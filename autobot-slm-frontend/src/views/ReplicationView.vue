@@ -200,8 +200,8 @@ function getStatusClass(status: string): string {
     case 'syncing': return 'bg-autobot-pill-info-bg text-autobot-pill-info-fg'
     case 'pending': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
     case 'failed': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
-    case 'stopped': return 'bg-autobot-bg-tertiary text-autobot-text-primary'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-primary'
+    case 'stopped': return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 

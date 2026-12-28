@@ -414,7 +414,7 @@ onUnmounted(() => {
                 </span>
                 <span
                   v-if="!bridge.enabled"
-                  class="px-2 py-1 text-xs rounded-full bg-autobot-bg-tertiary text-autobot-text-secondary"
+                  class="px-2 py-1 text-xs rounded-full bg-autobot-pill-idle-bg text-autobot-pill-idle-fg"
                 >
                   {{ $t('tools.admin.mCPTool.disabled') }}
                 </span>

@@ -306,6 +306,14 @@ async def get_knowledge_base_async() -> "KnowledgeBase" | None:  # noqa: F821
         return None
 
 
+async def resolve_knowledge_base_async(injected=None):
+    """Return the canonical KnowledgeBase (an injected one wins); raise while it is unavailable."""
+    kb = injected or await get_knowledge_base_async()
+    if kb is None:
+        raise RuntimeError("Knowledge base unavailable (init failed or cooling down)")
+    return kb
+
+
 def reset_knowledge_base(app: "FastAPI | None" = None) -> None:
     """Clear the singleton through the publisher; the next access creates anew (#18122).
 
