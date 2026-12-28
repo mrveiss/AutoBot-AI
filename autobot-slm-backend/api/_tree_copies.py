@@ -282,7 +282,7 @@ async def end_running_copies(
             stopped = await _stopped(use)
             if not stopped:
                 stuck.append(use)
-            how = "stopped" if stopped else "could not be stopped"
+            how = "stopped" if stopped else "could not be stopped" if use.proc else "had not ended"
             logger.error("%s did not end within %ss: %s", use.what, COPY_WAIT_S, how)
             steps.append(f"{use.what}: {how} after {COPY_WAIT_S}s" + (f"; {NOT_COMPLETE}" if use.writes else ""))
 
