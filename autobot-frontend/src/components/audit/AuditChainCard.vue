@@ -16,7 +16,7 @@
       </BaseButton>
     </template>
 
-    <div class="chain-body">
+    <div class="flex flex-col gap-3 text-sm">
       <BaseAlert v-if="verifyErrorKey" variant="error" :message="$t(verifyErrorKey)" />
 
       <BaseAlert v-if="unreachable" variant="warning" :message="$t(status ? 'audit.chain.unreachableOld' : 'audit.chain.unreachable')">
@@ -32,10 +32,10 @@
 
         <template v-if="report && !report.ok">
           <BaseAlert variant="error" :message="t('audit.chain.failedHint', { count: findingTotal }, findingTotal)" />
-          <ul class="chain-findings">
-            <li v-for="(finding, index) in shownFindings" :key="index">
+          <ul class="flex list-none flex-col gap-1">
+            <li v-for="(finding, index) in shownFindings" :key="index" class="flex flex-wrap items-center gap-3">
               <span>{{ $t(findingKey(finding.kind), { kind: finding.kind }) }}</span>
-              <span class="chain-seq">{{ $t('audit.chain.atEntry', { seq: finding.seq }) }}</span>
+              <span class="text-autobot-text-secondary">{{ $t('audit.chain.atEntry', { seq: finding.seq }) }}</span>
               <BaseButton v-if="hasEntry(finding)" size="sm" variant="link" @click="emit('show-entry', finding.seq)">
                 {{ $t('audit.chain.showEntry') }}
               </BaseButton>
@@ -46,10 +46,10 @@
           </p>
         </template>
 
-        <dl class="chain-facts">
+        <dl class="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-3">
           <div v-for="fact in facts" :key="fact.label">
-            <dt>{{ fact.label }}</dt>
-            <dd>{{ fact.value }}</dd>
+            <dt class="text-autobot-text-secondary">{{ fact.label }}</dt>
+            <dd class="text-autobot-text-primary">{{ fact.value }}</dd>
           </div>
         </dl>
       </template>
@@ -193,45 +193,3 @@ const facts = computed(() => {
   return checked
 })
 </script>
-
-<style scoped>
-.chain-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-3);
-  font-size: var(--text-sm);
-}
-
-.chain-findings {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.chain-findings li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-3);
-}
-
-.chain-seq,
-.chain-facts dt {
-  color: var(--text-secondary);
-}
-
-.chain-facts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: var(--spacing-3);
-  margin: 0;
-}
-
-.chain-facts dd {
-  margin: 0;
-  color: var(--text-primary);
-}
-</style>

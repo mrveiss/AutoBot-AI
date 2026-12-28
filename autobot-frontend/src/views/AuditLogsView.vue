@@ -48,7 +48,7 @@
 
       <!-- Dashboard Tab -->
       <div v-if="activeTab === 'dashboard'" :id="`audit-panel-dashboard`" role="tabpanel" :aria-labelledby="`audit-tab-dashboard`" class="tab-content">
-        <AuditChainPanel v-if="userStore.isAdmin" class="chain-panel" :refresh-tick="refreshTick" @show-entry="showChainEntry" />
+        <AuditChainPanel v-if="userStore.isAdmin" class="mb-4" :refresh-tick="refreshTick" @show-entry="showChainEntry" />
         <AuditStatistics
           :statistics="resolvedStatistics"
           :vm-info="vmInfo"
@@ -438,10 +438,6 @@ async function performCleanup() {
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
-}
-
-.chain-panel {
-  margin-bottom: var(--spacing-4);
 }
 
 /* Failures filter */
