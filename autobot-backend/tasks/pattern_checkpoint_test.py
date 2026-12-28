@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The completed-analysis checkpoint key covers the detection settings, and round-trips (#20513)."""
+"""The completed-analysis checkpoint key covers the detection settings, and round-trips (#20513, #17761)."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -60,3 +60,16 @@ async def test_save_then_load_round_trips_through_redis():
         assert await load_path_checkpoint("/scan", "src-2", options) is None
         other = checkpoint_options(_request(enable_regex_detection=False))
         assert await load_path_checkpoint("/scan", "src-1", other) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source_id", [None, ""])
+async def test_without_a_source_nothing_is_read_or_saved(source_id):
+    """A result kept under a shared key would be served to every project (#17761)."""
+    connect = AsyncMock()
+    with patch("autobot_shared.redis_client.get_async_redis_client", connect):
+        with pytest.raises(ValueError, match="source_id"):
+            await load_path_checkpoint("/scan", source_id, "")
+        with pytest.raises(ValueError, match="source_id"):
+            await save_path_checkpoint("/scan", {"patterns": 3}, source_id, "")
+    connect.assert_not_called()

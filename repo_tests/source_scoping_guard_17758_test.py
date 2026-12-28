@@ -60,17 +60,8 @@ _ACCEPTS_WITHOUT_READING: frozenset[str] = frozenset()
 #: instead of falling back. Every entry is a finding tracked on #17761, not an
 #: exemption.
 #:
-#: They are not all leaks of the same severity, and that is exactly why they are
-#: recorded rather than converted blind. `stats.py` and `charts.py` are read
-#: paths where "everything" may be the intended dashboard default; the
-#: `code_intelligence.py` pair is #8436's own fix, which scoped the key and kept
-#: the fallback. Each needs a verdict on whether an unscoped answer is wanted,
-#: and a verdict is not something this guard can supply.
-_KNOWN_UNSCOPED_FALLBACKS: frozenset[str] = frozenset(
-    {
-        "autobot-backend/tasks/pattern_checkpoint.py:22",
-    }
-)
+#: Empty since #17761: each recorded site got the verdict "scope it" and now refuses a call without a source.
+_KNOWN_UNSCOPED_FALLBACKS: frozenset[str] = frozenset()
 
 #: Pinned to len(_KNOWN_UNSCOPED_FALLBACKS). Lower it with every removal; raising
 #: it is the deliberate act this exists to make visible.
@@ -94,7 +85,9 @@ _KNOWN_UNSCOPED_FALLBACKS: frozenset[str] = frozenset(
 #:
 #: 2 -> 1, under #17665: the stats document write now refuses an unscoped call (`require_source_id`), so
 #: `chromadb_storage.py` left the set.
-_MAX_KNOWN_UNSCOPED_FALLBACKS = 1
+#:
+#: 1 -> 0, under #17761: the pattern checkpoint key refuses a call without a source.
+_MAX_KNOWN_UNSCOPED_FALLBACKS = 0
 
 
 #: Scan entry points must resolve their root through the source-aware resolver.
