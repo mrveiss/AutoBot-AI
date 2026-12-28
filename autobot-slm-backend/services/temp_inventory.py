@@ -11,14 +11,14 @@ written beside no ``group_vars`` sibling loads none of ``inventory/group_vars/*.
 so do the two services that run ``deploy.yml`` against one host by themselves (#15348).
 """
 
-import asyncio
 import json
 import os
 import shutil
 import tempfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from autobot_shared.logging_manager import get_logger
 
@@ -30,6 +30,10 @@ logger = get_logger(__name__)
 # themselves vs the SLM's autobot-user playbook executor). Under systemd
 # PrivateTmp=true /tmp is namespaced anyway; the uid suffix protects runs outside systemd (dev, manual uvicorn).
 ANSIBLE_LOCAL_TMP = f"/tmp/ansible_local_tmp_{os.getuid()}"  # nosec B108
+
+
+class GroupVarsMissing(RuntimeError):
+    """The shared settings are not beside the inventory, so Ansible must not start."""
 
 
 def link_group_vars(inventory_path: Path, ansible_dir: Path) -> None:
@@ -55,7 +59,7 @@ def link_group_vars(inventory_path: Path, ansible_dir: Path) -> None:
         inventory_path: the written inventory file; the link is made beside it.
         ansible_dir: repo ansible directory holding ``inventory/group_vars``.
     """
-    src = ansible_dir / "inventory" / "group_vars"
+    src = (ansible_dir / "inventory" / "group_vars").absolute()  # a relative target resolves beside the link
     if not src.is_dir():
         return
     link = inventory_path.parent / "group_vars"
@@ -95,28 +99,31 @@ def write_linked_inventory(content: str, prefix: str, ansible_dir: Path) -> Path
         with open(fd, "w", encoding="utf-8") as f:
             f.write(content)
         link_group_vars(path, ansible_dir)
-        _require_group_vars(path, ansible_dir)
+        require_group_vars(path, ansible_dir)
     except BaseException:
         path.unlink(missing_ok=True)
         raise
     return path
 
 
-def _require_group_vars(inventory: Path, ansible_dir: Path) -> None:
-    """Raise unless *inventory*'s ``group_vars`` sibling is the real directory.
+def require_group_vars(inventory: Path, ansible_dir: Path) -> None:
+    """Raise unless *inventory*'s ``group_vars`` sibling is the real directory, with ``all.yml`` in it.
 
     ``link_group_vars`` is best-effort and returns silently when the source is absent or the
     symlink fails; Ansible would then run without ``autobot.base_dir`` and the role facts.
+
+    Raises:
+        GroupVarsMissing: the caller removes its inventory and starts nothing.
     """
     expected = ansible_dir / "inventory" / "group_vars"
     linked = inventory.parent / "group_vars"
-    if not (expected.is_dir() and linked.is_dir() and linked.resolve() == expected.resolve()):
-        raise RuntimeError(
+    if not ((linked / "all.yml").is_file() and linked.resolve() == expected.resolve()):
+        raise GroupVarsMissing(
             f"group_vars for {inventory.name} did not resolve to {expected}; refusing to run Ansible without them"
         )
 
 
-def _write_single_host_inventory(host: str, ansible_dir: Path) -> Path:
+def _write_single_host_inventory(host: str, hostvars: dict[str, Any], groups: Iterable[str], ansible_dir: Path) -> Path:
     """Write an inventory naming only *host* into a directory of its own, with ``group_vars`` linked."""
     root = Path(ANSIBLE_LOCAL_TMP)
     root.mkdir(mode=0o700, exist_ok=True)
@@ -124,9 +131,11 @@ def _write_single_host_inventory(host: str, ansible_dir: Path) -> Path:
     inventory = run_dir / "inventory.yml"
     try:
         # A JSON document is YAML, and quotes whatever the address holds.
-        inventory.write_text(json.dumps({"all": {"hosts": {host: {}}}}), encoding="utf-8")
+        children = {group: {"hosts": {host: {}}} for group in sorted(groups)}
+        document = {"all": {"hosts": {host: hostvars}, "children": children}}
+        inventory.write_text(json.dumps(document), encoding="utf-8")
         link_group_vars(inventory, ansible_dir)
-        _require_group_vars(inventory, ansible_dir)
+        require_group_vars(inventory, ansible_dir)
     except BaseException:
         shutil.rmtree(run_dir, ignore_errors=True)
         raise
@@ -134,17 +143,22 @@ def _write_single_host_inventory(host: str, ansible_dir: Path) -> Path:
 
 
 @asynccontextmanager
-async def single_host_inventory(host: str, ansible_dir: Path) -> AsyncIterator[Path]:
+async def single_host_inventory(
+    host: str, hostvars: dict[str, Any], groups: Iterable[str], ansible_dir: Path
+) -> AsyncIterator[Path]:
     """An inventory naming only *host*, with the real ``group_vars`` beside it, for one run (#15348).
 
     The directory belongs to this run alone. ``write_linked_inventory`` shares one link between all
     its files, and the caller here runs from ``settings.ansible_dir`` while the executor runs from
     code_source: sharing the link would re-point it under a play that is still reading it.
 
+    Written on the event loop, not in a thread: it is one small file and a link, and a cancellation while a
+    thread writes them would leave the directory behind.
+
     Raises:
         RuntimeError: group_vars could not be linked; nothing is left behind.
     """
-    inventory = await asyncio.to_thread(_write_single_host_inventory, host, ansible_dir)
+    inventory = _write_single_host_inventory(host, hostvars, groups, ansible_dir)
     try:
         yield inventory
     finally:

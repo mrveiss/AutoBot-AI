@@ -50,7 +50,7 @@ from services.provision_progress import TaskProgressTracker
 from services.role_settings import merge_run_vars
 from services.rollback_target import FLEET_UPDATE_PLAYBOOK, ROLLBACK_PLAYBOOK, current_rollback_ref
 from services.sync_restart import reject_negated_tags
-from services.temp_inventory import ANSIBLE_LOCAL_TMP, link_group_vars
+from services.temp_inventory import ANSIBLE_LOCAL_TMP, GroupVarsMissing, link_group_vars, require_group_vars
 from services.unit_names import validate_unit_extra_vars
 
 logger = logging.getLogger(__name__)
@@ -207,7 +207,7 @@ class PlaybookExecutor:
         """
         # Use code_source for latest Ansible roles; fall back to deployed copy
         ansible_dir = PlaybookExecutor._code_source_ansible_dir()
-        if not ansible_dir.exists():
+        if not ansible_dir.is_dir():
             ansible_dir = FALLBACK_ANSIBLE_DIR
         return ansible_dir
 
@@ -229,18 +229,18 @@ class PlaybookExecutor:
         No-op when this instance's ``ansible_dir`` was passed explicitly at
         construction (tests, wizard provisioning) -- that choice is never
         silently replaced.
-
-        Raises:
-            FileNotFoundError: neither candidate exists (#14574); never at construction, one may still appear.
         """
         if self._ansible_dir_explicit:
             return
         self.ansible_dir = self._auto_detect_ansible_dir()
-        if not self.ansible_dir.is_dir():
+        self.inventory_path = self.ansible_dir / "inventory" / "slm-nodes.yml"
+
+    def _require_ansible_dir(self) -> None:
+        """Raise when neither candidate exists (#14574); not at construction, as one may still appear."""
+        if not self._ansible_dir_explicit and not self.ansible_dir.is_dir():
             raise FileNotFoundError(
                 f"No ansible directory to run from; tried {self._code_source_ansible_dir()} and {self.ansible_dir}"
             )
-        self.inventory_path = self.ansible_dir / "inventory" / "slm-nodes.yml"
 
     def _find_ansible_playbook(self) -> str:
         """Find ansible-playbook executable.
@@ -671,6 +671,7 @@ class PlaybookExecutor:
     def code_tree(self, playbook_name: str, must_sync: bool = False, timed: bool = False):
         """The checkout, synced (to its commit, for a rollback) and held for a run; see ``tree_for_run`` (#14570)."""
         self._refresh_ansible_dir()  # #17150: the infrastructure page comes here without execute_playbook
+        self._require_ansible_dir()
         name = Path(playbook_name).name
         commit = current_rollback_ref() if name == ROLLBACK_PLAYBOOK else None
         sync = (lambda: self._update_code_source(commit)) if commit else self._update_code_source
@@ -1065,6 +1066,7 @@ class PlaybookExecutor:
 
         Raises:
             ValueError: when validate_inventory detects missing required groups.
+            GroupVarsMissing: the shared settings are not beside it; no play loads them by itself (#15348).
         """
         from autobot_shared.network_utils import is_local_ip
         from models.database import Node
@@ -1080,6 +1082,11 @@ class PlaybookExecutor:
         validate_inventory(inv)
         tmp_path = write_temp_inventory(inv, uid_tmp_dir=stage_dir or ANSIBLE_LOCAL_TMP)
         self._link_group_vars(tmp_path)
+        try:
+            require_group_vars(tmp_path, self.ansible_dir)
+        except GroupVarsMissing:
+            tmp_path.unlink(missing_ok=True)
+            raise
         logger.info(
             "_build_dynamic_inventory: wrote inventory for %d node(s) to %s",
             len(nodes),
@@ -1111,6 +1118,8 @@ class PlaybookExecutor:
         try:
             dynamic_inv_path = await self._build_dynamic_inventory(stage_dir)
             return dynamic_inv_path, dynamic_inv_path
+        except GroupVarsMissing:
+            raise  # the static inventory is no way round it: it names other hosts, and may lack them as well
         except Exception as exc:
             logger.warning("execute_playbook: dynamic inventory failed (%s); falling back to static slm-nodes.yml", exc)
             if not self.inventory_path.exists():

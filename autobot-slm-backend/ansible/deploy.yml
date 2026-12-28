@@ -25,9 +25,10 @@
   #
   # #14678/#15348: the role-active facts have ONE definition, inventory/group_vars/all.yml, and reach this
   # play as inventory variables: both callers, services/deployment.py and services/blue_green.py, write an
-  # inventory with group_vars/ linked beside it (services/temp_inventory.py single_host_inventory). A run by
-  # hand needs such an inventory too, never a bare `-i "<host>,"`. Load no variables file here: vars_files
-  # outranks role defaults and inventory values alike (#18516).
+  # inventory with group_vars/ linked beside it and the host's own roles and groups in it
+  # (services/deploy_inventory.py, #24073). A run by hand needs such an inventory too, never a bare
+  # `-i "<host>,"`: without the host's roles every fact is false, and the clean-up tasks act on that. Load no
+  # variables file here: vars_files outranks every inventory value and play variable (#18516).
 
   tasks:
     - name: Parse target roles

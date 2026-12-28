@@ -57,7 +57,7 @@ def _calls(modules, tmp_path):
     bg.ansible_dir = tmp_path
     rep = modules["replication"].ReplicationService()
     rep.ansible_dir = tmp_path
-    node = SimpleNamespace(ip_address=_HOST, ssh_user="autobot", ssh_port=22, node_id="n1")
+    node = SimpleNamespace(ip_address=_HOST, ssh_user="autobot", ssh_port=22, node_id="n1", roles=[], detected_roles=[])
     return {
         "blue_green_deploy": (bg, modules["blue_green"], lambda: bg._deploy_roles_to_node(node, ["redis"])),
         "blue_green_purge": (
@@ -77,6 +77,7 @@ def _calls(modules, tmp_path):
 @pytest.mark.parametrize("site", ["blue_green_deploy", "blue_green_purge", "replication", "promotion"])
 def test_a_no_hosts_run_is_reported_as_failure_by_each_caller(modules, monkeypatch, tmp_path, site) -> None:
     (tmp_path / "inventory" / "group_vars").mkdir(parents=True)  # the role deploy links it (#15348)
+    (tmp_path / "inventory" / "group_vars" / "all.yml").write_text("---\n", encoding="utf-8")
     (tmp_path / "deploy.yml").write_text("---\n", encoding="utf-8")
     (tmp_path / "purge.yml").write_text("---\n", encoding="utf-8")
     _svc, module, call = _calls(modules, tmp_path)[site]
@@ -87,6 +88,7 @@ def test_a_no_hosts_run_is_reported_as_failure_by_each_caller(modules, monkeypat
 @pytest.mark.parametrize("site", ["blue_green_deploy", "blue_green_purge", "replication", "promotion"])
 def test_a_run_whose_recap_lists_the_target_succeeds_in_each_caller(modules, monkeypatch, tmp_path, site) -> None:
     (tmp_path / "inventory" / "group_vars").mkdir(parents=True)  # the role deploy links it (#15348)
+    (tmp_path / "inventory" / "group_vars" / "all.yml").write_text("---\n", encoding="utf-8")
     (tmp_path / "deploy.yml").write_text("---\n", encoding="utf-8")
     (tmp_path / "purge.yml").write_text("---\n", encoding="utf-8")
     _svc, module, call = _calls(modules, tmp_path)[site]

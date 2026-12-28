@@ -15,7 +15,7 @@ Four code paths reach `ansible/deploy.yml`:
 - `services/deployment.py::_execute_ansible_playbook` and
   `services/blue_green.py::_deploy_roles_to_node` -- since #15348, run with an
   inventory naming the one host and `group_vars/` linked beside it
-  (`services/temp_inventory.py::single_host_inventory`). Before, a bare
+  and the host's roles in it (`services/deploy_inventory.py`). Before, a bare
   `-i {host},` string, which gives Ansible no directory to find `group_vars/`
   in, forced deploy.yml to load the file itself.
 
@@ -44,10 +44,10 @@ _ANSIBLE = Path(__file__).resolve().parents[2] / "ansible"
 _DEPLOY = _ANSIBLE / "deploy.yml"
 
 
-def _deploy_play() -> dict:
+def _deploy_plays() -> list[dict]:
     docs = yaml.safe_load(_DEPLOY.read_text(encoding="utf-8"))
     assert isinstance(docs, list) and docs, "deploy.yml did not parse to a play list"
-    return docs[0]
+    return docs
 
 
 class _TagTolerantLoader(yaml.SafeLoader):
@@ -73,8 +73,8 @@ def _overridden_defaults(vars_files: list[str]) -> set[str]:
 
 
 def test_deploy_yml_loads_no_variables_file_that_outranks_a_role_default():
-    """#18516: ``vars_files`` outranks role defaults, so a colliding key would decide the deploy silently."""
-    vars_files = [str(entry) for entry in _deploy_play().get("vars_files") or []]
+    """#18516: ``vars_files`` outranks inventory values too, so a colliding key could not be set per host or group."""
+    vars_files = [str(entry) for play in _deploy_plays() for entry in play.get("vars_files") or []]
     assert _overridden_defaults(vars_files) == set()
 
 
@@ -87,8 +87,7 @@ def test_deploy_yml_does_not_re_derive_ownership_in_its_own_vars_block():
     """The #14289 regression itself: a play `vars:` entry for
     chromadb_service_owner outranks the correctly-derived facts, wherever they
     come from (group_vars or vars_files)."""
-    play = _deploy_play()
-    play_vars = play.get("vars") or {}
+    play_vars = {key for play in _deploy_plays() for key in play.get("vars") or {}}
     assert "chromadb_service_owner" not in play_vars, (
         "deploy.yml re-derives chromadb_service_owner in its own play vars: block -- "
         "this always outranks the host-derived facts and was the #14289 bug"

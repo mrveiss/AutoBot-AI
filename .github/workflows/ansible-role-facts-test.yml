@@ -208,8 +208,8 @@ jobs:
         working-directory: autobot-slm-backend/ansible
         # #7094 named this the SLM-triggered provision path; that shape no longer
         # exists (#11781, #14286 link group_vars/ beside every dynamic inventory).
-        # It now stands in for the enroll plays (enroll-node.yml, enroll-slm-agent.yml),
-        # which services/deployment.py invokes with a bare `-i "<host>,"`
+        # It now stands in for the enroll plays, which load the file by vars_files:
+        # services/deployment.py invokes enroll-slm-agent.yml with a bare `-i "<host>,"`
         # string -- not a directory, so no group_vars discovery either (#14678).
         # The inventory is copied ALONE into a temp dir (no group_vars/ beside it;
         # there is no second tracked inventory to drift), so the playbook MUST

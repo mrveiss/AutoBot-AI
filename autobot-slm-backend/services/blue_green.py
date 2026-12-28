@@ -35,6 +35,7 @@ from config import settings
 from models.database import BlueGreenDeployment, BlueGreenStatus, Node, NodeStatus
 from models.schemas import BlueGreenCreate, BlueGreenResponse, EligibleNodeResponse
 from services.ansible_utils import run_single_host_playbook
+from services.deploy_inventory import role_deploy_inventory
 from services.manifest_units import released_role_units, released_units_by_role
 from services.purge_playbook import purge_playbook_text
 
@@ -42,7 +43,6 @@ from services.purge_playbook import purge_playbook_text
 # grandfathered size ceiling (#14236) and may not grow (#16071).
 from services.service_restart import run_systemctl_over_ssh
 from services.ssh_utils import ssh_destination_args, ssh_options
-from services.temp_inventory import single_host_inventory
 
 logger = logging.getLogger(__name__)
 
@@ -1057,7 +1057,7 @@ class BlueGreenService:
                 return False
 
             self._validate_roles(roles)
-            async with single_host_inventory(node.ip_address, self.ansible_dir) as inventory:
+            async with role_deploy_inventory(node, roles, self.ansible_dir) as inventory:
                 failure = await run_single_host_playbook(
                     self.ansible_dir,
                     playbook_path,

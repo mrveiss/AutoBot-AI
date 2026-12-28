@@ -125,10 +125,8 @@ def test_a_run_with_neither_directory_present_names_both_paths_tried(tmp_path, m
     executor = playbook_executor.PlaybookExecutor()  # constructing stays allowed: the checkout may come later
 
     with pytest.raises(FileNotFoundError) as missing:
-        asyncio.run(executor.execute_playbook("site.yml"))
-    assert str(code_source) in str(missing.value) and str(fallback) in str(missing.value)
-    with pytest.raises(FileNotFoundError):
         executor.code_tree("site.yml")
+    assert str(code_source) in str(missing.value) and str(fallback) in str(missing.value)
 
     fallback.mkdir(parents=True)
     executor._refresh_ansible_dir()

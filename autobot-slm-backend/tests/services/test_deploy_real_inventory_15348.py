@@ -18,7 +18,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from services import ansible_utils, temp_inventory
+from autobot_shared import subprocess_reap
+from services import ansible_utils, deploy_inventory, temp_inventory
 
 _BACKEND = Path(__file__).resolve().parents[2]
 _ANSIBLE = _BACKEND / "ansible"
@@ -67,7 +68,8 @@ def _record_start(monkeypatch, returncode: int = 0) -> dict:
         inventory = Path(argv[argv.index("-i") + 1])
         seen["argv"], seen["inventory"] = list(argv), inventory
         text = await asyncio.to_thread(inventory.read_text, encoding="utf-8")
-        seen["hosts"] = list(yaml.safe_load(text)["all"]["hosts"])
+        seen["all"] = yaml.safe_load(text)["all"]
+        seen["hosts"] = list(seen["all"]["hosts"])
         seen["group_vars"] = (inventory.parent / "group_vars").resolve()
         return _Proc()
 
@@ -75,18 +77,28 @@ def _record_start(monkeypatch, returncode: int = 0) -> dict:
     return seen
 
 
-def _role_deploy(modules):
+def _node(roles=(), detected=()) -> SimpleNamespace:
+    return SimpleNamespace(
+        ip_address=_HOST,
+        ssh_user="autobot",
+        ssh_port=22,
+        node_id="n1",
+        roles=list(roles),
+        detected_roles=list(detected),
+    )
+
+
+def _role_deploy(modules, node=None, roles=("frontend",)):
     service = modules["deployment"].DeploymentService()
     service.ansible_dir = _ANSIBLE
     service._find_ansible_playbook = lambda: "ansible-playbook"
-    return service._execute_ansible_playbook(_HOST, ["frontend"], "autobot", 22)
+    return service._execute_ansible_playbook(node or _node(), list(roles), "autobot", 22)
 
 
-def _blue_green_deploy(modules):
+def _blue_green_deploy(modules, node=None, roles=("redis",)):
     service = modules["blue_green"].BlueGreenService()
     service.ansible_dir = _ANSIBLE
-    node = SimpleNamespace(ip_address=_HOST, ssh_user="autobot", ssh_port=22, node_id="n1")
-    return service._deploy_roles_to_node(node, ["redis"])
+    return service._deploy_roles_to_node(node or _node(), list(roles))
 
 
 @pytest.mark.parametrize("deploy", [_role_deploy, _blue_green_deploy])
@@ -115,7 +127,7 @@ def test_an_ansible_dir_without_group_vars_starts_nothing(modules, scratch, monk
     service._find_ansible_playbook = lambda: "ansible-playbook"
     (tmp_path / "deploy.yml").write_text("---\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="group_vars"):
-        asyncio.run(service._execute_ansible_playbook(_HOST, ["frontend"]))
+        asyncio.run(service._execute_ansible_playbook(_node(), ["frontend"]))
     assert seen == {} and list(scratch.iterdir()) == []
 
 
@@ -123,10 +135,11 @@ def test_two_runs_from_different_ansible_dirs_do_not_share_a_link(scratch, tmp_p
     """The executor runs from code_source, these services from the installed copy: neither may move the other's link."""
     other = tmp_path / "other"
     (other / "inventory" / "group_vars").mkdir(parents=True)
+    (other / "inventory" / "group_vars" / "all.yml").write_text("---\n", encoding="utf-8")
 
     async def both() -> None:
-        async with temp_inventory.single_host_inventory("a", _ANSIBLE) as first:
-            async with temp_inventory.single_host_inventory("b", other) as second:
+        async with temp_inventory.single_host_inventory("a", {}, (), _ANSIBLE) as first:
+            async with temp_inventory.single_host_inventory("b", {}, (), other) as second:
                 assert (first.parent / "group_vars").resolve() == (_ANSIBLE / "inventory" / "group_vars").resolve()
                 assert (second.parent / "group_vars").resolve() == (other / "inventory" / "group_vars").resolve()
 
@@ -148,3 +161,50 @@ def test_a_run_given_no_inventory_still_names_the_bare_host(monkeypatch, tmp_pat
     run = ansible_utils.run_single_host_playbook(tmp_path, tmp_path / "p.yml", _HOST, "u", 22, timeout=5)
     assert asyncio.run(run) is None
     assert argv[argv.index("-i") + 1] == f"{_HOST},"
+
+
+def test_a_group_vars_directory_without_the_shared_file_is_refused(scratch, tmp_path) -> None:
+    """The directory alone is not enough: deploy.yml used to name all.yml, and failed without it."""
+    (tmp_path / "inventory" / "group_vars").mkdir(parents=True)
+
+    async def enter() -> None:
+        async with deploy_inventory.role_deploy_inventory(_node(), ["frontend"], tmp_path):
+            raise AssertionError("the run would have started")
+
+    with pytest.raises(RuntimeError, match="group_vars"):
+        asyncio.run(enter())
+    assert list(scratch.iterdir()) == []
+
+
+def test_a_cancelled_role_deploy_stops_ansible_before_its_inventory_goes(modules, scratch, monkeypatch) -> None:
+    """The run must not outlive the call: it would go on deploying, with its inventory gone."""
+    events: list[str] = []
+    started = asyncio.Event()
+
+    class _Proc:
+        returncode, pid = None, 0
+
+        async def communicate(self):
+            started.set()
+            await asyncio.Event().wait()
+
+    async def fake_exec(*_argv, **kw):
+        assert kw["start_new_session"] is True
+        return _Proc()
+
+    async def fake_kill(_process, **stop):
+        assert stop["process_group"] is True
+        events.append("killed with inventory" if list(scratch.iterdir()) else "killed too late")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(subprocess_reap, "kill_and_reap", fake_kill)
+
+    async def run() -> None:
+        task = asyncio.ensure_future(_role_deploy(modules))
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(run())
+    assert events == ["killed with inventory"] and list(scratch.iterdir()) == []
