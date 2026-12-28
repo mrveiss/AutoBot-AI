@@ -4,9 +4,18 @@
 # Author: mrveiss
 """#20886 AC 8: a placeholder config value fails once, naming every offender."""
 
-import pytest
+from pathlib import Path
 
-from autobot_shared.placeholder_guard import PlaceholderConfigError, enforce_no_placeholders, find_placeholders
+import pytest
+from pydantic import AliasChoices, BaseModel, Field
+
+from autobot_shared import ssot_config
+from autobot_shared.placeholder_guard import (
+    PlaceholderConfigError,
+    enforce_no_placeholders,
+    find_placeholder_settings,
+    find_placeholders,
+)
 
 
 def test_placeholder_values_are_found_and_named_together() -> None:
@@ -33,10 +42,48 @@ def test_real_values_pass(value: str) -> None:
     enforce_no_placeholders({"AUTOBOT_REDIS_HOST": value})
 
 
+def _settings_from(tmp_path: Path, text: str) -> ssot_config.VMConfig:
+    """The host settings read from a `.env` file, as from another project root; the environment has none of it."""
+    env_file = tmp_path / ".env"
+    env_file.write_text(text, encoding="utf-8")
+    return ssot_config.VMConfig(_env_file=env_file)  # type: ignore[call-arg]
+
+
+def test_a_placeholder_that_only_the_settings_hold_is_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#21146: the value of a `.env` file is not in the environment, which was all that was read."""
+    monkeypatch.delenv("AUTOBOT_REDIS_HOST", raising=False)
+    held = ssot_config.AutoBotConfig(vm=_settings_from(tmp_path, "AUTOBOT_REDIS_HOST=YOUR_REDIS_IP\n"))
+    monkeypatch.setattr(ssot_config, "get_config", lambda: held)
+
+    assert "AUTOBOT_REDIS_HOST" not in find_placeholders()
+    assert find_placeholder_settings(held)["AUTOBOT_REDIS_HOST"] == "YOUR_REDIS_IP"
+    with pytest.raises(PlaceholderConfigError, match="AUTOBOT_REDIS_HOST"):
+        enforce_no_placeholders()
+
+
+def test_a_setting_that_is_filled_in_does_not_block(tmp_path: Path) -> None:
+    held = _settings_from(tmp_path, "AUTOBOT_REDIS_HOST=redis.internal\n")
+    assert "AUTOBOT_REDIS_HOST" not in find_placeholder_settings(held)
+
+
+class _Named(BaseModel):
+    """The three ways in which a field of the settings gets its name, and a name that is not AutoBot's."""
+
+    plain: str = Field(default="YOUR_HOST", alias="AUTOBOT_ONE")
+    read_as: str = Field(default="YOUR_HOST", validation_alias="AUTOBOT_TWO")
+    one_of: str = Field(default="YOUR_HOST", validation_alias=AliasChoices("AUTOBOT_THREE", "THREE"))
+    of_a_tool: str = Field(default="YOUR_HOST", alias="SOME_TOOL_HOST")
+
+
+def test_each_of_our_settings_is_named_as_a_person_sets_it_and_no_other_is_judged() -> None:
+    assert set(find_placeholder_settings(_Named())) == {"AUTOBOT_ONE", "AUTOBOT_TWO", "AUTOBOT_THREE"}
+
+
 def test_startup_enforcement_fails_on_a_placeholder(monkeypatch: pytest.MonkeyPatch) -> None:
     """The backend's startup gate runs the check before anything connects."""
     from startup_validator import enforce_system_requirements
 
+    monkeypatch.setattr(ssot_config, "get_config", ssot_config.AutoBotConfig)  # not kept for the tests that follow
     monkeypatch.setenv("AUTOBOT_REDIS_HOST", "YOUR_REDIS_IP")
     with pytest.raises(PlaceholderConfigError, match="AUTOBOT_REDIS_HOST"):
         enforce_system_requirements()
