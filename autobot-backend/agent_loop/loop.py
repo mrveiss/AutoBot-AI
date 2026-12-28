@@ -103,6 +103,12 @@ _STAGNATION_SENTINEL = "__stagnation_halt__"
 _RUN_CHECKPOINT_TTL_SECONDS: int = env_int("AUTOBOT_RUN_CHECKPOINT_TTL_SECONDS", 24 * 3600)
 
 
+async def _publish_to_task(task_id: str | None, event_type: str, payload: dict) -> None:
+    """Publish on the run's own task channel; a run with no task id publishes nothing (#23888)."""
+    if task_id:
+        await _bus_publish_event(f"task:{task_id}", event_type, payload, persist=PersistStrategy.MEMORY)
+
+
 def _run_checkpoint_key(task_id: str) -> str:
     """Redis key for a run's durable progress snapshot (GH#11175)."""
     return f"autobot:run:checkpoint:{task_id}"
@@ -369,8 +375,8 @@ class AgentLoop:
         result = self._build_result(results)
 
         if self._abstained and self._current_context is not None:
-            await _bus_publish_event(
-                "global",
+            await _publish_to_task(
+                self._current_context.task_id,
                 EVT_AGENT_ABSTAINED,
                 {
                     "task_id": self._current_context.task_id,
@@ -379,7 +385,6 @@ class AgentLoop:
                     "iterations": len(results),
                     "think_count": len(self._current_context.think_history),
                 },
-                persist=PersistStrategy.MEMORY,
             )
             logger.info(
                 "AgentLoop: task %s abstained — %s",
@@ -602,6 +607,26 @@ class AgentLoop:
             )
         return tool_results
 
+    async def _split_cached_tools(self, tools: list[dict]) -> tuple[list[dict], dict[str, Any]]:
+        """MVA-1434: split off calls a high-confidence assertion already answers."""
+        if not (self.config.belief_state_enabled and self._current_context):
+            return tools, {}
+        to_run: list[dict] = []
+        cached: dict[str, Any] = {}
+        task_id = self._current_context.task_id
+        for tool in tools:
+            name = tool.get("tool_name", "")
+            args = tool.get("args", tool.get("arguments", tool.get("parameters", {})))
+            value = self._maybe_use_cached_assertion(name, args if isinstance(args, dict) else {})
+            if value is None:
+                to_run.append(tool)
+                continue
+            cached[name] = {"cached_assertion": value}
+            payload = {"task_id": task_id, "tool_name": name, "iteration": self._iteration_count}
+            await _publish_to_task(task_id, EVT_BELIEF_CACHE_HIT, payload)
+            logger.info("AgentLoop: belief cache hit — skipping '%s' (iteration %d)", name, self._iteration_count)
+        return to_run, cached
+
     async def _execute_iteration_phases(self, result: IterationResult) -> IterationResult:
         """
         Execute all phases of an iteration.
@@ -640,43 +665,9 @@ class AgentLoop:
 
         # Phase 3: Execute Tools
         self._current_phase = LoopPhase.WAIT_FOR_EXECUTION
-
-        # MVA-1434: pre-execution cache check — skip redundant tool calls when a
-        # high-confidence assertion already covers the same tool+key.
-        tools_to_run = tools_to_execute
-        cached_results: dict[str, Any] = {}
-        if self.config.belief_state_enabled and self._current_context:
-            tools_to_run = []
-            for tool in tools_to_execute:
-                tool_name = tool.get("tool_name", "")
-                tool_args = tool.get("args", tool.get("arguments", tool.get("parameters", {})))
-                if not isinstance(tool_args, dict):
-                    tool_args = {}
-                cached_val = self._maybe_use_cached_assertion(tool_name, tool_args)
-                if cached_val is not None:
-                    cached_results[tool_name] = {"cached_assertion": cached_val}
-                    await _bus_publish_event(
-                        "global",
-                        EVT_BELIEF_CACHE_HIT,
-                        {
-                            "task_id": self._current_context.task_id,
-                            "tool_name": tool_name,
-                            "iteration": self._iteration_count,
-                        },
-                        persist=PersistStrategy.MEMORY,
-                    )
-                    logger.info(
-                        "AgentLoop: belief cache hit — skipping '%s' (iteration %d)",
-                        tool_name,
-                        self._iteration_count,
-                    )
-                else:
-                    tools_to_run.append(tool)
-
+        tools_to_run, cached_results = await self._split_cached_tools(tools_to_execute)
         live_results = await self._execute_tools(tools_to_run) if tools_to_run else {}
-        tool_results = {**cached_results, **live_results}
-
-        tool_results = await self._offload_oversized_results(tool_results)
+        tool_results = await self._offload_oversized_results({**cached_results, **live_results})
 
         # Issue #3877 / #3859: detect repetition-halt via sentinel key.
         # When halted: do not add any rejected tools to tools_executed and
@@ -801,8 +792,8 @@ class AgentLoop:
             if self._current_context is not None:
                 self._current_context.add_steering(entry)
             task_id = self._current_context.task_id if self._current_context else None
-            await _bus_publish_event(
-                f"task:{task_id}" if task_id else "global",
+            await _publish_to_task(
+                task_id,
                 EVT_STEERING_RECEIVED,
                 {
                     "steering_id": entry.steering_id,
@@ -810,7 +801,6 @@ class AgentLoop:
                     "iteration": self._iteration_count,
                     "task_id": task_id,
                 },
-                persist=PersistStrategy.MEMORY,
             )
             logger.info(
                 "AgentLoop: steering message absorbed (steering_id=%s, iteration=%d)",
@@ -1139,9 +1129,8 @@ class AgentLoop:
             choices=hq.choices,
         )
         await self.event_stream.publish(event)
-        channel = f"task:{task_id}" if task_id else "global"
-        await _bus_publish_event(
-            channel,
+        await _publish_to_task(
+            task_id,
             EVT_HUMAN_QUESTION,
             {
                 "question_id": hq.question_id,
@@ -1151,7 +1140,6 @@ class AgentLoop:
                 "task_id": task_id,
                 "iteration": hq.iteration,
             },
-            persist=PersistStrategy.MEMORY,
         )
         await get_slack_hook().ask_human(
             allowed_senders=await resolve_slack_approvers(context_session_id(self._current_context)),
@@ -1217,11 +1205,8 @@ class AgentLoop:
                 raise
 
         task_id = self._current_context.task_id if self._current_context else None
-        await _bus_publish_event(
-            f"task:{task_id}" if task_id else "global",
-            EVT_HUMAN_ANSWER_RECEIVED,
-            {"question_id": hq.question_id, "answer": answer, "task_id": task_id},
-            persist=PersistStrategy.MEMORY,
+        await _publish_to_task(
+            task_id, EVT_HUMAN_ANSWER_RECEIVED, {"question_id": hq.question_id, "answer": answer, "task_id": task_id}
         )
         logger.info(
             "AgentLoop: ask_human resolved (question_id=%s, answer=%r)",
@@ -1734,12 +1719,7 @@ Duration: {self._current_context.get_duration_ms():.0f}ms{belief_summary}
         """
         task_id = self._current_context.task_id if self._current_context else None
         payload = result.to_dict()
-        await _bus_publish_event(
-            f"task:{task_id}" if task_id else "global",
-            EVT_VERIFIER_VERDICT,
-            payload,
-            persist=PersistStrategy.MEMORY,
-        )
+        await _publish_to_task(task_id, EVT_VERIFIER_VERDICT, payload)
         if self._current_context is not None:
             self._current_context.metadata.setdefault("verifier_verdicts", []).append(payload)
         logger.debug(

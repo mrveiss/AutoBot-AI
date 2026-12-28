@@ -21,6 +21,7 @@ const auth = reactive({ isAuthenticated: false, isAdmin: true, logout: vi.fn() }
 
 // @autobot/ui drags in reka-ui, which does not load under vitest here: stand in for what Sidebar uses.
 vi.mock('@autobot/ui', () => ({
+  BaseTooltip: defineComponent({ setup: () => () => h('span') }),
   BrandMark: defineComponent({ setup: () => () => h('span') }),
   usePollingJob: () => ({ start: vi.fn() }),
   useAnnounce: () => ({ announce: vi.fn() }),

@@ -62,8 +62,7 @@ async def test_a_new_org_node_in_a_gated_company_is_refused_but_a_reporting_line
         session.add(AgentOrgNode(id=uuid.uuid4(), agent_id="boss", name="Boss", company_id=_ORG))
         session.add(AgentOrgNode(id=uuid.uuid4(), agent_id="dev", name="Dev", company_id=_ORG))
         await session.flush()
-        with patch("llc.kb.AgentCapabilityIndexer"):
-            node = await svc.upsert_node("dev", "Dev", reports_to="boss", company_id=_ORG)
+        node = await svc.upsert_node("dev", "Dev", reports_to="boss", company_id=_ORG)
     assert node.reports_to == "boss"
 
 
@@ -73,8 +72,7 @@ async def test_a_new_org_node_in_an_ungated_company_is_still_created(session_fac
 
     async with session_factory() as session:
         await session.execute(update(Organization).values(require_approval_for_hires=False))
-        with patch("llc.kb.AgentCapabilityIndexer"):
-            node = await AgentOrgService(session).upsert_node("fresh", "Fresh", company_id=_ORG)
+        node = await AgentOrgService(session).upsert_node("fresh", "Fresh", company_id=_ORG)
     assert node.agent_id == "fresh"
 
 

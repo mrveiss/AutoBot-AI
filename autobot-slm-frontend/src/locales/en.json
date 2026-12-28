@@ -459,6 +459,7 @@
       "fleetOverview": "Fleet Overview",
       "healthy": "Healthy:",
       "highContrast": "High Contrast",
+      "homeAria": "SLM Admin, Fleet Overview",
       "logOutAria": "Log out",
       "mainNavigationAria": "Main navigation",
       "maintenance": "Maintenance",
@@ -474,6 +475,8 @@
       "sharedLinks": "Shared Links",
       "sidebarNavigationAria": "Sidebar navigation",
       "skills": "Skills",
+      "slmBadge": "SLM",
+      "slmBadgeExplained": "Service Lifecycle Manager: fleet administration console",
       "standardMode": "Standard Mode",
       "toggleHighContrastAria": "Toggle high contrast mode",
       "tools": "Tools",
@@ -1368,7 +1371,13 @@
       "refresh30s": "Refresh: 30s",
       "refresh5s": "Refresh: 5s",
       "refreshOff": "Refresh: Off",
-      "retry": "Retry"
+      "retry": "Retry",
+      "enterFullscreen": "Fullscreen",
+      "exitFullscreen": "Exit fullscreen",
+      "refreshRate": "Refresh rate",
+      "timeRange": "Time range",
+      "tooSlow": "Grafana is taking too long to show this dashboard. It may be unavailable.",
+      "unreachable": "Could not load the dashboard. Check whether Grafana is running."
     },
     "grafanaDashboards": {
       "allCategories": "All Categories",
@@ -1376,7 +1385,12 @@
       "exit": "Exit",
       "fullscreen": "Fullscreen",
       "grafanaDashboards": "Grafana Dashboards",
-      "openInGrafana": "Open in Grafana"
+      "openInGrafana": "Open in Grafana",
+      "emptyBody": "Grafana has no dashboard with the tag \"{tag}\".",
+      "emptyTitle": "No dashboards",
+      "loadingList": "Loading dashboards...",
+      "unreadableBody": "Check whether Grafana is running and lets the console read it, then try again.",
+      "unreadableTitle": "Could not load the dashboards"
     },
     "logViewer": {
       "allLevels": "All Levels",
@@ -1390,17 +1404,20 @@
         "line": "#",
         "loadingLogs": "Loading logs...",
         "message": "Message",
-        "mcpInstance": "MCP Instance",
-        "mcpInstancePlaceholder": "default",
         "next": "Next",
         "noLogsFound": "No application logs found",
+        "noServicesBody": "Only AutoBot services registered on the node are listed.",
+        "noServicesTitle": "No AutoBot service is registered on this node",
         "node": "Node",
         "pageOfTotal": "Page {page} of {totalPages}",
+        "pagesLabel": "Pages of the application log",
         "previous": "Previous",
         "refresh": "Refresh",
         "search": "Search...",
+        "searchLabel": "Search",
         "selectNode": "Select a node",
         "service": "Service",
+        "servicesError": "Failed to load the services of this node: {error}",
         "severity": "Severity",
         "severityCritical": "Critical",
         "severityDebug": "Debug",
@@ -1408,7 +1425,9 @@
         "severityInfo": "Info",
         "severityWarning": "Warning",
         "showingCountOfTotalEntries": "Showing {count} of {total} entries",
-        "time": "Time"
+        "time": "Time",
+        "unavailableBody": "The service may write its log elsewhere, may not have started yet, or its file cannot be read.",
+        "unavailableTitle": "No log file of {service} to read on this node"
       },
       "clear": "Clear",
       "level": "Level:",
@@ -1881,6 +1900,75 @@
         "medium": "Medium",
         "low": "Low"
       }
+    },
+    "memoryLifecycle": {
+      "title": "Memory",
+      "subtitle": "Which facts each node's knowledge memory uses, and which ones qualify for deletion.",
+      "refresh": "Refresh",
+      "loading": "Reading the memory of each node…",
+      "errorTitle": "The memory could not be read",
+      "errorBody": "The memory could not be read.",
+      "unnamedNode": "Node without an address",
+      "unreadTitle": "This node could not be read",
+      "partialTitle": "This node answered only in part",
+      "partialBody": "A part of its memory could not be read. What is missing below is unknown, not empty.",
+      "pruningOffTitle": "Pruning is off",
+      "pruningOffBody": "This node has no start date for pruning, so it never deletes a fact.",
+      "notReported": "Not reported",
+      "never": "Never",
+      "noFacts": "No facts",
+      "scanLimit": "These lists cover the first {count} facts that were read. The node may hold more.",
+      "col": {
+        "fact": "Fact",
+        "score": "Score",
+        "quality": "Quality",
+        "accesses": "Times used",
+        "last": "Last used",
+        "reasons": "Why it qualifies"
+      },
+      "hot": {
+        "title": "Most used facts",
+        "note": "Highest score first."
+      },
+      "cold": {
+        "title": "Least used facts",
+        "note": "Lowest score first. Pinned, verified and owned facts can be among them; decay never deletes those."
+      },
+      "decay": {
+        "title": "Decay",
+        "pruning": "Pruning",
+        "pruningPossible": "Start date set",
+        "pruningReports": "Only reported",
+        "pruningDeletes": "Deletes",
+        "pruningOff": "Off",
+        "lastRun": "Last run",
+        "never": "Never completed",
+        "qualityFloor": "Quality floor",
+        "maxAgeDays": "Age in days",
+        "maxPerRun": "Most per run",
+        "scanLimit": "Most facts looked at"
+      },
+      "prune": {
+        "title": "Facts that qualify for deletion",
+        "dryRun": "This is a preview. Nothing has been deleted, and opening this page deletes nothing.",
+        "modeReports": "The nightly run on this node only writes these facts to its log. It deletes none of them.",
+        "modeDeletes": "The nightly run on this node deletes the facts that qualify.",
+        "modeUnknown": "The node did not say whether its nightly run deletes these facts or only logs them.",
+        "empty": "No fact qualifies",
+        "refused": "{all} facts qualify, more than the {most} one run may delete. A run would stop and delete none of them.",
+        "partShown": "Showing {shown} of {all} facts."
+      },
+      "causes": {
+        "unreachable": "The node does not answer. Check that its backend is running and that the network lets the SLM reach it.",
+        "timeout": "The request to the node timed out. It may be busy, or not reachable at all.",
+        "urlNotConfigured": "The SLM has no address for the node's backend.",
+        "keyNotConfigured": "The SLM has no internal API key, so it cannot ask the node.",
+        "signingKeyMissing": "The SLM has no signing key, so it cannot ask the node.",
+        "httpStatus": "The node answered with status {status}.",
+        "refused": "The node refused the SLM's request (401). Compare the internal API key and the signing key on both machines.",
+        "tooOld": "The node does not know this request (404). Update the node.",
+        "badPayload": "The node answered with something this page cannot read. Its version may differ from the SLM's."
+      }
     }
   },
   "monitoringView": {
@@ -1901,7 +1989,8 @@
       "agentLedger": "Agent ledger",
       "validation": "Validation",
       "rum": "Real user monitoring",
-      "install": "Install metrics"
+      "install": "Install metrics",
+      "memory": "Memory"
     }
   },
   "orchestration": {
@@ -3605,6 +3694,11 @@
       "syncFailed": "❌ Sync failed",
       "syncing": "Syncing…",
       "systemName": "System Name",
+      "layoutDensity": "Layout Density",
+      "layoutDensityHint": "Space around rows, cards and pages. Saved in this browser.",
+      "densityCompact": "Compact",
+      "densityComfortable": "Comfortable",
+      "densitySpacious": "Spacious",
       "theme": "Theme",
       "themeContrast": "High contrast",
       "themeDark": "Dark",
@@ -4553,6 +4647,25 @@
         "subtitle": "Connector credentials still held only in the legacy store are copied into the vault once a human approves the proposal in the Approvals inbox. Nothing is copied before then.",
         "title": "Legacy credential store"
       }
+    },
+    "oauthBundles": {
+      "check": "Count them",
+      "count": "Sign-ins",
+      "empty": "No OAuth sign-ins are stored.",
+      "loadErrorFallback": "Could not check the stored OAuth sign-ins",
+      "loading": "Loading…",
+      "outcome": "What was found",
+      "outcomes": {
+        "clean": "No copy",
+        "skippedUnconfigured": "Copy that has to stay: no app set up on this server can replace it",
+        "stripped": "Copy that can be removed",
+        "unreadable": "Could not be read"
+      },
+      "provider": "Provider",
+      "subtitle": "Some stored sign-ins hold their own copy of an app's client ID and client secret. Older sign-ins no longer need it once their provider is set up on this server. Credentials entered on the Secrets page have to keep theirs. Counting changes nothing in them, but the access history of every stored sign-in records it.",
+      "title": "Copies of OAuth app credentials",
+      "unknownProvider": "Unknown",
+      "unreadableIds": "These sign-ins could not be read, so they may still hold a copy: {ids}"
     },
     "refresh": "Refresh",
     "resources": {

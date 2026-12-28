@@ -17,6 +17,7 @@ from llc.api.work_items import router as work_items_router
 from llc.deps import get_session
 from llc.services.company_os.errors import CompanyOsNotFound
 from llc.services.work_item_service import CoWorkingPermissionError
+from llc.tests._own_item_get import own_item_get
 from user_management.services import TenantContext
 
 USER_ID = uuid.uuid4()
@@ -47,7 +48,7 @@ def _stop_patches():
 
 def _post_coworker(error: Exception):
     existing = SimpleNamespace(company_id=ORG)
-    patch("llc.services.work_item_service.WorkItemService.get", new=AsyncMock(return_value=existing)).start()
+    patch("llc.services.work_item_service.WorkItemService.get", new=own_item_get(existing)).start()
     patch("llc.api.work_items.resolve_actor_role", new=AsyncMock(return_value="member")).start()
     patch(
         "llc.api.work_items.require_member_targets", new=AsyncMock()

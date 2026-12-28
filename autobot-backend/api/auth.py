@@ -11,7 +11,7 @@ from typing import Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from api.auth_introspection import _build_validate_claims, _extract_token_from_request
+from api.auth_introspection import _extract_token_from_request, _introspection_response
 from api.auth_me import router as me_router
 from api.schemas_agent import (
     AuthCheckResponse,
@@ -39,6 +39,7 @@ from autobot_shared.auth.jwt_core import JWTDecodeError, _peek_alg, decode_jwt_n
 from autobot_shared.auth.permissions import ROLE_PERMISSIONS, Role, is_admin_role, role_value
 from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.security.password_weakness import check_password_weakness
 from autobot_shared.user_management.revocation_outcome import CHANGE_REVOCATION_INCOMPLETE_MESSAGE
 from constants.error_constants import ERR_INVALID_CREDENTIALS, ERR_INVALID_TOKEN
@@ -244,16 +245,15 @@ async def revoke_rs256_token(
     if not _owns and not _is_admin:
         raise HTTPException(status_code=403, detail="Can only revoke your own tokens")
 
-    # #10278: shared RS256 denylist lives in autobot-slm-backend package but
-    # uses only autobot_shared Redis — import the sibling module at call time
-    # so this endpoint works even when the SLM package is not on sys.path
+    # #10278: shared RS256 denylist lives in autobot-slm-backend package but uses only autobot_shared Redis — import
+    # the sibling module at call time so this endpoint works even when the SLM package is not on sys.path
     # (the denylist logic is duplicated-by-reference; the Redis KEY is shared).
     from services.rs256_revocation import revoke_authority_token_jti  # noqa: PLC0415
 
     try:
         result = await revoke_authority_token_jti(body.token)
     except Exception as exc:
-        logger.warning("revoke_rs256_token: revocation failed: %s", exc)
+        logger.warning("revoke_rs256_token: revocation failed: %s", describe_failure(exc))
         raise HTTPException(status_code=500, detail="Token revocation failed") from exc
 
     return {"revoked": result, "message": "Token revoked" if result else "Token already expired"}
@@ -290,7 +290,7 @@ async def check_authentication(request: Request):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Auth check error: %s", e)
+        logger.error("Auth check error: %s", describe_failure(e))
         return {
             "authenticated": False,
             "role": None,
@@ -410,7 +410,7 @@ async def change_password(request: Request, password_data: ChangePasswordRequest
     except (HTTPException, PassThroughError):
         raise
     except Exception as e:
-        logger.error("Password change error: %s", e)
+        logger.error("Password change error: %s", describe_failure(e))
         raise HTTPException(status_code=500, detail="Failed to change password. Please try again.")
 
 
@@ -541,12 +541,7 @@ async def validate_token(
     payload = mw.verify_jwt_token(token)
     if payload is not None:
         revoked = _is_session_revoked(payload) or await revoked_by_password_change_for_introspection(payload)
-        return AuthValidateResponse(
-            valid=not revoked,
-            claims=_build_validate_claims(payload),
-            expired=False,
-            revoked=revoked,
-        )
+        return _introspection_response(payload, revoked=revoked, expired=False)
 
     # Step 2: try decode ignoring expiry to distinguish expired vs. invalid
     token_alg = _peek_alg(token)
@@ -559,12 +554,7 @@ async def validate_token(
         revoked = _is_session_revoked(expired_payload) or await revoked_by_password_change_for_introspection(
             expired_payload
         )
-        return AuthValidateResponse(
-            valid=False,
-            claims=_build_validate_claims(expired_payload),
-            expired=True,
-            revoked=revoked,
-        )
+        return _introspection_response(expired_payload, revoked=revoked, expired=True)
     except JWTDecodeError:
         # Signature verification failed — tampered or garbage token
         logger.debug("validate_token: token failed signature check (tampered or malformed)")

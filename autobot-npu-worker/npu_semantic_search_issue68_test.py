@@ -15,6 +15,7 @@ Tests:
 import asyncio
 import time
 
+from knowledge.search_filters import SYSTEM_SCOPE
 from npu_semantic_search import get_npu_search_engine
 
 
@@ -27,12 +28,12 @@ async def test_embedding_cache():
     # First search - cache miss
     query = "authentication system"
     start = time.time()
-    results1, metrics1 = await engine.search(query, similarity_top_k=5)
+    results1, metrics1 = await engine.search(query, similarity_top_k=5, principal=SYSTEM_SCOPE)
     time1 = (time.time() - start) * 1000
 
     # Second search - should hit cache
     start = time.time()
-    results2, metrics2 = await engine.search(query, similarity_top_k=5)
+    results2, metrics2 = await engine.search(query, similarity_top_k=5, principal=SYSTEM_SCOPE)
     time2 = (time.time() - start) * 1000
 
     # Get cache stats
@@ -64,7 +65,7 @@ async def test_batch_search():
     ]
 
     start = time.time()
-    batch_results = await engine.batch_search(queries, similarity_top_k=3)
+    batch_results = await engine.batch_search(queries, similarity_top_k=3, principal=SYSTEM_SCOPE)
     batch_time = (time.time() - start) * 1000
 
     print(f"Batch search ({len(queries)} queries): {batch_time:.2f}ms")
@@ -83,7 +84,7 @@ async def test_performance_metrics():
 
     engine = await get_npu_search_engine()
 
-    results, metrics = await engine.search("configuration management", similarity_top_k=5)
+    results, metrics = await engine.search("configuration management", similarity_top_k=5, principal=SYSTEM_SCOPE)
 
     print(f"Total search time: {metrics.total_search_time_ms:.2f}ms")
     print(f"Embedding generation: {metrics.embedding_generation_time_ms:.2f}ms")
@@ -109,12 +110,12 @@ async def test_npu_acceleration():
 
     # Test with NPU acceleration enabled
     results_npu, metrics_npu = await engine.search(
-        "machine learning model", similarity_top_k=5, enable_npu_acceleration=True
+        "machine learning model", similarity_top_k=5, enable_npu_acceleration=True, principal=SYSTEM_SCOPE
     )
 
     # Test with NPU acceleration disabled (CPU fallback)
     results_cpu, metrics_cpu = await engine.search(
-        "machine learning model", similarity_top_k=5, enable_npu_acceleration=False
+        "machine learning model", similarity_top_k=5, enable_npu_acceleration=False, principal=SYSTEM_SCOPE
     )
 
     print(f"NPU-enabled search: {metrics_npu.total_search_time_ms:.2f}ms")

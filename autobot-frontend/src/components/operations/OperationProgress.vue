@@ -163,7 +163,7 @@ const progressBarClasses = computed(() => {
 
 .status-failed .progress-percentage,
 .status-timeout .progress-percentage {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Tailwind-like utility classes */

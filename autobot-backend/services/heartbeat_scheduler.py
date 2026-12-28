@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.time_utils import now_utc
 from events.bus import publish_event
 from events.event_types import HEARTBEAT_RUN_COMPLETED, HEARTBEAT_RUN_STARTED
@@ -337,7 +338,7 @@ class HeartbeatScheduler:
                 get_run_jwt_scopes(agent_type),
             )
         except Exception as exc:
-            logger.error(f"Failed to mint run JWT for run {run_id}: {exc}")
+            logger.error(f"Failed to mint run JWT for run {run_id}: {describe_failure(exc)}")
             run_jwt = ""
 
         logger.info("Heartbeat run %s started for agent %s", run_id, agent_id)
@@ -391,7 +392,7 @@ class HeartbeatScheduler:
             try:
                 await revoke_run_jwt_async(run_jwt)
             except Exception as exc:
-                logger.warning(f"Failed to revoke run JWT for run {run_id}: {exc}")
+                logger.warning(f"Failed to revoke run JWT for run {run_id}: {describe_failure(exc)}")
 
         async with self._session_factory() as session:
             run_row = await session.get(HeartbeatRun, run_id)

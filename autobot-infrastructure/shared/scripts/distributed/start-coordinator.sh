@@ -92,15 +92,30 @@ for vm_test in "${VMS_TO_TEST[@]}"; do
     fi
 done
 
-# Test local Ollama
-echo -n "  Ollama (Local): "
-if nc -z -w3 "${AUTOBOT_OLLAMA_HOST}" "${AUTOBOT_OLLAMA_PORT:-11434}"; then
+# Test the Ollama the backend dials (#18357); with no answer, nothing is probed or started
+ollama_url="$(autobot_ollama_url)" || ollama_url=""
+echo -n "  Ollama: "
+if [ -z "$ollama_url" ]; then
+    echo -e "${YELLOW}⚠️  Address unknown, not checked or started${NC}"
+elif ! command -v curl >/dev/null 2>&1; then
+    echo -e "${YELLOW}⚠️  Not checked (curl is missing)${NC}"
+elif curl -gs --noproxy localhost,127.0.0.1,::1 --max-time 3 "${ollama_url}/api/tags" >/dev/null 2>&1; then
     echo -e "${GREEN}✅ Connected${NC}"
 else
-    echo -e "${YELLOW}⚠️  Not running${NC}"
-    echo "    Starting Ollama in background..."
-    nohup ollama serve > /tmp/ollama.log 2>&1 &
-    sleep 3
+    ollama_rc=$?
+    ollama_host="${ollama_url#*://}"
+    # curl's 7 is "nothing listens there"; a server that rejects us (a certificate, say) is running.
+    case "${ollama_rc}:${ollama_host%%/*}" in
+        7:localhost | 7:localhost:* | 7:127.*.*.* | "7:[::1]" | "7:[::1]:"*)
+            echo -e "${YELLOW}⚠️  Not running${NC}"
+            echo "    Starting Ollama in background..."
+            nohup ollama serve > /tmp/ollama.log 2>&1 &
+            sleep 3
+            ;;
+        *)
+            echo -e "${YELLOW}⚠️  Server did not answer${NC}"
+            ;;
+    esac
 fi
 
 echo ""
@@ -164,7 +179,7 @@ echo "  Redis Insight: http://${AUTOBOT_REDIS_HOST}:8002"
 echo "  NPU Worker: http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT:-8081}"
 echo "  AI Stack: http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT:-8080}"
 echo "  Browser Service: http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}"
-echo "  Ollama: http://${AUTOBOT_OLLAMA_HOST}:${AUTOBOT_OLLAMA_PORT:-11434}"
+echo "  Ollama: ${ollama_url:-address unknown}"
 echo "  VNC Desktop: http://127.0.0.1:${AUTOBOT_VNC_PORT:-6080}"
 echo ""
 echo -e "${CYAN}📋 Management Commands:${NC}"

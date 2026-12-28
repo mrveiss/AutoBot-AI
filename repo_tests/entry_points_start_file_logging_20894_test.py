@@ -98,7 +98,11 @@ UNIT_TARGETS: dict[str, str | None] = {
 _COMPOSE = "docker-compose.yml"
 _OVERRIDE = "docker-compose.override.example.yml"
 _MCP_WORKER = "autobot-backend/services/mcp_bridge_workers/worker_entrypoint.py"
+_BROWSER_COMPOSE = "autobot-infrastructure/shared/docker/compose/docker-compose.playwright"
+_EGRESS_PROXY = "autobot_shared/browser/egress_proxy.py"
 COMPOSE_TARGETS: dict[str, str | None] = {
+    f"{_BROWSER_COMPOSE}-vnc.yml::playwright-vnc-egress-guard": _EGRESS_PROXY,
+    f"{_BROWSER_COMPOSE}.yml::playwright-egress-guard": _EGRESS_PROXY,
     f"{_OVERRIDE}::autobot-backend": "autobot-backend/main.py",
     f"{_OVERRIDE}::autobot-slm": "autobot-slm-backend/main.py",
     "docker/mcp-bridges.yml::mcp-filesystem": _MCP_WORKER,
@@ -153,7 +157,6 @@ _TOO_BIG = (
 )
 #: Launched scripts that cannot take the call until split. Checked: gone from here once they call it.
 OVERSIZE: dict[str, str] = {
-    "autobot-infrastructure/shared/scripts/analysis/npu_performance_measurement.py": _TOO_BIG,
     "autobot-infrastructure/shared/scripts/utilities/enhance_workflow_ui.py": _TOO_BIG,
 }
 

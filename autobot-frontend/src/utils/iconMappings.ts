@@ -264,7 +264,7 @@ export function getFileIconNameByMimeType(mimeType: string): IconName {
  * Returns the name when it exists in the ICONS registry, else the fallback.
  */
 export function asIconName(name: string | undefined | null, fallback: IconName): IconName {
-  return name && name in ICONS ? (name as IconName) : fallback
+  return name && Object.hasOwn(ICONS, name) ? (name as IconName) : fallback
 }
 
 const documentTypeIconNames: Record<string, IconName> = {
@@ -356,10 +356,10 @@ export function getStatusColorClass(status: string): string {
     degraded: 'text-yellow-600',
     pending: 'text-yellow-600',
 
-    error: 'text-red-600',
-    unhealthy: 'text-red-600',
-    failed: 'text-red-600',
-    offline: 'text-red-600',
+    error: 'text-autobot-error',
+    unhealthy: 'text-autobot-error',
+    failed: 'text-autobot-error',
+    offline: 'text-autobot-error',
 
     unknown: 'text-gray-400',
     loading: 'text-blue-600'

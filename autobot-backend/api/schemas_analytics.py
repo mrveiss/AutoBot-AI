@@ -2984,7 +2984,7 @@ class DFAVulnerabilityType(str, Enum):
     CODE_INJECTION = "code_injection"
     DATA_EXPOSURE = "data_exposure"
     INSECURE_DESERIALIZATION = "insecure_deserialization"
-    HARDCODED_SECRET = "hardcoded_secret"  # nosec B105
+    HARDCODED_SECRET = "hardcoded_secret"  # nosec B105  # names a kind of finding
 
 
 class DFAAnalyzeRequest(BaseModel):

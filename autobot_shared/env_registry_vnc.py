@@ -41,6 +41,19 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_VNC_OBSERVATION_TTL_S",
+        type=int,
+        default=3600,
+        description=(
+            "Seconds the recent VNC observations stay in Redis after the last one (services/vnc_observations.py)."
+        ),
+        component="desktop",
+        range=(60, 86400),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_VNC_STATUS_PROBE_TIMEOUT_S",
         type=int,
         default=5,
@@ -216,6 +229,20 @@ register_env_var(
             "Path of the noVNC client page on a websockify host (config.port.vnc_client_path). The backend "
             "proxy route and upstream fetch/probe (api/vnc_proxy.py) and the ssot vnc_url/browser_vnc_url use it; "
             "sync-env.sh maps it to VITE_VNC_CLIENT_PATH for both frontends."
+        ),
+        component="desktop",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VNC_SECURITY_TYPES",
+        type=str,
+        default="VncAuth,TLSVnc",
+        description=(
+            "Login methods a VNC server is started with (TigerVNC -SecurityTypes; config.misc.vnc_login_methods). "
+            "It must name VncAuth and no method without a password, or no server is started. "
+            "The Ansible role vnc adds X509Vnc, because it installs the certificate that needs."
         ),
         component="desktop",
     )

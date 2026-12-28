@@ -265,11 +265,13 @@ async def run_delegated_subtask(
     tools they are entitled to, which is the bug #13821 fixes.
 
     Raises ``ValueError`` past ``MAX_DELEGATION_DEPTH``, for an unknown engine, or
-    for an *unbounded* ``agent_type`` (GH#13588). Emits an INFO log with engine,
-    depth, parent_agent_id, and child agent_type for observability (GH#11266
-    validation plan gate).
+    for an *unbounded* ``agent_type`` (GH#13588), and ``ProviderTurnRefused``,
+    before any engine starts, while the provider switch is set or cannot be read
+    (#23915). Emits an INFO log with engine, depth, parent_agent_id, and child
+    agent_type for observability (GH#11266 validation plan gate).
     """
     from orchestration.agent_registry import is_unbounded_agent_id
+    from services.llm_default_route import refuse_delegation_while_switched
 
     if depth >= MAX_DELEGATION_DEPTH:
         raise ValueError(
@@ -292,6 +294,7 @@ async def run_delegated_subtask(
     runner = _ENGINES.get(engine)
     if runner is None:
         raise ValueError(f"unknown delegation engine: {engine!r} (available: {sorted(_ENGINES)})")
+    await refuse_delegation_while_switched()
     logger.info(
         "[GH#11266] delegation dispatch: parent=%s engine=%s child=%s depth=%d task=%.80r",
         parent_agent_id or "root",

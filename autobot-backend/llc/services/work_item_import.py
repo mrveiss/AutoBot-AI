@@ -37,6 +37,7 @@ REASON_HIERARCHY = "hierarchy_violation"
 # Field-level reasons: the item IS created, without the one value that cannot be restored (#21345);
 # the exception is REASON_APPROVAL_CATEGORY_UNKNOWN below, which skips the whole item.
 REASON_STATUS_INVALID = "status_invalid"
+REASON_REVIEW_UNNAMED = "review_without_reviewer"
 REASON_ASSIGNEE_AGENT_NOT_IMPORTED = "assignee_agent_not_imported"
 REASON_ASSIGNEE_USER_NOT_MEMBER = "assignee_user_not_member"
 REASON_ASSIGNEE_CONFLICT = "assignee_conflict"
@@ -59,6 +60,9 @@ _REASON_TEXT = {
     REASON_PARENT_CYCLE: "its parent chain loops back on itself",
     REASON_HIERARCHY: "it breaks the work item hierarchy rules",
     REASON_STATUS_INVALID: "its status is not a work item status",
+    REASON_REVIEW_UNNAMED: (
+        "an import names no reviewer, so it was restored as in_progress; an assignee it shows may be that reviewer"
+    ),
     REASON_ASSIGNEE_AGENT_NOT_IMPORTED: "its assignee agent was not imported",
     REASON_ASSIGNEE_USER_NOT_MEMBER: "its assignee is not a member of the target company",
     REASON_ASSIGNEE_CONFLICT: "it names both an agent and a user assignee, and only one is kept (the user)",
@@ -96,7 +100,12 @@ def select_items(template: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _status_of(value: Any, _restore: RestoreMap) -> Tuple[Optional[str], Optional[str]]:
-    """(status, reason): a restore records existing state, so any lifecycle status is kept, never a transition."""
+    """(status, reason): a restore records existing state, so a lifecycle status is kept, never a transition.
+
+    Except review: the export names no reviewer, and nothing enters review without one (#21645).
+    """
+    if str(value) == WorkItemStatus.IN_REVIEW.value:
+        return WorkItemStatus.IN_PROGRESS.value, REASON_REVIEW_UNNAMED
     return (value, None) if str(value) in _STATUS_VALUES else (None, REASON_STATUS_INVALID)
 
 
@@ -323,16 +332,17 @@ async def create_project(session: AsyncSession, project: Dict[str, Any], company
 
 def _work_item_kwargs(
     item: Dict[str, Any],
-    company_id: uuid.UUID,
     project_id: Optional[str],
     parent_id: Optional[str],
     actor_user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """The ``WorkItemService.create`` keyword arguments for one exported item."""
+    """The ``WorkItemService.create`` keyword arguments for one exported item, all but the company.
+
+    The caller names the company at the call itself (#15989), where a reader and the scan of those calls see it.
+    """
     from llc.models.enums import WorkItemPriority, WorkItemType  # noqa: PLC0415
 
     return {
-        "company_id": str(company_id),
         "type": WorkItemType(item.get("type") or DEFAULT_TYPE),
         "title": item.get("title", ""),
         "description": item.get("description"),
@@ -367,7 +377,8 @@ async def create_work_item(
     from llc.services.accessors import get_work_item_service  # noqa: PLC0415
 
     service = get_work_item_service()
-    created = await service.create(session, **_work_item_kwargs(item, company_id, project_id, parent_id, actor_user_id))
+    fields = _work_item_kwargs(item, project_id, parent_id, actor_user_id)
+    created = await service.create(session, company_id=str(company_id), **fields)
     return created.id
 
 

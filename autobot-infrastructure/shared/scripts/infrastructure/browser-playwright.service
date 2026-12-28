@@ -16,6 +16,8 @@ Environment="HEADLESS=false"
 Environment="DISPLAY=:1"
 Environment="NODE_ENV=production"
 Environment="PLAYWRIGHT_PORT=9001"
+# #16562: this flat layout has no worker venv and no autobot_shared, so the worker would load no page.
+ExecStartPre=/bin/sh -c 'echo "browser-playwright.service cannot run the browser worker: deploy it with the Ansible browser role (autobot-playwright.service)" >&2; exit 1'
 ExecStart=/usr/bin/node /home/autobot/playwright-server.js
 Restart=always
 RestartSec=10

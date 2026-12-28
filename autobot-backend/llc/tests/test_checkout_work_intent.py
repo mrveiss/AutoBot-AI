@@ -114,6 +114,7 @@ class TestWorkIntentCheckout:
                 str(item.id),
                 agent_id,
                 work_intent="implement OAuth login",
+                company_id=str(item.company_id),
             )
 
         assert result.checkout_intent == "implement OAuth login"
@@ -128,7 +129,7 @@ class TestWorkIntentCheckout:
             "llc.services.work_item_service.get_async_redis_client",
             new=AsyncMock(return_value=mock_redis),
         ):
-            result = await service.checkout(mock_session, str(item.id), agent_id)
+            result = await service.checkout(mock_session, str(item.id), agent_id, company_id=str(item.company_id))
 
         assert result.checkout_intent is None
 
@@ -155,10 +156,7 @@ class TestWorkIntentCheckout:
             ),
         ):
             await service.checkout(
-                mock_session,
-                str(item.id),
-                agent_id,
-                work_intent="add oauth",
+                mock_session, str(item.id), agent_id, work_intent="add oauth", company_id=str(item.company_id)
             )
 
         schedule_mock.assert_called_once_with("add oauth", "Implement OAuth login flow", str(item.id))
@@ -180,7 +178,7 @@ class TestWorkIntentCheckout:
                 new=schedule_mock,
             ),
         ):
-            await service.checkout(mock_session, str(item.id), agent_id)
+            await service.checkout(mock_session, str(item.id), agent_id, company_id=str(item.company_id))
 
         schedule_mock.assert_not_called()
 
@@ -208,10 +206,7 @@ class TestWorkIntentCheckout:
             ),
         ):
             result = await service.checkout(
-                mock_session,
-                str(item.id),
-                agent_id,
-                work_intent="fix the bug",
+                mock_session, str(item.id), agent_id, work_intent="fix the bug", company_id=str(item.company_id)
             )
 
         # checkout_intent still stored even if similarity scheduling failed
@@ -238,10 +233,7 @@ class TestWorkIntentCheckout:
             ),
         ):
             await service.checkout(
-                mock_session,
-                str(item.id),
-                agent_id,
-                work_intent="fix login bug",
+                mock_session, str(item.id), agent_id, work_intent="fix login bug", company_id=str(item.company_id)
             )
 
         comment_mock.assert_awaited_once()
@@ -273,6 +265,7 @@ class TestWorkIntentCheckout:
                 str(item.id),
                 agent_id,
                 work_intent="refactor auth module",
+                company_id=str(item.company_id),
             )
 
         assert result.checkout_intent == "refactor auth module"

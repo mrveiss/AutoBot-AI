@@ -94,11 +94,16 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
         "administrator over HTTP after rotating AUTOBOT_SECRETS_ROOT_KEY; POST creates a PENDING approval (#17038); "
         "no UI yet -> #23054"
     ),
+    # #23716: the listing of stored copies of environment-supplied secrets and the removal proposal are called by an
+    # administrator over HTTP. The POST only creates a PENDING approval; no file changes until a human approves it.
+    "/api/settings/env-secret-copies": (
+        "an administrator, over HTTP; POST creates a PENDING approval (#17038); no UI yet -> #23054"
+    ),
     # #22033: the stale code-sync file listing and proposal are an explicit admin trigger per node (owner decision D4);
     # there is no UI for it yet. The removal itself is the backend's approved-action executor calling the SLM.
     "/api/code-sync/stale-files": "an administrator, over HTTP (no UI yet)",
     # #17219: the audit-chain verification is run by an administrator over HTTP, and by the CLI
-    # (`python -m services.audit.integrity`) through the same function. The admin-view status card is #22006.
+    # (`python -m services.audit.integrity_command`) through the same function. The admin-view status card is #22006.
     "/api/audit/integrity": "an administrator, over HTTP (the admin-view status card is #22006)",
     # #22180: the proposal that maps username-keyed workflow grants to user ids is raised by an administrator
     # over HTTP; there is no UI yet. A human approves it in the approval queue.
@@ -149,6 +154,10 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # #23730: the shared provider switch is set and cleared by an administrator; both verbs require the admin
     # permission. No screen offers it yet (#20970).
     "/api/llm/switch": "an administrator, over HTTP (no UI yet; #20970)",
+    # #24191: a signed-in person checks the VNC connection over HTTP, as documented in
+    # docs/developer/VNC_MCP_ARCHITECTURE.md ("Test VNC Proxy") and docs/guides/vision-vnc-ui-testing.md
+    # ("Check VNC Accessibility"). The vnc_mcp tools call the same function in-process.
+    "/api/vnc-proxy/{p}/status": "a signed-in user, over HTTP (docs/developer/VNC_MCP_ARCHITECTURE.md)",
 }
 
 

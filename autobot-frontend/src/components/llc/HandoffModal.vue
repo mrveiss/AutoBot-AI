@@ -127,7 +127,7 @@ async function submit(): Promise<void> {
 }
 .handoff-error {
   font-size: 0.8125rem;
-  color: var(--color-error);
+  color: var(--alert-text);
   margin: 0;
 }
 .handoff-cancel,

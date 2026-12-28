@@ -27,11 +27,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.agent_org import AgentOrgNode, OrgRole
 
+from ..company_scope import belongs_to_company
 from ..models.company_ceo import LLCCompanyCEO
 from ..models.enums import ActivityEventType, LLCAgentStatus, RoleHolderType
 from ..models.membership import LLCCompanyMembership
 from .activity_log import LLCActivityLogService
 from .base import LLCServiceBase
+from .capability_index import index_after_commit
 from .company_os.audit import audit_company_os
 from .company_os.errors import CompanyOsError
 from .heartbeat_activity import record_heartbeat_set
@@ -375,6 +377,7 @@ class CompanyCEOService(LLCServiceBase):
                 )
                 session.add(agent)
                 await session.flush()
+            index_after_commit(session, [slug], company_id)
             return agent
         except IntegrityError:
             # Someone else inserted it between the read and the write. Re-read
@@ -393,7 +396,7 @@ class CompanyCEOService(LLCServiceBase):
         agent = result.scalar_one_or_none()
         if agent is None:
             return None
-        if agent.company_id != company_id:
+        if not belongs_to_company(agent, company_id):
             raise ValueError(
                 f"default CEO slug {slug!r} is already held by another company; "
                 "refusing to adopt a foreign agent as CEO"

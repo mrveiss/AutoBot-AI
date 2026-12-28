@@ -103,6 +103,7 @@ Other MCP bridges can follow this pattern by:
 
 import asyncio
 import base64
+import contextvars
 import fnmatch
 import mimetypes
 import os
@@ -115,6 +116,15 @@ import aiofiles
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.filesystem_edit import apply_edits_off_loop
+from api.filesystem_mcp_io import (
+    TEMP_WRITE_DIR,
+    bind_chat_workspace,
+    chat_workspace_folder,
+    reaches_another_workspace,
+    read_batch,
+    replace_file,
+    write_roots,
+)
 from api.schemas_code import (
     CreateDirectoryRequest,
     DirectoryTreeRequest,
@@ -160,6 +170,7 @@ from autobot_shared.security.path_validator import validate_path
 from autobot_shared.ssot_config import config
 from constants.path_constants import PATH as LEGACY_DATA_ROOT
 from services.mcp_bridge_manifest import MCPBridgeManifest
+from services.mcp_tool_routes import WRITE_REFUSAL, WRITE_SCOPE_NOTE
 from type_defs.common import Metadata
 from utils.catalog_http_exceptions import raise_internal_error, raise_invalid_input, raise_not_found
 from utils.io_executor import run_in_file_executor
@@ -197,7 +208,7 @@ async def _get_file_lock(filepath: str) -> asyncio.Lock:
 
 
 logger = get_logger(__name__)
-router = APIRouter(tags=["filesystem_mcp", "mcp"])
+router = APIRouter(tags=["filesystem_mcp", "mcp"], dependencies=[Depends(bind_chat_workspace)])
 
 
 # Security Configuration: Allowed Directories
@@ -205,7 +216,7 @@ router = APIRouter(tags=["filesystem_mcp", "mcp"])
 _BASE_DIR = config.base_dir
 ALLOWED_DIRECTORIES = [
     f"{_BASE_DIR}/",  # Project root
-    "/tmp/autobot/",  # Temporary files  # nosec B108
+    TEMP_WRITE_DIR,  # Temporary files
 ]
 
 # Maximum file size for read operations (10MB)
@@ -277,8 +288,18 @@ _EXCLUDED_ROOTS = [Path(os.path.realpath(str(p))) for p in _EXCLUDED_DIR_PATHS]
 _ENV_TEMPLATE_ALLOWLIST = frozenset({".env.example", ".env.sample", ".env.template"})
 
 
-def _is_excluded_path(resolved: Path) -> bool:
+def _in_nested_workspace(resolved: Path, excluded_root: Path, workspaces: Path | None) -> bool:
+    """Whether *resolved* is in a chat workspace that itself lies inside *excluded_root* (#22474)."""
+    if workspaces is None or workspaces == excluded_root or not workspaces.is_relative_to(excluded_root):
+        return False
+    return resolved.is_relative_to(workspaces)
+
+
+def _is_excluded_path(resolved: Path, workspaces: Path | None = None) -> bool:
     """Refuse ``.git/``, ``.env*`` and the data directory (#14081, #14124, #14125).
+
+    *workspaces* is the calling chat's own workspace: what is in it is not refused for lying in the data
+    directory, when the workspaces folder is configured there. ``.git`` and ``.env*`` are refused there too.
 
     Checked against the *resolved* (symlink-followed, canonicalized) path so
     a symlink or an encoded traversal that lands inside an excluded subtree
@@ -314,13 +335,10 @@ def _is_excluded_path(resolved: Path) -> bool:
     leaf = lowered[-1] if lowered else ""
     if leaf not in _ENV_TEMPLATE_ALLOWLIST and fnmatch.fnmatch(leaf, ".env*"):
         return True
-    for excluded_root in _EXCLUDED_ROOTS:
-        try:
-            resolved.relative_to(excluded_root)
-            return True
-        except ValueError:
-            continue
-    return False
+    return any(
+        resolved.is_relative_to(excluded_root) and not _in_nested_workspace(resolved, excluded_root, workspaces)
+        for excluded_root in _EXCLUDED_ROOTS
+    )
 
 
 def _should_include_file(filename: str, pattern: str, exclude_patterns: list) -> bool:
@@ -330,7 +348,7 @@ def _should_include_file(filename: str, pattern: str, exclude_patterns: list) ->
     return not any(fnmatch.fnmatch(filename, pat) for pat in exclude_patterns)
 
 
-def _resolve_allowed_path(path: str):
+def _resolve_allowed_path(path: str, *, write: bool = False):
     """Resolve *path* inside :data:`ALLOWED_DIRECTORIES` or raise ``ValueError``.
 
     Single validation seam for this bridge so the boolean check
@@ -347,8 +365,15 @@ def _resolve_allowed_path(path: str):
     """
     if "\\" in path:
         raise ValueError("Path contains a backslash; use '/' as the separator")
-    resolved = validate_path(path, allowed_roots=ALLOWED_DIRECTORIES)
-    if _is_excluded_path(resolved):
+    folder = chat_workspace_folder()  # #22474: the calling chat's own workspace, or None
+    roots = write_roots(folder) if write else [*ALLOWED_DIRECTORIES, *([str(folder)] if folder else [])]
+    resolved = validate_path(path, allowed_roots=roots)  # no roots: refused
+    # #22474: a write target is inside a writable folder, never the folder itself nor around an excluded one
+    if write and (str(resolved) in roots or any(root.is_relative_to(resolved) for root in _EXCLUDED_ROOTS)):
+        raise ValueError("Path is not a writable target")
+    if reaches_another_workspace(resolved, folder, write):
+        raise ValueError("Path reaches another workspace")
+    if _is_excluded_path(resolved, folder):
         raise ValueError("Path is within an excluded subtree (.git, .env, or the data directory)")
     return resolved
 
@@ -371,7 +396,7 @@ def is_path_allowed(path: str) -> bool:
         return False
 
 
-def _validated_path(path: str) -> str:
+def _validated_path(path: str, *, write: bool = False) -> str:
     """Validate and return the resolved path string (#1721).
 
     Unlike ``is_path_allowed`` (which returns a bool), this helper
@@ -383,11 +408,11 @@ def _validated_path(path: str) -> str:
         HTTPException 403 when path is outside allowed directories.
     """
     try:
-        return str(_resolve_allowed_path(path))
+        return str(_resolve_allowed_path(path, write=write))
     except ValueError:
         raise HTTPException(
             status_code=403,
-            detail="Access denied: Path not in allowed directories",
+            detail=WRITE_REFUSAL if write else "Access denied: Path not in allowed directories",
         )
 
 
@@ -478,7 +503,7 @@ def _create_write_file_tool() -> MCPTool:
     """
     return MCPTool(
         name="write_file",
-        description=("Create new file or completely overwrite existing file with" "provided content"),
+        description=f"Create new file or completely overwrite existing file with provided content. {WRITE_SCOPE_NOTE}",
         input_schema={
             "type": "object",
             "properties": {
@@ -500,7 +525,7 @@ def _create_edit_file_tool() -> MCPTool:
         name="edit_file",
         description=(
             "Exact find-and-replace edits; a miss or occurrence-count mismatch fails with the"
-            " closest span and nothing is written"
+            f" closest span and nothing is written. {WRITE_SCOPE_NOTE}"
         ),
         input_schema={
             "type": "object",
@@ -569,7 +594,7 @@ def _create_directory_tool() -> MCPTool:
     """
     return MCPTool(
         name="create_directory",
-        description=("Create directory with automatic parent directory creation (recursive" "mkdir)"),
+        description=f"Create directory with automatic parent directory creation (recursive mkdir). {WRITE_SCOPE_NOTE}",
         input_schema={
             "type": "object",
             "properties": {
@@ -656,7 +681,7 @@ def _get_directory_management_tools() -> List[MCPTool]:
         _list_directory_with_sizes_tool(),
         MCPTool(
             name="move_file",
-            description="Move or rename files and directories to new location",
+            description=f"Move or rename files and directories to new location. {WRITE_SCOPE_NOTE}",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -907,75 +932,6 @@ async def read_media_file_mcp(
         raise_internal_error("Error reading media file")
 
 
-async def _read_single_file_for_batch(path: str) -> dict:
-    """
-    Read a single file for batch operation with graceful error handling.
-
-    Issue #620: Extracted from read_multiple_files_mcp to reduce function length.
-
-    Args:
-        path: File path to read
-
-    Returns:
-        Dict with either 'result' or 'error' key
-    """
-    try:
-        safe_path = _validated_path(path)
-    except HTTPException:
-        return {"error": {"path": path, "error": "Access denied"}}
-
-    try:
-        path_exists = await run_in_file_executor(os.path.exists, safe_path)
-        if not path_exists:
-            return {"error": {"path": path, "error": "File not found"}}
-
-        is_file = await run_in_file_executor(os.path.isfile, safe_path)
-        if not is_file:
-            return {"error": {"path": path, "error": "Not a file"}}
-
-        file_size = await run_in_file_executor(os.path.getsize, safe_path)
-        if file_size > MAX_FILE_SIZE:
-            return {
-                "error": {
-                    "path": path,
-                    "error": f"File too large ({file_size} bytes)",
-                }
-            }
-
-        async with aiofiles.open(safe_path, "r", encoding="utf-8") as f:
-            content = await f.read()
-
-        return {"result": {"path": path, "content": content, "size_bytes": file_size}}
-    except OSError:
-        return {"error": {"path": path, "error": "Failed to read file"}}
-    except Exception:
-        return {"error": {"path": path, "error": "Internal server error"}}
-
-
-def _separate_batch_read_results(all_results: list) -> tuple:
-    """
-    Separate batch read results into successes and errors.
-
-    Issue #620: Extracted from read_multiple_files_mcp to reduce function length.
-
-    Args:
-        all_results: List of results from asyncio.gather
-
-    Returns:
-        Tuple of (results_list, errors_list)
-    """
-    results = []
-    errors = []
-    for item in all_results:
-        if isinstance(item, Exception):
-            errors.append({"path": "unknown", "error": str(item)})
-        elif "result" in item:
-            results.append(item["result"])
-        elif "error" in item:
-            errors.append(item["error"])
-    return results, errors
-
-
 @router.post("/mcp/read_multiple_files", response_model=FilesystemReadMultipleResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -992,14 +948,8 @@ async def read_multiple_files_mcp(
     Issue #744: Requires admin authentication.
     Issue #620: Refactored to use helper functions.
     """
-    # Read all files in parallel - eliminates N+1 sequential I/O
-    all_results = await asyncio.gather(
-        *[_read_single_file_for_batch(path) for path in request.paths],
-        return_exceptions=True,
-    )
-
-    # Separate results and errors using helper
-    results, errors = _separate_batch_read_results(all_results)
+    # #22474: the batch is bounded as one file is, so its result always fits a worker's reply line
+    results, errors = await read_batch(request.paths, _validated_path, MAX_FILE_SIZE)
 
     return {
         "success": True,
@@ -1025,21 +975,19 @@ async def write_file_mcp(
 
     Issue #744: Requires admin authentication.
     """
-    safe_path = _validated_path(request.path)
+    safe_path = _validated_path(request.path, write=True)
 
     # Create parent directories if needed
     parent_dir = os.path.dirname(safe_path)
     parent_exists = await run_in_file_executor(os.path.exists, parent_dir) if parent_dir else True
     if parent_dir and not parent_exists:
-        _validated_path(parent_dir)  # validate parent too
         await run_in_file_executor(os.makedirs, parent_dir, exist_ok=True)
 
     try:
         # Issue #514: Use per-file locking
         file_lock = await _get_file_lock(safe_path)
         async with file_lock:
-            async with aiofiles.open(safe_path, "w", encoding="utf-8") as f:
-                await f.write(request.content)
+            await replace_file(safe_path, request.content)
 
         file_size = await run_in_file_executor(os.path.getsize, safe_path)
 
@@ -1071,7 +1019,7 @@ async def _validate_file_path(path: str) -> str:
         HTTPException: If path is not allowed, doesn't exist,
         or isn't a file
     """
-    safe = _validated_path(path)
+    safe = _validated_path(path, write=True)
 
     path_exists = await run_in_file_executor(os.path.exists, safe)
     if not path_exists:
@@ -1112,8 +1060,7 @@ async def edit_file_mcp(
             content, edits_applied = await apply_edits_off_loop(original_content, request.edits, safe_path)
 
             if not request.dry_run:
-                async with aiofiles.open(safe_path, "w", encoding="utf-8", newline="") as f:
-                    await f.write(content)
+                await replace_file(safe_path, content)
 
         return {
             "success": True,
@@ -1147,7 +1094,7 @@ async def create_directory_mcp(
 
     Issue #744: Requires admin authentication.
     """
-    safe_path = _validated_path(request.path)
+    safe_path = _validated_path(request.path, write=True)
 
     try:
         await run_in_file_executor(os.makedirs, safe_path, exist_ok=True)
@@ -1187,20 +1134,7 @@ async def list_directory_mcp(
         raise_invalid_input("path", f"not a directory: {request.path}")
 
     try:
-        dir_contents = await run_in_file_executor(os.listdir, safe_path)
-
-        # Check all entries in parallel - eliminates N+1 sequential I/O
-        # Issue #718: Use dedicated file I/O executor
-        full_paths = [os.path.join(safe_path, name) for name in dir_contents]
-        is_dir_checks = await asyncio.gather(*[run_in_file_executor(os.path.isdir, fp) for fp in full_paths])
-
-        entries = []
-        for name, entry_is_dir in zip(dir_contents, is_dir_checks):
-            prefix = "[DIR]" if entry_is_dir else "[FILE]"
-            entries.append(f"{prefix} {name}")
-
-        entries.sort()
-
+        entries = await run_in_file_executor(_prefixed_entries, safe_path)
         return {
             "success": True,
             "path": request.path,
@@ -1209,6 +1143,12 @@ async def list_directory_mcp(
         }
     except Exception:
         raise_internal_error("Error listing directory")
+
+
+def _prefixed_entries(directory: str) -> List[str]:
+    """What *directory* holds, sorted, each name behind ``[DIR]`` or ``[FILE]``; a link that leads nowhere is a file."""
+    found = [(name, os.path.isdir(os.path.join(directory, name))) for name in os.listdir(directory)]
+    return sorted(f"{'[DIR]' if is_dir else '[FILE]'} {name}" for name, is_dir in found)
 
 
 async def _validate_directory_path(path: str) -> str:
@@ -1336,8 +1276,8 @@ async def move_file_mcp(
 
     Issue #744: Requires admin authentication.
     """
-    safe_source = _validated_path(request.source)
-    safe_dest = _validated_path(request.destination)
+    safe_source = _validated_path(request.source, write=True)
+    safe_dest = _validated_path(request.destination, write=True)
 
     source_exists = await run_in_file_executor(os.path.exists, safe_source)
     if not source_exists:
@@ -1449,7 +1389,8 @@ async def directory_tree_mcp(
         try:
             for name in sorted(os.listdir(path)):
                 full_path = os.path.join(path, name)
-                if os.path.isdir(full_path):
+                # #22474: a linked folder is entered only if it is readable itself, not another chat's workspace
+                if os.path.isdir(full_path) and (not os.path.islink(full_path) or is_path_allowed(full_path)):
                     tree["children"].append(build_tree(full_path))
                 else:
                     tree["children"].append({"name": name, "type": "file", "path": full_path})
@@ -1459,7 +1400,7 @@ async def directory_tree_mcp(
         return tree
 
     try:
-        tree = await run_in_file_executor(build_tree, safe_path)
+        tree = await run_in_file_executor(contextvars.copy_context().run, build_tree, safe_path)
 
         return {"success": True, "root_path": request.path, "tree": tree}
     except Exception:
@@ -1527,10 +1468,12 @@ async def list_allowed_directories_mcp(
 
     Issue #744: Requires admin authentication.
     """
+    folder = chat_workspace_folder()
+    directories = [*ALLOWED_DIRECTORIES, *([f"{folder}/"] if folder else [])]
     return {
         "success": True,
-        "allowed_directories": ALLOWED_DIRECTORIES,
-        "directory_count": len(ALLOWED_DIRECTORIES),
+        "allowed_directories": directories,
+        "directory_count": len(directories),
         "security_info": {
             "path_traversal_blocked": True,
             "symlink_validation": True,
@@ -1566,27 +1509,32 @@ async def list_resources_mcp(
     resources = []
 
     for allowed_dir in ALLOWED_DIRECTORIES:
-        # Check if directory exists
-        dir_exists = await run_in_file_executor(os.path.exists, allowed_dir)
-        if dir_exists:
-            is_dir = await run_in_file_executor(os.path.isdir, allowed_dir)
-            if is_dir:
-                # Create resource for directory
-                dir_name = os.path.basename(allowed_dir.rstrip("/")) or "root"
-                resources.append(
-                    {
-                        "uri": f"file://{allowed_dir}",
-                        "name": dir_name,
-                        "description": f"Directory: {allowed_dir}",
-                        "mime_type": "inode/directory",
-                    }
-                )
+        # is_path_allowed is the read route's own check: nothing is offered that it refuses
+        if is_path_allowed(allowed_dir) and await run_in_file_executor(os.path.isdir, allowed_dir):
+            resources.append(
+                {
+                    "uri": f"file://{allowed_dir}",
+                    "name": os.path.basename(allowed_dir.rstrip("/")) or "root",
+                    "description": f"Directory: {allowed_dir}",
+                    "mime_type": "inode/directory",
+                }
+            )
 
     return {
         "success": True,
         "resources": resources,
         "total": len(resources),
     }
+
+
+async def _directory_as_resource(uri: str, directory: str) -> Metadata:
+    """The answer of the read route for a directory: its entries, one on a line."""
+    try:
+        content = "\n".join(await run_in_file_executor(_prefixed_entries, directory))
+    except OSError:
+        raise_internal_error("Failed to read resource")
+    size = len(content.encode("utf-8", errors="replace"))
+    return {"success": True, "uri": uri, "content": content, "mime_type": "inode/directory", "size_bytes": size}
 
 
 @router.post("/mcp/resources/read", response_model=FilesystemResourceReadResponse)
@@ -1606,8 +1554,7 @@ async def read_resource_mcp(
     Issue #744: Requires admin authentication.
 
     Supports file:// URI scheme for accessing filesystem paths.
-    The URI is converted to a filesystem path and validated against
-    allowed directories before reading.
+    The path is validated against the allowed directories. A directory is answered as a list of its entries (#23956).
     """
     # Parse file:// URI
     if not request.uri.startswith("file://"):
@@ -1623,6 +1570,9 @@ async def read_resource_mcp(
     path_exists = await run_in_file_executor(os.path.exists, safe_path)
     if not path_exists:
         raise_not_found("Resource", request.uri)
+
+    if await run_in_file_executor(os.path.isdir, safe_path):
+        return await _directory_as_resource(request.uri, safe_path)
 
     # Check if it's a file
     is_file = await run_in_file_executor(os.path.isfile, safe_path)

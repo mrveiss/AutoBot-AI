@@ -310,7 +310,6 @@ import { useToolApproval, type PendingToolApproval } from '@/composables/useTool
 import MultiModelChat from './MultiModelChat.vue'
 // GH#8990: context window usage indicator
 import { useContextWindow } from '@/composables/chat/useContextWindow'
-import { closeOpenChatIfCompanyTagged } from '@/stores/chatSurfaceSession'
 // GH#9043: context overflow protection — auto-summarize on overflow
 import { addContextSummary, useContextOverflowProtection } from '@/composables/chat/useContextOverflowProtection'
 
@@ -979,7 +978,7 @@ const messagePoller = useBackoffPoller({
       return
     }
     if (!store.currentSessionId) return
-    await controller.loadChatMessages(store.currentSessionId)
+    await controller.loadChatMessages(store.currentSessionId, { background: true })
   },
 })
 
@@ -989,14 +988,10 @@ const startMessagePolling = () => {
 }
 
 
-// Keyboard shortcuts
+// Keyboard shortcuts of this page. New chat is app-wide (useGlobalShortcuts): two owners made two chats (#24031).
 const handleKeyboardShortcuts = (event: KeyboardEvent) => {
   if (event.ctrlKey || event.metaKey) {
     switch (event.key) {
-      case 'n':
-        event.preventDefault()
-        controller.createNewSession()
-        break
       case 'k':
         event.preventDefault()
         showKnowledgeDialog.value = true
@@ -1039,6 +1034,7 @@ const initializeChatInterface = async () => {
     // BUG4: 5s was too aggressive — a slow backend timed out all three init
     // calls. 10s matches the per-request init timeout; partial data still
     // renders because BatchApiService uses Promise.allSettled.
+    const heldWhenAsked = new Set(store.sessions.map(s => s.id))
     const loadPromise = batchApiService.initializeChatInterface()
     const timeoutPromise = new Promise<never>((_, reject) => {
       initTimeoutHandle = setTimeout(() => reject(new Error('Initialization timeout')), 10000)
@@ -1066,8 +1062,8 @@ const initializeChatInterface = async () => {
         // syncSessionsWithBackend then bypasses the #4328 defensive guard and clears local sessions.
         const intentionalEmpty = Boolean(data.chat_sessions.intentional_empty)
         // Backend JSON boundary: raw session objects match ChatSession at runtime
-        store.syncSessionsWithBackend(sessions as unknown as ChatSession[], intentionalEmpty)
-        closeOpenChatIfCompanyTagged(store, sessions) // #23167: a company chat is not a personal one
+        store.syncSessionsWithBackend(sessions as unknown as ChatSession[], intentionalEmpty, heldWhenAsked)
+        controller.syncTyping(store.currentSessionId ?? undefined) // a stale indicator ends, a running answer's stays
       } else if (data.chat_sessions?.error) {
         // Handled below by the fallback loadChatSessions() retry — debug only.
         logger.debug('Chat sessions unavailable from backend:', data.chat_sessions.error)
@@ -1426,12 +1422,12 @@ watch(
 .tool-approval-args { @apply text-xs font-mono p-2 rounded overflow-auto max-h-32; background: var(--bg-tertiary); color: var(--text-primary); margin: var(--spacing-0); }
 .risk-low    { color: var(--color-success); font-weight: 600; }
 .risk-medium { color: var(--color-warning); font-weight: 600; }
-.risk-high   { color: var(--color-error); font-weight: 600; }
-.risk-critical { color: var(--color-error-hover); font-weight: 700; }
+.risk-high   { color: var(--alert-text); font-weight: 600; }
+.risk-critical { color: var(--alert-text); font-weight: 700; }
 .tool-approval-footer { @apply flex items-center justify-end gap-3 px-5 py-4; border-top: 1px solid var(--border-subtle); }
 .tool-approval-btn { @apply flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors; }
 .tool-approval-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.tool-approval-btn--deny { background: var(--color-error-bg); color: var(--color-error); border: 1px solid var(--color-error-border); }
+.tool-approval-btn--deny { background: var(--color-error-bg); color: var(--alert-text); border: 1px solid var(--color-error-border); }
 .tool-approval-btn--deny:hover:not(:disabled) { background: var(--color-error-solid); color: var(--text-on-error); }
 .tool-approval-btn--approve { background: var(--color-success-bg); color: var(--color-success); border: 1px solid var(--color-success-border); }
 .tool-approval-btn--approve:hover:not(:disabled) { background: var(--color-success); color: var(--text-on-success); }

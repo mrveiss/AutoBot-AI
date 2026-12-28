@@ -113,9 +113,6 @@
 1|other|autobot-backend/api/anthropic_compat.py|"assistant"
 2|other|autobot-backend/api/anthropic_compat.py|"system"
 1|other|autobot-backend/api/batch_jobs.py|30
-10|other|autobot-backend/api/chat.py|"assistant"
-1|other|autobot-backend/api/chat_compare.py|"user"
-2|other|autobot-backend/api/chat_embed.py|"user"
 1|other|autobot-backend/api/chat_sessions.py|100
 1|other|autobot-backend/api/code_intelligence.py|100
 1|other|autobot-backend/api/codebase_analytics/analyzers.py|"user"
@@ -127,7 +124,6 @@
 1|other|autobot-backend/api/data_storage.py|100
 1|other|autobot-backend/api/documents.py|50
 1|other|autobot-backend/api/error_monitoring.py|10
-1|other|autobot-backend/api/filesystem_mcp.py|"/tmp/autobot/
 1|other|autobot-backend/api/filesystem_mcp.py|"/tmp/autobot/logs
 3|other|autobot-backend/api/filesystem_mcp.py|"user"
 3|other|autobot-backend/api/git_mcp.py|"user"
@@ -152,7 +148,6 @@
 1|other|autobot-backend/api/nl_database.py|50
 1|other|autobot-backend/api/npu_workers.py|http://192.168.1.100:8082
 2|other|autobot-backend/api/openai_compat.py|"assistant"
-2|other|autobot-backend/api/process_management.py|offset=0
 1|other|autobot-backend/api/schemas_code.py|5
 1|other|autobot-backend/api/schemas_workflows.py|50
 1|other|autobot-backend/api/security.py|100
@@ -296,7 +291,6 @@
 1|other|autobot-backend/llc/adapters/copilot_local_adapter.py|3600
 2|other|autobot-backend/llc/adapters/copilot_subscription_adapter.py|3600
 1|other|autobot-backend/llc/api/github_webhooks.py|https://github.com
-1|other|autobot-backend/llc/api/runs.py|100
 1|other|autobot-backend/llc/kb/ac_suggester.py|"system"
 1|other|autobot-backend/llc/kb/ac_suggester.py|"user"
 2|other|autobot-backend/llc/kb/handoff_brief.py|"system"
@@ -927,12 +921,11 @@
 2|other|autobot-slm-backend/ansible/playbooks/system-update.yml|60
 3|other|autobot-slm-backend/ansible/playbooks/update-all-nodes.yml|"/tmp/autobot-deploy
 2|other|autobot-slm-backend/ansible/playbooks/update-all-nodes.yml|30
-2|other|autobot-slm-backend/ansible/playbooks/update-all-nodes.yml|60
+1|other|autobot-slm-backend/ansible/playbooks/update-all-nodes.yml|60
 1|other|autobot-slm-backend/ansible/playbooks/update-all-nodes.yml|chown --no-dereference -R autobot:autobot
 1|other|autobot-slm-backend/ansible/playbooks/update-all-nodes.yml|https://github.com/mrveiss/AutoBot-AI.git
 1|other|autobot-slm-backend/ansible/playbooks/update-node.yml|60
 1|other|autobot-slm-backend/ansible/reboot-node.yml|300
-1|other|autobot-slm-backend/ansible/requirements.yml|https://github.com/dev-sec/ansible-os-hardening
 1|other|autobot-slm-backend/ansible/roles/access_control/defaults/main.yml|300
 1|other|autobot-slm-backend/ansible/roles/agent_config/defaults/main.yml|"/var/lib/autobot/models
 1|other|autobot-slm-backend/ansible/roles/agent_config/tasks/ollama.yml|https://ollama.ai/install.sh
@@ -956,7 +949,6 @@
 1|other|autobot-slm-backend/ansible/roles/backend/tasks/main.yml|https://downloads.claude.ai/keys/claude-code.asc
 1|other|autobot-slm-backend/ansible/roles/browser/defaults/main.yml|30
 3|other|autobot-slm-backend/ansible/roles/browser/tasks/main.yml|/home/autobot
-1|other|autobot-slm-backend/ansible/roles/browser/tasks/main.yml|300
 1|other|autobot-slm-backend/ansible/roles/browser/tasks/main.yml|chown autobot:autobot
 1|other|autobot-slm-backend/ansible/roles/centralized_logging/defaults/main.yml|"/var/lib/autobot/loki
 1|other|autobot-slm-backend/ansible/roles/centralized_logging/defaults/main.yml|"/var/lib/autobot/promtail/positions.yaml
@@ -1006,7 +998,6 @@
 2|other|autobot-slm-backend/api/code_sync.py|60
 1|ssot|autobot-slm-backend/api/code_sync.py|:8001
 1|other|autobot-slm-backend/api/errors.py|50
-1|other|autobot-slm-backend/api/infrastructure.py|300
 1|other|autobot-slm-backend/api/scim.py|offset=0
 1|other|autobot-slm-backend/api/secrets.py|https://huggingface.co/settings/tokens
 1|ssot|autobot-slm-backend/api/slm_users.py|:5432

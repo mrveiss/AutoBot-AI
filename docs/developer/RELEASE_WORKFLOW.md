@@ -17,7 +17,7 @@ How AutoBot versions, tags, and changelogs are produced. Issue refs: #1296 (desi
 
 | Piece | Path | Role |
 | --- | --- | --- |
-| Trigger workflow | `.github/workflows/release.yml` | Fires on every push to `release` |
+| Trigger workflow | `.github/workflows/release.yml` | Fires on every push to `release`; runs on a GitHub-hosted machine, because the commit guard of a self-hosted workspace refuses a commit on `release` |
 | Generator config | `cliff.toml` | git-cliff template, commit parsers, `tag_pattern = "v[0-9].*"`, SemVer bump rules |
 | Full history index | `CHANGELOG.md` (repo root) | Auto-generated wholesale by git-cliff — **never hand-edit entries** |
 | Human-written fragments | `changelog/unreleased/*.md` | One file per notable PR (copy `TEMPLATE.md`, name `{issue}-{slug}.md`) |
@@ -29,7 +29,7 @@ How AutoBot versions, tags, and changelogs are produced. Issue refs: #1296 (desi
 1. **Determine next version** — `orhun/git-cliff-action` runs `git-cliff --bumped-version`: scans conventional commits since the last `v*` tag (`feat` → minor, `fix` → patch, breaking → major).
 2. **Check if release needed** — reads the bumped version from the action's `content` output, validates `^v[0-9]+\.[0-9]+\.[0-9]+$`, and skips if that tag already exists (no bump → git-cliff echoes the *current* version).
 3. **Generate release notes** — `git-cliff --latest --strip header` → `RELEASE_NOTES.md`.
-4. **Compile fragments** — `compile_changelog.py` writes `changelog/{version}.md` (fragments first, git-cliff commit log after) and archives fragments to `changelog/{version}/fragments/`.
+4. **Compile fragments** — `compile_changelog.py` writes `changelog/{version}.md` (fragments first, git-cliff commit log after) and archives fragments to `changelog/{version}/fragments/`. A fragment without frontmatter or with an unknown `type:` stops the run by name; the pre-commit gate runs the same check (`--check`) on every pull request (#23992). `pr:` may stay `0000`: the compiler links the pull request whose merge brought the fragment to `main`, and links none when that merge bundled several or cannot be found (#16588).
 5. **Regenerate `CHANGELOG.md`** — git-cliff (`--tag`) rewrites the full history index from scratch, cutting a `## [X.Y.Z]` section; `scripts/finalize_changelog.py` then dates every released section from its `changelog/v<X>.md` and dedupes entries in every section (#22752, #23035).
 6. **Commit + tag + release** — bot commits the changelog files, tags `vX.Y.Z`, pushes, and creates a GitHub Release with the compiled notes as body.
 

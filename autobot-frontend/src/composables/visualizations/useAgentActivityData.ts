@@ -12,15 +12,18 @@
  * Responsibilities:
  *  - Fetch `/agents/status` via fetchWithAuth → populate `agents`
  *  - Fetch `/analytics/agents/tasks/recent` via fetchWithAuth → populate `recentEvents`
- *  - Fall back to generated sample data when either API is unavailable
- *  - Expose `agents`, `recentEvents`, `fetchAgents`, `fetchEvents`, and `refresh`
+ *  - Say why the agents could not be read (`failure`), and try again with growing pauses when that can pass
+ *  - Expose `agents`, `recentEvents`, `fetchAgents`, `fetchEvents`, `refresh` and `poll`
  *    so the component owns zero fetching logic
  */
 
-import { ref } from 'vue'
+import { getCurrentScope, onScopeDispose, ref } from 'vue'
+import { backoffDelay, isHttpError, RequestTimeoutError } from '@autobot/ui'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
+import { readStoredAuthToken } from '@/utils/authToken'
+import { forgetRejectedSession } from '@/utils/rejectedSession'
 import type { components } from '@/types/generated/api'
 
 const logger = createLogger('useAgentActivityData')
@@ -196,42 +199,93 @@ export function getSampleEvents(): ActivityEvent[] {
   ]
 }
 
+/** Why the agents could not be read (#21941). `server` and `network` can pass on their own; the others can't. */
+export type AgentLoadFailure = 'session' | 'server' | 'network' | 'other'
+
+export const AGENT_RETRY_BASE_MS = 2000
+export const AGENT_RETRY_MAX_MS = 20000
+
+function failureOf(e: unknown): AgentLoadFailure {
+  if (isHttpError(e)) return e.status === 401 ? 'session' : e.status >= 500 ? 'server' : 'other'
+  if (e instanceof RequestTimeoutError) return 'server'
+  return e instanceof TypeError ? 'network' : 'other' // fetch reports an unreachable host as a TypeError
+}
+
+/** After a 401 for the token *sent*: forget it, unless the person has signed in again since. */
+function forgetIfRejected(e: unknown, sent: string | null): void {
+  if (sent && isHttpError(e) && e.status === 401 && readStoredAuthToken() === sent) forgetRejectedSession()
+}
+
 // ── Composable ────────────────────────────────────────────────────────────────
 
 export function useAgentActivityData() {
   const agents = ref<ActivityAgent[]>([])
   const recentEvents = ref<ActivityEvent[]>([])
   // BUG1: surface load failures to the UI instead of silently showing samples.
-  const error = ref<string | null>(null)
+  const failure = ref<AgentLoadFailure | null>(null)
   const loaded = ref(false)
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let failedAttempts = 0
+  let running: Promise<void> | undefined
+  const gone = new AbortController()
+  // Optional widget: a failed read is handled here, so no console noise. A 401 is said in the widget, which offers the
+  // sign-in, instead of taking the page away. A read ends with the widget, the client's own repeats included.
+  const readOptions = { suppressErrorLog: true, keepSessionOn401: true, signal: gone.signal }
 
-  async function fetchAgents(): Promise<void> {
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      gone.abort()
+      clearTimeout(retryTimer)
+    })
+  }
+
+  function retryLater(): void {
+    if (gone.signal.aborted) return
+    const delay = backoffDelay(failedAttempts++, { base: AGENT_RETRY_BASE_MS, max: AGENT_RETRY_MAX_MS })
+    clearTimeout(retryTimer)
+    retryTimer = setTimeout(() => void fetchAgents(), delay)
+  }
+
+  /** One request at a time: whoever asks while it runs gets its answer, so a slow server is not asked again and again. */
+  function fetchAgents(): Promise<void> {
+    running ??= readAgents().finally(() => {
+      running = undefined
+    })
+    return running
+  }
+
+  async function readAgents(): Promise<void> {
+    clearTimeout(retryTimer)
+    let answered = false
+    const sent = readStoredAuthToken()
     try {
       const data: AgentStatusListResponse = await apiClient.get(
         `${getApiBase()}/agents/status`,
-        // Optional widget: a 404 (endpoint unmounted) or timeout is handled
-        // below, so don't emit console noise. 404s are not retried by the client.
-        { suppressErrorLog: true },
+        readOptions,
       )
+      answered = true
       agents.value = (data.agents ?? []).map(toAgent)
-      error.value = null
+      failure.value = null
+      failedAttempts = 0
     } catch (e) {
       // Visible empty/error state — do NOT fall back to fabricated sample data.
       agents.value = []
-      error.value = e instanceof Error ? e.message : 'Failed to load agents'
-      logger.debug('Agent status unavailable:', error.value)
-    } finally {
-      loaded.value = true
+      failure.value = answered ? 'other' : failureOf(e) // an answer that can't be read says nothing about the network
+      forgetIfRejected(e, sent)
+      logger.debug('Agent status unavailable:', failure.value, e)
+      if (failure.value === 'server' || failure.value === 'network') retryLater()
     }
+    loaded.value = true
   }
 
   async function fetchEvents(): Promise<void> {
+    const sent = readStoredAuthToken()
     try {
       // Issue #552: Fixed path - backend uses /api/analytics/agents/tasks/recent
       // (analytics_agents.py has prefix="/agents" and is included into analytics.py router)
       const data = await apiClient.get<{ tasks?: unknown[]; data?: { tasks?: unknown[] } }>(
         `${getApiBase()}/analytics/agents/tasks/recent?limit=10`,
-        { suppressErrorLog: true }
+        readOptions
       )
       // Backend returns tasks, not events - adapt response structure
       if (data.tasks || data.data?.tasks) {
@@ -259,6 +313,7 @@ export function useAgentActivityData() {
     } catch (e) {
       // Empty feed on failure — no fabricated events.
       recentEvents.value = []
+      forgetIfRejected(e, sent)
       logger.debug('Recent agent events unavailable:', e instanceof Error ? e.message : e)
     }
   }
@@ -267,13 +322,21 @@ export function useAgentActivityData() {
     await Promise.all([fetchAgents(), fetchEvents()])
   }
 
+  /** One turn of the widget's own polling: not before the person has signed in again, and no agents while the retry asks. */
+  async function poll(): Promise<void> {
+    if (failure.value === 'session' && !readStoredAuthToken()) return
+    const retrying = failure.value === 'server' || failure.value === 'network'
+    await (retrying ? fetchEvents() : refresh())
+  }
+
   return {
     agents,
     recentEvents,
-    error,
+    failure,
     loaded,
     fetchAgents,
     fetchEvents,
-    refresh
+    refresh,
+    poll
   }
 }

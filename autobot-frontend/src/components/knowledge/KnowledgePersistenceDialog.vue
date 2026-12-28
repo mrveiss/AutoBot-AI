@@ -668,7 +668,7 @@ watch(() => props.visible, (newVal: boolean) => {
 
 .item-suggestion.delete {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .item-details {
@@ -850,7 +850,7 @@ watch(() => props.visible, (newVal: boolean) => {
 
 .summary-item.delete {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .action-buttons {

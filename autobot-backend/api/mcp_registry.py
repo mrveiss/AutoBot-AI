@@ -41,19 +41,24 @@ from typing import Dict, List, Tuple
 import aiohttp
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from api.mcp_listing_opt_in import REGISTRY_CALLER, open_listings
 from api.system_health import ComponentHealth, register_health_probe
 from auth_middleware import check_admin_permission
+from auth_service_opt_in import service_opt_in
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.node_proxy import key_headers
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
 from services.backend_restart import BackendRestartUnavailable, schedule_backend_restart
 from services.mcp_bridge_manifest import MCPBridgeManifest
+from services.mcp_tool_entry import build_tool_entry as _build_tool_entry
+from services.mcp_tool_routes import tool_endpoint
 from type_defs.common import Metadata
 
 from .schemas_code import (
@@ -431,40 +436,12 @@ def discover_bridges() -> List[Tuple[str, str, str, List[str]]]:
 
 # Each entry: (name, description, endpoint, features) — populated at module load
 MCP_BRIDGES = discover_bridges()
+open_listings(entry[0] for entry in _BRIDGE_MODULE_REGISTRY)  # #22474
 
 
 # ============================================================================
 # Helper Functions (Issue #50 - Extract fetch logic for caching)
 # ============================================================================
-
-
-def _build_tool_entry(tool: dict, bridge_name: str, bridge_desc: str, endpoint: str, features: List[str]) -> dict:
-    """Build a tool entry with bridge info. (Issue #315 - extracted)
-
-    #13228: attaches ``required_permission`` here because this is the single
-    point every tool crosses on both consumer paths — ``MCPDispatcher.dispatch``
-    and ``get_tool_definitions`` both read the cache this populates, so one
-    declaration governs execution and advertisement alike.
-
-    ``None`` means the tool is undeclared. Stage 1 only recorded that value;
-    stage 3 (#14523) is what acts on it — ``PermissionEnforcementExtension``
-    refuses a ``None`` ``tool_permission`` and ``MCPDispatcher.dispatch``/
-    ``get_tool_definitions`` both deny/hide a tool this resolves to ``None``
-    for, via the same canonical check.
-    """
-    from autobot_shared.auth.mcp_tool_permissions import required_permission  # noqa: PLC0415
-
-    permission = required_permission(tool["name"], bridge_name)
-    return {
-        "name": tool["name"],
-        "description": tool["description"],
-        "input_schema": tool["input_schema"],
-        "bridge": bridge_name,
-        "required_permission": permission.value if permission else None,
-        "bridge_description": bridge_desc,
-        "endpoint": f"{endpoint.replace('/tools', '')}/{tool['name']}",
-        "features": features,
-    }
 
 
 async def _fetch_bridge_tools(
@@ -478,7 +455,7 @@ async def _fetch_bridge_tools(
     """Fetch tools from a single bridge. Returns (tools_list, success). (Issue #315 - extracted)"""
     try:
         async with await http_client.get(
-            f"{backend_url}{endpoint}", timeout=_PROBE_TIMEOUT, guard_egress=EGRESS_POLICY
+            f"{backend_url}{endpoint}", headers=key_headers(), timeout=_PROBE_TIMEOUT, guard_egress=EGRESS_POLICY
         ) as response:
             if response.status != 200:
                 logger.warning("MCP bridge %s returned status %s", bridge_name, response.status)
@@ -572,7 +549,10 @@ async def _fetch_bridges_info() -> Metadata:
         else:
             try:
                 async with await http_client.get(
-                    f"{backend_url}{endpoint}", timeout=_PROBE_TIMEOUT, guard_egress=EGRESS_POLICY
+                    f"{backend_url}{endpoint}",
+                    headers=key_headers(),
+                    timeout=_PROBE_TIMEOUT,
+                    guard_egress=EGRESS_POLICY,
                 ) as response:
                     if response.status == 200:
                         tools = await response.json()
@@ -657,6 +637,7 @@ async def get_mcp_registry_health() -> Metadata:
     operation="list_all_mcp_tools",
     error_code_prefix="MCP_REGISTRY",
 )
+@service_opt_in(REGISTRY_CALLER)
 async def list_all_mcp_tools() -> Metadata:
     """
     List all available MCP tools from all bridges (with caching)
@@ -836,7 +817,7 @@ async def _fetch_tools_from_bridge(backend_url: str, endpoint: str) -> list:
     """
     http_client = get_http_client()
     async with await http_client.get(
-        f"{backend_url}{endpoint}", timeout=_PROBE_TIMEOUT, guard_egress=EGRESS_POLICY
+        f"{backend_url}{endpoint}", headers=key_headers(), timeout=_PROBE_TIMEOUT, guard_egress=EGRESS_POLICY
     ) as response:
         if response.status != 200:
             raise HTTPException(
@@ -931,7 +912,7 @@ async def get_mcp_tool_details(bridge_name: str, tool_name: str) -> Metadata:
                 **tool,
                 "bridge": bridge_name,
                 "bridge_description": bridge_desc,
-                "endpoint": f"{endpoint.replace('/tools', '')}/{tool_name}",
+                "endpoint": tool_endpoint(endpoint, tool_name),
             },
         }
 

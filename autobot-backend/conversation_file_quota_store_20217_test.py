@@ -63,11 +63,17 @@ def test_agent_create_is_refused_past_the_quota_for_the_agent_that_owns_it(small
     assert _rows(small, "SELECT uploaded_by, SUM(file_size) FROM conversation_files") == [("scribe", 15)]
 
 
-def test_a_copy_is_a_reference_that_stores_no_bytes_so_it_cannot_pass_the_quota(small):
-    file_id = _seed(small, body=b"c" * 20)  # alice is exactly at the quota
-    copied = _as_admin(small).client.post(f"{_API}/files/{file_id}/copy", json={"new_filename": "c2.txt"})
-    assert copied.status_code == 200, copied.text
-    assert _rows(small, "SELECT COUNT(*), SUM(file_size) FROM conversation_files") == [(1, 20)]
+def test_a_copy_charges_the_copier_and_is_refused_over_quota_leaving_nothing(small):
+    file_id = _seed(small, body=b"c" * 20)  # alice is exactly at the quota; the copier (root) is not
+    admin = _as_admin(small)
+    assert admin.client.post(f"{_API}/files/{file_id}/copy", json={"new_filename": "c2.txt"}).status_code == 200
+    refused = admin.client.post(f"{_API}/files/{file_id}/copy", json={"new_filename": "c3.txt"})
+    assert _code(refused) == quota.QUOTA_EXCEEDED
+    assert _rows(small, "SELECT quota_owner, file_size FROM conversation_files ORDER BY rowid") == [
+        ("alice", 20),
+        ("root", 20),
+    ]
+    assert len([p for p in (small.tmp / "storage").rglob("*") if p.is_file()]) == 2
 
 
 def test_a_content_update_cannot_grow_a_file_past_the_quota(small):
