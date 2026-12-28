@@ -15,8 +15,7 @@ status code.
 
 Approach
 --------
-`services/auth.py` is loaded for REAL (exec'd by path, same technique
-`test_auth_logout.py` uses) so `get_current_user` is the genuine dependency —
+`services/auth.py` is loaded for REAL (by `_real_auth_import.py`) so `get_current_user` is the genuine dependency —
 not a mock of it. Unlike that file, `fastapi`/`fastapi.security` are
 deliberately left REAL (never stubbed) here: the whole point is to dispatch a
 request through FastAPI's actual dependency-injection pipeline and observe
@@ -43,74 +42,23 @@ Covers (#16385 acceptance criteria):
 
 import ast
 import asyncio
-import importlib.util
 import secrets
 import sys
 from datetime import timedelta
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 from typing_extensions import Annotated
 
-# ---------------------------------------------------------------------------
-# Path setup
-# ---------------------------------------------------------------------------
-_BACKEND = Path(__file__).parent.parent.parent
-_ROOT = _BACKEND.parent
-sys.path.insert(0, str(_BACKEND))
-sys.path.insert(0, str(_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _real_auth_import import load_real_auth_and_denylist  # noqa: E402
 
-# ---------------------------------------------------------------------------
-# Module stubs — config first, then the light stand-ins services/auth.py
-# needs at import time. See the module docstring for why fastapi itself is
-# NOT in this list.
-# ---------------------------------------------------------------------------
-# #11478/#11794: snapshot sys.modules before the stub-heavy bootstrap (same
-# pattern as test_auth_logout.py) so every forced stub below is rolled back
-# once the objects this file actually uses have been extracted.
-_PRE_BOOTSTRAP_MODULES = dict(sys.modules)
-
+_BACKEND = Path(__file__).resolve().parents[2]
 _SECRET_KEY = secrets.token_hex(32)
 _WRONG_SECRET_KEY = secrets.token_hex(32)
 _EXPIRE_MINUTES = 30
 
-_STUB_MODULE_NAMES = (
-    "models.schemas",
-    "user_management.models.user",
-    "services.jwks_verifier",
-    "sqlalchemy",
-    "sqlalchemy.ext",
-    "sqlalchemy.ext.asyncio",
-    "sqlalchemy.orm",
-)
-_REAL_LOADED_MODULE_NAMES = ("services.token_denylist", "services.auth")
-_BOOTSTRAP_MANAGED_MODULES = frozenset(("config", *_STUB_MODULE_NAMES, *_REAL_LOADED_MODULE_NAMES))
-
-_cfg_mod = MagicMock()
-_cfg_mod.settings = MagicMock()
-_cfg_mod.settings.secret_key = _SECRET_KEY
-_cfg_mod.settings.access_token_expire_minutes = _EXPIRE_MINUTES
-sys.modules["config"] = _cfg_mod
-
-for _mod_name in _STUB_MODULE_NAMES:
-    sys.modules[_mod_name] = MagicMock()
-
-# ---------------------------------------------------------------------------
-# Load real services.token_denylist, then real services.auth — both by path,
-# same technique test_auth_logout.py uses.
-# ---------------------------------------------------------------------------
-_DENYLIST_PY = _BACKEND / "services" / "token_denylist.py"
-_dl_spec = importlib.util.spec_from_file_location("services.token_denylist", _DENYLIST_PY)
-_dl_mod = importlib.util.module_from_spec(_dl_spec)  # type: ignore[arg-type]
-_dl_spec.loader.exec_module(_dl_mod)  # type: ignore[union-attr]
-sys.modules["services.token_denylist"] = _dl_mod  # type: ignore[assignment]
-
-_AUTH_SERVICE_PY = _BACKEND / "services" / "auth.py"
-_auth_spec = importlib.util.spec_from_file_location("services.auth", _AUTH_SERVICE_PY)
-_auth_mod = importlib.util.module_from_spec(_auth_spec)  # type: ignore[arg-type]
-_auth_spec.loader.exec_module(_auth_mod)  # type: ignore[union-attr]
-sys.modules["services.auth"] = _auth_mod  # type: ignore[assignment]
-
+_auth_mod, _dl_mod = load_real_auth_and_denylist(_SECRET_KEY, _EXPIRE_MINUTES)
 get_current_user = _auth_mod.get_current_user
 AuthService = _auth_mod.AuthService
 
@@ -139,21 +87,6 @@ _me_ns: dict = {
 }
 exec(compile(_me_route_src, str(_AUTH_API_PY), "exec"), _me_ns)  # nosec B102
 get_current_user_info = _me_ns["get_current_user_info"]
-
-# ---------------------------------------------------------------------------
-# #11478/#11794: restore sys.modules to its pre-bootstrap state for exactly
-# the modules this bootstrap managed. Only the objects captured above
-# (_dl_mod, _auth_mod, get_current_user, AuthService, _me_router) are used
-# from here on — see test_auth_logout.py for why this scoping matters.
-# ---------------------------------------------------------------------------
-for _k in list(sys.modules):
-    if _k not in _BOOTSTRAP_MANAGED_MODULES:
-        continue
-    if _k not in _PRE_BOOTSTRAP_MODULES:
-        del sys.modules[_k]
-    elif sys.modules[_k] is not _PRE_BOOTSTRAP_MODULES[_k]:
-        sys.modules[_k] = _PRE_BOOTSTRAP_MODULES[_k]
-del _PRE_BOOTSTRAP_MODULES
 
 
 # ---------------------------------------------------------------------------

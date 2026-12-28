@@ -55,6 +55,7 @@ from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.security.constant_time import secure_compare
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import QueryDefaults
 from knowledge.search_filters import filter_non_private_results, is_non_private, non_private_where
@@ -410,12 +411,11 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
             if not scopes:
                 return None
 
-            # Update last_used timestamp
             record["last_used"] = time.time()
             await redis.set(key, json.dumps(record, ensure_ascii=False))
             return scopes
         except Exception as exc:
-            logger.warning("_validate_redis_token: unexpected error: %s", exc)
+            logger.warning("_validate_redis_token: unexpected error: %s", describe_failure(exc))
             return None
 
     @staticmethod

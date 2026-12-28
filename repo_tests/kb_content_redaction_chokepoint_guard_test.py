@@ -130,7 +130,7 @@ _KNOWN_TO_REDACT = frozenset(
 #: store is a backfill problem, deliberately out of scope for this guard.
 _EXEMPT_REDERIVES_EXISTING_CONTENT = frozenset(
     {
-        "adopt_legacy_facts",  # re-persists a Redis-only fact's existing content into the durable store
+        "_adopt_one_fact",  # re-persists a Redis-only fact's existing content into the durable store
         "rebuild_fact_projections",  # rebuilds Redis from the durable store's own content
         "vectorize_existing_fact",  # re-embeds a fact's already-stored content in ChromaDB
         # knowledge/index.py: copies documents/embeddings/metadatas verbatim from an

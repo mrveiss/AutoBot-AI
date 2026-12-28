@@ -95,12 +95,6 @@ LEDGER: dict[str, tuple[str, str]] = {
         "returns None (no checkout plugin root) so only the install's own plugins_path stays a trusted root; "
         "a missing root can only shrink the trusted set, never name a phantom one (#18101)",
     ),
-    "autobot-backend/services/permission_matcher.py::_load_rules": (
-        "DEGRADES-LOGGED",
-        "the broad handler already wrapped the whole rules load: logs an error and loads no rules, so the deny "
-        "list is EMPTY (nothing is denied by rules until the root is placed); the project root only resolves a "
-        "relative rules-file name, and no path is substituted",
-    ),
     "autobot-backend/utils/error_catalog.py::_candidate_paths": (
         "DEGRADES-LOGGED",
         "logs a warning and skips the root-relative candidate; the three module-anchored candidates, the "

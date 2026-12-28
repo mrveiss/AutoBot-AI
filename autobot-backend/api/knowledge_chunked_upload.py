@@ -168,11 +168,12 @@ async def _hand_to_document(kb, request: Request, session: uploads.UploadSession
     return {"document_id": reply.document_id, "word_count": reply.word_count}
 
 
-async def _hand_to_transcript(kb, session: uploads.UploadSession) -> dict:
+async def _hand_to_transcript(kb, request: Request, session: uploads.UploadSession, user: dict | None) -> dict:
     from api.knowledge import _ingest_audio_source
 
     params = session.params
     reply = await _ingest_audio_source(
+        req=request,
         kb_to_use=kb,
         source=os.fspath(uploads.staged_path(session)),
         title=params["title"],
@@ -180,6 +181,7 @@ async def _hand_to_transcript(kb, session: uploads.UploadSession) -> dict:
         tags=params["tags"],
         whisper_model=params["whisper_model"],
         language=params["language"],
+        user=user,
     )
     result = {"document_id": reply.document_id, "word_count": reply.word_count}
     if reply.no_speech:  # the staged file goes after this: the person has to be told now
@@ -189,7 +191,7 @@ async def _hand_to_transcript(kb, session: uploads.UploadSession) -> dict:
 
 def _failure_code(exc: Exception) -> str:
     """Stored and shown to the person, so it's a code, never an exception's text."""
-    code = getattr(exc, "code", None)
+    code = getattr(exc, "code", None) or getattr(exc, "detail_code", None)  # the latter: an UploadRejection
     if code is not None:
         return str(getattr(code, "value", code))
     if isinstance(exc, uploads.UploadRejected):
@@ -197,13 +199,13 @@ def _failure_code(exc: Exception) -> str:
     return "upload.handoff_failed"
 
 
-async def _hand_over(kb, request: Request, session: uploads.UploadSession) -> None:
+async def _hand_over(kb, request: Request, session: uploads.UploadSession, user: dict | None) -> None:
     try:
         await asyncio.to_thread(uploads.verify_checksum, session)
         if session.params["target"] == "document":
             result = await _hand_to_document(kb, request, session)
         else:
-            result = await _hand_to_transcript(kb, session)
+            result = await _hand_to_transcript(kb, request, session, user)
     except Exception as exc:  # recorded for the person polling; the file stays for another try
         logger.exception("Upload %s could not be handed over", session.id)
         uploads.record_handoff_failure(session, _failure_code(exc))
@@ -222,6 +224,7 @@ async def complete_upload(
     from api.knowledge import get_or_create_knowledge_base
 
     session = _session(upload_id, request)
+    user = get_auth_middleware().get_user_from_request(request)  # now: the sign-in may end before the handoff
     kb = await get_or_create_knowledge_base(request.app, force_refresh=False)
     if kb is None:
         raise HTTPException(status_code=503, detail="Knowledge base not initialized")
@@ -231,7 +234,7 @@ async def complete_upload(
         raise HTTPException(status_code=409, detail={"received": exc.received}) from exc
     except (uploads.UploadRejected, uploads.UploadBusy) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    background.add_task(_hand_over, kb, request, session)
+    background.add_task(_hand_over, kb, request, session, user)
     return uploads.describe_upload(session)
 
 

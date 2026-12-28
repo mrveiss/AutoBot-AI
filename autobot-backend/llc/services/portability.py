@@ -322,19 +322,14 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
         result = await self.session.execute(select(Organization.id).where(Organization.issue_prefix == prefix).limit(1))
         return result.scalar() is not None
 
-    async def _agent_names_exist(self, names: List[str], company_id: Optional[uuid.UUID] = None) -> List[str]:
+    async def _agent_names_exist(self, names: List[str], company_id: uuid.UUID) -> List[str]:
         if not names:
             return []
-        if company_id is not None:
-            rows = await self.session.execute(
-                text(
-                    "SELECT name FROM agent_org_nodes WHERE name = ANY(:names) AND company_id = :company_id"
-                ).bindparams(names=names, company_id=str(company_id))
+        rows = await self.session.execute(
+            text("SELECT name FROM agent_org_nodes WHERE name = ANY(:names) AND company_id = :company_id").bindparams(
+                names=names, company_id=str(company_id)
             )
-        else:
-            rows = await self.session.execute(
-                text("SELECT name FROM agent_org_nodes WHERE name = ANY(:names)").bindparams(names=names)
-            )
+        )
         return [r[0] for r in rows]
 
     # ------------------------------------------------------------------
