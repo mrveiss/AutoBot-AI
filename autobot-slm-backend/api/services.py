@@ -473,7 +473,9 @@ async def _perform_port_aware_restart(node: Node, service_name: str, port: int |
             with agreed_action(node.ip_address, "restart", [service_name]):
                 return await _stop_free_port_start(node, service_name, port)
         except RuntimeError as refused:
-            return False, str(refused)
+            if not hasattr(refused, "operator_message"):
+                raise
+            return False, refused.operator_message
     return await run_ansible_service_action(node, service_name, "restart")
 
 

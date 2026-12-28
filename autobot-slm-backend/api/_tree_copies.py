@@ -10,7 +10,8 @@ halfway leaves files of two versions (#23741). Until it ends, this module knows 
 * our own restart waits for every copy, since systemd stops them together with this process;
 * a start or restart of such a service that a person or the reconciler asks for is refused.
 
-A snapshot and a restart take the directory in the same way, so no copy starts while they run.
+A snapshot and a restart are uses of the directory as well: no copy starts while one of them runs. They do not
+disturb each other, and neither do restarts of different services. A second one of the same service is refused.
 
 A wait has a limit. A copy still running then is stopped, and the step log says that the directory is not complete.
 The record is this process's own: a copy that a playbook makes is not in it.
@@ -21,7 +22,19 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-from typing import AsyncIterator, Awaitable, Callable, Dict, Iterable, Iterator, List, Mapping, Sequence, Set, Tuple
+from typing import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Dict,
+    FrozenSet,
+    Iterable,
+    Iterator,
+    List,
+    Mapping,
+    Sequence,
+    Tuple,
+)
 
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
@@ -105,21 +118,63 @@ class CopyInProgress(RuntimeError):
 
 
 class _Use:
-    """One use of a directory: what it is, whether it writes, its process if it has one, whether it has ended."""
+    """One use of some directories: what it is, whether it writes or only reads them, whether it has ended.
 
-    def __init__(self, what: str, writes: bool = False, only_reads: bool = False) -> None:
+    *trees* are real paths, or ``_EVERY_TREE``. *restarts* names the units or components that a restart is about.
+    """
+
+    def __init__(
+        self,
+        what: str,
+        trees: Iterable[str],
+        writes: bool = False,
+        only_reads: bool = False,
+        restarts: Iterable[str] = (),
+    ) -> None:
         self.what = what
+        self.trees: FrozenSet[str] = frozenset(trees)
         self.writes = writes
         self.only_reads = only_reads
+        self.restarts: FrozenSet[str] = frozenset(restarts)
         self.proc: asyncio.subprocess.Process | None = None
         self.ended = asyncio.Event()
 
+    def end(self) -> None:
+        if self in _IN_USE:
+            _IN_USE.remove(self)
+        self.ended.set()
 
-#: What uses which directory now, by its real path: a copy into it, a snapshot of it, a restart of its services.
-_IN_USE: Dict[str, _Use] = {}
 
-#: The key of a use that covers every directory.
+#: Every use that runs now: copies, snapshots, and restarts of the services in a directory. One directory can have
+#: several, because a snapshot and restarts do not exclude each other.
+_IN_USE: List[_Use] = []
+
+#: Stands for every directory.
 _EVERY_TREE = "*"
+
+#: What a full update of this machine is called.
+_FULL_UPDATE = "the full update of this machine"
+
+#: Component -> why it has no snapshot, until the job that wanted one has said so.
+_NO_SNAPSHOT: Dict[str, str] = {}
+
+
+def _uses_of(trees: Iterable[str]) -> List[_Use]:
+    """The running uses of any of *trees*."""
+    wanted = {_EVERY_TREE, *trees}
+    return [use for use in _IN_USE if _EVERY_TREE in trees or not wanted.isdisjoint(use.trees)]
+
+
+def no_snapshot(component: str, why: str) -> None:
+    """Note why *component* has no snapshot, for ``snapshot_gap``."""
+    logger.warning("snapshot: none of %s: %s", component, why)
+    _NO_SNAPSHOT[component] = why
+
+
+def snapshot_gap(component: str, snapshot: str | None) -> List[str]:
+    """The step that says that a job has nothing to go back to, and why. Empty when it has its *snapshot*."""
+    why = _NO_SNAPSHOT.pop(component, None)
+    return [f"no snapshot, so a rollback cannot restore the earlier files: {why}"] if why and not snapshot else []
 
 
 def remote_copy_args(ssh_key: str) -> List[str]:
@@ -135,16 +190,16 @@ def _key(tree: object) -> str:
     return os.path.realpath(str(tree))
 
 
-def _end(tree: str, use: _Use) -> None:
-    if _IN_USE.get(tree) is use:
-        del _IN_USE[tree]
-    use.ended.set()
+def copy_in_progress(tree: object, for_reading: bool = False) -> str | None:
+    """Why no copy may write *tree* now, or, *for_reading*, why no snapshot of it may start. None when it may.
 
-
-def copy_in_progress(tree: object) -> str | None:
-    """Why nothing else may write or read *tree* now, or None."""
-    use = _IN_USE.get(_key(tree)) or _IN_USE.get(_EVERY_TREE)
-    return None if use is None else f"{use.what} is still using this directory; try again when it has ended"
+    A snapshot changes nothing for a service that restarts meanwhile. It is refused while something writes, and
+    while whatever ends this process runs, because that would end the snapshot too.
+    """
+    uses = _uses_of([_key(tree)])
+    if for_reading:
+        uses = [use for use in uses if use.writes or use.only_reads or _EVERY_TREE in use.trees]
+    return f"{uses[0].what} is still using this directory; try again when it has ended" if uses else None
 
 
 async def _to_the_end(proc: asyncio.subprocess.Process) -> Tuple[bytes, bytes]:
@@ -164,22 +219,22 @@ async def copy_tree(
     Raises ``CopyInProgress`` when *tree* is in use, and ``TimeoutError`` when *cmd* outlasts *timeout*. It then
     runs on, and *tree* stays taken until it ends; with *runs_on* False it is stopped instead.
     """
-    if why := copy_in_progress(tree):
+    if why := copy_in_progress(tree, for_reading=not runs_on):
         raise CopyInProgress(f"not started: {why}")
-    key, use = _key(tree), _Use(what, writes=runs_on, only_reads=not runs_on)
-    _IN_USE[key] = use
+    use = _Use(what, [_key(tree)], writes=runs_on, only_reads=not runs_on)
+    _IN_USE.append(use)
     try:
         use.proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
         )
         if not runs_on:
             stdout, _ = await communicate_or_kill(use.proc, timeout=timeout)
-            _end(key, use)
+            use.end()
             return use.proc.returncode, stdout or b""
     except BaseException:
-        _end(key, use)
+        use.end()
         raise
-    output = await communicate_or_leave_running(use.proc, what, timeout=timeout, on_end=lambda: _end(key, use))
+    output = await communicate_or_leave_running(use.proc, what, timeout=timeout, on_end=use.end)
     return use.proc.returncode, output
 
 
@@ -199,16 +254,16 @@ def _how_it_ended(use: _Use) -> str:
     return "ended; files copied completely" if returncode == 0 else f"failed (rc={returncode}); {NOT_COMPLETE}"
 
 
-async def end_running_copies(trees: Iterable[object] | None, steps: List[str]) -> None:
+async def end_running_copies(trees: Iterable[object] | None, steps: List[str], only_writers: bool = False) -> None:
     """Return when nothing uses any of *trees* (None: any directory), and note in *steps* how each use ended.
+
+    With *only_writers*, snapshots and restarts are not waited for.
 
     One that outlasts the wait and cannot be stopped is named in *steps* and keeps its directory.
     """
-    wanted = None if trees is None else {_EVERY_TREE, *map(_key, trees)}
+    wanted = [_EVERY_TREE] if trees is None else [_key(tree) for tree in trees]
     stuck: List[_Use] = []
-    while waiting_for := [
-        use for tree, use in _IN_USE.items() if (wanted is None or tree in wanted) and use not in stuck
-    ]:
+    while waiting_for := [use for use in _uses_of(wanted) if use not in stuck and (use.writes or not only_writers)]:
         use = waiting_for[0]
         steps.append(f"waiting for {use.what}, which is still running")
         try:
@@ -224,28 +279,33 @@ async def end_running_copies(trees: Iterable[object] | None, steps: List[str]) -
 
 
 @contextlib.contextmanager
-def _taken(trees: Set[str], what: str) -> Iterator[None]:
-    """Hold those of *trees* that nothing uses, until the block ends."""
-    use = _Use(what)
-    taken = [tree for tree in trees if tree not in _IN_USE]
-    _IN_USE.update(dict.fromkeys(taken, use))
+def _taken(trees: Iterable[str], what: str, restarts: Iterable[str] = ()) -> Iterator[None]:
+    """Hold *trees* until the block ends, whatever else uses them now."""
+    use = _Use(what, trees, restarts=restarts)
+    _IN_USE.append(use)
     try:
         yield
     finally:
-        for tree in taken:
-            _end(tree, use)
+        use.end()
+
+
+def full_update_running() -> bool:
+    """Whether a full update of this machine holds the directories."""
+    return any(use.what == _FULL_UPDATE for use in _IN_USE)
 
 
 @contextlib.asynccontextmanager
 async def full_update_window() -> AsyncIterator[None]:
     """Wait for every copy, then let none start while the update of this machine runs, which restarts us (#23746).
 
-    Raises ``CopyInProgress`` when a copy cannot be ended: the update would cut it off half way.
+    Raises ``CopyInProgress`` when a copy cannot be ended, which the update would cut off half way, and when another
+    full update runs.
     """
-    await end_running_copies(None, [])
+    if not full_update_running():
+        await end_running_copies(None, [])
     if _IN_USE:
-        raise CopyInProgress(f"not started: {next(iter(_IN_USE.values())).what} could not be ended")
-    with _taken({_EVERY_TREE}, "the full update of this machine"):
+        raise CopyInProgress(f"not started: {_IN_USE[0].what} has not ended")
+    with _taken([_EVERY_TREE], _FULL_UPDATE):
         yield
 
 
@@ -254,11 +314,12 @@ async def restart_window(components: Iterable[str], restarts_us: bool, steps: Li
     """Wait for the copies a restart must not meet, and let no new one start while the block restarts (#23746).
 
     *components* are those whose services restart; each also runs from the shared library. Restarting ourselves
-    (*restarts_us*) would stop every copy, whatever it writes.
+    (*restarts_us*) would end everything that runs, whatever it uses, so it waits for all of it.
     """
-    trees = {_key(get_release_component_dir(component)) for component in {*components, "autobot_shared"}}
-    await end_running_copies(None if restarts_us else trees, steps)
-    with _taken({_EVERY_TREE} if restarts_us else trees, "a restart of its services"):
+    components = set(components)
+    trees = [_key(get_release_component_dir(component)) for component in {*components, "autobot_shared"}]
+    await end_running_copies(None if restarts_us else trees, steps, only_writers=not restarts_us)
+    with _taken([_EVERY_TREE] if restarts_us else trees, "a restart of its services", components):
         yield  # no await since the wait ended, so nothing came between
 
 
@@ -271,25 +332,30 @@ def refuse_actions_during_copies(units_of: Mapping[str, Sequence[str]], own_unit
     """From now on, refuse a service action on this machine that would meet a running copy (#23746).
 
     *units_of* names the units that run from each component. Stopping one is harmless to a copy, but whatever ends
-    one of *own_units*, the names of this process's unit, ends every copy. The directories stay taken while the
-    action runs, so no copy starts meanwhile.
+    one of *own_units*, the names of this process's unit, ends everything. The directories stay taken while the
+    action runs, so no copy starts meanwhile. A second action on the same unit is refused too.
     """
 
     @contextlib.contextmanager
     def guard(host: str | None, action: str, units: Sequence[str]) -> Iterator[None]:
         names = {unit.removesuffix(".service") for unit in units}
         ends_us = action in ("stop", "restart") and not names.isdisjoint(own_units)
-        components = [name for name, its_units in units_of.items() if not names.isdisjoint(its_units)]
+        components = {name for name, its_units in units_of.items() if not names.isdisjoint(its_units)}
         concerned = ends_us or (action in ("start", "restart") and components)
         if not concerned or not (host is None or _is_this_machine(host)):
             yield
             return
-        trees = {_EVERY_TREE} if ends_us else {_key(get_release_component_dir(name)) for name in components}
-        in_the_way = (use for tree, use in _IN_USE.items() if tree in {_EVERY_TREE, *trees} and not use.only_reads)
-        users = [use.what for use in (_IN_USE.values() if ends_us else in_the_way)]
-        if users:
-            raise ServiceActionRefused(f"not done now: {users[0]} is still running; try again when it has ended")
-        with _taken(trees, f"the {action} of {', '.join(sorted(names))}"):
+        trees = [_EVERY_TREE] if ends_us else [_key(get_release_component_dir(name)) for name in components]
+        in_the_way = [
+            use
+            for use in _uses_of(trees)
+            if ends_us or use.writes or _EVERY_TREE in use.trees or not use.restarts.isdisjoint(names | components)
+        ]
+        if in_the_way:
+            raise ServiceActionRefused(
+                f"not done now: {in_the_way[0].what} is still running; try again when it has ended"
+            )
+        with _taken(trees, f"the {action} of {', '.join(sorted(names))}", names):
             yield
 
     guard_service_actions_with(guard)

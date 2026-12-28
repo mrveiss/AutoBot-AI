@@ -123,7 +123,7 @@ def test_both_deploy_syncs_wait_this_way_and_say_the_copy_goes_on(sync):
     with (
         patch("asyncio.create_subprocess_exec", AsyncMock()),
         patch("api._tree_copies.communicate_or_leave_running", wait),
-        patch("api._tree_copies._IN_USE", {}),  # the stand-in never ends, so its entry must not outlive the test
+        patch("api._tree_copies._IN_USE", []),  # the stand-in never ends, so its entry must not outlive the test
     ):
         ok, message = _run(sync())
     assert wait.await_count == 1

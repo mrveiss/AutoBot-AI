@@ -58,7 +58,6 @@ def _node(node_id="node-19292", status=None, reason=None, last_heartbeat=None):
         node_id=node_id,
         hostname=node_id,
         ansible_target=node_id,
-        ip_address="node.example.test",
         ip_address="node-address",
         status=status or reconciler.NodeStatus.ONLINE.value,
         cpu_percent=0.0,

@@ -86,10 +86,14 @@ async def test_a_restart_that_stops_and_starts_is_one_action(monkeypatch):
     async def at_once(*_args):
         return None
 
+    class Refused(RuntimeError):
+        operator_message = "a copy is running"
+
     @contextlib.contextmanager
     def agreed(host, action, units):
+        assert (host, action, units) == ("node.example.test", "restart", ["unit-a"])
         if refuses:
-            raise RuntimeError(f"{action} of {units[0]} on {host}: a copy is running")
+            raise refuses
         holding.append(True)
         yield
         holding.append(False)
@@ -100,11 +104,13 @@ async def test_a_restart_that_stops_and_starts_is_one_action(monkeypatch):
     monkeypatch.setattr(_services_api.asyncio, "sleep", at_once)
     node = SimpleNamespace(ip_address="node.example.test")
 
-    refuses, holding = True, [False]
-    answer = await _services_api._perform_port_aware_restart(node, "unit-a", 1)
-    assert answer == (False, "restart of unit-a on node.example.test: a copy is running")
+    refuses, holding = Refused(), [False]
+    assert await _services_api._perform_port_aware_restart(node, "unit-a", 1) == (False, "a copy is running")
+    refuses = RuntimeError("something else")
+    with pytest.raises(RuntimeError, match="something else"):
+        await _services_api._perform_port_aware_restart(node, "unit-a", 1)
     assert ran == []
 
-    refuses = False
+    refuses = None
     assert await _services_api._perform_port_aware_restart(node, "unit-a", 1) == (True, "done")
     assert ran == [("stop", True), ("start", True)] and holding[-1] is False

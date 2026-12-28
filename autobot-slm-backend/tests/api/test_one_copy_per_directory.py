@@ -35,7 +35,7 @@ sys.exit(int(sys.argv[2]))
 @pytest.fixture(autouse=True)
 def real_children_and_plain_paths(monkeypatch, tmp_path):
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _REAL_SUBPROCESS_EXEC)
-    monkeypatch.setattr(_tree_copies, "_IN_USE", {})
+    monkeypatch.setattr(_tree_copies, "_IN_USE", [])
     monkeypatch.setattr(_tree_copies, "get_release_component_dir", lambda component: tmp_path / component)
 
 
@@ -123,7 +123,7 @@ def test_no_copy_starts_during_a_restart(tmp_path, restarts_us, free):
             during = [name for name in names if _tree_copies.copy_in_progress(tmp_path / name) is None]
         return during, _tree_copies._IN_USE
 
-    assert _run(scenario()) == (free, {})
+    assert _run(scenario()) == (free, [])
 
 
 def test_a_copy_that_cannot_be_stopped_keeps_its_directory(tmp_path, monkeypatch):
@@ -137,7 +137,7 @@ def test_a_copy_that_cannot_be_stopped_keeps_its_directory(tmp_path, monkeypatch
         await _tree_copies.end_running_copies([tmp_path / "autobot-backend"], steps)
         refused = _tree_copies.copy_in_progress(tmp_path / "autobot-backend")
         go.touch()
-        (use,) = _tree_copies._IN_USE.values()
+        (use,) = _tree_copies._IN_USE
         await use.ended.wait()
         return refused
 
@@ -198,13 +198,13 @@ def test_a_copy_that_never_ends_is_stopped_and_the_directory_called_incomplete(t
 
     async def scenario():
         await _start_copy(tmp_path, "autobot-backend")
-        (copy,) = _tree_copies._IN_USE.values()
+        (copy,) = _tree_copies._IN_USE
         await _restart(["autobot-backend"], False, steps)
         return copy.proc.returncode
 
     assert _run(scenario()) not in (None, 0)
     assert "stopped after" in steps[-1] and _tree_copies.NOT_COMPLETE in steps[-1]
-    assert _tree_copies._IN_USE == {}
+    assert _tree_copies._IN_USE == []
 
 
 @pytest.mark.parametrize(
@@ -275,7 +275,13 @@ def test_a_transfer_from_another_machine_has_a_limit_of_its_own():
 
 # --- a start or restart that somebody asks for ----------------------------------------------------------------------
 
-_UNITS = {"autobot-backend": ["unit-a"], "autobot-slm-backend": ["own-unit"], "autobot-frontend": ["nginx"]}
+_UNITS = {
+    "autobot-backend": ["unit-a"],
+    "autobot-slm-backend": ["own-unit"],
+    "autobot-frontend": ["nginx"],
+    "autobot-npu-worker": ["unit-b"],
+    "autobot_shared": ["unit-a", "unit-b", "own-unit"],
+}
 
 
 class _Refused(RuntimeError):
@@ -346,7 +352,7 @@ def test_no_copy_starts_while_an_asked_for_action_runs(tmp_path, monkeypatch, ac
     with guard("here", action, [unit]):
         names = ("autobot-backend", "autobot-frontend")
         assert [name for name in names if _tree_copies.copy_in_progress(tmp_path / name)] == held
-    assert _tree_copies._IN_USE == {}
+    assert _tree_copies._IN_USE == []
 
 
 def test_a_snapshot_stops_only_what_would_end_it(tmp_path, monkeypatch):
@@ -361,10 +367,70 @@ def test_a_snapshot_stops_only_what_would_end_it(tmp_path, monkeypatch):
             pass
         with pytest.raises(_Refused), guard("here", "restart", ["own-unit"]):
             raise AssertionError("a restart of ourselves was allowed")
-        (tmp_path / "go").touch()
-        await snapshot
+        with guard("here", "restart", ["unit-a"]):
+            (tmp_path / "go").touch()
+            await snapshot
+            return _tree_copies.copy_in_progress(tree)
+
+    assert "the restart of unit-a" in _run(scenario()), "the restart keeps the directory after the snapshot has ended"
+
+
+def test_only_a_second_action_on_the_same_unit_is_refused(tmp_path, monkeypatch):
+    guard = _action_guard(monkeypatch)
+    with guard("here", "restart", ["unit-a"]):
+        with guard("here", "restart", ["unit-b"]):  # both run from the shared library
+            assert _tree_copies.copy_in_progress(tmp_path / "autobot-npu-worker")
+        for action, unit in (("start", "unit-a.service"), ("restart", "own-unit")):
+            with (
+                pytest.raises(_Refused, match="the restart of unit-a is still running"),
+                guard("here", action, [unit]),
+            ):
+                raise AssertionError(f"{action} of {unit} was allowed")
+        assert _tree_copies.copy_in_progress(tmp_path / "autobot-backend")
+
+    async def during_a_deploys_restart():
+        async with _tree_copies.restart_window(["autobot-backend"], False, []):
+            with guard("here", "restart", ["unit-b"]):
+                pass
+            with pytest.raises(_Refused), guard("here", "restart", ["unit-a"]):
+                raise AssertionError("a unit that a deploy restarts was restarted")
+
+    _run(during_a_deploys_restart())
+    assert _tree_copies._IN_USE == []
+
+
+def test_a_snapshot_is_taken_while_a_service_restarts_but_not_while_we_do(tmp_path, monkeypatch):
+    guard = _action_guard(monkeypatch)
+    tree, cmd = tmp_path / "autobot-backend", [sys.executable, "-c", ""]
+    with guard("here", "restart", ["unit-a"]):
+        assert _run(_tree_copies.copy_tree(cmd, tree, "a snapshot", timeout=20, runs_on=False)) == (0, b"")
+    with guard("here", "restart", ["own-unit"]), pytest.raises(_tree_copies.CopyInProgress):
+        _run(_tree_copies.copy_tree(cmd, tree, "a snapshot", timeout=20, runs_on=False))
+
+
+def test_a_job_without_a_snapshot_says_so_and_why(monkeypatch):
+    monkeypatch.setattr(_tree_copies, "_NO_SNAPSHOT", {})
+    monkeypatch.setattr(code_sync, "_compute_deps_changed", AsyncMock(return_value=False))
+    _tree_copies.no_snapshot("other", "rsync timed out")
+    _changed, steps, _ok = _run(code_sync._run_post_sync_steps("other", "/src", "/dest"))
+    assert "no snapshot, so a rollback cannot restore the earlier files: rsync timed out" in steps
+    _tree_copies.no_snapshot("other", "an earlier job")
+    assert _tree_copies.snapshot_gap("other", "/a/snapshot") == [] == _tree_copies.snapshot_gap("other", None)
+
+
+def test_a_second_full_update_is_refused_at_once_and_leaves_the_plan_of_the_first(monkeypatch):
+    forget, said = AsyncMock(), []
+    monkeypatch.setattr(code_sync, "_clear_resume_plan", forget)
+    monkeypatch.setattr(code_sync, "_colocated_node_ids", AsyncMock(return_value=["n"]))
+    monkeypatch.setattr(code_sync, "run_update_all_nodes", AsyncMock(side_effect=AssertionError("it ran")))
+
+    async def scenario():
+        async with _tree_copies.full_update_window():
+            await code_sync._ansible_self_update("n", said.append)
 
     _run(scenario())
+    assert "the full update of this machine has not ended" in said[0]
+    forget.assert_not_awaited()
 
 
 def test_the_full_update_does_not_start_over_a_copy_that_cannot_be_ended(tmp_path, monkeypatch):
@@ -373,12 +439,12 @@ def test_the_full_update_does_not_start_over_a_copy_that_cannot_be_ended(tmp_pat
     async def scenario():
         go = await _start_copy(tmp_path, "autobot-backend")
         try:
-            with pytest.raises(_tree_copies.CopyInProgress, match="rsync of autobot-backend could not be ended"):
+            with pytest.raises(_tree_copies.CopyInProgress, match="rsync of autobot-backend has not ended"):
                 async with _tree_copies.full_update_window():
                     raise AssertionError("the update ran")
         finally:
             go.touch()
-            (use,) = _tree_copies._IN_USE.values()
+            (use,) = _tree_copies._IN_USE
             await use.ended.wait()
         async with _tree_copies.full_update_window():
             return _tree_copies.copy_in_progress(tmp_path / "autobot-frontend")

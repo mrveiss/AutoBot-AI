@@ -47,10 +47,13 @@ from api._tree_copies import (
     COPIED_COMPLETELY,
     NOT_COMPLETE,
     copy_tree,
+    full_update_running,
     full_update_window,
+    no_snapshot,
     refuse_actions_during_copies,
     remote_copy_args,
     restart_window,
+    snapshot_gap,
 )
 
 # _CONSTRAINTS_SOURCE_SUBDIR / _REPO_ROOT_REQUIREMENT_FILES: re-exported only —
@@ -2344,8 +2347,7 @@ async def _snapshot_component(component: str) -> Optional[str]:
     try:
         snap_base.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        logger.warning("snapshot: cannot create %s: %s", snap_base, exc)
-        return None
+        return no_snapshot(component, f"cannot create its directory: {exc}")
 
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     backup_dir = snap_base / f"{component}_{ts}"
@@ -2357,19 +2359,15 @@ async def _snapshot_component(component: str) -> Optional[str]:
             cmd, deployed_dir, f"a snapshot of {component}", timeout=120.0, runs_on=False
         )
         if returncode != 0:
-            out = stdout.decode(errors="replace")
-            logger.warning("snapshot: rsync failed for %s (rc=%d): %s", component, returncode, out[-200:])
-            return None
+            return no_snapshot(component, f"rsync failed, rc={returncode}: {stdout.decode(errors='replace')[-200:]}")
         keep = True
         logger.info("snapshot: %s backed up to %s", component, backup_dir)
         _prune_old_snapshots(snap_base, component, _SNAPSHOT_KEEP)
         return str(backup_dir)
     except asyncio.TimeoutError:
-        logger.warning("snapshot: rsync timed out for %s", component)
-        return None
+        return no_snapshot(component, "rsync timed out")
     except Exception as exc:
-        logger.warning("snapshot: error for %s: %s", component, exc)
-        return None
+        return no_snapshot(component, str(exc))
     finally:
         if not keep:
             _discard_snapshot(snap_base, backup_dir.name)
@@ -2843,6 +2841,7 @@ async def _run_post_sync_steps(
     # Noted first: a restart of our own unit further down saves the steps so far and may end this process (#24021).
     gaps = _COMPONENT_UNIT_GAPS.get(component, [])
     steps: List[str] = [COPIED_COMPLETELY, *([unknown_unit_step(gaps)] if gaps else [])]  # callers' rsync succeeded
+    steps += snapshot_gap(component, snapshot)
 
     deps_changed = await _compute_deps_changed(component)  # False after a successful rsync: the two are equal now
 
@@ -3219,7 +3218,8 @@ async def _ansible_self_update(node_id: str, on_failure: Optional[Callable[[str]
         failure = f"Ansible full-machine update error: {exc}"
     if failure is not None:
         logger.error("Ansible full-machine update failed for %s: %s", node_id, failure)
-        await _clear_resume_plan()
+        if not full_update_running():  # another run still needs its plan (#23746)
+            await _clear_resume_plan()
         if on_failure is not None:
             on_failure(failure)
         return
