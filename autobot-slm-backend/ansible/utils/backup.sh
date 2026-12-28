@@ -65,8 +65,8 @@ create_backup_dir() {
     local backup_dir="$BACKUP_BASE_DIR/$backup_type-$timestamp"
 
     # A backup holds the data of users: only its owner may look inside (#24204).
-    mkdir -p "$backup_dir"
-    chmod 700 "$backup_dir"
+    # A second run in the same second fails here instead of writing into the first one's files.
+    mkdir -p "$BACKUP_BASE_DIR" && mkdir -m 700 "$backup_dir" || return 1
     echo "$backup_dir"
 }
 
@@ -334,8 +334,9 @@ cleanup_backups() {
 
     log "INFO" "🧹 Cleaning up backups older than $retention_days days..."
 
-    find "$BACKUP_BASE_DIR" -name "*-20*" -type d -mtime "+$retention_days" -exec rm -rf {} \; 2>/dev/null || true
-    find "$BACKUP_BASE_DIR" -name "*.tar.gz" -mtime "+$retention_days" -exec rm -f {} \; 2>/dev/null || true
+    # Only the backups themselves: inside them are folders and archives of users with their own, older dates (#24204).
+    find "$BACKUP_BASE_DIR" -mindepth 1 -maxdepth 1 -name "*-20*" -type d -mtime "+$retention_days" -exec rm -rf {} \; 2>/dev/null || true
+    find "$BACKUP_BASE_DIR" -mindepth 1 -maxdepth 1 -name "*.tar.gz" -mtime "+$retention_days" -exec rm -f {} \; 2>/dev/null || true
 
     log "INFO" "✅ Backup cleanup completed"
 }

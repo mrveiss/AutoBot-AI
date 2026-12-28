@@ -188,7 +188,7 @@ def test_a_folder_setting_that_holds_the_data_folder_never_copies_the_keys(tmp_p
     _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"AUTOBOT_STORAGE_DIR={data}")
     assert _run(tmp_path, "backup_backend_data", out).returncode == 0
 
-    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"AUTOBOT_STORAGE_DIR={data.parent}")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"AUTOBOT_STORAGE_DIR={tmp_path / 'other' / '..' / 'all'}")
     result = _run(tmp_path, "backup_backend_data", out)
 
     assert result.returncode == 1 and "holds a data folder" in result.stdout, result.stdout + result.stderr
@@ -324,6 +324,27 @@ def test_a_damaged_copy_of_a_database_fails_the_backup(tmp_path: Path, snapshot:
     assert result.returncode == 1, result.stdout + result.stderr
     assert not (out / "backend" / "conversation_files.db").exists()
     assert (out / "backend" / "a.txt").is_file(), "the rest is copied all the same"
+
+
+def test_the_cleanup_deletes_old_backups_and_nothing_inside_a_new_one(tmp_path: Path) -> None:
+    """A copy keeps the dates of its files, so an old folder of a user in it looks like an old backup."""
+    script = (_UTILS / "backup.sh").read_text(encoding="utf-8")
+    cleanup = re.search(r"^cleanup_backups\(\) \{.*?^\}", script, re.MULTILINE | re.DOTALL)
+    assert cleanup is not None
+    kept = tmp_path / "full-20260101-000000" / "backend" / "workspaces"
+    for path in (kept / "project-2024", tmp_path / "full-20250101-000000"):
+        path.mkdir(parents=True)
+    for path in (kept / "export.tar.gz", tmp_path / "full-20250102-000000.tar.gz"):
+        path.write_bytes(b"")
+    old = (kept / "project-2024", kept / "export.tar.gz", *tmp_path.glob("full-2025*"))
+    for path in old:
+        os.utime(path, (0, 0))
+
+    program = f'log() {{ :; }}\nBACKUP_BASE_DIR="$1"\n{cleanup.group()}\ncleanup_backups 30\n'
+    subprocess.run(["bash", "-c", program, "cleanup", str(tmp_path)], check=True, timeout=60)
+
+    assert (kept / "project-2024").is_dir() and (kept / "export.tar.gz").is_file()
+    assert not list(tmp_path.glob("full-2025*"))
 
 
 def test_the_backup_script_uses_it_and_counts_its_failure() -> None:

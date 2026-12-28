@@ -38,11 +38,10 @@ _backend_setting() {
     value="${value#\"}"
     value="${value%\'}"
     value="${value#\'}"
-    value="${value%/}"
-    case "$value" in
-        "" | /*) echo "$value" ;;
-        *) echo "$_BACKEND_DIR/$value" ;;
-    esac
+    [[ -n "$value" ]] || return 0
+    [[ "$value" == /* ]] || value="$_BACKEND_DIR/$value"
+    # Without "..", so that a folder that holds another one is seen by its path. -s: links are the backend's, not ours.
+    realpath -ms -- "$value"
 }
 
 # Looks through the backend folder $1 and prints a line for each file that needs care: "database PATH" for a SQLite
