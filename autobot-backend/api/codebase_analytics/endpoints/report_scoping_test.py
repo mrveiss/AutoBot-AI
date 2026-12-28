@@ -27,8 +27,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from api.codebase_analytics.endpoints.shared import UnresolvedSourceError
 from autobot_shared.isolated_git import make_repo
+from code_sources.source_access import UnresolvedSourceError
 
 
 # ---------------------------------------------------------------------------

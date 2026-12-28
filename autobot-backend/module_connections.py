@@ -32,7 +32,6 @@ COMPANY_AI_LINE = "company.ai_line"
 #: Pausing the agent a threat names, and the exception that says the company has no such agent.
 SECURITY_AGENT_CONTROLS = "security.agent_controls"
 SECURITY_AGENT_NOT_FOUND = "security.agent_not_found"
-#: Who may read a code source, and the per-codebase nodes of the knowledge graph.
-KNOWLEDGE_SOURCE_ACCESS = "knowledge.source_access"
+#: The per-codebase nodes of the knowledge graph.
 KNOWLEDGE_CODE_COUNT = "knowledge.graph_code_count"
 KNOWLEDGE_CODE_NODES = "knowledge.graph_code_nodes"

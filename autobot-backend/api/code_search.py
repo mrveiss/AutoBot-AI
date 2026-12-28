@@ -25,7 +25,6 @@ from agents.npu_code_search_agent import (
 from api.code_search_duplicates import build_duplicate_candidate, build_duplicates_response
 from api.code_search_examples import SEARCH_EXAMPLES_DATA
 from api.code_search_refactor import REFACTOR_SUGGESTIONS, build_refactor_response
-from api.codebase_analytics.endpoints.shared import authorize_source_access, bind_root_to_source
 from api.embedding_refusal import reraise_http_or_refusal
 from api.schemas_code import (
     CodeAnalyticsRequest,
@@ -49,6 +48,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.singleton_factory import lazy_singleton
+from code_sources.source_access import authorize_source_access, bind_root_to_source
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 logger = get_logger(__name__)

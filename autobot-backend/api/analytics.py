@@ -28,9 +28,6 @@ from fastapi import (
 
 from api.analytics_code_cache import cached_source_count
 from api.analytics_controller import analytics_controller, analytics_state
-
-# Import controller class (extracted from this file - Issue #212)
-from api.codebase_analytics.task_routes import add_clear_stuck_route
 from api.schemas_analytics import (
     AnalyticsClearStuckTasksResponse,
     AnalyticsCollectionStartResponse,
@@ -65,6 +62,9 @@ from constants.threshold_constants import TimingConstants
 from services.root_cause_analyzer import RootCauseAnalyzer
 from tasks.analytics_tasks import run_dashboard_analysis
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
+
+# Import controller class (extracted from this file - Issue #212)
+from utils.clear_stuck_route import add_clear_stuck_route
 
 # Import existing monitoring infrastructure (extracted to monitoring_hardware.py - Issue #213)
 from .monitoring_hardware import local_hardware_monitor

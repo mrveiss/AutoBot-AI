@@ -157,7 +157,7 @@ class CodeGraphToolsMixin:
     @staticmethod
     async def _unauthorised(source_id: str) -> Dict[str, Any] | None:
         """The error answer when the MCP caller may not read *source_id*, else None (404 on unknown or private)."""
-        from api.codebase_analytics.endpoints.shared import authorize_source_access
+        from code_sources.source_access import authorize_source_access
 
         try:
             await authorize_source_access(source_id, _MCP_SOURCE_PRINCIPAL)

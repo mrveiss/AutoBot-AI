@@ -38,11 +38,11 @@ class TestProblemsUseTheSourceRoot:
         assert captured["root"] == source_root
 
     async def test_a_source_with_no_checkout_is_a_404_not_autobots_tree(self):
-        from api.codebase_analytics.endpoints import shared
         from api.codebase_analytics.endpoints import stats as stats_mod
+        from code_sources import source_access
 
-        with patch.object(shared, "resolve_source_root", AsyncMock(return_value=None)):
-            with pytest.raises(shared.UnresolvedSourceError) as caught:
+        with patch.object(source_access, "resolve_source_root", AsyncMock(return_value=None)):
+            with pytest.raises(source_access.UnresolvedSourceError) as caught:
                 await stats_mod.get_codebase_problems(source_id="ghost")
 
         assert caught.value.status_code == 404

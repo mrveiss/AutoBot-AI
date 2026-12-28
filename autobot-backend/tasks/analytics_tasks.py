@@ -150,7 +150,7 @@ async def _scan_root_or_refusal(source_id: "str | None") -> "tuple[Path | None, 
     converted in none. The duplication guard caught my own second and third
     copies here, which is the guard doing its job.
     """
-    from api.codebase_analytics.endpoints.shared import UnresolvedSourceError, resolve_scan_root
+    from code_sources.source_access import UnresolvedSourceError, resolve_scan_root
 
     try:
         return await resolve_scan_root(source_id), None
@@ -166,7 +166,7 @@ async def _confirmed_dir_or_refusal(
     With *expect*, also refuses when the real directory is no longer that one -- the post-scan check
     that keeps a result produced from a directory swapped mid-scan from being returned or cached.
     """
-    from api.codebase_analytics.endpoints.shared import UnresolvedSourceError, confirm_scan_dir_in_source
+    from code_sources.source_access import UnresolvedSourceError, confirm_scan_dir_in_source
 
     try:
         real = await confirm_scan_dir_in_source(source_id, path)

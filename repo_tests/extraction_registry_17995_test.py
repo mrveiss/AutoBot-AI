@@ -130,7 +130,7 @@ def test_no_module_outside_the_canonical_site_carries_a_registered_concept() -> 
     )
 
 
-_CANONICAL_SHARED = "autobot-backend/api/codebase_analytics/endpoints/shared.py"
+_CANONICAL_SHARED = "autobot-backend/code_sources/source_access.py"
 
 
 def _canonical_resolver_source() -> str:

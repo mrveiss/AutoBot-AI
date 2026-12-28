@@ -217,7 +217,7 @@ def test_compare_accepts_filenames_exactly_at_the_cap(client):
 
 def test_analyze_rejects_an_inline_filename_over_the_cap(fake):
     from api import code_intelligence
-    from api.codebase_analytics.endpoints.shared import require_source_access
+    from code_sources.source_access import require_source_access
 
     app = FastAPI()
     app.include_router(code_intelligence.router, prefix="/code-intelligence")

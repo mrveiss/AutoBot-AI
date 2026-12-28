@@ -16,7 +16,6 @@ from typing import Any, Dict, List
 from celery.result import AsyncResult
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
-from api.codebase_analytics.task_routes import HUMAN_ADMIN_DEPENDENCIES, add_clear_stuck_route
 from api.schemas_pattern_analysis import PatternAnalysisRequest, PatternAnalysisStatus, PatternSummary
 from api.source_scope import (
     CROSS_SOURCE_OPENAPI,
@@ -27,13 +26,16 @@ from api.source_scope import (
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import bounded
 from autobot_shared.logging_manager import get_logger
+from code_sources.source_access import scan_path_in_source
 from constants.threshold_constants import QueryDefaults
 from constants.ttl_constants import TIMEOUT_TASK_ANALYSIS, TTL_24_HOURS
+from security.human_admin import HUMAN_ADMIN_DEPENDENCIES
 from tasks.analytics_tasks import run_pattern_analysis, run_pattern_summary_analysis
 from utils.celery_task_status import celery_result_to_status, store_latest_task_id
+from utils.clear_stuck_route import add_clear_stuck_route
 
 from ..code_graph_queries import find_similar_code
-from .shared import scan_path_in_source, tag_source
+from .shared import tag_source
 
 logger = get_logger(__name__)
 
@@ -42,10 +44,8 @@ router = APIRouter(tags=["Pattern Analysis"])
 _REDIS_PREFIX = "pattern_task:"
 _SUMMARY_REDIS_PREFIX = "patsummary_task:"
 
-# Redis key prefix for analysis checkpoints
-_CHECKPOINT_PREFIX = "pattern_checkpoint:"
-# Overall analysis timeout (30 minutes)
-_ANALYSIS_TIMEOUT = TIMEOUT_TASK_ANALYSIS
+_CHECKPOINT_PREFIX = "pattern_checkpoint:"  # Redis key prefix for analysis checkpoints
+_ANALYSIS_TIMEOUT = TIMEOUT_TASK_ANALYSIS  # overall analysis timeout (30 minutes)
 
 
 async def _get_checkpoint_redis():
@@ -111,7 +111,7 @@ async def start_pattern_analysis(request: PatternAnalysisRequest, http_request: 
     # require_source_access dependency (which reads path/query params only)
     # cannot gate it. Authorize the caller against it in-handler, mirroring the
     # index endpoint, so one admin cannot scope a task to another's private source.
-    from .shared import authorize_source_access  # noqa: PLC0415
+    from code_sources.source_access import authorize_source_access  # noqa: PLC0415
 
     user = await get_current_user(http_request)
     await authorize_source_access(request.source_id, user)

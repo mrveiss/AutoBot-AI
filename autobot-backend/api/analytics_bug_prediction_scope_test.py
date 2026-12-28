@@ -18,9 +18,9 @@ from fastapi import HTTPException
 from api import analytics_bug_prediction as mod
 from api.analytics_bug_prediction_cache import cache_key_for
 from api.analytics_bug_prediction_scope import scan_root, scoped_key
-from api.codebase_analytics.endpoints import shared
 from api.source_scope import source_scoped_prefix
 from autobot_shared.status_enums import Severity
+from code_sources import source_access
 
 #: Routes that are not about one source: a task id, the static factor list, the stuck-task reset.
 _NOT_SOURCE_SCOPED = {
@@ -54,7 +54,7 @@ def clone(tmp_path):
 
 @pytest.fixture
 def registered(clone):
-    with patch.object(shared, "resolve_source_root", AsyncMock(return_value=clone)):
+    with patch.object(source_access, "resolve_source_root", AsyncMock(return_value=clone)):
         yield clone
 
 
@@ -81,15 +81,15 @@ async def test_git_history_is_read_in_the_clone_not_the_working_directory(regist
 
 @pytest.mark.asyncio
 async def test_an_unresolvable_source_is_a_404_not_a_scan_of_the_install():
-    with patch.object(shared, "resolve_source_root", AsyncMock(return_value=None)):
-        with pytest.raises(shared.UnresolvedSourceError):
+    with patch.object(source_access, "resolve_source_root", AsyncMock(return_value=None)):
+        with pytest.raises(source_access.UnresolvedSourceError):
             await scan_root("missing")
 
 
 @pytest.mark.asyncio
 async def test_a_missing_clone_directory_is_an_error(tmp_path):
-    with patch.object(shared, "resolve_source_root", AsyncMock(return_value=tmp_path / "gone")):
-        with pytest.raises(shared.UnresolvedSourceError):
+    with patch.object(source_access, "resolve_source_root", AsyncMock(return_value=tmp_path / "gone")):
+        with pytest.raises(source_access.UnresolvedSourceError):
             await scan_root("src-1")
 
 
@@ -217,7 +217,7 @@ def _client():
     app = FastAPI()
     app.include_router(mod.router)
     app.dependency_overrides[check_admin_permission] = lambda: True
-    app.dependency_overrides[shared.require_source_access] = lambda: None
+    app.dependency_overrides[source_access.require_source_access] = lambda: None
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -228,6 +228,6 @@ def test_a_request_without_source_id_is_a_4xx_through_the_route(route):
 
 @pytest.mark.parametrize("route", ["analyze", "high-risk", "heatmap", "summary", "file/a.py"])
 def test_a_source_with_no_checkout_is_a_404_through_the_route(route):
-    with patch.object(shared, "resolve_source_root", AsyncMock(return_value=None)):
+    with patch.object(source_access, "resolve_source_root", AsyncMock(return_value=None)):
         response = _client().get(f"/bug-prediction/{route}", params={"source_id": "missing"})
     assert response.status_code == 404

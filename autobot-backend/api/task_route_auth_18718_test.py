@@ -245,7 +245,7 @@ def real_gate(monkeypatch):
     # HUMAN_ADMIN_DEPENDENCIES binds the gate when security.human_admin loads (the stub under
     # pytest), so the shared list is rebuilt fresh against the real gate before the routers load.
     _exec_fresh(monkeypatch, "security.human_admin", "../security/human_admin.py")
-    _exec_fresh(monkeypatch, "api.codebase_analytics.task_routes", "codebase_analytics/task_routes.py")
+    _exec_fresh(monkeypatch, "utils.clear_stuck_route", "../utils/clear_stuck_route.py")
     app = FastAPI()
     for mod, rel in [
         ("api.analytics_bug_prediction", "analytics_bug_prediction.py"),

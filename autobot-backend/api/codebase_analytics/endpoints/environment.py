@@ -24,9 +24,9 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
 from autobot_shared.ssot_config import QUALITY_MODEL
 from autobot_shared.status_enums import Severity
+from code_sources.source_access import resolve_scan_root
 
 from ..analyzers import normalize_hardcode_record
-from .shared import resolve_scan_root
 
 logger = get_logger(__name__)
 

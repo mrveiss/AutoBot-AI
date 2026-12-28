@@ -77,8 +77,8 @@ async def resolve_code_index_request(source_id: "str | None", user: "dict | None
     (``require_source_id``), the caller must be allowed to use that source, and the directory is that source's
     checkout -- never a path the caller supplies, so nothing outside a registered source can be indexed.
     """
-    from api.codebase_analytics.endpoints.shared import authorize_source_access, resolve_scan_root
     from api.source_scope import require_source_id
+    from code_sources.source_access import authorize_source_access, resolve_scan_root
 
     if source_id is not None and not isinstance(source_id, str):
         raise HTTPException(status_code=422, detail="source_id must be a string")  # not a TypeError -> 500 (#22435)

@@ -24,7 +24,6 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from api.analytics_shared import NOT_A_GIT_REPOSITORY, resolve_source_git_root
 from api.analytics_shared import resolve_source_or_404 as _resolve_source_or_404
-from api.codebase_analytics.endpoints.shared import require_source_access
 from api.schemas_analytics import (
     AnalyticsEvolutionExportResponse,
     AnalyticsEvolutionPatternSnapshotResponse,
@@ -48,6 +47,7 @@ from autobot_shared.redis_client import get_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import TTL_365_DAYS
 from autobot_shared.time_utils import parse_utc_iso
+from code_sources.source_access import require_source_access
 
 logger = get_logger(__name__)
 router = APIRouter(

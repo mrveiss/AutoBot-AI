@@ -20,6 +20,7 @@ from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_h
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import parse_utc_iso
+from code_sources.source_access import resolve_scan_root
 from utils.chromadb_client import get_all_paginated
 
 from ..analyzers import normalize_hardcode_record
@@ -28,11 +29,7 @@ from ..problem_query import ProblemCategory, problem_where, select_category
 from ..run_status import with_run_state
 from ..scanner import _tasks_sync_lock, indexing_tasks
 from ..storage import get_code_collection, get_redis_connection
-from .shared import (
-    _in_memory_storage,
-    filter_problems_by_file_existence,
-    resolve_scan_root,
-)
+from .shared import _in_memory_storage, filter_problems_by_file_existence
 from .store_state import index_state, store_unavailable
 
 logger = get_logger(__name__)

@@ -26,6 +26,7 @@ from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_h
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_config import config
+from code_sources.source_access import resolve_scan_root
 from constants.ttl_constants import TTL_5_MINUTES
 from utils.io_executor import get_analytics_executor
 
@@ -34,12 +35,11 @@ from .call_graph_shaping import build_connected_nodes as _build_connected_nodes
 from .call_graph_shaping import build_orphaned_nodes as _build_orphaned_nodes
 from .call_graph_shaping import calculate_metrics as _calculate_metrics
 from .call_graph_shaping import deduplicate_edges as _deduplicate_edges
-from .shared import COMMON_THIRD_PARTY, EXCLUDED_DIRS, STDLIB_MODULES, ImportContext, resolve_scan_root
+from .shared import COMMON_THIRD_PARTY, EXCLUDED_DIRS, STDLIB_MODULES, ImportContext
 
 logger = get_logger(__name__)
 
-# Issue #711: Cache configuration for call graph
-CALL_GRAPH_CACHE_PREFIX = "codebase:call_graph:cache"
+CALL_GRAPH_CACHE_PREFIX = "codebase:call_graph:cache"  # Issue #711: call graph cache
 CALL_GRAPH_CACHE_TTL = TTL_5_MINUTES
 
 

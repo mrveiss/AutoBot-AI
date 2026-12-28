@@ -32,5 +32,5 @@ def test_the_codebase_nodes_import_no_private_name_from_codebase_analytics():
 
 
 def test_the_guard_catches_a_planted_private_import():
-    planted = "from api.codebase_analytics.endpoints.shared import _caller_owner_id, resolve_scan_root\n"
-    assert private_imports(planted) == ["api.codebase_analytics.endpoints.shared._caller_owner_id"]
+    planted = "from code_sources.source_access import _caller_owner_id, resolve_scan_root\n"
+    assert private_imports(planted) == ["code_sources.source_access._caller_owner_id"]

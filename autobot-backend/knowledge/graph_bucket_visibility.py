@@ -25,7 +25,6 @@ from typing import Any, Dict, List
 
 from knowledge.quarantine import not_quarantined
 from knowledge.search_filters import extract_user_context_from_request, filter_search_results_by_permission
-from module_connections import KNOWLEDGE_SOURCE_ACCESS, connections
 
 PUBLIC = "public"
 OWNER = "owner"
@@ -78,17 +77,16 @@ def as_fact(collection: str, record_id: str, meta: Dict[str, Any]) -> Dict[str, 
 
 
 async def _may_read_source(source_id: str, viewer: Viewer) -> bool:
-    """Whether the viewer may read code source *source_id*: the codebase-analytics source authorisation (#12358).
+    """Whether the viewer may read code source *source_id*: the code-source authorisation (#12358, #23860).
 
     Not found or not visible is False; an unreachable registry (503) propagates, so the collection reads as unreadable.
     """
     from fastapi import HTTPException  # noqa: PLC0415
 
-    authorize = connections.provider(KNOWLEDGE_SOURCE_ACCESS)
-    if authorize is None:
-        return False  # nothing can authorise the source, so nobody reads it (#23842)
+    from code_sources.source_access import authorize_source_access  # noqa: PLC0415
+
     try:
-        await authorize(source_id, {"id": viewer.user_id})
+        await authorize_source_access(source_id, {"id": viewer.user_id})
     except HTTPException as exc:
         if exc.status_code == 404:
             return False

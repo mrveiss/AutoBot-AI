@@ -1,0 +1,287 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Who may read a code source, and the checkout a source-scoped read may use (#12358, #20513, #23860)."""
+
+import os
+from pathlib import Path
+
+from fastapi import HTTPException, status
+from starlette.requests import HTTPConnection
+from starlette.websockets import WebSocket
+
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
+from autobot_shared.security.path_http import require_contained_relative_path
+from autobot_shared.security.path_validator import validate_path
+
+logger = get_logger(__name__)
+
+
+async def resolve_source_root(source_id: "str | None") -> "Path | None":
+    """Resolve the filesystem root for a given source ID.
+
+    Issue #2760: Extracted from duplicated blocks in report.py and stats.py.
+    Both endpoints contained identical 10-line blocks; this single helper
+    replaces both.
+
+    Args:
+        source_id: The source identifier to look up, or None.
+
+    Returns:
+        Path to the source clone directory, or None when the source is unknown
+        or has no clone. Raises ``RegistryUnavailable`` when the lookup itself
+        failed -- not found and lookup failed are different facts (#17982).
+    """
+    if not source_id:
+        return None
+    from code_sources.source_storage import RegistryUnavailable, get_source
+
+    try:
+        source = await get_source(source_id)
+    except RegistryUnavailable:
+        logger.error("source lookup for %s failed: the registry is unavailable", source_id)
+        raise
+    except Exception as exc:
+        # #17982: a lookup that THREW is not "no such source". This was
+        # `except Exception: logger.debug(...)` followed by `return None`, so a
+        # fault and an unknown id were the same observable and a refused scan
+        # asserted the id was unknown. Surfaced as the registry fault it is.
+        logger.error("source lookup for %s failed: %s", source_id, exc, exc_info=True)
+        raise RegistryUnavailable(f"source lookup for {source_id!r} failed") from exc
+    if source and source.clone_path:
+        return Path(source.clone_path)
+    return None
+
+
+class UnresolvedSourceError(HTTPException):
+    """A named ``source_id`` did not resolve to a checkout (#17758, #20513).
+
+    One definition of the refusal AND of its HTTP mapping: this IS the 404, so a
+    route that lets it propagate answers correctly and no route repeats a
+    ``try/except`` to translate it. Background callers catch it by type.
+    The detail never echoes the id (CWE-209).
+    """
+
+    MESSAGE = "This source has no checkout yet; index or clone it before running this analysis."
+
+    def __init__(self, source_id: "str | None") -> None:
+        super().__init__(status_code=status.HTTP_404_NOT_FOUND, detail=self.MESSAGE)
+        self.source_id = source_id
+
+
+async def resolve_scan_root(source_id: "str | None") -> Path:
+    """Resolve the filesystem root a source-scoped analytics scan must read.
+
+    Issue #12330: Several filesystem-scanning analytics endpoints accepted a
+    ``source_id`` "for API consistency" but ignored it, scanning AutoBot's own
+    project root regardless of the selected code source -- cross-project data
+    leakage. This resolves the requested source's clone path so scans are scoped
+    to the caller's project.
+
+    #20513: there is no "default source" and no AutoBot-tree fallback. A source
+    that does not resolve to a clone (deleted, no ``clone_path``, no id at all)
+    raises ``UnresolvedSourceError`` (404), because a result for AutoBot's own tree
+    served under another project's name is the leak #12330 closed.
+
+    Raises:
+        UnresolvedSourceError: ``source_id`` is empty or has no checkout.
+    """
+    source_root = await resolve_source_root(source_id)
+    # A clone_path whose directory is absent is no checkout: a scan of it would report an empty success.
+    if source_root and source_root.is_dir():
+        return source_root
+    # #17758: whenever `resolve_source_root` returns None -- a deleted source, an
+    # empty clone_path -- a background scan has no user to notice that the result
+    # describes AutoBot's tree instead of theirs.
+    raise UnresolvedSourceError(source_id)
+
+
+async def scan_path_in_source(source_id: str, path: str | None) -> str:
+    """The directory a ``/patterns/*`` scan reads: the source's root, or a sub-path of it (#20513).
+
+    ``path`` is RELATIVE to the source root and is validated to stay inside it, so a
+    client cannot point a scan at the server's own tree or any other directory. The
+    old default was the AutoBot project root, whatever source the caller had selected.
+    """
+    root = await resolve_scan_root(source_id)
+    if not path:
+        return str(root)
+    return str(require_contained_relative_path(path, root))
+
+
+async def confirm_scan_dir_in_source(source_id: str, scan_dir: str) -> str:
+    """Re-check, at execution time, that a queued scan directory still lies inside its source (#20513).
+
+    The route validated ``scan_dir`` when it queued the task; the worker runs later, and a
+    path component may have been swapped for a link since. The worker therefore resolves the
+    directory again, requires the real path to be inside the source's real root, and scans
+    that real path, so a swap after this check cannot redirect which directory is read.
+
+    Raises:
+        UnresolvedSourceError: the source no longer has a checkout.
+        ValueError: ``scan_dir`` now resolves outside the source.
+    """
+    root = (await resolve_scan_root(source_id)).resolve()
+    real = Path(scan_dir).resolve()
+    if real != root and root not in real.parents:
+        raise ValueError("The scan directory is outside the authorised source.")
+    return str(real)
+
+
+# Sentinel ownership id for an authenticated, non-service caller whose token
+# carries no derivable identity. It can never equal a real ``owner_id``, so
+# ``_is_visible`` denies another owner's PRIVATE source while still allowing
+# public/shared/unowned ones — i.e. fail-closed, rather than the see-all that a
+# bare ``None`` would grant (#12375 review item c).
+_NO_OWNER_ID = "\x00::codebase-analytics::no-owner::"
+
+
+def caller_owner_id(user: "dict | None") -> "str | None":
+    """Derive the caller's ownership identity from an auth user dict (#12358).
+
+    Mirrors how ``owner_id`` is written when a source is created (see
+    ``llc/api/sprints.py``): the user ``id``, falling back to the legacy
+    ``user_id`` key.
+
+    Only the internal service API key — which ``auth_middleware`` mints as
+    ``{"service": True}`` with no id — is trusted for unscoped access (returns
+    ``None`` → ``_is_visible`` see-all). Any *other* authenticated caller with no
+    derivable id (e.g. an SLM-minted token carrying identity only in ``sub``)
+    fails closed to ``_NO_OWNER_ID`` so admin role alone cannot expose another
+    owner's PRIVATE source (#12375 review item c).
+    """
+    if not user:
+        return None
+    caller = str(user.get("id") or user.get("user_id") or "")
+    if caller:
+        return caller
+    if user.get("service"):
+        return None
+    return _NO_OWNER_ID
+
+
+def _registry_unavailable_503() -> HTTPException:
+    """The one response for an unreadable source registry; the cause is already logged."""
+    return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Code source registry unavailable")
+
+
+async def authorize_source_access(source_id: "str | None", user: "dict | None") -> None:
+    """Enforce that ``user`` may access the code source ``source_id`` (#12358).
+
+    The codebase-analytics router is admin-gated, but an individual source can be
+    PRIVATE to a specific owner; admin role alone must not expose one admin's
+    private source to another. This reuses ``_is_visible`` — the same
+    owner/shared/public model ``list_sources`` uses — so authorization stays
+    consistent rather than inventing a parallel check.
+
+    No-op when ``source_id`` is falsy (the scan then falls back to the caller's
+    default source or the AutoBot project root). Raises 404 (never 403) on an
+    unknown or unauthorized source so cross-tenant source existence is not
+    disclosed, matching the repository's cross-tenant 404 convention.
+    """
+    if not source_id:
+        return
+    from code_sources.source_storage import RegistryUnavailable, _is_visible, get_source
+
+    try:
+        source = await get_source(source_id)
+    except RegistryUnavailable:
+        # A fault is not "no such source": answering 404 here told the caller the
+        # id was unknown when the registry could not be read (#17982).
+        raise _registry_unavailable_503() from None
+    if source is None or not _is_visible(source, caller_owner_id(user)):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Code source not found",
+        )
+
+
+async def bind_root_to_source(source_id: str, root_path: str | None) -> str:
+    """The canonical index root: ``root_path`` if it is the source's checkout or inside it, else a 404 (#20402).
+
+    Authorising ``source_id`` says nothing about ``root_path``; an indexer given any readable root would store
+    that root's files under the authorised source's keys. A missing root defaults to the source's own.
+    Containment is the canonical ``validate_path`` (symlinks, ``..``, null bytes, encoding); a refusal is the
+    same 404 ``authorize_source_access`` gives, never a 403, so it does not reveal which roots exist.
+    """
+    from code_sources.source_storage import RegistryUnavailable
+
+    try:
+        source_root = await resolve_source_root(source_id)
+    except RegistryUnavailable:
+        raise _registry_unavailable_503() from None
+    refusal = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Code source not found")
+    if source_root is None or not source_root.is_dir():  # a deleted checkout is no checkout (as resolve_scan_root)
+        raise refusal
+    base = os.path.realpath(source_root)
+    if not root_path:
+        return base
+    try:
+        return str(validate_path(os.path.join(base, root_path), allowed_roots=[base]))
+    except ValueError:
+        logger.warning("index root outside source %s refused", source_id)
+        raise refusal from None
+
+
+async def require_source_access(connection: HTTPConnection) -> None:
+    """FastAPI dependency: authorize the request's ``source_id`` against the caller.
+
+    Applied at the analytics router level (#12358) so every source-scoped
+    endpoint enforces per-source ownership on top of the admin gate. Reads
+    ``source_id`` from the path or query string; endpoints that take source_id
+    in the request body (the index and pattern-analyze endpoints) authorize it
+    inside their own handlers via ``authorize_source_access`` (#12375).
+    """
+    if isinstance(connection, WebSocket):
+        # A socket cannot present the header credential this reads (it travels as the bearer subprotocol), so
+        # it authenticates in `open_authenticated_ws` and authorizes its own source there, via `allow`.
+        return
+    from auth_middleware import get_current_user  # noqa: PLC0415
+
+    user = await get_current_user(connection)
+    source_id = connection.path_params.get("source_id") or connection.query_params.get("source_id")
+    await authorize_source_access(source_id, user)
+
+
+def resolve_git_repo_root() -> str:
+    """
+    Resolve the real git repository root robustly for dev and deployed layouts.
+
+    Issue #10730: In the deployed layout autobot-backend is a standalone rsync
+    dir under /opt/autobot, so the project root is /opt/autobot which is
+    NOT a git repo.  The actual repository lives in the sibling code_source dir.
+
+    Strategy (first match wins):
+    1. Walk up from this file looking for a directory containing `.git`.
+    2. If no git repo found walking up, look for a sibling/child ``code_source``
+       directory that itself contains ``.git`` (deployed layout).
+    3. Fall back to the canonical project root so dev checkouts keep working unchanged (#18101).
+
+    Returns:
+        str: Absolute path to the resolved project root.
+    """
+    current = Path(__file__).resolve()
+
+    # Walk up the directory tree looking for a .git entry
+    for parent in current.parents:
+        if (parent / ".git").exists():
+            logger.debug("resolve_git_repo_root: found git root via walk-up: %s", parent)
+            return str(parent)
+
+    # No .git found walking up — check for deployed-layout sibling code_source
+    # The walk exhausted all parents; the last ``parent`` is the filesystem root.
+    # Re-anchor from the canonical project root and look around it.
+    candidate = project_root()
+    for probe in (
+        candidate / "code_source",  # /opt/autobot/code_source
+        candidate.parent / "code_source",  # one level higher, just in case
+    ):
+        if (probe / ".git").exists():
+            logger.debug("resolve_git_repo_root: found git root via code_source probe: %s", probe)
+            return str(probe)
+
+    # Final fallback: the project root itself (works in dev checkout)
+    logger.debug("resolve_git_repo_root: falling back to the project root: %s", candidate)
+    return str(candidate)

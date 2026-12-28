@@ -30,6 +30,7 @@ from code_intelligence.cross_language_patterns import CrossLanguageAnalysis, Cro
 
 # Issue #208: Code Pattern Detection & Optimization
 from code_intelligence.pattern_analysis import CodePatternAnalyzer, PatternAnalysisReport
+from code_sources.source_access import resolve_scan_root
 from constants.ttl_constants import TIMEOUT_HTTP_LONG
 from utils.cancel_tokens import (
     CancelTokenSet,
@@ -66,10 +67,7 @@ from ..run_status import report_response, run_response_fields
 from ..storage import get_code_collection
 from .duplicates import _run_standard_analysis
 from .scan_responses import ScanUnavailable
-from .shared import (
-    filter_problems_by_file_existence,
-    resolve_scan_root,
-)
+from .shared import filter_problems_by_file_existence
 
 logger = get_logger(__name__)
 

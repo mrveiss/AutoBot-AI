@@ -30,8 +30,6 @@ from api.analytics_bug_prediction_scope import (
     validate_include_pattern,
 )
 from api.analytics_shared import no_data_response
-from api.codebase_analytics.endpoints.shared import require_source_access
-from api.codebase_analytics.task_routes import add_clear_stuck_route
 from api.schemas_analytics import (
     BugPredictionAnalysisResponse,
     BugPredictionAnalyzeResponse,
@@ -56,9 +54,11 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.status_enums import Severity
 from autobot_shared.subprocess_reap import kill_and_reap
+from code_sources.source_access import require_source_access
 from constants.threshold_constants import TimingConstants
 from tasks.analytics_tasks import run_bug_prediction_analysis
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
+from utils.clear_stuck_route import add_clear_stuck_route
 
 logger = get_logger(__name__)
 

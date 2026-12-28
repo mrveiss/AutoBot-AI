@@ -24,7 +24,6 @@ from api.analytics_quality_export import build_quality_export_report
 from api.analytics_quality_runtime import runtime_risk_for_source
 from api.analytics_shared import no_data_response
 from api.analytics_shared import resolve_source_root_or_404 as _resolve_source_root_or_404
-from api.codebase_analytics.endpoints.shared import authorize_source_access, require_source_access
 from api.codebase_analytics.problem_query import source_problem_metadatas
 from api.schemas_analytics import (
     AnalyticsQualityExportData,
@@ -49,6 +48,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import now_utc, parse_utc_iso
+from code_sources.source_access import authorize_source_access, require_source_access
 
 logger = get_logger(__name__)
 

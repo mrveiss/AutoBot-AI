@@ -13,7 +13,7 @@ import pytest
 
 from api import analytics_debt as mod
 from api import analytics_debt_store as store
-from api.codebase_analytics.endpoints.shared import UnresolvedSourceError
+from code_sources.source_access import UnresolvedSourceError
 from testkit.fake_redis_pipeline import FakePipeline
 
 
@@ -191,6 +191,6 @@ def test_a_foreign_private_source_cannot_be_calculated_either():
 
 
 def test_the_debt_router_carries_the_source_access_dependency():
-    from api.codebase_analytics.endpoints.shared import require_source_access
+    from code_sources.source_access import require_source_access
 
     assert any(d.dependency is require_source_access for d in mod.router.dependencies)

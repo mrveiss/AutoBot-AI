@@ -318,7 +318,7 @@ async def test_index_code_refuses_a_source_the_caller_may_not_use() -> None:
     denied = HTTPException(status_code=404, detail="Code source not found")
     with (
         patch("auth_middleware.get_current_user", AsyncMock(return_value={"username": "admin"})),
-        patch("api.codebase_analytics.endpoints.shared.authorize_source_access", AsyncMock(side_effect=denied)),
+        patch("code_sources.source_access.authorize_source_access", AsyncMock(side_effect=denied)),
     ):
         with pytest.raises(HTTPException) as exc_info:
             await index_code({"source_id": "src-private"}, {"username": "admin"})
@@ -337,8 +337,8 @@ async def test_index_code_indexes_the_sources_own_checkout_stamped_with_its_id(t
     started = MagicMock()
     with (
         patch("auth_middleware.get_current_user", AsyncMock(return_value={"username": "admin"})),
-        patch("api.codebase_analytics.endpoints.shared.authorize_source_access", AsyncMock()),
-        patch("api.codebase_analytics.endpoints.shared.resolve_scan_root", AsyncMock(return_value=checkout)),
+        patch("code_sources.source_access.authorize_source_access", AsyncMock()),
+        patch("code_sources.source_access.resolve_scan_root", AsyncMock(return_value=checkout)),
         patch("services.knowledge.task_status_manager.TaskStatusManager.create_task", AsyncMock()),
         # a free claim (None = won): with Redis enabled and no client the gate refuses by design (#22435)
         patch("api.codebase_analytics.index_dedup.claim_run", AsyncMock(return_value=None)),

@@ -18,7 +18,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from api.codebase_analytics.endpoints.shared import authorize_source_access
+from code_sources.source_access import authorize_source_access
 from code_sources.source_storage import RegistryUnavailable
 
 _DOWN = AsyncMock(side_effect=RegistryUnavailable("down"))

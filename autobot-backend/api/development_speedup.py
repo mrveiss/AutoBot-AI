@@ -18,7 +18,6 @@ from agents.development_speedup_agent import (
     analyze_codebase,
     find_duplicates,
 )
-from api.codebase_analytics.endpoints.shared import authorize_source_access
 from api.dev_speedup_analysis import ANALYSIS_TYPE_HANDLERS, VALID_ANALYSIS_TYPES, get_dev_speedup_agent
 from api.dev_speedup_templates import CODE_TEMPLATES
 from api.schemas_code import (
@@ -42,6 +41,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from code_sources.source_access import authorize_source_access
 
 router = APIRouter(dependencies=[Depends(check_admin_permission)])
 logger = get_logger(__name__)

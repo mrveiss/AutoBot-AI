@@ -91,13 +91,14 @@ class TestCallGraphResponseScopeHonesty:
     """End-to-end: the response must state exactly what it scanned."""
 
     async def test_unlimited_default_scans_every_file(self, tmp_path, monkeypatch):
-        from api.codebase_analytics.endpoints import call_graph, shared
+        from api.codebase_analytics.endpoints import call_graph
+        from code_sources import source_access
 
         root = tmp_path / "proj"
         root.mkdir()
         _write_fixture_tree(root, 5)
 
-        monkeypatch.setattr(shared, "resolve_source_root", AsyncMock(return_value=root))
+        monkeypatch.setattr(source_access, "resolve_source_root", AsyncMock(return_value=root))
         monkeypatch.setattr(call_graph, "CALL_GRAPH_MAX_FILES", None)
 
         resp = await call_graph.get_call_graph(refresh=True, source_id="demo")
@@ -108,13 +109,14 @@ class TestCallGraphResponseScopeHonesty:
         assert summary["truncated"] is False
 
     async def test_capped_scan_reports_truncation(self, tmp_path, monkeypatch):
-        from api.codebase_analytics.endpoints import call_graph, shared
+        from api.codebase_analytics.endpoints import call_graph
+        from code_sources import source_access
 
         root = tmp_path / "proj"
         root.mkdir()
         _write_fixture_tree(root, 5)
 
-        monkeypatch.setattr(shared, "resolve_source_root", AsyncMock(return_value=root))
+        monkeypatch.setattr(source_access, "resolve_source_root", AsyncMock(return_value=root))
         monkeypatch.setattr(call_graph, "CALL_GRAPH_MAX_FILES", 2)
 
         resp = await call_graph.get_call_graph(refresh=True, source_id="demo")

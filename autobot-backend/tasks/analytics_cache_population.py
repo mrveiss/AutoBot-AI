@@ -171,7 +171,7 @@ def populate_all_caches(self) -> dict:
     started = datetime.now(tz=timezone.utc).isoformat()
 
     async def _work():
-        from api.codebase_analytics.endpoints.shared import resolve_git_repo_root
+        from code_sources.source_access import resolve_git_repo_root
 
         return await _populate_all(resolve_git_repo_root(), await _sources_with_checkout())
 

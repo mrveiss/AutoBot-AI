@@ -365,8 +365,7 @@ def _create_cleanup_callback(task_id: str, key: str):
 async def _authorize_body_source(http_request: Request, source_id: str) -> None:
     """Issue #12358: the body's source_id is invisible to the router-level path/query dependency; authorize it."""
     from auth_middleware import get_current_user  # noqa: PLC0415
-
-    from .shared import authorize_source_access  # noqa: PLC0415
+    from code_sources.source_access import authorize_source_access  # noqa: PLC0415
 
     await authorize_source_access(source_id, await get_current_user(http_request))
 

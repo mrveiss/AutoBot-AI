@@ -21,7 +21,6 @@ from api.analytics_code_quality import (
     quality_recommendations,
     security_problem_filter,
 )
-from api.codebase_analytics.endpoints.shared import resolve_scan_root
 from api.schemas_analytics import (
     AnalyticsCodeCommunicationChainsResponse,
     AnalyticsCodeIndexResponse,
@@ -36,6 +35,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from code_intelligence.shared.scoring import get_grade_from_score
+from code_sources.source_access import resolve_scan_root
 from utils.chroma_paging import METADATA_PAGE_SIZE, iter_collection_pages_sync
 
 # Import shared analytics controller from analytics module

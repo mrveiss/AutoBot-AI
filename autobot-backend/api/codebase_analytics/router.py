@@ -9,6 +9,7 @@ Main router combining all codebase analytics endpoints
 from fastapi import APIRouter, Depends
 
 from auth_middleware import check_admin_permission
+from code_sources.source_access import require_source_access  # Issue #12358: per-source authz
 
 # Issue #244: Cross-Language Pattern Detector
 # Issue #208: Code Pattern Detection & Optimization
@@ -36,7 +37,6 @@ from .endpoints import (
     sources,
     stats,
 )
-from .endpoints.shared import require_source_access  # Issue #12358: per-source authz
 
 # Create main router — prefix provided by analytics_routers.py registry (#1027)
 # Issue #12358: check_admin_permission gates the router; require_source_access adds

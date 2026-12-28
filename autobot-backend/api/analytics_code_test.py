@@ -56,8 +56,8 @@ def test_the_quality_score_route_requires_a_source():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from api.codebase_analytics.endpoints.shared import require_source_access
     from auth_middleware import check_admin_permission
+    from code_sources.source_access import require_source_access
 
     app = FastAPI()
     app.include_router(mod.router)
@@ -74,7 +74,7 @@ def test_an_unresolvable_source_is_a_404_for_the_quality_score():
 
     import pytest
 
-    from api.codebase_analytics.endpoints.shared import UnresolvedSourceError
+    from code_sources.source_access import UnresolvedSourceError
 
     with patch.object(mod, "resolve_scan_root", new=AsyncMock(side_effect=UnresolvedSourceError("src-x"))):
         with pytest.raises(UnresolvedSourceError) as exc:

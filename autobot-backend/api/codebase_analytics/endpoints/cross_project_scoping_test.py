@@ -37,7 +37,7 @@ class TestResolveScanRoot:
 
     async def test_scopes_to_requested_source(self, tmp_path):
         """Different source_ids resolve to their own clone paths (no shared root)."""
-        from api.codebase_analytics.endpoints import shared
+        from code_sources import source_access
 
         root_a = tmp_path / "proj_a"
         root_b = tmp_path / "proj_b"
@@ -47,9 +47,9 @@ class TestResolveScanRoot:
         async def fake_resolve(source_id):
             return {"A": root_a, "B": root_b}.get(source_id)
 
-        with patch.object(shared, "resolve_source_root", side_effect=fake_resolve):
-            resolved_a = await shared.resolve_scan_root("A")
-            resolved_b = await shared.resolve_scan_root("B")
+        with patch.object(source_access, "resolve_source_root", side_effect=fake_resolve):
+            resolved_a = await source_access.resolve_scan_root("A")
+            resolved_b = await source_access.resolve_scan_root("B")
 
         assert resolved_a == root_a
         assert resolved_b == root_b
@@ -58,11 +58,11 @@ class TestResolveScanRoot:
     @pytest.mark.parametrize("source_id", ["ghost", None, ""])
     async def test_unresolved_source_is_a_404_never_autobots_tree(self, source_id):
         """#20513: no clone for the source -> UnresolvedSourceError (404), not AutoBot's own root."""
-        from api.codebase_analytics.endpoints import shared
+        from code_sources import source_access
 
-        with patch.object(shared, "resolve_source_root", AsyncMock(return_value=None)):
-            with pytest.raises(shared.UnresolvedSourceError) as caught:
-                await shared.resolve_scan_root(source_id)
+        with patch.object(source_access, "resolve_source_root", AsyncMock(return_value=None)):
+            with pytest.raises(source_access.UnresolvedSourceError) as caught:
+                await source_access.resolve_scan_root(source_id)
 
         assert caught.value.status_code == 404
         assert "no checkout" in caught.value.detail
@@ -70,7 +70,7 @@ class TestResolveScanRoot:
 
     async def test_no_default_source_is_resolved_when_source_id_missing(self, tmp_path):
         """#20513: a missing source_id never resolves to some other (e.g. most recently indexed) source."""
-        from api.codebase_analytics.endpoints import shared
+        from code_sources import source_access
 
         default_root = tmp_path / "default_proj"
         default_root.mkdir()
@@ -78,35 +78,36 @@ class TestResolveScanRoot:
         async def fake_resolve(source_id):
             return default_root if source_id == "DEFAULT" else None
 
-        with patch.object(shared, "resolve_source_root", side_effect=fake_resolve):
-            with pytest.raises(shared.UnresolvedSourceError):
-                await shared.resolve_scan_root(None)
+        with patch.object(source_access, "resolve_source_root", side_effect=fake_resolve):
+            with pytest.raises(source_access.UnresolvedSourceError):
+                await source_access.resolve_scan_root(None)
 
     def test_the_refusal_answers_404_on_any_route_that_lets_it_propagate(self):
         """One mapping, no per-route try/except: the error IS the 404 (#20513), message without the id."""
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
 
-        from api.codebase_analytics.endpoints import shared
+        from code_sources import source_access
 
         app = FastAPI()
 
         @app.get("/probe")
         async def probe(source_id: str):
-            return {"root": str(await shared.resolve_scan_root(source_id))}
+            return {"root": str(await source_access.resolve_scan_root(source_id))}
 
-        with patch.object(shared, "resolve_source_root", AsyncMock(return_value=None)):
+        with patch.object(source_access, "resolve_source_root", AsyncMock(return_value=None)):
             response = TestClient(app).get("/probe", params={"source_id": "ghost"})
 
         assert response.status_code == 404
-        assert response.json() == {"detail": shared.UnresolvedSourceError.MESSAGE}
+        assert response.json() == {"detail": source_access.UnresolvedSourceError.MESSAGE}
 
 
 class TestCallGraphIsolation:
     """End-to-end: the call graph returned for A must not contain B's code."""
 
     async def test_call_graph_scoped_to_source(self, tmp_path):
-        from api.codebase_analytics.endpoints import call_graph, shared
+        from api.codebase_analytics.endpoints import call_graph
+        from code_sources import source_access
 
         root_a = tmp_path / "proj_a"
         root_b = tmp_path / "proj_b"
@@ -120,7 +121,7 @@ class TestCallGraphIsolation:
 
         # Scope resolution to our temp sources; cache writes are best-effort and
         # swallowed if Redis is unavailable, so no Redis is required.
-        with patch.object(shared, "resolve_source_root", side_effect=fake_resolve):
+        with patch.object(source_access, "resolve_source_root", side_effect=fake_resolve):
             resp_a = await call_graph.get_call_graph(refresh=True, source_id="A")
             resp_b = await call_graph.get_call_graph(refresh=True, source_id="B")
 
@@ -258,7 +259,8 @@ class TestEnvironmentCacheScoping:
 
     async def test_scan_root_resolves_the_named_source_never_a_default(self, tmp_path):
         """#20513: the env scan root is the NAMED source's root; no other source is consulted."""
-        from api.codebase_analytics.endpoints import environment, shared
+        from api.codebase_analytics.endpoints import environment
+        from code_sources import source_access
 
         named_root = tmp_path / "named_proj"
         named_root.mkdir()
@@ -266,7 +268,7 @@ class TestEnvironmentCacheScoping:
         async def fake_resolve_source_root(source_id):
             return named_root if source_id == "NAMED" else None
 
-        with patch.object(shared, "resolve_source_root", side_effect=fake_resolve_source_root):
+        with patch.object(source_access, "resolve_source_root", side_effect=fake_resolve_source_root):
             resolved = await environment._resolve_env_scan_root("NAMED")
 
         assert resolved == str(named_root)
@@ -275,7 +277,8 @@ class TestEnvironmentCacheScoping:
         """A real, resolvable source_id resolves identically whether via
         resolve_source_root directly (pre-fix) or via resolve_scan_root
         (post-fix). An UNRESOLVABLE source is a 404 (#20513), not a fallback root."""
-        from api.codebase_analytics.endpoints import environment, shared
+        from api.codebase_analytics.endpoints import environment
+        from code_sources import source_access
 
         root_a = tmp_path / "proj_a"
         root_a.mkdir()
@@ -283,7 +286,7 @@ class TestEnvironmentCacheScoping:
         async def fake_resolve_source_root(source_id):
             return root_a if source_id == "A" else None
 
-        with patch.object(shared, "resolve_source_root", side_effect=fake_resolve_source_root):
+        with patch.object(source_access, "resolve_source_root", side_effect=fake_resolve_source_root):
             resolved = await environment._resolve_env_scan_root("A")
 
         assert resolved == str(root_a)

@@ -40,7 +40,7 @@ class TestListCandidates:
         monkeypatch.setattr(detector, "CODE_SOURCES_BASE", tmp_path)
         orphan_dir = tmp_path / "orphan-id"
         orphan_dir.mkdir()
-        (orphan_dir / "file.txt").write_bytes(b"x" * 100)  # noqa: async_blocking_io  # noqa: async_blocking_io
+        (orphan_dir / "file.txt").write_bytes(b"x" * 100)  # noqa: async_blocking_io
         _age_dir(orphan_dir, hours_old=48)
         monkeypatch.setenv("AUTOBOT_ORPHAN_GRACE_HOURS", "24")
 

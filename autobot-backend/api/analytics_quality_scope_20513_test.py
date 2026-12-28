@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from api import analytics_quality as mod
-from api.codebase_analytics.endpoints import shared
+from code_sources import source_access
 from tests.fixtures.paged_collection import PagedCollection
 
 #: Not about one source: the remediation loop's own history (written with no source).
@@ -30,7 +30,7 @@ def _client(real_access: bool = False):
     app.include_router(mod.router)
     app.dependency_overrides[check_admin_permission] = lambda: True
     if not real_access:
-        app.dependency_overrides[shared.require_source_access] = lambda: None
+        app.dependency_overrides[source_access.require_source_access] = lambda: None
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -52,7 +52,7 @@ def test_a_request_without_source_id_is_a_422(route):
 
 @pytest.mark.parametrize("route", [*_SCOPED_READS, "drill-down/complexity"])
 def test_a_source_with_no_checkout_is_a_404(route):
-    with patch.object(shared, "resolve_source_root", AsyncMock(return_value=None)):
+    with patch.object(source_access, "resolve_source_root", AsyncMock(return_value=None)):
         assert _client().get(f"/{route}", params={"source_id": "missing"}).status_code == 404
 
 
@@ -64,7 +64,7 @@ def test_a_foreign_private_source_is_a_404_with_access_enforcement_left_real(rou
     with (
         patch("auth_middleware.get_current_user", AsyncMock(return_value={"id": "mallory"})),
         patch("code_sources.source_storage.get_source", AsyncMock(return_value=private)),
-        patch.object(shared, "resolve_source_root", AsyncMock(return_value=tmp_path)),
+        patch.object(source_access, "resolve_source_root", AsyncMock(return_value=tmp_path)),
     ):
         assert _client(real_access=True).get(f"/{route}", params={"source_id": "x"}).status_code == 404
 

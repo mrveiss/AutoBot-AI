@@ -56,8 +56,8 @@ def _client():
     from fastapi.testclient import TestClient
 
     import api.code_intelligence as mod
-    from api.codebase_analytics.endpoints.shared import require_source_access
     from auth_middleware import check_admin_permission
+    from code_sources.source_access import require_source_access
 
     app = FastAPI()
     app.include_router(mod.router, prefix=_PREFIX)
@@ -69,7 +69,7 @@ def _client():
 @pytest.mark.parametrize("route,key,schema", _ROUTES, ids=[r[0] for r in _ROUTES])
 def test_each_source_reports_its_own_id_and_only_its_own_file(route, key, schema, tmp_path):
     import api.code_intelligence as mod
-    from api.codebase_analytics.endpoints import shared
+    from code_sources import source_access
 
     client = _client()
     for source_id, filename in (("src-a", "only_in_a.py"), ("src-b", "only_in_b.py")):
@@ -77,7 +77,7 @@ def test_each_source_reports_its_own_id_and_only_its_own_file(route, key, schema
         root.mkdir()
         (root / filename).write_text(_SOURCE_FILE, encoding="utf-8")
         with (
-            patch.object(shared, "resolve_source_root", AsyncMock(return_value=root)),
+            patch.object(source_access, "resolve_source_root", AsyncMock(return_value=root)),
             patch.object(mod, "SecurityAnalyzer", SecurityAnalyzer),
             patch.object(mod, "PerformanceAnalyzer", PerformanceAnalyzer),
             patch.object(mod, "RedisOptimizer", RedisOptimizer),

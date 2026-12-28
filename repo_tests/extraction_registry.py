@@ -296,7 +296,7 @@ REGISTRY: tuple[Extraction, ...] = (
     Extraction(
         "source-root resolution",
         ("#2760", "#17982"),
-        "autobot-backend/api/codebase_analytics/endpoints/shared.py",
+        "autobot-backend/code_sources/source_access.py",
         "resolve_source_root",
         GUARDED,
         inlines_source_root,

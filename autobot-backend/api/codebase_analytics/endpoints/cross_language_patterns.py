@@ -23,8 +23,7 @@ from api.source_scope import SourceIdQuery, require_source_id
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from code_intelligence.cross_language_patterns import CrossLanguagePatternDetector
-
-from .shared import resolve_scan_root
+from code_sources.source_access import resolve_scan_root
 
 logger = get_logger(__name__)
 

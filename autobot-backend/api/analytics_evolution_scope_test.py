@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from api import analytics_evolution as mod
-from api.codebase_analytics.endpoints import shared
 from api.schemas_analytics import EvolutionQualitySnapshot, PatternSnapshot
 from autobot_shared.isolated_git import make_repo
+from code_sources import source_access
 
 _SNAPSHOT = {
     "timestamp": "2026-11-22T10:00:00+00:00",
@@ -107,7 +107,7 @@ def _client(real_access: bool = False):
     app.include_router(mod.router)
     app.dependency_overrides[check_admin_permission] = lambda: True
     if not real_access:
-        app.dependency_overrides[shared.require_source_access] = lambda: None
+        app.dependency_overrides[source_access.require_source_access] = lambda: None
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -124,7 +124,7 @@ def test_the_write_routes_require_a_source_too():
 
 @pytest.mark.parametrize("route", ["timeline", "patterns", "trends", "summary", "export"])
 def test_a_source_with_no_checkout_is_a_404(route):
-    with patch.object(shared, "resolve_source_root", AsyncMock(return_value=None)):
+    with patch.object(source_access, "resolve_source_root", AsyncMock(return_value=None)):
         assert _client().get(f"/{route}", params={"source_id": "missing"}).status_code == 404
 
 
@@ -134,7 +134,7 @@ def test_analyze_mines_the_sources_checkout_and_nothing_else(tmp_path):
     miner = MagicMock()
     miner.return_value.analyze_evolution.return_value = {"commits_analyzed": 1}
     with (
-        patch.object(shared, "resolve_source_root", AsyncMock(return_value=clone)),
+        patch.object(source_access, "resolve_source_root", AsyncMock(return_value=clone)),
         patch("code_intelligence.code_evolution_miner.CodeEvolutionMiner", miner),
         patch.object(mod, "_store_pattern_snapshots", AsyncMock()),
     ):
@@ -144,7 +144,7 @@ def test_analyze_mines_the_sources_checkout_and_nothing_else(tmp_path):
 
 
 def test_analyze_refuses_a_checkout_that_is_not_a_git_repository(tmp_path):
-    with patch.object(shared, "resolve_source_root", AsyncMock(return_value=tmp_path)):
+    with patch.object(source_access, "resolve_source_root", AsyncMock(return_value=tmp_path)):
         body = _client().post("/analyze", params={"source_id": "src-1"}, json={}).json()
     assert body["status"] == "error"
 
@@ -159,7 +159,7 @@ def _snapshot(ts="2026-01-01T00:00:00+00:00"):
 def test_source_a_writes_and_source_b_reads_nothing_through_the_routes(tmp_path):
     fake = _FakeRedis()
     with (
-        patch.object(shared, "resolve_source_root", AsyncMock(return_value=tmp_path)),
+        patch.object(source_access, "resolve_source_root", AsyncMock(return_value=tmp_path)),
         patch.object(mod, "get_evolution_redis", return_value=fake),
     ):
         client = _client()
@@ -184,7 +184,7 @@ def test_a_foreign_private_source_is_a_404_with_access_enforcement_left_real(rou
     with (
         patch("auth_middleware.get_current_user", AsyncMock(return_value={"id": "mallory"})),
         patch("code_sources.source_storage.get_source", AsyncMock(return_value=_private_source())),
-        patch.object(shared, "resolve_source_root", AsyncMock(return_value=tmp_path)),
+        patch.object(source_access, "resolve_source_root", AsyncMock(return_value=tmp_path)),
         patch.object(mod, "get_evolution_redis", return_value=None),
     ):
         response = _client(real_access=True).get(f"/{route}", params={"source_id": "x"})
@@ -195,7 +195,7 @@ def test_the_same_requests_succeed_for_the_owner(tmp_path):
     with (
         patch("auth_middleware.get_current_user", AsyncMock(return_value={"id": "alice"})),
         patch("code_sources.source_storage.get_source", AsyncMock(return_value=_private_source())),
-        patch.object(shared, "resolve_source_root", AsyncMock(return_value=tmp_path)),
+        patch.object(source_access, "resolve_source_root", AsyncMock(return_value=tmp_path)),
         patch.object(mod, "get_evolution_redis", return_value=None),
     ):
         client = _client(real_access=True)
@@ -206,7 +206,7 @@ def test_a_foreign_source_cannot_be_written_or_mined_either(tmp_path):
     with (
         patch("auth_middleware.get_current_user", AsyncMock(return_value={"id": "mallory"})),
         patch("code_sources.source_storage.get_source", AsyncMock(return_value=_private_source())),
-        patch.object(shared, "resolve_source_root", AsyncMock(return_value=tmp_path)),
+        patch.object(source_access, "resolve_source_root", AsyncMock(return_value=tmp_path)),
     ):
         client = _client(real_access=True)
         assert client.post("/snapshot", params={"source_id": "x"}, json=_snapshot()).status_code == 404
@@ -218,6 +218,6 @@ def test_a_git_directory_that_is_a_link_is_refused(tmp_path):
     (elsewhere / ".git").mkdir(parents=True)
     clone.mkdir()
     (clone / ".git").symlink_to(elsewhere / ".git", target_is_directory=True)
-    with patch.object(shared, "resolve_source_root", AsyncMock(return_value=clone)):
+    with patch.object(source_access, "resolve_source_root", AsyncMock(return_value=clone)):
         body = _client().post("/analyze", params={"source_id": "src-1"}, json={}).json()
     assert body["status"] == "error"

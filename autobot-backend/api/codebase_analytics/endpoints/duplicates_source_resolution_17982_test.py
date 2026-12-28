@@ -5,7 +5,7 @@
 """The duplicate scan refuses an unresolvable source instead of scanning AutoBot (#17982).
 
 `duplicates.py` carried a private copy of the source-resolution block that
-`shared.resolve_source_root` was extracted for (#2760, which converted
+`source_access.resolve_source_root` was extracted for (#2760, which converted
 report.py and stats.py and missed this one). The copy swallowed every failure
 into `logger.debug` and carried on against AutoBot's own tree, so three
 distinct states -- source absent, empty clone_path, lookup raised -- all
@@ -25,7 +25,7 @@ from unittest.mock import patch
 
 import pytest
 
-from api.codebase_analytics.endpoints.shared import UnresolvedSourceError, resolve_scan_root
+from code_sources.source_access import UnresolvedSourceError, resolve_scan_root
 from code_sources.source_storage import RegistryUnavailable
 
 
@@ -85,7 +85,7 @@ def test_duplicates_has_no_private_source_resolution_left():
     source = inspect.getsource(duplicates)
     assert "Could not resolve clone_path" not in source, (
         "the private resolution block is back in duplicates.py -- use "
-        "shared.resolve_scan_root(source_id) (#17982, #2760)"
+        "source_access.resolve_scan_root(source_id) (#17982, #2760)"
     )
     assert "resolve_scan_root" in source, "duplicates.py no longer calls the canonical resolver"
 
@@ -104,9 +104,10 @@ def _swallowing_lookups() -> list[str]:
     import ast
 
     lookups = {"get_source", "resolve_source_root", "resolve_scan_root"}
-    root = Path(__file__).resolve().parents[1]
+    package = Path(__file__).resolve().parents[1]
+    roots = (package, package.parents[1] / "code_sources")  # the resolvers live in the base package (#23860)
     found = []
-    for path in sorted(root.rglob("*.py")):
+    for root, path in ((root, path) for root in roots for path in sorted(root.rglob("*.py"))):
         if path.name.endswith("_test.py"):
             continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -138,7 +139,7 @@ def test_no_source_lookup_is_swallowed_into_a_fallback_anywhere_in_the_package()
     assert not offenders, (
         "a source lookup is wrapped in a handler that does not re-raise -- a fault becomes "
         f"'no such source' and the scan falls back to AutoBot's own tree: {offenders}. "
-        "Call shared.resolve_scan_root(source_id, strict=True) instead."
+        "Call source_access.resolve_scan_root(source_id, strict=True) instead."
     )
 
 

@@ -27,6 +27,7 @@ from autobot_shared.paths import scrubbed_git_env
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.security.safe_response import safe_error_reason
 from autobot_shared.subprocess_reap import kill_and_reap
+from code_sources.source_access import caller_owner_id
 from code_sources.source_models import (
     CodeSource,
     CodeSourceCreateRequest,
@@ -41,7 +42,6 @@ from security.secrets_store_errors import SecretsStoreUnavailable
 
 from .. import source_service
 from ..index_dedup import CONTENDED
-from .shared import caller_owner_id
 
 logger = get_logger(__name__)
 

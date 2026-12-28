@@ -14,7 +14,6 @@ from typing import Dict, List, Set
 import aiofiles
 from fastapi import APIRouter, Depends
 
-from api.codebase_analytics.task_routes import add_clear_stuck_route
 from api.source_scope import (
     SourceIdQuery,
     cached_task_result,
@@ -25,13 +24,15 @@ from auth_middleware import get_current_user
 from autobot_shared.code_graph import import_from_targets, module_path_from_rel_path
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from code_sources.source_access import resolve_scan_root
 from tasks.analytics_tasks import run_dependency_analysis
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
 from utils.chromadb_client import get_all_paginated
+from utils.clear_stuck_route import add_clear_stuck_route
 
 from ..run_status import with_run_state
 from ..storage import get_code_collection
-from .shared import COMMON_THIRD_PARTY, EXCLUDED_DIRS, STDLIB_MODULES, resolve_scan_root
+from .shared import COMMON_THIRD_PARTY, EXCLUDED_DIRS, STDLIB_MODULES
 
 logger = get_logger(__name__)
 

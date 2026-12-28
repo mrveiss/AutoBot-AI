@@ -16,9 +16,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.codebase_analytics.endpoints import ownership
-from api.codebase_analytics.endpoints.shared import require_source_access
 from api.codebase_analytics.router import router as analytics_router
 from auth_middleware import check_admin_permission
+from code_sources.source_access import require_source_access
 from code_sources.source_storage import RegistryUnavailable
 
 

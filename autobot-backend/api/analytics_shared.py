@@ -28,7 +28,7 @@ async def resolve_source_or_404(source_id: str | None) -> None:
         return
     from fastapi import HTTPException
 
-    from api.codebase_analytics.endpoints.shared import resolve_source_root
+    from code_sources.source_access import resolve_source_root
 
     source_root = await resolve_source_root(source_id)
     if source_root is None:
@@ -82,7 +82,7 @@ def _git_resolves_to(checkout: Path, git_dir: Path) -> bool:
 
 async def resolve_source_git_root(source_id: str) -> Path | None:
     """The selected source's checkout when `git_root_of` accepts it, else None (#20513)."""
-    from api.codebase_analytics.endpoints.shared import resolve_scan_root
+    from code_sources.source_access import resolve_scan_root
 
     return await asyncio.to_thread(git_root_of, await resolve_scan_root(source_id))
 
@@ -134,7 +134,7 @@ async def resolve_source_root_or_404(source_id: str | None) -> Path | None:
         return None
     from fastapi import HTTPException
 
-    from api.codebase_analytics.endpoints.shared import resolve_source_root
+    from code_sources.source_access import resolve_source_root
 
     source_root = await resolve_source_root(source_id)
     if source_root is None:

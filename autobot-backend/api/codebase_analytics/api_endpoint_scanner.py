@@ -20,8 +20,8 @@ from api.codebase_analytics.comment_blanking import blank_comments
 from autobot_shared.api_routing import router_prefixes as _routing
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.testfile_names import is_test_filename
+from code_sources.source_access import resolve_git_repo_root
 
-from .endpoints.shared import resolve_git_repo_root
 from .models import (
     APIEndpointAnalysis,
     APIEndpointItem,

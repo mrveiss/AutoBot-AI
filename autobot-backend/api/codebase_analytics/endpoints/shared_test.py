@@ -22,6 +22,7 @@ from api import code_search as mod
 from api.codebase_analytics.endpoints import shared
 from api.codebase_analytics.endpoints import sources as sources_ep
 from api.schemas_code import CodeAnalyticsRequest, CodeSearchIndexRequest
+from code_sources import source_access
 
 
 class TestTriggerAutoIndexIfUnindexed:
@@ -92,7 +93,7 @@ def source_root(tmp_path: Path):
     root = tmp_path / "source-a"
     (root / "pkg").mkdir(parents=True)
     (tmp_path / "source-b").mkdir()
-    with patch.object(shared, "resolve_source_root", AsyncMock(return_value=root)):
+    with patch.object(source_access, "resolve_source_root", AsyncMock(return_value=root)):
         yield root
 
 
@@ -100,7 +101,7 @@ def source_root(tmp_path: Path):
 async def test_20402_a_root_outside_the_source_is_refused_with_the_not_found_404(source_root: Path) -> None:
     for outside in (source_root.parent / "source-b", source_root.parent, "/etc"):
         with pytest.raises(HTTPException) as refused:
-            await shared.bind_root_to_source("src-a", str(outside))
+            await source_access.bind_root_to_source("src-a", str(outside))
         assert refused.value.status_code == 404
         assert refused.value.detail == "Code source not found"
 
@@ -108,10 +109,10 @@ async def test_20402_a_root_outside_the_source_is_refused_with_the_not_found_404
 @pytest.mark.asyncio
 async def test_20402_the_source_root_and_a_subdirectory_of_it_are_accepted(source_root: Path) -> None:
     real = os.path.realpath(source_root)
-    assert await shared.bind_root_to_source("src-a", str(source_root)) == real
-    assert await shared.bind_root_to_source("src-a", str(source_root / "pkg")) == os.path.join(real, "pkg")
-    assert await shared.bind_root_to_source("src-a", "pkg") == os.path.join(real, "pkg")
-    assert await shared.bind_root_to_source("src-a", "") == real  # no root: the source's own
+    assert await source_access.bind_root_to_source("src-a", str(source_root)) == real
+    assert await source_access.bind_root_to_source("src-a", str(source_root / "pkg")) == os.path.join(real, "pkg")
+    assert await source_access.bind_root_to_source("src-a", "pkg") == os.path.join(real, "pkg")
+    assert await source_access.bind_root_to_source("src-a", "") == real  # no root: the source's own
 
 
 @pytest.mark.asyncio
@@ -121,25 +122,25 @@ async def test_20402_a_dotdot_or_symlink_escape_is_refused(source_root: Path) ->
     sibling_prefix.mkdir()
     for escape in (f"{source_root}/pkg/../../source-b", f"{source_root}/link", "../source-b", str(sibling_prefix)):
         with pytest.raises(HTTPException) as refused:
-            await shared.bind_root_to_source("src-a", escape)
+            await source_access.bind_root_to_source("src-a", escape)
         assert refused.value.status_code == 404
 
 
 @pytest.mark.asyncio
 async def test_20402_a_source_without_a_checkout_is_the_same_404() -> None:
-    with patch.object(shared, "resolve_source_root", AsyncMock(return_value=None)):
+    with patch.object(source_access, "resolve_source_root", AsyncMock(return_value=None)):
         with pytest.raises(HTTPException) as refused:
-            await shared.bind_root_to_source("src-a", "/p")
+            await source_access.bind_root_to_source("src-a", "/p")
     assert refused.value.status_code == 404
 
 
 @pytest.mark.asyncio
 async def test_20402_a_source_whose_checkout_directory_is_gone_is_the_same_404(tmp_path: Path) -> None:
     gone = tmp_path / "deleted-checkout"
-    with patch.object(shared, "resolve_source_root", AsyncMock(return_value=gone)):
+    with patch.object(source_access, "resolve_source_root", AsyncMock(return_value=gone)):
         for root in ("", str(gone), "pkg"):
             with pytest.raises(HTTPException) as refused:
-                await shared.bind_root_to_source("src-a", root)
+                await source_access.bind_root_to_source("src-a", root)
             assert refused.value.status_code == 404
             assert refused.value.detail == "Code source not found"
 
@@ -148,7 +149,7 @@ async def test_20402_a_source_whose_checkout_directory_is_gone_is_the_same_404(t
 async def test_20402_a_null_byte_root_is_the_404_not_a_500(source_root: Path) -> None:
     for evil in ("pkg\x00/../../source-b", f"{source_root}\x00"):
         with pytest.raises(HTTPException) as refused:
-            await shared.bind_root_to_source("src-a", evil)
+            await source_access.bind_root_to_source("src-a", evil)
         assert refused.value.status_code == 404
 
 
@@ -156,9 +157,9 @@ async def test_20402_a_null_byte_root_is_the_404_not_a_500(source_root: Path) ->
 async def test_20402_a_registry_fault_is_a_503_not_a_404() -> None:
     from code_sources.source_storage import RegistryUnavailable
 
-    with patch.object(shared, "resolve_source_root", AsyncMock(side_effect=RegistryUnavailable("down"))):
+    with patch.object(source_access, "resolve_source_root", AsyncMock(side_effect=RegistryUnavailable("down"))):
         with pytest.raises(HTTPException) as refused:
-            await shared.bind_root_to_source("src-a", "pkg")
+            await source_access.bind_root_to_source("src-a", "pkg")
     assert refused.value.status_code == 503
 
 

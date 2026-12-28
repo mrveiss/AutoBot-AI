@@ -23,14 +23,14 @@ import pytest
 
 
 def _make_shared_mock(return_path=None):
-    """Build a fake api.codebase_analytics.endpoints.shared module."""
+    """Build a fake code_sources.source_access module."""
 
     async def fake_resolve(source_id):
         if source_id is None:
             return None
         return return_path
 
-    mod = types.ModuleType("api.codebase_analytics.endpoints.shared")
+    mod = types.ModuleType("code_sources.source_access")
     mod.resolve_source_root = fake_resolve
     return mod
 
@@ -174,7 +174,7 @@ class TestSourceIdGuardLogic:
         from fastapi import HTTPException
 
         fake_mod = _make_shared_mock(return_path=None)
-        with patch.dict(sys.modules, {"api.codebase_analytics.endpoints.shared": fake_mod}):
+        with patch.dict(sys.modules, {"code_sources.source_access": fake_mod}):
             from api.analytics_evolution import _resolve_source_or_404
 
             with pytest.raises(HTTPException) as exc_info:
@@ -185,7 +185,7 @@ class TestSourceIdGuardLogic:
     async def test_valid_source_id_does_not_raise(self):
         """_resolve_source_or_404 with valid source_id should return without raising."""
         fake_mod = _make_shared_mock(return_path=Path("/repos/evolution-project"))
-        with patch.dict(sys.modules, {"api.codebase_analytics.endpoints.shared": fake_mod}):
+        with patch.dict(sys.modules, {"code_sources.source_access": fake_mod}):
             from api.analytics_evolution import _resolve_source_or_404
 
             await _resolve_source_or_404("valid-id")

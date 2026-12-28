@@ -17,9 +17,9 @@ from typing import Any
 
 from fastapi import Depends
 
-from api.codebase_analytics.endpoints.shared import require_source_access
 from api.schemas_analytics import CodeAnalysisRequest
 from api.source_scope import require_source_id
+from code_sources.source_access import require_source_access
 
 #: Route-level guard for every route that reads or fills a source's cache entry.
 SOURCE_SCOPED = [Depends(require_source_access)]

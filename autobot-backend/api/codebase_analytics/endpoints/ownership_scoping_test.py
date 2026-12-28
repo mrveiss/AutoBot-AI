@@ -33,8 +33,8 @@ import logging
 import pytest
 
 import api.codebase_analytics.endpoints.ownership as own_mod
-from api.codebase_analytics.endpoints import shared
 from autobot_shared.isolated_git import make_repo
+from code_sources import source_access
 
 
 @pytest.fixture
@@ -62,7 +62,7 @@ class TestValidationUsesTheResolvedScanRoot:
         async def _resolve(source_id):
             return clone
 
-        monkeypatch.setattr(shared, "resolve_scan_root", _resolve)
+        monkeypatch.setattr(source_access, "resolve_scan_root", _resolve)
         monkeypatch.setattr(own_mod, "_validate_path_security", _capture)
         monkeypatch.setattr(own_mod, "_check_ownership_cache", _none_cache)
         monkeypatch.setattr(own_mod, "_get_ownership_analyzer", lambda: None)
@@ -99,7 +99,7 @@ class TestAGitfileCheckoutIsRejected:
         async def _resolve(source_id):
             return checkout
 
-        monkeypatch.setattr(shared, "resolve_scan_root", _resolve)
+        monkeypatch.setattr(source_access, "resolve_scan_root", _resolve)
         monkeypatch.setattr(own_mod, "_check_ownership_cache", _none_cache)
         monkeypatch.setattr(own_mod, "_get_ownership_analyzer", lambda: pytest.fail("analyzer reached"))
         kwargs = {"path": None, "source_id": "abc123"}
@@ -121,7 +121,7 @@ class TestAWarmCacheDoesNotBypassTheRejection:
         async def _resolve(source_id):
             return gitfile_checkout
 
-        monkeypatch.setattr(shared, "resolve_scan_root", _resolve)
+        monkeypatch.setattr(source_access, "resolve_scan_root", _resolve)
         warm = {"abc123": {"expertise_scores": [{"x": 1}], "knowledge_gaps": [{"y": 1}]}}
         monkeypatch.setattr(own_mod, "_ownership_analysis_cache", warm)
         with pytest.raises(HTTPException) as exc:
@@ -144,7 +144,7 @@ class TestSiblingEndpointsAreScopedToo:
             assert source_id == "abc123", "the requested source must reach the resolver"
             return clone
 
-        monkeypatch.setattr(shared, "resolve_scan_root", _resolve)
+        monkeypatch.setattr(source_access, "resolve_scan_root", _resolve)
         monkeypatch.setattr(own_mod, "_validate_path_security", lambda p, r: captured.update(root=r))
         monkeypatch.setattr(own_mod, "_get_ownership_analyzer", lambda: None)
         monkeypatch.setattr(own_mod, "_check_ownership_cache", _none_cache)

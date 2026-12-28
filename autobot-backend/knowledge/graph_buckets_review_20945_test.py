@@ -10,6 +10,7 @@ import pytest
 from fastapi import HTTPException
 
 from api.knowledge_graph_facts import visible_facts_page
+from code_sources.source_models import CodeSource
 from knowledge.graph_buckets import build_bucket_sections, section_for
 from knowledge.graph_limits import SCAN_BATCH
 from knowledge.root_read import AdminReadLedger
@@ -133,7 +134,7 @@ async def test_code_records_of_a_source_the_viewer_may_not_read_are_withheld():
             ]
         }
     )
-    with patch("api.codebase_analytics.endpoints.shared.authorize_source_access", new=AsyncMock(side_effect=authorize)):
+    with patch("code_sources.source_access.authorize_source_access", new=AsyncMock(side_effect=authorize)):
         built = await build_bucket_sections(client, viewer(admin=True), manager())
     ids = {n["id"] for n in built["nodes"] if n["type"] == "bucket_record"}
     assert ids == {f"bucket:code_patterns:{i}" for i in ("own", "legacy", "open")}
@@ -145,10 +146,25 @@ async def test_an_unavailable_source_registry_makes_the_collection_unreadable_no
         raise HTTPException(status_code=503, detail="registry unavailable")
 
     client = await client_with({"code_patterns": [("x", {"source_id": "some-repo"})]})
-    with patch("api.codebase_analytics.endpoints.shared.authorize_source_access", new=AsyncMock(side_effect=down)):
+    with patch("code_sources.source_access.authorize_source_access", new=AsyncMock(side_effect=down)):
         built = await build_bucket_sections(client, viewer(), manager())
     (section,) = built["sections"]
     assert (section["failed"], section["total"], section["returned"]) == (True, None, 0), "unreadable is not empty"
+
+
+@pytest.mark.asyncio
+async def test_the_real_source_check_shows_only_a_source_the_viewer_may_read():
+    """#23860: the graph calls the base access check itself; only the registry read is faked here."""
+    registry = {
+        "own-repo": CodeSource(id="own-repo", name="own", owner_id=ALICE),
+        "bobs-repo": CodeSource(id="bobs-repo", name="bobs", owner_id="bob"),
+    }
+    rows = [("mine", {"source_id": "own-repo"}), ("theirs", {"source_id": "bobs-repo"})]
+    client = await client_with({"code_patterns": [*rows, ("gone", {"source_id": "unknown-repo"})]})
+    with patch("code_sources.source_storage.get_source", new=AsyncMock(side_effect=registry.get)) as read:
+        built = await build_bucket_sections(client, viewer(admin=True), manager())
+    assert {n["id"] for n in built["nodes"] if n["type"] == "bucket_record"} == {"bucket:code_patterns:mine"}
+    assert {c.args[0] for c in read.await_args_list} == {"own-repo", "bobs-repo", "unknown-repo"}
 
 
 @pytest.mark.asyncio

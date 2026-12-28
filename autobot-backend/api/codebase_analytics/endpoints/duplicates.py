@@ -22,7 +22,6 @@ import time
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 
-from api.codebase_analytics.task_routes import add_clear_stuck_route
 from api.source_scope import (
     SourceIdQuery,
     cached_task_result,
@@ -32,10 +31,12 @@ from api.source_scope import (
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from code_sources.source_access import resolve_scan_root
 from constants.threshold_constants import AnalyticsConfig
 from tasks.analytics_tasks import run_duplicate_analysis
 from utils.cancel_tokens import new_cancel_token, signal_cancel_token, submit_cancellable
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
+from utils.clear_stuck_route import add_clear_stuck_route
 from utils.io_executor import get_analytics_executor
 
 from ..duplicate_detector import DuplicateCodeDetector, detect_duplicates_async
@@ -57,7 +58,6 @@ from .scan_responses import (
     ScanUnavailable,
     response_for,
 )
-from .shared import resolve_scan_root
 
 logger = get_logger(__name__)
 
@@ -352,7 +352,7 @@ async def get_duplicate_code(
     Returns:
         JSON with duplicates, statistics, and analysis metadata
     """
-    # Was a FOURTH private copy of the block `shared.resolve_source_root` was
+    # Was a FOURTH private copy of the block `source_access.resolve_source_root` was
     # extracted for (#2760, which missed this file); the copy then missed
     # #17758's fix and swallowed every failure into logger.debug, scanning
     # AutoBot's own tree under the caller's key. `strict` follows what the

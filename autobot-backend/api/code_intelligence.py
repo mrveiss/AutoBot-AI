@@ -26,8 +26,6 @@ from fastapi.responses import JSONResponse
 
 from api.analytics_shared import require_source_git_root
 from api.code_intelligence_analysis_store import save_inline_analysis
-from api.codebase_analytics.endpoints.shared import require_source_access, resolve_scan_root
-from api.codebase_analytics.task_routes import add_clear_stuck_route
 from api.schemas_code import (
     CachedSecurityScoreResponse,
     ClearStuckResponse,
@@ -89,10 +87,12 @@ from code_intelligence.security import (
 )
 from code_intelligence.shared.process_offload import run_directory_scan, run_isolated
 from code_intelligence.shared.scoring import get_grade_from_score
+from code_sources.source_access import require_source_access, resolve_scan_root
 from constants.ttl_constants import TTL_5_MINUTES
 from tasks.analytics_tasks import run_security_analysis
 from utils.catalog_http_exceptions import raise_internal_error, raise_invalid_input, raise_not_found
 from utils.celery_task_status import celery_result_to_status, get_latest_task_result, store_latest_task_id
+from utils.clear_stuck_route import add_clear_stuck_route
 
 logger = get_logger(__name__)
 

@@ -23,7 +23,6 @@ from typing import Any, Dict, List, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from api.codebase_analytics.endpoints.shared import authorize_source_access
 from api.embedding_refusal import reraise_http_or_refusal
 from api.schemas_knowledge import (
     NLCodeExplanationResponse,
@@ -41,6 +40,7 @@ from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.slug import sanitize_token
+from code_sources.source_access import authorize_source_access
 
 logger = get_logger(__name__)
 
