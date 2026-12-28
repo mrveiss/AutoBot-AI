@@ -77,6 +77,10 @@ describe('what the classes now show follows the theme', () => {
     for (const line of colours) expect(line).toMatch(/: var\(--(text|border|bg)-[\w-]+\);$/)
   })
 
+  it('a tick box shows the outline of the theme when it has the focus, not the blue ring of the forms plugin', () => {
+    expect(read('tailwind.css')).toMatch(/input\[type='checkbox'\]:focus,\s*input\[type='radio'\]:focus \{\s*box-shadow: none;/)
+  })
+
   it.each(['form-group', 'label', 'modal-body', 'modal-footer'])('%s leaves the spacing around it to the view', (name) => {
     const applied = new RegExp(`@utility ${name} \\{\\s*@apply ([^;]+);`).exec(read('tailwind.css'))?.[1] ?? ''
     expect(applied).not.toBe('')

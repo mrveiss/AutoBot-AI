@@ -217,6 +217,12 @@
     appearance: auto;
     accent-color: var(--color-primary);
   }
+
+  /* The forms plugin's own ring is a fixed blue; the outline of base.css marks the focus in every theme. */
+  input[type='checkbox']:focus,
+  input[type='radio']:focus {
+    box-shadow: none;
+  }
 }
 
 @utility btn {
