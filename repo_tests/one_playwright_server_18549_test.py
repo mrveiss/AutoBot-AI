@@ -178,7 +178,7 @@ LAUNCH_REACH = declare(
     discover=_deployment_files,
     what="deployment files",
     roots=_DEPLOY_ROOTS,
-    floor=1259,  # 1,359 files when the scan was added, less 100 (#19676)
+    floor=1259,  # mid-window: population 1359, window (1159, 1359); pins until it lands (#19676)
     growth=200,
 )
 
