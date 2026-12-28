@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.env_utils import env_int, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_path
+from file_type_registry import file_types
 from llc.models.attachment import LLCWorkItemAttachment
 from llc.services import attachment_files as files
 from llc.services import attachment_outbox as outbox
@@ -154,6 +155,10 @@ def _extract_text(path: Path, filename: str) -> Optional[str]:
     suffix = Path(filename).suffix.lower()
     if suffix not in _TEXT_SUFFIXES:
         return None
+    reason = file_types.unavailable_reason(suffix)
+    if reason:  # stored, but its text is not read (#23845)
+        logger.info("No text extracted from %s: %s", path.name, reason)
+        return None
     try:
         return path.read_text(encoding="utf-8")
     except Exception as exc:
@@ -232,6 +237,7 @@ class AttachmentService:
         uploaded_by_agent_uuid = uuid.UUID(uploaded_by_agent_id) if uploaded_by_agent_id else None
         uploaded_by_user_uuid = uuid.UUID(uploaded_by_user_id) if uploaded_by_user_id else None
         dest = _storage_path(company_id, work_item_id, attachment_id, filename)
+        await file_types.refresh()
         # Stage -> commit -> publish (#19756). Nothing reaches `dest` until the row is durable.
         staged = await asyncio.to_thread(files.stage_bytes, _resolve_storage_root(), attachment_id, content)
         row = _new_row(

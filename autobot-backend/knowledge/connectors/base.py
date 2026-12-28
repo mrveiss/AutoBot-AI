@@ -38,6 +38,7 @@ from knowledge.connectors.models import (
     SourceInfo,
     SyncResult,
 )
+from knowledge.connectors.source_checks import SourceChecks, SourceSkipped
 from knowledge.connectors.sync_lease import ConnectorSyncLeaseLost, raise_if_sync_lease_lost
 
 T = TypeVar("T")
@@ -63,7 +64,7 @@ class RetryableError(Exception):
         self.status_code = status_code
 
 
-class AbstractConnector(ABC):
+class AbstractConnector(SourceChecks, ABC):
     """Base class for all knowledge source connectors.
 
     Subclasses must set the class attribute ``connector_type`` and implement
@@ -475,9 +476,9 @@ class AbstractConnector(ABC):
 
         async def run_one(change: ChangeInfo) -> None:
             raise_if_sync_lease_lost()  # before each source, so two runs never overlap
-            errors_before = len(result.errors)
+            before = len(result.errors), result.skipped
             await self._process_change(change, result)
-            if len(result.errors) == errors_before:
+            if (len(result.errors), result.skipped) == before:  # a skipped source is not done
                 await self._write_checkpoint(change.source_id)
             await self._write_progress(job_id, started_at, result, "running")
 
@@ -521,55 +522,13 @@ class AbstractConnector(ABC):
                 result.updated += 1
             result.sources_done += 1
 
+        except SourceSkipped as skip:
+            self._note_skipped(skip, result)
         except Exception as exc:
             self.logger.error("Error processing source %s: %s", change.source_id, exc)
             result.errors.append("source_id=%s: %s" % (change.source_id, exc))
             result.sources_failed += 1
             result.sources_done += 1
-
-    def _validate_metadata(self, content: ContentResult, result: SyncResult) -> None:
-        """Validate content.metadata against output_schema() if one is declared.
-
-        Issue #8147: Soft validation — logs a warning and appends to
-        result.errors but does NOT abort ingestion.
-        """
-        schema = self.output_schema()
-        if not schema:
-            return
-
-        required = schema.get("required", [])
-        props = schema.get("properties", {})
-
-        missing = [k for k in required if k not in content.metadata]
-        if missing:
-            msg = "source_id=%s: metadata missing required fields %s" % (content.source_id, missing)
-            self.logger.warning("Output schema violation: %s", msg)
-            result.errors.append(msg)
-
-        for key, prop_schema in props.items():
-            if key not in content.metadata:
-                continue
-            expected_type = prop_schema.get("type")
-            if expected_type is None:
-                continue
-            _TYPE_MAP: Dict[str, type] = {
-                "string": str,
-                "integer": int,
-                "number": (int, float),
-                "boolean": bool,
-                "array": list,
-                "object": dict,
-            }
-            py_type = _TYPE_MAP.get(expected_type)
-            if py_type and not isinstance(content.metadata[key], py_type):
-                msg = "source_id=%s: metadata field '%s' expected %s, got %s" % (
-                    content.source_id,
-                    key,
-                    expected_type,
-                    type(content.metadata[key]).__name__,
-                )
-                self.logger.warning("Output schema type mismatch: %s", msg)
-                result.errors.append(msg)
 
     async def _ingest_content(self, content: ContentResult) -> str | None:
         """Store fetched content in the knowledge base (Issue #1254: extracted).

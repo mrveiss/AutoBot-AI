@@ -26,6 +26,7 @@ POINTS: dict[str, str] = {
     f"{_SHARED}tool_sdk/registry.py::ToolSDKRegistry": "chat.tool",
     f"{_SHARED}plugin_sdk/hooks.py::HookRegistry": "event.hook",
     f"{_SHARED}plugin_sdk/hooks.py::HOOK_REGISTRY": "event.hook",
+    f"{_BACKEND}file_type_registry.py::FileTypeRegistry": "knowledge.file_type",
 }
 
 _STATE = "holds live state of this process or deployment, not implementations a package supplies"

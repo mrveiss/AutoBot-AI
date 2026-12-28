@@ -32,18 +32,19 @@ needs no import-path change. Nothing in this module calls into
 
 from __future__ import annotations
 
-import importlib.util
 import io
-import tempfile
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 from autobot_shared.env_utils import blank_to_none
+from autobot_shared.file_types_contract import TEXT_CATEGORIES
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from file_type_registry import FileTypeUnavailable, file_types
 from media.document.sections import Section
-from media.document.zip_formats import SUFFIX_BY_FORMAT, sniff_zip_format
+from media.document.zip_formats import sniff_zip_format
+from utils.text_decoding import decode_by_category
 
 logger = get_logger(__name__)
 
@@ -53,6 +54,7 @@ PAGE_MARKER_TEMPLATE = "## Page {number}"
 
 _PDF_MAGIC = b"%PDF"
 _ZIP_MAGIC = b"PK"
+_OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _DOCX_MARKER = b"word/"
 _DOCX_SNIFF_BYTES = 2000
 
@@ -470,48 +472,6 @@ def _pdf_info(info: Mapping[str, Any]) -> Dict[str, str]:
     }
 
 
-def extract_docx(raw: bytes) -> ExtractedDocument:
-    """Extract paragraphs, tables and core properties from a DOCX."""
-    try:
-        from docx import Document as DocxDocument
-    except ImportError as exc:  # pragma: no cover - dependency is pinned
-        raise DocumentDependencyError("DOCX support requires the python-docx library") from exc
-
-    try:
-        doc = DocxDocument(io.BytesIO(raw))
-        paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
-        tables = tuple(_docx_table(table) for table in doc.tables)
-    except Exception as exc:
-        raise DocumentExtractionError(f"Failed to parse DOCX: {exc}") from exc
-
-    return ExtractedDocument(
-        format="docx",
-        text="\n".join(paragraphs),
-        tables=tables,
-        info=_docx_info(doc),
-        tables_attempted=True,
-    )
-
-
-def _docx_table(table: Any) -> List[List[str]]:
-    """Render one DOCX table as rows of cell strings."""
-    return [[cell.text.strip() for cell in row.cells] for row in table.rows]
-
-
-def _docx_info(doc: Any) -> Dict[str, str]:
-    """Read DOCX core properties, tolerating documents that carry none."""
-    try:
-        props = doc.core_properties
-        return {
-            "title": props.title or "",
-            "author": props.author or "",
-            "subject": props.subject or "",
-            "keywords": props.keywords or "",
-        }
-    except Exception:
-        return {}
-
-
 def extract_plain_text(raw: bytes) -> ExtractedDocument:
     """Decode a plain-text document as UTF-8, falling back to latin-1."""
     try:
@@ -521,74 +481,22 @@ def extract_plain_text(raw: bytes) -> ExtractedDocument:
     return ExtractedDocument(format="text", text=text)
 
 
-#: ZIP-based formats this module has no reader of its own for. ``docx`` is
-#: excluded because :func:`extract_docx` above already handles it.
-OFFICE_FORMATS = frozenset(SUFFIX_BY_FORMAT) - {"docx"}
+def extract_document(raw: bytes, mime_type: str = "", filename: str = "") -> ExtractedDocument:
+    """Detect the format and extract with the reader the file type registry gives for it (#23845).
 
-# : The third-party module each office format's parser imports. Checked before : delegating so a missing library stays
-# a DEPENDENCY error: the shared sync : parser catches every exception per candidate and reports one "extraction :
-# failed" string, which would otherwise report a deployment gap as a bad : document -- the exact conflation the
-# pipeline's two error paths exist to : prevent (#13895, and the comment on DocumentDependencyError above).
-_OFFICE_PARSER_MODULE = {
-    "xlsx": "openpyxl",
-    "pptx": "pptx",
-    "odt": "odf",
-    "ods": "odf",
-    "odp": "odf",
-    "odg": "odf",
-}
-
-
-def extract_office(raw: bytes, detected: str) -> ExtractedDocument:
-    """Extract a spreadsheet, presentation or OpenDocument file (#16784).
-
-    These formats used to fall through to :func:`extract_plain_text`, which
-    decoded their ZIP bytes as if they were text. The result was binary noise
-    presented as document text, flowing onward into the knowledge base and into
-    prompts through retrieval. Silent garbage is worse than a refusal: nothing
-    downstream could tell a bad document from one this path could not read.
-
-    ``utils.document_parser`` already owns working parsers for all six, so this
-    delegates rather than forking a second implementation. It raises on failure
-    instead of returning empty text, so the caller's existing error handling
-    names the format rather than reporting success with nothing in it.
+    A type that is named, detected or declared and may not be used raises ``DocumentDependencyError`` with the
+    reason. Bytes nothing names or claims are plain text, unless they are a legacy Office container.
     """
-    # Local import, deliberately: utils.document_parser imports FROM this
-    # module, so a module-level import here is a cycle. Deferred to call time,
-    # when both modules are fully loaded.
-    from utils.document_parser import parse_document_text
-
-    module = _OFFICE_PARSER_MODULE[detected]
-    if importlib.util.find_spec(module) is None:
-        raise DocumentDependencyError(f"{module} is required to extract {detected} documents")
-
-    with tempfile.NamedTemporaryFile(suffix=SUFFIX_BY_FORMAT[detected], delete=False) as handle:
-        handle.write(raw)
-        path = Path(handle.name)
-    try:
-        text, metadata = parse_document_text(path)
-    except ValueError as exc:
-        raise DocumentExtractionError(f"cannot extract {detected}: {exc}") from exc
-    finally:
-        path.unlink(missing_ok=True)
-
-    if not metadata.get("extraction_success"):
-        reason = metadata.get("extraction_error", "no parser succeeded")
-        raise DocumentExtractionError(f"cannot extract {detected}: {reason}")
-
-    # tables_attempted stays False on purpose (#13895): these parsers fold sheet and table content into the text
-    # rather than populating `tables`, so claiming tables were attempted would make an empty `tables` mean "none
-    # found" when it means "not collected separately".
-    return ExtractedDocument(format=detected, text=text)
-
-
-def extract_document(raw: bytes, mime_type: str = "") -> ExtractedDocument:
-    """Detect the format and extract, dispatching to the format-specific reader."""
     detected = detect_format(raw, mime_type)
-    if detected == "pdf":
-        return extract_pdf(raw)
-    if detected == "docx":
-        return extract_docx(raw)
-    if detected in OFFICE_FORMATS:
-        return extract_office(raw, detected)
-    return extract_plain_text(raw)
+    extension = PurePosixPath(filename).suffix.lower()
+    if detected == "text" and raw.startswith(_OLE2_MAGIC) and file_types.claim_for(extension, mime_type) is None:
+        raise DocumentExtractionError("a legacy Office file with no name or media type to pick its reader by")
+    try:
+        file_type = file_types.for_content(detected, extension, mime_type)
+    except FileTypeUnavailable as exc:
+        raise DocumentDependencyError(exc.args[0]) from exc
+    if file_type.category not in TEXT_CATEGORIES:
+        return file_type.read(raw, filename)
+    if file_types.added_type(file_type.extensions[0]) is None:
+        return extract_plain_text(raw)  # the base's own text types, as this path has always read them
+    return ExtractedDocument(format=file_type.name, text=decode_by_category(raw, file_type.category))

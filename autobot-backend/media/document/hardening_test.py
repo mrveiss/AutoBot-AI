@@ -196,7 +196,7 @@ class TestExtractionDoesNotHoldTheEventLoop:
 
         extracted = ExtractedDocument(format="pdf", text="hello", tables=(), info={})
 
-        def slow_extract(_raw, _mime):
+        def slow_extract(_raw, _mime, _filename):
             time.sleep(0.25)  # blocking, as the real parser is
             return extracted
 
@@ -237,7 +237,7 @@ class TestExtractionDoesNotHoldTheEventLoop:
         from media.core.types import MediaInput, MediaType, ProcessingIntent
         from media.document.pipeline import DocumentPipeline
 
-        def never_returns(_raw, _mime):
+        def never_returns(_raw, _mime, _filename):
             time.sleep(30)
 
         with (

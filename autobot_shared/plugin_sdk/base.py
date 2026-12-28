@@ -110,6 +110,10 @@ class ProvidedPoint(BaseModel):
 
     target: str = Field(..., description="'dotted.module:attribute', inside the declaring package")
     contract: str = Field(..., description="'MAJOR.MINOR' of the point's contract")
+    holds: Dict[str, List[str]] = Field(
+        default_factory=dict,
+        description="For a point several packages fill: what this one provides, so it can be refused by name",
+    )
 
     @field_validator("contract")
     @classmethod

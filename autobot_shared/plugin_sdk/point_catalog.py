@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..file_types_contract import file_type_refusal
 from .contracts import (
     Contract,
     Unfilled,
@@ -46,6 +47,9 @@ SECURITY_AGENT_NOT_FOUND = "security.agent_not_found"
 KNOWLEDGE_SOURCE_ACCESS = "knowledge.source_access"
 KNOWLEDGE_CODE_COUNT = "knowledge.graph_code_count"
 KNOWLEDGE_CODE_NODES = "knowledge.graph_code_nodes"
+
+#: A file type: several packages may declare it, and a plugin may register one (#23845).
+KNOWLEDGE_FILE_TYPE = "knowledge.file_type"
 
 #: Points over the registries that already exist.
 MODEL_PROVIDER = "model.provider"
@@ -114,6 +118,13 @@ _ALL = (
     _module_point(KNOWLEDGE_SOURCE_ACCESS, _REFUSE, function(2)),
     _module_point(KNOWLEDGE_CODE_COUNT, _EMPTY, function(2)),
     _module_point(KNOWLEDGE_CODE_NODES, _EMPTY, function(2)),
+    Contract(
+        point=KNOWLEDGE_FILE_TYPE,
+        registry="file_type_registry:FileTypeRegistry",
+        unfilled=_REFUSE,
+        check=file_type_refusal,
+        many=True,
+    ),
     Contract(
         point=MODEL_PROVIDER,
         registry=_PROVIDERS,

@@ -27,7 +27,8 @@ import importlib
 import json
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,16 @@ class ConnectionPointUnavailable(RuntimeError):
     """Nothing usable fills a connection point the caller cannot do without."""
 
 
+@dataclass(frozen=True)
+class PointDeclaration:
+    """One package's share of a point several packages fill. *why* is set when it is not honoured."""
+
+    package: str
+    target: str
+    holds: Mapping[str, list[str]]
+    why: str | None = None
+
+
 class ConnectionPoints:
     """The declarations of every package under one source root."""
 
@@ -57,6 +68,23 @@ class ConnectionPoints:
         self._targets: dict[str, str] | None = None
         self._unreadable = False
         self._refusals: dict[str, str] = {}
+        self._shared: dict[str, list[PointDeclaration]] = {}
+
+    def declarations(self, point: str) -> list[tuple[PointDeclaration, Any]]:
+        """Each package's declaration of *point* and what its target holds, or None with ``why`` saying why."""
+        self._load()
+        return [self._loaded(point, declaration) for declaration in self._shared.get(point, [])]
+
+    def _loaded(self, point: str, declaration: PointDeclaration) -> tuple[PointDeclaration, Any]:
+        if declaration.why:
+            return declaration, None
+        module, _, attribute = declaration.target.partition(":")
+        try:
+            return declaration, getattr(importlib.import_module(module), attribute)
+        except Exception:
+            logger.error("Connection point %s: %s cannot be loaded", point, declaration.target, exc_info=True)
+            why = f"its package {declaration.package} could not be loaded"
+            return PointDeclaration(declaration.package, declaration.target, declaration.holds, why), None
 
     def refusals(self) -> dict[str, str]:
         """``{package: why}`` for every declaration that was read and is not honoured."""
@@ -97,6 +125,7 @@ class ConnectionPoints:
         if self._targets is None:
             targets: dict[str, str] = {}
             self._refusals = {}
+            self._shared = {}
             read = [self._read(path, targets) for path in self._declaration_files(self._root, depth=2)]
             packages = [package for package in read if package]
             self._targets = targets
@@ -187,23 +216,48 @@ class ConnectionPoints:
         except ValueError:
             logger.error("Manifest %s is not valid; what it provides stays closed", path, exc_info=True)
             self._refusals[package] = "has an invalid plugin.json"
-            targets.update(dict.fromkeys(provided, _REFUSED))
+            for point in provided:
+                if _is_shared(point):
+                    self._share(point, package, _raw_holds(provided[point]), "", "its plugin.json is not valid")
+                else:
+                    targets[point] = _REFUSED
             return package
         for point, entry in manifest.provides.items():
             refusal = base_version_refusal(manifest.base_version) or _contract_refusal(point, entry.contract)
-            refusal = refusal or _declaration_refusal(point, entry.target, package, taken=point in targets)
+            taken = point in targets and not _is_shared(point)
+            refusal = refusal or _declaration_refusal(point, entry.target, package, taken=taken)
             if refusal:
                 logger.error("Connection point %s refused for %s: it %s", point, manifest.name, refusal)
                 self._refusals[manifest.name] = refusal
-            targets[point] = _REFUSED if refusal else entry.target
+            if _is_shared(point):
+                why = f"its package {manifest.name} {refusal}" if refusal else None
+                self._share(point, manifest.name, entry.holds, entry.target, why)
+            else:
+                targets[point] = _REFUSED if refusal else entry.target
         return package
+
+    def _share(self, point: str, package: str, holds: Mapping[str, list[str]], target: str, why: str | None) -> None:
+        self._shared.setdefault(point, []).append(PointDeclaration(package, target, holds, why))
+
+
+def _is_shared(point: str) -> bool:
+    contract = CONTRACTS.get(point)
+    return contract is not None and contract.many
+
+
+def _raw_holds(entry: Any) -> dict[str, list[str]]:
+    """The names an unvalidated declaration says it holds; empty when that part is unreadable too."""
+    holds = entry.get("holds") if isinstance(entry, dict) else None
+    if not isinstance(holds, dict):
+        return {}
+    return {str(name): [str(e) for e in value] for name, value in holds.items() if isinstance(value, list)}
 
 
 def _contract_refusal(point: str, wanted: str) -> str | None:
     contract = CONTRACTS.get(point)
     if contract is None:
         return f"names '{point}', which is not a connection point"
-    if contract.registry != PACKAGE_POINTS:  # nothing would ever read it from a manifest
+    if contract.registry != PACKAGE_POINTS and not contract.many:  # nothing would ever read it from a manifest
         return f"names '{point}', which is filled by registering in code, not by a manifest"
     return contract.refusal(wanted)
 

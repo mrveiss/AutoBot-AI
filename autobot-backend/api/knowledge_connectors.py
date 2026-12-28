@@ -372,6 +372,7 @@ async def _run_sync_background(connector_id: str, incremental: bool) -> None:
             "added": sync_result.added,
             "updated": sync_result.updated,
             "deleted": sync_result.deleted,
+            "skipped": sync_result.skipped,
             "errors": sync_result.errors,
             "resumed_from_checkpoint": getattr(sync_result, "resumed_from_checkpoint", False),
             "duration_seconds": duration_seconds,

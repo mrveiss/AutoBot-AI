@@ -32,7 +32,10 @@ class Unfilled(str, Enum):
 
 @dataclass(frozen=True)
 class Contract:
-    """One connection point. *registry* is ``<module>:<class>`` of the store that holds what fills it."""
+    """One connection point. *registry* is ``<module>:<class>`` of the store that holds what fills it.
+
+    With *many*, several packages may declare the point, each naming what it ``holds``, and code may register too.
+    """
 
     point: str
     registry: str
@@ -40,6 +43,7 @@ class Contract:
     check: Check
     version: str = FIRST_VERSION
     note: str = ""
+    many: bool = False
 
     def refusal(self, wanted: str) -> str | None:
         """Why a package written for version *wanted* of this point cannot fill it."""

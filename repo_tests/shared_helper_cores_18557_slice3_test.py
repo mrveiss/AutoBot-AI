@@ -10,8 +10,8 @@ syntax tree and reports a definition the core already provides -- the signature 
 back.  Every detector has a contrast test: an inline old-copy string that MUST be detected and a
 delegating caller that must NOT be.
 
-Kept per provider on purpose (recorded on #18557): ``fetch_content`` of the drive pair (~0.6 similar,
-provider-specific export/extraction), ``_classify_change`` of the Atlassian pair (Confluence re-reads the
+``fetch_content`` of the drive pair moved to the core with #23845; how a provider asks and exports stays with
+it. Kept per provider on purpose (recorded on #18557): ``_classify_change`` of the Atlassian pair (Confluence re-reads the
 page version over HTTP, Jira reads it from the search hit) and the drive HTTP helpers.
 """
 
@@ -27,7 +27,7 @@ ROOT = repo_root()
 CONNECTORS = "autobot-backend/knowledge/connectors/"
 ATLASSIAN_CORE = {"_request", "_get"}
 ATLASSIAN_CALLERS = {CONNECTORS + "confluence.py": "ConfluenceConnector", CONNECTORS + "jira.py": "JiraConnector"}
-DRIVE_CORE = {"discover_sources", "auth_schema", "output_schema", "max_concurrency"}
+DRIVE_CORE = {"discover_sources", "auth_schema", "output_schema", "max_concurrency", "fetch_content"}
 DRIVE_CALLERS = {CONNECTORS + "gdrive.py": "GoogleDriveConnector", CONNECTORS + "onedrive.py": "OneDriveConnector"}
 
 

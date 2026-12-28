@@ -56,9 +56,6 @@ TEXT_FILE_EXTENSIONS: FrozenSet[str] = frozenset(
     }
 )
 
-# Legacy ``.doc`` is NOT docx: python-docx cannot read it.
-DOCX_EXTENSIONS: FrozenSet[str] = frozenset({".docx"})
-
 # HTML a plain-text rewrite may edit in place (#19914). A subset of ``HTML_EXTENSIONS``, derived so the
 # canonical set stays the one home: ``.xhtml`` is XML (a rewriter that inserts an unterminated
 # ``<meta>`` makes it malformed) and ``.shtml`` carries server-side includes a text rewrite must not touch.

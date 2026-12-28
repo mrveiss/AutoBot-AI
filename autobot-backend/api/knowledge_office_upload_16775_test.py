@@ -20,7 +20,7 @@ from unittest.mock import patch
 import pytest
 from fastapi import HTTPException
 
-from api.knowledge_office_upload import OFFICE_EXTENSIONS, extract_office_upload, verified_upload_extension
+from api.knowledge_office_upload import extract_office_upload, verified_upload_extension
 
 
 def _ooxml_bytes(part: str) -> bytes:
@@ -35,10 +35,9 @@ _XLSX = _ooxml_bytes("xl/workbook.xml")
 
 
 def test_the_allowlist_gained_the_formats_the_parsers_already_read():
-    from api.knowledge import ALLOWED_EXTENSIONS
+    from file_type_registry import file_types
 
-    assert OFFICE_EXTENSIONS <= ALLOWED_EXTENSIONS
-    assert {".xlsx", ".pptx", ".odt", ".ods", ".odp"} <= ALLOWED_EXTENSIONS
+    assert {".xlsx", ".pptx", ".odt", ".ods", ".odp"} <= file_types.upload_extensions()
 
 
 def test_the_legacy_binary_formats_stay_out():
@@ -47,10 +46,10 @@ def test_the_legacy_binary_formats_stay_out():
     Advertising them would accept a valid file and then call it corrupt — #16786, which
     needs an owner call on whether to add a real OLE2 reader or stop advertising it.
     """
-    from api.knowledge import ALLOWED_EXTENSIONS
+    from file_type_registry import file_types
 
-    assert ".doc" not in ALLOWED_EXTENSIONS
-    assert ".ppt" not in ALLOWED_EXTENSIONS
+    assert ".doc" not in file_types.upload_extensions()
+    assert ".ppt" not in file_types.upload_extensions()
 
 
 def test_a_renamed_upload_dispatches_on_its_content():

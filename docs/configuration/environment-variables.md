@@ -94,6 +94,10 @@ Proactive per-provider token-bucket rate limiter (Redis-backed, shared across al
 | `AUTOBOT_KB_UPDATE_FREQUENCY` | `7` | Update frequency in days |
 | `AUTOBOT_KB_DB_PATH` | `` | Knowledge base database path |
 
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `AUTOBOT_DISABLED_FILE_TYPES` | (empty) | File type names that are not read, e.g. `docx,xlsx`; refused with the reason |
+
 ## Logging Configuration
 
 | Variable | Default | Description |

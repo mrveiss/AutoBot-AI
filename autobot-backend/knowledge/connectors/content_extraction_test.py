@@ -65,7 +65,7 @@ def test_extract_text_from_pdf_degrades_to_empty_string_on_parse_failure():
 # ---------------------------------------------------------------------------
 # #13708: extracted text is redacted before it reaches the caller, since this
 # is what every connector persists and indexes into Chroma. Mocked at the
-# extract_docx/extract_pdf_document + render_text_and_tables seam rather than
+# registry-reader/extract_pdf_document + render_text_and_tables seam rather than
 # via a real document fixture, to test this wiring specifically regardless of
 # which document-parsing libraries happen to be installed locally.
 # ---------------------------------------------------------------------------
@@ -76,7 +76,7 @@ _PASSWORD_SHAPED = "Xy9#mK2!Zq"
 def test_extract_text_from_docx_redacts_a_credential_before_returning_it():
     body = f"Onboarding notes: your temporary password is {_PASSWORD_SHAPED}. Change it on first login."
     with (
-        patch.object(content_extraction, "extract_docx", return_value=object()),
+        patch.object(content_extraction, "file_types"),
         patch.object(content_extraction, "render_text_and_tables", return_value=body),
     ):
         result = extract_text_from_docx(b"irrelevant-bytes")
@@ -100,7 +100,7 @@ def test_extract_text_from_pdf_redacts_a_credential_before_returning_it():
 def test_extract_text_from_docx_leaves_ordinary_text_untouched():
     body = "Q3 planning notes: ship the dashboard redesign by end of month."
     with (
-        patch.object(content_extraction, "extract_docx", return_value=object()),
+        patch.object(content_extraction, "file_types"),
         patch.object(content_extraction, "render_text_and_tables", return_value=body),
     ):
         assert extract_text_from_docx(b"irrelevant-bytes") == body

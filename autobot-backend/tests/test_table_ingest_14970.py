@@ -17,13 +17,17 @@ against the same real-fixture pattern the merged #13893/#14232 suites use and
 are marked `importorskip`, so they run in CI, not here.
 """
 
+import asyncio
 import io
 
 import pytest
 
 from autobot_shared.ssot_config import config
+from file_readers.pdf.reader import parse as parse_pdf
+from file_readers.word.reader import extract_docx
+from file_readers.word.reader import parse as parse_docx
 from knowledge.connectors.content_extraction import extract_text_from_docx, extract_text_from_pdf
-from media.document.extraction import ExtractedDocument, extract_docx
+from media.document.extraction import ExtractedDocument
 from media.document.provenance import (
     DEFAULT_MAX_TABLE_CHARS,
     TABLE_SECTION_MARKER,
@@ -32,7 +36,6 @@ from media.document.provenance import (
     render_text_and_tables,
 )
 from utils.document_extractors import DocumentExtractor
-from utils.document_parser import DocumentParser
 
 
 def _docx_bytes_with_table() -> bytes:
@@ -157,7 +160,7 @@ def test_docx_table_reaches_the_document_parser_ingest_path(tmp_path):
     path = tmp_path / "report.docx"
     path.write_bytes(_docx_bytes_with_table())
 
-    parser_text = DocumentParser()._parse_docx(path, {})
+    parser_text = parse_docx(path, {})
     assert TABLE_SECTION_MARKER in parser_text
     assert "Widget | 5" in parser_text
 
@@ -168,13 +171,13 @@ def test_docx_table_text_is_identical_via_connector_and_parser_paths(tmp_path):
     path = tmp_path / "report.docx"
     path.write_bytes(raw)
 
-    assert extract_text_from_docx(raw) == DocumentParser()._parse_docx(path, {})
+    assert extract_text_from_docx(raw) == parse_docx(path, {})
 
 
 @pytest.mark.asyncio
 async def test_docx_table_reaches_the_batch_ingest_path(tmp_path):
     path = tmp_path / "report.docx"
-    path.write_bytes(_docx_bytes_with_table())
+    await asyncio.to_thread(path.write_bytes, _docx_bytes_with_table())
 
     text = await DocumentExtractor.extract_from_docx(path)
     assert TABLE_SECTION_MARKER in text
@@ -214,4 +217,4 @@ def test_pdf_table_text_is_identical_via_connector_and_parser_paths(tmp_path):
     path = tmp_path / "report.pdf"
     path.write_bytes(raw)
 
-    assert extract_text_from_pdf(raw) == DocumentParser()._parse_pdf(path, {})
+    assert extract_text_from_pdf(raw) == parse_pdf(path, {})

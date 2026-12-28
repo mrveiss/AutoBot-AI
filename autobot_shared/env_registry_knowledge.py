@@ -491,3 +491,17 @@ register_env_var(
         range=(1, 10000),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DISABLED_FILE_TYPES",
+        type=str,
+        default="",
+        description=(
+            "Comma-separated file type names (pdf, docx, doc, xlsx, pptx, odt, ods, odp, odg, text, json, html, "
+            "or a name a plugin adds) that are not read. Every process refuses them with the reason; a name that "
+            "is no file type is reported at startup."
+        ),
+        component="knowledge",
+    )
+)

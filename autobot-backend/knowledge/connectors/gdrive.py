@@ -33,7 +33,6 @@ import aiohttp
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 from knowledge.connectors.base import VENDOR_API_EGRESS
 from knowledge.connectors.content_extraction import extract_pdf_document as _extract_pdf_document
@@ -42,7 +41,6 @@ from knowledge.connectors.drive_base import DriveConnector
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
-    ContentResult,
     SourceInfo,
 )
 from knowledge.connectors.registry import ConnectorRegistry
@@ -60,6 +58,8 @@ _DEFAULT_MAX_FILE_SIZE = 100 * 1024 * 1024
 # Google Drive native MIME types
 _GDOC_MIME = "application/vnd.google-apps.document"
 _GSHEET_MIME = "application/vnd.google-apps.spreadsheet"
+# Google's own formats are exported: (what the log calls one, the format asked for).
+_EXPORTS = {_GDOC_MIME: ("Google Doc", "text/plain"), _GSHEET_MIME: ("Google Sheet", "text/csv")}
 
 # Issue #12659: _load_ts()/_store_ts()/_classify_change() moved to
 # AbstractConnector (byte-identical to onedrive.py's copies). This connector's
@@ -81,6 +81,8 @@ class GoogleDriveConnector(DriveConnector):
     # Issue #4421: needs OAuth2 access token (tier 2 = credentials/OAuth)
     tier = 2
     drive_label = "Google Drive"
+    _modified_key = "modifiedTime"
+    _link_key = "webViewLink"
     _default_extensions = _DEFAULT_EXTENSIONS
     _extra_output_properties = {"mime_type": {"type": "string", "description": "MIME type"}}
 
@@ -112,148 +114,42 @@ class GoogleDriveConnector(DriveConnector):
             self.logger.error("Google Drive test_connection raised: %s", exc)
             return False
 
-    async def fetch_content(self, source_id: str) -> ContentResult | None:
-        """Fetch and extract text content for a Google Drive file by ID."""
-        # source_id format: "gdrive:{connector_id}:file:{file_id}"
-        parts = source_id.split(":")
-        if len(parts) != 4 or parts[0] != "gdrive" or parts[2] != "file":
-            self.logger.error("Invalid source_id format: %s", source_id)
-            return None
-
-        file_id = parts[3]
-
-        # Get file metadata first
-        metadata_url = f"{self._api_base}/files/{file_id}"
+    async def _file_metadata(self, file_id: str) -> Dict[str, Any] | None:
+        """The Drive metadata of a file, or None when Drive did not answer."""
         params = {
             "fields": "id,name,mimeType,size,modifiedTime,webViewLink,parents,driveId",
             "supportsAllDrives": "true",
         }
-        metadata_result = await self._drive_request("GET", metadata_url, params=params)
+        url = f"{self._api_base}/files/{file_id}"
+        answer = await self._answered(self._drive_request, url, "fetch %s file metadata", file_id, params=params)
+        return None if answer is None else answer.get("body", {})
 
-        if metadata_result.get("status_code") != 200:
-            self.logger.error(
-                "Failed to fetch Google Drive file metadata %s: HTTP %s",
-                file_id,
-                metadata_result.get("status_code"),
-            )
-            return None
+    def _extension_of(self, file_meta: Dict[str, Any]) -> str:
+        return self._get_file_extension(file_meta.get("name", ""), file_meta.get("mimeType", "")).lower()
 
-        file_meta = metadata_result.get("body", {})
-        file_name = file_meta.get("name", "")
-        mime_type = file_meta.get("mimeType", "")
-        file_ext = self._get_file_extension(file_name, mime_type).lower()
+    def _readers(self) -> Dict[str, Any]:
+        return {".docx": _extract_text_from_docx, ".pdf": _extract_pdf_document}
 
-        # Download or export file content
-        text = ""
-        extracted_pdf = None
-        if mime_type == _GDOC_MIME:
-            # Export Google Doc as plain text
-            export_url = f"{self._api_base}/files/{file_id}/export"
-            export_params = {"mimeType": "text/plain"}
-            download_result = await self._drive_request("GET", export_url, params=export_params, raw_content=True)
-            if download_result.get("status_code") == 200:
-                content_bytes = download_result.get("content", b"")
-                try:
-                    text = content_bytes.decode("utf-8")
-                except UnicodeDecodeError:
-                    self.logger.warning("Failed to decode Google Doc %s as UTF-8", file_id)
-                    text = content_bytes.decode("utf-8", errors="replace")
-        elif mime_type == _GSHEET_MIME:
-            # Export Google Sheet as CSV
-            export_url = f"{self._api_base}/files/{file_id}/export"
-            export_params = {"mimeType": "text/csv"}
-            download_result = await self._drive_request("GET", export_url, params=export_params, raw_content=True)
-            if download_result.get("status_code") == 200:
-                content_bytes = download_result.get("content", b"")
-                try:
-                    text = content_bytes.decode("utf-8")
-                except UnicodeDecodeError:
-                    self.logger.warning("Failed to decode Google Sheet %s as UTF-8", file_id)
-                    text = content_bytes.decode("utf-8", errors="replace")
-        else:
-            # Download regular file
-            download_url = f"{self._api_base}/files/{file_id}"
-            download_params = {"alt": "media", "supportsAllDrives": "true"}
-            download_result = await self._drive_request("GET", download_url, params=download_params, raw_content=True)
+    async def _file_text(self, file_meta: Dict[str, Any], file_id: str, extension: str) -> str | None:
+        """A Google Doc or Sheet by export, any other file by download."""
+        url = f"{self._api_base}/files/{file_id}"
+        export = _EXPORTS.get(file_meta.get("mimeType", ""))
+        if export is None:
+            params = {"alt": "media", "supportsAllDrives": "true"}
+            return await self._downloaded_text(self._drive_request, url, file_meta, file_id, extension, params=params)
+        what, mime_type = export
+        answer = await self._drive_request("GET", f"{url}/export", params={"mimeType": mime_type}, raw_content=True)
+        text = None
+        if answer.get("status_code") == 200:
+            text = self._utf8_text(answer.get("content", b""), what, file_id)
+        return self._indexable(text, file_meta.get("name", ""), file_id, file_meta.get(self._link_key, ""))
 
-            if download_result.get("status_code") != 200:
-                self.logger.error(
-                    "Failed to download Google Drive file %s: HTTP %s",
-                    file_id,
-                    download_result.get("status_code"),
-                )
-                return None
-
-            content_bytes = download_result.get("content", b"")
-
-            # Extract text based on file type
-            if file_ext == ".docx":
-                text = _extract_text_from_docx(content_bytes)
-            elif file_ext == ".pdf":
-                extracted_pdf = _extract_pdf_document(content_bytes)
-                text = extracted_pdf.text if extracted_pdf else ""
-            elif file_ext in [".md", ".txt"]:
-                try:
-                    text = content_bytes.decode("utf-8")
-                except UnicodeDecodeError:
-                    self.logger.warning("Failed to decode text file %s as UTF-8", file_id)
-                    text = content_bytes.decode("utf-8", errors="replace")
-            else:
-                self.logger.warning("Unsupported file type for %s: %s", file_id, file_ext)
-                return None
-
-        if extracted_pdf is not None and not extracted_pdf.has_usable_text_layer:
-            # #13884 finding 1: a page-number stamp or Bates number on every
-            # page passes the ``not text.strip()`` check below, so the scan
-            # would otherwise reach the KB as an unsearchable document.
-            self.logger.warning(
-                "Skipping %s (%s): no usable text layer — the document is scanned or " "image-only and needs OCR.",
-                file_name,
-                file_id,
-            )
-            return None
-
-        if not text.strip():
-            # #13884: this was logger.debug, so a sync over a folder of scanned
-            # PDFs skipped every file and reported nothing at all. The skip is
-            # correct; its invisibility was not. Kept format-agnostic here —
-            # OCR is only the fix for a scan, not for a blank .md (#13884).
-            self.logger.warning(
-                "Skipping %s (%s): no text could be extracted.",
-                file_name,
-                file_id,
-            )
-            return None
-
-        # Add file header (redact_content is idempotent -- extract_text_from_docx already redacts its branch, #13708)
-        header = f"# {file_name}\n\nFile: {file_meta.get('webViewLink', '')}\n\n"
-        text = header + redact_content(text)
-
-        # Update stored timestamp
-        last_modified = file_meta.get("modifiedTime", "")
-        if last_modified:
-            await self._store_ts(source_id, last_modified)
-
-        # Build file path from parents
-        file_path = await self._build_file_path(file_meta.get("parents", []), file_name)
-
-        return ContentResult(
-            source_id=source_id,
-            content=text,
-            content_type="text/plain",
-            metadata={
-                "file_id": file_id,
-                "file_name": file_name,
-                "file_extension": file_ext,
-                "file_path": file_path,
-                "file_size": file_meta.get("size", 0),
-                "last_modified": last_modified,
-                "web_url": file_meta.get("webViewLink", ""),
-                "drive_id": file_meta.get("driveId", ""),
-                "mime_type": mime_type,
-                "connector_id": self.config.connector_id,
-            },
-        )
+    async def _provider_metadata(self, file_meta: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "file_path": await self._build_file_path(file_meta.get("parents", []), file_meta.get("name", "")),
+            "drive_id": file_meta.get("driveId", ""),
+            "mime_type": file_meta.get("mimeType", ""),
+        }
 
     async def detect_changes(self, since: datetime | None = None) -> List[ChangeInfo]:
         """Return ChangeInfo for files added or modified since *since*.
@@ -565,14 +461,13 @@ class GoogleDriveConnector(DriveConnector):
         elif mime_type == _GSHEET_MIME:
             return "application/vnd.google-apps.spreadsheet"
 
-        # Standard types
         content_type_map = {
-            ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             ".pdf": "application/pdf",
             ".md": "text/markdown",
             ".txt": "text/plain",
         }
-        return content_type_map.get(file_ext.lower(), mime_type or "application/octet-stream")
+        known = content_type_map.get(file_ext.lower()) or mime_type
+        return known or DriveConnector._registry_media_type(file_ext, "application/octet-stream")
 
     async def _drive_request(
         self,

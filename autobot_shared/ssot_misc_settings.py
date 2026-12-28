@@ -10,6 +10,7 @@ instead of importing each group (#18057, #21685, #22425). Add the next split-out
 
 from autobot_shared.ssot_chat_timeout import ChatTimeoutSettings
 from autobot_shared.ssot_codebase_index import CodebaseIndexSettings
+from autobot_shared.ssot_file_types import FileTypeSettings
 from autobot_shared.ssot_jwt_secret_file import JwtSecretFileSettings
 from autobot_shared.ssot_llm_sampling import LlmSamplingSettings
 from autobot_shared.ssot_slm_admin import SlmAdminSettings
@@ -25,5 +26,6 @@ class MiscSplitSettings(
     LlmSamplingSettings,
     ChatTimeoutSettings,
     WebResearchLimitSettings,
+    FileTypeSettings,
 ):
     """The ``config.misc`` fields defined outside ``ssot_config.py``."""

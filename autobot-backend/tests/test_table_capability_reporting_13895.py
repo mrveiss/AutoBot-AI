@@ -20,8 +20,9 @@ import io
 
 import pytest
 
+from file_readers.word.reader import extract_docx
 from media.core.types import MediaInput, MediaType, ProcessingIntent
-from media.document.extraction import ExtractedDocument, extract_docx
+from media.document.extraction import ExtractedDocument
 from media.document.pipeline import DocumentPipeline
 
 

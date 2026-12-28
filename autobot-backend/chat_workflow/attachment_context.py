@@ -52,6 +52,7 @@ from autobot_shared.prompt_rules import frame_untrusted_block, sanitize_injected
 from autobot_shared.store_authority import system_of_record
 from chat_history.message_schema import ATTACHMENT_NOTICE_TYPE
 from chat_workflow.session_role import overlay_verified_identity
+from file_type_registry import file_types
 
 logger = get_logger(__name__)
 
@@ -114,6 +115,9 @@ def requested_ids(context: Dict[str, Any] | None) -> tuple[List[str], int]:
 async def _extract(manager, session_id: str, info: Dict[str, Any], suffix: str) -> str:
     from utils.document_parser import DocumentParser
 
+    await file_types.refresh()
+    if file_types.unavailable_reason(suffix, info.get("mime_type") or ""):  # never read, not even as text (#23845)
+        raise _Skip("unsupported")
     parser = DocumentParser()
     if suffix in parser.supported_formats:  # PDF / Office / OpenDocument: the canonical extractor
         # The bounded pool: a thread past its deadline keeps its slot, and a full pool refuses (ExtractorBusy).

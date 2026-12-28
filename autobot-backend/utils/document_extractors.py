@@ -36,19 +36,15 @@ from typing import Dict, List
 import aiofiles
 import numpy as np
 
+from autobot_shared.file_types_contract import FileType
 from autobot_shared.logging_manager import get_logger
-from media.document.extraction import DocumentExtractionError, extract_docx, extract_pdf
-from media.document.provenance import TABLE_SECTION_MARKER, render_tables, render_text_and_tables
+from file_type_registry import file_types
+from media.document.extraction import DocumentExtractionError
+from media.document.provenance import render_text_and_tables
 from media.document.zip_formats import SUFFIX_BY_FORMAT, sniff_zip_format
-from utils.file_categorization import HTML_EXTENSIONS
-from utils.file_types import DOCX_EXTENSIONS
+from utils.text_decoding import sanitize_html_content
 
 logger = get_logger(__name__)
-
-# Formats DocumentExtractor delegates to DocumentParser (#14333). Legacy .doc goes there too: python-docx
-# cannot read it, DocumentParser's fallback can when textract is installed (#19339).
-_WIDE_FORMAT_SUFFIXES = {".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp", ".odg", ".doc"}
-
 
 # Issue #380: Module-level tuple for numpy numeric type checks
 _NUMPY_NUMERIC_TYPES = (np.integer, np.floating)
@@ -91,119 +87,51 @@ class DocumentExtractor:
     All methods are async to avoid blocking the event loop during I/O operations.
     """
 
-    # Supported file types by category
-    SUPPORTED_FORMATS = {
-        "pdf": [".pdf"],
-        "docx": sorted(DOCX_EXTENSIONS),  # legacy .doc is not docx (#19339)
-        # #16785: .csv joins this group -- the GUI upload path (api/knowledge.py
-        # _extract_file_content) treats it as plain text too, not a table format.
-        "text": [".txt", ".md", ".rst", ".markdown", ".text", ".csv"],
-        # #14333: spreadsheets, presentations and OpenDocument formats, parsed by
-        # DocumentParser. Listed here so get_supported_extensions() and
-        # is_supported_format() — which drive directory discovery — agree with
-        # what extract_from_file() can actually handle. They disagreed before,
-        # and a discovery pass that skips a format the extractor supports is a
-        # silently smaller ingest, not an error anyone sees.
-        "office": sorted(_WIDE_FORMAT_SUFFIXES),
-        # #16785: same divergence as "office" above, for the two structured/markup
-        # formats the GUI upload path (api/knowledge.py) already handles specially
-        # rather than as plain text.
-        "json": [".json"],
-        "html": sorted(HTML_EXTENSIONS),  # extract_from_html sanitises any HTML
-    }
-
     @staticmethod
     async def extract_from_pdf(file_path: str | Path) -> str:
-        """
-        Extract text from PDF file using pypdf
-
-        Args:
-            file_path: Path to PDF file
-
-        Returns:
-            Extracted text with pages separated by double newlines
+        """Text of a PDF, pages marked and tables folded in (#14970).
 
         Raises:
             FileNotFoundError: If file doesn't exist
-            ValueError: If file is not a valid PDF
-
-        Example:
-            text = await DocumentExtractor.extract_from_pdf("report.pdf")
+            ValueError: If file is not a PDF, cannot be parsed, or PDF files may not be read
         """
-        file_path = Path(file_path)
-
-        # Issue #358 - avoid blocking
-        if not await asyncio.to_thread(file_path.exists):
-            raise FileNotFoundError(f"PDF file not found: {file_path}")
-
-        if file_path.suffix.lower() != ".pdf":
-            raise ValueError(f"File is not a PDF: {file_path}")
-
-        def extract_sync():
-            """Synchronous PDF extraction wrapped for async execution.
-
-            Delegates to the canonical extractor (#13893) rather than carrying a
-            fourth copy of the pypdf loop; the ValueError contract is preserved
-            for existing callers. Tables fold into the returned text via the
-            shared renderer (#14970) — used to be dropped outright here.
-            """
-            try:
-                return render_text_and_tables(extract_pdf(file_path.read_bytes()))
-            except DocumentExtractionError as e:
-                logger.error("Failed to read PDF %s: %s", file_path, e)
-                raise ValueError(f"Invalid or corrupted PDF file: {file_path}") from e
-
-        # Run sync operation in thread pool to avoid blocking
-        return await asyncio.to_thread(extract_sync)
+        return await DocumentExtractor._extract_named(Path(file_path), "pdf")
 
     @staticmethod
     async def extract_from_docx(file_path: str | Path) -> str:
-        """
-        Extract text from DOCX file using python-docx
-
-        Args:
-            file_path: Path to DOCX file
-
-        Returns:
-            Extracted text with paragraphs separated by double newlines
+        """Text of a .docx, paragraphs a blank line apart and tables folded in (#14970).
 
         Raises:
             FileNotFoundError: If file doesn't exist
-            ValueError: If file is not a valid DOCX
-
-        Example:
-            text = await DocumentExtractor.extract_from_docx("document.docx")
+            ValueError: If file is not a DOCX, cannot be parsed, or DOCX files may not be read
         """
-        file_path = Path(file_path)
+        return await DocumentExtractor._extract_named(Path(file_path), "docx")
 
+    @staticmethod
+    async def _extract_named(file_path: Path, name: str) -> str:
+        """Read *file_path* as the type *name*, refusing a file of another extension."""
         # Issue #358 - avoid blocking
         if not await asyncio.to_thread(file_path.exists):
-            raise FileNotFoundError(f"DOCX file not found: {file_path}")
+            raise FileNotFoundError(f"{name.upper()} file not found: {file_path}")
 
-        if file_path.suffix.lower() not in DOCX_EXTENSIONS:  # O(1) lookup (Issue #326)
-            raise ValueError(f"File is not a DOCX: {file_path}")
+        await file_types.refresh()
+        file_type = file_types.require_named(name)
+        if file_path.suffix.lower() not in file_type.extensions:
+            raise ValueError(f"File is not a {name.upper()}: {file_path}")
+        return await DocumentExtractor._extract_read(file_path, file_type)
+
+    @staticmethod
+    async def _extract_read(file_path: Path, file_type: FileType) -> str:
+        """The type's reader, then its layout; the ValueError contract is the one callers have always had."""
+        label = file_type.name.upper()
 
         def extract_sync():
-            """Synchronous DOCX extraction wrapped for async execution.
-
-            Delegates to the canonical extractor (#13893); the ValueError
-            contract is preserved for existing callers, including the
-            double-newline paragraph separation this function has always
-            returned. Tables fold in via the shared renderer (#14970) — used
-            to be dropped outright here, unlike the DOCX path in
-            ``document_parser.py``.
-            """
+            write_out = file_type.layout or render_text_and_tables
             try:
-                extracted = extract_docx(file_path.read_bytes())
-                paragraphs = [line for line in extracted.text.split("\n") if line.strip()]
-                sections = ["\n\n".join(paragraphs)] if paragraphs else []
-                table_text = render_tables(extracted.tables)
-                if table_text:
-                    sections += [TABLE_SECTION_MARKER, table_text]
-                return "\n\n".join(sections)
+                return write_out(file_type.read(file_path.read_bytes(), file_path.name))
             except DocumentExtractionError as e:
-                logger.error("Failed to read DOCX %s: %s", file_path, e)
-                raise ValueError(f"Invalid or corrupted DOCX file: {file_path}") from e
+                logger.error("Failed to read %s %s: %s", label, file_path, e)
+                raise ValueError(f"Invalid or corrupted {label} file: {file_path}") from e
 
         # Run sync operation in thread pool to avoid blocking
         return await asyncio.to_thread(extract_sync)
@@ -258,7 +186,7 @@ class DocumentExtractor:
         - .docx: Microsoft Word documents (python-docx); legacy .doc via DocumentParser (needs textract)
         - .txt, .md, .rst, .markdown, .text, .csv: Plain text
         - .json: re-serialised with indent=2 (#16785)
-        - .html: sanitised via api.knowledge._sanitize_html_content (#16785)
+        - .html: sanitised via utils.text_decoding (#16785)
         - .xlsx, .ppt, .pptx, .odt, .ods, .odp, .odg, .doc: via DocumentParser
 
         Args:
@@ -278,6 +206,7 @@ class DocumentExtractor:
         """
         file_path = Path(file_path)
         suffix = file_path.suffix.lower()
+        await file_types.refresh()
 
         # #16773: a ZIP-based document's own members outrank a wrong name. Only the route
         # changes here; each parser still reads the file itself.
@@ -286,29 +215,24 @@ class DocumentExtractor:
             logger.info("Routing %s as %s: its content disagrees with its name", file_path.name, verified)
             suffix = verified
 
-        # Route based on file extension
-        if suffix in DocumentExtractor.SUPPORTED_FORMATS["pdf"]:
-            return await DocumentExtractor.extract_from_pdf(file_path)
-        elif suffix in DocumentExtractor.SUPPORTED_FORMATS["docx"]:
-            return await DocumentExtractor.extract_from_docx(file_path)
-        elif suffix in DocumentExtractor.SUPPORTED_FORMATS["text"]:
-            return await DocumentExtractor.extract_from_text(file_path)
-        elif suffix in _WIDE_FORMAT_SUFFIXES:
-            # #14333: spreadsheets, presentations and OpenDocument formats are
-            # handled by DocumentParser, which owns those parsers. Delegating
-            # rather than reimplementing keeps one extraction path per format —
-            # both routes bottom out in media/document/extraction.py for PDF and
-            # DOCX, so nothing is forked here.
-            return await DocumentExtractor.extract_from_office(file_path)
-        elif suffix in DocumentExtractor.SUPPORTED_FORMATS["json"]:
-            return await DocumentExtractor.extract_from_json(file_path)
-        elif suffix in DocumentExtractor.SUPPORTED_FORMATS["html"]:
-            return await DocumentExtractor.extract_from_html(file_path)
-        else:
+        # Route by the category of the type that claims the extension (#23845)
+        if file_types.claimed(suffix) is None:
             raise ValueError(
                 f"Unsupported file type: {suffix}. "
                 f"Supported formats: {DocumentExtractor.get_supported_extensions()}"
             )
+        file_type = file_types.require(suffix)  # FileTypeUnavailable is a ValueError
+        by_category = {
+            "text": DocumentExtractor.extract_from_text,
+            "data": DocumentExtractor.extract_from_json,
+            "markup": DocumentExtractor.extract_from_html,
+        }
+        if file_type.category in by_category:
+            return await by_category[file_type.category](file_path)
+        if file_type.parse and not file_type.layout:
+            # #14333: these are read through DocumentParser, one extraction path per format.
+            return await DocumentExtractor.extract_from_office(file_path)
+        return await DocumentExtractor._extract_read(file_path, file_type)
 
     @staticmethod
     async def extract_from_office(file_path: str | Path) -> str:
@@ -357,21 +281,15 @@ class DocumentExtractor:
     async def extract_from_html(file_path: str | Path) -> str:
         """Extract text from an HTML file via the GUI upload path's sanitiser (#16785).
 
-        Reuses api.knowledge._sanitize_html_content rather than a second
-        sanitiser. Imported at call time: this module is reusable by any
-        component, and api.knowledge (a FastAPI router module) is not a
-        dependency a plain-text extraction should carry for callers who never
-        touch HTML.
+        The same sanitiser as the upload path, not a second one.
         """
-        from api.knowledge import _sanitize_html_content
-
         file_path = Path(file_path)
         if not await asyncio.to_thread(file_path.exists):
             raise FileNotFoundError(f"HTML file not found: {file_path}")
 
         async with aiofiles.open(file_path, "rb") as f:
             raw = await f.read()
-        content, _title = _sanitize_html_content(raw.decode("utf-8", errors="replace"))
+        content, _title = sanitize_html_content(raw.decode("utf-8", errors="replace"))
         return content
 
     @staticmethod
@@ -475,16 +393,12 @@ class DocumentExtractor:
         Get list of all supported file extensions
 
         Returns:
-            List of file extensions (e.g., ['.pdf', '.docx', '.txt'])
+            Sorted extensions of the file types that can be read now (#23845)
 
         Example:
             extensions = DocumentExtractor.get_supported_extensions()
-            # ['.pdf', '.docx', '.doc', '.txt', '.md', '.rst', '.markdown', '.text']
         """
-        all_extensions = []
-        for extensions in DocumentExtractor.SUPPORTED_FORMATS.values():
-            all_extensions.extend(extensions)
-        return all_extensions
+        return sorted(extension for file_type in file_types.types() for extension in file_type.extensions)
 
     @staticmethod
     def is_supported_format(file_path: str | Path) -> bool:

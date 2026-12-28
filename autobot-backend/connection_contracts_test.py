@@ -21,6 +21,7 @@ from autobot_shared.plugin_sdk.point_catalog import (
     CHAT_TOOL,
     CONTRACTS,
     EVENT_HOOK,
+    KNOWLEDGE_FILE_TYPE,
     MODEL_PROVIDER,
     NOT_FIRED_HOOKS,
 )
@@ -28,7 +29,8 @@ from autobot_shared.tool_sdk.registry import get_tool_registry
 from module_connections import connections
 
 _CORE_PLUGINS = Path(__file__).resolve().parents[1] / "plugins" / "core-plugins"
-_REGISTRY_POINTS = {MODEL_PROVIDER, CHAT_TOOL, EVENT_HOOK}
+#: Filled through a registry, and for file types by several packages at once; not one module's target.
+_REGISTRY_POINTS = {MODEL_PROVIDER, CHAT_TOOL, EVENT_HOOK, KNOWLEDGE_FILE_TYPE}
 _MODULE_POINTS = sorted(set(CONTRACTS) - _REGISTRY_POINTS)
 
 
@@ -49,6 +51,15 @@ def test_the_installed_module_fills_the_point_as_the_contract_asks(point) -> Non
 @pytest.mark.parametrize("point", _MODULE_POINTS)
 def test_the_check_refuses_something_that_does_not_fill_the_point(point) -> None:
     assert CONTRACTS[point].check(object()) is not None
+
+
+def test_the_built_in_file_types_pass() -> None:
+    from file_type_registry import file_types
+
+    types = file_types.types()
+
+    assert types and all(CONTRACTS[KNOWLEDGE_FILE_TYPE].check(file_type) is None for file_type in types)
+    assert file_types.refusals() == {}
 
 
 def test_the_built_in_model_providers_pass() -> None:

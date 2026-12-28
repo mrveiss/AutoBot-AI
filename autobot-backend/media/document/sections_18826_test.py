@@ -9,7 +9,8 @@ import io
 
 import pytest
 
-from media.document.extraction import ExtractedDocument, extract_document, extract_docx
+from file_readers.word.reader import extract_docx
+from media.document.extraction import ExtractedDocument, extract_document
 from media.document.sections import Block, BlockKind, ListItem, Section, SourceSpan, render_sections
 
 

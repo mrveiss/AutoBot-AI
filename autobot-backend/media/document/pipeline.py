@@ -14,6 +14,7 @@ import base64
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
+from file_type_registry import file_types
 from media.core.pipeline import BasePipeline
 from media.core.types import MediaInput, MediaType, ProcessingResult
 from media.document.extraction import (
@@ -53,6 +54,8 @@ class DocumentPipeline(BasePipeline):
         """Extract via the canonical core and adapt the result to this pipeline's shape."""
         raw_bytes = self._decode_input(media_input.data)
         mime_type = (media_input.mime_type or "").lower()
+        filename = str((media_input.metadata or {}).get("filename") or "")
+        await file_types.refresh()
 
         # Imported here, as the OCR helpers below are: this module must load on a
         # host without the optional document dependencies installed.
@@ -67,7 +70,7 @@ class DocumentPipeline(BasePipeline):
             # worker, health endpoints included. Same shape as the OCR fix in
             # _recover_scanned_pages below (#13896), one function over.
             extracted = await asyncio.wait_for(
-                asyncio.to_thread(extract_document, raw_bytes, mime_type),
+                asyncio.to_thread(extract_document, raw_bytes, mime_type, filename),
                 timeout=deadline,
             )
         except asyncio.TimeoutError:

@@ -10,19 +10,22 @@ Extracted here so every connector imports a single implementation (#9794
 duplication sweep) instead of carrying its own copy.
 """
 
+from autobot_shared.file_types_contract import TEXT_CATEGORIES
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_content
-from media.document.extraction import DocumentExtractionError, ExtractedDocument, extract_docx, extract_pdf
+from file_type_registry import file_types
+from media.document.extraction import DocumentExtractionError, ExtractedDocument, extract_pdf
 from media.document.provenance import render_text_and_tables
+from utils.text_decoding import decode_by_category
 
 logger = get_logger(__name__)
 
 
-def extract_text_from_docx(content_bytes: bytes) -> str:
+def extract_text_from_docx(content_bytes: bytes) -> str | None:
     """Extract text from Word .docx file, tables included (#14970).
 
     Connectors ingest in bulk, so a single unreadable file must not abort a sync:
-    failures degrade to an empty string, as they always have here.
+    a failure gives None, and "" means the file holds no text.
 
     #13708: the returned text is what every connector persists and indexes into
     Chroma, so a credential-shaped span (a pasted API key, a signup password) is
@@ -30,10 +33,33 @@ def extract_text_from_docx(content_bytes: bytes) -> str:
     cannot be revoked the way a vault row can.
     """
     try:
-        return redact_content(render_text_and_tables(extract_docx(content_bytes)))
+        extracted = file_types.require_named("docx").read(content_bytes, "")
+        return redact_content(render_text_and_tables(extracted))
     except DocumentExtractionError as exc:
         logger.warning("Failed to extract text from DOCX: %s", exc)
-        return ""
+        return None
+
+
+def extract_typed_text(content_bytes: bytes, extension: str, *, documents: bool = False) -> str | None:
+    """Redacted text of a file the registry's types read, or None when the caller's own handling applies.
+
+    A type a plugin or an installed package added is read here; with *documents*, so is every type whose bytes
+    are not text. A text-like category is decoded by the base, never by the type's reader.
+
+    "" is a file with no text in it. A reader that failed raises ``DocumentExtractionError``.
+    """
+    file_type = file_types.added_type(extension)
+    if file_type is None and documents:
+        file_type = file_types.document_type(extension)
+    if file_type is None:
+        return None
+    if file_type.category in TEXT_CATEGORIES:
+        return redact_content(decode_by_category(content_bytes, file_type.category))
+    try:
+        return redact_content(render_text_and_tables(file_type.read(content_bytes, f"file{extension}")))
+    except DocumentExtractionError as exc:
+        logger.warning("Failed to extract text from a %s file: %s", file_type.name, exc)
+        raise
 
 
 def extract_pdf_document(content_bytes: bytes) -> ExtractedDocument | None:

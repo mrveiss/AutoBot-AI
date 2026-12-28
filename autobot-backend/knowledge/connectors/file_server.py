@@ -20,6 +20,7 @@ from typing import List, Optional
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_file_names import is_secret_file_name
+from file_type_registry import file_types
 from knowledge.connectors.base import AbstractConnector
 from knowledge.connectors.models import (
     ChangeInfo,
@@ -28,6 +29,7 @@ from knowledge.connectors.models import (
     SourceInfo,
 )
 from knowledge.connectors.registry import ConnectorRegistry
+from knowledge.connectors.source_checks import SourceSkipped
 from utils.file_categorization import SKIP_DIRS
 from utils.file_types import TEXT_FILE_EXTENSIONS
 from utils.text_chunking import chunk_text
@@ -59,7 +61,10 @@ def _effective_patterns(config: ConnectorConfig, key: str) -> Optional[List[str]
     return None
 
 
-# Extensions we recognise but skip with an explicit warning
+_SKIPPED_MARK = "skipped:file-type"  # stored in place of a timestamp
+
+# Extensions we recognise but skip with an explicit warning. This connector reads plain text only, so it also
+# leaves alone whatever the file type registry says is not text or may not be read (#23845).
 _SKIP_EXTENSIONS = {".pdf", ".docx", ".doc", ".xls", ".xlsx", ".pptx"}
 
 
@@ -142,16 +147,31 @@ class FileServerConnector(AbstractConnector):
 
     async def fetch_content(self, source_id: str) -> ContentResult | None:
         """Read and return file content for *source_id* (which is the file path)."""
-        return await asyncio.to_thread(self._read_file_sync, source_id)
+        await file_types.refresh()
+        try:
+            content = await asyncio.to_thread(self._read_file_sync, source_id)
+        except SourceSkipped:
+            await self._store_ts(source_id, _SKIPPED_MARK)  # found again once the type is readable (#23845)
+            raise
+        return content
+
+    async def _ingest_content(self, content: ContentResult) -> str | None:
+        """Ingest, then drop the "skipped" mark: a failed ingest keeps it, so the file is found again (#23845)."""
+        status = await super()._ingest_content(content)
+        if file_types.claimed(content.metadata["extension"]):
+            await self._store_ts(content.source_id, "")
+        return status
 
     async def detect_changes(self, since: datetime | None = None) -> List[ChangeInfo]:
         """Compare current file mtimes against *since* and report changes."""
+        await file_types.refresh()
         sources = await self.discover_sources()
         changes: List[ChangeInfo] = []
 
         for src in sources:
-            if since is None or src.last_modified > since:
-                change_type = "modified" if since is not None else "added"
+            skipped = since is not None and await self._was_skipped(src)
+            if since is None or skipped or src.last_modified > since:
+                change_type = "added" if since is None or skipped else "modified"
                 changes.append(
                     ChangeInfo(
                         source_id=src.source_id,
@@ -167,6 +187,12 @@ class FileServerConnector(AbstractConnector):
             since,
         )
         return changes
+
+    async def _was_skipped(self, source: SourceInfo) -> bool:
+        """Whether an earlier sync skipped this file because its type could not be read."""
+        if not file_types.claimed(source.metadata["extension"]):
+            return False
+        return await self._load_ts(source.source_id) == _SKIPPED_MARK
 
     # ------------------------------------------------------------------
     # Internal sync helpers
@@ -214,7 +240,9 @@ class FileServerConnector(AbstractConnector):
                 continue
 
             ext = file_path.suffix.lower()
-            if ext in _SKIP_EXTENSIONS:
+            # A disabled or broken type stays listed, so that reading it is reported as skipped.
+            unreadable = file_types.blocks_text_read(ext) and not file_types.unavailable_reason(ext)
+            if ext in _SKIP_EXTENSIONS or unreadable:
                 logger.debug("Skipping unsupported format: %s", file_path)
                 continue
 
@@ -263,6 +291,10 @@ class FileServerConnector(AbstractConnector):
 
         file_path = Path(target.path)
         ext = file_path.suffix.lower()
+
+        reason = file_types.unavailable_reason(ext)
+        if reason:
+            raise SourceSkipped(f"{target.name}: {reason}")
 
         if not _is_supported_suffix(file_path):
             logger.warning("Unsupported extension '%s' for %s", ext, file_path)

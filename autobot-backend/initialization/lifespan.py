@@ -30,6 +30,7 @@ from autobot_shared.tracing import instrument_aiohttp, instrument_redis, shutdow
 from chat_history import ChatHistoryManager
 from chat_workflow import ChatWorkflowManager
 from config.manager import get_config_manager
+from file_type_registry import file_types
 from initialization.background_workers import start_background_workers
 from initialization.mesh_reembed_startup import start_mesh_reembed_consumer
 from initialization.neural_mesh_wiring import wire_neural_mesh_components
@@ -1905,6 +1906,7 @@ async def _init_plugin_manager(app: FastAPI) -> None:
         if manager is not None:
             logger.warning("PluginManager load report after failure: %s", manager.get_load_report())
     await restore_hot_reload()  # #22946: a development restart must not leave the watcher off
+    file_types.report_configuration()  # #23845: after the plugins, so the types they add are known
 
 
 async def _init_content_reach_registry(app: FastAPI) -> None:

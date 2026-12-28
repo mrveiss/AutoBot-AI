@@ -40,11 +40,12 @@ from typing import Any, Dict, Tuple
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, validate_path
 from autobot_shared.ssot_config import config
+from file_type_registry import file_types
 from skills.base_skill import BaseSkill, SkillConfigField, SkillManifest
 
 logger = get_logger(__name__)
 
-# Formats this skill can read, mirroring the canonical extractor's coverage.
+# Formats this skill offers: a narrower set than the registry's, which still says whether each may be read.
 SUPPORTED_SUFFIXES = {".pdf", ".docx", ".txt", ".md", ".csv"}
 
 
@@ -122,6 +123,7 @@ class DocumentAnalysisSkill(BaseSkill):
         """
         from media.document.extraction import DocumentExtractionError, extract_document
 
+        await file_types.refresh()
         path, error = self._resolve_path(params.get("file_path"))
         if error:
             return None, error
@@ -133,7 +135,7 @@ class DocumentAnalysisSkill(BaseSkill):
             return None, {"success": False, "error": f"Cannot read file: {exc}"}
 
         try:
-            extracted = await asyncio.to_thread(extract_document, raw)
+            extracted = await asyncio.to_thread(extract_document, raw, "", path.name)
         except DocumentExtractionError as exc:
             logger.warning("Extraction failed for %s: %s", path.name, exc)
             return None, {"success": False, "error": str(exc)}
@@ -172,6 +174,9 @@ class DocumentAnalysisSkill(BaseSkill):
                 "success": False,
                 "error": f"Unsupported format '{path.suffix}'. Supported: {', '.join(sorted(SUPPORTED_SUFFIXES))}",
             }
+        reason = file_types.unavailable_reason(path.suffix)
+        if reason:
+            return None, {"success": False, "error": reason}
         return path, None
 
     def _unreadable_error(self, extracted: Any) -> Dict[str, Any] | None:

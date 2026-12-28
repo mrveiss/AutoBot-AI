@@ -17,10 +17,9 @@ Neither direction announces itself, which is why a guard and not a comment: the
 two lists live in different languages in different trees, and every previous
 attempt to keep them in step was a person remembering to.
 
-Both sides are read as **text**, never imported. Importing the backend module
-would execute the application, and `check_python_file_size.py`'s lesson applies
-here too -- a check that needs the app running is a check that quietly stops
-running.
+The client side is read as **text**. The server side is what the file type registry
+accepts (#23845): there is no list left in the source to read, so the registry and
+the reader packages are imported; neither needs the application running.
 """
 
 from __future__ import annotations
@@ -35,8 +34,6 @@ from repo_tests._paths import repo_root
 
 from tools.lint import _parse_cache as parse_cache
 
-_BACKEND = Path("autobot-backend/api/knowledge.py")
-_OFFICE = Path("autobot-backend/api/knowledge_office_upload.py")
 _CONSTANTS = Path("autobot-frontend/src/constants/knowledgeUpload.ts")
 _LIMIT_READER = Path("autobot-frontend/src/composables/knowledge/useKnowledgeUploadLimit.ts")
 _COMPONENT = Path("autobot-frontend/src/components/knowledge/KnowledgeUpload.vue")
@@ -46,29 +43,6 @@ def _read(relative: Path) -> str:
     path = repo_root() / relative
     assert path.is_file(), f"{relative} has moved; this guard reads it by path"
     return path.read_text(encoding="utf-8")
-
-
-def _python_set_literal(source: str, name: str) -> set[str]:
-    """The string members of a module-level ``name = {...}`` assignment.
-
-    Parsed rather than regexed so a reformat, a line wrap or a trailing comment
-    cannot make a populated set read as an empty one -- an empty set here would
-    make every comparison below pass vacuously.
-    """
-    tree = parse_cache.parse(source)
-    for node in tree.body:
-        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
-            continue
-        target = node.targets[0]
-        if not isinstance(target, ast.Name) or target.id != name:
-            continue
-        # `ALLOWED_EXTENSIONS = {...} | OFFICE_EXTENSIONS` is a BinOp whose left
-        # side is the literal; the right side is resolved by the caller.
-        value = node.value.left if isinstance(node.value, ast.BinOp) else node.value
-        members = ast.literal_eval(value)
-        assert isinstance(members, (set, frozenset)), f"{name} is no longer a set literal"
-        return {str(m) for m in members}
-    raise AssertionError(f"{name} not found as a module-level assignment")
 
 
 def _ts_string_array(source: str, name: str) -> list[str]:
@@ -101,9 +75,10 @@ def _python_int(source: str, name: str) -> int:
 
 @pytest.fixture(scope="module")
 def server_extensions() -> set[str]:
-    allowed = _python_set_literal(_read(_BACKEND), "ALLOWED_EXTENSIONS")
-    office = _python_set_literal(_read(_OFFICE), "OFFICE_EXTENSIONS")
-    return allowed | office
+    """What the endpoint accepts: the file type registry's upload extensions (#23845)."""
+    from file_type_registry import file_types
+
+    return set(file_types.upload_extensions())
 
 
 @pytest.fixture(scope="module")

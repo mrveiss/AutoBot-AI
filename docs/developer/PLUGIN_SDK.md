@@ -256,6 +256,44 @@ results = await hook_registry.call_hook(
 
 ---
 
+## Adding a file type
+
+A file type has a name, extensions, media types, a category and a reader (`FileType` in
+`autobot_shared/file_types_contract.py`; connection point `knowledge.file_type`, contract 1.0). Upload, the
+connectors, folder watching and extraction ask `file_type_registry` in the backend.
+
+A plugin registers one from `initialize()`:
+
+```python
+from file_type_registry import file_types
+
+file_types.register(
+    FileType(
+        name="rtf",
+        extensions=(".rtf",),
+        media_types=("application/rtf",),
+        category="document",
+        read=read_rtf,  # (raw: bytes, filename: str) -> ExtractedDocument
+        upload_extensions=(".rtf",),
+    )
+)
+```
+
+**A type added by a plugin exists only in the API server.** Plugins are loaded by the plugin manager, which runs
+there and nowhere else: a Celery task, a script or a connector sync in a worker has no reader for it, refuses the
+file and says so. A refused file is not ingested and not marked as seen, so a later sync tries it again.
+
+A package inside the backend declares its types in `plugin.json` instead (`provides`, with `target` naming a tuple
+of `FileType` and `holds` mapping each name to its extensions); those are read in every process. See
+`autobot-backend/file_readers/`.
+
+Size limits, the filename policy, content sniffing, archive checks, HTML sanitising and redaction are the base's
+and cannot be changed by a type. A type whose category is `text`, `data` or `markup` is decoded by the base. A
+reader that returns page or table structure sets `layout`, which also offers the type to folder watching. An
+extension, name or media type that is already declared is refused. A type that was ever claimed stays claimed: once
+broken, disabled or removed, its files are refused with the reason and never decoded as plain text. `AUTOBOT_DISABLED_FILE_TYPES` turns types off
+by name.
+
 ## Configuration
 
 ### Plugin Configuration
