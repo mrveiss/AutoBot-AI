@@ -8,10 +8,9 @@ Python reads it through ``effective_ssh_port(node.ssh_port)`` (or the constant f
 default); ``autobot-frontend`` imports ``DEFAULT_SSH_PORT`` from ``@autobot/ui``
 (``libs/autobot-ui/src/utils/sshPort.ts``). A literal fallback --
 ``ssh_port or 22``, ``ssh_port=22``, ``ssh_port: int = 22``, ``.get("ssh_port", 22)``,
-``ssh_port || 22`` -- in non-test code is a second home and fails here.
-
-``_DEFERRED`` lists the files still carrying the literal, each with the issue that removes it; each entry
-must still match (a file that was fixed has to leave the list) so the list can only shrink.
+``ssh_port || 22`` -- in non-test code is a second home and fails here. The same holds for the SSH user
+(``DEFAULT_SSH_USER``) in Python, TypeScript and Vue (#23436): a form sends nothing, and the backend's
+configured default applies.
 """
 
 from __future__ import annotations
@@ -59,13 +58,6 @@ _TEST_PARTS = (
     "/node_modules/",
 )
 
-#: Files still carrying the literal, each with the issue that removes it (shrink-only).
-_DEFERRED = frozenset(
-    {
-        "autobot-slm-frontend/src/views/SetupWizardView.vue",  # #23436 (frontend PR, FE/BE split)
-    }
-)
-
 
 def _scanned(root: Path) -> list[str]:
     """Tracked non-test source files that could carry an SSH-port literal; ``[]`` on an empty tree."""
@@ -81,36 +73,32 @@ REACH = declare(
     discover=_scanned,
     growth=600,
     skips=0,
-    what="tracked source files scanned for a literal SSH-port fallback (#22391)",
+    what="tracked source files scanned for a literal SSH-port or SSH-user fallback (#22391)",
 )
 
 
 def literal_lines(text: str, name: str = "x.py") -> list[str]:
-    """Lines of *text* that define a literal SSH-port default, comments excluded.
+    """Lines of *text* that define a literal SSH-port or SSH-user default, comments excluded.
 
     *name* picks the comment syntax (``tools.lint._comment_syntax``, #17941): ``#`` for Python, ``//`` and
     ``/* */`` for TypeScript and Vue.
     """
-    user = name.endswith(".py")  # the SSH-user check is Python-only; the SPA's user fallbacks are not in #22391
     return [
         kept.text.strip()
         for kept in code_lines(text, name=name)
-        if _LITERAL.search(kept.text) or (user and _USER_LITERAL.search(kept.text))
+        if _LITERAL.search(kept.text) or _USER_LITERAL.search(kept.text)
     ]
 
 
-def _offenders(root: Path) -> tuple[list[str], set[str]]:
-    found, deferred_hit = [], set()
+def _offenders(root: Path) -> list[str]:
+    found = []
     for rel in REACH.examined(root):
         try:
             hits = literal_lines((root / rel).read_text(encoding="utf-8"), rel)
         except (OSError, UnicodeDecodeError):
             continue
-        if rel in _DEFERRED and hits:
-            deferred_hit.add(rel)
-        elif hits:
-            found += [f"{rel}: {h[:120]}" for h in hits]
-    return found, deferred_hit
+        found += [f"{rel}: {h[:120]}" for h in hits]
+    return found
 
 
 def test_known_bad_control_is_rejected() -> None:
@@ -139,10 +127,11 @@ def test_known_bad_control_rejects_the_ssh_user_literal() -> None:
         "ssh_user: node.ssh_user || 'autobot',",
         '"ansible_user": node.ssh_user or "autobot",',
     ]
-    assert all(literal_lines(line) for line in bad if "||" not in line)
-    assert not literal_lines(
-        "ssh_user: node.ssh_user || 'autobot',", "x.ts"
-    )  # TypeScript user fallbacks are out of scope here
+    assert all(literal_lines(line) for line in bad)
+    in_a_form = ["ssh_user: node.ssh_user || 'autobot',", "  ssh_user: 'autobot',", "  ssh_user: string = 'autobot'"]
+    for name in ("x.ts", "x.vue"):
+        assert all(literal_lines(line, name) for line in in_a_form), name
+        assert not literal_lines("ssh_user: node.ssh_user || undefined,", name)
     good = [
         "ssh_user = effective_ssh_user(node.ssh_user)",
         "ssh_user: str = DEFAULT_SSH_USER,",
@@ -162,15 +151,11 @@ def test_effective_ssh_user_prefers_the_node_then_the_configured_default() -> No
 
 
 def test_no_literal_ssh_port_default() -> None:
-    found, _ = _offenders(_REPO_ROOT)
-    assert not found, "use effective_ssh_port()/DEFAULT_SSH_PORT (autobot_shared/ssot_ssh.py, #22391):\n" + "\n".join(
-        found
+    found = _offenders(_REPO_ROOT)
+    assert not found, (
+        "use effective_ssh_port()/effective_ssh_user() (autobot_shared/ssot_ssh.py, #22391); a frontend leaves the "
+        "value out (#23436):\n" + "\n".join(found)
     )
-
-
-def test_deferred_files_still_carry_the_literal() -> None:
-    _, hit = _offenders(_REPO_ROOT)
-    assert hit == _DEFERRED, f"fixed file(s) must leave _DEFERRED: {sorted(_DEFERRED - hit)}"
 
 
 def _first_int(pattern: str, text: str) -> int:

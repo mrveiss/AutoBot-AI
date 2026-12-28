@@ -118,7 +118,7 @@
               <span class="field-label">{{ $t('setupWizardView.sSHUser') }}</span>
               <input
                 v-model="newNode.ssh_user"
-                :placeholder="$t('setupWizardView.defaultAutobot')"
+                :placeholder="$t('setupWizardView.sshServerDefault')"
                 autocomplete="username"
               />
             </label>
@@ -583,7 +583,7 @@ const nodes = ref<Node[]>([])
 const newNode = ref({
   hostname: '',
   ip_address: '',
-  ssh_user: 'autobot',
+  ssh_user: '',
   auth_method: 'key',
   ssh_password: '',
 })
@@ -897,12 +897,12 @@ async function addNode() {
     await registerNode({
       hostname: newNode.value.hostname,
       ip_address: newNode.value.ip_address,
-      ssh_user: newNode.value.ssh_user || 'autobot',
+      ssh_user: newNode.value.ssh_user || undefined,
       auth_method: newNode.value.auth_method as 'key' | 'password',
       ssh_password: newNode.value.auth_method === 'password' ? newNode.value.ssh_password : undefined,
       roles: [],
     })
-    newNode.value = { hostname: '', ip_address: '', ssh_user: 'autobot', auth_method: 'key', ssh_password: '' }
+    newNode.value = { hostname: '', ip_address: '', ssh_user: '', auth_method: 'key', ssh_password: '' }
     await loadNodes()
   } catch (err: unknown) {
     const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail || t('setupWizardView.failedToAddNode')
@@ -919,8 +919,8 @@ async function testAllConnections() {
       connectionResults.value[node.node_id] = 'testing'
       await testConnection({
         ip_address: node.ip_address,
-        ssh_user: node.ssh_user || 'autobot',
-        ssh_port: node.ssh_port || 22,
+        ssh_user: node.ssh_user || undefined,
+        ssh_port: node.ssh_port || undefined,
         auth_method: (node.auth_method || 'key') as 'key' | 'password',
       })
       connectionResults.value[node.node_id] = 'success'
