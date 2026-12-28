@@ -27,7 +27,10 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import yaml
 from fastapi import HTTPException
+
+from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 
 # ---------------------------------------------------------------------------
 # Path setup — allow importing without full app initialisation
@@ -138,16 +141,27 @@ def _registry(*units: str):
 # ---------------------------------------------------------------------------
 
 _ROLES = _backend_root / "ansible" / "roles"
-_APPENDS_ERRORS_TO = re.compile(r"^StandardError=append:.*/([^/\s]+)$", re.MULTILINE)
+_APPENDS_ERRORS_TO = re.compile(r"^StandardError=append:(.+)/([^/\s]+)$", re.MULTILINE)
+_VARIABLE = re.compile(r"\{\{ *([\w.]+) *\}\}")
+
+
+def _with_role_defaults(value: str, role: Path) -> str:
+    """*value* with the role's own defaults filled in, as an install without overrides renders it."""
+    defaults = yaml.safe_load((role / "defaults" / "main.yml").read_text(encoding="utf-8"))
+    known = {**defaults, "autobot.base_dir": FLEET_INSTALL_ROOT}
+    while _VARIABLE.search(value):
+        value = _VARIABLE.sub(lambda match: str(known[match.group(1)]), value)
+    return value
 
 
 def _unit_templates() -> dict:
-    """Unit name -> the file its template appends errors to, for every unit template that logs to a file."""
+    """Unit name -> (directory, file) its template appends errors to, for every template that logs to a file."""
     found = {}
     for template in _ROLES.glob("*/templates/*.service.j2"):
         match = _APPENDS_ERRORS_TO.search(template.read_text(encoding="utf-8"))
         if match:
-            found[template.name.removesuffix(".service.j2")] = match.group(1)
+            directory = _with_role_defaults(match.group(1), template.parent.parent)
+            found[template.name.removesuffix(".service.j2")] = (directory, match.group(2))
     return found
 
 
@@ -156,7 +170,8 @@ class TestAppLogFiles:
         """The list has no names of its own, so a unit that broke the rule would silently have no log."""
         templates = _unit_templates()
         assert {"autobot-backend", "autobot-ai-stack", "autobot-npu-worker", "autobot-tts-worker"} <= set(templates)
-        for unit, log_file in templates.items():
+        for unit, (directory, log_file) in templates.items():
+            assert directory in _mod.APP_LOG_DIRS, unit
             instance = "blue" if unit.endswith("@") else ""
             assert list(app_log_files([unit + instance]).values()) == [log_file.replace("%i", instance)], unit
 
@@ -340,6 +355,25 @@ class TestTailAppLogFile:
         assert lines == ["line one", "line two", "line three"]
 
     @pytest.mark.asyncio
+    async def test_a_log_below_the_install_root_is_found_there(self, monkeypatch):
+        """The SLM backend's own unit never writes to the first directory."""
+        run = AsyncMock(side_effect=[(1, "", "tail: cannot open"), (0, "line", "")])
+        monkeypatch.setattr(_mod, "_is_local_ip", lambda ip: True)
+        monkeypatch.setattr(_mod, "_run_command", run)
+        assert await _tail_app_log_file(_make_node(), "slm-backend-error.log") == ["line"]
+        assert [call.args[0][-1] for call in run.await_args_list] == [
+            f"{directory}/slm-backend-error.log" for directory in _mod.APP_LOG_DIRS
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_node_that_does_not_answer_is_asked_once(self, monkeypatch):
+        ssh = AsyncMock(return_value=(255, "", "ssh: connect: timed out"))
+        monkeypatch.setattr(_mod, "_is_local_ip", lambda ip: False)
+        monkeypatch.setattr(_mod, "_run_via_ssh", ssh)
+        assert await _tail_app_log_file(_make_node(), "backend-error.log") is None
+        ssh.assert_awaited_once()
+
+    @pytest.mark.asyncio
     async def test_remote_node_uses_ssh_helper(self, monkeypatch):
         node = _make_node(ip="10.0.0.9")
         monkeypatch.setattr(_mod, "_is_local_ip", lambda ip: False)
@@ -385,7 +419,7 @@ class TestGetAppLogsEndpoint:
         for service in listed.services:
             response = await _get_app_logs_core(db=_registry(*units), node_id="node-1", service=service)
             assert (response.total, response.log_available) == (1, True)
-            assert run.await_args.args[0][-1] == f"{_mod.APP_LOG_DIR}/{service}-error.log"
+            assert run.await_args.args[0][-1] == f"{_mod.APP_LOG_DIRS[0]}/{service}-error.log"
 
     @pytest.mark.asyncio
     async def test_a_node_without_registered_services_lists_none(self):

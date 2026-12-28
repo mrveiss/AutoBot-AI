@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
 from api.errors import _get_node_hostname_map  # one home for the node-id -> hostname map (#23534)
-from autobot_shared.env_utils import env_float
+from autobot_shared.env_utils import env_float_clamped
 from config import settings
 from models.database import (
     Deployment,
@@ -152,7 +152,7 @@ class LogsResponse(BaseModel):
 # Prometheus Fallback Helpers (Issue #997)
 # =============================================================================
 
-_PROM_TIMEOUT = env_float("SLM_PROMETHEUS_TIMEOUT_SECONDS", 3.0, reject_nan=True)
+_PROM_TIMEOUT = env_float_clamped("SLM_PROMETHEUS_TIMEOUT_SECONDS", 3.0, positive_finite=True)
 
 
 async def _query_prometheus_instant(query: str) -> list:

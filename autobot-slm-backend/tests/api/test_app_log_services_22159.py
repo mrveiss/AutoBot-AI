@@ -45,6 +45,7 @@ with real_modules_swapped():
 _UNITS = {
     "n-core": ["autobot-backend", "autobot-celery", "nginx"],
     "n-ai": ["autobot-ai-stack", "autobot-npu-worker", "autobot-tts-worker", "ollama"],
+    "n-new": [],
 }
 
 
@@ -71,7 +72,14 @@ async def _listed(session, node_id: str) -> list[str]:
 async def test_each_node_lists_its_own_services(session):
     assert await _listed(session, "n-core") == ["backend", "celery"]
     assert await _listed(session, "n-ai") == ["ai-stack", "npu-worker", "tts-worker"]
-    assert await _listed(session, "n-unknown") == []
+    assert await _listed(session, "n-new") == []
+
+
+async def test_an_unknown_node_is_not_a_node_without_services(session):
+    for ask in (_listed(session, "n-gone"), _api._get_app_logs_core(session, "n-gone", "backend")):
+        with pytest.raises(HTTPException) as refused:
+            await ask
+        assert refused.value.status_code == 404
 
 
 async def test_a_log_is_read_only_on_a_node_that_has_the_service(session):
