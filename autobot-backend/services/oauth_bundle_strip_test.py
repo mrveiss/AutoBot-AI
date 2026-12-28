@@ -6,9 +6,11 @@
 
 import asyncio
 import json
+import sqlite3
 import uuid
 
 import pytest
+from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 
 import api.admin_oauth_bundle_strip as proposer
@@ -134,6 +136,44 @@ async def test_preview_counts_without_writing_or_returning_values(configured):
     }
     assert svc.writes == []
     assert _SECRET not in json.dumps(report.summary()) + json.dumps(report.secret_ids)
+
+
+def _fails_for(svc, bundle_id: str, error: Exception):
+    """Make reading *bundle_id* raise *error*, as the secrets service does for a value it cannot decrypt."""
+    real = svc.get_secret
+
+    def _get_secret(secret_id=None, **kw):
+        if secret_id == bundle_id:
+            raise error
+        return real(secret_id=secret_id, **kw)
+
+    svc.get_secret = _get_secret
+    return svc
+
+
+async def test_a_bundle_that_cannot_be_decrypted_is_counted_and_does_not_stop_the_others(configured, caplog):
+    svc = _FakeSvc({"s-1": json.dumps(_LEGACY), "s-locked": "x", "s-2": json.dumps(_LEGACY)})
+    report = await oauth_bundle_strip.preview(_fails_for(svc, "s-locked", InvalidToken("key-VALUE")), "admin")
+    assert report.summary() == {"stripped": {"google": 2}, "unreadable": {"unknown": 1}}
+    assert report.secret_ids["unreadable"] == ["s-locked"]
+    assert "key-VALUE" not in caplog.text
+
+
+async def test_a_failing_database_still_fails_the_preview(configured):
+    svc = _fails_for(_svc(), "s-clean", sqlite3.OperationalError("database is locked"))
+    with pytest.raises(sqlite3.OperationalError):
+        await oauth_bundle_strip.preview(svc, "admin")
+
+
+@pytest.mark.parametrize("provider", [["google"], {"name": "google"}, 7])
+async def test_a_provider_that_is_not_a_text_is_counted_as_unknown(configured, provider):
+    svc = _svc(**{"s-odd": json.dumps({**_LEGACY, "provider": provider})})
+    report = await oauth_bundle_strip.preview(svc, "admin")
+    assert report.summary() == {
+        "stripped": {"google": 1},
+        "clean": {"google": 1},
+        "skipped_unconfigured": {"unknown": 1},
+    }
 
 
 async def test_strip_removes_only_app_credentials_and_preserves_tokens(configured):

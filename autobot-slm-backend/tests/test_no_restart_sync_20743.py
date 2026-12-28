@@ -13,7 +13,7 @@ import importlib.util
 import json
 import os
 import shutil
-import subprocess  # nosec B404 -- runs ansible-playbook on a generated local playbook
+import subprocess  # nosec B404  # runs ansible-playbook on a generated local playbook
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock

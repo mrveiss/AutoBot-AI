@@ -441,7 +441,7 @@ const citationTitle = (citation: Citation): string => {
 
 .reliability-low {
   background: color-mix(in srgb, var(--color-error) 15%, transparent);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Transition */

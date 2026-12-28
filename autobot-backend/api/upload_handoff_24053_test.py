@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from api import knowledge as mod
 from api import knowledge_chunked_upload as route
 from auth_middleware import check_admin_permission
+from autobot_shared.eventually import eventually
 from knowledge.upload_rejections import UploadRejection
 from services import chunked_upload as uploads
 
@@ -76,6 +77,7 @@ async def test_a_result_waits_for_a_request_that_holds_the_session() -> None:
     session = await uploads.begin_handoff(await _uploaded())
     with uploads._Locked(session.id):
         recording = asyncio.create_task(asyncio.to_thread(uploads.record_handoff, session, {}))
+        # fixed sleep on purpose (#16255): nothing may be recorded while the lock is held; a waiting thread is silent
         await asyncio.sleep(0.05)
         assert not recording.done()
     assert await recording is True
@@ -95,11 +97,7 @@ async def test_a_handoff_that_still_runs_is_not_started_again(monkeypatch) -> No
 
     with patch.object(route, "_hand_to_transcript", transcribe):
         running = asyncio.create_task(route._hand_over(None, None, session, ALICE))
-        for _ in range(200):
-            if _stored(session).handoff_started_at > started:
-                break
-            await asyncio.sleep(0.05)
-        assert _stored(session).handoff_started_at > started
+        await eventually(lambda: _stored(session).handoff_started_at > started, watch=running)
         with pytest.raises(uploads.UploadRejected):
             await uploads.begin_handoff(session)
         finish.set()

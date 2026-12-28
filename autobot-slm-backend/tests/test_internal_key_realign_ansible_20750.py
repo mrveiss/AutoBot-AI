@@ -10,7 +10,7 @@ credential-action routes, accepts only the keys a case allows, and records every
 
 import json
 import shutil
-import subprocess  # nosec B404 -- runs ansible-playbook on a generated local playbook
+import subprocess  # nosec B404  # runs ansible-playbook on a generated local playbook
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer

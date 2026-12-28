@@ -17,7 +17,6 @@ import importlib.util
 import re
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -28,29 +27,14 @@ for _p in (str(_BACKEND_ROOT), str(_BACKEND_ROOT.parent)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-# api.infrastructure only needs these two light service deps for its pure-data
-# catalog; stub them so the module loads without dragging in auth/jwt machinery,
-# and restore afterwards so other tests still get the real modules.
-_STUB_KEYS = ("services.auth", "services.ansible_utils")
-
 
 def _load_catalog():
-    saved = {k: sys.modules.get(k) for k in _STUB_KEYS}
-    for k in _STUB_KEYS:
-        sys.modules[k] = MagicMock()
-    try:
-        spec = importlib.util.spec_from_file_location(
-            "_infra_catalog_test", _BACKEND_ROOT / "api" / "infrastructure.py"
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return list(module.AVAILABLE_PLAYBOOKS)
-    finally:
-        for k, v in saved.items():
-            if v is None:
-                sys.modules.pop(k, None)
-            else:
-                sys.modules[k] = v
+    spec = importlib.util.spec_from_file_location(
+        "_infra_catalog_test", _BACKEND_ROOT / "api" / "infrastructure_catalog.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return list(module.AVAILABLE_PLAYBOOKS)
 
 
 _CATALOG = _load_catalog()
@@ -183,6 +167,20 @@ def test_setting_a_variable_is_not_reading_it():
 def test_mentioning_a_variable_in_a_message_is_not_reading_it():
     assert not _is_read("limit", ['msg: "limit is unused"\n', "  when: ready\n  msg: limit is unused\n"])
     assert _is_read("limit", ['msg: "the limit is {{ limit }}"\n'])
+
+
+def test_no_entry_overrides_a_value_the_inventory_or_the_role_holds():
+    """An extra var beats both, so a run from the page ignored the port or the timeout the operator had set."""
+    held_elsewhere = {"prometheus_port", "grafana_port", "postgresql_port", "reboot_timeout"}
+    assert {p.id for p in _CATALOG} >= {"monitoring-stack", "postgresql-db", "reboot-node"}
+    assert {p.id: held_elsewhere & set(p.variables) for p in _CATALOG if held_elsewhere & set(p.variables)} == {}
+
+
+def test_the_user_frontend_is_served_on_the_configured_port():
+    from autobot_shared.ssot_config import config
+
+    entry = next(p for p in _CATALOG if p.id == "setup-user-frontend")
+    assert entry.variables == {"frontend_tls_port": config.tls.frontend_tls_port}
 
 
 def test_setup_ai_stack_provisions_chromadb_on_the_ssot_port():

@@ -120,7 +120,7 @@ def budget_blocked(api: Any, reserve: int) -> Optional[str]:
 
 def job_run_context(api: Any, job_id: int) -> Tuple[Optional[int], int]:
     """Return ``(run_id, run_attempt)`` for a job, or ``(None, 0)``."""
-    status, body = api.request("GET", f"/repos/{api.repository}/actions/jobs/{job_id}")
+    status, body = api.get_job(job_id)
     if status != 200 or not isinstance(body, dict):
         return None, 0
     run_id = body.get("run_id")

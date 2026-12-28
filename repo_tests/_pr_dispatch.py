@@ -110,7 +110,4 @@ def strings(node: Any) -> Iterator[str]:
 
 
 def satellite_keys() -> Set[str]:
-    keys: Set[str] = set()
-    for name in ("satellite-paths.yml", "satellite-paths-ignore.yml"):
-        keys |= set(load(FILTERS / name))
-    return keys
+    return set(load(FILTERS / "satellite-paths.yml"))

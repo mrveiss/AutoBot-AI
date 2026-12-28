@@ -463,6 +463,7 @@ class ActivityEventType(str, Enum):
     AGENT_UNASSIGNED = "agent.unassigned"
     AGENT_STATUS_CHANGED = "agent.status_changed"
     AGENT_OFFBOARDED = "agent.offboarded"
+    AGENT_CAPABILITY_INDEX_FAILED = "agent.capability_index_failed"  # #14864: the save stands, the search misses it
 
     # Human membership (#19987): a membership audit filters on these, not on entity_type.
     # Rows logged before #19987 keep agent.assigned/agent.unassigned: history queries must include both families.

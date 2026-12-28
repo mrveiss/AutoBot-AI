@@ -384,7 +384,7 @@ function nodeStatusBadgeClass(status: string): string {
     case 'unhealthy':
       return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     default:
-      return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+      return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 

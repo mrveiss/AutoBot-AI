@@ -40,7 +40,7 @@ from knowledge.search_filters import (
     extract_user_context_from_request,
     filter_search_results_by_permission,
 )
-from knowledge.serving import servable_response
+from knowledge.serving import readable_answer, servable_response
 from knowledge.stale_filter import drop_stale
 from knowledge.vector_search_engine import VectorSearchResult, get_vector_search_engine
 from knowledge_factory import get_or_create_knowledge_base
@@ -657,7 +657,7 @@ async def _aistack_search(
     do not inherit SearchMixin.
 
     #16665: every branch's results are filtered to what *user_id* may see
-    before returning.
+    before returning; grouped results follow the same rules (#16654).
     """
     kb_class_name = kb_to_use.__class__.__name__
 
@@ -668,8 +668,8 @@ async def _aistack_search(
     if hasattr(kb_to_use, "search"):
         params = request.to_advanced_params() if request.uses_advanced_features() else request.to_legacy_params()
         params["limit"] = request.limit * VISIBILITY_OVERFETCH
-        result = await kb_to_use.search(**params)
-        result["results"] = one_place_per_text(await _filtered(result.get("results", [])), request.limit)
+        result = await readable_answer(await kb_to_use.search(**params), _filtered)
+        result["results"] = one_place_per_text(result["results"], request.limit)
         result["total_results"] = len(result["results"])
         return result
 

@@ -346,7 +346,7 @@
           - "=========================================================="
           - "AutoBot SSH Key Rotation - COMPLETE"
           - "=========================================================="
-          - "All 9 nodes updated with new ED25519 key."
+          - "Every node updated with new ED25519 key."
           - "New key installed at /etc/autobot/ssh/autobot_key"
           - "Old key backed up at /etc/autobot/ssh/autobot_key.bak"
           - ""

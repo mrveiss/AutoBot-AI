@@ -197,11 +197,15 @@ class _Start(NamedTuple):
     recorded: bool = True  # False when this only finds the chunks of a finished document, whose record stays as it is
 
 
+def _same_text(record, digest) -> bool:
+    return record.get("content_digest") == digest
+
+
 async def _plan(kb, doc_id: str, digest: str, *, skip: bool = True) -> _Start:
     """Where to go on with *doc_id*. When nothing can be skipped, each chunk answers for itself."""
     record = await _earlier_version(kb, doc_id)
     before = _chunks_before(record)
-    if record.get("content_digest") != digest:
+    if not _same_text(record, digest):
         return _Start(doc_id, chunks_before=before)
     stored = int(record.get("chunks_stored", 0))
     fact_ids = await _chunks_to_skip(kb, doc_id, record, stored) if skip else []
@@ -222,7 +226,7 @@ async def _start(kb, chunks: List[str], metadata: Dict[str, Any], doc_id: str | 
 async def stopped_part_way(kb, doc_id: str, digest: str) -> bool:
     """Whether the last ingest of *doc_id* was of the text with *digest* and did not store all of it."""
     record = await read_ingest_record(kb, doc_id)
-    return record.get("content_digest") == digest and record.get("status") != OperationOutcome.SUCCESS.value
+    return _same_text(record, digest) and record.get("status") != OperationOutcome.SUCCESS.value
 
 
 async def _identical_document(kb, chunks: List[str], metadata: Dict[str, Any], digest: str) -> tuple[str, bool] | None:
@@ -236,7 +240,7 @@ async def _identical_document(kb, chunks: List[str], metadata: Dict[str, Any], d
 async def _is_named(kb, doc_id: str, digest: str) -> bool:
     """False for the rest of a document that was pushed without an id and got this one for the retry."""
     record = await read_ingest_record(kb, doc_id)
-    return not (record.get("unnamed") and record.get("content_digest") == digest)
+    return not (record.get("unnamed") and _same_text(record, digest))
 
 
 async def ingest_document(
