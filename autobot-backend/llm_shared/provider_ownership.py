@@ -198,6 +198,6 @@ class ProviderOwnership:
             await refresh_plugin_activity()
 
 
-def held_names(registry: Any) -> frozenset[str]:
-    """:meth:`ProviderOwnership.held_names` of *registry*, empty for one that records no owners."""
-    return registry.held_names() if isinstance(registry, ProviderOwnership) else frozenset()
+def usable_providers(registry: Any) -> Dict[str, Any]:
+    """:meth:`ProviderOwnership.usable_providers` of *registry*, or all of them for one that records no owners."""
+    return registry.usable_providers() if isinstance(registry, ProviderOwnership) else dict(registry._providers)
