@@ -1,5 +1,5 @@
 <template>
-  <div class="code-smells-section analytics-section">
+  <div class="code-smells-section analytics-section plain-section">
     <div class="section-header">
       <h3>
         <Icon name="bug" /> {{ $t('analytics.codeSmells.title') }}
@@ -236,19 +236,13 @@ const getItemSeverityClass = (severity: string): string => {
 }
 </script>
 
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
+
 <style scoped>
 /* Issue #704: Migrated to CSS design tokens */
-.code-smells-section {
-  margin-bottom: var(--spacing-6);
-}
 
 .code-smells-section h3 {
-  color: var(--color-info);
   margin: 0 auto 0 0; /* the controls beside the heading sit at the far end of the shared .section-header row */
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  flex-wrap: wrap;
 }
 
 .health-badge {
@@ -258,205 +252,11 @@ const getItemSeverityClass = (severity: string): string => {
   font-weight: var(--font-bold);
 }
 
-.grade-a { background: var(--color-success-bg); color: var(--color-success); }
-.grade-b { background: var(--chart-light-green-bg); color: var(--chart-light-green); }
-.grade-c { background: var(--color-warning-bg); color: var(--color-warning); }
-.grade-d { background: var(--chart-orange-bg); color: var(--chart-orange); }
-.grade-f { background: var(--color-error-bg); color: var(--color-error); }
-.grade-unknown { background: var(--bg-tertiary); color: var(--text-secondary); }
+.grade-a { background: var(--ok-bg); color: var(--ok-fg); }
+.grade-b { background: var(--info-bg); color: var(--info-fg); }
+.grade-c { background: var(--warn-bg); color: var(--warn-fg); }
+.grade-d { background: var(--warn-bg); color: var(--warn-fg); }
+.grade-f { background: var(--bad-bg); color: var(--bad-fg); }
+.grade-unknown { background: var(--idle-bg); color: var(--idle-fg); }
 
-.total-count {
-  font-size: 0.8em;
-  color: var(--text-tertiary);
-}
-
-.section-content {
-  background: var(--bg-overlay);
-  border-radius: var(--radius-lg);
-  padding: var(--spacing-4);
-}
-
-.summary-cards {
-  display: flex;
-  gap: var(--spacing-3);
-  flex-wrap: wrap;
-  margin-bottom: var(--spacing-5);
-}
-
-.summary-card {
-  padding: var(--spacing-3) var(--spacing-5);
-  border-radius: var(--radius-lg);
-  text-align: center;
-  min-width: 80px;
-}
-
-.summary-card.total { background: var(--bg-tertiary); }
-.summary-card.critical { background: var(--color-error-bg); }
-.summary-card.high { background: var(--chart-orange-bg); }
-.summary-card.medium { background: var(--color-warning-bg); }
-.summary-card.low { background: var(--color-success-bg); }
-
-.summary-value {
-  font-size: var(--text-2xl);
-  font-weight: var(--font-bold);
-  color: var(--text-primary);
-}
-
-.summary-label {
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-
-.accordion-groups {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-}
-
-.accordion-group {
-  background: var(--bg-tertiary);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-
-.accordion-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: var(--spacing-3) var(--spacing-4);
-  cursor: pointer;
-  transition: background var(--duration-200) var(--ease-in-out);
-}
-
-.accordion-header:hover {
-  background: var(--bg-hover);
-}
-
-.header-info {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-}
-
-.header-name {
-  font-weight: var(--font-semibold);
-  color: var(--text-primary);
-}
-
-.header-count {
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-}
-
-.header-badges {
-  display: flex;
-  gap: var(--spacing-2);
-  flex-wrap: wrap;
-}
-
-.severity-badge {
-  padding: var(--spacing-0-5) var(--spacing-2);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-}
-
-.severity-badge.critical { background: var(--color-error-bg); color: var(--color-error); }
-.severity-badge.high { background: var(--chart-orange-bg); color: var(--chart-orange); }
-.severity-badge.medium { background: var(--color-warning-bg); color: var(--color-warning); }
-.severity-badge.low { background: var(--color-success-bg); color: var(--color-success); }
-
-.accordion-items {
-  padding: 0 var(--spacing-4) var(--spacing-4);
-}
-
-.list-item {
-  background: var(--bg-overlay);
-  border-radius: var(--radius-md);
-  padding: var(--spacing-3);
-  margin-bottom: var(--spacing-2);
-  border-left: 3px solid var(--border-default);
-}
-
-.list-item.item-critical { border-left-color: var(--color-error); }
-.list-item.item-high { border-left-color: var(--chart-orange); }
-.list-item.item-medium { border-left-color: var(--color-warning); }
-.list-item.item-low { border-left-color: var(--color-success); }
-
-.item-header {
-  margin-bottom: var(--spacing-2);
-}
-
-.item-severity {
-  padding: var(--spacing-0-5) var(--spacing-2);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  text-transform: uppercase;
-}
-
-.item-severity.critical { background: var(--color-error-bg); color: var(--color-error); }
-.item-severity.high { background: var(--chart-orange-bg); color: var(--chart-orange); }
-.item-severity.medium { background: var(--color-warning-bg); color: var(--color-warning); }
-.item-severity.low { background: var(--color-success-bg); color: var(--color-success); }
-
-.item-description {
-  color: var(--text-primary);
-  font-size: var(--text-sm);
-  margin-bottom: var(--spacing-1-5);
-}
-
-.item-location {
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  font-family: var(--font-mono);
-}
-
-.item-suggestion {
-  color: var(--color-info);
-  font-size: var(--text-xs);
-  margin-top: var(--spacing-1-5);
-}
-
-.accordion-enter-active,
-.accordion-leave-active {
-  transition: all var(--duration-300) var(--ease-in-out);
-}
-
-.accordion-enter-from,
-.accordion-leave-to {
-  opacity: 0;
-  max-height: 0;
-}
-
-.section-export-buttons {
-  display: flex;
-  gap: var(--spacing-2);
-  margin-left: auto;
-}
-
-.export-btn {
-  padding: var(--spacing-1) var(--spacing-2-5);
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-md);
-  background: var(--bg-tertiary);
-  color: var(--text-secondary);
-  font-size: 0.8em;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1);
-  transition: all var(--duration-150) var(--ease-out);
-}
-
-.export-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.export-btn:hover:not(:disabled) {
-  background: var(--bg-card);
-  border-color: var(--color-info-dark);
-  color: var(--text-primary);
-}
 </style>
