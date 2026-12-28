@@ -84,6 +84,13 @@ export const monitoringChildren: RouteRecordRaw[] = [
     component: () => import('@/views/monitoring/InstallMetrics.vue'),
     meta: { title: 'Install metrics', parent: 'monitoring', admin: true }
   },
+  // #12632: which facts each node's memory uses, and what the next prune would delete
+  {
+    path: 'memory',
+    name: 'monitoring-memory',
+    component: () => import('@/views/monitoring/MemoryLifecycle.vue'),
+    meta: { title: 'Memory', parent: 'monitoring', admin: true }
+  },
   // Issue #752: Performance — moved from standalone /performance into monitoring
   // #19851: the performance sections are children of PerformanceView, which owns the
   // route's one performance poll; the overview reads it instead of polling again.
