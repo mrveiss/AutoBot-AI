@@ -36,7 +36,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(1, str(Path(__file__).resolve().parent.parent))
 import branch_sync_core as core  # noqa: E402
-from github_api import GitHubApi, WatchdogError, build_api  # noqa: E402
+from github_api import GitHubApi, WatchdogError, build_api, workflow_runs_path  # noqa: E402
 from issue_api import load_upsert  # noqa: E402  # the ONE by-path loader for the comment upsert (#12984, #19522)
 
 from autobot_shared.git_probe import run_git  # noqa: E402  # scrubbed-env git (#15783)
@@ -197,15 +197,14 @@ class SyncApi:
 
     def ci_runs(self, head_sha: str) -> List[Dict[str, Any]]:
         """ci.yml runs at exactly this head SHA (a run at an older head says nothing about this one)."""
-        workflow = f"/repos/{self.repo}/actions/workflows/{core.CI_WORKFLOW_FILE}"
-        path = f"{workflow}/runs?head_sha={head_sha}&per_page={PAGE_SIZE}"
+        path = workflow_runs_path(self.repo, core.CI_WORKFLOW_FILE, head_sha=head_sha, per_page=PAGE_SIZE)
         body = self._expect((200,), "GET", path)
         return body.get("workflow_runs", []) if isinstance(body, dict) else []
 
     def stack_runs(self) -> List[Dict[str, Any]]:
         """The newest dispatched ci.yml runs; the core keeps those on ``stack/*`` branches (#23045)."""
-        workflow = f"/repos/{self.repo}/actions/workflows/{core.CI_WORKFLOW_FILE}"
-        body = self._expect((200,), "GET", f"{workflow}/runs?event=workflow_dispatch&per_page={PAGE_SIZE}")
+        path = workflow_runs_path(self.repo, core.CI_WORKFLOW_FILE, event="workflow_dispatch", per_page=PAGE_SIZE)
+        body = self._expect((200,), "GET", path)
         return body.get("workflow_runs", []) if isinstance(body, dict) else []
 
     def _expect(self, ok: Sequence[int], method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Any:

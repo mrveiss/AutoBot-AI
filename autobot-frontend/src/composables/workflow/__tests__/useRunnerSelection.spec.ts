@@ -160,6 +160,17 @@ describe('handleStartWorkflow', () => {
     expect(sel.isStartAccepted('a')).toBe(false)
   })
 
+  it('a cancelled start that is read again does not take the place of a workflow opened meanwhile', async () => {
+    startWorkflow.mockResolvedValue(started(null))
+    const sel = setup()
+    await sel.handleStartWorkflow('a')
+    answers(async (id) => wf(id))
+    currentWorkflow.value = wf('b')
+    await sel.rereadUnconfirmed('a')
+    expect(currentWorkflow.value?.workflow_id).toBe('b')
+    expect(sel.isStartAccepted('a')).toBe(false)
+  })
+
   it('a refused start leaves Start available', async () => {
     startWorkflow.mockResolvedValue({ started: false, workflow: null })
     const sel = setup()

@@ -9,7 +9,7 @@
 #
 # Creates:
 # - Internal Certificate Authority (CA)
-# - Service certificates for all 6 hosts
+# - One service certificate per configured host
 # - Proper SAN configuration for IP addresses
 ################################################################################
 

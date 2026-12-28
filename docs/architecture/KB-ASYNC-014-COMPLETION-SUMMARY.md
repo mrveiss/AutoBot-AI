@@ -1,6 +1,6 @@
 # KB-ASYNC-014: Timeout Configuration Centralization - Completion Summary
 
-> **Correction (2026-08-30, #15206):** this document names `unified_config` / `unified_config_manager` / `UnifiedConfigManager` as current or pending. That name is a **deprecated alias** (`autobot-backend/config/__init__.py:148-157`) or, for the module path specifically, never existed. The canonical configuration entry point is `autobot_shared/ssot_config.py` (infrastructure/SSOT) plus `config_manager` / `get_config_manager()` from `config.manager` (`autobot-backend/config/manager.py:51`) for everything else. See `docs/developer/SSOT_CONFIG_GUIDE.md`. Historical content below is otherwise unchanged.
+> **Correction (2026-08-30, #15206):** the names this document uses for the configuration manager and its module are gone from the code (#21526), and the module path never existed. Use `autobot_shared/ssot_config.py` for infrastructure settings and `config_manager` / `get_config_manager()` from `config.manager` for everything else. See `docs/developer/SSOT_CONFIG_GUIDE.md`. Historical content below is otherwise unchanged.
 
 
 > **Freshness:** historical — 2026-08-30. Completion record, not architecture; relocation out of `docs/architecture/` is #15191's scope (overloaded-name / feature-record problem), tracked there.

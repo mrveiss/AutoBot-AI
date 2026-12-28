@@ -7440,6 +7440,23 @@
     "inbox": {
       "waitingForYou": "Waiting for you",
       "skipStep": "Skip step"
+    },
+    "version": {
+      "changed": "This request changed after you opened it. Read it again, then decide.",
+      "read": "I have read the new version",
+      "reload": "Reload the page before you decide. This page does not have the current version of the request.",
+      "settled": "This request was already decided or withdrawn. The list has been updated.",
+      "reviewInInbox": "Review in inbox",
+      "fields": "Changed fields: {fields}"
+    },
+    "details": {
+      "show": "Show details",
+      "hide": "Hide details",
+      "openToApprove": "Open the details before you approve.",
+      "label": "Request details"
+    },
+    "requester": {
+      "named": "{id} (calls itself: {name})"
     }
   },
   "research": {
@@ -9456,6 +9473,7 @@
         "decideError": "Could not record the decision."
       },
       "stuckCleanup": {
+        "waiting": "{count} deleted file still takes up {size} until its removal is approved. | {count} deleted files still take up {size} until their removal is approved.",
         "title": "{count} deleted file(s), {size}, are stuck: removal was refused repeatedly and they are no longer proposed.",
         "hint": "The bytes are still on disk. Reset lets a file be proposed again; removal still needs an approval.",
         "reset": "Propose again",
@@ -9475,8 +9493,6 @@
       "loading": "Loading...",
       "noPending": "No approvals waiting",
       "requestedBy": "Requested by: {id}",
-      "showPayload": "Show Payload",
-      "hidePayload": "Hide Payload",
       "approve": "Approve",
       "reject": "Reject",
       "requestChanges": "Request Changes",

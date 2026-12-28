@@ -103,7 +103,9 @@ export function useRunnerSelection(deps: RunnerSelectionDeps) {
 
   /** After a cancel: a start that was not confirmed may be readable now, so Cancel does not stay for good. */
   async function rereadUnconfirmed(workflowId: string): Promise<void> {
-    if (accepted.value.has(workflowId)) await fetchStatus(workflowId);
+    // Another workflow may have been opened while the cancel was on its way: it stays on screen.
+    const shown = () => deps.currentWorkflow.value?.workflow_id === workflowId;
+    if (accepted.value.has(workflowId)) await fetchStatus(workflowId, shown);
   }
 
   async function handleStartWorkflow(workflowId: string): Promise<void> {

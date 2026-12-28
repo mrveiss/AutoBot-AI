@@ -32,13 +32,18 @@ const STEP = {
   context: { command: 'systemctl restart nginx' },
 }
 
-async function mountInbox(rows: unknown[]) {
+const CLEANUP = { stuck_cleanup_files: 0, stuck_cleanup_bytes: 0, stuck_cleanup: [] }
+
+async function mountInbox(rows: unknown[], stubs: Record<string, boolean> = { StuckFileCleanupPanel: true }) {
   setActivePinia(createPinia())
-  get.mockImplementation((url: string) => Promise.resolve(url.includes('/approval-gates/pending') ? rows : []))
+  get.mockImplementation((url: string) => {
+    if (url.includes('/approval-gates/pending')) return Promise.resolve(rows)
+    return Promise.resolve(url.includes('/cleanup/status') ? CLEANUP : [])
+  })
   post.mockResolvedValue({})
   await useApprovalGatesStore().start()
   const wrapper = mount(ApprovalsInbox, {
-    global: { plugins: [i18n], stubs: { StuckFileCleanupPanel: true } },
+    global: { plugins: [i18n], stubs },
   })
   await flushPromises()
   return wrapper
@@ -55,16 +60,25 @@ describe('ApprovalsInbox without a company (#20917)', () => {
     const section = wrapper.get('[data-testid="waiting-for-you"]')
     expect(section.text()).toContain('Restart nginx')
     expect(section.text()).toContain('systemctl restart nginx')
-    await section.findAll('button')[0].trigger('click')
+    await section.findAll('button').find((b) => b.text() === en.approvals.envelope.approve)!.trigger('click')
     expect(post).toHaveBeenCalledWith('/api/approval-gates/a1/approve', {})
   })
 
   it('labels the reject of a workflow step "Skip step" and rejects through the store', async () => {
     const wrapper = await mountInbox([STEP])
-    const reject = wrapper.get('[data-testid="waiting-for-you"]').findAll('button')[1]
-    expect(reject.text()).toBe('Skip step')
-    await reject.trigger('click')
+    const buttons = wrapper.get('[data-testid="waiting-for-you"]').findAll('button')
+    const reject = buttons.find((b) => b.text() === 'Skip step')
+    expect(reject).toBeDefined()
+    await reject!.trigger('click')
     expect(post).toHaveBeenCalledWith('/api/approval-gates/a1/reject', {})
+  })
+
+  it('lists each row once: a step here, a removal proposal in its panel (#20988)', async () => {
+    const proposal = { ...STEP, id: 'a2', title: 'Remove a.txt', approval_type: 'destructive_action', source: null }
+    const wrapper = await mountInbox([STEP, proposal], {})
+    const times = (title: string) => wrapper.text().split(title).length - 1
+    expect([times(STEP.title), times(proposal.title)]).toEqual([1, 1])
+    expect(wrapper.get('[data-testid="removal-proposals"]').text()).toContain(proposal.title)
   })
 
   it('has no section when nothing is waiting, and leaves removal proposals to their panel (control)', async () => {
