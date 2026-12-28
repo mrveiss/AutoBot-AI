@@ -92,15 +92,17 @@ def test_an_update_with_an_unknown_mode_changes_nothing(mode) -> None:
     assert vars(policy) == before
 
 
-def test_a_stored_policy_with_an_unknown_mode_does_not_keep_the_others_out(tmp_path, monkeypatch) -> None:
+def test_a_stored_policy_that_cannot_be_read_does_not_keep_the_others_out(tmp_path, monkeypatch) -> None:
     """One failure used to end the loading, and what had not been read yet was not enforced."""
     good = {
         "name": "n", "description": "d", "policy_type": "access_control", "status": "active", "rules": [],
         "metadata": {}, "created_at": "2026-01-01T00:00:00+00:00", "updated_at": "2026-01-01T00:00:00+00:00",
         "version": "1.0", "author": "a", "approval_required": True,
     }  # fmt: skip
-    for name, mode in (("a", "enforced"), ("b", "enforce"), ("c", "enforced"), ("d", "warn")):
-        stored = {**good, "policy_id": name, "enforcement_mode": mode}
+    unknown_mode = [("a", "a", "enforced"), ("c", "c", "enforced")]
+    unusable_id = [("list", [], "enforce"), ("number", 7, "enforce"), ("none", None, "enforce")]
+    for name, policy_id, mode in (*unknown_mode, *unusable_id, ("b", "b", "enforce"), ("z", "z", "warn")):
+        stored = {**good, "policy_id": policy_id, "enforcement_mode": mode}
         (tmp_path / f"{name}.json").write_text(json.dumps(stored), encoding="utf-8")
     manager = SecurityPolicyManager.__new__(SecurityPolicyManager)
     manager.policies_path, manager.policies = tmp_path, {}
@@ -108,5 +110,5 @@ def test_a_stored_policy_with_an_unknown_mode_does_not_keep_the_others_out(tmp_p
     manager._load_policies()
     assert {key: policy.enforcement_mode.value for key, policy in manager.policies.items()} == {
         "b": "enforce",
-        "d": "warn",
+        "z": "warn",
     }

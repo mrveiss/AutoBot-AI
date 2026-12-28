@@ -188,13 +188,14 @@ def _is_reason(comment: str) -> bool:
 def suppressions_without_reason(source: str) -> Iterator[str]:
     """The text of each line of *source* whose suppression comment gives no reason, on it or directly above."""
     lines = source.splitlines()
+    own_line: dict[int, str] = {}  # a comment token with nothing before it, so not a "#" inside a string
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type == tokenize.COMMENT and not token.line[: token.start[1]].strip():
+            own_line[token.start[0]] = token.string
         if token.type != tokenize.COMMENT or not _SUPPRESSION.search(token.string) or _is_reason(token.string):
             continue
-        row = token.start[0] - 1
-        above = lines[row - 1].strip() if row else ""
-        if not (above.startswith("#") and _is_reason(above)):
-            yield lines[row].strip()
+        if not _is_reason(own_line.get(token.start[0] - 1, "")):
+            yield lines[token.start[0] - 1].strip()
 
 
 def _found_without_reason() -> Counter[str]:

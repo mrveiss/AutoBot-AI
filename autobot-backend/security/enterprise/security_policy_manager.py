@@ -197,6 +197,8 @@ class SecurityPolicyManager:
     def _read_policy(policy_file: Path) -> SecurityPolicy:
         """The policy stored in *policy_file*, with its dates and enums converted back."""
         policy_data = json.loads(policy_file.read_text(encoding="utf-8"))
+        if not isinstance(policy_data["policy_id"], str):  # the key it is stored under
+            raise ValueError("its policy_id is not a string")
         for key in ("created_at", "updated_at"):
             policy_data[key] = parse_utc_iso(policy_data[key])
         for key in ("approved_at", "effective_date", "expiry_date"):

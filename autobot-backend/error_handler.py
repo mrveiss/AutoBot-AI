@@ -10,8 +10,11 @@ DEPRECATED, no production caller (#14426). Error handling lives in ``autobot_sha
 - ``log_error`` -> ``logger.exception``, or ``with_error_handling`` on a route. This one also writes the exception's
   ``details`` into the message, which nothing redacts.
 - ``error_context`` -> ``autobot_shared.error_boundaries.with_error_boundary``, which also records the error.
+  It has no ``reraise=False``: the error always goes on. When no recovery handler deals with it, the caller may get
+  an ``ErrorBoundaryException`` with the original as its cause, so catch that as well when moving a call.
 - ``safe_api_error`` -> ``autobot_shared.error_boundaries.with_error_handling``: it builds the answer of a failed
-  route, with a trace id and a status that follows from the exception.
+  route, with a trace id. The status follows from the exception's own ``error_category``; one without it, such as a
+  ``ValueError``, takes the decorator's ``category``. That is ``SERVER_ERROR`` (500) unless the route names another.
 - ``format_traceback`` -> ``logger.exception``, or ``traceback.format_exception`` for the text.
 - ``with_default_on_error`` has no counterpart there, see its docstring. It is the one to wire in, not to copy, when
   code outside a route shall log an error and go on with a known value.

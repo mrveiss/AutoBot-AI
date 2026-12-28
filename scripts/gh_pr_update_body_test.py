@@ -44,8 +44,13 @@ def test_a_stored_body_is_a_success(tmp_path, body) -> None:
     assert done.returncode == 0, done.stderr
 
 
-def test_an_update_that_changed_nothing_is_a_failure(tmp_path) -> None:
+def test_trailing_newlines_do_not_count(tmp_path) -> None:
+    assert _run(tmp_path, "the old body\n\n", KEEP="1").returncode == 0
+
+
+@pytest.mark.parametrize("body", ["the new body", "the old\r body"])
+def test_an_update_that_changed_nothing_is_a_failure(tmp_path, body) -> None:
     """The defect: the call exits 0 and the body is still the old one."""
-    done = _run(tmp_path, "the new body", KEEP="1")
+    done = _run(tmp_path, body, KEEP="1")
     assert done.returncode == 1
     assert "not the one that was sent" in done.stderr

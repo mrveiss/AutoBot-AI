@@ -108,3 +108,14 @@ register_env_var(
         range=(1, 100),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="SLM_CODE_PACKAGE_MIN_AGE_SECONDS",
+        type=int,
+        default=1800,
+        description="An agent code package handed out more recently than this is never removed (#15334).",
+        component="slm",
+        range=(60, 86400),
+    )
+)

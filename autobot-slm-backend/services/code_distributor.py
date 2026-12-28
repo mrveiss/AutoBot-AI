@@ -18,6 +18,7 @@ import io
 import logging
 import tarfile
 import threading
+import time
 from pathlib import Path
 
 from sqlalchemy import select
@@ -34,6 +35,8 @@ logger = logging.getLogger(__name__)
 CODE_PACKAGE_DIR_NAME = "code-packages"
 #: How many finished packages stay, the newest first. More than one, so a node can still fetch the one before.
 CODE_PACKAGES_KEPT = env_int_clamped("SLM_CODE_PACKAGES_KEPT", 3, 1, 100)
+#: A package handed out more recently than this stays whatever the count, as a download may still read it (seconds).
+CODE_PACKAGE_MIN_AGE = env_int_clamped("SLM_CODE_PACKAGE_MIN_AGE_SECONDS", 1800, 60, 86400)
 AGENT_CODE_PATH = "autobot-slm-backend/slm/agent"  # Relative to the code_source checkout
 
 
@@ -105,6 +108,7 @@ class CodeDistributor:
         with self._writing:
             if package_path.exists():
                 logger.debug("Package already exists: %s", package_path)
+                package_path.touch()  # handed out again now: _drop_old_packages counts its age from here
                 return
             partial = package_path.with_name(f"{package_path.name}.part")
             with tarfile.open(partial, "w:gz") as tar:
@@ -118,12 +122,15 @@ class CodeDistributor:
             self._drop_old_packages()
 
     def _drop_old_packages(self) -> None:
-        """Keep the newest ``CODE_PACKAGES_KEPT`` packages; the rest can be built again from the checkout.
+        """Keep the ``CODE_PACKAGES_KEPT`` packages handed out last; the rest can be built again from the checkout.
 
+        One handed out less than ``CODE_PACKAGE_MIN_AGE`` ago stays too: its download may not have opened it yet.
         A ``.part`` file is what an interrupted build left: only the build that calls this may write one.
         """
-        packages = sorted(self.package_dir.glob("slm-agent-*.tar.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
-        for old in (*packages[CODE_PACKAGES_KEPT:], *self.package_dir.glob("slm-agent-*.part")):
+        used = {package: package.stat().st_mtime for package in self.package_dir.glob("slm-agent-*.tar.gz")}
+        beyond = sorted(used, key=used.get, reverse=True)[CODE_PACKAGES_KEPT:]
+        unused = [package for package in beyond if time.time() - used[package] > CODE_PACKAGE_MIN_AGE]
+        for old in (*unused, *self.package_dir.glob("slm-agent-*.part")):
             try:
                 old.unlink(missing_ok=True)
             except OSError as e:

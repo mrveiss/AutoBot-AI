@@ -146,6 +146,8 @@ def _without_reason(source: str) -> list[str]:
         f"# noqa: E501\nx = 1  {_N} B105\n",
         f"# ------\nx = 1  {_N} B105\n",
         f"# A reason one line too far away.\n\nx = 1  {_N} B105\n",
+        f'text = """A message\n# text"""\nx = 1  {_N} B105\n',  # the line above belongs to a string
+        f"y = 2  # about y\nx = 1  {_N} B105\n",
     ],
 )
 def test_a_suppression_without_a_reason_is_found(source) -> None:

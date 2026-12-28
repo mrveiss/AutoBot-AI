@@ -50,14 +50,32 @@ async def test_a_package_is_complete_and_in_a_folder_only_the_manager_enters(mod
         assert {"agent/agent.py", "version.json"} <= set(tar.getnames())
 
 
+def _last_used(package: Path, seconds_ago: int) -> None:
+    then = package.stat().st_mtime - seconds_ago
+    os.utime(package, (then, then))
+
+
+@pytest.mark.asyncio
+async def test_a_package_just_handed_out_stays_for_its_download(module, monkeypatch) -> None:
+    """Its request has the path, but may not have opened the file when another request builds the next package."""
+    monkeypatch.setattr(module, "CODE_PACKAGES_KEPT", 1)
+    distributor = module.CodeDistributor(module.DEFAULT_REPO_PATH)
+    package = await distributor.build_package("a" * 40)
+    _last_used(package, 2 * module.CODE_PACKAGE_MIN_AGE)
+    assert await distributor.build_package("a" * 40) == package  # an old one, handed out again
+    await distributor.build_package("b" * 40)
+    assert package.exists()
+    _last_used(package, 2 * module.CODE_PACKAGE_MIN_AGE)
+    await distributor.build_package("c" * 40)
+    assert not package.exists()
+
+
 @pytest.mark.asyncio
 async def test_only_the_newest_packages_stay(module, monkeypatch) -> None:
     monkeypatch.setattr(module, "CODE_PACKAGES_KEPT", 2)
     distributor = module.CodeDistributor(module.DEFAULT_REPO_PATH)
-    for age, commit in ((300, "a" * 40), (200, "b" * 40), (100, "c" * 40)):
-        package = await distributor.build_package(commit)
-        then = package.stat().st_mtime - age
-        os.utime(package, (then, then))
+    for age, commit in ((3, "a" * 40), (2, "b" * 40), (1, "c" * 40)):
+        _last_used(await distributor.build_package(commit), age * module.CODE_PACKAGE_MIN_AGE + 60)
     (distributor.package_dir / "notes.txt").touch()
     await distributor.build_package("d" * 40)
     names = sorted(path.name for path in distributor.package_dir.iterdir())
