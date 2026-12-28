@@ -65,7 +65,7 @@ def thermal_state(answer: Mapping[str, Any]) -> str | None:
     return state if isinstance(state, str) else None
 
 
-def loaded_models(answer: Mapping[str, Any]) -> list[str]:
+def reported_loaded_models(answer: Mapping[str, Any]) -> list[str]:
     """The names of the loaded models; none for a worker that reports only how many there are."""
     names = answer.get(LOADED_MODELS)
     return [name for name in names if isinstance(name, str)] if isinstance(names, list) else []

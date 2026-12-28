@@ -17,7 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from ai_hardware_accelerator import AIHardwareAccelerator, HardwareDevice
-from autobot_shared.npu_worker_report import FIGURES, device, loaded_models, measured_figures, thermal_state
+from autobot_shared.npu_worker_report import FIGURES, device, measured_figures, reported_loaded_models, thermal_state
 from autobot_shared.paths import project_root
 from models.npu_models import WorkerStatus
 from services.npu_worker_status import status_of_an_answer
@@ -81,7 +81,7 @@ def test_the_windows_worker_reports_no_figure_it_cannot_measure(windows_worker):
     assert {name: figures[name] for name in _NOT_MEASURABLE} == dict.fromkeys(_NOT_MEASURABLE)
     assert figures["average_inference_time_ms"] is None  # nothing was timed yet
     assert figures["inference_count"] == 0  # it was counted, and there was none
-    assert (device(answer), loaded_models(answer)) == ("NPU", ["nomic-embed-text"])
+    assert (device(answer), reported_loaded_models(answer)) == ("NPU", ["nomic-embed-text"])
 
 
 def test_the_windows_worker_counts_and_times_its_requests(windows_worker):
@@ -223,7 +223,7 @@ def test_the_figures_an_older_worker_made_up_are_not_taken_for_measured():
     older = {"npu_metrics": {"utilization_percent": 40.0, "temperature_c": 43.0}, "loaded_models": 2}
 
     assert measured_figures(older) == dict.fromkeys(FIGURES)
-    assert (loaded_models(older), device(older), thermal_state(older)) == ([], None, None)
+    assert (reported_loaded_models(older), device(older), thermal_state(older)) == ([], None, None)
 
 
 def test_the_status_of_a_worker_is_read_from_the_same_names():
