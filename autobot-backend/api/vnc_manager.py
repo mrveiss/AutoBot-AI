@@ -54,6 +54,7 @@ from api.schemas_system import (
 from api.vnc_blocking_probes import is_vnc_running, probe_connection_quality
 from api.vnc_host_actions import run_on_host
 from api.vnc_host_target import resolve_host_id
+from api.vnc_start_checks import VNC_SERVER_PROGRAM, WEBSOCKIFY_PROGRAM, vnc_start_refusal
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -83,7 +84,7 @@ def _launch_websockify() -> None:
     vnc_target = f"{NetworkConstants.LOCALHOST_NAME}:{config.port.vnc_server}"
     subprocess.Popen(  # nosec B603 B607  # fixed argv, no user input
         [
-            "/usr/bin/websockify",
+            WEBSOCKIFY_PROGRAM,
             "--web",
             config.path.novnc_path,
             f"--cert={config.tls.remote_cert_dir}/server-cert.pem",
@@ -104,27 +105,18 @@ def start_vnc_server() -> Dict[str, str]:
     server — gui_controller.GUIController attaches to it, never spawns its
     own.
     """
-    # Pre-check: VncAuth requires ~/.vnc/passwd to exist
-    vnc_passwd = Path.home() / ".vnc" / "passwd"
-    if not vnc_passwd.exists():
-        logger.error(
-            "VNC passwd file not found at %s; run vncpasswd before starting VNC server",
-            vnc_passwd,
-        )
-        return {
-            "status": "error",
-            "message": ("VNC passwd file not found. " "Run `vncpasswd` to create it before starting the VNC server."),
-        }
+    if refusal := vnc_start_refusal():
+        return refusal
 
     try:
         result = subprocess.run(  # nosec B603 B607  # fixed argv, no user input
             [
-                "/usr/bin/vncserver",
+                VNC_SERVER_PROGRAM,
                 NetworkConstants.DESKTOP_DISPLAY,
                 "-localhost",
                 "no",
                 "-SecurityTypes",
-                "VncAuth,TLSVnc",
+                config.misc.vnc_login_methods,
                 "-rfbport",
                 str(config.port.vnc_server),
                 "-geometry",
@@ -201,12 +193,14 @@ async def restart_vnc_server(
     Returns:
         {"status": "started|error", "message": "..."}
     """
+    if refusal := await asyncio.to_thread(vnc_start_refusal):  # before the kill: the running desktop stays
+        return refusal
     try:
         # Issue #379: Kill VNC server and websockify in parallel
         async def kill_vnc():
             """Kill VNC server with timeout handling."""
             proc = await asyncio.create_subprocess_exec(
-                "vncserver",
+                VNC_SERVER_PROGRAM,
                 "-kill",
                 NetworkConstants.DESKTOP_DISPLAY,
                 stdout=asyncio.subprocess.PIPE,
