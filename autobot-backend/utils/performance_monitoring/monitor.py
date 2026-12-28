@@ -357,12 +357,12 @@ class PerformanceMonitor:
         if npu_metrics:
             self._prometheus.set_npu_available(getattr(npu_metrics, "hardware_detected", False))
             self._prometheus.set_npu_wsl_limitation(getattr(npu_metrics, "wsl_limitation", False))
-            self._prometheus.update_npu_metrics(
-                utilization=getattr(npu_metrics, "utilization_percent", 0),
-                acceleration_ratio=getattr(npu_metrics, "acceleration_ratio", 0),
-            )
         else:
             self._prometheus.set_npu_available(self.npu_available)
+        self._prometheus.update_npu_metrics(
+            utilization=getattr(npu_metrics, "utilization_percent", None),
+            acceleration_ratio=getattr(npu_metrics, "acceleration_ratio", None),
+        )
 
     def _push_multimodal_metrics_to_prometheus(self, multimodal_metrics) -> None:
         """Push multimodal processing metrics to Prometheus. Issue #620."""
@@ -493,9 +493,9 @@ class PerformanceMonitor:
                 gpu = metrics["gpu"]
                 summary_parts.append(f"GPU: {gpu['utilization_percent']:.0f}% util, {gpu['temperature_celsius']}°C")
 
-            if metrics.get("npu"):
-                npu = metrics["npu"]
-                summary_parts.append(f"NPU: {npu['acceleration_ratio']:.1f}x speedup")
+            ratio = (metrics.get("npu") or {}).get("acceleration_ratio")
+            if ratio is not None:
+                summary_parts.append(f"NPU: {ratio:.1f}x speedup")
 
             if metrics.get("system"):
                 system = metrics["system"]

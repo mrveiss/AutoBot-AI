@@ -248,6 +248,31 @@ describe('useFleetMetrics GPU state and recommendations (#15226)', () => {
     expect(metrics.gpuDetails.value).toBeNull()
   })
 
+  const noFigures = { utilization_percent: null, acceleration_ratio: null, inference_count: null }
+
+  it.each([
+    ['a detected worker', [{ detectionStatus: 'completed' }, { detectionStatus: 'failed' }], true],
+    ['no worker detected yet', [{ detectionStatus: 'pending' }], null],
+    ['no node with an NPU worker', [], false],
+  ])('reports no NPU figure the route does not give: %s', async (_case, nodes, available) => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ nodes, total: nodes.length }))
+    const metrics = useFleetMetrics({ autoFetch: false })
+
+    await metrics.fetchNPUDetails()
+
+    expect(metrics.npuDetails.value).toEqual({ available, ...noFigures })
+  })
+
+  it('tells a failed NPU read from a fleet without an NPU', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ detail: 'boom' }, 500))
+    const metrics = useFleetMetrics({ autoFetch: false })
+
+    await metrics.fetchNPUDetails()
+
+    expect(metrics.npuDetails.value).toEqual({ available: null, ...noFigures })
+    expect(metrics.npuUsage.value).toBeNull()
+  })
+
   it('reports recommendations as unavailable rather than as an empty list', async () => {
     const metrics = useFleetMetrics({ autoFetch: false })
 

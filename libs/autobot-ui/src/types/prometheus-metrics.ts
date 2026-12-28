@@ -38,9 +38,10 @@ export interface GPUMetrics {
 export interface NPUMetrics {
   /** null: the detection failed, so it is unknown (#22160). */
   available: boolean | null
-  utilization_percent: number
-  acceleration_ratio: number
-  inference_count: number
+  /** null: nobody reported this figure (#24111). */
+  utilization_percent: number | null
+  acceleration_ratio: number | null
+  inference_count: number | null
   wsl_limitation?: boolean
   /** Main-only (#469) — the SLM's copy did not carry these three. */
   hardware_detected?: boolean

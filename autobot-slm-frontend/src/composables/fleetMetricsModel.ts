@@ -139,7 +139,7 @@ export interface MonitoringAlertsWire {
 }
 
 export interface NpuNodesWire {
-  nodes?: Record<string, unknown>[]
+  nodes?: { detectionStatus?: string }[]
 }
 
 /** Mean of the values a tool could read; 0 only when it read none of them. */
@@ -164,5 +164,21 @@ export function summariseGpus(nodes: GPUNodeStatus[]): GPUMetrics | null {
     temperature_celsius: Math.max(0, ...devices.map((device) => device.temperature_celsius ?? 0)),
     power_watts: devices.reduce((sum, device) => sum + (device.power_watts ?? 0), 0),
     name: devices.length === 1 ? (devices[0].name ?? undefined) : undefined,
+  }
+}
+
+/**
+ * The fleet's NPU workers as one NPUMetrics. The route says which nodes were
+ * detected and reports no figure, so there is none (#24111). `available` is
+ * null when it is unknown: the read failed (pass null), or no node with an NPU
+ * worker was detected yet.
+ */
+export function summariseNpus(nodes: { detectionStatus?: string }[] | null): NPUMetrics {
+  const detected = nodes?.some((node) => node.detectionStatus === 'completed')
+  return {
+    available: nodes?.length === 0 ? false : detected || null,
+    utilization_percent: null,
+    acceleration_ratio: null,
+    inference_count: null,
   }
 }

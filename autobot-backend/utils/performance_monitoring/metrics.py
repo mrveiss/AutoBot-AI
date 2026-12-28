@@ -54,20 +54,20 @@ class GPUMetrics:
 
 @dataclass
 class NPUMetrics:
-    """Intel NPU acceleration metrics."""
+    """Intel NPU acceleration metrics; None is a figure the worker did not report (#24111)."""
 
     timestamp: float
     hardware_detected: bool
     driver_available: bool
     openvino_support: bool
-    utilization_percent: float
-    inference_count: int
-    average_inference_time_ms: float
-    model_cache_hits: int
-    model_cache_misses: int
-    thermal_state: str  # "normal", "throttling", "critical"
-    power_efficiency_rating: float  # 0-100
-    acceleration_ratio: float  # NPU vs CPU speedup
+    utilization_percent: float | None
+    inference_count: int | None
+    average_inference_time_ms: float | None
+    model_cache_hits: int | None
+    model_cache_misses: int | None
+    thermal_state: str | None  # "normal", "throttling", "critical"
+    power_efficiency_rating: float | None  # 0-100
+    acceleration_ratio: float | None  # NPU vs CPU speedup
     wsl_limitation: bool = False
 
     def to_query_dict(self) -> Dict[str, Any]:
