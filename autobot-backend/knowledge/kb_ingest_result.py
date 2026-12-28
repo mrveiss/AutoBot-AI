@@ -4,13 +4,15 @@
 # Author: mrveiss
 """What ``kb.add_document`` actually did, reported honestly to the caller (#17530)."""
 
-from typing import Awaitable
+from typing import Awaitable, TypeVar
 
 from autobot_shared.logging_manager import get_logger
 from knowledge.ingestion_visibility import stamp_if_document
 from knowledge.upload_rejections import UploadRejection, UploadRejectionCode
 
 logger = get_logger(__name__)
+
+_Stored = TypeVar("_Stored")
 
 
 async def ingest_in_kb(kb, content: str, metadata: dict, **resume: str) -> dict:
@@ -59,14 +61,25 @@ async def ingest_whole_in_kb(kb, content: str, metadata: dict) -> dict:
     return result
 
 
-async def stored_or_refused(storing: Awaitable[str]) -> tuple[str, UploadRejection | None]:
-    """The fact id, and the refusal when only a part of the text is stored under it, for the caller's audit entry."""
+async def stored_or_refused(storing: Awaitable[_Stored]) -> tuple[_Stored | str, UploadRejection | None]:
+    """What *storing* answers; or, when only a part of the text is stored, its fact id and the refusal, to audit."""
     try:
         return await storing, None
     except UploadRejection as refused:
         if refused.detail_code != UploadRejectionCode.INGEST_INCOMPLETE.value:
             raise  # nothing is stored
         return refused.stored_as, refused
+
+
+async def ingest_upload(kb, content: str, metadata: dict, whole: bool) -> tuple[dict, UploadRejection | None]:
+    """Store an uploaded document. With *whole* a part of it is refused, for the caller to raise once it is audited.
+
+    That is for a caller that reports only success and keeps the file otherwise: sent again, it goes on with the part.
+    """
+    if not whole:
+        return await ingest_in_kb(kb, content, metadata), None
+    stored, refused = await stored_or_refused(ingest_whole_in_kb(kb, content, metadata))
+    return ({"status": "partial", "fact_id": stored}, refused) if refused else (stored, None)
 
 
 def _incomplete(doc_id: str, stored: int, total: int | None) -> UploadRejection:

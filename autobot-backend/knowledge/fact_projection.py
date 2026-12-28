@@ -311,7 +311,8 @@ class FactProjectionMixin:
     async def _find_own_text(self, content: str, metadata: Dict[str, Any]) -> str | None:
         """The fact's own id when it already holds *content* as a source's own copy (#24057).
 
-        One stored before copies were marked is written again in place, which marks it.
+        One stored before copies were marked is written again in place, which marks it. So is the first chunk of a
+        document that grew: it says how many chunks there are, which a later, shorter version has to know.
         """
         # Lazy: see the module docstring on why fact_store is not imported at module scope.
         from knowledge import fact_store
@@ -319,6 +320,9 @@ class FactProjectionMixin:
         fact_id = metadata["fact_id"]
         row = await fact_store.load_fact(fact_id)
         if row is None or row["content_hash"] != fact_dedup_key(content) or not is_own_copy(row["metadata"]):
+            return None
+        said, chunks = row["metadata"].get("chunk_count") or 0, metadata.get("chunk_count") or 0
+        if metadata.get("chunk_index") == 0 and said < chunks:
             return None
         return fact_id if await self._answers_write(fact_id, row["metadata"], metadata) else None
 

@@ -167,13 +167,21 @@ async def put_chunk(
     return uploads.describe_upload(session)
 
 
-async def _hand_to_document(kb, request: Request, session: uploads.UploadSession) -> dict:
+async def _hand_to_document(kb, request: Request, session: uploads.UploadSession, user: dict | None) -> dict:
     from api.knowledge import ingest_uploaded_document
 
     params = session.params
     content = await asyncio.to_thread(uploads.staged_path(session).read_bytes)
     reply = await ingest_uploaded_document(
-        kb, request, session.filename, content, params["title"], params["category"], params["tags"]
+        kb,
+        request,
+        session.filename,
+        content,
+        params["title"],
+        params["category"],
+        params["tags"],
+        user=user,
+        whole=True,  # a part is a failure here: the staged file goes after a success
     )
     return {"document_id": reply.document_id, "word_count": reply.word_count}
 
@@ -235,7 +243,7 @@ async def _handed_over(kb, request: Request, session: uploads.UploadSession, use
     try:
         await asyncio.to_thread(uploads.verify_checksum, session)
         if session.params["target"] == "document":
-            result = await _hand_to_document(kb, request, session)
+            result = await _hand_to_document(kb, request, session, user)
         else:
             result = await _hand_to_transcript(kb, request, session, user)
     except Exception as exc:  # recorded for the person polling; the file stays for another try

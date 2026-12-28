@@ -31,12 +31,12 @@ def _staging(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOBOT_UPLOAD_STAGING_DIR", str(tmp_path))
 
 
-async def _uploaded() -> uploads.UploadSession:
+async def _uploaded(filename: str = "talk.mp4", **params) -> uploads.UploadSession:
     async def body():
         yield _DATA
 
-    params = {"target": "transcript"}
-    session = uploads.create_session("alice", "talk.mp4", len(_DATA), uploads.MAX_TOTAL_BYTES, params)
+    params = {"target": "transcript", **params}
+    session = uploads.create_session("alice", filename, len(_DATA), uploads.MAX_TOTAL_BYTES, params)
     return await uploads.write_chunk(session, 0, body(), hashlib.sha256(_DATA).hexdigest())
 
 
@@ -161,3 +161,46 @@ async def test_an_ingest_that_stored_nothing_leaves_no_entry() -> None:
     with patch.object(mod, "audit_record", MagicMock()) as audited, pytest.raises(UploadRejection):
         await mod._store_entry_of_caller(SimpleNamespace(client=None), kb, "long talk", {}, ALICE)
     audited.assert_not_called()
+
+
+_PART = {"status": "partial", "fact_id": "f1", "document_id": "f1", "chunks_stored": 2, "chunks_total": 5}
+
+
+@pytest.mark.asyncio
+async def test_a_document_stored_in_part_is_a_failure_that_keeps_the_file_for_another_try() -> None:
+    session = await _uploaded("notes.txt", target="document", title="Notes", category="uploads", tags=[])
+    session = await uploads.begin_handoff(session)
+    kb = MagicMock(add_document=AsyncMock(return_value=_PART))
+    req = SimpleNamespace(client=None)
+    with (
+        patch.object(mod, "audit_record", MagicMock()) as audited,
+        patch.object(mod, "get_auth_middleware", MagicMock()) as looked_up,  # the sign-in may have ended by now
+    ):
+        await route._hand_over(kb, req, session, ALICE)
+        failed = _stored(session)
+        assert (failed.state, failed.error) == ("failed", "upload.ingest_incomplete")
+        assert uploads.staged_path(session).exists()
+        entry = audited.call_args.kwargs
+        assert (entry["outcome"], entry["resource_id"], entry["user_id"]) == ("partial", "f1", "alice")
+
+        kb.add_document.return_value = {"status": "success", "fact_id": "f1"}
+        again = await uploads.begin_handoff(failed)
+        await route._hand_over(kb, req, again, ALICE)
+    assert _stored(again).state == "done" and not uploads.staged_path(again).exists()
+    assert audited.call_args.kwargs["outcome"] == "success"
+    looked_up.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_part_of_a_document_sent_as_one_file_is_reported_and_audited_as_a_part() -> None:
+    kb = MagicMock(add_document=AsyncMock(return_value=_PART))
+    auth = MagicMock()
+    auth.get_user_from_request.return_value = ALICE
+    with (
+        patch.object(mod, "audit_record", MagicMock()) as audited,
+        patch.object(mod, "get_auth_middleware", return_value=auth),
+    ):
+        reply = await mod.ingest_uploaded_document(
+            kb, SimpleNamespace(client=None), "notes.txt", b"long notes", "Notes", "uploads", []
+        )
+    assert reply.status == "partial" and audited.call_args.kwargs["outcome"] == "partial"

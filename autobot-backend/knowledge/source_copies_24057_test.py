@@ -217,6 +217,37 @@ async def test_a_watched_document_with_one_private_part_is_left_alone_and_the_fi
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("part", [0, 1])
+@pytest.mark.parametrize("lost", ["file_path", "folder_id"])
+async def test_a_persons_part_whose_path_was_changed_is_not_overwritten_by_the_file(kb, part, lost) -> None:
+    place = {"folder_id": "f1", "file_path": "/watched/report.txt", "source": WATCH_SOURCE}
+    await _push(kb, SHARED, B, doc_id="new", **place)
+    theirs = kb.rows[chunk_fact_id("new", part)]["metadata"]
+    del theirs[lost]
+    theirs["owner_id"] = "alice"
+
+    moved_to = await kb.document_of_watched_file("f1", "/watched/report.txt", "new")
+    await _push(kb, C, "Two chairs.", doc_id=moved_to, **place)
+    assert moved_to != "new" and kb.found == sorted([SHARED, B, C, "Two chairs."])
+
+
+@pytest.mark.asyncio
+async def test_a_persons_entry_under_the_files_new_id_is_not_overwritten(kb) -> None:
+    await kb.store_fact(SHARED, {"owner_id": "alice"}, "new")  # nothing in it names the file any more
+    assert await kb.document_of_watched_file("f1", "/watched/report.txt", "new") != "new"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before", [(SHARED,), (SHARED, B)], ids=["one-chunk", "several"])
+async def test_a_document_that_grew_leaves_nothing_behind_when_it_shrinks_after_the_record_expired(kb, before) -> None:
+    await _push(kb, *before, doc_id="one")
+    await _push(kb, SHARED, B, C, "Three chairs.", doc_id="one")
+    kb.redis_client.delete(ingest_module._record_key("one"))
+    await _push(kb, SHARED, B, doc_id="one")
+    assert kb.found == sorted([SHARED, B])
+
+
+@pytest.mark.asyncio
 async def test_another_persons_unfinished_document_is_not_continued(kb) -> None:
     with caller_write_scope("alice", None, "user"):
         first = await _push(kb, SHARED, B)

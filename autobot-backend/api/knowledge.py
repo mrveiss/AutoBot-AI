@@ -85,7 +85,7 @@ from knowledge.entry_access import contradictory_access, default_visibility, ent
 from knowledge.fact_aggregate import fact_rows
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
-from knowledge.kb_ingest_result import ingest_in_kb, ingest_whole_in_kb, partial_note, stored_or_refused
+from knowledge.kb_ingest_result import ingest_upload, ingest_whole_in_kb, partial_note, stored_or_refused
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.schemas.documents import (
     DocsBrowseResponse,
@@ -1212,9 +1212,9 @@ async def upload_file_to_knowledge(
 
 
 async def ingest_uploaded_document(
-    kb_to_use, req: Request, filename: str, file_content: bytes, title: str, category: str, tags: list
+    kb_to_use, req, filename: str, file_content: bytes, title: str, category: str, tags: list, user=None, whole=False
 ) -> UploadFileResponse:
-    """Extract, clean and store a document whose bytes have passed the size gate of the way they arrived."""
+    """Extract, clean and store a document whose bytes have passed the size gate; *whole* as in ``ingest_upload``."""
     content, extracted_doc = await extract_within_deadline(_extract_file_content, filename, file_content)
     if not _has_usable_content(content, extracted_doc):
         # #13884: "could not read it" isn't "it is empty". A scanned PDF parses fine and yields nothing,
@@ -1242,19 +1242,19 @@ async def ingest_uploaded_document(
     }
     fact_metadata.update(page_metadata)
 
-    ingested = await ingest_in_kb(kb_to_use, content, fact_metadata)
+    ingested, refused = await ingest_upload(kb_to_use, content, fact_metadata, whole)
     fact_id = ingested["fact_id"]
-
-    _user = get_auth_middleware().get_user_from_request(req)
+    user = user or get_auth_middleware().get_user_from_request(req)
     audit_record(
-        user_id=str((_user or {}).get("user_id", "unknown")),
+        user_id=str((user or {}).get("user_id", "unknown")),
         action=AuditAction.KNOWLEDGE_ADD,
         resource_type="knowledge_doc",
         resource_id=fact_id,
         ip_address=req.client.host if req and req.client else "unknown",
-        outcome="success",
+        outcome="partial" if ingested["status"] == "partial" else "success",
     )
-
+    if refused:
+        raise refused
     word_count = len(content.split())
     return UploadFileResponse(
         success=True,
