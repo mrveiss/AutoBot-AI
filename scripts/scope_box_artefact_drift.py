@@ -127,8 +127,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pipeline-script
 # bootstrap `check_script_exec_bits.py` uses to reach it from `scripts/`.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ci_dispatch_watchdog import GitHubApi  # noqa: E402
 from drift_cli import base_parser, configure_cli_logging, resolve_credentials  # noqa: E402
+from github_api import GitHubApi  # noqa: E402
 
 from autobot_shared.paths import project_root, scrubbed_git_env  # noqa: E402
 
