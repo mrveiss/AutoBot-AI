@@ -132,13 +132,14 @@ def _token(scope: dict, fact: str) -> str:
 def test_a_host_whose_roles_are_not_reported_keeps_every_directory(node, monkeypatch, tmp_path) -> None:
     """What is declared proves nothing about the rest, so the clean-up gets no answer."""
     unknown = _scope(node, ["frontend"], monkeypatch, tmp_path)
-    assert _facts(unknown)["role_slm_active"] == "False" and _token(unknown, "role_slm_active") == ""
+    assert _facts(unknown)["role_browser_active"] == "False" and _token(unknown, "role_browser_active") == ""
 
 
 def test_a_host_that_reported_its_roles_is_still_cleaned_up(monkeypatch, tmp_path) -> None:
     known = _scope(_node(["slm-agent", "backend"], ["backend"]), ["frontend"], monkeypatch, tmp_path)
-    assert _token(known, "role_slm_active") == "false"
+    assert _token(known, "role_browser_active") == "false"
     assert _token(known, "role_backend_active") == "true"
+    assert _token(known, "role_slm_active") == "true", "meant: slm-agent is in the group slm, so SLM directories stay"
 
 
 def test_deploy_yml_counts_a_detected_role_as_declared(monkeypatch, tmp_path) -> None:
