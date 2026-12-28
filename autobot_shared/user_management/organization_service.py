@@ -38,7 +38,6 @@ from autobot_shared.slug import url_slug
 from autobot_shared.time_utils import now_utc
 from autobot_shared.user_management.audit_rows import audit_row
 from autobot_shared.user_management.base_service import BaseService, TenantContext
-from autobot_shared.user_management.login_eligibility import usable_account_criteria
 from autobot_shared.user_management.models.audit import (
     AuditResourceType,
     IdentityAuditAction,
@@ -47,6 +46,7 @@ from autobot_shared.user_management.models.organization import OrganizationCore
 from autobot_shared.user_management.models.team import Team
 from autobot_shared.user_management.models.user import UserCore
 from autobot_shared.user_management.org_member_revocation import queue_member_token_revocation
+from autobot_shared.user_management.user_limit import NO_USER_LIMIT, count_active_users
 
 logger = get_logger(__name__)
 
@@ -363,12 +363,7 @@ class OrganizationService(BaseService):
         Returns:
             Number of active users
         """
-        result = await self.session.execute(
-            select(func.count())
-            .select_from(self.user_model)
-            .where(self.user_model.org_id == org_id, *usable_account_criteria(self.user_model))
-        )
-        return result.scalar() or 0
+        return await count_active_users(self.session, self.user_model, org_id)
 
     async def get_team_count(self, org_id: uuid.UUID) -> int:
         """
@@ -387,7 +382,7 @@ class OrganizationService(BaseService):
 
     async def can_add_user(self, org_id: uuid.UUID) -> bool:
         """
-        Check if organization can add more users.
+        Check if organization can add more users, for display. ``refuse_beyond_user_limit`` keeps to the limit.
 
         Args:
             org_id: Organization ID
@@ -399,8 +394,7 @@ class OrganizationService(BaseService):
         if not org:
             return False
 
-        # -1 means unlimited
-        if org.max_users == -1:
+        if org.max_users == NO_USER_LIMIT:
             return True
 
         current_count = await self.get_user_count(org_id)
@@ -431,7 +425,7 @@ class OrganizationService(BaseService):
             "slug": org.slug,
             "users": {
                 "current": user_count,
-                "max": org.max_users if org.max_users != -1 else "unlimited",
+                "max": org.max_users if org.max_users != NO_USER_LIMIT else "unlimited",
                 "can_add": can_add,
             },
             "teams": {

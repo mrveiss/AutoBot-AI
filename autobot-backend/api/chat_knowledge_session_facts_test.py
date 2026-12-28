@@ -10,9 +10,10 @@ the caller's visibility. Only Redis is scripted.
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
 
 from api.chat_knowledge_session_facts import get_session_facts, preserve_session_facts
 from api.schemas_knowledge import MarkFactsPreservedRequest
@@ -73,6 +74,19 @@ async def test_a_chat_with_facts_lists_those_the_caller_may_read():
     ]
     assert result["fact_count"] == 2 and result["facts"][0]["full_content"] == "hi"
     assert result["facts"][0]["created_at"] == "then"
+
+
+@pytest.mark.asyncio
+async def test_a_list_that_cannot_be_read_is_an_error_and_not_an_empty_list():
+    """#24142: the delete dialog showed "no facts" for a chat whose facts were about to be deleted."""
+    kb = _KB({"f1": _mine()})
+    kb.redis_client.smembers = MagicMock(side_effect=ConnectionError("gone"))
+
+    with pytest.raises(HTTPException) as refused:
+        await get_session_facts(SESSION, _request(kb), ALICE)
+
+    assert refused.value.status_code == 500
+    assert await kb.get_facts_by_session(SESSION) == [], "the other callers keep their answer"
 
 
 @pytest.mark.asyncio

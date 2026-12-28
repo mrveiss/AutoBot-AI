@@ -69,8 +69,7 @@ slm_client_max_body_size: 10m
 # firewall list reads it. AUTOBOT_REDIS_PORT in the environment that runs ansible changes it (the variable
 # ssot_config.port.redis and ssot-config.sh read), or -e redis_port=N. A single-host run without this file gets it
 # from services/ansible_extra_vars.port_vars. Do not set redis_port in an inventory: its `all: vars:` ranks below
-# this file, and a group or host value is ignored by the plays that load this file by vars_files (enroll-node.yml,
-# enroll-slm-agent.yml, enroll-local.yml) but not by the others, which would split the server from its clients. The port inside the Redis container is the image's, not this one.
+# this file, and a value for one group or host would split the server from its clients elsewhere. The port inside the Redis container is the image's, not this one.
 redis_port: "{{ lookup('env', 'AUTOBOT_REDIS_PORT') | default(6379, true) }}"
 
 # ==========================================
@@ -415,9 +414,9 @@ _role_aliases:
 # load all.yml at all, which left autobot.base_dir undefined (#18514).
 # tools/lint/check_group_vars_no_shadow.py forbids the coexistence.
 # Consumers: every inventory with a group_vars/ directory beside it (dynamic
-# builders link one, #11781, #14286, and so do deploy.yml's callers, #15348, #24073), and
-# the enroll plays via `vars_files:` naming this file, because the enrollment
-# passes a bare `-i "<host>,"` string.
+# builders link one, #11781, #14286, and so do the callers of deploy.yml and of the
+# enrollment, #15348, #24073, #24074). The enroll plays load this file themselves only
+# when the inventory has none of it, as in a run by hand with a bare `-i "<host>,"`.
 # tools/lint/check_role_facts_single_source.py enforces the single definition.
 
 # ==========================================

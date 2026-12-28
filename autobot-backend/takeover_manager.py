@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, List, Set
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import first_time
+from autobot_shared.redis_mixin import AsyncRedisOverrideMixin
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from memory import MemoryManager, TaskPriority
@@ -184,7 +185,7 @@ class TakeoverSession:
         return cls(**d)
 
 
-class TakeoverManager:
+class TakeoverManager(AsyncRedisOverrideMixin):
     """
     Manages human-in-the-loop takeover capabilities for autonomous operations.
 
@@ -227,17 +228,6 @@ class TakeoverManager:
     # ------------------------------------------------------------------
     # Redis plumbing — H1: latch pattern
     # ------------------------------------------------------------------
-
-    async def _get_redis(self):
-        """Return a Redis client, or None if unavailable."""
-        if self._redis is not None:
-            return self._redis
-        try:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            return await get_async_redis_client()
-        except Exception:
-            return None
 
     async def _redis_client(self):
         """Return a usable Redis client, or None when latched to fallback.

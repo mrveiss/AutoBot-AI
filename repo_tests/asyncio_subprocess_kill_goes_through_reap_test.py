@@ -199,8 +199,8 @@ _ALLOWED_ROWS = (
     ),
     (
         "autobot-backend/services/process_adapter_service.py",
-        "ProcessAdapterService.signal_process",
-        "proc.send_signal(sig_val)",
+        "_signal_group",
+        "os.killpg(group, sig)",
         1,
         _USER_SIGNAL,
     ),
