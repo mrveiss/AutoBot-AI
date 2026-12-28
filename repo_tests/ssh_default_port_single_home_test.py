@@ -27,7 +27,7 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 _REPO_ROOT = repo_root()
 _NAME = r"(?:ssh_port|node_port)"
 _LITERAL = re.compile(
-    rf"\b{_NAME}\b\s*(?:(?:or|\|\||\?\?)\s*22\b|(?::\s*[\w |\[\]]+)?=\s*22\b|:\s*22\b)"
+    rf"\b{_NAME}\b[\"']?\s*(?:(?:or|\|\||\?\?)\s*22\b|(?::\s*[\w |\[\]]+)?=\s*22\b|:\s*22\b)"
     rf"|\.get\(\s*[\"']{_NAME}[\"']\s*,\s*22\s*\)"
 )
 # The SSH login-user fallback (#22391): ``ssh_user or "autobot"``, ``ssh_user = "autobot"``,
@@ -109,6 +109,7 @@ def test_known_bad_control_is_rejected() -> None:
         "    ssh_port: int = 22,",
         'meta.get("ssh_port", 22)',
         "ssh_port: s.metadata?.ssh_port || 22,",
+        '{"ssh_port": 22}',
     ]
     assert all(literal_lines(line) for line in bad)
     assert not literal_lines("port = effective_ssh_port(node.ssh_port)")

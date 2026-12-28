@@ -107,7 +107,21 @@ describe('SetupWizardView leaves the SSH defaults to the backend (#23436)', () =
   })
 
   it.each([
+    [true, 'success'],
+    [false, 'failed'],
+  ])('shows an answer with success %j as %s', async (success, shown) => {
+    api.getNodes.mockResolvedValue([plainNode])
+    const view = await open(SetupWizardView)
+    api.testConnection.mockResolvedValueOnce({ success })
+
+    await view.testAllConnections()
+
+    expect((view.connectionResults as Record<string, string>).n1).toBe(shown)
+  })
+
+  it.each([
     ['', undefined],
+    [' ', undefined],
     ['deploy', 'deploy'],
   ])('registers a node with the user %j', async (typed, expected) => {
     const view = await open(SetupWizardView)
