@@ -51,8 +51,8 @@ def test_a_changed_interval_moves_the_consumers_default(clean_env):
 
 def test_an_explicit_ttl_wins_over_the_interval_derived_default(clean_env):
     clean_env.setenv(_INTERVAL_VAR, "60")
-    clean_env.setenv(_TTL_VAR, "5000")
-    assert rc.lease_ttl_ms_from_env() == 5000
+    clean_env.setenv(_TTL_VAR, "150000")
+    assert rc.lease_ttl_ms_from_env() == 150000
 
 
 @pytest.mark.parametrize(
