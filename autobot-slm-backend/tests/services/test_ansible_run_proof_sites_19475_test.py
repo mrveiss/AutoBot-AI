@@ -170,13 +170,7 @@ def _infra_run(load, monkeypatch, tmp_path, output: str):
         "api.setup_wizard",
         types.SimpleNamespace(_generate_dynamic_inventory=_async_value(tmp_path / "inv.ini")),
     )
-    monkeypatch.setitem(
-        sys.modules,
-        "services.ansible_secrets",
-        types.SimpleNamespace(
-            resolve_deploy_secrets=_async_value({}), DeploySecretUnavailable=RuntimeError, refusal_result=dict
-        ),
-    )
+    monkeypatch.setattr(infra, "resolve_deploy_secrets", _async_value({}))
 
     # Without this the real executor would sync the code checkout of the machine that runs the test (#14570).
     held = tree_for_run(tmp_path, "p.yml", _async_value(None))
