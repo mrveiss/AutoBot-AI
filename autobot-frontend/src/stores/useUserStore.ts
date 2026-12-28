@@ -8,6 +8,7 @@ import { createLogger } from '@/utils/debugUtils'
 import { clearMediaTickets } from '@/utils/clearMediaTickets'
 import { getApiBase } from '@/config/ssot-config'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
+import { extractResponseErrorDetail } from '@/utils/errorExtract'
 import { silenceLimit } from '@/utils/silenceLimit'
 import { isRealAuthToken } from '@/utils/authToken'
 import { isAdminRole } from '@/constants/roles'
@@ -63,6 +64,10 @@ export interface AuthState {
   refreshToken?: string
   expiresAt?: Date
 }
+
+/** How long the server may stay silent (#23996): on a session check, and on a password change, which hashes. */
+const SESSION_CHECK_SILENCE_MS = 5000
+const PASSWORD_CHANGE_SILENCE_MS = 30_000
 
 export const useUserStore = defineStore('user', () => {
   // State
@@ -317,7 +322,7 @@ export const useUserStore = defineStore('user', () => {
   // user profile. Auth is always enabled (#10713), so this only succeeds when a
   // valid JWT is already attached by fetchWithAuth; there is no auto-auth mode.
   async function checkAuthFromBackend(): Promise<boolean> {
-    const silence = silenceLimit(5000) // 5s timeout, for the headers and for a body that stalls (#23996)
+    const silence = silenceLimit(SESSION_CHECK_SILENCE_MS) // 5s timeout, for the headers and for a body that stalls (#23996)
     try {
       // Issue #916: Use relative URL — nginx at .21 proxies /api/* to backend
       const response = await fetchWithAuth(`${getApiBase()}/auth/me`, {
@@ -367,10 +372,34 @@ export const useUserStore = defineStore('user', () => {
   }
 
   // Change user password
+  /** Drop the session here and in storage, so the login page opens (#23803). */
+  function endSession(): void {
+    logout()
+    persistToStorage()
+  }
+
+  /** False when the server cannot say, a timeout included: the session is then kept. */
+  async function isSessionRejected(): Promise<boolean> {
+    const silence = silenceLimit(SESSION_CHECK_SILENCE_MS)
+    try {
+      return (await fetchWithAuth(`${getApiBase()}/auth/me`, { signal: silence.signal })).status === 401
+    } catch {
+      return false
+    } finally {
+      silence.stop()
+    }
+  }
+
+  /**
+   * A changed password ends every session of the account, this one included, so success signs out here.
+   * `message` is what the server said, or '' when it said nothing; `signedOut` marks a failure answer
+   * after which the session is gone all the same.
+   */
   async function changePassword(
     currentPassword: string,
     newPassword: string
-  ): Promise<{ success: boolean; message: string }> {
+  ): Promise<{ success: boolean; message: string; signedOut?: boolean; network?: boolean }> {
+    const silence = silenceLimit(PASSWORD_CHANGE_SILENCE_MS)
     try {
       const response = await fetchWithAuth(`${getApiBase()}/auth/change-password`, {
         method: 'POST',
@@ -378,29 +407,27 @@ export const useUserStore = defineStore('user', () => {
         body: JSON.stringify({
           current_password: currentPassword,
           new_password: newPassword
-        })
+        }),
+        signal: silence.signal
       })
 
-      const data = await response.json()
-
       if (!response.ok) {
-        // Handle validation errors from Pydantic
-        if (data.detail) {
-          // Check if it's a validation error array
-          if (Array.isArray(data.detail)) {
-            const messages = data.detail.map((err: { msg?: string }) => err.msg || 'Validation error')
-            return { success: false, message: messages.join('. ') }
-          }
-          return { success: false, message: data.detail }
-        }
-        return { success: false, message: 'Failed to change password' }
+        const message = await extractResponseErrorDetail(silence.follow(response))
+        // A 503 can follow a change that was already saved (#23797), and a 401 is a wrong current password or a
+        // session ended elsewhere: ask whether this session still stands.
+        const signedOut = [401, 503].includes(response.status) && (await isSessionRejected())
+        if (signedOut) endSession()
+        return { success: false, message, signedOut }
       }
 
       logger.info('Password changed successfully')
-      return { success: true, message: data.message || 'Password changed successfully' }
+      endSession()
+      return { success: true, message: '' }
     } catch (error) {
       logger.error('Failed to change password:', error)
-      return { success: false, message: 'Network error. Please try again.' }
+      return { success: false, message: '', network: true }
+    } finally {
+      silence.stop()
     }
   }
 

@@ -195,6 +195,9 @@ import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
+import { useNotificationBus } from '@/composables/useNotificationBus'
+import { holdSessionRedirect } from '@/utils/rejectedSession'
 import { useUserStore } from '@/stores/useUserStore'
 import VoiceSettingsPanel from '@/components/settings/VoiceSettingsPanel.vue'
 import LanguageSettingsPanel from '@/components/settings/LanguageSettingsPanel.vue'
@@ -229,6 +232,8 @@ const tabs = computed<{ key: TabKey; label: string; icon: IconName }[]>(() => [
 ])
 
 const userStore = useUserStore()
+const router = useRouter()
+const { showToast } = useNotificationBus()
 const { voiceDisplayMode, setVoiceDisplayMode } = usePreferences()
 const currentUser = computed(() => userStore.currentUser)
 const successMessage = ref<string | null>(null)
@@ -284,15 +289,23 @@ async function changePassword(): Promise<void> {
   }
 
   isChangingPassword.value = true
+  // The server ends this session before it answers, so a background 401 must not reload the page
+  // and lose the message below (#23803).
+  const release = holdSessionRedirect()
   try {
     const result = await userStore.changePassword(current, newPw)
-    if (result.success) {
+    if (result.success || result.signedOut) {
       passwordForm.value = { current: '', newPw: '', confirm: '' }
-      showSuccess(t('profile.pwChanged'))
+      emit('close')
+      // Toasts are app-wide and stay until dismissed, so this one is read on the login page (#23803).
+      const said = result.success ? t('profile.pwSignInAgain') : result.message || t('profile.pwChangeFailed')
+      showToast(said, result.success ? 'success' : 'warning', 0)
+      await router.push({ name: 'login' })
     } else {
-      showError(result.message)
+      showError(result.message || t(result.network ? 'profile.pwNetworkError' : 'profile.pwChangeFailed'))
     }
   } finally {
+    release()
     isChangingPassword.value = false
   }
 }

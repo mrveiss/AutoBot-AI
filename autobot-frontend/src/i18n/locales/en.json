@@ -4869,7 +4869,8 @@
     "chromaExplorer": {
       "documentCount": "{count} documents",
       "includeEmpty": "Include empty collections ({count})",
-      "subtitle": "Browse and search vector collections"
+      "subtitle": "Browse and search vector collections",
+      "incomplete": "This result is incomplete: the knowledge base's own store is unavailable, so only the default store is shown."
     },
     "manSection": {
       "format": "{name}, section {section}: {sectionName}",
@@ -5944,9 +5945,11 @@
     "pwFillAll": "Please fill in all password fields",
     "pwMismatch": "Passwords do not match",
     "pwTooShort": "Password must be at least 8 characters",
-    "pwChanged": "Password changed successfully!",
     "never": "Never",
-    "tabDevices": "Tab devices"
+    "tabDevices": "Tab devices",
+    "pwSignInAgain": "Password changed. Sign in with your new password.",
+    "pwChangeFailed": "The password could not be changed.",
+    "pwNetworkError": "Network error. The password may or may not have been changed. If your current password no longer works, sign in with the new one."
   },
   "charts": {
     "base": {

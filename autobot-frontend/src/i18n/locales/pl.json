@@ -2302,7 +2302,8 @@
       "notInGraphHint": "Istnieją, ale nie mają powiązań w grafie, więc nie można prześledzić połączenia. Uruchom ponownie wyodrębnianie encji."
     },
     "chromaExplorer": {
-      "subtitle": "Przeglądaj i przeszukuj kolekcje wektorów"
+      "subtitle": "Przeglądaj i przeszukuj kolekcje wektorów",
+      "incomplete": "Wynik jest niepełny: własny magazyn bazy wiedzy jest niedostępny, więc widoczny jest tylko magazyn domyślny."
     }
   },
   "workflow": {
@@ -2591,8 +2592,10 @@
     "pwFillAll": "Wypełnij wszystkie pola hasła",
     "pwMismatch": "Hasła nie są zgodne",
     "pwTooShort": "Hasło musi mieć co najmniej 8 znaków",
-    "pwChanged": "Hasło zmienione pomyślnie!",
-    "never": "Nigdy"
+    "never": "Nigdy",
+    "pwSignInAgain": "Hasło zmienione. Zaloguj się nowym hasłem.",
+    "pwChangeFailed": "Nie udało się zmienić hasła.",
+    "pwNetworkError": "Błąd sieci. Hasło mogło zostać zmienione lub nie. Jeśli dotychczasowe hasło już nie działa, zaloguj się nowym."
   },
   "_meta": {
     "dir": "ltr",

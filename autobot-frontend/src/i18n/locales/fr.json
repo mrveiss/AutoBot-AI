@@ -2656,7 +2656,8 @@
       "notInGraphHint": "Elles existent mais n'ont aucun lien dans le graphe : aucune connexion ne peut être tracée. Relancez l'extraction d'entités."
     },
     "chromaExplorer": {
-      "subtitle": "Parcourir et rechercher des collections de vecteurs"
+      "subtitle": "Parcourir et rechercher des collections de vecteurs",
+      "incomplete": "Ce résultat est incomplet : le stockage propre de la base de connaissances est indisponible, seul le stockage par défaut est affiché."
     }
   },
   "workflow": {
@@ -2951,8 +2952,10 @@
     "pwFillAll": "Veuillez remplir tous les champs de mot de passe",
     "pwMismatch": "Les mots de passe ne correspondent pas",
     "pwTooShort": "Le mot de passe doit comporter au moins 8 caractères",
-    "pwChanged": "Mot de passe modifié avec succès !",
-    "never": "Jamais"
+    "never": "Jamais",
+    "pwSignInAgain": "Mot de passe modifié. Connectez-vous avec votre nouveau mot de passe.",
+    "pwChangeFailed": "Impossible de modifier le mot de passe.",
+    "pwNetworkError": "Erreur réseau. Le mot de passe a peut-être été modifié, ou non. Si votre mot de passe actuel ne fonctionne plus, connectez-vous avec le nouveau."
   },
   "_meta": {
     "dir": "ltr",

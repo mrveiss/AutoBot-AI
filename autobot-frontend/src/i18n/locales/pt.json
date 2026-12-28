@@ -2302,7 +2302,8 @@
       "notInGraphHint": "Existem, mas não têm ligações no grafo, pelo que não é possível traçar qualquer ligação. Execute novamente a extração de entidades."
     },
     "chromaExplorer": {
-      "subtitle": "Navegar e pesquisar coleções de vetores"
+      "subtitle": "Navegar e pesquisar coleções de vetores",
+      "incomplete": "Este resultado está incompleto: o armazenamento próprio da base de conhecimento está indisponível, pelo que só é mostrado o armazenamento predefinido."
     }
   },
   "workflow": {
@@ -2595,8 +2596,10 @@
     "pwFillAll": "Preencha todos os campos de palavra-passe",
     "pwMismatch": "As palavras-passe não coincidem",
     "pwTooShort": "A palavra-passe deve ter pelo menos 8 caracteres",
-    "pwChanged": "Palavra-passe alterada com sucesso!",
-    "never": "Nunca"
+    "never": "Nunca",
+    "pwSignInAgain": "Palavra-passe alterada. Inicie sessão com a nova palavra-passe.",
+    "pwChangeFailed": "Não foi possível alterar a palavra-passe.",
+    "pwNetworkError": "Erro de rede. A palavra-passe pode ou não ter sido alterada. Se a palavra-passe atual já não funcionar, inicie sessão com a nova."
   },
   "_meta": {
     "dir": "ltr",
