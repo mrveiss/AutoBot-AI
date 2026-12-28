@@ -400,7 +400,7 @@ function getCategoryIcon(category: string): string {
                   >
                     <svg
                       v-if="isRoleSelected(role.name)"
-                      class="w-3 h-3 text-white"
+                      class="w-3 h-3 text-autobot-text-on-primary"
                       fill="currentColor"
                       viewBox="0 0 20 20"
                     >

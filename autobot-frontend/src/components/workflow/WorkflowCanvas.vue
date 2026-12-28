@@ -2823,7 +2823,7 @@ function runContextMenuAction(action: CanvasContextMenuAction): void {
    alone, and deliberately distinct from `.selected`'s own solid ring so the
    two states never look identical on the same node. */
 .workflow-node.multi-selected { outline: 2px dashed var(--color-info); outline-offset: 2px; }
-.multi-select-badge { display: inline-flex; color: var(--color-info); }
+.multi-select-badge { display: inline-flex; color: inherit; }
 
 /* #14612: the node's own context-menu trigger — mirrors `.delete-btn`'s
    existing header-icon-button styling. */

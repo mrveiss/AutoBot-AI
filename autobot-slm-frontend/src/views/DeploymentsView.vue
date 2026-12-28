@@ -1207,7 +1207,7 @@ function getNodeHostname(nodeId: string): string {
                     ]">
                       <svg
                         v-if="newDeployment.roles.includes(role.name)"
-                        class="w-3 h-3 text-white"
+                        class="w-3 h-3 text-autobot-text-on-primary"
                         fill="none"
                         stroke="currentColor"
                         viewBox="0 0 24 24"
