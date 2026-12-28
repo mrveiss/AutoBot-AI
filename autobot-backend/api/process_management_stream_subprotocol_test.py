@@ -55,7 +55,8 @@ def _process_service_stub():
     svc = MagicMock()
     svc.get_process_status = AsyncMock(return_value=None)
     set_process_adapter_service(svc)
-    yield svc
+    with patch.object(process_management, "enforce_ws_authentication", new=AsyncMock(return_value={"username": "a"})):
+        yield svc
     process_management._process_svc = original
 
 

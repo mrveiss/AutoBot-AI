@@ -2,18 +2,26 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The SLM admin file browser never lists, reads or downloads secret material (#23641)."""
+"""The SLM admin file browser never lists, reads or downloads secret material (#23641, #23684, #23693)."""
+
+import base64
+import os
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+from cryptography.hazmat.primitives.serialization import pkcs12
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api import files, files_admin_paths, files_admin_raw
+from api import files, files_admin_key_material, files_admin_paths, files_admin_raw
 from autobot_shared.ssot_config import PathConfig
 
 _SECRETS = (
     ".env",
     ".env.local",
+    ".env-production",
+    ".envrc",
     "prod.env",
     "server.key",
     "server.pem",
@@ -178,3 +186,167 @@ def test_an_ordinary_path_costs_no_resolve_per_ancestor(root, monkeypatch):
         return len(calls)
 
     assert resolves(50) == resolves(1)
+
+
+_ROUTES = ("/files/read", "/files/raw")
+_PEM, _DER = serialization.Encoding.PEM, serialization.Encoding.DER
+_PLAIN = serialization.NoEncryption()
+_LOCKED = serialization.BestAvailableEncryption(b"x" * 12)
+_PKCS8 = serialization.PrivateFormat.PKCS8
+
+
+def _armoured(kind, body=b"\x00" * 48):
+    """A PGP block of *kind*: put together here, so that this file holds no key header itself."""
+    return f"-----BEGIN PGP {kind} KEY BLOCK-----\n\n{base64.b64encode(body).decode()}\n".encode()
+
+
+def _key_files():
+    key = ec.generate_private_key(ec.SECP256R1())
+    pem = key.private_bytes(_PEM, _PKCS8, _PLAIN)
+    openssh = serialization.PrivateFormat.OpenSSH
+    return {
+        "pem": pem,
+        "pem-sec1": key.private_bytes(_PEM, serialization.PrivateFormat.TraditionalOpenSSL, _PLAIN),
+        "pem-encrypted": key.private_bytes(_PEM, _PKCS8, _LOCKED),
+        "pem-after-other-text": b"# the certificate chain comes first\n" * 100 + pem,
+        "pem-in-json": b'{"key": "' + pem.replace(b"\n", b"\\n") + b'"}',
+        "pem-in-json-with-escaped-slashes": f"-----BEGIN {'PRIVATE'} KEY-----\\nMIG\\/A{'b' * 60}".encode(),
+        "pem-cut-off-by-the-bound": b"#" * (files_admin_key_material.HEAD_BYTES - 33) + b"\n" + pem,
+        "openssh": ed25519.Ed25519PrivateKey.generate().private_bytes(_PEM, openssh, _PLAIN),
+        "der-pkcs8": key.private_bytes(_DER, _PKCS8, _PLAIN),
+        "der-sec1": key.private_bytes(_DER, serialization.PrivateFormat.TraditionalOpenSSL, _PLAIN),
+        "der-encrypted": key.private_bytes(_DER, _PKCS8, _LOCKED),
+        "pkcs12": pkcs12.serialize_key_and_certificates(b"name", key, None, None, _LOCKED),
+        "pgp-armour": _armoured("PRIVATE"),
+        "pgp-binary": b"\x95\x01\xd8\x04\x5f\x00\x00\x00\x01" + b"\x00" * 40,
+        "java-keystore": b"\xfe\xed\xfe\xed\x00\x00\x00\x02\x00\x00\x00\x01",
+        "java-jceks-keystore": b"\xce\xce\xce\xce\x00\x00\x00\x02\x00\x00\x00\x01",
+        "keepass": b"\x03\xd9\xa2\x9a\x67\xfb\x4b\xb5\x01\x00\x04\x00",
+        "putty": b"PuTTY-User-Key-File-3: ssh-ed25519\r\nEncryption: none\r\n",
+        "commercial-ssh": f"---- BEGIN SSH2 ENCRYPTED {'PRIVATE'} KEY ----\nComment: key\n".encode(),
+    }
+
+
+def _public_files():
+    public = ec.generate_private_key(ec.SECP256R1()).public_key()
+    spki = serialization.PublicFormat.SubjectPublicKeyInfo
+    certificate = "-----BEGIN CERTIFICATE-----\n" + "MIIB" * 16 + "\n-----END CERTIFICATE-----\n"
+    return {
+        "certificate": certificate.encode(),
+        "public-pem": public.public_bytes(_PEM, spki),
+        "public-der": public.public_bytes(_DER, spki),
+        "public-openssh": public.public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH),
+        "public-pgp": _armoured("PUBLIC"),
+        "document-that-names-the-header": f"A key starts with -----BEGIN {'PRIVATE'} KEY-----, then its text.".encode(),
+        "empty": b"",
+    }
+
+
+_KEY_FILES, _PUBLIC_FILES = _key_files(), _public_files()
+
+
+@pytest.mark.parametrize("kind", _KEY_FILES)
+def test_a_key_under_a_neutral_name_is_refused_by_its_content(client, root, kind):
+    target = root / "backup.dat"
+    target.write_bytes(_KEY_FILES[kind])
+    for route in _ROUTES:
+        assert client.get(route, params={"path": str(target)}).status_code == 400
+    assert _listed(client, root) == []
+
+
+@pytest.mark.parametrize("kind", _PUBLIC_FILES)
+def test_public_material_and_ordinary_content_are_still_served(client, root, kind):
+    target = root / "backup.dat"
+    target.write_bytes(_PUBLIC_FILES[kind])
+    for route in _ROUTES:
+        assert client.get(route, params={"path": str(target)}).status_code == 200
+    assert _listed(client, root) == ["backup.dat"]
+
+
+def test_a_link_to_a_key_under_a_neutral_name_is_refused(client, root):
+    (root / "backup.dat").write_bytes(_KEY_FILES["pem"])
+    (root / "notes.txt").symlink_to(root / "backup.dat")
+    for route in _ROUTES:
+        assert client.get(route, params={"path": str(root / "notes.txt")}).status_code == 400
+    assert _listed(client, root) == []
+
+
+def test_a_pipe_is_never_opened_for_the_check(client, root, monkeypatch):
+    """Opening a pipe waits for its other end; a listing must not (#23684)."""
+    os.mkfifo(root / "pipe")
+    opened = []
+    real = os.open
+    monkeypatch.setattr(files_admin_key_material.os, "open", lambda p, *a, **k: opened.append(p) or real(p, *a, **k))
+    assert _listed(client, root) == ["pipe"]
+    assert root / "pipe" not in opened
+
+
+def test_a_file_that_cannot_be_read_for_the_check_is_refused(client, root, monkeypatch):
+    target = _write(root, "notes.txt")
+    real = os.open
+
+    def deny(path, *args, **kwargs):
+        if path == target:
+            raise PermissionError(path)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(files_admin_key_material.os, "open", deny)
+    for route in _ROUTES:
+        assert client.get(route, params={"path": str(target)}).status_code == 400
+    assert _listed(client, root) == []
+
+
+def test_the_check_reads_no_more_than_its_bound(root, monkeypatch):
+    seen = []
+    monkeypatch.setattr(files_admin_key_material, "is_key_material", lambda head: seen.append(len(head)) or False)
+    (root / "big.bin").write_bytes(b"a" * (files_admin_key_material.HEAD_BYTES * 3))
+    assert not files_admin_key_material.holds_key_material(root / "big.bin")
+    assert seen == [files_admin_key_material.HEAD_BYTES]
+
+
+@pytest.mark.parametrize("target", [".kube", "../root/.kube", "{root}/.kube"])
+def test_a_secret_name_on_a_link_in_between_is_refused(client, root, target):
+    """``alias -> .kube -> ordinary``: the name is neither asked for nor in the resolved path (#23693)."""
+    _link_directory(root, ".kube")
+    (root / "alias").symlink_to(target.format(root=root), target_is_directory=True)
+    for asked in (f"{root}/alias/config", f"/{root}/alias/config"):
+        for route in _ROUTES:
+            assert client.get(route, params={"path": asked}).status_code == 400
+    assert client.get("/files", params={"path": str(root / "alias")}).status_code == 400
+    assert _listed(client, root) == ["ordinary"]
+
+
+def test_a_chain_of_ordinary_links_is_still_served(client, root):
+    _link_directory(root, "first")
+    (root / "second").symlink_to("first", target_is_directory=True)
+    for route in _ROUTES:
+        assert client.get(route, params={"path": str(root / "second" / "config")}).status_code == 200
+    assert _listed(client, root) == ["first", "ordinary", "second"]
+
+
+@pytest.mark.parametrize("links", [{"a": "a"}, {"a": "b", "b": "a"}])
+def test_a_link_loop_is_refused(client, root, links):
+    for name, target in links.items():
+        (root / name).symlink_to(target)
+    for asked in (root / "a", root / "a" / "config"):
+        for route in ("/files", *_ROUTES):
+            assert client.get(route, params={"path": str(asked)}).status_code == 400
+    assert _listed(client, root) == []
+
+
+def test_a_chain_longer_than_the_system_follows_is_refused(client, root):
+    _write(root, "link0")
+    for number in range(files_admin_paths._MAX_LINKS + 1):
+        (root / f"link{number + 1}").symlink_to(f"link{number}")
+    longest = files_admin_paths._MAX_LINKS
+    assert client.get("/files/read", params={"path": str(root / f"link{longest}")}).status_code == 200
+    assert client.get("/files/read", params={"path": str(root / f"link{longest + 1}")}).status_code == 400
+
+
+def test_a_path_without_links_reads_no_link(client, root, monkeypatch):
+    _write(root, "a/b/notes.txt")
+    read = []
+    real = os.readlink
+    monkeypatch.setattr(files_admin_paths.os, "readlink", lambda p, **k: read.append(p) or real(p, **k))
+    assert client.get("/files/read", params={"path": str(root / "a/b/notes.txt")}).status_code == 200
+    assert read == []
