@@ -112,6 +112,34 @@ async def test_persist_config_patches_redis_blob():
 
 
 @pytest.mark.asyncio
+async def test_persist_config_never_writes_a_merged_credential_into_the_record():
+    """The migrated record is built from the stored config, not from the copy the connector runs with (#23093)."""
+    import json
+
+    cfg = _make_config(config={"urls": ["https://example.com"], "token": "merged-fake-value", "_version": 2})
+    blob = json.dumps({"connector_id": cfg.connector_id, "config": {"urls": ["https://example.com"], "max_depth": 4}})
+    mock_redis = AsyncMock()
+    mock_redis.get = AsyncMock(return_value=blob.encode("utf-8"))
+    with patch("autobot_shared.redis_client.get_async_redis_client", return_value=mock_redis):
+        await ConnectorRegistry._persist_config(cfg)
+    stored = json.loads(mock_redis.set.call_args[0][1])
+    assert stored["config"] == {"urls": ["https://example.com"], "crawl_depth": 4, "_version": 2}
+    assert mock_redis.set.call_args.kwargs == {"xx": True}
+
+
+@pytest.mark.asyncio
+async def test_persist_config_leaves_a_record_that_is_already_migrated_alone():
+    import json
+
+    cfg = _make_config(config={"urls": ["https://example.com"]})
+    mock_redis = AsyncMock()
+    mock_redis.get = AsyncMock(return_value=json.dumps({"config": {"urls": [], "_version": 2}}).encode("utf-8"))
+    with patch("autobot_shared.redis_client.get_async_redis_client", return_value=mock_redis):
+        await ConnectorRegistry._persist_config(cfg)
+    mock_redis.set.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_abstract_connector_config_version_defaults_to_1():
     """AbstractConnector.config_version defaults to 1."""
     assert AbstractConnector.config_version == 1

@@ -230,6 +230,7 @@ class ConnectorCredentialStore(OAuthBundleMixin):
         owner_id: str,
         auth_cls: type,
         config: dict,
+        secret_id: str | None = None,
     ) -> tuple[str, dict]:
         """Extract sensitive fields from config, store them encrypted.
 
@@ -243,7 +244,6 @@ class ConnectorCredentialStore(OAuthBundleMixin):
 
         name = connector_secret_name(connector_id)
         secret_type = _AUTH_TYPE_TO_SECRET_TYPE.get(auth_cls.__name__, "connector_api_key")
-
         value = json.dumps(creds, ensure_ascii=False)
         result = await asyncio.get_running_loop().run_in_executor(
             None,
@@ -252,12 +252,11 @@ class ConnectorCredentialStore(OAuthBundleMixin):
                 secret_type=secret_type,
                 value=value,
                 scope="user",
-                # secret_type alone doesn't determine auth_cls uniquely --
-                # BearerAuth and ApiKeyAuth share "connector_api_key" -- so
-                # rotate() needs the exact class name to validate against
-                # the right schema (#16428 security review).
+                # BearerAuth and ApiKeyAuth share the secret_type "connector_api_key", so rotate()
+                # needs the exact class name to pick the right schema (#16428 security review).
                 metadata={"auth_type": auth_cls.__name__},
                 created_by=owner_id,
+                secret_id=secret_id,  # reserved by a record saved first (#23093)
             ),
         )
         if _vault_write_enabled():

@@ -35,10 +35,17 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from redis.exceptions import RedisError
 
-from api._connector_auth_validation import apply_credential_update, served_config, validated_connector_auth
+from api._connector_auth_validation import (
+    apply_credential_update,
+    plan_new_credential,
+    save_with_credential,
+    served_config,
+    validated_connector_auth,
+)
 from api._connector_keys import _REDIS_KEY_PREFIX, _connector_key, _delete_connector_keys, _history_key
 from api._connector_keys import is_config_key as _is_config_key
-from api._connector_sync_claim import claim_or_refuse, run_claimed_sync
+from api._connector_keys import record_data
+from api._connector_sync_claim import claim_or_refuse, one_write_per_connector, run_claimed_sync
 from api._connector_sync_result import record_last_sync
 from api.admin_connector_credentials import router as _credentials_router
 from api.knowledge_connector_oauth import attachable_secret_id
@@ -153,28 +160,10 @@ async def _save_connector(cfg: ConnectorConfig) -> None:
     """Serialize and save a ConnectorConfig to Redis (Issue #1254)."""
     await _validate_instance_hosts(cfg)
     redis = get_redis_client(database="knowledge")
-    data = {
-        "connector_id": cfg.connector_id,
-        "connector_type": cfg.connector_type,
-        "name": cfg.name,
-        "config": cfg.config,
-        "enabled": cfg.enabled,
-        "verification_mode": cfg.verification_mode,
-        "schedule_cron": cfg.schedule_cron,
-        "created_at": cfg.created_at.isoformat(),
-        "last_sync_at": cfg.last_sync_at.isoformat() if cfg.last_sync_at else None,
-        "include_patterns": cfg.include_patterns,
-        "exclude_patterns": cfg.exclude_patterns,
-        "tier": int(getattr(cfg, "tier", 0)),
-        "auth_type": getattr(cfg, "auth_type", None),
-        "max_concurrency": cfg.max_concurrency,
-        "secret_id": cfg.secret_id,
-        "owner_id": cfg.owner_id,
-    }
     await asyncio.to_thread(
         redis.set,
         _connector_key(cfg.connector_id),
-        json.dumps(data, ensure_ascii=False),
+        json.dumps(record_data(cfg), ensure_ascii=False),
     )
 
 
@@ -468,20 +457,14 @@ async def create_connector(
     owner_id = getattr(request, "owner_id", None) or caller_id
     if not owner_id:
         raise HTTPException(status_code=401, detail="Authenticated caller has no resolvable identity")
-    safe_config = request.config
-    secret_id: str | None = None
+    safe_config, secret_id, pending = request.config, None, None
     # The OAuth flow stored the token bundle and returned a secret_id: attach by reference, never re-store.
     if request.secret_id:
         secret_id = await attachable_secret_id(request.secret_id, owner_id)
         auth_type = _OAUTH_AUTH_TYPE
     elif auth_cls is not None and hasattr(auth_cls, "__sensitive_fields__"):
-        credential_store = get_credential_store()
-        secret_id, safe_config = await credential_store.store(
-            connector_id=connector_id,
-            owner_id=owner_id,
-            auth_cls=auth_cls,
-            config=request.config,
-        )
+        safe_config, pending = plan_new_credential(connector_id, owner_id, auth_cls, request.config)
+        secret_id = pending.secret_id
 
     cfg = ConnectorConfig(
         connector_id=connector_id,
@@ -500,21 +483,20 @@ async def create_connector(
         owner_id=owner_id,
     )
     # For the connection test pass full config with credentials reconstructed.
-    test_cfg = await _cfg_with_credentials(cfg, auth_cls)
+    test_cfg = pending.with_credentials(cfg) if pending else await _cfg_with_credentials(cfg, auth_cls)
     instance = await _load_or_create_instance(test_cfg)
     healthy = await instance.test_connection()
     if not healthy:
         ConnectorRegistry.remove_instance(connector_id)
-        if secret_id:
-            try:
-                await get_credential_store().revoke(secret_id, owner_id)
-            except Exception as exc:
-                logger.warning("Failed to revoke credential after failed test: %s", describe_failure(exc))
         raise HTTPException(
             status_code=400,
             detail="Connection test failed — verify connector config and target availability",
         )
-    await _save_connector(cfg)
+    try:
+        await save_with_credential(cfg, pending, _save_connector)  # record first (#23093)
+    except Exception:
+        ConnectorRegistry.remove_instance(connector_id)  # it was only made for the test above
+        raise
     return await _finish_create(cfg, request, background_tasks)
 
 
@@ -616,6 +598,7 @@ async def get_connector(connector_id: str):
     operation="update_connector",
     error_code_prefix="KNOWLEDGE_CONNECTORS",
 )
+@one_write_per_connector  # #23093
 async def update_connector(connector_id: str, request: UpdateConnectorRequest):
     """Update mutable fields of an existing connector."""
     cfg = await _load_connector(connector_id)
@@ -623,10 +606,10 @@ async def update_connector(connector_id: str, request: UpdateConnectorRequest):
         raise HTTPException(status_code=404, detail=ERR_CONNECTOR_NOT_FOUND)
 
     # ADR-007 / #22629: credential fields go to the credential store (rotate, or create), never into Redis.
-    await apply_credential_update(cfg, request, _validate_instance_hosts)  # host check BEFORE the store write
+    pending = await apply_credential_update(cfg, request, _validate_instance_hosts)
 
     _apply_updates(cfg, request)
-    await _save_connector(cfg)
+    await save_with_credential(cfg, pending, _save_connector)  # record first (#23093)
 
     instance = ConnectorRegistry.get(connector_id)
     if instance is not None:
@@ -643,6 +626,7 @@ async def update_connector(connector_id: str, request: UpdateConnectorRequest):
     operation="delete_connector",
     error_code_prefix="KNOWLEDGE_CONNECTORS",
 )
+@one_write_per_connector  # #23093
 async def delete_connector(connector_id: str):
     """Remove a connector, stop its schedule, and delete its Redis keys."""
     cfg = await _load_connector(connector_id)

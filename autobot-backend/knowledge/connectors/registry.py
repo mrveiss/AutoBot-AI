@@ -201,7 +201,7 @@ class ConnectorRegistry:
                     stored_version,
                     current_version,
                 )
-                await cls._persist_config(config)
+                await cls._persist_config(config)  # migrates the stored record, not this copy (#23093)
             except Exception as exc:
                 logger.error(
                     "Config migration failed for connector %s (v%d→v%d): %s",
@@ -222,11 +222,11 @@ class ConnectorRegistry:
 
     @classmethod
     async def _persist_config(cls, config: "ConnectorConfig") -> None:
-        """Persist the migrated config dict back to Redis (Issue #8152).
+        """Migrate the stored record's config and write it back (Issue #8152).
 
-        Reads the existing blob, patches the ``config`` field, and writes it
-        back.  Failures are logged at WARNING and never propagate — a failed
-        persist means the migration runs again on next load, which is safe.
+        *config* may carry merged credentials, so it only names the record: what is migrated and written is the
+        stored config (#23093). Failures are logged at WARNING and never propagate — a failed persist means the
+        migration runs again on next load, which is safe.
         """
         import json
 
@@ -234,15 +234,21 @@ class ConnectorRegistry:
             from autobot_shared.redis_client import get_async_redis_client
 
             redis = await get_async_redis_client(database="knowledge")
-            if redis is None:
+            klass = cls.get_registered_class(config.connector_type)
+            if redis is None or klass is None:
                 return
             key = "connector:%s" % config.connector_id
             raw = await redis.get(key)
             if raw is None:
                 return
             data = json.loads(decode_redis_value(raw))
-            data["config"] = config.config
-            await redis.set(key, json.dumps(data, ensure_ascii=False))
+            stored = dict(data.get("config") or {})
+            current_version = getattr(klass, "config_version", 1)
+            if stored.get("_version", 1) == current_version:
+                return  # nothing to migrate, and an edit made meanwhile is not overwritten
+            data["config"] = klass.migrate_config(stored.get("_version", 1), stored)
+            data["config"]["_version"] = current_version
+            await redis.set(key, json.dumps(data, ensure_ascii=False), xx=True)  # a deleted record stays deleted
             logger.debug("Persisted migrated config for connector %s", config.connector_id)
         except Exception as exc:
             logger.warning("Failed to persist migrated config for %s: %s", config.connector_id, exc)

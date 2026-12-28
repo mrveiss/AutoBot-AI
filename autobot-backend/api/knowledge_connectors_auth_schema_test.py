@@ -21,7 +21,9 @@ Two layers:
 """
 
 import dataclasses
-from unittest.mock import patch
+import json
+from contextlib import nullcontext
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import BackgroundTasks
@@ -35,6 +37,7 @@ import knowledge.connectors.database  # noqa: F401 — register database (#22629
 import knowledge.connectors.gitlab  # noqa: F401 — register gitlab and gitea (#22629)
 import knowledge.connectors.jira  # noqa: F401 — register jira
 import knowledge.connectors.slack  # noqa: F401 — register slack
+from api import _connector_auth_validation as cav
 from api import knowledge_connectors as mod
 from knowledge.connectors.confluence import ConfluenceConnector
 from knowledge.connectors.credential_store import ConnectorCredentialStore
@@ -115,9 +118,9 @@ class _FakeSecretsService:
         self._by_id: dict = {}
         self._next_id = 0
 
-    def create_secret(self, name, secret_type, value, scope="general", created_by=None, **_kwargs):
+    def create_secret(self, name, secret_type, value, scope="general", created_by=None, secret_id=None, **_kwargs):
         self._next_id += 1
-        secret_id = "fake-secret-%d" % self._next_id
+        secret_id = secret_id or "fake-secret-%d" % self._next_id
         self._by_id[secret_id] = {"value": value, "created_by": created_by}
         return {"id": secret_id}
 
@@ -166,7 +169,8 @@ class _FakeHttpClient:
 
 async def _create_via_api(request: CreateConnectorRequest, http_client_patch_target: str, fake_client):
     """Drive the real create_connector() handler with a stubbed secrets backend."""
-    store = ConnectorCredentialStore(_FakeSecretsService())
+    secrets = _FakeSecretsService()
+    store = ConnectorCredentialStore(secrets)
     saved = {}
 
     async def _fake_save(cfg):
@@ -174,10 +178,15 @@ async def _create_via_api(request: CreateConnectorRequest, http_client_patch_tar
 
     with (
         patch.object(mod, "get_credential_store", return_value=store),
+        patch.object(cav, "get_credential_store", return_value=store),  # create writes the credential here
+        patch.object(cav, "read_record", AsyncMock(return_value=None)),
+        patch("api._connector_sync_claim.write_lease", lambda _connector_id: nullcontext()),
         patch.object(mod, "_save_connector", _fake_save),
         patch(http_client_patch_target, return_value=fake_client),
     ):
         result = await mod.create_connector(request, BackgroundTasks(), user=_TEST_USER)
+    held = json.loads(secrets.get_secret(secret_id=saved["cfg"].secret_id)["value"])
+    assert held and all(request.config[name] == value for name, value in held.items())
     return result, saved["cfg"]
 
 
@@ -330,9 +339,19 @@ class _RecordingStore:
     async def rotate(self, secret_id, creds, owner_id):
         self.calls.append(("rotate", secret_id, sorted(creds)))
 
-    async def store(self, connector_id, owner_id, auth_cls, config):
+    async def store(self, connector_id, owner_id, auth_cls, config, secret_id=None):
         self.calls.append(("store", connector_id, sorted(config)))
-        return "new-secret", {}
+        return secret_id, {}
+
+
+async def _update_and_write(cav, cfg, req) -> None:
+    """The route's order without the record store: plan, then write the credential (#23093)."""
+    pending = await cav.apply_credential_update(cfg, req)
+    cfg.config = req.config
+    if pending is not None:
+        await pending.apply()
+        cfg.config = pending.final_config
+    req.config = cfg.config
 
 
 def _update(config):
@@ -347,7 +366,7 @@ async def test_update_rotates_a_new_key_and_never_writes_it_to_the_config():
 
     store, cfg, req = _RecordingStore(), _record(secret_id="s1", auth_type="ApiKeyAuth"), _update({"key": "v", "x": 1})
     with patch.object(cav, "get_credential_store", return_value=store):
-        await cav.apply_credential_update(cfg, req)
+        await _update_and_write(cav, cfg, req)
     assert store.calls == [("rotate", "s1", ["key"])] and req.config == {"x": 1}
 
 
@@ -357,7 +376,7 @@ async def test_update_with_a_blank_key_keeps_the_stored_credential():
 
     store, cfg, req = _RecordingStore(), _record(secret_id="s1", auth_type="ApiKeyAuth"), _update({"key": "", "x": 1})
     with patch.object(cav, "get_credential_store", return_value=store):
-        await cav.apply_credential_update(cfg, req)
+        await _update_and_write(cav, cfg, req)
     assert store.calls == [] and req.config == {"x": 1}
 
 
@@ -367,8 +386,9 @@ async def test_update_creates_the_store_entry_for_a_record_that_had_none():
 
     store, cfg, req = _RecordingStore(), _record(config={"key": "old-clear"}), _update({"key": "v"})
     with patch.object(cav, "get_credential_store", return_value=store):
-        await cav.apply_credential_update(cfg, req)
-    assert store.calls == [("store", "c1", ["key"])] and cfg.secret_id == "new-secret" and req.config == {}
+        await _update_and_write(cav, cfg, req)
+    assert store.calls == [("store", "c1", ["key"])] and req.config == {}
+    assert cfg.secret_id == cav.reserved_secret_id("c1")
 
 
 @pytest.mark.asyncio
@@ -377,7 +397,7 @@ async def test_update_without_a_new_key_never_loses_a_legacy_clear_text_copy():
 
     store, cfg, req = _RecordingStore(), _record(config={"key": "legacy-clear"}), _update({"x": 1})
     with patch.object(cav, "get_credential_store", return_value=store):
-        await cav.apply_credential_update(cfg, req)
+        await _update_and_write(cav, cfg, req)
     assert store.calls == [] and req.config == {"x": 1, "key": "legacy-clear"}
 
 
@@ -457,7 +477,7 @@ async def test_update_with_a_blank_key_keeps_a_legacy_token_alias_of_a_record_wi
 
     store, cfg, req = _RecordingStore(), _record(config={"token": "legacy-clear"}), _update({"key": "  ", "x": 1})
     with patch.object(cav, "get_credential_store", return_value=store):
-        await cav.apply_credential_update(cfg, req)
+        await _update_and_write(cav, cfg, req)
     assert store.calls == [] and req.config == {"x": 1, "token": "legacy-clear"}
 
 
@@ -467,7 +487,7 @@ async def test_update_treats_a_whitespace_only_key_as_blank():
 
     store, cfg, req = _RecordingStore(), _record(secret_id="s1", auth_type="ApiKeyAuth"), _update({"key": "   "})
     with patch.object(cav, "get_credential_store", return_value=store):
-        await cav.apply_credential_update(cfg, req)
+        await _update_and_write(cav, cfg, req)
     assert store.calls == []
 
 
@@ -477,7 +497,7 @@ async def test_update_with_a_secret_but_no_auth_type_rotates_it_and_never_create
 
     store, cfg, req = _RecordingStore(), _record(secret_id="s1", auth_type=None), _update({"key": "v"})
     with patch.object(cav, "get_credential_store", return_value=store):
-        await cav.apply_credential_update(cfg, req)
+        await _update_and_write(cav, cfg, req)
     assert store.calls == [("rotate", "s1", ["key"])]
     assert (cfg.secret_id, cfg.auth_type) == ("s1", "ApiKeyAuth")
 
