@@ -88,7 +88,7 @@ async def client(factory, seeded) -> AsyncIterator[AsyncClient]:  # noqa: ANN001
     app.dependency_overrides[get_current_user] = lambda: {"id": str(_USER), "user_id": str(_USER)}
     app.dependency_overrides[require_org_context] = lambda: ctx
     # The REAL llc.deps.get_session runs: only the factory it opens its session from is the file database.
-    with patch("llc.deps.get_async_session_factory", return_value=factory):
+    with patch("user_management.request_session.get_async_session_factory", return_value=factory):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
             yield c
 

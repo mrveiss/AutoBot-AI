@@ -70,12 +70,13 @@ from llc.services.company import (
     CompanyService,
 )
 from llc.services.company_move_lock import CompanyMoveContendedError
-from llc.services.member_standing import member_people, person_is_active, viewer_standing
+from llc.services.member_standing import viewer_standing
 from llc.services.membership_service import MembershipService
 from llc.services.org_chart_placement import apply_reporting_lines, assemble_forest
 from llc.services.org_chart_rows import assigned_counts_by_agent, latest_runs_by_agent
 from llc.services.portability import PortabilityService
 from user_management.models.organization import Organization
+from user_management.people import member_people, person_is_active
 from user_management.services import TenantContext
 
 logger = get_logger(__name__)
@@ -543,8 +544,7 @@ async def list_members(
     # Issue #12233: tenant authz — caller's org must match company_id unless admin.
     assert_company_access(ctx, company_id)  # shared guard (#12238)
     members = await svc.list_members(session, str(company_id))
-    # Resolve display names so the assignee/reviewer pickers show people, not UUIDs. `active` is #13956:
-    # whether each member may still be given work. Carried, not filtered -- see `person_is_active`.
+    # Names, not UUIDs, for the pickers; `active` (#13956: may still be given work) is carried, not filtered.
     names, active = await member_people(session, [m.user_id for m in members])
     standing = await viewer_standing(session, company_id, ctx.user_id, platform_admin=ctx.is_platform_admin)
     return {

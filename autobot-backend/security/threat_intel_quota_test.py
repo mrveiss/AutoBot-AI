@@ -274,7 +274,7 @@ def secrets_api(monkeypatch):
     monkeypatch.setattr(secrets_system_vault, "_coordinator_or_none", lambda: vault)
     monkeypatch.setattr(secrets_system_vault, "_principal", AsyncMock(return_value=(_ADMIN, set())))
     monkeypatch.setattr(secrets_system_vault, "_is_system_secret", AsyncMock(side_effect=lambda s, i: i in vault.rows))
-    monkeypatch.setattr("llc.deps.get_session", _one_session)
+    monkeypatch.setattr("user_management.request_session.get_session", _one_session)
     monkeypatch.setattr("api.envelope_secrets.get_coordinator", lambda: vault)
     app = FastAPI()
     app.include_router(secrets_module.router, prefix="/api/secrets")

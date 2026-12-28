@@ -55,8 +55,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_manager import get_logger, setup_logging
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
-from llc.models.enums import WorkflowStatus
-from models.workflow import SOURCE_LEGACY_REDIS, Workflow
+from models.workflow import SOURCE_LEGACY_REDIS, Workflow, WorkflowStatus
 from user_management.database import get_async_session_factory
 
 logger = get_logger(__name__)

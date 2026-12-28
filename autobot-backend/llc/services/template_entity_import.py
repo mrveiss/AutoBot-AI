@@ -9,10 +9,10 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.http_refusal import refusal_text_keeping_public_reason
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import safe_log_text
 
-from ..exceptions import refusal_text_keeping_public_reason
 from .portability import TemplateImportError
 from .work_item_import import KIND_LIBRARY, import_template_work
 

@@ -163,7 +163,7 @@ def test_a_value_only_rotate_of_a_system_vault_secret_names_it_on_both_rows(api,
             execute=AsyncMock(return_value=MagicMock(scalar_one_or_none=MagicMock(return_value="vault-key"))),
         )
 
-    monkeypatch.setattr("llc.deps.get_session", _one_session)
+    monkeypatch.setattr("user_management.request_session.get_session", _one_session)
 
     assert client.put(f"/api/secrets/{_SECRET_ID}", json={"value": "new"}).status_code == 200
 

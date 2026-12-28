@@ -9,20 +9,20 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from llc.services import member_standing
+from user_management import people
 
 
 @pytest.mark.asyncio
 async def test_returns_the_resolved_name(monkeypatch):
     uid = uuid.uuid4()
-    people = AsyncMock(return_value=({uid: "Alice A"}, {uid: True}))
-    monkeypatch.setattr(member_standing, "member_people", people)
-    assert await member_standing.display_name_of(MagicMock(), uid) == "Alice A"
-    people.assert_awaited_once()
-    assert people.await_args.args[1] == [uid]
+    lookup = AsyncMock(return_value=({uid: "Alice A"}, {uid: True}))
+    monkeypatch.setattr(people, "member_people", lookup)
+    assert await people.display_name_of(MagicMock(), uid) == "Alice A"
+    lookup.assert_awaited_once()
+    assert lookup.await_args.args[1] == [uid]
 
 
 @pytest.mark.asyncio
 async def test_unknown_user_is_none(monkeypatch):
-    monkeypatch.setattr(member_standing, "member_people", AsyncMock(return_value=({}, {})))
-    assert await member_standing.display_name_of(MagicMock(), uuid.uuid4()) is None
+    monkeypatch.setattr(people, "member_people", AsyncMock(return_value=({}, {})))
+    assert await people.display_name_of(MagicMock(), uuid.uuid4()) is None

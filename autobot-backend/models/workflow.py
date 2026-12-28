@@ -53,6 +53,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql import func
 from sqlalchemy.types import Uuid
 
+from models.workflow_status import WorkflowStatus  # noqa: F401
 from user_management.models.base import Base
 
 # Provenance of a row — lets a reconciliation pass (and any report run

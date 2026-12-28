@@ -78,7 +78,7 @@ async def test_the_system_visibility_create_maps_a_conflict_to_409_not_500(exc, 
         yield AsyncMock()
 
     monkeypatch.setattr("api.envelope_secrets.get_coordinator", lambda: coordinator)
-    monkeypatch.setattr("llc.deps.get_session", one_session)
+    monkeypatch.setattr("user_management.request_session.get_session", one_session)
     monkeypatch.setattr(secrets_system_vault, "_principal", AsyncMock(return_value=(_A, {"admin"})))
     request = SecretCreateRequest(name="N", value="v", type="api_key", scope="shared", visibility="system")
     with pytest.raises(HTTPException) as raised:

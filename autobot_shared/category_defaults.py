@@ -37,7 +37,7 @@ class CategoryDefaults:
     #
     # Two other vocabularies use the word "role" and share values with this one
     # (#14024): ``autobot_shared.auth.permissions.Role`` (platform RBAC) and
-    # ``llc.models.enums.MembershipRole`` (company membership). ``ROLE_USER``
+    # ``models.membership_role.MembershipRole`` (company membership). ``ROLE_USER``
     # holds the same string as ``Role.USER``, and this class is a bare string
     # constant holder, so a value from here satisfies an RBAC parameter with no
     # type error and no test failure.

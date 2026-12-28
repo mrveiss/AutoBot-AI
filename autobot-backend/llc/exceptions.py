@@ -6,6 +6,9 @@
 
 from typing import Optional
 
+# Lives in the shared package (#23861); kept importable here for the callers not yet repointed.
+from autobot_shared.http_refusal import refusal_text_keeping_public_reason  # noqa: F401
+
 
 class PublicMessageMixin:
     """Marks an exception whose message is author-written text a caller may read (#21579).
@@ -18,15 +21,6 @@ class PublicMessageMixin:
     @property
     def public_detail(self) -> str:
         return str(self)
-
-
-def refusal_text_keeping_public_reason(exc: BaseException, fixed: str) -> str:
-    """``fixed`` alone, or ``fixed: reason`` when *exc* carries a non-empty str ``public_detail``.
-
-    A wrapper that re-raises a refusal under its own fixed text calls this so a public reason is not lost (#21579).
-    """
-    detail = getattr(exc, "public_detail", None)
-    return f"{fixed}: {detail}" if isinstance(detail, str) and detail else fixed
 
 
 class BudgetExhausted(PublicMessageMixin, Exception):

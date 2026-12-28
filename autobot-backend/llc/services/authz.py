@@ -181,7 +181,8 @@ async def active_admin_ids(session: AsyncSession, company_id: uuid.UUID) -> set[
     company take turns. A platform admin is not counted:
     a company's sole owner or admin may self-approve even while a platform admin exists.
     """
-    from .member_standing import member_people  # noqa: PLC0415 -- it imports this module
+    from user_management.people import member_people  # noqa: PLC0415
+
     from .membership_policy import lock_company_members  # noqa: PLC0415 -- it imports this module
 
     await lock_company_members(session, company_id)

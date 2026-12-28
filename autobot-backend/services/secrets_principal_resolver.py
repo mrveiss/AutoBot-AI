@@ -23,8 +23,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.secrets_vault import VAULT_ADMIN_PERMISSION, VAULT_PERMISSION_PREFIX
-from llc.models.enums import MembershipRole
 from llc.models.membership import LLCCompanyMembership
+from models.membership_role import MembershipRole
 from services.secrets_authz import PrincipalFacts
 from user_management.models.role import Role, UserRole
 from user_management.models.team import TeamMembership

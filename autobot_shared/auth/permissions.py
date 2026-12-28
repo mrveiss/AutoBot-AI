@@ -158,7 +158,7 @@ class Role(str, Enum):
     ===================== ============================================= =========================================
     platform RBAC (here)  ``autobot_shared.auth.permissions.Role``      admin, superadmin, operator, analyst,
                                                                         editor, user, readonly
-    company membership    ``llc.models.enums.MembershipRole``           owner, admin, member, guest, lead
+    company membership    ``models.membership_role.MembershipRole``     owner, admin, member, guest, lead
     chat message role     ``ssot_constants.CategoryDefaults.ROLE_*``    user, assistant, system
     ===================== ============================================= =========================================
 

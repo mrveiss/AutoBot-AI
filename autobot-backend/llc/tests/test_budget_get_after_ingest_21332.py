@@ -70,7 +70,7 @@ async def client(factory) -> AsyncIterator[AsyncClient]:  # noqa: ANN001
     app.dependency_overrides[get_current_user] = lambda: {"id": str(_USER), "user_id": str(_USER)}
     app.dependency_overrides[get_tenant_context] = lambda: ctx
     with (
-        patch("llc.deps.get_async_session_factory", return_value=factory),
+        patch("user_management.request_session.get_async_session_factory", return_value=factory),
         patch("llc.services.budget._tracker", AsyncMock()),
         patch("llc.services.budget.BudgetService._emit_alert", AsyncMock()),
     ):

@@ -14,6 +14,7 @@ from typing import Any, Dict, List, NoReturn, Optional
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.http_refusal import refusal_text_keeping_public_reason
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
@@ -27,7 +28,7 @@ from llc.services.portability_import import _PLACEHOLDER_RE, ImportRun, Portabil
 from llc.services.work_item_import import select_items
 from user_management.models.organization import Organization
 
-from ..exceptions import PublicMessageMixin, refusal_text_keeping_public_reason
+from ..exceptions import PublicMessageMixin
 from .activity_log import LLCActivityLogService
 from .actor import resolve_actor
 from .base import LLCServiceBase

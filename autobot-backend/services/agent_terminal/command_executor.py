@@ -20,9 +20,9 @@ out, and nothing more is written to its PTY.
 import asyncio
 
 from autobot_shared.env_utils import env_int
+from autobot_shared.http_refusal import refusal_text_keeping_public_reason
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import TimingConstants
-from llc.exceptions import refusal_text_keeping_public_reason
 
 # Names, not the module: this package is imported first by its own conftest, before `services.pty_command` is bound on
 # the backend conftest's `services` stub, and `from services import pty_command` would then be a MagicMock.

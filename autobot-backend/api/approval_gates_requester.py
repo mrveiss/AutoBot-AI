@@ -21,8 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_audit_actor_id
-from llc.services.member_standing import member_people
 from services.approval_execution import REQUESTED_LABEL_KEY
+from user_management.people import member_people
 
 logger = get_logger(__name__)
 

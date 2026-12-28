@@ -476,7 +476,7 @@ _hv_rule_account() {
 #
 # #14024: THREE unrelated vocabularies use the word "role" and share literals —
 # platform RBAC (auth.permissions.Role), company membership
-# (llc.models.enums.MembershipRole) and chat message roles
+# (models.membership_role.MembershipRole) and chat message roles
 # (CategoryDefaults.ROLE_*). This rule detects the chat vocabulary's values, but
 # "user" is in the RBAC one as well, so naming a chat constant for it is a coin
 # flip that a reader then applies mechanically.

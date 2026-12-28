@@ -48,7 +48,6 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import require_audit_actor_id
 from autobot_shared.time_utils import now_utc
-from llc.services.member_standing import display_name_of
 from models.heartbeat import (
     DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
     DEFAULT_MAX_RUN_DURATION_SECONDS,
@@ -61,6 +60,7 @@ from models.heartbeat import (
 )
 from services.audit.taxonomy import AuditAction
 from services.heartbeat_scheduler import HeartbeatScheduler, _find_state, _get_or_create_state
+from user_management.people import display_name_of
 
 logger = get_logger(__name__)
 router = APIRouter()

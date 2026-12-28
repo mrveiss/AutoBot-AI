@@ -42,12 +42,12 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import is_credential_field
 from autobot_shared.secrets_vault import VaultKind
 from integrations.base import IntegrationConfig
-from llc.deps import get_session
 from models.secret import Secret
 from services.envelope_secrets_service import SecretAccessError, SecretNotFoundError
 from services.secrets_access_log import record_secret_access
 from services.secrets_coordinator import SecretsCoordinator
 from services.secrets_principal_resolver import resolve_principal_facts
+from user_management.request_session import get_session
 
 logger = get_logger(__name__)
 

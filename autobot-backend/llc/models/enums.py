@@ -16,6 +16,8 @@ from enum import Enum
 
 from autobot_shared.status_enums import Priority
 from models.approval import ApprovalStatus, ApprovalType  # noqa: F401
+from models.membership_role import MembershipRole  # noqa: F401
+from models.workflow_status import WorkflowStatus  # noqa: F401
 
 
 def pg_enum_values(enum_cls: type[Enum]) -> list[str]:
@@ -357,34 +359,6 @@ class BoardType(str, Enum):
     SPRINT = "sprint"
 
 
-class MembershipRole(str, Enum):
-    """Role of a human user within an LLC company (GH#8223).
-
-    NOT the platform RBAC vocabulary. Three unrelated enums use the word "role"
-    and share string values with nothing at the type level keeping them apart
-    (#14024) — this one answers "what is this person within this company?",
-    ``autobot_shared.auth.permissions.Role`` answers "what may this account do
-    on the platform?", and ``CategoryDefaults.ROLE_*`` answers "who wrote this
-    chat message?".
-
-    ``"admin"`` is in this vocabulary AND in ``auth.permissions.Role``, so a
-    company admin and a platform admin are the same string and different
-    authority. Never pass one where the other is expected; the overlap is
-    asserted in ``security/roles_do_not_collide_test.py``.
-
-    Member order matches the deployed (migration-built) enum label order so a
-    create_all-built ``membershiprole`` sorts identically to a migration-built
-    one (GH#10076): migration 031 created ('owner','admin','member','guest') and
-    043 appended 'lead' at the end via ALTER TYPE ADD VALUE.
-    """
-
-    OWNER = "owner"
-    ADMIN = "admin"
-    MEMBER = "member"
-    GUEST = "guest"
-    LEAD = "lead"
-
-
 class RoutineStatus(str, Enum):
     """Lifecycle status of an LLC routine (GH#8229)."""
 
@@ -561,26 +535,3 @@ class ActivityEventType(str, Enum):
     COMPANY_CEO_SET = "company_ceo.set"
     COMPANY_CEO_CLEARED = "company_ceo.cleared"
     COMPANY_CEO_RETIRED = "company_ceo.retired"
-
-
-class WorkflowStatus(str, Enum):
-    """Lifecycle of a workflow *definition* (#14210).
-
-    A new axis, not a duplicate of an existing one — ``LLCRunStatus`` describes a
-    single *execution*, while a workflow definition can sit ``PLANNED`` having
-    never run, or stay ``RUNNING`` across many runs. #14263 is the umbrella for
-    telling a genuine axis apart from a fork; this is the former, and it is
-    deliberately small so it does not grow into a second run vocabulary.
-
-    Before this existed ``Workflow.status`` was a bare ``String(50)`` that the
-    Redis backfill populated from ``current_step`` — i.e. a *step name* stored in
-    a *status* column. That is the same untyped-discriminator defect as #13937,
-    whose cost was #13954: a Kanban swimlane filtering on a value the backend
-    never wrote, which matched nothing for months.
-    """
-
-    PLANNED = "planned"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"

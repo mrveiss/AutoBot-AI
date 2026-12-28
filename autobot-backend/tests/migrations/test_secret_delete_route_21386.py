@@ -84,7 +84,7 @@ async def route(maker, coordinator, monkeypatch):  # noqa: ANN001
     )
     monkeypatch.setattr(secrets_system_vault, "_coordinator_or_none", lambda: authority)
     monkeypatch.setattr(secrets_system_vault, "_principal", AsyncMock(return_value=(uuid.UUID(_ADMIN_ID), set())))
-    monkeypatch.setattr("llc.deps.get_session", real_sessions)
+    monkeypatch.setattr("user_management.request_session.get_session", real_sessions)
     app = FastAPI()
     app.include_router(secrets_module.router, prefix="/api/secrets")
     app.dependency_overrides[secrets_module.check_admin_permission] = lambda: True

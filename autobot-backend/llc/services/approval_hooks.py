@@ -22,13 +22,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.approval_four_eyes import FourEyesError
+from autobot_shared.http_refusal import refusal_text_keeping_public_reason
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import safe_log_text
 from models.approval import Approval
 from services.agent_org_service import AgentOrgService
 from services.approval_execution import review_decision
 
-from ..exceptions import PublicMessageMixin, refusal_text_keeping_public_reason
+from ..exceptions import PublicMessageMixin
 from ..models.activity import ActorType
 from ..models.budget import TOKEN_LIMIT_MAX, TOKEN_LIMIT_MIN, LLCAgentBudget
 from ..models.enums import ActivityEventType, ApprovalStatus, ApprovalType

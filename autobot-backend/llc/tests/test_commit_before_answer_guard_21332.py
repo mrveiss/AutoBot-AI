@@ -142,7 +142,10 @@ async def _call(path: str, *, fail_commit: bool = False) -> tuple[list, int | No
             status.append(message["status"])
 
     error: Exception | None = None
-    with patch("llc.deps.get_async_session_factory", return_value=lambda: _recording_session(events, fail_commit)):
+    with patch(
+        "user_management.request_session.get_async_session_factory",
+        return_value=lambda: _recording_session(events, fail_commit),
+    ):
         try:
             await _app(events)(_scope(path), receive, send)
         except Exception as exc:  # noqa: BLE001 -- a failing commit is re-raised by the server error middleware
@@ -187,7 +190,7 @@ async def test_a_refusing_route_rolls_back_and_never_commits() -> None:
 @pytest.mark.asyncio
 async def test_a_failing_post_commit_callback_answers_2xx_and_is_logged_as_a_warning() -> None:
     """Owner decision 2026-11-22: the change is saved, so the caller is never told "failed"; the alert is the log."""
-    with patch("llc.deps.logger") as log:
+    with patch("user_management.request_session.logger") as log:
         events, status, error = await _call("/callback-fails")
     assert (status, error) == (200, None), (status, error, events)
     assert events.index("commit") < events.index("http.response.start"), events

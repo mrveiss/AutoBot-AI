@@ -11,8 +11,8 @@ import uuid
 
 from fastapi import HTTPException, Request
 
+from autobot_shared.http_refusal import refusal_text_keeping_public_reason
 from autobot_shared.logging_manager import get_logger
-from llc.exceptions import refusal_text_keeping_public_reason
 from services.agent_terminal.session_workspace import (
     GENERIC_REFUSAL,
     HEARTBEAT_INTERVAL_S,

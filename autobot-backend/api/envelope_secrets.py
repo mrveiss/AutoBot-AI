@@ -42,10 +42,10 @@ from api.secrets_delete_outcome import CREATE_REFUSALS, creation_status, fixed_s
 from auth_middleware import resolve_human_user, verify_internal_api_key
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.secrets_vault import VaultKind, VaultRef
-from llc.deps import get_session
 from models.secret import Secret
 from services.envelope_secrets_service import SecretAccessError, SecretNotFoundError
 from services.secrets_coordinator import SecretsCoordinator
+from user_management.request_session import get_session
 
 logger = logging.getLogger(__name__)
 

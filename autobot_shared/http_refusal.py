@@ -67,6 +67,15 @@ def http_refusal(status_code: int, exc: BaseException, *, scope: str) -> HTTPExc
     return HTTPException(status_code=status_code, detail=refusal_text(status_code))
 
 
+def refusal_text_keeping_public_reason(exc: BaseException, fixed: str) -> str:
+    """``fixed`` alone, or ``fixed: reason`` when *exc* carries a non-empty str ``public_detail``.
+
+    A wrapper that re-raises a refusal under its own fixed text calls this so a public reason is not lost (#21579).
+    """
+    detail = getattr(exc, "public_detail", None)
+    return f"{fixed}: {detail}" if isinstance(detail, str) and detail else fixed
+
+
 def fixed_refusal(status_code: int) -> HTTPException:
     """The refusal for *status_code* with its fixed text and nothing from any exception (#21559)."""
     return HTTPException(status_code=status_code, detail=refusal_text(status_code))

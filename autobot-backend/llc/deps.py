@@ -37,19 +37,18 @@ import logging
 import threading
 import traceback
 import uuid
-from typing import Any, AsyncGenerator, Callable, Set, Type, TypeVar
+from typing import Any, Callable, Set, Type, TypeVar
 
 from fastapi import Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autobot_shared.db_session import PostCommitCallbackError, async_session_scope
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import safe_log_text, sanitize_log_value
 from autobot_shared.singleton_factory import lazy_singleton
 from llc.company_scope import belongs_to_company
 from llc.models.sprint import LLCProject
-from user_management.database import get_async_session_factory
+from user_management.request_session import get_session
 from user_management.services import TenantContext
 
 logger = get_logger(__name__)
@@ -58,43 +57,6 @@ _T = TypeVar("_T")
 
 # Fixed caller-facing text for a failed membership lookup; the cause is logged, never returned.
 MEMBERSHIP_LOOKUP_FAILED_DETAIL = "Membership lookup failed"
-
-
-async def get_session() -> AsyncGenerator[AsyncSession, None]:
-    """Company OS request session: commits on success, rolls back on error (#21332).
-
-    Built on the canonical ``async_session_scope``. Resolved through ``SESSION_DEP`` (function scope) it
-    exits after the route body and BEFORE the response is sent, so a 2xx means the write is committed,
-    a failing commit never reaches the client as a 2xx, and a raising route rolls back.
-
-    A post-commit callback that fails AFTER the commit (``PostCommitCallbackError``) never turns the answer
-    into a failure: the change is saved, so the route answers 2xx and every callback error is logged as a
-    warning (owner decision 2026-11-22). A handler that itself raised keeps its own exception.
-
-    Because every LLC router shares this single function object, a test's
-    ``app.dependency_overrides[get_session]`` overrides the session for ALL
-    migrated llc routers mounted on that app, not just one module.
-    """
-    handler_raised = False
-    try:
-        async with async_session_scope(get_async_session_factory()) as session:
-            try:
-                yield session
-            except BaseException:
-                handler_raised = True
-                raise
-    except PostCommitCallbackError as exc:
-        if handler_raised:
-            raise
-        _log_post_commit_failure(exc)
-
-
-def _log_post_commit_failure(exc: PostCommitCallbackError) -> None:
-    """One WARNING naming every failed callback of a write that is already committed (never re-raised)."""
-    logger.warning(
-        "post-commit callback(s) failed after the write committed; answering success: %s",
-        "; ".join(f"{type(e).__name__}: {safe_log_text(e)}" for e in exc.errors),
-    )
 
 
 #: THE session dependency of every LLC route (parameter default, sub-dependencies included). FastAPI's

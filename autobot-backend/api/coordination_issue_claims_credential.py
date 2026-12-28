@@ -59,12 +59,12 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.secrets_envelope import DecryptionError
 from autobot_shared.secrets_vault import VaultKind, VaultRef
 from autobot_shared.time_utils import now_utc
-from llc.deps import get_session
 from models.secret import Secret
 from security.human_admin import refuse_service_principal
 from services.audit.audit import emit_security
 from services.audit.taxonomy import AuditAction
 from services.envelope_secrets_service import SecretAccessError, SecretNotFoundError
+from user_management.request_session import get_session
 
 logger = get_logger(__name__)
 

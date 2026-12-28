@@ -8,7 +8,7 @@ Three unrelated vocabularies use the word "role" and share string values, with
 nothing at the type level keeping them apart:
 
     platform RBAC       autobot_shared.auth.permissions.Role
-    company membership  llc.models.enums.MembershipRole
+    company membership  models.membership_role.MembershipRole
     chat message role   autobot_shared.ssot_constants.CategoryDefaults.ROLE_*
 
 **They are correctly separate concepts and are deliberately not merged.** This

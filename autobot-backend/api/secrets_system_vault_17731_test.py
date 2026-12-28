@@ -85,7 +85,7 @@ def client_and_vault(monkeypatch):
         monkeypatch.setattr(
             secrets_system_vault, "_is_system_secret", AsyncMock(side_effect=lambda s, i: i in vault.store)
         )
-        monkeypatch.setattr("llc.deps.get_session", _one_session)
+        monkeypatch.setattr("user_management.request_session.get_session", _one_session)
 
         app = FastAPI()
         app.include_router(secrets_module.router, prefix="/api/secrets")
@@ -243,7 +243,7 @@ async def test_deleting_a_system_secret_evicts_its_provider_key_from_the_process
     monkeypatch.setattr(secrets_system_vault, "_coordinator_or_none", lambda: object())
     monkeypatch.setattr(secrets_system_vault, "_is_system_secret", AsyncMock(return_value=True))
     monkeypatch.setattr(secrets_system_vault, "_guarded_vault_delete", AsyncMock())
-    monkeypatch.setattr("llc.deps.get_session", _one_session)
+    monkeypatch.setattr("user_management.request_session.get_session", _one_session)
     monkeypatch.setattr(provider_key_vault, "_hydrated_keys", {name: "cached-value"})  # pragma: allowlist secret
     assert await secrets_system_vault.delete_system_vault_secret(_SECRET_ID, _ADMIN_ID) is True
     assert name not in provider_key_vault._hydrated_keys

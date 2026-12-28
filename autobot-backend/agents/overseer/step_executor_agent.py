@@ -25,8 +25,8 @@ from datetime import datetime, timezone
 from typing import AsyncGenerator, Tuple
 
 from autobot_shared.env_utils import env_int
+from autobot_shared.http_refusal import refusal_text_keeping_public_reason
 from autobot_shared.logging_manager import get_logger
-from llc.exceptions import refusal_text_keeping_public_reason
 from security.command_patterns import check_dangerous_patterns, is_safe_command
 from services import pty_command
 from services.agent_terminal.session_workspace import WorkspaceUnavailable, conversation_workspace, shell_in_workspace

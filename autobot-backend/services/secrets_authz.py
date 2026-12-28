@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 
 from autobot_shared.scoping import Principal
 from autobot_shared.secrets_vault import VaultKind, VaultRef
-from llc.models.enums import MembershipRole
+from models.membership_role import MembershipRole
 
 #: Actions a caller can request against a vault.
 ACTIONS = frozenset({"read", "write", "share", "revoke"})

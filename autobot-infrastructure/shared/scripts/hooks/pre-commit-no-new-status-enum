@@ -30,6 +30,7 @@
 #   - autobot-backend/integrations/base.py                        (CONNECTED/DISCONNECTED/CONFIGURING — connection state)
 #   - autobot-backend/models/agent.py                             (ACTIVE/INACTIVE/ARCHIVED — entity lifecycle)
 #   - autobot-backend/models/approval.py                          (PENDING/APPROVED/REJECTED — approval workflow)
+#   - autobot-backend/models/workflow_status.py                   (workflow definition lifecycle; moved from llc/models/enums.py, #23861)
 #   - autobot-backend/services/knowledge/sync_queue.py            (SyncStatus — domain sync states)
 #   - autobot-backend/services/load_balancer.py                   (WorkerStatus — load-balancer states)
 #   - autobot-backend/services/provider_health/base.py            (ProviderHealthStatus — health, separate concept)
@@ -52,6 +53,7 @@ EXEMPT_PATHS=(
     "autobot-backend/integrations/base.py"
     "autobot-backend/models/agent.py"
     "autobot-backend/models/approval.py"
+    "autobot-backend/models/workflow_status.py"
     "autobot-backend/models/heartbeat.py"
     "autobot-backend/models/process_run.py"
     "autobot-backend/models/task_delegation.py"

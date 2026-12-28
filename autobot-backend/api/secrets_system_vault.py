@@ -104,7 +104,7 @@ async def create_system_vault_secret(request: SecretCreateRequest, owner_id: str
     (-> 403) when the caller isn't an admin.
     """
     from api.envelope_secrets import get_coordinator
-    from llc.deps import get_session
+    from user_management.request_session import get_session
 
     if not request.value:
         raise ValueError("value is required for a system-visibility secret")
@@ -131,7 +131,7 @@ async def create_system_vault_secret(request: SecretCreateRequest, owner_id: str
 
 async def _unavailable_unless_not_system(vault_id: uuid.UUID) -> None:
     """With no coordinator, a SYSTEM secret is 503 (not 404); any other id stays 'not ours'."""
-    from llc.deps import get_session
+    from user_management.request_session import get_session
 
     async for session in get_session():
         if await _is_system_secret(session, vault_id):
@@ -155,7 +155,7 @@ async def rotate_system_vault_secret(
     A SYSTEM secret has no metadata-only edit: an update without `value`, or with metadata
     that would be dropped, is refused (ValueError -> 400) rather than silently doing nothing.
     """
-    from llc.deps import get_session
+    from user_management.request_session import get_session
 
     value = request.value
     vault_id, coordinator = _as_uuid(secret_id), _coordinator_or_none()
@@ -181,7 +181,7 @@ async def rotate_system_vault_secret(
 
 async def system_vault_secret_name(secret_id: str) -> str | None:
     """The stored name of a SYSTEM-vault secret; None when *secret_id* is not one (#23047)."""
-    from llc.deps import get_session
+    from user_management.request_session import get_session
 
     vault_id = _as_uuid(secret_id)
     if vault_id is None or _coordinator_or_none() is None:
@@ -225,7 +225,7 @@ async def delete_system_vault_secret(
     listed set (see `secrets_guarded_delete`). The internal API key is refused before any
     of this, so it cannot confirm.
     """
-    from llc.deps import get_session
+    from user_management.request_session import get_session
 
     vault_id, coordinator = _as_uuid(secret_id), _coordinator_or_none()
     if vault_id is None:
@@ -258,8 +258,8 @@ async def list_system_vault_secrets(owner_id: str) -> Dict | None:
     vault is unconfigured or unreadable the result says so
     (`available: False`) instead of silently omitting the vault part.
     """
-    from llc.deps import get_session
     from services.secrets_principal_resolver import ADMIN_PERMISSION
+    from user_management.request_session import get_session
 
     try:
         user_id, permissions = await _principal(owner_id)
