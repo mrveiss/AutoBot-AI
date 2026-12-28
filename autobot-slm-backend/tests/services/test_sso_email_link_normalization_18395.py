@@ -11,7 +11,6 @@ No database runs: the comparison is ``lower(column) IN <match forms>``, so a rec
 """
 
 import sys
-import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -86,7 +85,7 @@ class TestEmailLinkLookupNormalises:
     @pytest.mark.asyncio
     async def test_a_new_account_stores_the_normalised_email(self):
         service, _ = _service(None)
-        provider = _make_full_provider({}, uuid.uuid4())
+        provider = _make_full_provider({}, None)
         with patch.object(_sso_mod, "User") as user_cls:
             await service._create_sso_user(provider, {"email": "Ｂｏｂ@Corp.com", "username": "bob"})
         assert user_cls.call_args.kwargs["email"] == "bob@corp.com"
