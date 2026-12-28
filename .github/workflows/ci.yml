@@ -1470,6 +1470,12 @@ jobs:
           exit 1
         fi
 
+    # #14895: a test that lets a mock through as a path leaves a directory behind, which .gitignore hides from git.
+    - name: No test left a path named after a mock
+      timeout-minutes: 35
+      if: ${{ !cancelled() }}
+      run: bash scripts/ci/mock_path_artifacts.sh "$GITHUB_WORKSPACE"
+
     # #22910: what the pre-board lane proved beyond "pytest exited 0": the executed floor, a test from every
     # recorded file, and no skip off the reviewed allowlist. Each shard records its junit and floor; the
     # `python-suite` job below judges the union, because a shard holds only its slice of the roots.
