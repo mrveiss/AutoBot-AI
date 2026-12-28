@@ -12,9 +12,6 @@
   become: true
   gather_facts: true
 
-  vars_files:
-    - ../inventory/group_vars/all.yml
-
   vars:
     autobot_user: autobot
     autobot_group: autobot
@@ -31,6 +28,15 @@
     emergency_admin_user: autobot_admin
     # Password hash MUST come from Ansible Vault or --extra-vars (#2853)
     emergency_admin_password_hash: "{{ vault_emergency_admin_password_hash | default(omit) }}"
+
+  pre_tasks:
+    # The install directory and the SLM's port are defined there; a run without an inventory has none.
+    # Loaded only then: include_vars would outrank the values that an inventory sets for a host or a group (#24074).
+    - name: "Load the shared settings when the inventory has none"
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../inventory/group_vars/all.yml"
+      when: autobot is not defined
+      tags: ['always']
 
   tasks:
     # ==========================================================
