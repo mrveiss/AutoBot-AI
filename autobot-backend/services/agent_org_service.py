@@ -333,10 +333,10 @@ class AgentOrgService:
             node.org_role,
         )
 
-        self._index_capabilities_after_commit(agent_id, company_id or node.company_id)
+        self._index_capabilities_after_commit(agent_id, node.company_id)
         return node
 
-    def _index_capabilities_after_commit(self, agent_id: str, company_id: "str | uuid.UUID | None") -> None:
+    def _index_capabilities_after_commit(self, agent_id: str, company_id: "uuid.UUID | None") -> None:
         """Queue the company's capability search to be brought up to date once this change commits (#8244, #14864)."""
         if not company_id:
             return
@@ -435,5 +435,5 @@ class AgentOrgService:
 
         await self.session.flush()
 
-        self._index_capabilities_after_commit(agent_id, company_id or node.company_id)
+        self._index_capabilities_after_commit(agent_id, node.company_id)
         return node

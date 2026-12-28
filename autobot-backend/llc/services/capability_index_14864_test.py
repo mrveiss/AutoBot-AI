@@ -9,8 +9,9 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
+from contextlib import contextmanager
 from types import SimpleNamespace
-from typing import AsyncIterator
+from typing import AsyncIterator, Callable, Iterator, Sequence
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -23,15 +24,18 @@ from llc.kb import capability_indexer
 from llc.kb.capability_indexer import AgentCapabilityIndexer
 from llc.models.activity import ActorType
 from llc.models.enums import ActivityEventType
-from llc.services import agent_hire_service, capability_index
+from llc.services import agent_hire_service, capability_index, company_ceo
 from llc.services.after_commit import after_commit_tasks
 from llc.services.agent_hire_service import HirePayload, insert_hired_agent
 from llc.services.capability_index import index_after_commit
+from llc.services.company_ceo import CompanyCEOService
 from llc.services.portability import PortabilityService, TemplateImportError
 from services.agent_org_service import AgentOrgService
 from testkit.fake_async_session import FakeAsyncSession
 
 _COMPANY = str(uuid.uuid4())
+#: The real run: ``llc/conftest.py`` takes it out of every test.
+_run_index = capability_index._index
 
 
 @pytest_asyncio.fixture
@@ -89,9 +93,11 @@ async def test_the_commit_returns_while_the_index_is_still_being_written(session
 
     monkeypatch.setattr(capability_index, "_index", slow_run)
     index_after_commit(session, ["a"], _COMPANY)
-    await session.commit()
-    assert written == []
-    store_answers.set()
+    try:
+        await asyncio.wait_for(session.commit(), timeout=10)  # a commit that waits for the index would never end
+        assert written == []
+    finally:
+        store_answers.set()
     await _finish_tasks()
     assert written == [(["a"], _COMPANY)]
 
@@ -113,7 +119,7 @@ async def test_a_failure_reaches_the_activity_log_of_the_company() -> None:
         patch.object(capability_index, "async_session_scope", return_value=FakeAsyncSession()),
         patch.object(capability_index.LLCActivityLogService, "record", row),
     ):
-        await capability_index._index(["a", "b"], _COMPANY)
+        await _run_index(["a", "b"], _COMPANY)
     said = row.await_args.kwargs
     assert said["company_id"] == said["entity_id"] == _COMPANY
     assert said["event_type"] is ActivityEventType.AGENT_CAPABILITY_INDEX_FAILED
@@ -128,7 +134,7 @@ async def test_a_failure_that_cannot_be_recorded_is_logged_and_not_raised() -> N
         patch("user_management.database.get_async_session_factory", side_effect=ConnectionError("database down")),
         patch.object(capability_index, "logger") as log,
     ):
-        await capability_index._index(["a"], _COMPANY)
+        await _run_index(["a"], _COMPANY)
     assert log.exception.call_count == 2
 
 
@@ -137,13 +143,22 @@ class _CountingStore:
 
     def __init__(self, agents: int) -> None:
         self.names = [f"agent-{number}" for number in range(agents)]
+        self.agent_ids = [f"new-{name}" for name in self.names]
         self.queries = self.lookups = self.writes = 0
         self.documents: dict[str, str] = {}
         self.kb = SimpleNamespace(_async_chroma_client=SimpleNamespace(get_or_create_collection=self._collection))
 
     async def rows(self, agent_ids: list, _company_id: str) -> list[dict]:
         self.queries += 1
-        return [{"agent_id": name, "name": name, "capabilities": "audits"} for name in self.names if name in agent_ids]
+        return [{"agent_id": found, "name": found, "capabilities": "audits"} for found in agent_ids]
+
+    @contextmanager
+    def in_use(self) -> Iterator[None]:
+        with (
+            patch("llc.kb.capability_indexer._fetch_agent_rows", self.rows),
+            patch("llc.kb.capability_indexer.get_knowledge_base", AsyncMock(return_value=self.kb)),
+        ):
+            yield
 
     async def _collection(self, name: str, metadata: dict) -> SimpleNamespace:
         self.lookups += 1
@@ -159,19 +174,24 @@ class _CountingStore:
 
 
 @pytest.mark.asyncio
-async def test_round_trips_of_a_forty_agent_import_one_by_one_and_together() -> None:
-    """The same forty agents, indexed as the import did it before and as it does now."""
+async def test_round_trips_of_a_forty_agent_import_one_by_one_and_together(session, monkeypatch) -> None:
+    """The same forty agents, indexed one at a time as the import did it before, and by the import as it is now."""
     before, now = _CountingStore(40), _CountingStore(40)
-    for store, runs in ((before, [[name] for name in before.names]), (now, [now.names])):
-        with (
-            patch("llc.kb.capability_indexer._fetch_agent_rows", store.rows),
-            patch("llc.kb.capability_indexer.get_knowledge_base", AsyncMock(return_value=store.kb)),
-        ):
-            for agent_ids in runs:
-                await AgentCapabilityIndexer().index_many(agent_ids, _COMPANY)
+    with before.in_use():
+        for agent_id in before.agent_ids:
+            await AgentCapabilityIndexer().index_many([agent_id], _COMPANY)
+    monkeypatch.setattr(capability_index, "_index", _run_index)
+    with now.in_use():
+        await _import(index_after_commit, AsyncMock(), session, now.names)
+        assert now.round_trips == 0
+        await session.commit()
+        await _finish_tasks()
     assert (before.round_trips, now.round_trips) == (120, 3)
     assert len(now.documents) == 40
     assert now.documents == before.documents
+
+
+_THREE = ("one", "skipped", "two")
 
 
 def _on_postgres(statement: sa.TextClause) -> str:
@@ -188,6 +208,20 @@ async def test_the_company_is_compared_as_a_uuid_when_agents_are_read() -> None:
         await capability_indexer._fetch_agent_rows(["a", "b"], _COMPANY)
     sql = _on_postgres(asked.execute.await_args.args[0])
     assert re.search(r"company_id = \$\d+::UUID", sql), sql
+    assert "aon.reports_to IN (" in sql  # a renamed manager is named in the documents of its direct reports
+
+
+@pytest.mark.asyncio
+async def test_a_companys_first_agent_is_queued_when_it_is_provisioned() -> None:
+    """The default CEO of a new company, and of an import whose template brings none."""
+    company, session = uuid.UUID(_COMPANY), FakeAsyncSession()
+    service = CompanyCEOService()
+    with (
+        patch.object(service, "_find_default_agent", AsyncMock(return_value=None)),
+        patch.object(company_ceo, "index_after_commit") as queue,
+    ):
+        agent = await service._get_or_create_default_agent(session, company)
+    queue.assert_called_once_with(session, [agent.agent_id], company)
 
 
 @pytest.mark.asyncio
@@ -198,18 +232,20 @@ async def test_the_company_is_compared_as_a_uuid_when_an_import_looks_for_taken_
     assert re.search(r"company_id = \$\d+::UUID", sql), sql
 
 
-async def _import(queue: "MagicMock | None", goals: AsyncMock, session: "AsyncSession | None" = None) -> dict:
+async def _import(
+    queue: Callable, goals: AsyncMock, session: "AsyncSession | None" = None, names: Sequence[str] = _THREE
+) -> dict:
     async def lands(agent: dict, *_args: object, **_kwargs: object) -> "str | None":
         return None if agent["name"] == "skipped" else f"new-{agent['name']}"
 
-    agents = [{"agent_id": name, "name": name, "reports_to": None} for name in ("one", "skipped", "two")]
+    agents = [{"agent_id": name, "name": name, "reports_to": None} for name in names]
     with (
         patch.object(PortabilityService, "_validate_schema", return_value=None),
         patch.object(PortabilityService, "_resolve_or_create_company", AsyncMock(return_value=uuid.UUID(_COMPANY))),
         patch.object(PortabilityService, "_import_agent", side_effect=lands),
         patch.object(PortabilityService, "_import_goals", goals),
         patch("llc.services.portability.settle_imported_ceo", AsyncMock()),
-        patch("llc.services.portability.index_after_commit", queue or index_after_commit),
+        patch("llc.services.portability.index_after_commit", queue),
     ):
         return await PortabilityService(session or FakeAsyncSession()).execute_import({"agents": agents})
 
@@ -226,8 +262,10 @@ async def test_an_import_queues_one_run_for_the_agents_that_landed() -> None:
 @pytest.mark.asyncio
 async def test_an_import_that_fails_later_rolls_the_queued_run_back_with_it(session, indexed) -> None:
     """The caller may still commit what it did itself; the agents of the import are gone."""
+    queue, goals = MagicMock(wraps=index_after_commit), AsyncMock(side_effect=ValueError("bad goal"))
     with pytest.raises(TemplateImportError):
-        await _import(None, AsyncMock(side_effect=ValueError("bad goal")), session)
+        await _import(queue, goals, session)
+    assert (queue.call_count, goals.await_count) == (1, 1)  # it was queued, and then the goals failed
     await session.commit()
     await _finish_tasks()
     indexed.assert_not_called()

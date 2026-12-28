@@ -26,7 +26,9 @@ Document = Tuple[str, str, Dict[str, Any]]
 
 
 async def _fetch_agent_rows(agent_ids: Sequence[str], company_id: str) -> List[Dict[str, Any]]:
-    """Read the agents' data from agent_org_nodes, in one query. An agent that is not there has no row.
+    """Read the agents and the agents that report to them, in one query. An agent that is not there has no row.
+
+    A document names the agent's manager, so the direct reports of a renamed manager change with it.
 
     The company is bound as a UUID: as text it reaches PostgreSQL as VARCHAR, which the column does not compare with.
     """
@@ -40,8 +42,8 @@ async def _fetch_agent_rows(agent_ids: Sequence[str], company_id: str) -> List[D
                        mgr.name AS manager_name
                 FROM agent_org_nodes aon
                 LEFT JOIN agent_org_nodes mgr ON mgr.agent_id = aon.reports_to
-                WHERE aon.agent_id IN :agent_ids
-                  AND aon.company_id = :company_id
+                WHERE aon.company_id = :company_id
+                  AND (aon.agent_id IN :agent_ids OR aon.reports_to IN :agent_ids)
             """).bindparams(
         bindparam("agent_ids", value=list(agent_ids), expanding=True), company_id=uuid.UUID(company_id)
     )
@@ -124,7 +126,7 @@ class AgentCapabilityIndexer:
         return cls._doc_id(row["agent_id"]), content, metadata
 
     async def index_many(self, agent_ids: Sequence[str], company_id: str) -> List[str]:
-        """Index agents of one company from agent_org_nodes: one query and one write, however many there are.
+        """Index agents of one company, and who reports to them: one query and one write, however many there are.
 
         Returns the ids of the documents written. An agent that is not in the table is logged and left out.
         Raises what the database or the vector store raises, so the caller can record that nothing was written.
@@ -139,8 +141,8 @@ class AgentCapabilityIndexer:
 
     async def index_from_db(self, agent_id: str, company_id: str) -> Optional[str]:
         """Index one agent from agent_org_nodes; None if it is not there. Raises like :meth:`index_many`."""
-        written = await self.index_many([agent_id], company_id)
-        return written[0] if written else None
+        doc_id = self._doc_id(agent_id)
+        return doc_id if doc_id in await self.index_many([agent_id], company_id) else None
 
     async def remove(self, agent_id: str, company_id: str) -> None:
         """Remove agent capability document from the company agents collection.
