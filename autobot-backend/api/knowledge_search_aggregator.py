@@ -242,6 +242,12 @@ router = APIRouter(prefix="/multi-source", tags=["knowledge-multi-source"], depe
 # ============================================================================
 
 
+def _mark_failed(result: dict, source: str, exc: Exception) -> None:
+    """Name *source* as failed in *result*; the other sources are still searched (#22373)."""
+    result.setdefault("sources_failed", []).append(source)
+    logger.warning("Search of %s failed: %s", source, exc)
+
+
 async def _search_facts(
     kb,
     query: str,
@@ -269,12 +275,10 @@ async def _search_facts(
                 fact["source"] = "knowledge_base"
             result["facts"] = filtered
         result["sources_searched"].append("facts")
-    except SearchFailedError as e:
-        result.setdefault("sources_failed", []).append("facts")  # #22373: the other sources are still searched
-        logger.warning("Fact search failed: %s", e)
     except Exception as e:
-        reraise_http_or_refusal(e)
-        logger.warning("Fact search failed: %s", e)
+        if not isinstance(e, SearchFailedError):
+            reraise_http_or_refusal(e)
+        _mark_failed(result, "facts", e)
 
 
 async def _search_relations(
@@ -296,20 +300,14 @@ async def _search_relations(
 
         result["sources_searched"].append("relations")
     except Exception as e:
-        logger.warning("Relation expansion failed: %s", e)
+        _mark_failed(result, "relations", e)
 
 
 def _search_documentation(query: str, doc_results_count: int, score_threshold: float, result: dict) -> None:
     """
-    Search documentation collection.
+    Search documentation collection into *result*.
 
     Issue #620: Extracted from multi-source search.
-
-    Args:
-        query: Search query
-        doc_results_count: Number of doc results to return
-        score_threshold: Minimum score threshold
-        result: Result dict to populate
     """
     try:
         doc_searcher = get_documentation_searcher()
@@ -324,7 +322,7 @@ def _search_documentation(query: str, doc_results_count: int, score_threshold: f
             result["documentation"] = doc_results
             result["sources_searched"].append("documentation")
     except Exception as e:
-        logger.warning("Documentation search failed: %s", e)
+        _mark_failed(result, "documentation", e)
 
 
 @router.post("/search", response_model=KnowledgeMultiSourceSearchResponse)
@@ -485,14 +483,11 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
                 ownership_manager=getattr(kb, "ownership_manager", None),
             )
             total_length = _process_fact_results(
-                fact_results,
-                body.max_context_length,
-                context_parts,
-                citations,
-                total_length,
+                fact_results, body.max_context_length, context_parts, citations, total_length
             )
         except Exception as e:
             reraise_http_or_refusal(e)
+            partial.record(e)
             logger.warning("Fact context failed: %s", e)
 
     # Get related facts (Issue #315: use extracted helper)
@@ -510,6 +505,7 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
                 is_admin=False,
             )
         except Exception as e:
+            partial.record(e)
             logger.warning("Relation context failed: %s", e)
 
     # Get documentation (Issue #315: uses helper for reduced nesting)
@@ -523,6 +519,7 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
                 total_length,
             )
         except Exception as e:
+            partial.record(e)
             logger.warning("Doc context failed: %s", e)
 
     context_string = "".join(context_parts)

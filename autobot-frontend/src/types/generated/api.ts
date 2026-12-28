@@ -72298,6 +72298,11 @@ export interface components {
              */
             items_stored: number;
             /**
+             * Items Failed
+             * @default 0
+             */
+            items_failed: number;
+            /**
              * Parsed Count
              * @default 0
              */

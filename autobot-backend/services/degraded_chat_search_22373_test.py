@@ -98,6 +98,28 @@ async def test_chat_gets_the_keyword_hit_the_docs_hit_and_the_partial_note():
 
 
 @pytest.mark.asyncio
+async def test_a_degraded_search_whose_only_docs_hit_is_stale_fails():
+    svc = _rag_service()
+    svc.optimizer.kb.get_all_facts = AsyncMock(return_value=[])
+    stale = RankedResult(
+        content="a page that is gone",
+        metadata={**PLATFORM_DOCS_GRANT, "source": "autobot_docs", "file_path": "docs/gone.md"},
+        semantic_score=0.9,
+        keyword_score=0.0,
+        hybrid_score=0.9,
+        relevance_rank=1,
+        source_path="docs/gone.md",
+    )
+    docs = SimpleNamespace(_initialized=True, search=AsyncMock(return_value=[stale]))
+    svc._filter_stale_chunks = AsyncMock(side_effect=lambda found: [hit for hit in found if hit is not stale])
+
+    with patch("services.knowledge.doc_indexer.get_doc_indexer_service", return_value=docs):
+        with pytest.raises(SearchFailedError):
+            await svc.advanced_search(QUERY, principal=SYSTEM_SCOPE)
+    assert docs.search.await_count == 2, "the docs hit was found, and dropped as stale both times"
+
+
+@pytest.mark.asyncio
 async def test_chat_holds_only_the_semantic_hits_of_a_degraded_search_to_the_threshold():
     low = {"metadata": {DEGRADED_KEY: True}, "keyword_score": 0.1, "hybrid_score": 0.1}
     low |= {"relevance_rank": 1, "source_path": ""}

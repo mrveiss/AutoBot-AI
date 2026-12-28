@@ -268,9 +268,10 @@ class RAGLegsMixin:
         principal: KbPrincipal,
         plan: RetrievalPlan,
     ) -> List[RankedResult]:
-        """A degraded search gets the docs leg; it raises only when that too found nothing (#22373)."""
+        """A degraded search gets the docs leg; it raises only when that too found nothing current (#22373)."""
         if metrics.degraded and not results and plan.docs:
             results = await self._merge_docs_leg(query, results, categories, max_results, principal)
+            results = await self._filter_stale_chunks(results)  # the cut that emptied them must hold here too
         return settle_search(results, metrics.degraded)
 
     async def _merge_docs_leg(

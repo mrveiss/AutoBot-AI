@@ -1025,5 +1025,6 @@ async def scan_man_pages_changes(
         "scan_duration_seconds": scan_result.get("scan_duration_seconds", 0),
         "summary": scan_result.get("summary", {}),
         "items_stored": outcome.indexed,
+        "items_failed": outcome.storage_failed,
         "parsed_count": len(commands),
     }
