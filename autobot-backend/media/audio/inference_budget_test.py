@@ -72,28 +72,18 @@ def _wav(rate: int, claimed_bytes: int | None = None) -> bytes:
     return bytes(payload)
 
 
-@pytest.mark.parametrize(
-    ("audio", "mime", "at_most"),
-    [
-        (bytes(20000), "audio/webm", 111.0),  # 10 s at the lowest bit rate
-        (_wav(16000, 0xFFFFFFFE), "audio/wav", 102.0),  # 1 s, whatever the header claims
-        (_wav(16000, 0), "audio/wav", 117.0),  # a header that states no data: the file size counts
-        (_wav(1), "audio/wav", 5000.0),  # a false sample rate meets the maximum
-    ],
-)
-def test_the_budget_of_an_upload_follows_its_size_not_the_unknown_length(engine, monkeypatch, audio, mime, at_most):
+def test_the_budget_of_an_upload_follows_the_length_that_was_decoded(engine, monkeypatch):
     monkeypatch.setenv("AUTOBOT_WHISPER_BUDGET_BASE_SECONDS", "100")
     monkeypatch.setenv("AUTOBOT_WHISPER_BUDGET_PER_AUDIO_SECOND", "1")
     monkeypatch.setenv("AUTOBOT_WHISPER_BUDGET_MAX_SECONDS", "5000")
-    monkeypatch.setenv("AUTOBOT_WHISPER_CONTAINER_MIN_BITS_PER_SECOND", "16000")
     budgets = []
 
     def model(*_args, **_kwargs):
         budgets.append(engine._holder_deadline - time.monotonic())
         return {"text": "ok"}
 
-    assert engine.transcribe_bytes(model, audio, mime=mime).text == "ok"
-    assert 90.0 < budgets[0] <= at_most
+    assert engine.transcribe_bytes(model, _wav(16000, 0xFFFFFFFE), mime="audio/wav").text == "ok"  # 1 s, any header
+    assert 90.0 < budgets[0] <= 102.0
 
 
 @pytest.mark.asyncio
@@ -186,7 +176,7 @@ def test_a_hung_engine_is_not_reported_as_a_failed_transcription(engine):
     with engine._whisper_inference_lock:
         engine._holder_deadline = 0.0
         with pytest.raises(engine.TranscriptionEngineHung):
-            _whisper_sync(lambda *_a, **_k: {"text": "never"}, b"RIFF", "audio/wav")
+            _whisper_sync(lambda *_a, **_k: {"text": "never"}, _wav(16000), "audio/wav")
 
 
 @pytest.mark.asyncio

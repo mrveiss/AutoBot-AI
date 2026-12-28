@@ -336,10 +336,14 @@ class AudioConnector(AbstractConnector):
         with tempfile.TemporaryDirectory() as tmp_dir:
             if is_remote:
                 audio_path, extra_meta = await self._resolve_remote(source, tmp_dir)
+                claimed = ""  # a remote server's name for its file is no claim of the person's
             else:
                 _validate_local_path(source)
-                audio_path = source
+                audio_path = claimed = source
                 extra_meta = {}
+            from media.audio.container import require_file_matches  # the media package is not inert (#17138)
+
+            await asyncio.to_thread(require_file_matches, audio_path, claimed, audio_path)  # #17993
 
             transcript = await self._run_transcription(audio_path)
 
