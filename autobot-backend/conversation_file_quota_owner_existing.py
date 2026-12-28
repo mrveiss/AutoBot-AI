@@ -71,7 +71,7 @@ class QuotaOwnerPlan:
         return sizes
 
 
-async def owner_of(chats, session_id: str) -> str | None:
+async def stored_session_owner(chats, session_id: str) -> str | None:
     """The recorded owner of a conversation; None when there is none, or it cannot be read (never a guess)."""
     try:
         owner = await chats.get_session_owner(session_id)
@@ -99,7 +99,7 @@ async def plan_quota_owners(manager, rows: list, chats) -> QuotaOwnerPlan:
     """Read only: who would be charged for the files of *rows* (:func:`agent_files_without_owner`)."""
     owned, files_left = [], 0
     for row in rows:
-        if owner := await owner_of(chats, row["session_id"]):
+        if owner := await stored_session_owner(chats, row["session_id"]):
             owned.append(AgentFiles(row["session_id"], owner, row["writers"], row["files"], row["size"]))
         else:
             files_left += row["files"]

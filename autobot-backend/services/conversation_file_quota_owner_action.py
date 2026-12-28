@@ -21,8 +21,8 @@ from conversation_file_quota_owner_existing import (
     QuotaOwnerPlan,
     agent_files_without_owner,
     charge_to_owners,
-    owner_of,
     plan_quota_owners,
+    stored_session_owner,
 )
 from models.approval import ApprovalComment
 from services.approval_execution import register_post_approval_action
@@ -172,7 +172,11 @@ async def execute_quota_owner_assign(approval: "Approval", session: "AsyncSessio
     require_approved(approval, ACTION, "charging files to an owner")
     owners, files = require_context(approval, "owners", "files")
     chats = ChatHistoryManager()
-    current = {session_id: owner for session_id, owner in owners.items() if await owner_of(chats, session_id) == owner}
+    current = {
+        session_id: owner
+        for session_id, owner in owners.items()
+        if await stored_session_owner(chats, session_id) == owner
+    }
     changed = await _charge_audited(approval, current, files)
     body = f"{changed} files in {len(current)} conversations are charged to the owners of the conversations now."
     if left := len(owners) - len(current):
@@ -181,7 +185,7 @@ async def execute_quota_owner_assign(approval: "Approval", session: "AsyncSessio
     await session.commit()
 
 
-async def record_refusal(approval: "Approval", _session: "AsyncSession") -> None:
+async def record_quota_owner_refusal(approval: "Approval", _session: "AsyncSession") -> None:
     """The durable audit entry of a request that ended without a yes; every row stays as it is."""
     written = await audit_log(
         AuditAction.CONVERSATION_FILE_QUOTA_OWNER_ASSIGN.value,
@@ -206,5 +210,5 @@ def register_quota_owner_assign() -> None:
         proposed_by=PROPOSED_BY,
         server_only=True,
         admin_only=True,
-        on_declined=record_refusal,
+        on_declined=record_quota_owner_refusal,
     )
