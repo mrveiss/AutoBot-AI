@@ -25,7 +25,7 @@ def _answer(status_code: int = 200, **data: object) -> SimpleNamespace:
 def _session(prior: list | None = None) -> MagicMock:
     result = MagicMock()
     result.all.return_value = [(extra,) for extra in (prior or [])]
-    return SimpleNamespace(execute=AsyncMock(return_value=result))
+    return SimpleNamespace(execute=AsyncMock(return_value=result), commit=AsyncMock())
 
 
 async def _verify(
