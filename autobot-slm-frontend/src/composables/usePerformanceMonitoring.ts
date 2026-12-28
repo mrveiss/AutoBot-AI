@@ -28,7 +28,8 @@ export interface PerformanceOverview {
   error_rate_percent: number
   total_traces: number
   active_slos: number
-  slo_compliance_percent: number
+  /** null: no traces to judge an enabled SLO by */
+  slo_compliance_percent: number | null
   top_slow_traces: TraceItem[]
 }
 
@@ -73,7 +74,7 @@ export interface SLODefinition {
   window_days: number
   node_id: string | null
   enabled: boolean
-  current_compliance?: number
+  current_compliance?: number | null
 }
 
 export interface AlertRule {

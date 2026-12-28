@@ -40,7 +40,7 @@ const avgLatency = computed(() => overview.value?.avg_latency_ms ?? 0)
 const p95Latency = computed(() => overview.value?.p95_latency_ms ?? 0)
 const throughput = computed(() => overview.value?.throughput_rpm ?? 0)
 const errorRate = computed(() => overview.value?.error_rate_percent ?? 0)
-const sloCompliance = computed(() => overview.value?.slo_compliance_percent ?? 0)
+const sloCompliance = computed(() => overview.value?.slo_compliance_percent ?? null)
 const activeSlos = computed(() => overview.value?.active_slos ?? 0)
 const totalTraces = computed(() => overview.value?.total_traces ?? 0)
 const topSlowTraces = computed(() => overview.value?.top_slow_traces ?? [])
@@ -67,7 +67,7 @@ function errorRateColor(pct: number): string {
  * Determine color class for SLO compliance progress bar.
  */
 function sloBarColor(): string {
-  const pct = sloCompliance.value
+  const pct = sloCompliance.value ?? 0
   if (pct >= 99) return 'bg-autobot-dot-ok'
   if (pct >= 95) return 'bg-autobot-dot-warn'
   return 'bg-autobot-dot-bad'
@@ -172,13 +172,13 @@ function statusBadgeClass(status: string): string {
       <div class="flex items-center justify-between mb-2">
         <h2 class="text-sm font-medium text-autobot-text-secondary">{{ $t('performance.performanceOverview.sLOCompliance') }}</h2>
         <span class="text-sm font-semibold text-autobot-text-primary">
-          {{ sloCompliance.toFixed(1) }}%
+          {{ sloCompliance === null ? $t('performanceView.noData') : `${sloCompliance.toFixed(1)}%` }}
         </span>
       </div>
       <div class="w-full bg-autobot-bg-active rounded-full h-3">
         <div
           :class="['h-3 rounded-full transition-all duration-500', sloBarColor()]"
-          :style="{ width: `${Math.min(sloCompliance, 100)}%` }"
+          :style="{ width: `${Math.min(sloCompliance ?? 0, 100)}%` }"
         ></div>
       </div>
       <p class="text-xs text-autobot-text-tertiary mt-1">{{ $t('performance.performanceOverview.value0ActiveSLOPluralTracked', { value0: activeSlos, plural: activeSlos !== 1 ? 's' : '' }) }}</p>

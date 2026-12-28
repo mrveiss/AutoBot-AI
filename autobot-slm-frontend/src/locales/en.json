@@ -1827,11 +1827,14 @@
       },
       "gpu": {
         "title": "GPU",
-        "absent": "The main backend reports no GPU on this install."
+        "absent": "The main backend reports no GPU on this install.",
+        "unknown": "The main backend could not find out whether this install has a GPU."
       },
       "npu": {
         "title": "NPU",
-        "absent": "The main backend reports no NPU on this install."
+        "absent": "The main backend reports no NPU on this install.",
+        "unusable": "This install has an NPU, but the main backend cannot use it: OpenVINO does not offer it.",
+        "unknown": "The main backend could not find out whether this install has an NPU."
       },
       "stat": {
         "cpu": "CPU",
@@ -2199,6 +2202,7 @@
     }
   },
   "performanceView": {
+    "noData": "No data",
     "avgLatency": "Avg Latency:",
     "errorRate": "Error Rate:",
     "performance": "Performance",

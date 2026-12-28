@@ -60,13 +60,14 @@ const tabs = computed(() => [
 
 const avgLatency = computed(() => overview.value?.avg_latency_ms ?? 0)
 const errorRate = computed(() => overview.value?.error_rate_percent ?? 0)
-const sloCompliance = computed(() => overview.value?.slo_compliance_percent ?? 0)
+const sloCompliance = computed(() => overview.value?.slo_compliance_percent ?? null)
 
 /**
  * Determine health color class from SLO compliance.
  */
 function complianceColor(): string {
   const pct = sloCompliance.value
+  if (pct === null) return 'text-autobot-text-secondary'
   if (pct >= 99) return 'text-autobot-success'
   if (pct >= 95) return 'text-autobot-warning'
   return 'text-autobot-error'
@@ -103,7 +104,7 @@ function complianceColor(): string {
         <div class="flex items-center gap-2 text-autobot-text-secondary">
           <span class="text-autobot-text-tertiary">{{ $t('performanceView.sLOCompliance') }}</span>
           <span :class="['font-semibold', complianceColor()]">
-            {{ sloCompliance.toFixed(1) }}%
+            {{ sloCompliance === null ? $t('performanceView.noData') : `${sloCompliance.toFixed(1)}%` }}
           </span>
         </div>
         <button

@@ -11,6 +11,7 @@
  */
 
 import { ref, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { usePerformanceMonitoring } from '@/composables/usePerformanceMonitoring'
 import type { SLODefinition } from '@/composables/usePerformanceMonitoring'
 import { BaseAlert, BaseModal } from '@autobot/ui'
@@ -23,6 +24,8 @@ const {
   createSLO,
   deleteSLO,
 } = usePerformanceMonitoring()
+
+const { t } = useI18n()
 
 // Modal state
 const showCreateModal = ref(false)
@@ -66,8 +69,11 @@ onMounted(() => {
 function sloStatusBadge(
   slo: SLODefinition
 ): { label: string; cls: string } {
-  const compliance = slo.current_compliance ?? 0
+  const compliance = slo.current_compliance ?? null
   const target = slo.target_percent
+  if (compliance === null) {
+    return { label: t('performanceView.noData'), cls: 'bg-autobot-bg-tertiary text-autobot-text-secondary' }
+  }
   if (compliance >= target) {
     return { label: 'Met', cls: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg' }
   }
@@ -208,7 +214,7 @@ async function handleDelete(): Promise<void> {
           <div class="flex items-center justify-between text-xs mb-1">
             <span class="text-autobot-text-tertiary">{{ $t('performance.sLODashboard.compliance') }}</span>
             <span class="font-medium text-autobot-text-secondary">
-              {{ (slo.current_compliance ?? 0).toFixed(1) }}% / {{ slo.target_percent }}%
+              {{ typeof slo.current_compliance === 'number' ? `${slo.current_compliance.toFixed(1)}%` : $t('performanceView.noData') }} / {{ slo.target_percent }}%
             </span>
           </div>
           <div class="w-full bg-autobot-bg-active rounded-full h-2 relative">
