@@ -311,9 +311,9 @@ function _handleDataChannelMessage(raw: string): void {
 }
 
 // The existing voice error text for a handshake that was refused or lost (#23697).
+// #9025: realtime sends audio to a cloud provider, so no other mode is started in its place; the user chooses
 function _connectionFailedText(): string {
-  const status = i18n.global.t('chat.voice.disconnected')
-  return i18n.global.t('chat.voice.connectionLabel', { status })
+  return i18n.global.t('chat.voice.realtimeUnavailable')
 }
 
 // Why the mic could not be opened, in the voice UI's existing words.

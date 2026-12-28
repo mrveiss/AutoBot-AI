@@ -105,7 +105,7 @@ describe('useRealtimeVoice', () => {
     mockPC.connectionState = 'connected'
 
     expect(rtv.connectionState.value).toBe('failed')
-    expect(rtv.errorMessage.value).toBe('chat.voice.connectionLabel')
+    expect(rtv.errorMessage.value).toBe('chat.voice.realtimeUnavailable')
     expect(mockTrack.stop).toHaveBeenCalledOnce()
     expect(mockPC.close).toHaveBeenCalledOnce()
   })
@@ -114,7 +114,7 @@ describe('useRealtimeVoice', () => {
     mockCallRaw.mockImplementation(async () => makeJsonResponse({}, false))
     await rtv.connect()
     expect(rtv.connectionState.value).toBe('failed')
-    expect(rtv.errorMessage.value).toBe('chat.voice.connectionLabel')
+    expect(rtv.errorMessage.value).toBe('chat.voice.realtimeUnavailable')
     expect(mockTrack.stop).toHaveBeenCalledOnce()
     expect(mockPC.close).toHaveBeenCalledOnce()
   })

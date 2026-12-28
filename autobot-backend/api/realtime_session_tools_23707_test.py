@@ -115,3 +115,20 @@ def test_authentication_quota_and_server_errors_are_not_tried_again(status):
     response, sent = _open("alice", status, 201)
 
     assert response.status_code == 502 and sent.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_every_provider_is_handed_the_same_tools(monkeypatch):
+    """The tool list is the route's, not a provider's: any provider gets the same one (#9025)."""
+    from api.realtime_session import create_realtime_session
+
+    handed = []
+    for provider_id in ("openai", "gemini"):
+        negotiation = MagicMock(answer=b"answer", media_type="application/sdp", headers={})
+        provider = MagicMock(provider_id=provider_id, negotiate=AsyncMock(return_value=negotiation))
+        monkeypatch.setattr("api.realtime_session.get_active_realtime_provider", lambda provider=provider: provider)
+        monkeypatch.setattr("api.realtime_session._start_telemetry", AsyncMock())
+        await create_realtime_session(sdp="v=0", provider=provider_id, current_user={"user_id": "alice"})
+        handed.append(provider.negotiate.await_args.kwargs["tools"])
+
+    assert handed[0] == handed[1] and [tool["name"] for tool in handed[0]] == ["search"]

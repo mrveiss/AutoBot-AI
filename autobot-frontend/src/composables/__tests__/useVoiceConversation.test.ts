@@ -320,12 +320,17 @@ describe('useVoiceConversation — realtime handshake failures (#23697)', () => 
   it('shows a failed realtime connection in the voice error state', () => {
     const conversation = useVoiceConversation()
     const realtime = useRealtimeVoice()
+    conversation.setMode('realtime-webrtc')
     conversation.errorMessage.value = ''
 
     realtime.errorMessage.value = 'handshake refused'
     realtime.connectionState.value = 'failed'
 
     expect(conversation.errorMessage.value).toBe('handshake refused')
+    // #9025: no other mode is chosen for the user, and nothing starts listening
+    expect(conversation.mode.value).toBe('realtime-webrtc')
+    expect(conversation.isListening.value).toBe(false)
     realtime.connectionState.value = 'disconnected'
+    conversation.setMode('walkie-talkie')
   })
 })

@@ -182,6 +182,8 @@ describe('VoiceModeControls (#22349)', () => {
     const usable = label === 'the provider is chosen and configured'
     expect(options[3].label.includes('OpenAI Realtime')).toBe(usable)
     expect(Boolean(options[3].disabled)).toBe(!usable)
+    const off = selected ? 'chat.voice.realtimeProviderOff' : 'chat.voice.realtimeNotConfigured'
+    if (!usable) expect(options[3].label).toBe(off)
   })
 
   it('says that the provider lookup failed, and offers realtime after a retry', async () => {
@@ -191,6 +193,8 @@ describe('VoiceModeControls (#22349)', () => {
     await flushPromises()
     const notice = wrapper.get('[data-testid="voice-provider-failed"]')
     expect(notice.text()).toContain('common.errorBoundary.fetchError')
+    const unknown = wrapper.findComponent(BaseSelectMenu).props('options') as { label: string }[]
+    expect(unknown[3].label).toBe('chat.voice.realtimeWebrtc') // no list: nothing is said about the setting
 
     providers.down = false
     await notice.get('button').trigger('click')

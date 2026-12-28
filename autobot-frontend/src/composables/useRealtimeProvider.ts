@@ -19,6 +19,9 @@ const shown = ref<{ id: string; name: string } | null>(null)
 // a chosen provider that cannot take a call, by name; '' when there is none
 const unusable = ref('')
 const failed = ref(false)
+const answered = ref(false)
+// the server has answered that nothing is chosen
+const missing = computed(() => answered.value && !failed.value && !shown.value && !unusable.value)
 const name = computed(() => shown.value?.name ?? null)
 
 /** The id of the provider named on screen, or '' when none is. */
@@ -39,6 +42,7 @@ export async function refreshRealtimeProvider(): Promise<void> {
     shown.value = usable ? { id: chosen.id, name: chosen.name } : null
     unusable.value = usable || !selected ? '' : (chosen?.name ?? selected)
     failed.value = false
+    answered.value = true
   } catch (e) {
     logger.warn('Realtime provider lookup failed:', e)
     shown.value = null
@@ -47,7 +51,13 @@ export async function refreshRealtimeProvider(): Promise<void> {
   }
 }
 
-export function useRealtimeProvider(): { name: Ref<string | null>; failed: Ref<boolean>; retry: () => Promise<void> } {
+export function useRealtimeProvider(): {
+  name: Ref<string | null>
+  unusable: Ref<string>
+  missing: Ref<boolean>
+  failed: Ref<boolean>
+  retry: () => Promise<void>
+} {
   void refreshRealtimeProvider()
-  return { name, failed, retry: refreshRealtimeProvider }
+  return { name, unusable, missing, failed, retry: refreshRealtimeProvider }
 }
