@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Which paths the SLM admin file browser may open (#984, #22149, #23641).
+"""Which paths the SLM admin file browser may open (#984, #22149, #23641, #23684, #23693).
 
 One gate for list, read and raw download: the path must resolve under a browse root and must not be
 secret material. Secrets are reached only through the secrets manager (owner decision 2026-12-23).
@@ -15,6 +15,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from api.files_admin_key_material import holds_key_material
 from autobot_shared.log_dir import resolve_logs_dir
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_file_names import is_secret_file_name
@@ -23,6 +24,9 @@ from autobot_shared.security.path_validator import canonicalize_path
 from autobot_shared.ssot_config import config
 
 logger = get_logger(__name__)
+
+#: The most links Linux follows in one path; a chain that is longer cannot be opened.
+_MAX_LINKS = 40
 
 
 def _admin_roots() -> list[str]:
@@ -48,8 +52,36 @@ def _requests_secret(requested: Path, bases: list[Path]) -> bool:
     )
 
 
+def _leads_through_secret(requested: Path, resolved: Path, bases: list[Path]) -> bool:
+    """Whether a link on the way to *resolved* names a secret below a root, or the links do not end (#23693).
+
+    With ``alias -> .kube -> ordinary``, ``.kube`` is in neither path. The way is walked as the system walks it:
+    ``here`` holds no link, so it is the directory in which the next name is. Without a link, nothing is walked.
+    """
+    if requested == resolved:
+        return False
+    requested = requested if requested.is_absolute() else Path.cwd() / requested
+    here, ahead, links = Path(os.sep), [*reversed(requested.parts[1:])], 0
+    while ahead:
+        name = ahead.pop()
+        if is_secret_file_name(name) and any(here.is_relative_to(base) for base in bases):
+            return True
+        here = here.parent if name == ".." else here / name
+        if not os.path.islink(here):
+            continue
+        links += 1
+        try:
+            target = here.parent / os.readlink(here)
+        except OSError:  # gone or changed since: not judged is not allowed
+            return True
+        if links > _MAX_LINKS:
+            return True
+        here, ahead = Path(os.sep), [*ahead, *reversed(target.parts[1:])]
+    return False
+
+
 def _is_secret_path(requested: Path, resolved: Path) -> bool:
-    """Whether a name below a root, in the path as asked for or as it resolves, names a secret.
+    """Whether a name below a root, in the path as asked for or as it resolves, names a secret, or the file is a key.
 
     A link with an innocent name to a secret file is a secret, and so is a secret name linking elsewhere,
     a directory name included: ``.kube/config`` stays a secret when ``.kube`` is a link.
@@ -63,7 +95,9 @@ def _is_secret_path(requested: Path, resolved: Path) -> bool:
     for base in bases:
         if resolved.is_relative_to(base):
             names.extend(resolved.relative_to(base).parts)
-    return any(is_secret_file_name(name) for name in names if name) or _requests_secret(requested, bases)
+    if any(is_secret_file_name(name) for name in names if name) or _requests_secret(requested, bases):
+        return True
+    return _leads_through_secret(requested, resolved, bases) or holds_key_material(resolved)
 
 
 def _validate_admin_path(path: str) -> Path:

@@ -1176,13 +1176,13 @@ async def admin_list_directory(
 
     Admin permission required. Restricted to pre-approved base directories.
     """
-    target = _validate_admin_path(path)
+    target = await asyncio.to_thread(_validate_admin_path, path)
     if not target.exists():
         raise HTTPException(status_code=404, detail=ERR_PATH_NOT_FOUND)
     if not target.is_dir():
         raise HTTPException(status_code=400, detail="Path is not a directory")
     try:
-        return {"files": [_entry_to_file_item(e) for e in _visible_entries(target)]}
+        return {"files": [_entry_to_file_item(e) for e in await asyncio.to_thread(_visible_entries, target)]}
     except PermissionError:
         raise HTTPException(status_code=403, detail="Permission denied")
 
@@ -1202,7 +1202,7 @@ async def admin_read_file(path: str, _: bool = Depends(check_admin_permission)) 
 
     Limited to 1 MB. Admin permission required.
     """
-    target = _validate_admin_path(path)
+    target = await asyncio.to_thread(_validate_admin_path, path)
     if not target.exists():
         raise HTTPException(status_code=404, detail=ERR_FILE_NOT_FOUND)
     if not target.is_file():
