@@ -23,7 +23,7 @@ import dataclasses
 import json
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Tuple
 
 from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
@@ -975,12 +975,11 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
         }
 
     async def advanced_search_with_refinement(
-        self,
-        query: str,
-        max_results: int = 5,
-        enable_reranking: bool = True,
+        self, query: str, max_results: int = 5, enable_reranking: bool = True, *, keep: Callable[..., Awaitable[list]]
     ) -> Tuple[List[RankedResult], RAGMetrics, list]:
         """Run advanced_search with RLM-driven query refinement (#1382).
+
+        *keep* takes a round's results and returns those the caller may read; the refiner sees only them.
 
         Falls back to standard advanced_search if the rlm module is
         unavailable or if the refiner deems the first-pass results
@@ -1000,6 +999,7 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
 
         async def _search_fn(q: str) -> List[RankedResult]:
             res, _ = await partial.leg(self.advanced_search(q, max_results, enable_reranking), (earlier, None))
+            res = await keep(res)
             earlier[:] = res or earlier
             return res
 

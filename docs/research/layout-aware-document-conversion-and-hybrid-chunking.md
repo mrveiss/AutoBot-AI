@@ -117,7 +117,7 @@ Not adopted: **the library itself** — rejected on hidden metrics (model runtim
 pinning on the main backend, its own URL fetcher outside rule 8's egress guard, unbounded size
 defaults, two coexisting pipeline generations). Reconsider only as an isolated worker for
 scanned/complex PDFs if #13892 shows tesseract quality is the bottleneck. **Bounding-box
-provenance** — rejected for now: page-level provenance is built and not yet wired (#15374);
+provenance** — rejected for now: page-level provenance was built and not yet wired then (#15374; since done by #18407);
 boxes add nothing until pages reach the chunk.
 
 ### What We Already Do Better
@@ -137,7 +137,7 @@ boxes add nothing until pages reach the chunk.
 ### Gaps & Opportunities (by impact)
 
 1. **Upload never chunks** — #17830 (open). Blocks A2–A4; the source's whole RAG value is chunking.
-2. **Page provenance computed, never attached to chunks** — #15374 (open): `chunk_page_map`
+2. **Page provenance computed, never attached to chunks** — #15374 (since closed: #18407 attaches the pages): `chunk_page_map`
    (`provenance.py:75`) has zero production callers. The source's core differentiator is exactly
    this wire. Feeds #17828 (citations).
 3. **DOCX structure discarded** — A1, filed as #17985 (child of #14967).
@@ -148,8 +148,8 @@ boxes add nothing until pages reach the chunk.
 
 - `autobot-backend/media/document/extraction.py` — `extract_docx` emits heading-marked text with
   tables interleaved (A1).
-- `autobot-backend/media/document/provenance.py` — `render_text_and_tables` gains an in-order
-  mode; `chunk_page_map` gets its caller (#15374).
+- `autobot-backend/media/document/ingest_text.py` (`provenance.py` until #15374) — `render_text_and_tables` gains an in-order
+  mode. Chunks carry their pages through `knowledge/chunk_provenance.py` (#18407).
 - `autobot-backend/knowledge/documents.py` — `add_document` chunks (#17830), records partial
   status (A4).
 - `autobot_shared/doc_chunking.py` — heading-path contextualized text and peer merging (A2, A3).

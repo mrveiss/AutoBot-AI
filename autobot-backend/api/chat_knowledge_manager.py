@@ -48,7 +48,7 @@ from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_tex
 from knowledge.ownership_index import drop_ownership_unless_admin
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.search_filters import filter_for_user_id
-from knowledge_factory import get_knowledge_base_async
+from knowledge_factory import resolve_knowledge_base_async
 from services.llm_service import get_llm_service
 from type_defs.common import Metadata
 
@@ -175,10 +175,7 @@ class ChatKnowledgeManager:
 
     async def _resolve_kb(self):
         """Return the canonical KnowledgeBase (an injected one wins); raise while it is unavailable."""
-        kb = self.knowledge_base or await get_knowledge_base_async()
-        if kb is None:
-            raise RuntimeError("Knowledge base unavailable (init failed or cooling down)")
-        return kb
+        return await resolve_knowledge_base_async(self.knowledge_base)
 
     async def _file_fact(self, content: str, metadata: dict) -> str:
         """The id of the stored fact, or of the one it duplicates; raises when nothing was stored (#19160)."""

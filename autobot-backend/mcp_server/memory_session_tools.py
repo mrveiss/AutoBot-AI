@@ -6,8 +6,7 @@
 
 Both read the VerbatimStore under the authenticated principal (``current_owner().user_id``) and
 fail closed without one (``OwnerScopeRequired`` -> 403-class), exactly like the memory-graph
-tools. Unlike ``memory.verbatim_search`` -- which still passes ``UNSCOPED_ALL_USERS`` -- there is
-no unscoped path here. The tool schemas live in this module (merged into the server's table) to
+tools and ``memory.verbatim_search``. The tool schemas live in this module (merged into the server's table) to
 keep ``autobot_server`` under its size ceiling.
 """
 
@@ -22,7 +21,7 @@ from memory.verbatim_sessions import SESSION_LIST_DEFAULT_LIMIT, SESSION_READ_MA
 
 SESSION_TOOLS: Dict[str, Dict[str, Any]] = {
     "memory.verbatim_search": {
-        "description": "Search verbatim conversation chunks stored in the VerbatimStore.",
+        "description": "Search the caller's own verbatim conversation chunks stored in the VerbatimStore.",
         "inputSchema": {
             "type": "object",
             "properties": {

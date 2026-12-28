@@ -24,7 +24,6 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
-from autobot_shared.secret_redaction import LOG_MASK
 from integrations.base import (
     BaseIntegration,
     IntegrationAction,
@@ -32,24 +31,10 @@ from integrations.base import (
     IntegrationHealth,
     IntegrationStatus,
 )
-from services.gateway.egress_governor import egress_governor
+from services.gateway.egress_governor import RecipientKind, egress_governor
+from services.gateway.egress_governor import mask_phone as _mask_phone
 
 logger = get_logger(__name__)
-
-
-def _mask_phone(phone: object) -> str:
-    """Mask a phone number for logging — keep the last 4 digits, redact the rest.
-
-    WhatsApp recipient numbers are PII; logging them in clear text trips CodeQL's
-    clear-text-logging-of-sensitive-data query (GH#9725). Routing every logged
-    number through this helper keeps logs debuggable (last 4) without the full number.
-    """
-    if not phone:
-        return "<none>"
-    digits = "".join(ch for ch in str(phone) if ch.isdigit())
-    if len(digits) <= 4:
-        return LOG_MASK
-    return f"{LOG_MASK}{digits[-4:]}"
 
 
 _OPT_STATUS_KEY_PREFIX = "whatsapp:opt_status:"
@@ -257,19 +242,16 @@ class WhatsAppIntegration(BaseIntegration):
         armed approval policy silently stop acknowledging inbound messages. That
         exclusion is pinned by a test so it stays a decision rather than drift.
 
-        The recipient is masked before it reaches the governor — a phone number
-        is directly usable outside this system, so it is reduced the same way
-        in the audit record and in this log line (see the channel-identity
-        rule in ``services.gateway.egress_governor``, #14540).
+        The gate masks the number in the audit record and in its log line
+        (channel-identity rule in ``services.gateway.egress_governor``, #14540).
 
         The denial response carries ``verdict.safe_reason``, never
         ``verdict.reason`` — the latter is the audit-facing text and, once a
         real approver is registered (#14068), can carry raw exception text
         from whatever the approver touched (#14539).
         """
-        masked_to = _mask_phone(to)
         verdict = await egress_governor.gate(
-            platform="whatsapp", channel_id=masked_to, subject=f"WhatsApp send to {masked_to}"
+            platform="whatsapp", recipient=to, kind=RecipientKind.PHONE, what="WhatsApp send"
         )
         if verdict.allowed:
             return None
