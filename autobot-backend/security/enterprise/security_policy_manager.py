@@ -23,6 +23,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import parse_utc_iso, utc_timestamp
 from constants.path_constants import PATH
+from security.enterprise.policy_enforcement_mode import PolicyEnforcementMode
 
 logger = get_logger(__name__)
 
@@ -51,15 +52,6 @@ class PolicyState(Enum):
     INACTIVE = "inactive"
     DRAFT = "draft"
     DEPRECATED = "deprecated"
-
-
-class PolicyEnforcementMode(Enum):
-    """Policy enforcement modes"""
-
-    ENFORCE = "enforce"  # Block non-compliant actions
-    WARN = "warn"  # Log warnings but allow
-    MONITOR = "monitor"  # Log for monitoring only
-    DISABLED = "disabled"  # Policy disabled
 
 
 @dataclass
