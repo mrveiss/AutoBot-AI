@@ -42,6 +42,7 @@ from services.ansible_utils import (
 from services.code_tree_lock import reader_argv
 from services.deploy_inventory import DEPLOY_PLAYBOOK, role_deploy_inventory
 from services.encryption import decrypt_data
+from services.node_run import change_declared_roles, node_turn
 from services.node_ssh_password import propose_password_deletion
 from services.yaml_scalar import yaml_double_quoted
 
@@ -165,10 +166,7 @@ class DeploymentService:
         if not node:
             raise ValueError("Node not found")
 
-        # Remove deployed roles from node
-        current_roles = set(node.roles or [])
-        deployed_roles = set(deployment.roles or [])
-        node.roles = list(current_roles - deployed_roles)
+        await change_declared_roles(db, node.node_id, remove=deployment.roles)
 
         # Mark deployment as rolled back
         deployment.status = DeploymentStatus.ROLLED_BACK.value
@@ -289,21 +287,22 @@ class DeploymentService:
                 ssh_user, ssh_port, ssh_password = self._get_ssh_credentials(node)
 
                 extra = deployment.extra_data or {}
-                output = await self._execute_ansible_playbook(
-                    node,
-                    deployment.roles,
-                    ssh_user=ssh_user,
-                    ssh_port=ssh_port,
-                    ssh_password=ssh_password,
-                    playbook=extra.get("playbook"),
-                )
+                async with node_turn(db, node):
+                    output = await self._execute_ansible_playbook(
+                        node,
+                        deployment.roles,
+                        ssh_user=ssh_user,
+                        ssh_port=ssh_port,
+                        ssh_password=ssh_password,
+                        playbook=extra.get("playbook"),
+                    )
 
-                deployment.status = DeploymentStatus.COMPLETED.value
-                deployment.playbook_output = output
-                deployment.completed_at = datetime.now(timezone.utc)
+                    deployment.status = DeploymentStatus.COMPLETED.value
+                    deployment.playbook_output = output
+                    deployment.completed_at = datetime.now(timezone.utc)
 
-                node.roles = list(set(node.roles or []) | set(deployment.roles))
-                await db.commit()
+                    await change_declared_roles(db, node.node_id, add=deployment.roles)
+                    await db.commit()
 
                 logger.info("Deployment completed: %s", deployment_id)
 

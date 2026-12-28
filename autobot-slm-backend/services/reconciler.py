@@ -57,6 +57,7 @@ from services.node_health_status import (
     strip_reserved,
 )
 from services.node_reachability import ping_all
+from services.node_run import change_declared_roles
 from services.pending_role_provisioning import provisioner_holds, set_role_status_if_unchanged
 from services.remediation_pass import (
     NodeSelection,
@@ -1618,10 +1619,7 @@ class ReconcilerService:
                 "auto_rollback_time": utc_timestamp(),
             }
 
-            # Remove deployed roles from node
-            current_roles = set(node.roles or [])
-            deployed_roles = set(deployment.roles or [])
-            node.roles = list(current_roles - deployed_roles)
+            await change_declared_roles(db, node.node_id, remove=deployment.roles)
 
             await db.commit()
 
