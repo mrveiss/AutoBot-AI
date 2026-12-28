@@ -28,9 +28,8 @@ stated set of referencing files is exactly the live one.
 
 WHAT IT CANNOT SEE (each detector's module docstring has the full list)
 ------------------------------------------------------------------------
-* Dead code that is *referenced*: A imported only by an unused B counts A as connected. A
-  function nobody calls inside a module somebody imports is invisible. Only module, route, queue
-  and table granularity exists; a new function in an old module is not seen.
+* A function nobody calls inside a module somebody imports. Only module, route, queue and table
+  granularity exists; a new function in an old module is not seen.
 * A caller that is itself dead, or that builds its path or key at runtime.
 * Loading by directory scan (plugins, ``skills/builtin``, migrations): no textual reference.
 * Redis keys held in a variable or another module's constant; non-list/stream Redis types.

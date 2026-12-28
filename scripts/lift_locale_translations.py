@@ -51,6 +51,16 @@ Deterministic: the same inputs produce the same files, so the generated locales
 can be regenerated and diffed rather than trusted. Run with `--check` in CI to
 assert they are still what this rule produces.
 
+IT IS NOT A RULE FOR `autobot-frontend` ITSELF (#17689). That app is the source
+the rule reads, so holding its own locales to the rule asks each file to agree
+with itself, and it answers wrongly. The output is the full English tree, so it
+would write back 3,700 to 7,300 English copies per locale, which #22746 forbids,
+and it would turn 96 to 484 existing translations per locale into English: the
+text has several translations there and none reaches the majority. The main app's
+own gates are `repo_tests/locale_english_copies_test.py` (no English copies),
+`repo_tests/i18n_untranslated_ratchet_test.py` (the backlog only shrinks) and
+`locale-parity.test.ts` (no key that `en.json` lacks).
+
 Usage:
     scripts/lift_locale_translations.py --app autobot-slm-frontend/src/locales
     scripts/lift_locale_translations.py --app <dir> --check

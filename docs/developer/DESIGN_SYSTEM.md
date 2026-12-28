@@ -224,11 +224,37 @@ table exists in both files; none is invented. Token meanings: [REFINED_TOKEN_MAP
 (`repo_tests/_raw_palette_detect.py`, `<style>` blocks excluded, opacity suffix `/NN` folded into its step):
 
 ```python
+# python -I <this file>, from the repository root, with the python-suite venv's interpreter
+import sys
+from collections import Counter
 from pathlib import Path
-from repo_tests._raw_palette_detect import scan_tree
-c = scan_tree(Path("autobot-slm-frontend/src"))   # run with the python-suite venv's interpreter: python -I
-sum(c.values())  # 5300 occurrences, 195 distinct classes, 103 of 113 .vue files, 105 family-step pairs
+
+sys.path.insert(0, ".")  # -I leaves the current folder out, and repo_tests is imported from it
+from repo_tests._raw_palette_detect import RAW_PALETTE_CLASS, scan_tree
+
+app = Path("autobot-slm-frontend/src")
+classes = scan_tree(app)
+steps: dict[str, Counter] = {}
+for name, count in classes.items():
+    role, family, step = name.split("/")[0].rsplit("-", 2)
+    steps.setdefault(f"{family}-{step}", Counter())[role] += count
+for step, roles in sorted(steps.items(), key=lambda row: (row[0].rsplit("-", 1)[0], int(row[0].rsplit("-", 1)[1]))):
+    print(f"| `{step}` | {sum(roles.values())} |", "; ".join(f"{role} ({n})" for role, n in roles.most_common()))
+files = [f for f in app.rglob("*.vue") if RAW_PALETTE_CLASS.search(f.read_text(encoding="utf-8"))]
+print(sum(classes.values()), "occurrences,", len(classes), "classes,", len(steps), "steps,", len(files), "files at most")
 ```
+
+At `250ddc4554` that was 5300 occurrences, 195 distinct classes, 105 family-step pairs, in 103 of 113 `.vue` files.
+The sweep has since brought the SLM to 0. What is left is in the main frontend: point `app` at `autobot-frontend/src`.
+The file count reads whole files, `<style>` blocks included, so it can be a little higher than the files behind the table.
+
+To bring the table up to date when the baseline moves:
+
+1. Run the snippet. It prints one line per step, with the count of each role, in the order of the table.
+2. Take over the counts. A step or role that is no longer printed leaves the table.
+3. A step or role that is new gets the utility its neighbours in the same family have for that role. If no
+   `--color-autobot-*` token fits, write **no token yet** with the reason; do not invent a name.
+4. Check that every utility in the table is still declared in both theme files, and correct the totals under it.
 
 Control: `RAW_PALETTE_CLASS.search("bg-gray-800")` matches, and `raw_palette_class_ratchet_14580_test.py`
 plants a class in a temporary SLM tree and sees it under the `slm:` key. The ratchet in
@@ -247,6 +273,10 @@ Judgement calls, stated once:
 - Status hues fold onto the four semantic variants: `red` is error, `green` and `emerald` success, `amber`,
   `yellow` and `orange` warning, `blue` and `cyan` info. `orange` has no variant of its own; folding it into
   warning is a decision the sweep PR should confirm.
+- A filled background and the text on it are chosen together. `bg-yellow-500 text-yellow-800` would become
+  `bg-autobot-warning text-autobot-warning`, one colour on itself, and vanish. On a filled status background use the
+  token made for text on it: `bg-autobot-warning text-(--text-on-warning)`, and in the same way `--text-on-success`,
+  `--text-on-error` and `--text-on-info`. `text-autobot-<status>` belongs on `bg-autobot-<status>-bg`, or on a surface.
 - Contrast is not verified by this table. A step 700/800 text becomes the one `text-autobot-<status>` colour, so each
   sweep batch carries the screenshot pair #17566 asks for.
 - **no token yet** means no existing `--color-autobot-*` fits the role. It is a gap to decide, never a licence to keep the
@@ -362,7 +392,7 @@ Judgement calls, stated once:
 
 Totals: 105 rows; 14 rows have no token for any of their roles (every `pink` and `purple` step, plus the
 dark status fills `amber-900` and `red-900`); 6 more have no token for one role (the solid mid-grey fills
-`gray-400` to `gray-700`, and the dark fills of `blue-900` and `red-800`). Rebuild the table with the snippet above when the baseline moves.
+`gray-400` to `gray-700`, and the dark fills of `blue-900` and `red-800`). How to rebuild it is described above the table.
 
 ## SLM token vocabulary (#17566)
 
