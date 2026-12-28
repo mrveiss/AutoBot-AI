@@ -27,7 +27,9 @@ function mountForm() {
 }
 
 describe('KnowledgeUploadText', () => {
-  beforeEach(() => addTextDocument.mockReset())
+  beforeEach(() => {
+    addTextDocument.mockReset()
+  })
 
   it('explains both access fields and makes no claim about who can see this entry', () => {
     const text = mountForm().text()
