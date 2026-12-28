@@ -1392,7 +1392,7 @@ async def directory_tree_mcp(
         raise_invalid_input("path", f"not a directory: {request.path}")
 
     def build_tree(path):
-        """Recursively build directory tree (blocking, runs in thread)"""
+        """Recursively build directory tree (blocking, runs in thread); a linked folder is named, not entered"""
         tree = {
             "name": os.path.basename(path),
             "type": "directory",
@@ -1404,7 +1404,8 @@ async def directory_tree_mcp(
             for name in sorted(_listable_names(path)):
                 full_path = os.path.join(path, name)
                 if os.path.isdir(full_path):
-                    tree["children"].append(build_tree(full_path))
+                    linked = {"name": name, "type": "directory", "path": full_path, "children": []}
+                    tree["children"].append(linked if os.path.islink(full_path) else build_tree(full_path))
                 else:
                     tree["children"].append({"name": name, "type": "file", "path": full_path})
         except PermissionError:

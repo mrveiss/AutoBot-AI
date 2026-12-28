@@ -223,6 +223,19 @@ def test_a_folder_link_is_not_walked_into_another_workspace(client, tree) -> Non
     assert [child["name"] for child in listed] == ["in.txt"]
 
 
+def test_folder_links_that_lead_back_up_end_the_tree(client, tree) -> None:
+    for name in ("again", "back"):
+        (tree.ws / name).symlink_to(tree.ws)
+
+    listed = _post(client, "directory_tree", path=tree.ws).json()["tree"]["children"]
+
+    assert [(child["name"], child.get("children")) for child in listed] == [
+        ("again", []),
+        ("back", []),
+        ("in.txt", None),
+    ]
+
+
 @pytest.mark.parametrize("chat", ["chat-a", None])
 def test_the_allowed_directories_name_the_own_workspace(client, tree, monkeypatch, chat) -> None:
     _claim(monkeypatch, chat)
@@ -327,7 +340,7 @@ def test_a_temporary_folder_that_is_not_the_services_own_is_not_writable(client,
     assert _post(client, "write_file", path=tree.temp / "new.txt", content="x").status_code == 403
 
 
-def test_a_link_into_the_own_workspace_is_walked_by_the_tree(client, tree) -> None:
+def test_a_link_into_the_own_workspace_is_named_by_the_tree(client, tree) -> None:
     (tree.ws / "sub").mkdir()
     (tree.ws / "again").symlink_to(tree.ws / "sub")
 
