@@ -131,11 +131,13 @@ def test_blue_green_and_replication_runners_name_the_ansible_cfg(load, monkeypat
         seen["env"] = kw.get("env")
         return _Proc()
 
+    (tmp_path / "inventory" / "group_vars").mkdir(parents=True)  # the role deploy links it (#15348)
+    (tmp_path / "inventory" / "group_vars" / "all.yml").write_text("---\n", encoding="utf-8")
     (tmp_path / "deploy.yml").write_text("---\n", encoding="utf-8")
     (tmp_path / "purge.yml").write_text("---\n", encoding="utf-8")
     bsvc, rsvc = bg.BlueGreenService(), rep.ReplicationService()
     bsvc.ansible_dir = rsvc.ansible_dir = tmp_path
-    node = SimpleNamespace(ip_address=_HOST, ssh_user="autobot", ssh_port=22, node_id="n1")
+    node = SimpleNamespace(ip_address=_HOST, ssh_user="autobot", ssh_port=22, node_id="n1", roles=[], detected_roles=[])
     calls = {
         "blue_green_deploy": (bg, lambda: bsvc._deploy_roles_to_node(node, ["redis"])),
         "blue_green_purge": (bg, lambda: bsvc._execute_purge_playbook(_HOST, "autobot", 22, ["redis"])),
