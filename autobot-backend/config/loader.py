@@ -203,6 +203,9 @@ def require_loadable(path: Path) -> Dict[str, Any]:
         data = unshared(data)
     except FileNotFoundError:
         return {}
+    except ConfigTooDeepError as e:  # names keys only, so a person knows what to repair
+        logger.error("%s: %s", path, e)
+        raise ConfigFileUnloadableError(path, f"was not changed. {e}. Repair the file, then save again.") from e
     except Exception as e:
         # The type only: a parser's message quotes the offending line, which may hold a secret.
         logger.error("%s cannot be loaded, so nothing is written over it: %s", path, type(e).__name__)
@@ -214,9 +217,15 @@ def require_loadable(path: Path) -> Dict[str, Any]:
 MAX_CONFIG_DEPTH = 10
 
 
-def _too_deep(max_depth: int, key_path: Tuple[str, ...]) -> ValueError:
+class ConfigTooDeepError(ValueError):
+    """A config layer nests deeper than ``MAX_CONFIG_DEPTH``."""
+
+
+def _too_deep(max_depth: int, key_path: Tuple[str, ...]) -> ConfigTooDeepError:
     """The depth error, naming the key path that went over the limit (#18843)."""
-    return ValueError(f"Config nesting depth exceeds maximum of {max_depth} at {'.'.join(key_path) or '<root>'}")
+    return ConfigTooDeepError(
+        f"Config nesting depth exceeds maximum of {max_depth} at {'.'.join(key_path) or '<root>'}"
+    )
 
 
 def deep_merge(

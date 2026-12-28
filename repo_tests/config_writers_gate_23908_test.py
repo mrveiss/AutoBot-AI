@@ -16,6 +16,7 @@ import re
 
 import pytest
 from repo_tests._paths import repo_root
+from repo_tests._ratchet_base import keys_added_over_base
 
 from tools.lint._parse_cache import parse
 
@@ -111,6 +112,11 @@ def test_no_config_writer_skips_the_credential_loss_check():
 
 def test_every_listed_exception_is_still_there():
     assert set(_UNCHECKED) <= _unchecked_writers()
+
+
+def test_no_exception_is_added():
+    added = keys_added_over_base(repo_root(), "repo_tests/config_writers_gate_23908_test.py", "_UNCHECKED", _UNCHECKED)
+    assert not added, f"put the check inside the new writer instead of listing it: {added}"
 
 
 def test_the_generic_json_helper_is_still_uncalled():

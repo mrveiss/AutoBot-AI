@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from config.config_removal import ConfigRemovalRefused
-from config.loader import ENV_VAR_MAPPINGS, ConfigFileUnloadableError
+from config.loader import ENV_VAR_MAPPINGS, MAX_CONFIG_DEPTH, ConfigFileUnloadableError, require_loadable
 from config.manager import ConfigManager
 from services import config_merge, config_service
 from services.config_service import ConfigService
@@ -118,3 +118,13 @@ def test_an_edit_at_one_key_does_not_reach_its_yaml_alias(built):
 
     stored = yaml.safe_load(built.base_config_file.read_text(encoding="utf-8"))
     assert stored["one"] == {"host": "b"} and stored["two"] == {"host": "a"}
+
+
+def test_a_config_file_nested_too_deep_is_named_with_the_limit_and_the_key(tmp_path):
+    path = tmp_path / "config.yaml"
+    nested = "x"
+    for _ in range(MAX_CONFIG_DEPTH + 2):
+        nested = {"deep": nested}
+    path.write_text(yaml.safe_dump(nested), encoding="utf-8")
+    with pytest.raises(ConfigFileUnloadableError, match=rf"config\.yaml .*{MAX_CONFIG_DEPTH} at deep\.deep"):
+        require_loadable(path)

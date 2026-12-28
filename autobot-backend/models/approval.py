@@ -398,9 +398,12 @@ Index(
 #: field-sealed values (#20744): each covers everything it is about, so its ``scope`` marker has one value.
 #: Full predicates, for a new database. An upgraded one that already held duplicates carries a ``created_at`` cutoff
 #: as well (``migrations.pending_unique``).
-PENDING_ENV_SECRET_COPY_INDEX = "uq_approvals_pending_env_secret_copy_removal"  # nosec B105  # pragma: allowlist secret
+PENDING_ENV_SECRET_COPY_INDEX = (
+    "uq_approvals_pending_env_secret_copy_removal"  # nosec B105  # pragma: allowlist secret -- an index name
+)
 PENDING_ENV_SECRET_COPY_WHERE = (
-    "status = 'pending' AND context ->> 'action' = 'env_secret_copy_removal'"  # nosec B105  # pragma: allowlist secret
+    "status = 'pending' AND context ->> 'action' = "
+    "'env_secret_copy_removal'"  # nosec B105  # pragma: allowlist secret -- an index predicate
 )
 Index(
     PENDING_ENV_SECRET_COPY_INDEX,

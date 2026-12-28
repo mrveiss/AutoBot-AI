@@ -29,7 +29,7 @@ def _surplus(bind, where: str, keys: tuple[str, ...]) -> tuple[int, datetime | N
     """How many pending rows follow the oldest of their key, and the newest ``created_at`` among them."""
     partition = ", ".join(keys)
     query = (
-        f"SELECT count(*), max(created_at) FROM (SELECT created_at, row_number() "  # nosec B608
+        f"SELECT count(*), max(created_at) FROM (SELECT created_at, row_number() "  # nosec B608  # constants only
         f"OVER (PARTITION BY {partition} ORDER BY created_at, id) AS position "
         f"FROM {_TABLE} WHERE {where}) AS ranked WHERE position > 1"
     )
