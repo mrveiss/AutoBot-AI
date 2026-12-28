@@ -14,7 +14,11 @@ import pytest
 from repo_tests._mcp_text_flow import scan
 from repo_tests._paths import repo_root
 
+from autobot_shared.testfile_names import is_test_filename
+
 _BACKEND = repo_root() / "autobot-backend"
+#: 21 modules when this was written; far fewer means a folder moved and the guard reads next to nothing.
+_MIN_MODULES = 15
 #: Below the judgement by design, with the number of exits that may be: each hands the server's answer to a caller
 #: that this guard reads. A further raw exit in one of them fails too.
 _RAW_BY_DESIGN = {
@@ -29,7 +33,7 @@ _RAW_BY_DESIGN = {
 
 def _modules() -> list[str]:
     found = [*_BACKEND.glob("services/*mcp*.py"), *_BACKEND.glob("skills/sync/mcp*.py")]
-    return sorted(f.relative_to(_BACKEND).as_posix() for f in found if not f.name.endswith("_test.py"))
+    return sorted(f.relative_to(_BACKEND).as_posix() for f in found if not is_test_filename(f.name))
 
 
 def _read(module: str) -> str:
@@ -37,8 +41,10 @@ def _read(module: str) -> str:
 
 
 def test_no_mcp_path_hands_on_unjudged_server_text() -> None:
-    found = {(module, name): len(lines) for module in _modules() for name, lines in scan(_read(module)).items()}
+    modules = _modules()
+    found = {(module, name): len(lines) for module in modules for name, lines in scan(_read(module)).items()}
 
+    assert len(modules) >= _MIN_MODULES, f"read {len(modules)} modules, below the floor of {_MIN_MODULES}"
     assert found == _RAW_BY_DESIGN
 
 
