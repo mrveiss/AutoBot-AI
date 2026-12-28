@@ -68,19 +68,30 @@ async def test_the_loop_and_the_status_work_on_the_last_day_of_a_month(monkeypat
     status = scheduler.get_status()
     assert (status["status"], status["next_run_at"]) == ("running", "2027-01-01T02:00:00+00:00")
     await scheduler.stop()
-    assert waits[0] == 24 * 3600 - 7
+    assert waits == [24 * 3600 - 7] * 2  # before the run and after it
     assert scheduler.get_status()["status"] == "stopped"
 
 
-async def test_a_loop_that_died_is_not_running(monkeypatch) -> None:
+async def test_a_loop_that_died_is_not_running_and_can_be_started_again(monkeypatch) -> None:
     async def _dies(self: BackupScheduler) -> None:
         return None
+
+    async def _waits(self: BackupScheduler) -> None:
+        await asyncio.Event().wait()
 
     monkeypatch.setattr(BackupScheduler, "_loop", _dies)
     scheduler = BackupScheduler()
     await scheduler.start()
     await scheduler._task
     assert scheduler.get_status()["status"] == "stopped"
+
+    monkeypatch.setattr(BackupScheduler, "_loop", _waits)
+    await scheduler.start()
+    second = scheduler._task
+    assert scheduler.get_status()["status"] == "running"
+    await scheduler.start()
+    assert scheduler._task is second  # one that runs is not started twice
+    await scheduler.stop()
 
 
 async def test_the_time_and_the_result_are_of_the_same_run(monkeypatch) -> None:

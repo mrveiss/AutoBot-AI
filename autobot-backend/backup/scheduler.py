@@ -66,8 +66,12 @@ class BackupScheduler:
         self._last_backup_result: Dict[str, Any] | None = None
         self._running = False
 
+    def _alive(self) -> bool:
+        """Whether the loop runs. The task, not the flag: the flag stays set when the loop dies (#24077)."""
+        return self._task is not None and not self._task.done()
+
     async def start(self) -> None:
-        if self._running:
+        if self._alive():
             return
         self._running = True
         self._task = asyncio.create_task(self._loop(), name="backup-scheduler")
@@ -85,10 +89,8 @@ class BackupScheduler:
 
     def get_status(self) -> Dict[str, Any]:
         next_run = _next_run(datetime.now(tz=timezone.utc), self._schedule_hour)
-        # The task, not the flag: a loop that died stayed "running" until the backend was restarted (#24077)
-        alive = self._task is not None and not self._task.done()
         return {
-            "status": "running" if alive else "stopped",
+            "status": "running" if self._alive() else "stopped",
             "schedule_hour_utc": self._schedule_hour,
             "last_backup_at": self._last_backup_at.isoformat() if self._last_backup_at else None,
             "last_backup_result": self._last_backup_result,
