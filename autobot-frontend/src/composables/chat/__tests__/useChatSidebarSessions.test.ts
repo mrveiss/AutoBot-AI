@@ -206,6 +206,21 @@ describe('delete with the knowledge-fact preview', () => {
     expect(h.showToast).toHaveBeenLastCalledWith(en.chat.sidebar.deleteFailed, 'error')
   })
 
+  it('names the kept files once, tells the dialog, and keeps it open (#24161)', async () => {
+    const api = setup()
+    await api.deleteSession('b')
+    const detail = { code: 'chat_files_kept', files: ['one.txt'], originals_kept: ['two.txt'] }
+    h.controller.deleteChatSession.mockRejectedValueOnce({ response: { status: 409, data: { detail } } })
+    await api.handleDeleteConfirm('transfer_shared')
+    expect(h.showToast).toHaveBeenCalledTimes(1)
+    expect(h.showToast).toHaveBeenLastCalledWith(
+      `${en.chat.sidebar.filesKept} Not moved: one.txt. Copied, but the original stayed: two.txt.`,
+      'error',
+    )
+    expect(api.deleteFailures.value).toBe(1)
+    expect(api.showDeleteDialog.value).toBe(true)
+  })
+
   it('reports only the facts the backend confirmed, and warns when some were not preserved', async () => {
     h.controller.preserveSessionFacts.mockResolvedValueOnce({ updated_count: 1 })
     const api = setup()
