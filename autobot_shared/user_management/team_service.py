@@ -416,7 +416,7 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
         Raises:
             MembershipError: If user is not a member or is the last owner
         """
-        membership = await self._get_membership(team_id, user_id)
+        membership = await self._get_membership(team_id, user_id, to_change=True)
         if not membership:
             raise MembershipError(f"User {user_id} is not a member of team {team_id}")
         team = await self.get_team(team_id)
@@ -612,16 +612,6 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
         query = self.apply_tenant_filter(query, Team)
 
         result = await self.session.execute(query)
-        return result.scalar_one_or_none()
-
-    async def _get_membership(self, team_id: uuid.UUID, user_id: uuid.UUID) -> TeamMembership | None:
-        """Get membership record."""
-        result = await self.session.execute(
-            select(TeamMembership).where(
-                TeamMembership.team_id == team_id,
-                TeamMembership.user_id == user_id,
-            )
-        )
         return result.scalar_one_or_none()
 
     async def _count_owners(self, team_id: uuid.UUID) -> int:

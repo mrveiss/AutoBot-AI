@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Team errors, and request validation and instance building for adding a member (#620).
+"""Team errors, and how a membership is read, locked, checked and built (#620, #24093).
 
 Split out of ``team_service`` so that file does not grow past its size ceiling (#19630); the
 errors are re-exported from ``team_service``, where callers import them."""
@@ -10,7 +10,7 @@ errors are re-exported from ``team_service``, where callers import them."""
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import inspect
+from sqlalchemy import inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,7 +39,7 @@ class PersonNotFoundError(TeamServiceError):
 
 
 class TeamMembershipRequestMixin:
-    """Mixed into ``TeamService``: needs ``VALID_ROLES``, ``get_team`` and ``_get_membership``."""
+    """Mixed into ``TeamService``: needs ``VALID_ROLES`` and ``get_team``."""
 
     VALID_ROLES: set[str]
     session: AsyncSession
@@ -48,7 +48,25 @@ class TeamMembershipRequestMixin:
 
         async def get_team(self, team_id: uuid.UUID) -> Team | None: ...
 
-        async def _get_membership(self, team_id: uuid.UUID, user_id: uuid.UUID) -> TeamMembership | None: ...
+    async def _lock_members(self, team_id: uuid.UUID) -> None:
+        """Hold every membership of the team until the commit: one request at a time counts its owners (#24093).
+
+        Two requests that each take one of the last two owners away would both count two without it.
+        The fixed order keeps two such requests from waiting for each other.
+        """
+        members = select(TeamMembership.id).where(TeamMembership.team_id == team_id).order_by(TeamMembership.id)
+        await self.session.execute(members.with_for_update())
+
+    async def _get_membership(
+        self, team_id: uuid.UUID, user_id: uuid.UUID, *, to_change: bool = False
+    ) -> TeamMembership | None:
+        """The membership record. *to_change*: with the team's members locked, and as it is stored by then."""
+        query = select(TeamMembership).where(TeamMembership.team_id == team_id, TeamMembership.user_id == user_id)
+        if to_change:
+            await self._lock_members(team_id)
+            # The session may hold the record as it was read before the lock.
+            query = query.execution_options(populate_existing=True)
+        return (await self.session.execute(query)).scalar_one_or_none()
 
     async def _validate_membership_request(
         self,
@@ -109,10 +127,10 @@ class TeamMembershipRequestMixin:
         return membership
 
     async def _membership_in_live_team(self, team_id: uuid.UUID, user_id: uuid.UUID) -> TeamMembership:
-        """The membership, only while its team is live and within the caller's organization (#24089)."""
+        """The membership to change, only while its team is live and within the caller's organization (#24089)."""
         if not await self.get_team(team_id):
             raise TeamNotFoundError(f"Team {team_id} not found")
-        membership = await self._get_membership(team_id, user_id)
+        membership = await self._get_membership(team_id, user_id, to_change=True)
         if not membership:
             raise MembershipError(f"User {user_id} is not a member of team {team_id}")
         return membership
