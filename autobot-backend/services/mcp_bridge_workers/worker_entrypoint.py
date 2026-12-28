@@ -70,6 +70,7 @@ from services.mcp_tool_routes import (  # noqa: E402
     GET_TOOLS,
     TOOL_ROUTE_NAMES,
     WRITE_REFUSAL,
+    run_task_id,
 )
 from services.worker_call_context import sent_call_context  # noqa: E402
 from utils.workspaces_root import bind_workspace_claim  # noqa: E402
@@ -251,7 +252,9 @@ async def _handle_request(bridge: Any, req: Dict[str, Any]) -> Dict[str, Any]:
         }
 
     try:
-        await _validate_run_jwt_param(params)
+        claims = await _validate_run_jwt_param(params)
+        if claims is not None and claims.get("task_id") != run_task_id(str(params.get("tool"))):
+            raise PermissionError("run_jwt: the token is for another tool")
     except PermissionError as exc:
         logger.warning("worker: JWT auth rejected: %s", safe_log_text(exc))
         return _error(req_id, -32001, "run_jwt: the call's token was not accepted")

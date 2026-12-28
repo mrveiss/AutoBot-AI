@@ -29,7 +29,12 @@ from typing import Dict
 
 from fastapi import HTTPException
 
+from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.env_registry import env
+from autobot_shared.logging_manager import get_logger
+from constants.threshold_constants import TimingConstants
+
+logger = get_logger(__name__)
 
 #: Bytes one owner may keep (``AUTOBOT_CONVERSATION_FILE_USER_QUOTA_BYTES``).
 USER_QUOTA_BYTES: int = int(env("AUTOBOT_CONVERSATION_FILE_USER_QUOTA_BYTES"))
@@ -135,8 +140,18 @@ async def abandon(connection, stored_path: Path, remove_bytes: bool = True) -> N
 
     ``remove_bytes`` is False for a deduplicated add: its path is derived from the hash and may be the
     existing file's, which this call did not store. Bytes a committed row names are kept: a cancel can arrive
-    after the commit.
+    after the commit. A cancel, or several, waits for the clean-up to end. The clean-up has a time limit; past it
+    a warning is logged and the caller raises its own first error.
     """
+    discard = asyncio.wait_for(_discard(connection, stored_path, remove_bytes), TimingConstants.SHORT_TIMEOUT)
+    try:
+        await finish_through_cancel(discard, name="conversation file clean-up")
+    except TimeoutError:
+        logger.warning("The clean-up after a failed file store did not finish in time")
+
+
+async def _discard(connection, stored_path: Path, remove_bytes: bool) -> None:
+    """The work of :func:`abandon`."""
     await connection.rollback()
     if not remove_bytes:
         return

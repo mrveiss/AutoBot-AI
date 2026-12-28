@@ -220,7 +220,20 @@ def test_a_folder_link_is_not_walked_into_another_workspace(client, tree) -> Non
 
     listed = _post(client, "directory_tree", path=tree.ws).json()["tree"]["children"]
 
-    assert [child for child in listed if child["name"] == "peek"][0]["type"] == "file"
+    assert [child["name"] for child in listed] == ["in.txt"]
+
+
+def test_folder_links_that_lead_back_up_end_the_tree(client, tree) -> None:
+    for name in ("again", "back"):
+        (tree.ws / name).symlink_to(tree.ws)
+
+    listed = _post(client, "directory_tree", path=tree.ws).json()["tree"]["children"]
+
+    assert [(child["name"], child.get("children")) for child in listed] == [
+        ("again", []),
+        ("back", []),
+        ("in.txt", None),
+    ]
 
 
 @pytest.mark.parametrize("chat", ["chat-a", None])
@@ -327,10 +340,54 @@ def test_a_temporary_folder_that_is_not_the_services_own_is_not_writable(client,
     assert _post(client, "write_file", path=tree.temp / "new.txt", content="x").status_code == 403
 
 
-def test_a_link_into_the_own_workspace_is_walked_by_the_tree(client, tree) -> None:
+def test_a_link_into_the_own_workspace_is_named_by_the_tree(client, tree) -> None:
     (tree.ws / "sub").mkdir()
     (tree.ws / "again").symlink_to(tree.ws / "sub")
 
     listed = _post(client, "directory_tree", path=tree.ws).json()["tree"]["children"]
 
     assert [child for child in listed if child["name"] == "again"][0]["type"] == "directory"
+
+
+@pytest.fixture
+def around(tree):
+    """A folder around another chat's workspace, excluded files and links to both; ``open.txt`` may be seen."""
+    (tree.root / "open.txt").write_text("x", encoding="utf-8")
+    (tree.root / ".env").write_text("x", encoding="utf-8")
+    (tree.root / ".git").mkdir()
+    (tree.root / ".git" / "config").write_text("x", encoding="utf-8")
+    (tree.other / "file-link").symlink_to(tree.theirs / "in.txt")
+    (tree.other / "folder-link").symlink_to(tree.theirs)
+    return tree
+
+
+_HIDDEN = {".env", ".git", "data", "config", "secret.txt", "file-link", "folder-link"}
+
+
+def _names(node: dict) -> set[str]:
+    return {node["name"]}.union(*(_names(child) for child in node.get("children", [])))
+
+
+def test_a_search_matches_only_what_may_be_read(client, around) -> None:
+    body = _post(client, "search_files", path=around.root, pattern="*").json()
+
+    found = {str(Path(match).relative_to(around.root)) for match in body["matches"]}
+    assert found == {"open.txt", "temp/in.txt", "other/in.txt"}
+
+
+def test_a_tree_shows_only_what_may_be_read(client, around) -> None:
+    tree = _post(client, "directory_tree", path=around.root).json()["tree"]
+
+    assert _names(tree) & _HIDDEN == set()
+    assert {"open.txt", "other", "temp"} <= _names(tree)
+
+
+@pytest.mark.parametrize("tool", ["list_directory", "list_directory_with_sizes"])
+@pytest.mark.parametrize("folder,shown", [("root", {"open.txt", "other", "temp"}), ("other", {"in.txt"})])
+def test_a_listing_names_only_what_may_be_read(client, around, tool, folder, shown) -> None:
+    path = around.root if folder == "root" else around.other
+
+    body = _post(client, tool, path=path).json()
+
+    names = {e.split(" ", 1)[1] if isinstance(e, str) else e["name"] for e in body["entries"]}
+    assert names == shown

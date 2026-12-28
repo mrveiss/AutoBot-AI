@@ -151,3 +151,41 @@ async def test_a_dependency_other_than_the_admin_gate_is_refused() -> None:
 
     with pytest.raises(RuntimeError):
         worker_entrypoint._endpoint_kwargs(bridge, _handler, "t", {}, "admin")
+
+
+@pytest.mark.asyncio
+async def test_a_role_lost_while_the_call_waited_for_the_worker_stops_it(root) -> None:
+    with (
+        _chat() as recorded,
+        patch("services.mcp_admin_access.current_role_of", AsyncMock(side_effect=["admin", "user"])),
+    ):
+        result = await _dispatch("write_file", {"path": str(root / "new.txt"), "content": "x"})
+
+    assert not result["success"] and not (root / "new.txt").exists()
+    assert _outcomes(recorded) == ["admitted", "denied"]
+
+
+@pytest.mark.asyncio
+async def test_a_token_for_another_tool_is_not_accepted_by_the_worker(root) -> None:
+    params = {"tool": "write_file", "arguments": {"path": str(root / "new.txt"), "content": "x"}}
+    params["caller"] = {"role": "admin"}
+    claims = AsyncMock(return_value={"task_id": "mcp:read_text_file"})
+    with patch.object(worker_entrypoint, "_validate_run_jwt_param", claims):
+        response = await worker_entrypoint._handle_request(filesystem, {"id": 1, "method": "call", "params": params})
+
+    assert response["error"]["code"] == -32001 and not (root / "new.txt").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_worker_that_does_not_take_the_request_is_stopped_at_the_time_limit() -> None:
+    async def _never() -> None:
+        await asyncio.Event().wait()
+
+    client = IsolatedBridgeClient("filesystem_mcp", policy_for("filesystem_mcp"))
+    proc = SimpleNamespace(stdin=SimpleNamespace(write=lambda _line: None, drain=_never), stdout=MagicMock())
+    proc.returncode = 0  # nothing to kill: the stand-in has no process
+    client._proc, client._ensure_alive = proc, AsyncMock()
+
+    result = await client.call_tool("read_text_file", {}, timeout=0.05)
+
+    assert result["may_have_run"] is True and client._proc is None and not client._lock.locked()
