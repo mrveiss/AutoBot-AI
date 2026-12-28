@@ -285,6 +285,22 @@ def test_the_log_stream_hands_the_checked_session_on() -> None:
     assert ("Authorization", "$slm_stream_authorization") in streams[0].proxy_set_headers
 
 
+def test_the_log_stream_hands_the_session_on_in_every_deployment() -> None:
+    """The line is outside every ``{% if %}``: inside one, only some of the deployments would have it."""
+    raw = (REPO_ROOT / _SLM_TEMPLATE).read_text(encoding="utf-8")
+    location = raw[raw.index("location ~ ^/autobot-api/processes/([^/]+)/stream$ {") :]
+    location = location[: location.index("\n    }\n")]
+    always, depth = [], 0
+    for line in location.splitlines():
+        depth -= bool(re.match(r"\{%-?\s*endif", line))
+        if depth == 0:
+            always.append(line.strip())
+        depth += bool(re.match(r"\{%-?\s*if\b", line))
+    assert depth == 0
+    assert "proxy_set_header Authorization $slm_stream_authorization;" in always
+    assert not any(line.startswith("proxy_pass ") for line in always)  # that one does differ, so the branches are seen
+
+
 def test_every_nginx_template_has_no_query_string_derived_credentials() -> None:
     """No discovered template may build an auth credential from ``$arg_*`` (#16374 round 2)."""
     templates = _nginx_template_paths()

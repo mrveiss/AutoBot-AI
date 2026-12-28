@@ -115,13 +115,16 @@ def _handshake(route: APIWebSocketRoute) -> dict:
     }
 
 
-async def _close_code(router: APIRouter, route: APIWebSocketRoute) -> "int | None":
-    """The code the server closed with when a caller with no credential opened *route*, or None if it never did.
+async def _answers(route: APIWebSocketRoute) -> list[dict]:
+    """What the server sent, in order, to a caller with no credential that opened *route*.
 
-    The caller leaves right after connecting. A route that let it in sees that and ends, or is stopped here.
+    The route is mounted alone, so no other route with a matching path can answer for it. The caller leaves right
+    after connecting. A route that let it in sees that and ends, or is stopped here.
     """
+    alone = APIRouter()
+    alone.routes.append(route)
     app = FastAPI()
-    app.include_router(router)
+    app.include_router(alone)
 
     @app.exception_handler(WebSocketRequestValidationError)
     async def not_a_refusal(_socket: WebSocket, exc: WebSocketRequestValidationError) -> None:
@@ -139,8 +142,15 @@ async def _close_code(router: APIRouter, route: APIWebSocketRoute) -> "int | Non
     try:
         await asyncio.wait_for(app(_handshake(route), receive, send), timeout=_GIVE_UP_AFTER)
     except asyncio.TimeoutError:
-        return None  # still serving a caller that never said who it is
-    return next((message.get("code", 1000) for message in sent if message["type"] == "websocket.close"), None)
+        pass  # still busy with a caller that never said who it is: there is no close among the answers
+    return sent
+
+
+def _is_a_refusal(answers: list[dict]) -> bool:
+    """Whether *answers* are a close with a login code and nothing else but an accept, so no data went out first."""
+    *before, last = answers or [{"type": "nothing"}]
+    accepted_at_most = all(message["type"] == "websocket.accept" for message in before)
+    return accepted_at_most and last["type"] == "websocket.close" and last.get("code") in _LOGIN_REFUSED
 
 
 @pytest.fixture(autouse=True)
@@ -159,13 +169,13 @@ def asked(monkeypatch) -> AsyncMock:
     return who
 
 
-async def _refused_for_want_of_a_login(router: APIRouter, route: APIWebSocketRoute, asked: AsyncMock) -> bool:
+async def _refused_for_want_of_a_login(route: APIWebSocketRoute, asked: AsyncMock) -> bool:
     """Whether the socket was closed with a login code after the route asked who calls.
 
     The code alone is not enough: a route may close with the same one because it does not know the id it was given.
     """
     asked.reset_mock()
-    return await _close_code(router, route) in _LOGIN_REFUSED and asked.await_count > 0
+    return _is_a_refusal(await _answers(route)) and asked.await_count > 0
 
 
 def test_every_module_that_opens_a_socket_is_named_here() -> None:
@@ -188,7 +198,7 @@ async def test_a_caller_without_a_login_is_refused_on_every_socket(name: str, as
     routes = _socket_routes(module.router)
     assert len(routes) == _MODULES[name]
     private = [route for route in routes if (name, route.path) not in _PUBLIC]
-    let_in = [route.path for route in private if not await _refused_for_want_of_a_login(module.router, route, asked)]
+    let_in = [route.path for route in private if not await _refused_for_want_of_a_login(route, asked)]
     assert let_in == []
 
 
@@ -197,7 +207,9 @@ async def test_a_caller_without_a_login_is_refused_on_every_socket(name: str, as
 async def test_a_public_socket_exists_and_is_open(name: str, path: str) -> None:
     router = importlib.import_module(name).router
     (route,) = [route for route in _socket_routes(router) if route.path == path]
-    assert await _close_code(router, route) not in _LOGIN_REFUSED
+    answers = await _answers(route)
+    assert answers and answers[0]["type"] == "websocket.accept"
+    assert not _is_a_refusal(answers)
 
 
 @pytest.mark.asyncio
@@ -207,10 +219,10 @@ async def test_a_shipped_route_that_loses_its_check_is_seen(asked, monkeypatch) 
     service = MagicMock(get_process_status=AsyncMock(return_value=None))
     monkeypatch.setattr(process_management, "_process_svc", service)
     (route,) = _socket_routes(process_management.router)
-    assert await _refused_for_want_of_a_login(process_management.router, route, asked)
+    assert await _refused_for_want_of_a_login(route, asked)
     service.get_process_status.assert_not_awaited()
     monkeypatch.setattr(process_management, "enforce_ws_authentication", AsyncMock(return_value={"username": "x"}))
-    assert not await _refused_for_want_of_a_login(process_management.router, route, asked)
+    assert not await _refused_for_want_of_a_login(route, asked)
     service.get_process_status.assert_awaited()
 
 
@@ -229,7 +241,45 @@ async def test_a_new_route_without_a_check_is_seen(asked, knows_the_id: bool) ->
         await websocket.receive()
 
     (route,) = _socket_routes(router)
-    assert not await _refused_for_want_of_a_login(router, route, asked)
+    assert not await _refused_for_want_of_a_login(route, asked)
+
+
+@pytest.mark.asyncio
+async def test_a_route_that_sends_before_it_refuses_is_seen(asked) -> None:
+    """It asks who calls and closes with the right code, but the caller already has the data."""
+    from auth_middleware import authenticate_websocket
+
+    router = APIRouter()
+
+    @router.websocket("/late")
+    async def late(websocket: WebSocket) -> None:
+        await authenticate_websocket(websocket)
+        await websocket.accept()
+        await websocket.send_text("data")
+        await websocket.close(code=1008)
+
+    (route,) = _socket_routes(router)
+    assert not await _refused_for_want_of_a_login(route, asked)
+    asked.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_each_route_answers_for_itself(asked) -> None:
+    """Two paths that both match the same address: the open one is not hidden by the guarded one before it."""
+    from auth_middleware import authenticate_websocket
+
+    router = APIRouter()
+
+    @router.websocket("/{item}")
+    async def guarded(websocket: WebSocket, item: str) -> None:
+        await authenticate_websocket(websocket)
+        await websocket.close(code=1008)
+
+    @router.websocket("/{other}")
+    async def unguarded(websocket: WebSocket, other: str) -> None:
+        await websocket.accept()
+
+    assert [await _refused_for_want_of_a_login(route, asked) for route in _socket_routes(router)] == [True, False]
 
 
 @pytest.mark.parametrize(
