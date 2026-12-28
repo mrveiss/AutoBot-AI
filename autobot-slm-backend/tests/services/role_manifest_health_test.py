@@ -19,8 +19,8 @@ from services import role_manifest_shape as rms
 
 #: Each manifest-backed role's resolved (health port, health path) BEFORE #22032, derived from the opt-in list, the
 #: own-bind table and the manifests' ``health.endpoint`` of that commit; None is "no health check". The change is
-#: behaviour-neutral exactly when every role still resolves to its value here. tts-worker, vnc and docker resolve to no
-#: manifest, so the registry (not a manifest) owns theirs.
+#: behaviour-neutral exactly when every role still resolves to its value here. tts-worker, vnc and docker got
+#: their manifests later (#16025); their values are the ones the registry literals held until then.
 _BEFORE = {
     "slm-backend": (8000, "/api/health"),
     "slm-frontend": (443, "/"),
@@ -40,8 +40,10 @@ _BEFORE = {
     "autobot-llm-gpu": (11434, "/api/tags"),
     "autobot_shared": None,
     "slm-agent": None,
+    "tts-worker": (8083, "/health"),
+    "vnc": None,
+    "docker": None,
 }
-_NO_MANIFEST_ROLES = frozenset({"tts-worker", "vnc", "docker"})
 
 
 def _resolved(name: str, manifests) -> tuple[int, str] | None:
@@ -55,11 +57,11 @@ def test_every_role_resolves_to_the_health_it_had_before_the_field_existed():
     assert {name: _resolved(name, manifests) for name in _BEFORE} == _BEFORE
 
 
-def test_the_pin_names_every_registry_role_a_manifest_resolves_to():
+def test_every_registry_role_resolves_to_a_manifest_and_is_pinned():
     manifests = real_manifests()
     resolving = {n for n in set(registry_role_fields()) if rms.find_role_manifest(n, manifests)[0] is not None}
     assert resolving == set(_BEFORE), f"pin out of step with the registry: {resolving ^ set(_BEFORE)}"
-    assert not _NO_MANIFEST_ROLES & resolving
+    assert resolving == set(registry_role_fields())
 
 
 def test_every_manifest_declares_role_health_and_the_static_reader_agrees_with_the_runtime():
@@ -80,6 +82,7 @@ def test_the_ssot_ports_still_match_the_declared_health_ports():
     assert _BEFORE["chromadb"][0] == config.port.chromadb
     assert _BEFORE["npu-worker"][0] == config.port.npu
     assert _BEFORE["browser-service"][0] == config.port.browser
+    assert _BEFORE["tts-worker"][0] == config.port.tts  # #19325: was 8082, the Windows NPU worker's port
 
 
 def test_the_opt_in_lists_are_gone_from_the_shape_module():

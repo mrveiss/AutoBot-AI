@@ -439,7 +439,7 @@ onMounted(fetchConfig)
               @click="config.flash_attention = !config.flash_attention; markDirty()"
               :class="['relative inline-flex h-6 w-11 items-center rounded-full transition-colors',
                 config.flash_attention ? 'bg-autobot-primary' : 'bg-autobot-border-strong']">
-              <span :class="['inline-block h-4 w-4 transform rounded-full bg-white transition-transform',
+              <span :class="['inline-block h-4 w-4 transform rounded-full bg-autobot-bg-secondary transition-transform',
                 config.flash_attention ? 'translate-x-6' : 'translate-x-1']" />
             </button>
           </div>

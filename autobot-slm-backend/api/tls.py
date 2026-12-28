@@ -10,6 +10,7 @@ Certificates are stored encrypted and served to Ansible for deployment.
 """
 
 import logging
+from pathlib import Path
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -19,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
 from autobot_shared.http_refusal import fixed_refusal
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.subprocess_reap import communicate_or_kill
 from models.database import Node
 from models.schemas import (
@@ -31,6 +33,9 @@ from models.schemas import (
 )
 from services.ansible_utils import _extract_failure_summary
 from services.auth import get_current_user
+from services.certificate_deployment import deploy_certificate
+from services.certificate_renewal import CertificateNotRenewable
+from services.code_tree_lock import TREE_BUSY_EXIT, TREE_BUSY_TEXT, reader_argv
 from services.database import get_db
 from services.tls_credentials import get_tls_credential_service
 
@@ -88,11 +93,8 @@ async def create_tls_credential(
     except ValueError:
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST)
     except Exception as e:
-        logger.error("Failed to create TLS credential: %s", e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to create TLS credential",
-        )
+        logger.error("Failed to create TLS credential: %s", describe_failure(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to create TLS credential")
 
 
 @node_tls_router.get(
@@ -351,6 +353,16 @@ async def list_expiring_certificates(
 # =============================================================================
 
 
+def _renewal_error(error: Exception, credential_id: str, action: str) -> HTTPException:
+    """What the caller is told: why it cannot be renewed (#23965), or that it failed."""
+    if isinstance(error, HTTPException):
+        return error
+    if isinstance(error, CertificateNotRenewable):
+        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
+    logger.error("Failed to %s TLS certificate %s: %s", action, credential_id, describe_failure(error))
+    return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to {action} certificate")
+
+
 async def _fetch_credential_and_node_for_renew(service, db, credential_id: str):
     """Helper for renew_tls_certificate. Ref: #1088."""
     credential = await service.get_credential(db, credential_id)
@@ -426,11 +438,7 @@ async def renew_tls_certificate(
         }
 
     except Exception as e:
-        logger.error("Failed to renew TLS certificate %s: %s", credential_id, e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to renew certificate",
-        )
+        raise _renewal_error(e, credential_id, "renew") from e
 
 
 async def _get_credential_and_node(service, db, credential_id: str):
@@ -543,23 +551,13 @@ async def rotate_tls_certificate(
         return _build_rotation_response(credential_id, new_credential, deployment_result, deactivate_old)
 
     except Exception as e:
-        logger.error("Failed to rotate TLS certificate %s: %s", credential_id, e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to rotate certificate",
-        )
+        raise _renewal_error(e, credential_id, "rotate") from e
 
 
 async def _renew_single_certificate(db, service, cred, deploy: bool):
     """Process renewal of a single certificate with optional deployment.
 
     Helper for bulk_renew_expiring_certificates (Issue #665).
-
-    Args:
-        db: Database session.
-        service: TLS credential service instance.
-        cred: Credential object to renew.
-        deploy: Whether to deploy the renewed certificate.
 
     Returns:
         Dict with renewal result including success status and metadata.
@@ -584,6 +582,7 @@ async def _renew_single_certificate(db, service, cred, deploy: bool):
                 "node_id": cred.node_id,
                 "success": True,
                 "deployed": (deployment_result.get("success", False) if deployment_result else False),
+                "deployment_message": (deployment_result.get("message") if deployment_result else None),
             }
         else:
             return {
@@ -593,12 +592,12 @@ async def _renew_single_certificate(db, service, cred, deploy: bool):
                 "error": "Renewal failed",
             }
 
-    except Exception:
+    except Exception as e:
         return {
             "old_credential_id": cred.credential_id,
             "node_id": cred.node_id,
             "success": False,
-            "error": "Internal server error",
+            "error": str(e) if isinstance(e, CertificateNotRenewable) else "Internal server error",
         }
 
 
@@ -726,8 +725,7 @@ def _get_tls_ansible_paths() -> dict:
 
 
 async def _run_ansible_playbook_async(cmd: List[str], cwd: str, timeout: float, stdout_limit: int = 2000) -> dict:
-    """
-    Execute an ansible playbook asynchronously and return the result.
+    """Execute an ansible playbook asynchronously and return the result.
 
     Helper for enable_tls_on_services (Issue #665).
 
@@ -742,8 +740,9 @@ async def _run_ansible_playbook_async(cmd: List[str], cwd: str, timeout: float, 
     """
     import asyncio
 
+    argv = reader_argv(Path(cwd), cmd)
     proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, cwd=cwd, start_new_session=True
+        *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, cwd=cwd, start_new_session=True
     )
     stdout, stderr = await communicate_or_kill(proc, timeout=timeout, process_group=True)
 
@@ -751,13 +750,12 @@ async def _run_ansible_playbook_async(cmd: List[str], cwd: str, timeout: float, 
         "success": proc.returncode == 0,
         "returncode": proc.returncode,
         "stdout": stdout.decode("utf-8", errors="replace")[-stdout_limit:],
-        "stderr": stderr.decode("utf-8", errors="replace")[-1000:],
+        "stderr": TREE_BUSY_TEXT if proc.returncode == TREE_BUSY_EXIT else stderr.decode("utf-8", "replace")[-1000:],
     }
 
 
 def _build_enable_tls_response(success: bool, returncode: int, services: List[str], results: dict) -> dict:
-    """
-    Build the final response dict for TLS enablement.
+    """Build the final response dict for TLS enablement.
 
     Helper for enable_tls_on_services (Issue #665).
 
@@ -792,8 +790,7 @@ def _build_enable_tls_response(success: bool, returncode: int, services: List[st
 async def _deploy_certificates_if_needed(
     ansible_path: str, paths: dict, services: List[str], deploy_certs_first: bool
 ) -> dict | None:
-    """
-    Deploy TLS certificates to target nodes if requested.
+    """Deploy TLS certificates to target nodes if requested.
 
     Helper for enable_tls_on_services (Issue #665).
 
@@ -905,85 +902,22 @@ async def enable_tls_on_services(
             detail="TLS enablement timed out",
         )
     except Exception as e:
-        logger.exception("TLS enablement failed: %s", e)
+        logger.error("TLS enablement failed: %s", describe_failure(e))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="TLS enablement failed",
         )
 
 
-def _write_cert_files(tmpdir: str, certs: dict) -> tuple:
-    """Write certificate PEM files into tmpdir and return (cert_path, key_path, chain_path).
-
-    Helper for _deploy_certificate_to_node. Ref: #1088.
-    """
-    import os
-
-    cert_path = os.path.join(tmpdir, "cert.pem")
-    key_path = os.path.join(tmpdir, "key.pem")
-    chain_path = os.path.join(tmpdir, "chain.pem") if certs.get("chain") else None
-
-    with open(cert_path, "w", encoding="utf-8") as f:
-        f.write(certs["certificate"])
-
-    # TLS private key written to ephemeral tmpdir for Ansible
-    # deployment; directory cleaned up after use.
-    with open(key_path, "w", encoding="utf-8") as f:
-        f.write(certs["private_key"])
-
-    if chain_path:
-        with open(chain_path, "w", encoding="utf-8") as f:
-            f.write(certs["chain"])
-
-    return cert_path, key_path, chain_path
-
-
-async def _execute_cert_deployment(node, cert_path: str, key_path: str, chain_path) -> dict:
-    """Execute the Ansible playbook to deploy cert files to a node.
-
-    Helper for _deploy_certificate_to_node. Ref: #1088.
-    """
-    from services.playbook_executor import get_playbook_executor
-
-    executor = get_playbook_executor()
-
-    extra_vars = {
-        "cert_file": cert_path,
-        "key_file": key_path,
-        "reload_service": "nginx",
-    }
-
-    if chain_path:
-        extra_vars["chain_file"] = chain_path
-
-    ansible_target = node.ansible_target  # #1814
-    result = await executor.execute_playbook(
-        playbook_name="deploy-certificate.yml",
-        limit=[ansible_target],
-        extra_vars=extra_vars,
-    )
-
-    if result.get("success"):
-        return {"success": True, "message": "Certificate deployed successfully"}
-
-    error_msg = result.get("error", "Unknown error")
-    return {"success": False, "message": f"Deployment failed: {error_msg}"}
-
-
 async def _deploy_certificate_to_node(node, credential, db) -> dict:
     """Deploy a TLS certificate to a node via Ansible playbook."""
-    import tempfile
+    from services.playbook_executor import get_playbook_executor
 
     try:
-        service = get_tls_credential_service()
-        certs = await service.get_certificates(db, credential.credential_id)
-
-        if not certs:
-            return {"success": False, "message": "Failed to get certificate data"}
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            cert_path, key_path, chain_path = _write_cert_files(tmpdir, certs)
-            return await _execute_cert_deployment(node, cert_path, key_path, chain_path)
-
-    except Exception:
-        return {"success": False, "message": "Deployment error"}
+        certs = await get_tls_credential_service().get_certificates(db, credential.credential_id)
+    except Exception as exc:  # the renewal itself is done and stays done
+        logger.error("Reading certificate %s to deploy it failed: %s", credential.credential_id, describe_failure(exc))
+        certs = None
+    if not certs:
+        return {"success": False, "message": "Failed to get certificate data"}
+    return await deploy_certificate(node.node_id, certs, get_playbook_executor().execute_playbook)

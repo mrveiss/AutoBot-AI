@@ -59,7 +59,7 @@ def _preserving_kb(write_status: str):
 async def test_preserving_a_session_fact_fetches_and_marks_it():
     import asyncio
 
-    from api.chat_knowledge import _preserve_single_fact
+    from api.chat_knowledge_session_facts import _preserve_single_fact
 
     kb = _preserving_kb("success")
     result = await _preserve_single_fact(kb, "f1", "s1", True, "t", asyncio.Semaphore(1))
@@ -73,7 +73,7 @@ async def test_a_failed_preserve_write_is_not_reported_as_success():
     """update_fact reports failure as a dict, which is truthy -- the old check passed it."""
     import asyncio
 
-    from api.chat_knowledge import _preserve_single_fact
+    from api.chat_knowledge_session_facts import _preserve_single_fact
 
     result = await _preserve_single_fact(_preserving_kb("error"), "f1", "s1", True, "t", asyncio.Semaphore(1))
 

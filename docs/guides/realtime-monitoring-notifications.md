@@ -1932,7 +1932,10 @@ scrape_configs:
   - job_name: 'autobot-backend'
     scheme: https
     tls_config:
-      insecure_skip_verify: true
+      # The CA that signed the backend's certificate. Do not switch verification off:
+      # the scrape would go to whoever answers. Copy the CA certificate here yourself; the
+      # certificate must also name the target below as a subjectAltName.
+      ca_file: /etc/prometheus/backend-ca.pem
     static_configs:
       - targets: ['<backend-ip>:8443']
     metrics_path: '/metrics'

@@ -284,8 +284,8 @@ async def assert_item_in_company(item_id: str, company_id: str) -> uuid.UUID:
     factory = get_async_session_factory()
     async with factory() as session:
         svc = get_work_item_service()
-        item = await svc.get(session, item_id)
-    if item is None or str(item.company_id) != str(company_id):
+        item = await svc.get(session, item_id, company_id=company_id)
+    if item is None:
         raise HTTPException(status_code=404, detail="Work item not found")
     return parsed
 

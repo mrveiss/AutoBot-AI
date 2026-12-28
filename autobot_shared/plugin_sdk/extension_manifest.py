@@ -14,7 +14,10 @@ from dataclasses import dataclass
 
 @dataclass
 class ExtensionManifest:
-    """Manifest metadata for an Extension, derived from class-level attributes.
+    """Manifest metadata for a hook middleware (an ``Extension`` class), derived from class-level attributes.
+
+    Not the "extension" package level of ``docs/architecture/PLATFORM_MODEL.md``; the stored ``kind``
+    predates that meaning (#23840).
 
     Satisfies ManifestContract structurally; no Pydantic dependency.
     """

@@ -8,6 +8,7 @@ Synchronous operations for unified config manager.
 """
 
 import logging  # stdlib: avoids deadlock — config is on the logging-manager init path (GH#7765 pattern)
+import threading
 import time
 from contextlib import contextmanager
 from copy import deepcopy
@@ -21,6 +22,8 @@ from config.loader import REPAIRED_SINCE_LOAD, ConfigFileUnloadableError, requir
 from config.settings_merge import file_with_changes, leaf_paths, save_changes
 
 logger = logging.getLogger(__name__)
+
+_LOCK_CREATION = threading.Lock()
 
 
 def reload_if_repaired(manager: Any, path: Path | None = None) -> bool:
@@ -79,9 +82,9 @@ class SyncOperationsMixin:
         registry -> ``get``), so a plain Lock deadlocks itself (#18661).
         """
         if self._sync_lock is None:
-            import threading
-
-            self._sync_lock = threading.RLock()
+            with _LOCK_CREATION:  # two threads that both find None must share one lock (#18670)
+                if self._sync_lock is None:
+                    self._sync_lock = threading.RLock()
         return self._sync_lock
 
     def _refresh_if_stale(self) -> None:

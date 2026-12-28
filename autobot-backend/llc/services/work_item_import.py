@@ -323,16 +323,17 @@ async def create_project(session: AsyncSession, project: Dict[str, Any], company
 
 def _work_item_kwargs(
     item: Dict[str, Any],
-    company_id: uuid.UUID,
     project_id: Optional[str],
     parent_id: Optional[str],
     actor_user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """The ``WorkItemService.create`` keyword arguments for one exported item."""
+    """The ``WorkItemService.create`` keyword arguments for one exported item, all but the company.
+
+    The caller names the company at the call itself (#15989), where a reader and the scan of those calls see it.
+    """
     from llc.models.enums import WorkItemPriority, WorkItemType  # noqa: PLC0415
 
     return {
-        "company_id": str(company_id),
         "type": WorkItemType(item.get("type") or DEFAULT_TYPE),
         "title": item.get("title", ""),
         "description": item.get("description"),
@@ -367,7 +368,8 @@ async def create_work_item(
     from llc.services.accessors import get_work_item_service  # noqa: PLC0415
 
     service = get_work_item_service()
-    created = await service.create(session, **_work_item_kwargs(item, company_id, project_id, parent_id, actor_user_id))
+    fields = _work_item_kwargs(item, project_id, parent_id, actor_user_id)
+    created = await service.create(session, company_id=str(company_id), **fields)
     return created.id
 
 

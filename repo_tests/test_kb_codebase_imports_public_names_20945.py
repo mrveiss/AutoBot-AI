@@ -14,7 +14,7 @@ from repo_tests._paths import repo_root
 
 from tools.lint import _parse_cache as parse_cache
 
-TARGET = repo_root() / "autobot-backend" / "api" / "knowledge_graph_codebase.py"
+TARGET = repo_root() / "autobot-backend" / "api" / "codebase_analytics" / "knowledge_graph_nodes.py"
 PACKAGE = "api.codebase_analytics"
 
 

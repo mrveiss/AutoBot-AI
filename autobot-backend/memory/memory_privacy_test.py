@@ -167,6 +167,7 @@ class TestForgetTenantIsolation(unittest.IsolatedAsyncioTestCase):
             mt.get_verbatim_store = original
 
         collection.delete.assert_not_called()
+        store.delete_chunk.assert_not_awaited()
         self.assertFalse(result)
 
     async def test_forget_verbatim_deletes_own_chunk(self):
@@ -183,7 +184,7 @@ class TestForgetTenantIsolation(unittest.IsolatedAsyncioTestCase):
             result = await _forget_verbatim("user-A", "v1")
         finally:
             mt.get_verbatim_store = original
-        collection.delete.assert_called_once_with(ids=["v1"])
+        store.delete_chunk.assert_awaited_once_with("v1", index_first=True)
         self.assertTrue(result)
 
     async def test_forget_working_memory_rejects_wrong_user(self):

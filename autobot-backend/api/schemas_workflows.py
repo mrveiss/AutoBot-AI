@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Literal
 
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
+from api.schemas_chat_memory import MemoryCleanupResult
 from api.schemas_common import MAX_THOUGHT_COUNT, SuccessMessageResponse
 from autobot_shared.ssot_config import config as _ssot_config
 from constants.path_constants import PATH
@@ -1093,9 +1094,7 @@ class RUMExportResponse(BaseModel):
     data: Any
 
 
-# ---------------------------------------------------------------------------
-# data_storage.py schemas  (Issue #5989)
-# ---------------------------------------------------------------------------
+# --- data_storage.py schemas  (Issue #5989) ---
 
 
 class DataStorageDeleteConversationResponse(BaseModel):
@@ -1105,6 +1104,7 @@ class DataStorageDeleteConversationResponse(BaseModel):
     files_deleted: List[str]
     errors: List[str]
     success: bool
+    memory_cleanup: MemoryCleanupResult | None = None
 
 
 class DataStorageDatabasesResponse(BaseModel):

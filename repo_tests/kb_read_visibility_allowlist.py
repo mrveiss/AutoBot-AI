@@ -114,12 +114,12 @@ _RESEARCH_QUARANTINE = (
 
 ALLOWLIST: dict[tuple[str, str], str] = {
     ("autobot-backend/advanced_rag_optimizer.py", "AdvancedRAGOptimizer._perform_semantic_search"): _RAG_LEG,
-    ("autobot-backend/advanced_rag_optimizer.py", "AdvancedRAGOptimizer._retrieve_hybrid_results"): _RAG_LEG,
+    ("autobot-backend/rag_optimizer_keyword_leg.py", "KeywordLegMixin._keyword_leg"): _RAG_LEG,
     ("autobot-backend/agents/kb_librarian/librarian.py", "KBLibrarian.get_tool_instructions"): _LIBRARIAN_UNCALLED,
     ("autobot-backend/agents/kb_librarian/librarian.py", "KBLibrarian.search_tool_knowledge"): _LIBRARIAN_UNCALLED,
     ("autobot-backend/agents/kb_librarian/stable_ids.py", "_adopt_duplicate"): _SYSTEM_IMPORT,
     ("autobot-backend/ai_hardware_accelerator.py", "AIHardwareAccelerator._gpu_semantic_search"): _T2,
-    ("autobot-backend/api/chat_knowledge.py", "_preserve_single_fact"): _PRESERVE,
+    ("autobot-backend/api/chat_knowledge_session_facts.py", "_preserve_single_fact"): _PRESERVE,
     (
         "autobot-backend/api/chat_sessions.py",
         "get_share_preview",

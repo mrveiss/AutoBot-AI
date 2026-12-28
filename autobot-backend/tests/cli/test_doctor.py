@@ -244,7 +244,7 @@ def test_npu_doctor_default_host_is_the_ssot_value(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "source", ["AUTOBOT_OLLAMA_ENDPOINT", "AUTOBOT_OLLAMA_URL", "AUTOBOT_OLLAMA_HOST", "OLLAMA_HOST"]
+    "source", ["AUTOBOT_OLLAMA_ENDPOINT", "AUTOBOT_OLLAMA_URL", "AUTOBOT_OLLAMA_HOST", "OLLAMA_HOST", "OLLAMA_URL"]
 )
 def test_check_env_file_accepts_every_ollama_address_source(tmp_path, source):
     env = tmp_path / ".env"

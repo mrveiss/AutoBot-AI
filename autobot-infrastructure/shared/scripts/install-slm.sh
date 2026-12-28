@@ -418,11 +418,9 @@ setup_slm_admin_ui() {
     if [[ -d "$SLM_ADMIN_DIR" ]]; then
         cd "$SLM_ADMIN_DIR"
         sudo -u autobot npm install --silent
-        # #15603: no longer `|| true` — that discarded a build failure
-        # entirely (the installer reported success over an empty dist/,
-        # worse than the Ansible sites' unstaged-but-at-least-visible
-        # failures). `set -e` (top of file) now aborts the install on a
-        # real build failure the same way every other step here does.
+        # #15603: no longer `|| true` — that discarded a build failure entirely (the installer reported
+        # success over an empty dist/, worse than the Ansible sites' unstaged-but-at-least-visible failures).
+        # `set -e` (top of file) now aborts the install on a real build failure, as in every other step here.
         sudo -u autobot npm run build --silent
     else
         warn "SLM Admin UI directory not found, skipping build"
@@ -437,10 +435,12 @@ generate_ssl_cert() {
     mkdir -p "$SSL_DIR"
 
     if [[ ! -f "$SSL_DIR/cert.pem" ]]; then
+        local names="DNS:slm-admin,DNS:$(hostname),DNS:$(hostname -f 2>/dev/null || hostname),DNS:localhost,IP:127.0.0.1"
         openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
             -keyout "$SSL_DIR/key.pem" \
             -out "$SSL_DIR/cert.pem" \
             -subj "/CN=slm-admin/O=AutoBot/C=US" \
+            -addext "subjectAltName=${names}$(hostname -I | awk '$1 {print ",IP:" $1}')" \
             2>/dev/null
     fi
 

@@ -8333,6 +8333,31 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** ListedSetting */
+        ListedSetting: {
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: number;
+            /** Key */
+            key: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Value */
+            value?: string | null;
+            /** Value Type */
+            value_type: string;
+            /**
+             * Version
+             * @default
+             */
+            version: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** LogEntry */
         LogEntry: {
             /** Event Id */
@@ -23327,7 +23352,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SettingResponse"][];
+                    "application/json": components["schemas"]["ListedSetting"][];
                 };
             };
         };

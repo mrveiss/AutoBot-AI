@@ -243,7 +243,7 @@ onMounted(refreshAll)
     <BaseAlert v-if="success" variant="success" :message="success" dismissible :dismiss-label="$t('settings.admin.webResearchSettings.dismiss')" @dismiss="success = null" />
 
     <!-- Status -->
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
           <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('settings.admin.webResearchSettings.title') }}</h2>
@@ -301,7 +301,7 @@ onMounted(refreshAll)
     </div>
 
     <!-- Settings form -->
-    <form v-if="saved" class="bg-white rounded-lg shadow-xs border border-autobot-border p-6 space-y-6" data-test="settings-form" @submit.prevent="save">
+    <form v-if="saved" class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 space-y-6" data-test="settings-form" @submit.prevent="save">
       <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('settings.admin.webResearchSettings.formTitle') }}</h2>
 
       <div>
@@ -325,8 +325,7 @@ onMounted(refreshAll)
           class="mt-1 w-32 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-autobot-primary"
           :class="isInvalid(field) ? 'border-autobot-error' : 'border-autobot-border-strong'"
         />
-        <!-- error-hover (#dc2626, 4.8:1 on white) is the AA-safe red for small text; the plain error token is 3.8:1 -->
-        <p :id="`wr-${field.key}-hint`" class="text-xs mt-1" :class="isInvalid(field) ? 'text-autobot-error-hover' : 'text-autobot-text-tertiary'">{{ rangeHint(field) }}</p>
+        <p :id="`wr-${field.key}-hint`" class="text-xs mt-1" :class="isInvalid(field) ? 'text-autobot-error' : 'text-autobot-text-tertiary'">{{ rangeHint(field) }}</p>
         <p v-if="NOT_ENFORCED.has(field.key)" class="text-xs text-autobot-text-secondary mt-1" data-test="not-enforced">{{ $t('settings.admin.webResearchSettings.notEnforced') }}</p>
       </div>
 

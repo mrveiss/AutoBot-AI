@@ -24,6 +24,8 @@ import os
 import pathlib
 import subprocess
 
+from autobot_shared.isolated_git import isolated_git_env
+
 _SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "pipeline-scripts" / "check-issue-close-refs.sh"
 
 
@@ -72,3 +74,26 @@ def test_usage_error_still_exits_two(tmp_path: pathlib.Path) -> None:
     res = _run(tmp_path)
 
     assert res.returncode == 2
+
+
+def _repo_with(tmp_path: pathlib.Path, line: str) -> pathlib.Path:
+    """A repository whose files mention the issue far more often than the report prints."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], env=isolated_git_env(), check=True, timeout=60)
+    for number in range(30):
+        (tmp_path / f"notes_{number}.md").write_text(f"{line}\n" * 5000, encoding="utf-8")
+    return tmp_path
+
+
+def test_many_mentions_still_reach_a_verdict(tmp_path: pathlib.Path) -> None:
+    """`grep | head` under pipefail ended the run with 141 and no verdict, seen on an issue the changelog cites often."""
+    res = _run(_repo_with(tmp_path, "the client was consolidated (#12345)"), "12345")
+
+    assert res.returncode == 0, res.stderr
+    assert "Gate 2 clear" in res.stdout
+
+
+def test_many_forward_references_still_block(tmp_path: pathlib.Path) -> None:
+    res = _run(_repo_with(tmp_path, "the rest is tracked in #12345"), "12345")
+
+    assert res.returncode == 1, res.stderr
+    assert "Fix: file a real follow-up issue" in res.stdout

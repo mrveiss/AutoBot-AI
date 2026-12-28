@@ -983,13 +983,6 @@ class MultimodalHealthResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class PermissionRuleMutateResponse(BaseModel):
-    """Response for POST/DELETE /permissions/rules."""
-
-    status: str
-    message: str
-
-
 class PermissionClearApprovalsResponse(BaseModel):
     """Response for DELETE /permissions/memory/{project_path}."""
 
@@ -1027,10 +1020,6 @@ class PermissionModeResponse(BaseModel):
     allowed_modes: List[str]
 
 
-class PermissionModeRequest(BaseModel):
-    mode: str = Field(..., description="Permission mode to set")
-
-
 class PermissionRuleResponse(BaseModel):
     tool: str
     pattern: str
@@ -1042,18 +1031,6 @@ class PermissionRulesResponse(BaseModel):
     allow: List[PermissionRuleResponse]
     ask: List[PermissionRuleResponse]
     deny: List[PermissionRuleResponse]
-
-
-class PermissionAddRuleRequest(BaseModel):
-    tool: str = Field(default="Bash", description="Tool name")
-    pattern: str = Field(..., description="Glob pattern")
-    action: str = Field(..., description="allow, ask, or deny")
-    description: str = Field(default="", description="Rule description")
-
-
-class PermissionRemoveRuleRequest(BaseModel):
-    tool: str = Field(default="Bash", description="Tool name")
-    pattern: str = Field(..., description="Pattern to remove")
 
 
 class ApprovalRecordResponse(BaseModel):
@@ -3915,29 +3892,6 @@ class ModelsAvailableData(BaseModel):
     """Response data for GET /models/available."""
 
     models: List[Dict[str, Any]] = Field(default_factory=list)
-
-
-class LLMProviderSwitchData(BaseModel):
-    """Response data for POST /llm/switch."""
-
-    success: bool = True
-    provider: str = ""
-    model: str = ""
-
-
-class LLMProviderListData(BaseModel):
-    """Response data for GET /llm/providers."""
-
-    active_provider: str = ""
-    providers: List[Dict[str, Any]] = Field(default_factory=list)
-
-
-class LLMProviderTestData(BaseModel):
-    """Response data for POST /llm/providers/{provider_name}/test."""
-
-    provider: str = ""
-    available: bool = False
-    error: str | None = None
 
 
 class AssessmentMutationData(BaseModel):

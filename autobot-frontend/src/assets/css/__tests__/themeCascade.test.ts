@@ -7,7 +7,7 @@
  * declares which token, which a CSS parser in jsdom cannot report (it does not
  * compute custom-property inheritance across files).
  */
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, it, expect } from 'vitest'
 
@@ -26,48 +26,35 @@ function rules(css: string): Map<string, Set<string>> {
   return out
 }
 
-describe('density scope (#18161, #17564)', () => {
-  const prefs = rules(read('assets/css/themes/preferences.css'))
-  const scopes = ['compact', 'spacious'].map((name) => {
-    const key = `[data-layout-density="${name}"]`
-    return { name, key, names: prefs.get(key) }
+describe('density scope (#18161, #17564, #22007)', () => {
+  // The scopes and their numbers are the kit's (tokens/density.css, tested there for both apps);
+  // what is pinned here is that this app keeps no second copy, which would win or lose by load order.
+  const kit = readFileSync(resolve(assets, '../../libs/autobot-ui/src/tokens/density.css'), 'utf-8')
+  const names = new Set([...kit.matchAll(/^\s*(--[\w-]+)\s*:/gm)].map((m) => m[1]))
+  const sheets = readdirSync(resolve(assets, 'assets'), { recursive: true, encoding: 'utf-8' })
+    .filter((file) => file.endsWith('.css'))
+    .map((file) => [file, read(`assets/${file}`)] as const)
+
+  it('reads the density names and this app\'s stylesheets at all', () => {
+    expect(names.size).toBeGreaterThan(10)
+    expect(sheets.map(([file]) => file)).toEqual(expect.arrayContaining(['css/design-tokens.css', 'css/themes/preferences.css']))
   })
 
-  it.each(scopes)('$name is entered by the existing attribute alone', ({ key, names }) => {
-    expect(names, `no rule for ${key}`).toBeDefined()
+  it('no stylesheet of this app declares a density token', () => {
+    const restated = sheets.flatMap(([file, css]) =>
+      [...css.matchAll(/(--[\w-]+)\s*:/g)].filter((m) => names.has(m[1])).map((m) => `${file}: ${m[1]}`),
+    )
+    expect(restated).toEqual([])
   })
 
-  it('adds no density class names: the attribute is the one entry point', () => {
-    expect([...prefs.keys()].some((sel) => /\.density-/.test(sel))).toBe(false)
+  it('no stylesheet enters a density by a class or repeats the scopes', () => {
+    for (const [file, css] of sheets) expect(css, file).not.toMatch(/\.density-|data-layout-density/)
   })
 
-  it('every scope sets the same tokens, so switching it moves all of them', () => {
-    const [first, ...rest] = scopes.map((s) => [...(s.names ?? [])].sort())
-    for (const other of rest) expect(other).toEqual(first)
-  })
-
-  it('every scope sets the four #17564 tokens and the spacing scale', () => {
-    const required = [
-      '--table-row-height',
-      '--table-cell-py',
-      '--card-padding',
-      '--spacing-unit',
-      ...['xs', 'sm', 'md', 'lg', 'xl', '2xl'].map((s) => `--spacing-${s}`),
-    ]
-    for (const { names } of scopes) for (const name of required) expect(names).toContain(name)
-  })
-
-  it('every scope redefines only spacing and density tokens (#17564 AC2)', () => {
-    const density = /^--(spacing-(unit|xs|sm|md|lg|xl|2xl)|content-padding-[xy]|card-padding|tbl-(row-h|cell-px|cell-py|head-h)|table-(row-height|cell-py))$/
-    for (const { key, names } of scopes) {
-      expect([...(names ?? [])].filter((n) => !density.test(n)), key).toEqual([])
-    }
-  })
-
-  it('design-tokens.css declares the four tokens once, as the comfortable base', () => {
+  it('design-tokens.css says once how many units each padding takes', () => {
     const base = read('assets/css/design-tokens.css')
-    for (const name of ['--table-row-height', '--table-cell-py', '--card-padding', '--spacing-unit']) {
-      expect([...base.matchAll(new RegExp(`^\\s*${name}\\s*:`, 'gm'))].length).toBe(1)
+    for (const name of ['--card-padding-steps', '--content-padding-x-steps', '--content-padding-y-steps']) {
+      expect([...base.matchAll(new RegExp(`^\\s*${name}\\s*:`, 'gm'))].length, name).toBe(1)
     }
   })
 })

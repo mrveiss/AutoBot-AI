@@ -87,7 +87,7 @@ _ALLOWED_ROWS = (
         _EVENT,
     ),
     (
-        "autobot-backend/llc/scheduler/base.py",
+        "autobot_shared/poll_loop_scheduler.py",
         "_wait_between_polls",
         "await asyncio.wait_for(self._stop_event.wait(), timeout=self._poll_interval)",
         1,

@@ -250,14 +250,10 @@ class SecureCommandExecutor(CommandResultBuilders):
         if not config.permission.enabled:
             return None
 
-        if self._permission_matcher is None:
-            try:
-                from services.permission_matcher import PermissionMatcher
+        if self._permission_matcher is None:  # an import failure is the caller's to handle: it asks
+            from services.permission_matcher import PermissionMatcher
 
-                self._permission_matcher = PermissionMatcher(is_admin=self.is_admin)
-            except ImportError as e:
-                logger.warning(f"Permission matcher not available: {e}")
-                return None
+            self._permission_matcher = PermissionMatcher(is_admin=self.is_admin)
 
         return self._permission_matcher
 
@@ -366,17 +362,16 @@ class SecureCommandExecutor(CommandResultBuilders):
             - action is "allow", "ask", "deny", or None (for default/risk-based)
             - rule_info contains matched rule details or None
         """
-        matcher = self._get_permission_matcher()
-        if not matcher:
-            return None, None
-
         try:
+            matcher = self._get_permission_matcher()
+            if not matcher:
+                return None, None
             result, rule = matcher.match(tool, command)
             return await self._process_permission_match(result, rule, command, tool)
 
-        except Exception as e:
-            logger.error(f"Permission rule check failed: {e}")
-            return None, None
+        except Exception as e:  # unchecked is not allowed: a person decides
+            logger.error(f"Permission rule check failed, so the command needs approval: {e}")
+            return "ask", self._build_rule_info("ask", None, "Permission rules could not be checked")
 
     async def _check_approval_memory(self, command: str, tool: str = "Bash") -> bool:
         """
@@ -574,7 +569,7 @@ class SecureCommandExecutor(CommandResultBuilders):
         # Unknown command - treat as moderate risk
         return CommandRisk.MODERATE, [f"Unknown command: {base_command}"]
 
-    async def _request_approval(self, command: str, risk: CommandRisk, reasons: List[str]) -> bool:
+    async def _request_approval(self, command: str, risk: CommandRisk, reasons: List[str], ask: bool = False) -> bool:
         """Request user approval for command execution"""
         if self.require_approval_callback:
             approval_data = {
@@ -582,10 +577,10 @@ class SecureCommandExecutor(CommandResultBuilders):
                 "risk": risk.value,
                 "reasons": reasons,
                 "timestamp": asyncio.get_running_loop().time(),
+                "permission_ask": ask,  # an ask rule matched: only a person approves (#17852)
             }
             return await self.require_approval_callback(approval_data)
 
-        # If no callback, log and deny by default for safety
         logger.warning("No approval callback set. Denying command: %s", command)
         return False
 
@@ -675,7 +670,7 @@ class SecureCommandExecutor(CommandResultBuilders):
             return self._build_blocked_result(risk, reasons, "Command requires approval and was refused")
 
         if needs_approval:
-            approved = await self._request_approval(command, risk, reasons)
+            approved = await self._request_approval(command, risk, reasons, permission_action == "ask")
             log_entry["approved"] = approved
 
             if not approved:

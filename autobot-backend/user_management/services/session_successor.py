@@ -5,7 +5,7 @@
 """A removed user's chat sessions go to a successor, never to nobody (#20029).
 
 Called from ``UserService.reassign_sessions`` when a user is deleted or deactivated. Each session is handed to
-the active human ``llc.services.successor.resolve_successor`` names; a person in no company, or a company that
+the active human the ``company.successor`` connection point names; a person in no company, or a company that
 names nobody, falls to an active platform admin; with no admin either the removal is refused, so a session is
 never left owned by an account that can no longer act.
 
@@ -38,8 +38,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.user_management.user_service_errors import SessionReassignError, SessionStoreWriteError
 from chat_history.file_io import run_in_chat_io_executor
 from chat_history.session_listing import _extract_chat_id_from_filename
-from llc.models.membership import LLCCompanyMembership
-from llc.services.successor import resolve_successor
+from module_connections import COMPANY_MEMBER_COMPANIES, COMPANY_SUCCESSOR, connections
 from security.session_ownership import SessionOwnershipValidator, build_owner_metadata
 from services.audit.audit import emit_security
 from services.audit.taxonomy import AuditAction
@@ -96,14 +95,23 @@ async def owned_sessions(manager: Any, username: str) -> tuple[list[tuple[str, O
     return found, unreadable
 
 
+def _company_provider(point: str) -> Any:
+    """What a module offers at *point*; an installed module that cannot be loaded refuses the removal."""
+    found = connections.provider(point)
+    if found is None:
+        raise SessionReassignError("Company data cannot be read, so who inherits this user's chat sessions is unknown")
+    return found
+
+
 async def member_companies(db: AsyncSession, user_id: uuid.UUID) -> list[uuid.UUID]:
-    """The user's companies, earliest joined first, the lowest id on a tie."""
-    rows = await db.execute(
-        select(LLCCompanyMembership.company_id)
-        .where(LLCCompanyMembership.user_id == user_id)
-        .order_by(LLCCompanyMembership.created_at, LLCCompanyMembership.company_id)
-    )
-    return list(rows.scalars().all())
+    """The user's companies, earliest joined first; none when no installed module has companies (#23842).
+
+    Then the sessions go to the admin fallback, or the removal is refused when there is no admin.
+    """
+    if not connections.declared(COMPANY_MEMBER_COMPANIES):
+        logger.warning("No installed module lists a user's companies; none is considered for their chat sessions")
+        return []
+    return await _company_provider(COMPANY_MEMBER_COMPANIES)(db, user_id)
 
 
 def company_order(session_company: Optional[str], companies: list[uuid.UUID]) -> list[uuid.UUID]:
@@ -135,7 +143,7 @@ async def plan_handovers(
         chosen = None
         for company in company_order(session_company, companies):
             if company not in named:
-                named[company] = await resolve_successor(db, company, user_id)
+                named[company] = await _company_provider(COMPANY_SUCCESSOR)(db, company, user_id)
             if named[company] is not None:
                 chosen = Handover(sid, named[company], SOURCE_SUCCESSOR, company)
                 break

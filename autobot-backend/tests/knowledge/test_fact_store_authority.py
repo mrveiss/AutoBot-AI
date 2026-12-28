@@ -20,6 +20,7 @@ until a fact is adopted it is still Redis-only.
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy import event
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.ext.compiler import compiles
@@ -28,6 +29,18 @@ import knowledge.facts as facts_module
 from knowledge import fact_store
 from models.knowledge_fact import KnowledgeFact
 from tests.helpers.fake_kb import FactsFakeKB
+
+_LEGACY = ({"content": "legacy body", "metadata": '{"category": "old"}'}, {"category": "old"})
+
+
+def _kb_with_projected(keys):
+    """A knowledge base whose Redis scan returns *keys*."""
+
+    async def _scan(match, count):
+        for key in keys:
+            yield key
+
+    return FactsFakeKB(fake_redis=MagicMock(scan_iter=_scan))
 
 
 def _passthrough(f, *args, **kwargs):
@@ -144,29 +157,22 @@ async def test_a_redis_only_fact_is_adopted_into_the_durable_store():
     "durable system of record" is a promise about future writes only — the ones
     already at risk stay at risk.
     """
-    kb = FactsFakeKB()
-    kb._scan_redis_keys_async = AsyncMock(return_value=["fact:legacy-1", "fact:already-2"])
+    kb = _kb_with_projected(["fact:legacy-1", "fact:already-2"])
     persisted = []
 
-    async def _load(fact_id):
-        return {"content": "c", "metadata": {}} if fact_id == "already-2" else None
-
-    async def _persist(fact_id, content, metadata):
-        persisted.append(fact_id)
+    async def _persist(fact_id, content, metadata, only_if_new):
+        persisted.append((fact_id, content, only_if_new))
+        return True
 
     with (
-        patch("knowledge.fact_store.load_fact", new=AsyncMock(side_effect=_load)),
+        patch("knowledge.fact_store.existing_fact_ids", new=AsyncMock(return_value={"already-2"})),
         patch("knowledge.fact_store.persist_fact", new=AsyncMock(side_effect=_persist)),
-        patch.object(
-            facts_module.FactsMixin,
-            "_read_fact_for_write",
-            new=AsyncMock(return_value=({"content": "legacy body"}, {"category": "old"})),
-        ),
+        patch.object(facts_module.FactsMixin, "_read_fact_for_write", new=AsyncMock(return_value=_LEGACY)),
     ):
         result = await kb.adopt_legacy_facts()
 
-    assert result == {"status": "success", "adopted": 1, "already_durable": 1}
-    assert persisted == ["legacy-1"]
+    assert result == {"status": "success", "adopted": 1, "already_durable": 1, "failed": 0}
+    assert persisted == [("legacy-1", "legacy body", True)]
 
 
 @pytest.mark.asyncio
@@ -256,3 +262,108 @@ async def test_existing_fact_ids_with_no_ids_asks_nothing(monkeypatch):
     monkeypatch.setattr(fact_store, "get_async_session_factory", MagicMock(side_effect=AssertionError("queried")))
 
     assert await fact_store.existing_fact_ids([]) == set()
+
+
+@pytest.fixture
+async def counted_queries(fact_db, monkeypatch):
+    """The SQL statements the store really sends, with batches of two facts."""
+    sent = []
+    engine = fact_store.get_async_session_factory()().bind.sync_engine
+    event.listen(engine, "before_cursor_execute", lambda _c, _cur, statement, *_a: sent.append(statement))
+    monkeypatch.setattr("knowledge.fact_projection.FACT_SCAN_BATCH_SIZE", 2)
+    monkeypatch.setattr(fact_store, "_note_for_embedding_switch", AsyncMock())
+    return sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scanned, expected", [(["a", "b"], 1), (["a", "b", "a", "b"], 1), (["a", "b", "c"], 2)])
+async def test_facts_already_adopted_cost_one_query_per_batch(counted_queries, scanned, expected):
+    """#15742: every start after the first asks once per batch, not once per fact; a key scanned twice is asked once."""
+    session = fact_store.get_async_session_factory()()
+    session.add(KnowledgeFact(id="fact-c", content="c"))
+    await session.commit()
+    counted_queries.clear()
+
+    result = await _kb_with_projected([f"fact:fact-{name}" for name in scanned]).adopt_legacy_facts()
+
+    assert result == {"status": "success", "adopted": 0, "already_durable": len(set(scanned)), "failed": 0}
+    assert len(counted_queries) == expected, counted_queries
+
+
+@pytest.mark.asyncio
+async def test_one_batch_that_times_out_is_tried_again_and_costs_the_others_nothing(monkeypatch):
+    """The start that raised this (#15742): the first query timed out, and no fact at all was looked at."""
+    monkeypatch.setattr("knowledge.fact_projection.FACT_SCAN_BATCH_SIZE", 1)
+    lookup = AsyncMock(side_effect=[TimeoutError(), {"b"}, set()])
+
+    with (
+        patch("knowledge.fact_store.existing_fact_ids", new=lookup),
+        patch("knowledge.fact_store.persist_fact", new=AsyncMock(return_value=True)) as persist,
+        patch.object(facts_module.FactsMixin, "_read_fact_for_write", new=AsyncMock(return_value=_LEGACY)),
+    ):
+        result = await _kb_with_projected(["fact:a", "fact:b"]).adopt_legacy_facts()
+
+    assert [call.args[0] for call in lookup.await_args_list] == [["a"], ["b"], ["a"]]
+    assert result == {"status": "success", "adopted": 1, "already_durable": 1, "failed": 0}
+    persist.assert_awaited_once_with("a", "legacy body", {"category": "old"}, only_if_new=True)
+
+
+@pytest.mark.asyncio
+async def test_a_fact_that_cannot_be_adopted_is_counted_and_the_next_one_is_adopted(monkeypatch):
+    """Not a success: the caller and the log learn how many facts are still only on Redis."""
+
+    tried = []
+
+    async def _persist(fact_id, content, metadata, only_if_new):
+        tried.append(fact_id)
+        if fact_id == "bad":
+            raise ValueError("refused")
+        return True
+
+    with (
+        patch("knowledge.fact_store.existing_fact_ids", new=AsyncMock(return_value=set())),
+        patch("knowledge.fact_store.persist_fact", new=AsyncMock(side_effect=_persist)),
+        patch.object(facts_module.FactsMixin, "_read_fact_for_write", new=AsyncMock(return_value=_LEGACY)),
+    ):
+        result = await _kb_with_projected(["fact:bad", "fact:good"]).adopt_legacy_facts()
+
+    assert result == {"status": "incomplete", "adopted": 1, "already_durable": 0, "failed": 1}
+    assert tried == ["bad", "good", "bad"]
+
+
+@pytest.mark.asyncio
+async def test_a_row_written_since_the_batch_was_checked_is_not_overwritten(counted_queries):
+    """The older Redis hash must not replace a newer row, and the fact still shows in the counts."""
+    with (
+        patch("knowledge.fact_store.existing_fact_ids", new=AsyncMock(return_value=set())),
+        patch.object(facts_module.FactsMixin, "_read_fact_for_write", new=AsyncMock(return_value=_LEGACY)),
+    ):
+        result = await _kb_with_projected(["fact:fact-a"]).adopt_legacy_facts()
+
+    assert result == {"status": "success", "adopted": 0, "already_durable": 1, "failed": 0}
+    assert (await fact_store.load_fact("fact-a"))["content"] == "a"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("damaged", [{"content": "text", "metadata": '{"owner_id": "al'}, {"metadata": "{}"}])
+async def test_a_damaged_hash_gets_no_row_and_is_named_without_its_text(counted_queries, damaged):
+    """A row without the owner, or without the text, would pass for the fact at every later start."""
+    kb = _kb_with_projected(["fact:broken"])
+    kb.redis_client.hgetall = MagicMock(return_value=damaged)
+
+    with patch("knowledge.fact_projection.logger") as log:
+        result = await kb.adopt_legacy_facts()
+
+    assert result == {"status": "incomplete", "adopted": 0, "already_durable": 0, "failed": 1}
+    assert await fact_store.load_fact("broken") is None
+    said = str(log.mock_calls)
+    assert "broken" in said and "owner_id" not in said
+    assert [call[0] for call in kb.redis_client.method_calls] == ["hgetall", "hgetall"], "only read, never changed"
+
+
+@pytest.mark.asyncio
+async def test_a_redis_that_cannot_be_read_is_not_reported_as_no_facts():
+    kb = FactsFakeKB(fake_redis=MagicMock(scan_iter=MagicMock(side_effect=ConnectionError("redis is away"))))
+
+    with pytest.raises(ConnectionError):
+        await kb.adopt_legacy_facts()

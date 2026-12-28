@@ -234,7 +234,7 @@ def _reset_for_tests() -> None:
 
 # `PricingCacheScheduler` and its lifespan wrappers used to live below this
 # line. They moved to `sync_cache_scheduler.py` (#16230) because they are the
-# only thing here that needs `llc.scheduler.base`, which hard-refuses to import
+# only thing here that needs `autobot_shared.poll_loop_scheduler`, which hard-refuses to import
 # below Python 3.11 -- so importing a *price* dragged the LLC poll-loop
 # contract in with it, and every module that reads a price inherited that floor.
 # `services/llm_cost_tracker.py`, `llm_shared/tiered_routing/cost_router.py` and

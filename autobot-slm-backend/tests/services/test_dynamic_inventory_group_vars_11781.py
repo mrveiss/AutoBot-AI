@@ -37,6 +37,7 @@ _STUBS = [
     "services.playbook_output_stream",  # #23144
     "services.process_group",  # #23144
     "services.rollback_target",  # #23144
+    "services.code_tree_lock",  # #14570
     "services.role_settings",  # #23461: the executor merges stored role vars through it
 ]
 

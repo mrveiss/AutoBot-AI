@@ -43,7 +43,7 @@ def _run(coro):
 
 
 def test_wrapper_passes_every_unit_not_just_the_first() -> None:
-    """autobot_shared restarts 6 units — the wrapper must forward all 6, not
+    """autobot_shared restarts 7 units — the wrapper must forward all 7, not
     just _COMPONENT_SERVICES["autobot_shared"][0]."""
     captured = {}
 
@@ -57,7 +57,7 @@ def test_wrapper_passes_every_unit_not_just_the_first() -> None:
     import api.code_sync as cs
 
     assert captured["autobot_shared"] == cs._COMPONENT_SERVICES["autobot_shared"]
-    assert len(captured["autobot_shared"]) == 6
+    assert len(captured["autobot_shared"]) == 7
 
 
 def test_wrapper_passes_the_real_ai_stack_unit_not_just_chromadb() -> None:

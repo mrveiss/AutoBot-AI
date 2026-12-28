@@ -558,6 +558,8 @@
       "riskLevel": "Risk Level",
       "purpose": "Purpose",
       "reasons": "Reasons",
+      "calls": "Calls",
+      "unnamedTool": "(unnamed tool)",
       "interactiveCommand": "Interactive Command",
       "interactiveInfo": "This command may require user input during execution. It will run in an interactive terminal session.",
       "inputRequired": "Input required for",
@@ -3727,7 +3729,9 @@
       "exportBtn": "Export",
       "loadFailed": "Failed to load documents: {error}",
       "listStale": "The list below could not be refreshed and may be out of date.",
-      "listTruncated": "Only the first part of the knowledge base is listed; more entries exist on the server."
+      "listUnread": "The entries could not be read. This does not mean that the knowledge base is empty.",
+      "listTruncated": "Only the first part of the knowledge base is listed; more entries exist on the server.",
+      "categoriesDegraded": "The categories could not be read completely. Some may be missing, and their counts may be wrong."
     },
     "graphView": {
       "title": "Knowledge Graph",
@@ -4276,6 +4280,10 @@
       "uniqueTags": "Unique tags",
       "vectorDbTitle": "Vector db title",
       "vectorDistribution": "Vector distribution",
+      "figuresUnread": "Some figures of the knowledge base could not be read, so the totals and charts are not shown. This does not mean that it is empty.",
+      "entriesUnread": "The entries could not be read, so tags and recent activity are not shown.",
+      "entriesStale": "The entries could not be refreshed. Tags and recent activity may be out of date.",
+      "entriesTruncated": "Only part of the entries was read. Tags and recent activity do not cover all of them.",
       "vectorFramework": "Vector framework",
       "vectorIndexHealth": "Vector index health",
       "vectorNotGenerated": "Vector not generated",
@@ -8099,6 +8107,10 @@
       "abstained": "Abstained",
       "viewLogs": "View Logs",
       "loadError": "Unable to load agent activity right now.",
+      "sessionExpired": "Your session has expired. Sign in again to see agent activity.",
+      "signIn": "Sign in",
+      "serviceUnavailable": "The service is unavailable right now. Trying again…",
+      "offline": "You seem to be offline. Trying again…",
       "noAgents": "No active agents.",
       "statusNotReported": "Status not reported",
       "notReported": "Not reported",
@@ -9300,6 +9312,8 @@
       "tooLarge": "The company details are too large to send. Shorten the mission and try again."
     },
     "ceoChat": {
+      "opening": "Opening this company's chat…",
+      "openFailed": "This company's chat could not be opened. Try again in a moment.",
       "selectCompany": "Select a company to view threads.",
       "sessionTitle": "CEO · {company}"
     },
@@ -9475,7 +9489,7 @@
     },
     "boards": {
       "title": "Boards",
-      "count": "{count} boards",
+      "count": "{count} board | {count} boards",
       "loading": "Loading boards…",
       "empty": "No boards yet",
       "created": "Created {date}",
@@ -9488,7 +9502,25 @@
       "creating": "Creating…",
       "create": "Create Board",
       "loadFailed": "Could not load the boards",
-      "emptyHint": "Create a board to see a project's work items move from backlog to done."
+      "emptyHint": "Create a board to see a project's work items move from backlog to done.",
+      "kinds": "Kanban per project, Sprint per sprint",
+      "newSprint": "New sprint board",
+      "createSprintTitle": "Create sprint board",
+      "sprint": "Sprint",
+      "selectSprint": "Select a sprint…",
+      "loadingSprints": "Loading sprints…",
+      "noSprints": "This project has no open sprint — create one first.",
+      "sprintsFailed": "Could not load the sprints",
+      "projectsFailed": "Could not load the projects",
+      "createFailed": "Could not create the board",
+      "renameFailed": "Could not rename the board",
+      "rename": "Rename board",
+      "nameLabel": "Board name",
+      "actionsFor": "More actions for {name}",
+      "typeKanban": "kanban",
+      "typeSprint": "sprint",
+      "typeKanbanHint": "Kanban: continuous flow with WIP limits, no sprints",
+      "typeSprintHint": "Sprint: time-boxed board for one sprint's committed items"
     },
     "kanban": {
       "title": "Kanban Board",
@@ -11427,6 +11459,8 @@
       "empty": "No speech-to-text providers are available. Configure a provider API key on the server to enable cloud transcription.",
       "activeProvider": "Active provider",
       "selectPlaceholder": "Select a provider…",
+      "localOnly": "Only on this computer (no cloud provider)",
+      "unlistedActive": "{id} is active: audio leaves this computer",
       "optionNotConfigured": "{name} — not configured",
       "saving": "Saving…",
       "notConfigured": "not configured",
@@ -11469,11 +11503,14 @@
         "token_unreadable": "HF_TOKEN is stored but cannot be read. Check the Secrets page.",
         "licence_not_accepted": "The model licence is not accepted for this token. Accept it on huggingface.co.",
         "model_integrity": "The model files do not match their pinned digests; nothing was loaded.",
+        "not_enough_memory": "The server did not have enough free memory to separate the speakers of a recording this long. The text is complete.",
+        "disk_full": "The server did not have enough free disk space to separate the speakers. The text is complete.",
         "error": "See the server logs for the cause."
       },
       "failedTurns": "Speaker turns that could not be transcribed: {count}.",
       "noiseTurns": "Turns dropped as noise only: {count}.",
-      "smallerModel": "The smaller model {model} was used because the configured one could not be."
+      "smallerModel": "The smaller model {model} was used because the configured one could not be.",
+      "languageModelNotInstalled": "The speech model for this language is not installed, so {model} was used."
     },
     "expectedSpeakers": "Expected number of speakers (optional)",
     "overlap": "Overlapping speech",
@@ -11660,7 +11697,6 @@
     "failure": {
       "stopped": "The run stopped without a result. Run it again.",
       "diskFull": "There is not enough free disk space. Free up space, then run it again.",
-      "tooLong": "The recording is too long to decode (about 37 hours at most). Split it into shorter parts and upload them.",
       "decodingStalled": "Decoding the file stopped making progress. Check that the file plays, then run it again.",
       "modelStalled": "Loading the speech model stopped making progress. Check the network, then run it again.",
       "engineHung": "The speech engine is not responding. Ask an administrator to restart it, then run it again.",

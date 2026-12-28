@@ -68,17 +68,15 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "bg-purple-500": 1,
     "bg-purple-500/20": 1,
     "bg-purple-900": 1,
-    "bg-red-100": 9,
+    "bg-red-100": 1,  # #23967 (9 -> 1)
     "bg-red-400/10": 1,
     "bg-red-50": 1,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 3)
     "bg-red-500": 9,
     "bg-red-500/10": 5,
     "bg-red-500/20": 1,
-    "bg-red-500/30": 1,
     "bg-red-600": 3,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4)
     "bg-red-700": 3,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4)
-    "bg-red-900": 2,
-    "bg-red-900/30": 3,
+    "bg-red-900": 1,  # #23967 (2 -> 1)
     "bg-yellow-100": 7,
     "bg-yellow-400": 1,
     "bg-yellow-400/10": 1,
@@ -159,14 +157,10 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "text-purple-600": 4,
     "text-purple-700": 3,
     "text-purple-800": 1,
-    "text-red-200": 2,
-    "text-red-300": 3,
-    "text-red-400": 13,  # #22179 chat stream restyled onto tokens (16 -> 15)
+    "text-red-200": 1,  # #23967 (2 -> 1)
+    "text-red-400": 1,  # #23967 (13 -> 1)
     # #23714: 5 -> 4, the scrape template delete button onto the error token
-    "text-red-500": 4,  # #18243: 7 -> 6; #18819: 9 -> 8, hand-rolled notices moved to the kit BaseAlert
-    "text-red-600": 15,  # #18243: 19 -> 18, composer rewrite; #22179 chat stream restyled onto tokens (21 -> 19)
-    "text-red-700": 5,  # #16253 SystemStatusNotification severities onto theme tokens (6 -> 5)
-    "text-red-800": 3,  # #18243: 5 -> 4, composer rewrite
+    "text-red-800": 1,  # #23967 (3 -> 1)
     "text-yellow-200": 2,
     "text-yellow-300": 1,
     "text-yellow-400": 6,  # #16253 SystemStatusNotification severities onto theme tokens (7 -> 6)

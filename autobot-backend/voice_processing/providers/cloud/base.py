@@ -18,9 +18,12 @@ import logging
 import os
 from abc import abstractmethod
 from typing import List, Optional
+from urllib.parse import urlsplit
 
 import aiohttp
 
+from autobot_shared.env_registry import REGISTRY, env
+from autobot_shared.env_utils import blank_to_none
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from voice_processing.providers import ProviderFailed, ProviderUnavailable, SpeechProvider, TranscriptSegment
@@ -28,6 +31,14 @@ from voice_processing.providers import ProviderFailed, ProviderUnavailable, Spee
 logger = get_logger(__name__)
 
 _DEFAULT_TIMEOUT = aiohttp.ClientTimeout(total=600, connect=30)
+
+
+def service_address(setting: str) -> str:
+    """The address in *setting*, its default when blank; HTTPS only, as the key and the recording go there."""
+    address = blank_to_none(env(setting)) or REGISTRY[setting].default
+    if urlsplit(address).scheme != "https":
+        raise ProviderFailed(f"{setting} must be an https address")
+    return address
 
 
 class CloudSpeechProvider(SpeechProvider):

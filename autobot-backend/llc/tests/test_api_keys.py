@@ -65,7 +65,7 @@ async def test_revoke_key_not_found_raises() -> None:
     session = _make_session(scalar=None)
     svc = ApiKeyService(activity_log=_quiet_log())
     with pytest.raises(KeyError):
-        await svc.revoke_key(session, "agent-001", uuid.uuid4())
+        await svc.revoke_key(session, "agent-001", uuid.uuid4(), company_id="co-001")
 
 
 @pytest.mark.asyncio
@@ -135,7 +135,9 @@ async def test_unaudited_revoke_commits_despite_failing_activity_log() -> None:
     record = _make_key_record()
     session = _make_session(scalar=record)
     log = _failing_log()
-    await ApiKeyService(activity_log=log).revoke_key(session, "agent-001", record.id, audited=False)
+    await ApiKeyService(activity_log=log).revoke_key(
+        session, "agent-001", record.id, audited=False, company_id="company-001"
+    )
     log.record.assert_not_awaited()
     assert record.revoked_at is not None
     session.commit.assert_awaited_once()
@@ -149,6 +151,6 @@ async def test_audited_revoke_still_fails_on_activity_log_fault() -> None:
     session = _make_session(scalar=record)
     with pytest.raises(ActivityRecordError):
         await ApiKeyService(activity_log=_failing_log()).revoke_key(
-            session, "agent-001", record.id, actor_agent_id="agent-001"
+            session, "agent-001", record.id, actor_agent_id="agent-001", company_id="company-001"
         )
     session.commit.assert_not_awaited()

@@ -24,6 +24,8 @@ Expected output (deny fixtures count one error per `// EXPECT-ERROR` line; allow
 * `no-deprecated-design-tokens-allow.test.vue` — **0 errors**
 * `no-apiclient-envelope-misuse-deny.test.ts` — **10 `no-restricted-syntax` errors** (one per `// EXPECT-ERROR` line)
 * `no-apiclient-envelope-misuse-allow.test.ts` — **0 `no-restricted-syntax` errors**
+* `own-keys-only-deny.test.ts` — **4 `no-restricted-syntax` errors** (one per `// EXPECT-ERROR` line)
+* `own-keys-only-allow.test.ts` — **0 `no-restricted-syntax` errors**
 
 ## When to add fixtures here
 
@@ -37,3 +39,4 @@ When introducing a new custom ESLint rule, add a deny + allow fixture pair so fu
 * `no-restricted-syntax`: hardcoded VM-IP rule — `#6784`
 * `vue/no-restricted-static-attribute` + `vue/no-restricted-syntax`: deprecated design tokens — MVA-192
 * `no-restricted-syntax`: ApiClient envelope misuse (`.json()`/`.data` on parsed results) — `#10025`
+* `no-restricted-syntax` + `vue/no-restricted-syntax`: `key in obj` as a check for a known key, in both frontends — `#21933`

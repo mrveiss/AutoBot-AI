@@ -25,6 +25,7 @@ from autobot_shared.logging_manager import get_logger
 from media.audio import pipeline
 from media.audio.model_load import load_model_for_recording
 from media.audio.recording_energy import AudioEnergy, measure_wav_levels
+from media.audio.wav_reader import open_wav
 from media.audio.wav_slices import turn_slice
 from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD, is_silence_hallucination
 
@@ -92,7 +93,7 @@ def _merge_short_tail(pieces: list[tuple[int, int]], shortest: int) -> list[tupl
 def long_recording_spans(wav_path: str) -> list[tuple[float, float]] | None:
     """``(start, end)`` seconds of each piece of a mono 16-bit WAV too long to take whole; None otherwise. BLOCKING."""
     try:
-        with wave.open(wav_path, "rb") as wav:
+        with open_wav(wav_path) as wav:
             plain = wav.getnchannels() == 1 and wav.getsampwidth() == 2
             seconds = wav_duration_seconds(wav, file_bytes=os.path.getsize(wav_path))
     except (wave.Error, EOFError, OSError):
@@ -167,20 +168,18 @@ async def _bounded_piece(
         raise
 
 
-async def _load_model() -> Any | None:
+async def _load_model(language: str = "") -> Any | None:
     """The pinned pipeline for a recorded file, or None when it cannot load or its load stopped moving (#23783).
 
-    The recorded-file model when one is set and fits (#23664), else the live-speech one.
+    The model of *language* (#20110), else the recorded-file one when set and it fits (#23664), else the live one.
     Loading (a first download included) holds the pipeline's load lock, never the inference lock.
     """
     try:
-        pipe, choice = await load_model_for_recording()
+        pipe, choice = await load_model_for_recording(language)
     except pipeline.SpeechModelStalledError:
         return None
     if choice.note:
-        logger.warning(
-            "Recording transcribed with %s instead of the configured model: %s", choice.model_id, choice.note
-        )
+        logger.warning("Recording transcribed with %s, not the wanted model: %s", choice.model_id, choice.note)
     return pipe
 
 
@@ -191,7 +190,7 @@ async def transcribe_in_pieces(
 
     Raises ``asyncio.TimeoutError`` when a piece overruns; no later piece is started then, or after a cancel.
     """
-    pipe = await _load_model()
+    pipe = await _load_model(language)
     if pipe is None:
         return None
     texts, gaps = [], []

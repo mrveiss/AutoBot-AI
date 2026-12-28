@@ -115,7 +115,7 @@ class VoiceProcessor(BaseModalProcessor):
             self._load_models()
 
     def _load_models(self):
-        """Load the Wav2Vec2 model for audio embeddings and command classification.
+        """Load the Wav2Vec2 model for audio embeddings; its text is never used (#23689).
 
         #13034: pinned to an exact, integrity-verified revision instead of the
         mutable default branch -- see autobot_shared/pinned_model_registry.py.
@@ -293,7 +293,6 @@ class VoiceProcessor(BaseModalProcessor):
         return {
             "type": "voice_command",
             "transcribed_text": transcript.text,
-            "wav2vec_transcription": "",
             "command_type": "unknown",  # a recording is not a command, whatever words it holds
             "confidence": 0.9 if transcript.text else 0.0,
             "processing_device": whisper_device(),
@@ -354,12 +353,12 @@ class VoiceProcessor(BaseModalProcessor):
             raise RuntimeError("Voice processing unavailable: the Whisper pipeline could not be loaded.")
         return transcribe_array(pipe, audio_array, sampling_rate, generate_kwargs=WHISPER_GENERATE_KWARGS).text
 
-    def _process_wav2vec_embeddings(self, audio_array: np.ndarray, sampling_rate: int) -> Tuple[Any, str]:
+    def _process_wav2vec_embeddings(self, audio_array: np.ndarray, sampling_rate: int) -> Any:
         """Process audio with Wav2Vec2 for embeddings (Issue #315 - extracted method)"""
         torch = _get_torch()
 
         if not self.wav2vec_model or not self.wav2vec_processor:
-            return None, ""
+            return None
 
         with torch.no_grad():
             wav2vec_inputs = self.wav2vec_processor(
@@ -375,13 +374,10 @@ class VoiceProcessor(BaseModalProcessor):
                 wav2vec_inputs = {k: v.to(self.device) for k, v in wav2vec_inputs.items()}
 
             with torch.autocast(device_type="cuda", dtype=torch.float16, enabled=use_cuda):
-                logits = self.wav2vec_model(**wav2vec_inputs).logits
                 hidden_states = self.wav2vec_model.wav2vec2(**wav2vec_inputs).last_hidden_state
                 audio_embedding = torch.mean(hidden_states, dim=1).cpu().numpy()
-                predicted_ids = torch.argmax(logits, dim=-1)
-                wav2vec_transcription = self.wav2vec_processor.batch_decode(predicted_ids)[0]
 
-            return audio_embedding, wav2vec_transcription
+            return audio_embedding
 
     async def _process_audio(self, input_data: MultiModalInput) -> Dict[str, Any]:
         """Process audio input with GPU-accelerated Whisper and Wav2Vec2 models. Issue #620."""
@@ -401,7 +397,7 @@ class VoiceProcessor(BaseModalProcessor):
             transcribed_text = self._reject_silence_hallucination(transcribed_text, audio_array, sampling_rate)
 
             # Process with Wav2Vec2 for embeddings (Issue #315 - extracted method)
-            audio_embedding, wav2vec_transcription = self._process_wav2vec_embeddings(audio_array, sampling_rate)
+            audio_embedding = self._process_wav2vec_embeddings(audio_array, sampling_rate)
 
             # Determine command type from transcription
             command_type = self._classify_command(transcribed_text)
@@ -413,7 +409,6 @@ class VoiceProcessor(BaseModalProcessor):
             # Build and return result (Issue #620 - extracted method)
             return self._build_voice_result(
                 transcribed_text,
-                wav2vec_transcription,
                 command_type,
                 audio_array,
                 sampling_rate,
@@ -471,7 +466,6 @@ class VoiceProcessor(BaseModalProcessor):
     def _build_voice_result(
         self,
         transcribed_text: str,
-        wav2vec_transcription: str,
         command_type: str,
         audio_array: np.ndarray,
         sampling_rate: int,
@@ -483,7 +477,6 @@ class VoiceProcessor(BaseModalProcessor):
         result = {
             "type": "voice_command",
             "transcribed_text": transcribed_text,
-            "wav2vec_transcription": wav2vec_transcription,
             "command_type": command_type,
             "confidence": 0.9 if transcribed_text else 0.0,
             "processing_device": whisper_device(),

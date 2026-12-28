@@ -62,6 +62,7 @@ from autobot_shared.ai_lines import VERIFIED_USER_KEY
 from autobot_shared.logging_manager import get_logger
 from chat_workflow.llm_handler import _emit_before_tool_execute
 from chat_workflow.tool_dispatch_guards import MCP_BRIDGE_APPROVED_KEY, call_params
+from chat_workflow.typed_values import PLACEHOLDER_REFUSAL, types_placeholder
 from services.mcp_admin_access import record_admin_tool
 from services.mcp_tool_routes import ADMIN_GATED_BRIDGES
 
@@ -88,6 +89,8 @@ async def dispatch_bridge_call(
     accessor the fingerprint uses -- is the dict being dispatched. A call whose ``params`` differ from its
     ``arguments`` was approved as one thing and would run as another, so it gets no grant.
     """
+    if types_placeholder(tool_name, arguments):  # #24000
+        return {"success": False, "result": PLACEHOLDER_REFUSAL, "bridge": None}
     approved = call.get(MCP_BRIDGE_APPROVED_KEY) is True and call_params(call) == arguments
     return await dispatcher.dispatch(
         tool_name, arguments, role=role, person_approved=approved, **caller_identity(ctx, session_id)

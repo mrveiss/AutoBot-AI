@@ -33,7 +33,7 @@ let wrapper: VueWrapper
 
 async function show(boards: Promise<unknown>): Promise<void> {
   get.mockReturnValueOnce(boards)
-  wrapper = mount(BoardsView, { attachTo: document.body, global: { plugins: [i18n] } })
+  wrapper = mount(BoardsView, { attachTo: document.body, global: { plugins: [i18n], stubs: { RouterLink: { props: ['to'], template: '<a><slot /></a>' } } } })
   await flushPromises()
 }
 

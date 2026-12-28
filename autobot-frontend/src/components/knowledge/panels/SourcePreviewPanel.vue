@@ -144,7 +144,9 @@ function startResize(event: MouseEvent): void {
 function handleResize(event: MouseEvent): void {
   if (!isResizing.value) return
 
-  const newWidth = window.innerWidth - event.clientX
+  // The panel sits at the reading end, so its free edge faces the other way in RTL.
+  const rightToLeft = document.documentElement.dir === 'rtl'
+  const newWidth = rightToLeft ? event.clientX : window.innerWidth - event.clientX
   panelWidth.value = Math.max(300, Math.min(800, newWidth))
 }
 
@@ -265,7 +267,7 @@ onUnmounted(() => {
 /* Resize Handle */
 .resize-handle {
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
   top: 0;
   bottom: 0;
   width: 4px;

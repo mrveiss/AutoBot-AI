@@ -42,7 +42,7 @@ const getSecretIcon = (type: string): string => {
 const getActionStyle = (action: SecretSharingNotification['action']): string => {
   return action === 'shared'
     ? 'bg-green-500/10 text-green-400 border-green-500/20'
-    : 'bg-red-500/10 text-red-400 border-red-500/20'
+    : 'bg-red-500/10 text-autobot-error border-red-500/20'
 }
 
 // Visible notifications

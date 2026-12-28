@@ -64,6 +64,17 @@ async def shutdown_code_analysis_pool(report: "_ShutdownReport") -> None:
         report.failed("Code-analysis process pool shutdown", _pool_err)
 
 
+def _transcriber_uploads() -> Awaitable[None]:
+    """The wait for uploads being stored; imported once awaited, so a failure lands in the report."""
+
+    async def _call() -> None:
+        from transcriber.upload_store import finish_uploads
+
+        await finish_uploads()
+
+    return _call()
+
+
 async def stop_state_services(app: FastAPI, report: "_ShutdownReport") -> None:
     """Close the transcriber DB, background LLM sync, memory graph and trigger loops."""
     opening = _cancelled(lambda: [getattr(app.state, "transcriber_open_task", None)])
@@ -72,6 +83,7 @@ async def stop_state_services(app: FastAPI, report: "_ShutdownReport") -> None:
     await report.run("Transcriber store copy record task cancel", recording)
     removing = _cancelled(lambda: [getattr(app.state, "transcriber_removal_task", None)])
     await report.run("Transcriber file removal task cancel", removing)
+    await report.run("Transcriber uploads finish", _transcriber_uploads())
     # GH#9044: Close transcriber DB connection
     transcriber_db = getattr(app.state, "transcriber_db", None)
     if transcriber_db is not None and await report.run("Transcriber DB close", transcriber_db.close()):

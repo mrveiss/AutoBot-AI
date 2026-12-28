@@ -294,8 +294,9 @@ def configure_analytics(app: FastAPI):
     try:
         from api.analytics_controller import analytics_controller
         from middleware.analytics_middleware import AnalyticsMiddleware
+        from project_state_tracker import track_api_request
 
-        app.add_middleware(AnalyticsMiddleware, analytics_controller=analytics_controller)
+        app.add_middleware(AnalyticsMiddleware, analytics_controller=analytics_controller, count_call=track_api_request)
         logger.info("Analytics middleware enabled (honours the telemetry opt-out)")
     except ImportError as e:
         logger.warning("Analytics middleware not available: %s", e)

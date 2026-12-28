@@ -1071,7 +1071,7 @@ class PermissionMode(str, Enum):
     - ACCEPT_EDITS: Auto-approve file edit operations for session
     - PLAN: Read-only mode - no modifications allowed
     - DONT_ASK: Auto-approve all commands (ADMIN ONLY - dangerous)
-    - BYPASS: Skip all security checks (ADMIN ONLY - very dangerous)
+    - BYPASS: Skip every question; deny rules still refuse (ADMIN ONLY)
     """
 
     DEFAULT = "default"
@@ -1142,9 +1142,9 @@ class PermissionConfig(RedactedSettings):
 
     # Permission rules file path (relative to project root)
     rules_file: str = Field(
-        default="config/permission_rules.yaml",
+        default="",
         alias="AUTOBOT_PERMISSION_RULES_FILE",
-        description="Path to permission rules YAML file",
+        description="Extra permission rules YAML file, added to the base ruleset",
     )
 
     # Admin-only modes - users without admin role cannot use these
@@ -1792,7 +1792,6 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     nous_api_base_url: str = Field(default="", alias="NOUS_API_BASE_URL")
     nous_api_key: str = Field(default="", alias="NOUS_API_KEY")
     nous_default_model: str = Field(default="", alias="NOUS_DEFAULT_MODEL")
-    ollama_url: str = Field(default="", alias="OLLAMA_URL")  # GH#7105
     openai_api_base_url: str = Field(default="", alias="OPENAI_API_BASE_URL")
     openrouter_api_base_url: str = Field(default="", alias="OPENROUTER_API_BASE_URL")
     openrouter_api_key: str = Field(default="", alias="OPENROUTER_API_KEY")

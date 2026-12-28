@@ -10,7 +10,6 @@ ancestry and its KB context by supplying the item UUID.
 """
 
 import uuid
-from typing import Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -61,11 +60,11 @@ def _make_app(caller_org_id: str, item: MagicMock):
     app.dependency_overrides[get_current_user] = _fake_user
     app.dependency_overrides[require_org_context] = _fake_tenant
 
-    async def _scoped_get(_session, work_item_id, *, company_id: Optional[str] = None):
+    async def _scoped_get(_session, work_item_id, *, company_id: str):
         """Stand in for the DB: the row is only visible under its own company."""
         if str(work_item_id) != str(item.id):
             return None
-        if company_id is not None and str(company_id) != item.company_id:
+        if str(company_id) != item.company_id:
             return None
         return item
 

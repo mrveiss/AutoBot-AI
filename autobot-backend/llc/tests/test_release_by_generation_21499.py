@@ -50,7 +50,7 @@ def _session(item) -> MagicMock:
 async def _release(item, run_id, deferred: list):
     service = wis.WorkItemService(activity_log=MagicMock(record=AsyncMock()))
     with patch.object(own_task, "defer_until_commit", new=lambda _s, cb, _d, **_k: deferred.append(cb)):
-        return await service.release(_session(item), str(_ITEM_ID), _AGENT, run_id=run_id)
+        return await service.release(_session(item), str(_ITEM_ID), _AGENT, run_id=run_id, company_id=str(_ORG))
 
 
 async def test_a_release_naming_an_earlier_generation_is_refused_and_leaves_the_row_and_fence():

@@ -1134,20 +1134,7 @@ async def list_directory_mcp(
         raise_invalid_input("path", f"not a directory: {request.path}")
 
     try:
-        dir_contents = await run_in_file_executor(os.listdir, safe_path)
-
-        # Check all entries in parallel - eliminates N+1 sequential I/O
-        # Issue #718: Use dedicated file I/O executor
-        full_paths = [os.path.join(safe_path, name) for name in dir_contents]
-        is_dir_checks = await asyncio.gather(*[run_in_file_executor(os.path.isdir, fp) for fp in full_paths])
-
-        entries = []
-        for name, entry_is_dir in zip(dir_contents, is_dir_checks):
-            prefix = "[DIR]" if entry_is_dir else "[FILE]"
-            entries.append(f"{prefix} {name}")
-
-        entries.sort()
-
+        entries = await run_in_file_executor(_prefixed_entries, safe_path)
         return {
             "success": True,
             "path": request.path,
@@ -1156,6 +1143,12 @@ async def list_directory_mcp(
         }
     except Exception:
         raise_internal_error("Error listing directory")
+
+
+def _prefixed_entries(directory: str) -> List[str]:
+    """What *directory* holds, sorted, each name behind ``[DIR]`` or ``[FILE]``; a link that leads nowhere is a file."""
+    found = [(name, os.path.isdir(os.path.join(directory, name))) for name in os.listdir(directory)]
+    return sorted(f"{'[DIR]' if is_dir else '[FILE]'} {name}" for name, is_dir in found)
 
 
 async def _validate_directory_path(path: str) -> str:
@@ -1516,27 +1509,32 @@ async def list_resources_mcp(
     resources = []
 
     for allowed_dir in ALLOWED_DIRECTORIES:
-        # Check if directory exists
-        dir_exists = await run_in_file_executor(os.path.exists, allowed_dir)
-        if dir_exists:
-            is_dir = await run_in_file_executor(os.path.isdir, allowed_dir)
-            if is_dir:
-                # Create resource for directory
-                dir_name = os.path.basename(allowed_dir.rstrip("/")) or "root"
-                resources.append(
-                    {
-                        "uri": f"file://{allowed_dir}",
-                        "name": dir_name,
-                        "description": f"Directory: {allowed_dir}",
-                        "mime_type": "inode/directory",
-                    }
-                )
+        # is_path_allowed is the read route's own check: nothing is offered that it refuses
+        if is_path_allowed(allowed_dir) and await run_in_file_executor(os.path.isdir, allowed_dir):
+            resources.append(
+                {
+                    "uri": f"file://{allowed_dir}",
+                    "name": os.path.basename(allowed_dir.rstrip("/")) or "root",
+                    "description": f"Directory: {allowed_dir}",
+                    "mime_type": "inode/directory",
+                }
+            )
 
     return {
         "success": True,
         "resources": resources,
         "total": len(resources),
     }
+
+
+async def _directory_as_resource(uri: str, directory: str) -> Metadata:
+    """The answer of the read route for a directory: its entries, one on a line."""
+    try:
+        content = "\n".join(await run_in_file_executor(_prefixed_entries, directory))
+    except OSError:
+        raise_internal_error("Failed to read resource")
+    size = len(content.encode("utf-8", errors="replace"))
+    return {"success": True, "uri": uri, "content": content, "mime_type": "inode/directory", "size_bytes": size}
 
 
 @router.post("/mcp/resources/read", response_model=FilesystemResourceReadResponse)
@@ -1556,8 +1554,7 @@ async def read_resource_mcp(
     Issue #744: Requires admin authentication.
 
     Supports file:// URI scheme for accessing filesystem paths.
-    The URI is converted to a filesystem path and validated against
-    allowed directories before reading.
+    The path is validated against the allowed directories. A directory is answered as a list of its entries (#23956).
     """
     # Parse file:// URI
     if not request.uri.startswith("file://"):
@@ -1573,6 +1570,9 @@ async def read_resource_mcp(
     path_exists = await run_in_file_executor(os.path.exists, safe_path)
     if not path_exists:
         raise_not_found("Resource", request.uri)
+
+    if await run_in_file_executor(os.path.isdir, safe_path):
+        return await _directory_as_resource(request.uri, safe_path)
 
     # Check if it's a file
     is_file = await run_in_file_executor(os.path.isfile, safe_path)

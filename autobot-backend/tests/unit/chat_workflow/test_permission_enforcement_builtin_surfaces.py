@@ -241,7 +241,7 @@ class TestLLCToolDenial:
     @pytest.mark.asyncio
     async def test_a_role_lacking_workflow_create_is_denied(self):
         handler = _handler()
-        with patch("chat_workflow.tool_handler.dispatch_llc_tool", AsyncMock()) as mock_dispatch:
+        with patch("llc.agent_tools.dispatch_llc_tool", AsyncMock()) as mock_dispatch:
             messages = [
                 msg
                 async for msg in handler._handle_llc_tool(
@@ -257,7 +257,7 @@ class TestLLCToolDenial:
     @pytest.mark.asyncio
     async def test_an_unauthenticated_caller_is_denied(self):
         handler = _handler()
-        with patch("chat_workflow.tool_handler.dispatch_llc_tool", AsyncMock()) as mock_dispatch:
+        with patch("llc.agent_tools.dispatch_llc_tool", AsyncMock()) as mock_dispatch:
             async for _msg in handler._handle_llc_tool(
                 "create_task", self._tool_call(), [], None, session_id="sess-1", role=None
             ):
@@ -271,7 +271,7 @@ class TestLLCToolDenial:
         discriminates rather than always denying."""
         handler = _handler()
         with patch(
-            "chat_workflow.tool_handler.dispatch_llc_tool",
+            "llc.agent_tools.dispatch_llc_tool",
             AsyncMock(return_value={"status": "success", "entity_type": "work_item", "entity_id": "wi-1"}),
         ) as mock_dispatch:
             async for _msg in handler._handle_llc_tool(

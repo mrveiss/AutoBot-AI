@@ -283,6 +283,7 @@ class MCPDispatcher:
             Dict with keys: success (bool), result (str | dict), bridge (str | None).
         """
         from chat_workflow.cot_events import emit_tool_call, emit_tool_result
+        from chat_workflow.typed_values import scrub_result
 
         await self._ensure_cache_fresh()
 
@@ -309,7 +310,6 @@ class MCPDispatcher:
         bridge = tool.get("bridge", "unknown")
         endpoint = tool.get("endpoint", "")
 
-        # Issue #3232: emit CoT events around bridge call.
         _cot_start = emit_tool_call(tool_name, arguments, session_id=session_id)
         call = partial(
             self._call_bridge,
@@ -323,6 +323,7 @@ class MCPDispatcher:
             person_approved=person_approved,
         )
         result = await (recorded_call(user_id, tool_name, admin_bridge, session_id, call) if admin_bridge else call())
+        result = scrub_result(tool_name, arguments, result)  # #24000: a result may repeat a typed password
         emit_tool_result(
             tool_name,
             result.get("result", ""),

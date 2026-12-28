@@ -67,7 +67,7 @@
           - "Provisioning Complete"
           - "========================================"
           - "Host: {{ inventory_hostname }}"
-          - "Roles Applied: {{ ansible_facts['play_role_names'] | join(', ') }}"
+          - "Roles Applied: {{ ansible_play_role_names | join(', ') }}"
           - "Status: Ready for deployment"
           - ""
           - "Next Steps:"

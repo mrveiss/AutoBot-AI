@@ -142,6 +142,8 @@ def sanitize_update_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
 def merge_update_metadata(current: Dict[str, Any], update: Dict[str, Any] | None, *, touch: bool = True) -> None:
     """Merge a caller's already-sanitized *update* into the stored *current* metadata in place; stamp ``updated_at``.
 
+    A merge, not a replacement: a stored key that *update* does not name keeps its value, so an edit of the title
+    leaves a fact's connector or Claude-memory provenance, and its retention exemption, in place (#22348).
     The caller runs ``sanitize_update_metadata`` first (``update_fact`` does: #13708 round 4, #19517).
     ``touch=False`` skips the stamp: ``updated_at`` is how a user edit protects a fact from sync replacement,
     so a machine-owned flag must not set it (#22384).

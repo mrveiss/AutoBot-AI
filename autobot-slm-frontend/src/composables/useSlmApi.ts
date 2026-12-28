@@ -601,7 +601,7 @@ export function useSlmApi() {
     deploy = false
   ): Promise<TLSRenewResponse> {
     const response = await client.post<TLSRenewResponse>(
-      `/tls/credentials/${credentialId}/renew?deploy=${deploy}`
+      `/tls/credentials/${credentialId}/renew?deploy=${deploy}`, undefined, { timeout: REMOTE_EXEC_TIMEOUT_MS }
     )
     return response.data
   }
@@ -612,7 +612,7 @@ export function useSlmApi() {
     deactivateOld = true
   ): Promise<TLSRotateResponse> {
     const response = await client.post<TLSRotateResponse>(
-      `/tls/credentials/${credentialId}/rotate?deploy=${deploy}&deactivate_old=${deactivateOld}`
+      `/tls/credentials/${credentialId}/rotate?deploy=${deploy}&deactivate_old=${deactivateOld}`, undefined, { timeout: REMOTE_EXEC_TIMEOUT_MS }
     )
     return response.data
   }
@@ -622,7 +622,7 @@ export function useSlmApi() {
     deploy = false
   ): Promise<TLSBulkRenewResponse> {
     const response = await client.post<TLSBulkRenewResponse>(
-      `/tls/bulk-renew?days=${days}&deploy=${deploy}`
+      `/tls/bulk-renew?days=${days}&deploy=${deploy}`, undefined, { timeout: REMOTE_EXEC_TIMEOUT_MS }
     )
     return response.data
   }

@@ -126,6 +126,7 @@ the new root key in the body (it proves which rotation, and is never echoed: a 4
 - Both routes take the JSON body `{"new_root_key": "<the new root key>"}`; any other field name is answered 422.
 - `POST /api/secrets/vault/rotation/finish` once every worker runs the new key: removes the write block (audited as
   `rotation-finish`). Answers 409 when an entry is still sealed under another key, 404 when no rotation is marked.
+  A 409 does not name the entries; the SLM backend's log does, in its "Secret request refused" line (#21900).
 - `POST /api/secrets/vault/rotation/abort` lifts the write block (audited as `rotation-abort`) only for a marked
   rotation in which no entry was ever re-wrapped. The block is marked by the first re-wrap itself, so through the
   supported workflow abort answers 404 before it (nothing is marked, so nothing blocks writes) and 409 after it (an

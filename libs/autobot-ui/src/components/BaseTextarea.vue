@@ -98,7 +98,7 @@ defineExpose({ focus: () => textareaRef.value?.focus(), blur: () => textareaRef.
   cursor: not-allowed;
 }
 [data-slot="textarea"][aria-invalid="true"] {
-  border-color: var(--aui-color-error);
+  border-color: var(--aui-color-error-border);
   border-width: 2px;
 }
 @media (prefers-reduced-motion: reduce) {

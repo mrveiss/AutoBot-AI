@@ -54,6 +54,8 @@ from pydantic import BaseModel, ValidationError  # noqa: E402
 from autobot_shared.async_compat import run_or_schedule  # noqa: E402
 from autobot_shared.auth.jwt_core import JWTDecodeError, JWTExpiredError  # noqa: E402
 from autobot_shared.logging_manager import get_logger, setup_logging  # noqa: E402
+from autobot_shared.security.failure_description import describe_failure  # noqa: E402
+from autobot_shared.security.redaction import safe_log_text  # noqa: E402
 from autobot_shared.ssot_config import config  # noqa: E402
 from services.mcp_isolation_config import (  # noqa: E402
     RESULT_TOO_LARGE_CODE,
@@ -221,7 +223,7 @@ async def _handle_request(bridge: Any, req: Dict[str, Any]) -> Dict[str, Any]:
     try:
         await _validate_run_jwt_param(params)
     except PermissionError as exc:
-        logger.warning("worker: JWT auth rejected: %s", exc)
+        logger.warning("worker: JWT auth rejected: %s", safe_log_text(exc))
         return _error(req_id, -32001, "run_jwt: the call's token was not accepted")
 
     # #22474: what the main process verified in this call's token; rebound every call, so none outlives its own
@@ -233,12 +235,12 @@ async def _handle_request(bridge: Any, req: Dict[str, Any]) -> Dict[str, Any]:
         return {"jsonrpc": _JSONRPC, "id": req_id, "result": result}
     except ToolArgumentsError as exc:
         return _error(req_id, -32602, str(exc))
-    except HTTPException as exc:  # the handler's own refusal: its detail stays in the log
-        logger.info("worker: tool %s refused with %s: %s", tool, exc.status_code, exc.detail)
-        fixed = exc.detail == WRITE_REFUSAL  # a fixed public text; any other detail stays in the log
+    except HTTPException as exc:  # the handler's own refusal: neither the caller nor the log gets its detail
+        logger.info("worker: tool %s refused with %s: %s", tool, exc.status_code, describe_failure(exc))
+        fixed = exc.detail == WRITE_REFUSAL  # a fixed public text, the only detail that is passed on
         return _error(req_id, -32000, WRITE_REFUSAL if fixed else f"{tool}: refused with status {exc.status_code}")
-    except Exception:
-        logger.exception("worker: tool %s raised", tool)
+    except Exception as exc:
+        logger.error("worker: tool %s raised %s", tool, describe_failure(exc))
         return _error(req_id, -32000, f"{tool}: the tool failed")
 
 

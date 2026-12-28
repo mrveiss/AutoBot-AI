@@ -28,8 +28,10 @@ from fastapi import APIRouter, Depends, Request
 
 from api.schemas_knowledge import SearchRequest
 from auth_middleware import get_current_user
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.partial_search import settle_search
 from constants.threshold_constants import CategoryDefaults
 from knowledge.root_read import admin_read_audit
 from knowledge.schemas import KnowledgeSearchResponse
@@ -105,17 +107,6 @@ def _build_search_response(
 
     Issue #281: Extracted helper to reduce repetition in search_knowledge.
     Consolidates 4 similar return blocks into one reusable helper.
-
-    Args:
-        results: Search results list
-        query: Original search query
-        mode: Search mode used
-        kb_implementation: Knowledge base class name
-        message: Optional status message
-        rag_applied: Whether RAG enhancement was applied
-        rag_analysis: RAG analysis data if enhanced
-        reranking_applied: Whether reranking was applied
-        reranking_method: Method used for reranking
 
     Returns:
         Standardized response dictionary
@@ -364,8 +355,7 @@ async def _search_with_all_queries(
 
     #16665: results are filtered to what *user_id* may see before returning.
     """
-    all_results = []
-    seen_content = set()
+    all_results, seen_content, failure = [], set(), None
 
     for search_query in reformulated_queries:
         try:
@@ -386,7 +376,9 @@ async def _search_with_all_queries(
 
         except Exception as e:
             logger.error("Search failed for query '%s': %s", search_query, e)
+            failure = SearchFailedError("knowledge search failed")
 
+    all_results = settle_search(all_results, failure)  # #22373: every query failing is not "no results"
     all_results = await _readable_fresh(all_results, kb_to_use, user_id, user_org_id, user_group_ids, is_admin)
     return all_results[:search_limit]
 

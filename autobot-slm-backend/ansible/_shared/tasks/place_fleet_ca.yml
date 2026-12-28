@@ -1,0 +1,102 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Shared: the fleet CA's certificate on a node, once every node has a certificate from it (#23858).
+#
+# The backend, the frontend's proxy and Alertmanager verify other nodes as soon as ca-cert.pem is in the
+# node's certificate directory. A node without a certificate from the CA would then be refused by all
+# others, so the SLM manager keeps a copy of the certificate each node uses, and the CA goes out only when
+# all of them verify. Updates often run for one node; each node gets the CA in its own update.
+#
+# A failure here does not fail the run: the node keeps working as before and `node_ca_report` says why.
+#
+# Inputs: node_cert_dir; node_cert_names_rows, the inventory names that share this machine; and
+# fleet_ca_rows, the inventory names of all nodes. Empty: only the record is written.
+#
+# Discoverable: grep -rn "place_fleet_ca.yml" lists all consumers.
+
+- name: "Fleet CA | Give it to this node when every node can be verified"
+  vars:
+    node_cert_ca_dir: "{{ autobot_fleet_ca_dir | default('/etc/autobot/ca') }}"
+    fleet_ca_waiting: >-
+      {{ _fleet_ca_waiting.stdout_lines | default([]) | select('match', '^(ready|waiting for )') | first | default('') }}
+    fleet_ca_trust: >-
+      {{ _fleet_ca_trust.stdout_lines | default([]) | select('match', '^(trusted|skip) ') | first | default('') }}
+  block:
+    - name: "Fleet CA | Look for the node's certificate"
+      ansible.builtin.stat:
+        path: "{{ node_cert_dir }}/server-cert.pem"
+        follow: true
+      register: _node_cert_in_use
+      become: true
+
+    - name: "Fleet CA | Read it"
+      ansible.builtin.slurp:
+        src: "{{ node_cert_dir }}/server-cert.pem"
+      register: _node_cert_pem
+      become: true
+      when: _node_cert_in_use.stat.exists
+
+    - name: "Fleet CA | Record it on the SLM manager"
+      ansible.builtin.script: ../files/node_cert.sh record
+      environment:
+        NODE_CERT_CA_DIR: "{{ node_cert_ca_dir }}"
+        NODE_CERT_ROWS: "{{ node_cert_names_rows | map('urlencode') | map('replace', '/', '%2F') | join(',') }}"
+        NODE_CERT_NEW: "{{ _node_cert_pem.content | default('') | b64decode }}"
+      changed_when: false
+      delegate_to: "{{ slm_manager_inventory_host }}"
+      become: true
+
+    - name: "Fleet CA | Ask which nodes have no certificate from it yet"
+      ansible.builtin.script: ../files/node_cert.sh waiting
+      environment:
+        NODE_CERT_CA_DIR: "{{ node_cert_ca_dir }}"
+        # name=address: the certificate must also be valid for the address in the inventory now.
+        NODE_CERT_ROWS: >-
+          {% for row in fleet_ca_rows -%}
+          {{ row | urlencode | replace('/', '%2F') -}}
+          {{ ('=' ~ hostvars[row].ansible_host) if row in hostvars and hostvars[row].ansible_host is defined else '' -}}
+          {{ '' if loop.last else ',' -}}
+          {% endfor %}
+      register: _fleet_ca_waiting
+      changed_when: false
+      delegate_to: "{{ slm_manager_inventory_host }}"
+      become: true
+      when: fleet_ca_rows | length > 0
+
+    - name: "Fleet CA | Read the CA certificate"
+      ansible.builtin.slurp:
+        src: "{{ node_cert_ca_dir }}/ca-cert.pem"
+      register: _fleet_ca
+      delegate_to: "{{ slm_manager_inventory_host }}"
+      become: true
+      when: fleet_ca_waiting == 'ready'
+
+    - name: "Fleet CA | Put it on this node"
+      ansible.builtin.script: ../files/node_cert.sh trust
+      environment:
+        NODE_CERT_DIR: "{{ node_cert_dir }}"
+        NODE_CERT_CA: "{{ _fleet_ca.content | default('') | b64decode }}"
+      register: _fleet_ca_trust
+      changed_when: "'trusted now' in _fleet_ca_trust.stdout | default('')"
+      become: true
+      when: fleet_ca_waiting == 'ready'
+
+    - name: "Fleet CA | Report what was done"
+      ansible.builtin.set_fact:
+        node_ca_report: >-
+          {{ inventory_hostname }}: {{ (fleet_ca_trust or fleet_ca_waiting) | urldecode | regex_replace('^skip', 'not placed,') }}
+      when: fleet_ca_rows | length > 0
+  rescue:
+    - name: "Fleet CA | Report that it was not placed"
+      ansible.builtin.set_fact:
+        node_ca_report: >-
+          {{ inventory_hostname }}: NOT PLACED:
+          {{ ansible_failed_result.stdout_lines | default([]) | select('match', '^failed: ') | first
+             | default(ansible_failed_result.msg | default('no reason given', true)) }}
+
+    - name: "Fleet CA | Say so now"
+      ansible.builtin.debug:
+        msg: "{{ node_ca_report }}"

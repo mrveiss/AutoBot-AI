@@ -178,10 +178,10 @@ export function makeAxiosCompatClient(opts: AxiosCompatClientOptions = {}): Axio
     get: <T = unknown>(endpoint: string, config?: AxiosCompatConfig) =>
       req<T>('GET', wp(endpoint, config?.params), undefined, config?.timeout),
     post: <T = unknown>(endpoint: string, body?: unknown, config?: AxiosCompatConfig) =>
-      req<T>('POST', wp(endpoint, config?.params), body ?? undefined),
+      req<T>('POST', wp(endpoint, config?.params), body ?? undefined, config?.timeout),
     put: <T = unknown>(endpoint: string, body?: unknown) => req<T>('PUT', endpoint, body),
     patch: <T = unknown>(endpoint: string, body?: unknown) => req<T>('PATCH', endpoint, body),
     delete: <T = unknown>(endpoint: string, config?: AxiosCompatConfig) =>
-      req<T>('DELETE', wp(endpoint, config?.params)),
+      req<T>('DELETE', wp(endpoint, config?.params), undefined, config?.timeout),
   }
 }

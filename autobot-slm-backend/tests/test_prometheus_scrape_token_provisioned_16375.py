@@ -59,6 +59,8 @@ def _render_prometheus(**overrides) -> str:
         "redis_host": "db-node",
         "prometheus_scrape_token": _TOKEN,
         "prometheus_scrape_token_file": "/etc/prometheus/autobot-scrape-token",
+        "prometheus_backend_ca_file": "/etc/prometheus/autobot-ca.pem",
+        "_prometheus_backend_ca": {"stat": {"exists": True}},
     }
     context.update(overrides)
     return _env().from_string((_MON / "templates" / "prometheus.yml.j2").read_text(encoding="utf-8")).render(**context)
@@ -73,6 +75,23 @@ def test_the_backend_job_names_the_token_file_and_never_the_token(loopback: bool
     text = _render_prometheus(_backend_metrics_on_loopback=loopback, _backend_scrape_token_present=True)
     assert _backend_job(text)["bearer_token_file"] == "/etc/prometheus/autobot-scrape-token"
     assert _TOKEN not in text
+
+
+def test_a_backend_elsewhere_is_verified_and_gets_no_token_without_a_ca() -> None:
+    def job(ca: bool) -> dict:
+        present = {"stat": {"exists": ca}}
+        return _backend_job(_render_prometheus(_backend_scrape_token_present=True, _prometheus_backend_ca=present))
+
+    assert job(True)["tls_config"] == {"ca_file": "/etc/prometheus/autobot-ca.pem"}
+    assert "bearer_token_file" in job(True)
+    assert "tls_config" not in job(False) and "bearer_token_file" not in job(False)
+
+
+def test_the_ca_is_in_place_before_the_config_names_it() -> None:
+    names = [t.get("name", "") for t in _config_tasks()]
+    copy = next(i for i, t in enumerate(_config_tasks()) if t.get("ansible.builtin.include_tasks") == "backend_ca.yml")
+    stat = next(i for i, t in enumerate(_config_tasks()) if t.get("register") == "_prometheus_backend_ca")
+    assert copy < stat < names.index("Create Prometheus config")
 
 
 def test_no_token_file_renders_no_bearer_token_file() -> None:

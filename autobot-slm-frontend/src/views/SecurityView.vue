@@ -27,6 +27,9 @@ import TlsCertificateTable from './security/TlsCertificateTable.vue'
 import TlsSettingsTab from './security/TlsSettingsTab.vue'
 import { useTlsSettings } from './security/useTlsSettings'
 import { useI18n } from 'vue-i18n'
+import { useCertificateRenewal } from '@/composables/useCertificateRenewal'
+import { securityEventText } from '@/utils/securityEventText'
+import { isKnownSeverity, severityDot } from '@/utils/securitySeverity'
 import type {
   SecurityEventResponse,
   SecurityOverviewResponse,
@@ -35,7 +38,7 @@ import type {
   SecurityPolicyResponse,
 } from '@/types/slm'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const { showToast } = useToast()
 const logger = createLogger('SecurityView')
 const slmApi = useSlmApi()
@@ -162,15 +165,8 @@ const {
   enableOnSelected: enableTlsOnSelectedServices,
 } = useTlsSettings()
 
-const severityColors: Record<string, string> = {
-  low: 'bg-autobot-primary',
-  medium: 'bg-autobot-dot-warn',
-  high: 'bg-autobot-primary',
-  critical: 'bg-autobot-dot-bad',
-}
-
 // A known severity reads in the UI language in labels; an unknown one shows as sent.
-const severityName = (severity: string) => (severity in severityColors ? t(`securityView.${severity}`) : severity)
+const severityName = (severity: string) => (isKnownSeverity(severity) ? t(`securityView.${severity}`) : severity)
 
 // API calls
 async function fetchOverview() {
@@ -309,66 +305,10 @@ async function toggleTlsCertificateActive(credentialId: string, currentlyActive:
   }
 }
 
-const renewingCredentialId = ref<string | null>(null)
-const rotatingCredentialId = ref<string | null>(null)
-const bulkRenewing = ref(false)
-
-async function renewTlsCertificate(credentialId: string) {
-  if (!confirm(t('securityView.renewThisCertificateThisWillGenerateA'))) {
-    return
-  }
-
-  renewingCredentialId.value = credentialId
-  try {
-    const result = await slmApi.renewTlsCertificate(credentialId, true)
-    await fetchTlsEndpoints()
-    logger.info('TLS certificate renewed:', result)
-    showToast(t('securityView.certificateRenewed', { expiry: result.expires_at || t('securityView.unknownExpiry') }), 'success')
-  } catch (err) {
-    logger.error('Failed to renew TLS certificate:', err)
-    showToast(t('securityView.failedToRenewCertificate'), 'error')
-  } finally {
-    renewingCredentialId.value = null
-  }
-}
-
-async function rotateTlsCertificate(credentialId: string) {
-  if (!confirm(t('securityView.rotateThisCertificateThisWillGenerateA'))) {
-    return
-  }
-
-  rotatingCredentialId.value = credentialId
-  try {
-    const result = await slmApi.rotateTlsCertificate(credentialId, true, true)
-    await fetchTlsEndpoints()
-    logger.info('TLS certificate rotated:', result)
-    showToast(t('securityView.certificateRotated', { expiry: result.expires_at || t('securityView.unknownExpiry') }), 'success')
-  } catch (err) {
-    logger.error('Failed to rotate TLS certificate:', err)
-    showToast(t('securityView.failedToRotateCertificate'), 'error')
-  } finally {
-    rotatingCredentialId.value = null
-  }
-}
-
-async function bulkRenewExpiring() {
-  if (!confirm(t('securityView.renewAllCertificatesExpiringWithin30Days'))) {
-    return
-  }
-
-  bulkRenewing.value = true
-  try {
-    const result = await slmApi.bulkRenewExpiringCertificates(30, true)
-    await fetchTlsEndpoints()
-    logger.info('Bulk renewal completed:', result)
-    showToast(t('securityView.bulkRenewalCompleteRenewedFailed', { renewed: result.renewed, failed: result.failed }), 'warning')
-  } catch (err) {
-    logger.error('Failed to bulk renew certificates:', err)
-    showToast(t('securityView.failedToBulkRenewCertificates'), 'error')
-  } finally {
-    bulkRenewing.value = false
-  }
-}
+const {
+  renewingCredentialId, rotatingCredentialId, bulkRenewing,
+  renewTlsCertificate, rotateTlsCertificate, bulkRenewExpiring,
+} = useCertificateRenewal(slmApi, fetchTlsEndpoints)
 
 function openUploadModal() {
   uploadForm.value = { name: '', ca_cert: '', server_cert: '', server_key: '' }
@@ -397,6 +337,17 @@ async function uploadTlsCertificate() {
   }
 }
 
+function eventText(event: SecurityEvent, part: 'title' | 'description'): string {
+  return securityEventText(event, part, t, te)
+}
+
+/** Who caused the event, as far as it is known, followed by *more*. */
+function eventSource(event: SecurityEvent, more = ''): string {
+  const user = event.source_user && t('securityView.eventUser', { user: event.source_user })
+  const address = event.source_ip && t('securityView.eventAddress', { address: event.source_ip })
+  return [user, address, more].filter(Boolean).join(' | ')
+}
+
 async function acknowledgeEvent(eventId: string) {
   try {
     await slmApi.acknowledgeSecurityEvent(eventId)
@@ -409,7 +360,7 @@ async function acknowledgeEvent(eventId: string) {
 }
 
 async function resolveEvent(eventId: string) {
-  const notes = prompt('Enter resolution notes:')
+  const notes = prompt(t('securityView.enterResolutionNotes'))
   if (!notes) return
 
   try {
@@ -496,7 +447,7 @@ const scoreColor = computed(() => {
 
     <!-- Error Alert -->
     <div v-if="error" class="mb-4 p-4 bg-autobot-error-bg border border-autobot-error-light rounded-lg" role="alert">
-      <p class="text-autobot-error-hover">{{ error }}</p>
+      <p class="text-autobot-error">{{ error }}</p>
     </div>
 
     <!-- Tab Navigation -->
@@ -571,15 +522,14 @@ const scoreColor = computed(() => {
             >
               <div class="flex items-center gap-3">
                 <div
-                  :class="['w-2 h-2 rounded-full', severityColors[event.severity] || 'bg-autobot-text-tertiary']"
+                  :class="['w-2 h-2 rounded-full', severityDot(event.severity)]"
                   role="img"
                   :aria-label="$t('securityView.severityLabel', { severity: severityName(event.severity) })"
                 ></div>
                 <div>
-                  <div class="text-sm font-medium text-autobot-text-primary">{{ event.title }}</div>
+                  <div class="text-sm font-medium text-autobot-text-primary">{{ eventText(event, 'title') }}</div>
                   <div class="text-xs text-autobot-text-tertiary">
-                    {{ event.source_user ? `User: ${event.source_user}` : '' }}
-                    {{ event.source_ip ? ` | IP: ${event.source_ip}` : '' }}
+                    {{ eventSource(event) }}
                   </div>
                 </div>
               </div>
@@ -637,7 +587,7 @@ const scoreColor = computed(() => {
           :disabled="bulkRenewing"
           class="btn btn-secondary"
         >
-          {{ bulkRenewing ? $t('securityView.renewing') : `Renew Expiring (${tlsExpiringSoon})` }}
+          {{ bulkRenewing ? $t('securityView.renewing') : $t('securityView.renewExpiring', { count: tlsExpiringSoon }) }}
         </button>
         <button
           @click="openUploadModal"
@@ -757,17 +707,15 @@ const scoreColor = computed(() => {
             <div class="flex items-start justify-between">
               <div class="flex items-start gap-3">
                 <div
-                  :class="['w-3 h-3 mt-1 rounded-full', severityColors[event.severity]]"
+                  :class="['w-3 h-3 mt-1 rounded-full', severityDot(event.severity)]"
                   role="img"
                   :aria-label="$t('securityView.severityLabel', { severity: severityName(event.severity) })"
                 ></div>
                 <div>
-                  <div class="font-medium text-autobot-text-primary">{{ event.title }}</div>
-                  <div class="text-sm text-autobot-text-tertiary mt-1">{{ event.description || $t('securityView.noDescription') }}</div>
+                  <div class="font-medium text-autobot-text-primary">{{ eventText(event, 'title') }}</div>
+                  <div class="text-sm text-autobot-text-tertiary mt-1">{{ eventText(event, 'description') || $t('securityView.noDescription') }}</div>
                   <div class="text-xs text-autobot-text-tertiary mt-2">
-                    {{ event.source_ip ? `IP: ${event.source_ip}` : '' }}
-                    {{ event.source_user ? ` | User: ${event.source_user}` : '' }}
-                    | {{ formatCompactRelativeTime(event.timestamp) }}
+                    {{ eventSource(event, formatCompactRelativeTime(event.timestamp)) }}
                   </div>
                 </div>
               </div>
@@ -789,12 +737,12 @@ const scoreColor = computed(() => {
                     v-if="!event.is_acknowledged"
                     @click="acknowledgeEvent(event.event_id)"
                     class="px-2 py-1 text-xs bg-autobot-bg-tertiary hover:bg-autobot-bg-active rounded-sm"
-                    :aria-label="$t('securityView.acknowledgeEvent', { title: event.title })"
+                    :aria-label="$t('securityView.acknowledgeEvent', { title: eventText(event, 'title') })"
                   >{{ $t('securityView.ack') }}</button>
                   <button
                     @click="resolveEvent(event.event_id)"
                     class="px-2 py-1 text-xs bg-autobot-success-bg hover:bg-(--color-success-bg-hover) text-autobot-text-primary rounded-sm"
-                    :aria-label="$t('securityView.resolveEvent', { title: event.title })"
+                    :aria-label="$t('securityView.resolveEvent', { title: eventText(event, 'title') })"
                   >{{ $t('securityView.resolve') }}</button>
                 </div>
               </div>

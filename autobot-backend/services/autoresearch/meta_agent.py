@@ -222,7 +222,7 @@ class MetaAgent:
             ],
             temperature=LLMDefaults.DEFAULT_TEMPERATURE,
             max_tokens=LLMDefaults.VERY_LONG_MAX_TOKENS,
-            model=self.config.meta_agent_llm_model,
+            model_name=self.config.meta_agent_llm_model,
         )
         if response_failed(response, what="MetaAgent"):
             raise RuntimeError("MetaAgent: LLM call returned an error response")

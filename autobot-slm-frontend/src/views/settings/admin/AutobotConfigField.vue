@@ -104,7 +104,7 @@ function onJson(event: Event): void {
         :data-test="`input-${name}`"
         @input="onJson"
       ></textarea>
-      <p v-if="error" class="mt-1 text-sm text-(--aui-color-error)" role="alert">{{ error }}</p>
+      <p v-if="error" class="mt-1 text-sm text-(--aui-color-error-text)" role="alert">{{ error }}</p>
     </div>
   </div>
 </template>
