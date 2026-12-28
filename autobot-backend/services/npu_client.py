@@ -18,7 +18,6 @@ Usage:
 """
 
 import asyncio
-import hashlib
 import threading
 from dataclasses import dataclass
 from typing import Any, Dict, List, Tuple
@@ -545,18 +544,16 @@ async def generate_embedding_with_fallback(
     # and this function has no guarantee it was pre-sanitized (several callers embed
     # raw chat/query/code content, not just the fact-content path that redacts before
     # calling). CodeQL does not model redact_content() as a sanitizer, so a redacted
-    # excerpt still trips the query -- log no input-derived content at all: length
-    # plus a truncated content hash is enough to correlate failures in the logs
-    # without ever reproducing what was sent.
+    # excerpt still trips the query -- log only its length. No hash either:
+    # a short text can be guessed back from one, truncated or not.
     logger.error(
         "Embedding generation FAILED after %d attempt(s) — caller must handle the "
         "missing vector (do NOT silently drop). model=%s, last_reason=%s, "
-        "text_len=%d, text_sha256=%s",
+        "text_len=%d",
         max_attempts,
         model_name,
         failure,
         len(text),
-        hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12],
     )
     # The backend's reply stays in the log: this message can reach an HTTP response.
     raise type(failure)(f"embedding model '{model_name}' produced no vector after {max_attempts} attempt(s)")
