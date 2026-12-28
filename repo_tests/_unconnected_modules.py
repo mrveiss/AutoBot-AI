@@ -107,8 +107,11 @@ def _statements(text: str):
     """The statements of every line of *text* that begins with an import, one string each.
 
     What follows on the line counts too (``import os; x = "#"; import a.b``, #21146). A parenthesised list is
-    joined across its lines, and what follows its bracket is read as well. A trailing comment on any line of the list (``from a import (  # noqa``) is cut
-    before joining, so it never swallows the names after it.
+    joined across its lines, and what follows its bracket is read as well. A trailing comment on any line of the
+    list (``from a import (  # noqa``) is cut before joining, so it never swallows the names after it.
+
+    Limit: a line is read by itself, so a triple-quoted text that begins on such a line is not seen as one, and a
+    ``; import a.b`` inside it counts as an import.
     """
     lines = iter(text.split("\n"))
     for line in lines:

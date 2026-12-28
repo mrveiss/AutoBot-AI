@@ -58,13 +58,14 @@ def find_placeholder_settings(settings: BaseModel) -> dict[str, str]:
 def enforce_no_placeholders(environ: Mapping[str, str] | None = None) -> None:
     """Raise one clear error naming (never echoing the value of) every setting that holds a placeholder.
 
-    Without *environ*: of this process, its environment and its settings in effect.
+    Without *environ*: of this process, its environment first. The settings in effect are read only when that is
+    clean: a placeholder for a number, such as a port, stops them from loading before anything could be named.
     """
     found = find_placeholders(environ)
-    if environ is None:
+    if environ is None and not found:
         from autobot_shared.ssot_config import get_config  # noqa: PLC0415 -- the pure checks need no settings
 
-        found |= find_placeholder_settings(get_config())
+        found = find_placeholder_settings(get_config())
     if found:
         raise PlaceholderConfigError(_message(sorted(found)))
 
