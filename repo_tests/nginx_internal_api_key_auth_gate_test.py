@@ -50,6 +50,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 from repo_tests._paths import repo_root
 
 from tools.lint._scan_helpers import tracked_paths
@@ -285,19 +286,41 @@ def test_the_log_stream_hands_the_checked_session_on() -> None:
     assert ("Authorization", "$slm_stream_authorization") in streams[0].proxy_set_headers
 
 
+def _outside_every_condition(block: str) -> list[str]:
+    """The stripped lines of *block* that no ``{% if %}`` encloses, however the markers are indented."""
+    always, depth = [], 0
+    for line in map(str.strip, block.splitlines()):
+        depth -= bool(re.match(r"\{%-?\s*endif", line))
+        if depth == 0:
+            always.append(line)
+        depth += bool(re.match(r"\{%-?\s*if\b", line))
+    assert depth == 0, "an {% if %} and its {% endif %} do not pair up"
+    return always
+
+
+_SESSION_HEADER = "proxy_set_header Authorization $slm_stream_authorization;"
+
+
+@pytest.mark.parametrize(
+    ("block", "always"),
+    [
+        (f"{{% if a %}}\n  proxy_pass x;\n{{% endif %}}\n  {_SESSION_HEADER}\n", True),
+        (f"{{% if a %}}\n  {_SESSION_HEADER}\n{{% endif %}}\n", False),
+        (f"  {{% if a %}}\n  {_SESSION_HEADER}\n  {{% endif %}}\n", False),
+        (f"  {{%- if a %}}\n  {{% if b %}}\n  {{% endif %}}\n  {_SESSION_HEADER}\n  {{%- endif %}}\n", False),
+    ],
+    ids=["unconditional", "conditional", "indented condition", "nested condition"],
+)
+def test_a_header_inside_a_condition_is_seen(block: str, always: bool) -> None:
+    assert (_SESSION_HEADER in _outside_every_condition(block)) is always
+
+
 def test_the_log_stream_hands_the_session_on_in_every_deployment() -> None:
     """The line is outside every ``{% if %}``: inside one, only some of the deployments would have it."""
     raw = (REPO_ROOT / _SLM_TEMPLATE).read_text(encoding="utf-8")
     location = raw[raw.index("location ~ ^/autobot-api/processes/([^/]+)/stream$ {") :]
-    location = location[: location.index("\n    }\n")]
-    always, depth = [], 0
-    for line in location.splitlines():
-        depth -= bool(re.match(r"\{%-?\s*endif", line))
-        if depth == 0:
-            always.append(line.strip())
-        depth += bool(re.match(r"\{%-?\s*if\b", line))
-    assert depth == 0
-    assert "proxy_set_header Authorization $slm_stream_authorization;" in always
+    always = _outside_every_condition(location[: location.index("\n    }\n")])
+    assert _SESSION_HEADER in always
     assert not any(line.startswith("proxy_pass ") for line in always)  # that one does differ, so the branches are seen
 
 
