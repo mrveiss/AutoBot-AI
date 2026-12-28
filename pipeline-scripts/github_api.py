@@ -271,6 +271,17 @@ class GitHubApi:
             raise WatchdogApiError(f"cannot list jobs for run {run_id} (HTTP {status}): {body}", status)
         return list(body.get("jobs") or [])
 
+    def get_job(self, job_id: int) -> Tuple[int, Any]:
+        """``(status, body)`` of one job, the only endpoint that carries its ``steps``.
+
+        Returned and not raised: one caller reports the refusal, another leaves the job alone.
+        """
+        return self.request("GET", f"/repos/{self.repository}/actions/jobs/{job_id}")
+
+    def cancel_run(self, run_id: int) -> Tuple[int, Any]:
+        """``(status, body)`` of a cancel request; 409 says that the run has finished or is being cancelled."""
+        return self.request("POST", f"/repos/{self.repository}/actions/runs/{run_id}/cancel")
+
     def approve_run(self, run_id: int) -> Tuple[int, str]:
         status, body = self.request("POST", f"/repos/{self.repository}/actions/runs/{run_id}/approve")
         message = ""
