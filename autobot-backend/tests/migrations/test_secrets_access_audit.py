@@ -17,6 +17,7 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from autobot_shared.secrets_vault import VaultKind, VaultRef
+from autobot_shared.time_utils import now_utc
 from services.envelope_secrets_service import EnvelopeSecretsService
 from services.secrets_access_audit import describe_secret_access
 from tests.migrations.conftest import requires_postgres, run_alembic
@@ -92,15 +93,17 @@ async def test_describe_missing_secret_returns_none(session):
     assert await describe_secret_access(session, uuid.uuid4()) is None
 
 
-async def test_audit_excludes_inactive_members(session):
-    # A deactivated user in a granted role must not be listed as having access (#10346); unknown
+@pytest.mark.parametrize("standing", [{"is_active": False}, {"is_active": True, "deleted_at": now_utc()}])
+async def test_audit_excludes_unusable_accounts(session, standing):
+    # A deactivated or deleted user must not be listed as having access through a granted role or a direct
+    # grant, however the grant spells the id (#10346, #22468); unknown
     # ids (the owner here, not seeded as a User row) are kept.
     from user_management.models.role import Role, UserRole
     from user_management.models.user import User
 
     dead = uuid.uuid4()
     role_id = uuid.uuid4()
-    session.add(User(id=dead, email="dead@example.com", username="dead", is_active=False))
+    session.add(User(id=dead, email="dead@example.com", username="dead", **standing))
     session.add(Role(id=role_id, name="ops"))
     await session.flush()
     session.add(UserRole(user_id=dead, role_id=role_id))
@@ -113,12 +116,15 @@ async def test_audit_excludes_inactive_members(session):
     await svc.share(
         session, secret_id=secret.id, actor_vaults={owner}, grantee=VaultRef(VaultKind.ROLE, "ops"), created_by=_OWNER
     )
+    direct = VaultRef(VaultKind.USER, str(dead).upper())
+    await svc.share(session, secret_id=secret.id, actor_vaults={owner}, grantee=direct, created_by=_OWNER)
     await session.commit()
 
     report = await describe_secret_access(session, secret.id)
     by_vault = {g.vault: g for g in report.grants}
     assert by_vault["role:ops"].members == []  # inactive role member excluded
-    assert str(dead) not in report.effective_users
+    assert by_vault[str(direct)].members == []
+    assert str(dead) not in {user.lower() for user in report.effective_users}
     assert str(_OWNER) in report.effective_users  # owner (unknown id) kept
 
 

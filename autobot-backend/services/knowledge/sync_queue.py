@@ -9,10 +9,12 @@ crashes and gains retry logic, priority ordering, and status tracking.
 
 Design
 ------
-Four Redis keys back the queue (DB: ``main``):
+These Redis keys back the queue (DB: ``main``):
 
 * ``doc_sync:entry:{id}``      hash    – serialized :class:`SyncQueueEntry`
 * ``doc_sync:queue:pending``   zset    – entry IDs ordered by priority score
+* ``doc_sync:queue:in_work``   zset    – entry IDs a worker has taken, with the end of its time
+  (``sync_queue_in_work``: an entry whose worker is gone comes back, #24148)
 * ``doc_sync:queue:failed``    zset    – entry IDs of terminally-failed work
 * ``doc_sync:queue:done``      zset    – entry IDs of completed work (TTL pruned)
 
@@ -27,14 +29,27 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from enum import Enum
 from typing import Any, Awaitable, Callable, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.poll_loop_scheduler import honour_pending_cancellation
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.security.failure_description import describe_failure
+from services.knowledge import sync_queue_in_work as in_work
+from services.knowledge.sync_queue_entry import (
+    DocumentGone,
+    SyncQueueEntry,
+    SyncReason,
+    SyncStatus,
+    entry_key,
+    queue_score,
+    readable,
+)
+from services.knowledge.sync_queue_in_work import FAILED_KEY as _FAILED_KEY
+from services.knowledge.sync_queue_in_work import IN_WORK_KEY as _IN_WORK_KEY
+from services.knowledge.sync_queue_in_work import PENDING_KEY as _PENDING_KEY
 
 logger = get_logger(__name__)
 
@@ -42,106 +57,14 @@ logger = get_logger(__name__)
 # Constants
 # ---------------------------------------------------------------------------
 
-_ENTRY_KEY_PREFIX = "doc_sync:entry:"
-_PENDING_KEY = "doc_sync:queue:pending"
-_FAILED_KEY = "doc_sync:queue:failed"
 _DONE_KEY = "doc_sync:queue:done"
 _PENDING_PATH_KEY_PREFIX = "doc_sync:pending_paths:"
+_AGAIN_KEY_PREFIX = "doc_sync:again:"
 
 MAX_ATTEMPTS = 3
 DONE_TTL_SECONDS = 7 * 24 * 3600  # 7 days
-
-
-class SyncReason(str, Enum):
-    """Why a document is being re-indexed.
-
-    Priority ordering: lower ``_priority`` is dequeued first.
-    """
-
-    CONTENT_CHANGED = "content_changed"
-    MODEL_UPDATED = "model_updated"
-    MANUAL = "manual"
-
-    @property
-    def _priority(self) -> int:
-        return {
-            SyncReason.CONTENT_CHANGED: 0,
-            SyncReason.MODEL_UPDATED: 1,
-            SyncReason.MANUAL: 2,
-        }[self]
-
-
-class SyncStatus(str, Enum):
-    PENDING = "pending"
-    PROCESSING = "processing"
-    DONE = "done"
-    FAILED = "failed"
-    GONE = "gone"  # the file no longer exists: dropped, never retried (#20968)
-
-
-class DocumentGone(Exception):
-    """The entry's file no longer exists, so there is nothing to index and nothing to retry."""
-
-
-# ---------------------------------------------------------------------------
-# SyncQueueEntry
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class SyncQueueEntry:
-    """A single document re-indexing work item."""
-
-    id: str
-    document_path: str
-    reason: SyncReason
-    status: SyncStatus = SyncStatus.PENDING
-    attempts: int = 0
-    last_error: str | None = None
-    created_at: str = field(default_factory=lambda: datetime.now(tz=timezone.utc).isoformat())
-    updated_at: str = field(default_factory=lambda: datetime.now(tz=timezone.utc).isoformat())
-
-    def to_redis_mapping(self) -> Dict[str, str]:
-        """Serialize to a flat string mapping suitable for Redis HSET."""
-        return {
-            "id": self.id,
-            "document_path": self.document_path,
-            "reason": self.reason.value,
-            "status": self.status.value,
-            "attempts": str(self.attempts),
-            "last_error": self.last_error or "",
-            "created_at": self.created_at,
-            "updated_at": self.updated_at,
-        }
-
-    @classmethod
-    def from_redis_mapping(cls, raw: Dict[Any, Any]) -> "SyncQueueEntry":
-        """Build an entry from a Redis ``hgetall`` response (bytes-safe)."""
-
-        def _get(key: str, default: str = "") -> str:
-            for k in (key, key.encode()):
-                if k in raw:
-                    v = raw[k]
-                    return str(decode_redis_value(v))
-            return default
-
-        return cls(
-            id=_get("id"),
-            document_path=_get("document_path"),
-            reason=SyncReason(_get("reason", SyncReason.MANUAL.value)),
-            status=SyncStatus(_get("status", SyncStatus.PENDING.value)),
-            attempts=int(_get("attempts", "0") or 0),
-            last_error=_get("last_error") or None,
-            created_at=_get("created_at"),
-            updated_at=_get("updated_at"),
-        )
-
-    def to_dict(self) -> Dict[str, Any]:
-        """Return a plain dict for JSON API responses."""
-        d = asdict(self)
-        d["reason"] = self.reason.value
-        d["status"] = self.status.value
-        return d
+#: How long a stopping worker tries to hand its entry back; after that, the end of its time does it.
+_GIVE_BACK_TIMEOUT_S = 5
 
 
 # ---------------------------------------------------------------------------
@@ -167,22 +90,8 @@ class DocumentSyncQueue:
         return await get_async_redis_client(database=self._database)
 
     @staticmethod
-    def _entry_key(entry_id: str) -> str:
-        return f"{_ENTRY_KEY_PREFIX}{entry_id}"
-
-    @staticmethod
     def _pending_path_key(path: str) -> str:
         return f"{_PENDING_PATH_KEY_PREFIX}{path}"
-
-    @staticmethod
-    def _priority_score(reason: SyncReason) -> float:
-        """Compose a priority score: ``priority_bucket + fifo_suffix``.
-
-        Priority bucket uses a 1e12 multiplier so it always dominates the
-        FIFO component (``time.time()`` ~ 1.76e9 today, << 1e12). Within a
-        bucket the raw timestamp preserves FIFO order.
-        """
-        return float(reason._priority) * 1e12 + time.time()
 
     # ------------------------------------------------------------------
     # Public API
@@ -195,41 +104,84 @@ class DocumentSyncQueue:
         pending (or currently being processed), returns that entry instead
         of creating a duplicate.  The secondary key is cleared when the
         entry reaches a terminal state via :meth:`mark_done` or
-        :meth:`mark_failed` (permanent failure only).
+        :meth:`mark_failed` (permanent failure only).  A document that is
+        being processed is queued once more when that ends (#21781).
         """
         redis = await self._redis()
+        entry = SyncQueueEntry(id=str(uuid.uuid4()), document_path=document_path, reason=reason)
         path_key = self._pending_path_key(document_path)
-        existing_id = await redis.get(path_key)
-        if existing_id is not None:
-            existing_id = decode_redis_value(existing_id)
-            raw = await redis.hgetall(self._entry_key(existing_id))
-            if raw:
-                logger.debug(
-                    "enqueue_sync dedup: path=%s already queued as id=%s",
-                    document_path,
-                    existing_id,
-                )
-                return SyncQueueEntry.from_redis_mapping(raw)
-            # Stale secondary key — entry hash was pruned; fall through.
-            await redis.delete(path_key)
 
-        entry = SyncQueueEntry(
-            id=str(uuid.uuid4()),
-            document_path=document_path,
-            reason=reason,
-        )
-        pipe = redis.pipeline()
-        pipe.hset(self._entry_key(entry.id), mapping=entry.to_redis_mapping())
-        pipe.zadd(_PENDING_KEY, {entry.id: self._priority_score(reason)})
-        pipe.set(path_key, entry.id)
-        await pipe.execute()
-        logger.info(
-            "enqueued sync: path=%s reason=%s id=%s",
-            document_path,
-            reason.value,
-            entry.id,
-        )
-        return entry
+        async def _step(pipe: Any) -> SyncQueueEntry:
+            """Run again from the start when another request or the end of the work changed what it read."""
+            held = await self._unfinished(pipe, path_key)
+            if held is None:
+                pipe.multi()
+                self._put(pipe, entry)
+                return entry
+            if held.status == SyncStatus.PROCESSING:  # its newest content may not have been read
+                pipe.multi()
+                pipe.set(_AGAIN_KEY_PREFIX + document_path, held.id)
+            return held
+
+        queued = await redis.transaction(_step, path_key, value_from_callable=True)
+        if queued is entry:
+            logger.info("enqueued sync: path=%s reason=%s id=%s", document_path, reason.value, entry.id)
+        else:
+            logger.debug("enqueue_sync dedup: path=%s already queued as id=%s", document_path, queued.id)
+        return queued
+
+    async def _unfinished(self, pipe: Any, path_key: str) -> SyncQueueEntry | None:
+        """The entry that waits or is in work under *path_key*; None also for a stale key. Watches the entry."""
+        held_id = await pipe.get(path_key)
+        if held_id is None:
+            return None
+        held_key = entry_key(decode_redis_value(held_id))
+        await pipe.watch(held_key)
+        held = readable(await pipe.hgetall(held_key), decode_redis_value(held_id))
+        return held if held and held.status in (SyncStatus.PENDING, SyncStatus.PROCESSING) else None
+
+    def _put(self, pipe: Any, entry: SyncQueueEntry) -> None:
+        pipe.hset(entry_key(entry.id), mapping=entry.to_redis_mapping())
+        pipe.zadd(_PENDING_KEY, {entry.id: queue_score(entry.reason)})
+        pipe.set(self._pending_path_key(entry.document_path), entry.id)
+
+    async def _end(self, entry: SyncQueueEntry, collection: str, claim: str | None) -> bool:
+        """Give an entry its final state. In the same step, free its path (#5080), or queue the document once more
+        if it was edited while it was in work (#21781). Under a *claim* that is no longer in force, nothing changes."""
+        redis, note, path = await self._redis(), _AGAIN_KEY_PREFIX + entry.document_path, entry.document_path
+        entry_id, entry.claim = entry.id, ""
+
+        async def _step(pipe: Any) -> bool:
+            if not await in_work.is_held(pipe, entry_id, claim):
+                return False
+            edited = await pipe.exists(note)
+            pipe.multi()
+            pipe.hset(entry_key(entry_id), mapping=entry.to_redis_mapping())
+            pipe.zrem(_PENDING_KEY, entry_id)
+            pipe.zrem(_IN_WORK_KEY, entry_id)
+            pipe.zadd(collection, {entry_id: time.time()})
+            pipe.delete(note, self._pending_path_key(path))
+            if edited:
+                self._put(pipe, SyncQueueEntry(str(uuid.uuid4()), path, SyncReason.CONTENT_CHANGED))
+            return True
+
+        return _recorded(await redis.transaction(_step, note, entry_key(entry_id), value_from_callable=True), entry)
+
+    async def _to_pending(self, entry: SyncQueueEntry, claim: str | None) -> bool:
+        """Put an entry that was in work back into the queue, unless *claim* is no longer in force."""
+        entry.status, entry.claim = SyncStatus.PENDING, ""
+
+        async def _step(pipe: Any) -> bool:
+            if not await in_work.is_held(pipe, entry.id, claim):
+                return False
+            pipe.multi()
+            pipe.hset(entry_key(entry.id), mapping=entry.to_redis_mapping())
+            pipe.zadd(_PENDING_KEY, {entry.id: queue_score(entry.reason)})
+            pipe.zrem(_IN_WORK_KEY, entry.id)
+            return True
+
+        redis = await self._redis()
+        return _recorded(await redis.transaction(_step, entry_key(entry.id), value_from_callable=True), entry)
 
     async def get_next_pending(self) -> SyncQueueEntry | None:
         """Return the highest-priority pending entry without dequeuing it.
@@ -247,7 +199,7 @@ class DocumentSyncQueue:
             return None
         entry_id = ids[0]
         entry_id = decode_redis_value(entry_id)
-        raw = await redis.hgetall(self._entry_key(entry_id))
+        raw = await redis.hgetall(entry_key(entry_id))
         if not raw:
             # Orphaned zset member; clean it up so we don't loop forever.
             await redis.zrem(_PENDING_KEY, entry_id)
@@ -255,36 +207,27 @@ class DocumentSyncQueue:
         return SyncQueueEntry.from_redis_mapping(raw)
 
     async def claim_next_pending(self) -> SyncQueueEntry | None:
-        """Atomically claim the highest-priority pending entry.
+        """Take the highest-priority pending entry, with status ``processing``.
 
-        Returns the claimed entry (status set to PROCESSING) or ``None`` if
-        the queue is empty or another worker won the race for this id.  The
-        atomic ``zrem`` acts as the claim token — exactly one caller
-        observes ``removed == 1`` for a given id, so double-processing is
-        impossible even with multiple worker processes (#5079).
+        None when the queue is empty or another worker took this entry first. The entry stays with the caller
+        for ``LEASE_S`` seconds; :meth:`process_one` moves that on while it works (#24148).
         """
         redis = await self._redis()
         ids = await redis.zrange(_PENDING_KEY, 0, 0)
-        if not ids:
-            return None
-        entry_id = ids[0]
-        entry_id = decode_redis_value(entry_id)
-        removed = await redis.zrem(_PENDING_KEY, entry_id)
-        if not removed:
-            return None  # Another worker claimed it first.
-        raw = await redis.hgetall(self._entry_key(entry_id))
-        if not raw:
-            # Orphaned zset member with no hash — nothing to process.
-            return None
-        entry = SyncQueueEntry.from_redis_mapping(raw)
-        now = datetime.now(tz=timezone.utc).isoformat()
-        await redis.hset(
-            self._entry_key(entry_id),
-            mapping={"status": SyncStatus.PROCESSING.value, "updated_at": now},
-        )
-        entry.status = SyncStatus.PROCESSING
-        entry.updated_at = now
-        return entry
+        return await in_work.take(redis, decode_redis_value(ids[0])) if ids else None
+
+    async def return_abandoned(self, every_entry: bool = False) -> int:
+        """Queue the entries again whose worker ended during the work; returns how many there were (#24148).
+
+        It counts as an attempt, so a document that ends the process each time is parked in the end.
+        """
+        redis, returned = await self._redis(), 0
+        for entry_id in await in_work.to_judge(redis, every_entry):
+            entry = await in_work.take_over(redis, entry_id)
+            if entry is not None:
+                await self.mark_failed(entry_id, "the worker ended during the work", entry.claim)
+                returned += 1
+        return returned
 
     async def mark_processing(self, entry_id: str) -> None:
         """Move an entry out of ``pending`` and set status = processing.
@@ -299,45 +242,34 @@ class DocumentSyncQueue:
         redis = await self._redis()
         pipe = redis.pipeline()
         pipe.hset(
-            self._entry_key(entry_id),
+            entry_key(entry_id),
             mapping={"status": SyncStatus.PROCESSING.value, "updated_at": now},
         )
         pipe.zrem(_PENDING_KEY, entry_id)
+        pipe.zadd(_IN_WORK_KEY, {entry_id: in_work.lease_end()})
         await pipe.execute()
 
-    async def mark_done(self, entry_id: str, status: SyncStatus = SyncStatus.DONE) -> None:
+    async def mark_done(self, entry_id: str, status: SyncStatus = SyncStatus.DONE, claim: str | None = None) -> None:
         """Mark an entry complete and place it on the TTL-pruned done zset.
 
         Clears the ``pending_paths`` secondary key so a subsequent re-edit
         of the same path can be re-enqueued (#5080).
         """
-        now_dt = datetime.now(tz=timezone.utc)
-        now_iso = now_dt.isoformat()
-        now_ts = now_dt.timestamp()
         redis = await self._redis()
-        # Look up path so we can clear the dedup key alongside the transition.
-        raw = await redis.hgetall(self._entry_key(entry_id))
-        path = None
-        if raw:
-            path = SyncQueueEntry.from_redis_mapping(raw).document_path
-        pipe = redis.pipeline()
-        pipe.hset(
-            self._entry_key(entry_id),
-            mapping={"status": status.value, "updated_at": now_iso},
-        )
-        pipe.zrem(_PENDING_KEY, entry_id)
-        pipe.zadd(_DONE_KEY, {entry_id: now_ts})
-        if path:
-            pipe.delete(self._pending_path_key(path))
-        await pipe.execute()
+        raw = await redis.hgetall(entry_key(entry_id))
+        if not raw:
+            raise KeyError(f"unknown sync entry: {entry_id}")
+        entry = SyncQueueEntry.from_redis_mapping(raw)
+        entry.status, entry.updated_at = status, datetime.now(tz=timezone.utc).isoformat()
+        await self._end(entry, _DONE_KEY, claim)
 
-    async def mark_failed(self, entry_id: str, error_msg: str) -> SyncQueueEntry:
+    async def mark_failed(self, entry_id: str, error_msg: str, claim: str | None = None) -> SyncQueueEntry:
         """Record a failure; requeue if under :data:`MAX_ATTEMPTS`, else park.
 
         Returns the updated entry so callers can inspect the new status.
         """
         redis = await self._redis()
-        raw = await redis.hgetall(self._entry_key(entry_id))
+        raw = await redis.hgetall(entry_key(entry_id))
         if not raw:
             raise KeyError(f"unknown sync entry: {entry_id}")
         entry = SyncQueueEntry.from_redis_mapping(raw)
@@ -345,35 +277,16 @@ class DocumentSyncQueue:
         entry.last_error = error_msg[:1000]  # cap — errors get large fast
         entry.updated_at = datetime.now(tz=timezone.utc).isoformat()
 
-        pipe = redis.pipeline()
         if entry.attempts >= MAX_ATTEMPTS:
             entry.status = SyncStatus.FAILED
-            pipe.hset(self._entry_key(entry_id), mapping=entry.to_redis_mapping())
-            pipe.zrem(_PENDING_KEY, entry_id)
-            pipe.zadd(_FAILED_KEY, {entry_id: time.time()})
-            # Terminal failure — free the dedup key so the path can be
-            # re-enqueued by a future edit (#5080).
-            pipe.delete(self._pending_path_key(entry.document_path))
-            logger.error(
-                "sync entry %s permanently failed after %d attempts: %s",
-                entry_id,
-                entry.attempts,
-                error_msg,
-            )
-        else:
-            # Re-queue with the same priority class so it retries ahead of
-            # lower-priority work.
-            entry.status = SyncStatus.PENDING
-            pipe.hset(self._entry_key(entry_id), mapping=entry.to_redis_mapping())
-            pipe.zadd(_PENDING_KEY, {entry_id: self._priority_score(entry.reason)})
+            if await self._end(entry, _FAILED_KEY, claim):
+                logger.error("sync entry %s failed for good after %d attempts: %s", entry_id, entry.attempts, error_msg)
+            return entry
+        # Re-queue with the same priority class so it retries ahead of lower-priority work.
+        if await self._to_pending(entry, claim):
             logger.warning(
-                "sync entry %s attempt %d/%d failed: %s (requeued)",
-                entry_id,
-                entry.attempts,
-                MAX_ATTEMPTS,
-                error_msg,
+                "sync entry %s attempt %d/%d failed: %s (requeued)", entry_id, entry.attempts, MAX_ATTEMPTS, error_msg
             )
-        await pipe.execute()
         return entry
 
     # ------------------------------------------------------------------
@@ -389,6 +302,7 @@ class DocumentSyncQueue:
         redis = await self._redis()
         key = {
             SyncStatus.PENDING: _PENDING_KEY,
+            SyncStatus.PROCESSING: _IN_WORK_KEY,
             SyncStatus.FAILED: _FAILED_KEY,
             SyncStatus.DONE: _DONE_KEY,
             SyncStatus.GONE: _DONE_KEY,
@@ -405,10 +319,10 @@ class DocumentSyncQueue:
         return await self._load_entries(redis, ids)
 
     async def _load_entries(self, redis: Any, ids: List[Any]) -> List[SyncQueueEntry]:
-        """Load the entries behind *ids*, skipping any whose hash has expired."""
+        """Load the entries behind *ids*, skipping any whose hash has expired or cannot be read."""
         decoded = [decode_redis_value(i) for i in ids]
-        raws = [await redis.hgetall(self._entry_key(i)) for i in decoded]
-        return [SyncQueueEntry.from_redis_mapping(raw) for raw in raws if raw]
+        entries = [readable(await redis.hgetall(entry_key(i)), i) for i in decoded]
+        return [entry for entry in entries if entry is not None]
 
     async def _list_terminal(self, redis: Any, status: SyncStatus, limit: int, offset: int) -> List[SyncQueueEntry]:
         """DONE and GONE share one zset: filter by status BEFORE applying offset and limit (#20968)."""
@@ -432,7 +346,7 @@ class DocumentSyncQueue:
         decoded = [decode_redis_value(i) for i in old_ids]
         pipe = redis.pipeline()
         for eid in decoded:
-            pipe.delete(self._entry_key(eid))
+            pipe.delete(entry_key(eid))
         pipe.zrem(_DONE_KEY, *decoded)
         await pipe.execute()
         return len(decoded)
@@ -442,11 +356,13 @@ class DocumentSyncQueue:
         redis = await self._redis()
         pipe = redis.pipeline()
         pipe.zcard(_PENDING_KEY)
+        pipe.zcard(_IN_WORK_KEY)
         pipe.zcard(_FAILED_KEY)
         pipe.zcard(_DONE_KEY)
-        pending, failed, done = await pipe.execute()
+        pending, processing, failed, done = await pipe.execute()
         return {
             "pending": int(pending or 0),
+            "processing": int(processing or 0),
             "failed": int(failed or 0),
             "done": int(done or 0),
         }
@@ -471,17 +387,36 @@ class DocumentSyncQueue:
         if entry is None:
             return None
         try:
-            await processor(entry)
+            async with in_work.kept_in_work(await self._redis(), entry):
+                await processor(entry)
+        except asyncio.CancelledError:
+            await self._give_back(entry)
+            raise
         except DocumentGone as gone:
             logger.warning("sync entry %s dropped, file gone: %s (%s)", entry.id, entry.document_path, gone)
-            await self.mark_done(entry.id, SyncStatus.GONE)
+            await self.mark_done(entry.id, SyncStatus.GONE, entry.claim)
             entry.status = SyncStatus.GONE
             return entry
         except Exception as exc:  # noqa: BLE001 — worker must survive any failure
-            return await self.mark_failed(entry.id, str(exc))
-        await self.mark_done(entry.id)
+            return await self.mark_failed(entry.id, str(exc), entry.claim)
+        await self.mark_done(entry.id, claim=entry.claim)
         entry.status = SyncStatus.DONE
         return entry
+
+    async def _give_back(self, entry: SyncQueueEntry) -> None:
+        """A worker that is stopped returns its entry at once; no attempt is counted, the document did nothing."""
+        try:
+            async with asyncio.timeout(_GIVE_BACK_TIMEOUT_S):
+                await self._to_pending(entry, entry.claim)
+        except Exception as exc:  # noqa: BLE001 - the end of its time returns it
+            logger.warning("sync entry %s not handed back at the stop: %s", entry.id, describe_failure(exc))
+
+
+def _recorded(recorded: bool, entry: SyncQueueEntry) -> bool:
+    """*recorded*, with a line in the log where another worker has the entry by now, or has finished it."""
+    if not recorded:
+        logger.warning("sync entry %s: a late result is not recorded, another worker has or had it", entry.id)
+    return recorded
 
 
 # ---------------------------------------------------------------------------
@@ -547,27 +482,44 @@ class SyncQueueWorker:
         self._processor = processor or _reindex_processor
         self._running = False
         self._task = None
+        self._look_again_at = 0.0
+        self._every_entry_judged = False
 
     async def run(self) -> None:
         """Process entries until stopped.  Intended to be scheduled as a task."""
-        import asyncio
-
         self._running = True
         logger.info("SyncQueueWorker started")
         try:
             while self._running:
                 try:
+                    await self._return_abandoned()
+                    honour_pending_cancellation()  # a stop that the Redis client answered with its own error
                     processed = await self._queue.process_one(self._processor)
                 except asyncio.CancelledError:
                     raise
                 except Exception:  # noqa: BLE001
                     logger.exception("SyncQueueWorker loop error")
                     processed = None
+                honour_pending_cancellation()
                 if processed is None:
                     await asyncio.sleep(self._idle_sleep)
         finally:
             self._running = False
             logger.info("SyncQueueWorker stopped")
+
+    async def _return_abandoned(self) -> None:
+        """Three times within the span a worker holds an entry; at every entry until that went through once.
+
+        A look that fails does not keep the worker from its documents; the next one is made at its usual time.
+        """
+        if time.monotonic() < self._look_again_at:
+            return
+        self._look_again_at = time.monotonic() + in_work.LEASE_S / 3
+        try:
+            await self._queue.return_abandoned(every_entry=not self._every_entry_judged)
+            self._every_entry_judged = True
+        except Exception as exc:  # noqa: BLE001 - the documents that wait are processed all the same
+            logger.warning("the look for documents cut off during the work failed: %s", describe_failure(exc))
 
     def stop(self) -> None:
         self._running = False
