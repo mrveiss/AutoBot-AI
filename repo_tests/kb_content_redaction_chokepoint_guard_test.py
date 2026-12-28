@@ -169,10 +169,6 @@ _EXEMPT_INFRASTRUCTURE = frozenset(
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "add"),
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "upsert"),
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "update"),
-        # knowledge/rag_benchmarks.py: a pytest fixture seeding an ephemeral,
-        # in-memory ChromaDB client with a hardcoded synthetic corpus for benchmark
-        # timing -- no production write path, no user-controllable content.
-        ("autobot-backend/knowledge/rag_benchmarks.py", "chroma_collection"),
     }
 )
 

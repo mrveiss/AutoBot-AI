@@ -195,9 +195,7 @@ async def test_service_monitor_reports_a_refused_target_offline(net):
     assert status == "offline"
 
 
-def test_benchmark_base_url_is_the_ssot_backend_origin():
-    from api import api_benchmarks
+def test_the_backend_origin_the_api_benchmarks_call_is_an_internal_one():
     from autobot_shared.ssot_config import config
 
-    assert api_benchmarks.BASE_URL == config.backend_url
-    assert al.normalize_origin(api_benchmarks.BASE_URL) in al.static_internal_origins()
+    assert al.normalize_origin(config.backend_url) in al.static_internal_origins()

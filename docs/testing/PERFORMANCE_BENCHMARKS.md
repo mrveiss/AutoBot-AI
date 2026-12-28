@@ -15,12 +15,13 @@ AutoBot's Performance Benchmarking Suite provides automated performance testing,
 ```
 ┌─────────────────────────────────────────────────────┐
 │              Benchmark Runner Script                 │
-│            scripts/run_benchmarks.sh                 │
+│  autobot-infrastructure/shared/scripts/             │
+│            run_benchmarks.sh                         │
 └─────────────────┬───────────────────────────────────┘
                   │
 ┌─────────────────▼───────────────────────────────────┐
 │           Benchmark Framework Core                   │
-│        tests/benchmarks/benchmark_base.py            │
+│      autobot-backend/testkit/benchmark_base.py       │
 ├─────────────────────────────────────────────────────┤
 │  ┌─────────┐  ┌─────────┐  ┌──────────────────┐   │
 │  │ Runner  │  │ Results │  │   Regression     │   │
@@ -65,30 +66,30 @@ For each benchmark:
 ### Run All Benchmarks
 
 ```bash
-bash scripts/run_benchmarks.sh --all
+bash autobot-infrastructure/shared/scripts/run_benchmarks.sh --all
 ```
 
 ### Run Specific Category
 
 ```bash
 # API endpoint benchmarks
-bash scripts/run_benchmarks.sh --api
+bash autobot-infrastructure/shared/scripts/run_benchmarks.sh --api
 
 # RAG query benchmarks
-bash scripts/run_benchmarks.sh --rag
+bash autobot-infrastructure/shared/scripts/run_benchmarks.sh --rag
 ```
 
 ### Verbose Output
 
 ```bash
-bash scripts/run_benchmarks.sh --all -v
+bash autobot-infrastructure/shared/scripts/run_benchmarks.sh --all -v
 ```
 
 ## Benchmark Categories
 
 ### 1. API Endpoint Benchmarks
 
-**File:** `tests/benchmarks/api_benchmarks.py`
+**File:** `autobot-backend/api/api_endpoints_performance_test.py`
 
 Tests include:
 - Health endpoint response time
@@ -101,16 +102,19 @@ Tests include:
 - UUID generation
 
 **Performance Targets:**
-| Benchmark | Max Avg (ms) | Min Ops/sec |
-|-----------|--------------|-------------|
-| Health Check | 100 | - |
-| JSON Serialization | 1.0 | 1000 |
-| Pydantic Validation | 0.5 | 2000 |
-| UUID Generation | 0.1 | 10000 |
+| Benchmark | Budget (work units) |
+|-----------|---------------------|
+| Health Check | 100 |
+| JSON Serialization / Deserialization | 1.0 |
+| Pydantic Validation | 0.5 |
+| UUID Generation | 0.1 |
+
+A work unit is a fixed piece of Python work timed in the same process, so a slow machine does not fail a benchmark.
+See `autobot_shared/perf_work_budget.py`.
 
 ### 2. RAG Query Benchmarks
 
-**File:** `tests/benchmarks/rag_benchmarks.py`
+**File:** `autobot-backend/knowledge/rag_queries_performance_test.py`
 
 Tests include:
 - Vector similarity computation
@@ -124,18 +128,20 @@ Tests include:
 - Query expansion
 
 **Performance Targets:**
-| Benchmark | Max Avg (ms) | Min Ops/sec |
-|-----------|--------------|-------------|
-| Vector Similarity (50 docs) | 5.0 | 200 |
-| Context Assembly | 1.0 | 1000 |
-| Full RAG Pipeline | 50.0 | - |
+| Benchmark | Budget (work units) |
+|-----------|---------------------|
+| Vector Similarity (50 docs) | 5.0 |
+| Context Assembly | 1.0 |
+| Full RAG Pipeline | 50.0 |
+
+How well the retrieval ranks, not how fast, is tested in `autobot-backend/knowledge/rag_retrieval_precision_test.py`.
 
 ## Usage
 
 ### Python API
 
 ```python
-from tests.benchmarks.benchmark_base import BenchmarkRunner, assert_performance
+from testkit.benchmark_base import BenchmarkRunner, assert_performance
 
 # Create runner
 runner = BenchmarkRunner(
@@ -159,13 +165,8 @@ result = await runner.run_async_benchmark(
     iterations=15
 )
 
-# Assert performance requirements
-assert_performance(
-    result,
-    max_avg_ms=100,
-    max_p95_ms=200,
-    min_ops_per_second=50
-)
+# Assert performance requirements, in work units
+assert_performance(result, budget_units=5.0)
 
 # Save results
 runner.save_results(Path("results.json"))
@@ -178,7 +179,9 @@ print(runner.generate_report())
 
 ```python
 import pytest
-from tests.benchmarks.benchmark_base import BenchmarkRunner
+from testkit.benchmark_base import BenchmarkRunner, assert_performance
+
+pytestmark = pytest.mark.performance
 
 class TestMyBenchmarks:
     @pytest.fixture
@@ -204,14 +207,14 @@ class TestMyBenchmarks:
         print(f"Ops/sec: {result.ops_per_second:.2f}")
 
         assert result.passed
-        assert result.avg_time_ms < 100  # Custom threshold
+        assert_performance(result, budget_units=5.0)
 ```
 
 ### Regression Detection
 
 ```python
 from pathlib import Path
-from tests.benchmarks.benchmark_base import BenchmarkRunner
+from testkit.benchmark_base import BenchmarkRunner
 
 runner = BenchmarkRunner(regression_threshold_percent=20.0)
 
@@ -277,22 +280,22 @@ reports/benchmarks/
 
 ```bash
 # All benchmarks
-python -m pytest tests/benchmarks/ -v
+python -m pytest autobot-backend -m performance -v
 
 # Specific test
-python -m pytest tests/benchmarks/api_benchmarks.py::TestAPIEndpointBenchmarks::test_health_endpoint_benchmark -v
+python -m pytest autobot-backend/api/api_endpoints_performance_test.py::TestAPIEndpointBenchmarks::test_health_endpoint_benchmark -v
 
 # With output capture disabled (see print statements)
-python -m pytest tests/benchmarks/ -s
+python -m pytest autobot-backend -m performance -s
 ```
 
 ### Markers
 
 ```python
 import pytest
-from tests.benchmarks.benchmark_base import benchmark_test
+from testkit.benchmark_base import benchmark_test
 
-@benchmark_test
+@benchmark_test  # the `performance` marker, for one test in a module of other tests
 def test_performance():
     # Benchmark test
     pass
@@ -303,16 +306,13 @@ def test_performance():
 ### Built-in Assertions
 
 ```python
-from tests.benchmarks.benchmark_base import assert_performance
+from testkit.benchmark_base import assert_performance
 
-# Assert multiple thresholds
-assert_performance(
-    result,
-    max_avg_ms=100,       # Average must be < 100ms
-    max_p95_ms=200,       # P95 must be < 200ms
-    max_p99_ms=300,       # P99 must be < 300ms
-    min_ops_per_second=10 # At least 10 ops/sec
-)
+# The average stays below the budget
+assert_performance(result, budget_units=5.0)
+
+# A budget that holds only in one state names it; a breach then prints it
+assert_performance(result, budget_units=5.0, calibrated_under="the store is mocked")
 ```
 
 ### Custom Assertions
@@ -357,7 +357,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Run benchmarks
-        run: bash scripts/run_benchmarks.sh --all
+        run: bash autobot-infrastructure/shared/scripts/run_benchmarks.sh --all
 
       - name: Upload results
         uses: actions/upload-artifact@v3
@@ -458,7 +458,7 @@ pip install numpy pytest httpx
 ## References
 
 - **GitHub Issue:** #58 - Performance Benchmarking Suite
-- **Framework:** `tests/benchmarks/benchmark_base.py`
-- **API Benchmarks:** `tests/benchmarks/api_benchmarks.py`
-- **RAG Benchmarks:** `tests/benchmarks/rag_benchmarks.py`
-- **Runner Script:** `scripts/run_benchmarks.sh`
+- **Framework:** `autobot-backend/testkit/benchmark_base.py`
+- **API Benchmarks:** `autobot-backend/api/api_endpoints_performance_test.py`
+- **RAG Benchmarks:** `autobot-backend/knowledge/rag_queries_performance_test.py`
+- **Runner Script:** `autobot-infrastructure/shared/scripts/run_benchmarks.sh`

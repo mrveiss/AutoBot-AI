@@ -14,21 +14,32 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
-# Configuration
-PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BENCHMARK_DIR="$PROJECT_ROOT/tests/benchmarks"
-RESULTS_DIR="$PROJECT_ROOT/reports/benchmarks"
+# Configuration. The suites are backend tests and run from the repository root, where pytest.ini is (#21680).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib/git-root.sh
+source "${SCRIPT_DIR}/../../../scripts/lib/git-root.sh" || {
+    echo "FATAL: cannot load scripts/lib/git-root.sh" >&2
+    exit 1
+}
+REPO_ROOT="$(git_repo_root "$SCRIPT_DIR")" || {
+    echo "FATAL: ${SCRIPT_DIR} is not in a git checkout" >&2
+    exit 1
+}
+API_SUITE="autobot-backend/api/api_endpoints_performance_test.py"
+RAG_SUITE="autobot-backend/knowledge/rag_queries_performance_test.py"
+RAG_PRECISION="autobot-backend/knowledge/rag_retrieval_precision_test.py"
+RESULTS_DIR="$REPO_ROOT/reports/benchmarks"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 RESULTS_FILE="$RESULTS_DIR/benchmark_results_${TIMESTAMP}.json"
 
 echo -e "${BLUE}=== AutoBot Performance Benchmarking Suite ===${NC}"
 echo -e "Timestamp: $(date)"
-echo -e "Project Root: ${PROJECT_ROOT}"
+echo -e "Repository: ${REPO_ROOT}"
 echo ""
 
 # Parse arguments
 CATEGORY="all"
-VERBOSE=""
+PYTEST_ARGS=(--tb=short)
 SAVE_RESULTS=true
 COMPARE_BASELINE=false
 
@@ -47,7 +58,8 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         -v|--verbose)
-            VERBOSE="-v"
+            # `-s` too: the suites print each measurement in work units.
+            PYTEST_ARGS+=(-v -s)
             shift
             ;;
         --no-save)
@@ -78,15 +90,12 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Create results directory
-mkdir -p "$RESULTS_DIR"
-
-# Change to project root
-cd "$PROJECT_ROOT"
+cd "$REPO_ROOT"
 
 # Activate virtual environment if exists
 if [ -f "venv/bin/activate" ]; then
     echo -e "${YELLOW}Activating virtual environment...${NC}"
+    # shellcheck source=/dev/null
     source venv/bin/activate
 fi
 
@@ -97,6 +106,22 @@ python -c "import pytest; import numpy" 2>/dev/null || {
     exit 1
 }
 
+if [ "$SAVE_RESULTS" = true ]; then
+    mkdir -p "$RESULTS_DIR"
+    # (#14876) pytest-json-report is what produces the machine-readable
+    # benchmark report; it is declared in
+    # autobot-infrastructure/shared/scripts/requirements.txt. Its stderr is
+    # kept, so a broken install does not read as an absent one, and a run that
+    # cannot record its results says so before it measures anything.
+    if ! python -c "import pytest_json_report"; then
+        echo -e "${RED}pytest-json-report is not installed, so NO benchmark report can be produced.${NC}" >&2
+        echo -e "${RED}Install it with: pip install -r autobot-infrastructure/shared/scripts/requirements.txt${NC}" >&2
+        echo -e "${RED}or run with --no-save to measure without a report.${NC}" >&2
+        exit 1
+    fi
+    PYTEST_ARGS+=(--json-report "--json-report-file=$RESULTS_FILE")
+fi
+
 echo -e "${GREEN}Dependencies OK${NC}"
 echo ""
 
@@ -104,61 +129,23 @@ echo ""
 echo -e "${BLUE}Running benchmarks (Category: ${CATEGORY})...${NC}"
 echo ""
 
-PYTEST_ARGS="-x --tb=short $VERBOSE"
-
 case $CATEGORY in
-    api)
-        echo -e "${YELLOW}=== API Endpoint Benchmarks ===${NC}"
-        python -m pytest "$BENCHMARK_DIR/api_benchmarks.py" $PYTEST_ARGS
-        ;;
-    rag)
-        echo -e "${YELLOW}=== RAG Query Benchmarks ===${NC}"
-        python -m pytest "$BENCHMARK_DIR/rag_benchmarks.py" $PYTEST_ARGS
-        ;;
-    all)
-        echo -e "${YELLOW}=== All Benchmarks ===${NC}"
-        python -m pytest "$BENCHMARK_DIR/" $PYTEST_ARGS
-        ;;
+    api) SUITES=("$API_SUITE") ;;
+    rag) SUITES=("$RAG_SUITE" "$RAG_PRECISION") ;;
+    all) SUITES=("$API_SUITE" "$RAG_SUITE" "$RAG_PRECISION") ;;
 esac
 
-BENCHMARK_EXIT_CODE=$?
+BENCHMARK_EXIT_CODE=0
+python -m pytest "${SUITES[@]}" "${PYTEST_ARGS[@]}" || BENCHMARK_EXIT_CODE=$?
 
 echo ""
 
-# Save results if enabled
 if [ "$SAVE_RESULTS" = true ]; then
-    echo -e "${BLUE}Saving benchmark results...${NC}"
-
-    # (#14876) pytest-json-report is what produces the machine-readable
-    # benchmark report; it is declared in
-    # autobot-infrastructure/shared/scripts/requirements.txt. Two things were
-    # wrong here. The plugin check discarded stderr, so a broken install read
-    # as an absent one; and the fallback wrote a file with the same name and
-    # extension as a real report while containing no measurements at all, so a
-    # run that measured nothing was indistinguishable downstream from one that
-    # measured everything.
-    if python -c "import pytest_json_report"; then
-        if ! python -m pytest "$BENCHMARK_DIR/" --json-report --json-report-file="$RESULTS_FILE" --quiet; then
-            echo -e "${RED}Benchmark report generation FAILED - ${RESULTS_FILE} is incomplete or absent${NC}" >&2
-            exit 1
-        fi
-        echo -e "${GREEN}Results saved to: ${RESULTS_FILE}${NC}"
-    else
-        echo -e "${RED}pytest-json-report is not installed, so NO benchmark report was produced.${NC}" >&2
-        echo -e "${RED}Install it with: pip install -r autobot-infrastructure/shared/scripts/requirements.txt${NC}" >&2
-        # Deliberately marked, and deliberately not named like a report: a
-        # consumer that finds this file must not be able to read it as results.
-        cat > "${RESULTS_FILE}.no-report" << EOF
-{
-  "measured": false,
-  "reason": "pytest-json-report not installed; no benchmark results were recorded",
-  "timestamp": "$(date -Iseconds)",
-  "category": "$CATEGORY",
-  "exit_code": $BENCHMARK_EXIT_CODE
-}
-EOF
+    if [ ! -s "$RESULTS_FILE" ]; then
+        echo -e "${RED}Benchmark report generation FAILED - ${RESULTS_FILE} is absent or empty${NC}" >&2
         exit 1
     fi
+    echo -e "${GREEN}Results saved to: ${RESULTS_FILE}${NC}"
 fi
 
 # Compare against baseline if requested

@@ -72,7 +72,7 @@ def test_python_dash_m_docstring_must_name_the_modules_own_path(tmp_path: Path) 
     "rel,exempt",
     [
         ("autobot-backend/api/foo_benchmark.py", True),
-        ("autobot-backend/api/api_benchmarks.py", True),
+        ("autobot-backend/knowledge/rag_benchmarks.py", True),
         ("autobot-backend/benchmarks/anything.py", True),
         ("autobot-backend/api/benchmark_utils.py", False),
         ("autobot-backend/api/benchmarks_helper.py", False),
