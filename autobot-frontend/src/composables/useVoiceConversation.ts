@@ -49,7 +49,6 @@ export interface VoiceBubble {
 // Module-level singletons — shared across all component instances (#1037)
 const state = ref<ConversationState>('idle')
 const mode = ref<ConversationMode>('walkie-talkie')
-// Realtime WebRTC singleton (#7345) — lazy-initialised on first use
 const _realtimeVoice = useRealtimeVoice()
 const currentTranscript = ref('')
 const bubbles = ref<VoiceBubble[]>([])
@@ -742,6 +741,7 @@ watch(isSpeaking, (speaking) => {
 
 // #23697: show a refused or lost realtime handshake in the voice error state
 watch(_realtimeVoice.connectionState, (rtc) => { if (rtc === 'failed') errorMessage.value = _realtimeVoice.errorMessage.value }, { flush: 'sync' })
+watch(_realtimeVoice.disconnectReason, (why) => { if (why) errorMessage.value = why }, { flush: 'sync' }) // #16326
 
 // #1334: Update STT language when preference changes mid-conversation
 watch(prefLanguage, (newLang) => {

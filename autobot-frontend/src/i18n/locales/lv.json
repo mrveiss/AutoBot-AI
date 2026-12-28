@@ -5082,7 +5082,9 @@
     },
     "asr": {
       "heading": "Runas pārvēršanas tekstā nodrošinātājs",
-      "help": "Izvēlieties, kurš mākoņa nodrošinātājs atšifrē ierakstus. Izvēlēties var tikai tos, kuriem serverī ir iestatīta API atslēga. Izvēloties mākoņa nodrošinātāju, audio tiek nosūtīts tam apstrādei.",
+      "help": "Izvēlieties, kurš ārējais nodrošinātājs (ja vispār kāds) atpazīst runu. Izvēle attiecas uz visu runas atpazīšanu, arī ierakstiem un servera mikrofonu. Audio atstāj šo serveri tikai tad, ja ir izvēlēts nodrošinātājs. Izvēlēties var tikai tos, kuriem serverī ir iestatīta API atslēga.",
+      "localOnly": "Bez ārēja nodrošinātāja",
+      "unlistedActive": "{id} ir aktīvs: audio atstāj šo serveri",
       "loading": "Ielādē nodrošinātājus…",
       "empty": "Nav pieejams neviens runas pārvēršanas tekstā nodrošinātājs. Lai iespējotu atšifrēšanu mākonī, iestatiet serverī nodrošinātāja API atslēgu.",
       "activeProvider": "Aktīvais nodrošinātājs",

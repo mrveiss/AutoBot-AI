@@ -16,6 +16,17 @@ from services.voice_realtime_usage import EndedSession, UsageDelta
 from tests.helpers._voice_realtime_fakes import FakeRedis as _FakeRedis
 from tests.helpers._voice_realtime_fakes import bare_telemetry as _bare_telemetry
 from tests.helpers._voice_realtime_fakes import make_record as _make_record
+from tests.helpers._voice_realtime_fakes import priced_realtime_model as _priced
+
+
+@pytest.fixture(autouse=True)
+def _known_prices(monkeypatch):
+    _priced(monkeypatch)
+
+
+async def _speak(telemetry, session_id: str, tokens: int) -> None:
+    """One response of *tokens* audio output tokens."""
+    await telemetry.record_response_done(session_id, output_tokens=tokens, audio_output_tokens=tokens)
 
 
 class TestRedisIsSystemOfRecordAcrossWorkers:
@@ -36,8 +47,8 @@ class TestRedisIsSystemOfRecordAcrossWorkers:
 
         _, a, b = self._workers(monkeypatch)
         await a.session_start("x1")
-        await b.record_audio("x1", "output", 5400.0)  # ~$18, over the $5 cap; A's local copy is still zero
-        assert a._in_memory_sessions["x1"].audio_out_s == 0.0
+        await _speak(b, "x1", 281_250)  # $18, over the $5 cap; A's local copy is still zero
+        assert a._in_memory_sessions["x1"].output_tokens == 0
         with pytest.raises(CapBreachError) as exc:
             await a.check_caps("x1")
         assert exc.value.reason == DisconnectReason.COST_CAP
@@ -116,14 +127,14 @@ class TestDeltaAccounting:
 
         server.set = recording_set
         state["enabled"] = False
-        await t.record_audio("c1", "output", 1200.0)  # ~ $4 collected while opted out
+        await _speak(t, "c1", 62_500)  # $4 collected while opted out
         assert not [w for w in writes if not w[0]]  # no voice_realtime_session:* write while opted out
         state["enabled"] = True
         await t.check_caps("c1")  # $4 is under the $5 cap, and already counted
-        await t.record_audio("c1", "output", 600.0)  # ~ $2 more opted in: the real total is ~ $6
+        await _speak(t, "c1", 31_250)  # $2 more opted in: the real total is $6
         with pytest.raises(CapBreachError):
             await t.check_caps("c1")
-        assert json.loads(server.stored["voice_realtime_session:c1"])["audio_out_s"] == 600.0  # never the 1200 s
+        assert json.loads(server.stored["voice_realtime_session:c1"])["output_tokens"] == 31_250  # never the 62_500
 
     @pytest.mark.asyncio
     async def test_a_session_ended_while_opted_out_is_never_persisted_after_an_opt_in(self, monkeypatch):
@@ -158,7 +169,7 @@ class TestDeltaAccounting:
         state, _, t = self._setup(monkeypatch)
         await t.session_start("c2")
         state["enabled"] = False
-        await t.record_audio("c2", "output", 1800.0)  # ~ $6
+        await _speak(t, "c2", 93_750)  # $6
         state["enabled"] = True
         with pytest.raises(CapBreachError):
             await t.check_caps("c2")
@@ -209,7 +220,7 @@ class TestUnreadableRedis:
         redis = _FakeRedis()
         redis.get = AsyncMock(side_effect=ConnectionError("redis down"))
         t = _bare_telemetry(redis)
-        t._in_memory_sessions["d1"] = _make_record(session_id="d1", audio_out_s=5400.0)
+        t._in_memory_sessions["d1"] = _make_record(session_id="d1", output_tokens=93_750, audio_output_tokens=93_750)
         with pytest.raises(CapBreachError):
             await t.check_caps("d1")
 

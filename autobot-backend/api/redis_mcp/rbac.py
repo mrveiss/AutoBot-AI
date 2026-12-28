@@ -16,6 +16,8 @@ Every delete, by any role, needs a person's approval (#23347): see ``requires_gr
 
 from enum import Enum
 
+from fastapi import HTTPException
+
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
@@ -293,16 +295,18 @@ _VALID_BUNDLES = frozenset(_BUNDLE_TAG_MAP.keys())
 VALID_BUNDLES: frozenset[str] = _VALID_BUNDLES
 
 
-async def resolve_bundle_for_user(user_id: str, role: str = "user") -> tuple[str, str]:
-    """Return (bundle_name, resolution) for a user.
+class VoiceToolsetUnreadable(HTTPException):
+    """A user's voice tool set cannot be read, so no tools are offered; a route answers 503 with it."""
 
-    Resolution values: 'user_override' | 'role_default' | 'global_env'
+    def __init__(self) -> None:
+        super().__init__(status_code=503, detail="Voice tools are unavailable at the moment")
+
+
+async def _own_bundle(user_id: str) -> str | None:
+    """The user's own setting, or None when the lookup worked and there is none (GH#8605).
+
+    Raises VoiceToolsetUnreadable when the lookup fails or the setting names no known bundle.
     """
-    # 1. Check per-user DB override.
-    # This used to import `database.session`, a module that does not exist —
-    # the resulting ImportError was swallowed by the except below, so the
-    # per-user override (GH#8605) never took effect and every caller silently
-    # fell through to the role default.
     try:
         from sqlalchemy import text  # noqa: PLC0415
 
@@ -314,10 +318,27 @@ async def resolve_bundle_for_user(user_id: str, role: str = "user") -> tuple[str
                 {"uid": str(user_id)},
             )
             result = row.fetchone()
-            if result is not None:
-                return result[0], "user_override"
-    except Exception:
-        logger.debug("resolve_bundle_for_user: DB lookup failed, falling through")
+    except Exception as exc:
+        logger.warning("Voice tool set lookup failed: %s", type(exc).__name__)
+        raise VoiceToolsetUnreadable() from exc
+    if result is None:
+        return None
+    if result[0] not in _VALID_BUNDLES:
+        logger.warning("Voice tool set lookup gave a name that is not a bundle")
+        raise VoiceToolsetUnreadable()
+    return result[0]
+
+
+async def resolve_bundle_for_user(user_id: str, role: str = "user") -> tuple[str, str]:
+    """Return (bundle_name, resolution) for a user.
+
+    Resolution values: 'user_override' | 'role_default' | 'global_env'.
+    Raises VoiceToolsetUnreadable: an unreadable set is reported as unavailable.
+    """
+    # 1. The user's own setting
+    own = await _own_bundle(user_id)
+    if own is not None:
+        return own, "user_override"
 
     # 2. Role default
     role_bundle = _ROLE_DEFAULT_BUNDLE.get(role)

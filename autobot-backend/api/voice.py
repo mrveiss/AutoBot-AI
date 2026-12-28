@@ -73,9 +73,9 @@ async def voice_realtime_list_tools(
 ):
     """Return MCP tools as OpenAI Realtime function-tool schemas.
 
-    The frontend calls this before ``session.update`` to populate the tools
-    array for the Realtime session. Tools are filtered by voice bundle and
-    the caller's RBAC role.
+    The session gets its tools from the server at the handshake (#23707); the
+    frontend asks here to tell the user when the list cannot be had. Tools are
+    filtered by voice bundle and the caller's RBAC role.
     """
     role = current_user.get("role", Role.USER.value)
     is_admin = is_admin_role(role)  # #12717: superadmin gets the admin realtime bridge

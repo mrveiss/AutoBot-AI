@@ -41,11 +41,13 @@ class RealtimeProviderError(Exception):
 
     Carries an HTTP-ish ``status`` so the endpoint can map it consistently:
     503 = provider not configured/available, 502 = upstream error.
+    ``refused`` marks a session the provider would not accept as sent, so one without tools may still be.
     """
 
-    def __init__(self, message: str, status: int = 502) -> None:
+    def __init__(self, message: str, status: int = 502, refused: bool = False) -> None:
         super().__init__(message)
         self.status = status
+        self.refused = refused
 
 
 @dataclass
@@ -116,15 +118,19 @@ class RealtimeVoiceProvider(ABC):
         self,
         *,
         offer: str,
-        session_config: str,
+        tools: list[dict[str, Any]],
         session_id: str,
+        model: str | None = None,
     ) -> RealtimeNegotiation:
         """Negotiate a realtime session and return a provider-neutral answer.
 
         Args:
             offer: the browser's WebRTC SDP offer (or websocket handshake blob)
-            session_config: provider session configuration JSON from the client
+            tools: the function tools this user may use, decided by the server (#23707). A provider puts
+                them into the session it opens, with its own words for the tool choice. The browser supplies
+                no part of the session configuration.
             session_id: AutoBot-generated id for telemetry correlation
+            model: the model the caller checked the price of; a provider opens the session with that one
 
         Returns:
             RealtimeNegotiation with the answer body the endpoint relays.

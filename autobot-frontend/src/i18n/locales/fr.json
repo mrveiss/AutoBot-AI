@@ -5719,7 +5719,9 @@
     },
     "asr": {
       "heading": "Fournisseur de reconnaissance vocale",
-      "help": "Choisissez le fournisseur cloud qui transcrit les enregistrements. Seuls les fournisseurs dont une clé API est configurée sur le serveur sont sélectionnables. Choisir un fournisseur cloud implique que l'audio lui est envoyé pour traitement.",
+      "help": "Choisissez quel fournisseur externe, le cas échéant, reconnaît la parole. Ce choix s'applique à toute la reconnaissance vocale, enregistrements et micro du serveur compris. L'audio ne quitte ce serveur que tant qu'un fournisseur est sélectionné. Seuls les fournisseurs dont la clé API est configurée sur le serveur peuvent être choisis.",
+      "localOnly": "Aucun fournisseur externe",
+      "unlistedActive": "{id} est actif : l'audio quitte ce serveur",
       "loading": "Chargement des fournisseurs…",
       "empty": "Aucun fournisseur de reconnaissance vocale disponible. Configurez une clé API de fournisseur sur le serveur pour activer la transcription cloud.",
       "activeProvider": "Fournisseur actif",

@@ -11,19 +11,15 @@ a saved "none" wins over it (#18233). It is read from disk on every call, so a c
 in every other at once; a file that cannot be read means nothing is chosen.
 """
 
-import json
 import os
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import yaml
-
 from autobot_shared.logging_manager import get_logger
-from services.config_write_lock import locked_config_write
 from voice_processing.providers.cloud.assemblyai_provider import AssemblyAIProvider
 from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
 from voice_processing.providers.cloud.google_provider import GoogleSpeechProvider
 from voice_processing.providers.lv.tilde_provider import TildeProvider
+from voice_processing.saved_choice import SavedChoiceUnreadable, read_choice, write_choice
 
 logger = get_logger(__name__)
 
@@ -46,42 +42,22 @@ def _env_selected() -> Optional[str]:
     return raw or None
 
 
-def _choice_in(path: Path) -> Optional[str]:
-    """The choice saved in *path*, None when it holds none. Raises when the file cannot be read."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            # json for settings.json: YAML refuses some characters JSON writes raw (U+007F, C1)
-            data = json.load(handle) if path.suffix == ".json" else yaml.safe_load(handle)
-    except FileNotFoundError:
-        return None
-    section = (data or {}).get("transcriber") or {}
-    return section.get("asr_provider")
-
-
 def _stored() -> Optional[str]:
     """The saved choice, ``"none"`` included; None when nothing was ever saved. BLOCKING file read.
 
     Read from disk, never from the process's cached copy: audio may leave only while the user's choice of
     that provider stands (#18233). A read that fails counts as ``"none"``.
     """
-    from config import config_manager
-
     try:
-        saved = _choice_in(config_manager.settings_file)
-        return saved if saved is not None else _choice_in(config_manager.base_config_file)
-    except (OSError, ValueError, AttributeError, yaml.YAMLError) as exc:
+        return read_choice(_SETTING)
+    except SavedChoiceUnreadable as exc:
         logger.error("The saved speech provider choice could not be read; treating it as none: %s", exc)
         return _NONE
 
 
-@locked_config_write
 def _store(value: str) -> None:
-    """Set and save as one step: no other thread's reload can land between them and restore the old choice."""
-    from config import config_manager
-
-    with config_manager.settings_write():
-        config_manager.set_nested(_SETTING, value)
-        config_manager.save_settings()
+    """Save the choice where every process reads it. BLOCKING."""
+    write_choice(_SETTING, value)
 
 
 def get_active_asr_provider_id() -> Optional[str]:

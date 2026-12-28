@@ -64,14 +64,19 @@ const MODES: { value: ConversationMode; label: string }[] = [
   { value: 'realtime-webrtc', label: 'chat.voice.realtimeWebrtc' },
 ]
 // Realtime sends audio to a cloud provider, so the option names it and is disabled without one (#17736).
-const { name: providerName, failed: lookupFailed, retry: retryLookup } = useRealtimeProvider()
+const { name: providerName, unusable, missing, failed: lookupFailed, retry: retryLookup } = useRealtimeProvider()
+// A chosen provider that cannot take a call, or nothing chosen; while neither is known, the plain name
+const realtimeOff = (label: string): string => {
+  if (unusable.value) return t('chat.voice.realtimeProviderOff', { label, name: unusable.value })
+  return missing.value ? t('chat.voice.realtimeNotConfigured', { label }) : label
+}
 const options = computed(() =>
   MODES.map((m) => {
     const label = t(m.label)
     if (m.value !== 'realtime-webrtc') return { value: m.value, label }
     return providerName.value
       ? { value: m.value, label: `${label} · ${providerName.value}` }
-      : { value: m.value, label, disabled: true }
+      : { value: m.value, label: realtimeOff(label), disabled: true }
   })
 )
 const connectionText = computed(() =>

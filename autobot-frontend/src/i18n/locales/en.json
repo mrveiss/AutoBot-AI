@@ -876,6 +876,18 @@
       "hintTapToSpeak": "Tap to speak",
       "realtimeWebrtc": "Realtime WebRTC",
       "realtimeConnecting": "Connecting to Realtime...",
+      "realtimeProviderChanged": "The voice provider was changed to {name}. Start again to use it.",
+      "realtimeProviderNamed": "Realtime voice uses {name}. Start again to use it.",
+      "realtimeNotShown": "Realtime voice is not configured.",
+      "realtimeListUnavailable": "The list of voice providers could not be loaded. Try again shortly.",
+      "realtimeUnavailableFor": "Realtime voice with {name} is not available.",
+      "realtimeUnavailable": "Realtime voice is unavailable. For a normal voice conversation, choose another voice mode; it uses the speech engine configured for it.",
+      "realtimeNotConfigured": "{label} · not configured; an administrator sets AUTOBOT_VOICE_REALTIME_PROVIDER",
+      "realtimeProviderOff": "{label} · {name} · not available",
+      "realtimePriceUnknown": "The price of the realtime voice model is not known, so the call was not started.",
+      "realtimePriceSet": "Set it on the model pricing page; a new price applies within a few minutes.",
+      "realtimePriceAsk": "Ask an administrator to set it.",
+      "realtimePriceListUnavailable": "The price list is not available right now. Try again shortly.",
       "realtimeConnected": "Realtime — speak anytime",
       "micRequired": "Mic access required for {mode} mode.",
       "micUnavailable": "Mic access unavailable for {mode} mode. Your browser requires a trusted HTTPS certificate. Fix: install the AutoBot CA cert as a trusted root, or in Chrome/Edge open chrome://flags/#unsafely-treat-insecure-origin-as-secure and add {origin}.",
@@ -897,7 +909,8 @@
         "speakingInterrupt": "Speaking — interrupt anytime",
         "speaking": "AutoBot is speaking...",
         "serverError": "The voice service reported an error. Try again.",
-        "sessionLimit": "The voice session reached its limit and was ended."
+        "sessionLimit": "The voice session reached its limit and was ended.",
+        "costUnknown": "The voice session was ended because its cost cannot be calculated, so the cost limit could not be checked."
       }
     },
     "typing": {
@@ -1328,6 +1341,14 @@
     "browserSpeech": {
       "label": "Use the browser's speech recognition",
       "hint": "Off: AutoBot recognises your speech itself and the recording stays within AutoBot. On: walkie-talkie, full-duplex and dictation use the browser's recognition, which may send your speech to the browser maker's servers on the internet."
+    },
+    "costUnknown": "Unknown",
+    "costUnknownSessions": "Not counted: {count} of unknown cost",
+    "tryOut": {
+      "label": "Text to try",
+      "button": "Try this voice",
+      "running": "Generating…",
+      "failed": "The voice could not be tried. Try again."
     },
     "consent": {
       "title": "Speaker consent",
@@ -10935,6 +10956,10 @@
       "fieldInputPrice": "Input price (per 1M tokens)",
       "fieldOutputPrice": "Output price (per 1M tokens)",
       "fieldCacheReadPrice": "Cache read price (per 1M tokens)",
+      "fieldAudioInputPrice": "Audio input price per 1M tokens",
+      "fieldAudioOutputPrice": "Audio output price per 1M tokens",
+      "fieldAudioCachePrice": "Cached audio input price per 1M tokens",
+      "realtimeRates": "Realtime voice needs the input, output, cache read, audio input and audio output prices. A cache or audio price left empty is taken from the price list.",
       "fieldCacheWritePrice": "Cache write price (per 1M tokens)"
     },
     "mcpServers": {
@@ -11516,13 +11541,13 @@
   "transcriber": {
     "asr": {
       "heading": "Speech-to-text provider",
-      "help": "Choose which cloud provider transcribes recordings. Only providers with a server-side API key configured are selectable. Selecting a cloud provider means audio is sent to that provider for processing.",
+      "help": "Choose which external provider, if any, recognises speech. The choice applies to all speech recognition, recordings and the server microphone included. Audio leaves this server only while a provider is selected. Only providers with a server-side API key configured are selectable.",
       "loading": "Loading providers…",
       "empty": "No speech-to-text providers are available. Configure a provider API key on the server to enable cloud transcription.",
       "activeProvider": "Active provider",
       "selectPlaceholder": "Select a provider…",
-      "localOnly": "Only on this computer (no cloud provider)",
-      "unlistedActive": "{id} is active: audio leaves this computer",
+      "localOnly": "No external provider",
+      "unlistedActive": "{id} is active: audio leaves this server",
       "optionNotConfigured": "{name} — not configured",
       "saving": "Saving…",
       "notConfigured": "not configured",

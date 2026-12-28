@@ -17,6 +17,12 @@ import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { canOpenMic, openMicStream } from '@/composables/micCapture'
 import { playRemoteStream, releaseRemoteAudio } from '@/composables/realtimeRemoteAudio'
+import {
+  refreshRealtimeProvider,
+  realtimeProviderLookup,
+  shownRealtimeProvider,
+} from '@/composables/useRealtimeProvider'
+import { realtimePriceNotice } from '@/composables/realtimePriceNotice'
 
 const logger = createLogger('useRealtimeVoice')
 
@@ -33,6 +39,18 @@ export type RealtimeConnectionState =
   | 'connecting'
   | 'connected'
   | 'failed'
+
+// The usage the provider reports on `response.done`, text, audio and cached counts apart (#16326)
+interface OaiUsage {
+  input_tokens?: number
+  output_tokens?: number
+  input_token_details?: {
+    audio_tokens?: number
+    cached_tokens?: number
+    cached_tokens_details?: { audio_tokens?: number }
+  }
+  output_token_details?: { audio_tokens?: number }
+}
 
 interface OaiToolCall {
   call_id: string
@@ -105,24 +123,6 @@ function _sendDataChannelEvent(event: Record<string, unknown>): void {
   _dataChannel.send(JSON.stringify(event))
 }
 
-async function _registerTools(tools: RealtimeTool[]): Promise<void> {
-  if (!tools.length) return
-  _sendDataChannelEvent({
-    type: 'session.update',
-    session: {
-      type: 'realtime',
-      tools: tools.map((t) => ({
-        type: 'function',
-        name: t.name,
-        description: t.description,
-        parameters: t.parameters,
-      })),
-      tool_choice: 'auto',
-    },
-  })
-  logger.debug('Registered %d tools via session.update', tools.length)
-}
-
 // `[]` means no tools are configured; `null` means the request failed (#17734).
 async function _fetchTools(): Promise<RealtimeTool[] | null> {
   try {
@@ -139,16 +139,21 @@ async function _fetchTools(): Promise<RealtimeTool[] | null> {
   }
 }
 
-// The call carries on without tools; the user is told why none can be used.
-async function _loadTools(): Promise<void> {
+// One notice per call that its tools cannot be used (#17734).
+let _toolsNoticeFor = 0
+function _warnToolsUnavailable(): void {
+  if (_toolsNoticeFor === _attempt) return
+  _toolsNoticeFor = _attempt
+  useToast().showToast(i18n.global.t('llc.orgChart.canvasToolsUnavailable'), 'warning')
+}
+
+// The server puts the tools into the session at the handshake (#23707); the browser only says when the
+// list cannot be had. The call carries on without tools.
+async function _checkTools(): Promise<void> {
   const channel = _dataChannel
   const tools = await _fetchTools()
   if (channel !== _dataChannel) return // that call is over; the result is not the new one's
-  if (tools) {
-    await _registerTools(tools)
-  } else {
-    useToast().showToast(i18n.global.t('llc.orgChart.canvasToolsUnavailable'), 'warning')
-  }
+  if (!tools) _warnToolsUnavailable()
 }
 
 function _sendToolOutput(callId: string, output: unknown): void {
@@ -242,6 +247,21 @@ async function _dispatchToolCall(call: OaiToolCall): Promise<void> {
   }
 }
 
+// The counts as the server takes them. A split the provider did not send goes as null, never as zero.
+function _usageBody(usage: OaiUsage) {
+  const cached = usage.input_token_details?.cached_tokens ?? 0
+  return {
+    input_tokens: usage.input_tokens as number, // not sent: left out of the JSON, so the cost stays unknown
+    output_tokens: usage.output_tokens as number,
+    cached_input_tokens: cached,
+    audio_input_tokens: usage.input_token_details?.audio_tokens ?? null,
+    audio_output_tokens: usage.output_token_details?.audio_tokens ?? null,
+    cached_audio_tokens: cached === 0 ? 0 : usage.input_token_details?.cached_tokens_details?.audio_tokens ?? null,
+    audio_in_s: 0,
+    audio_out_s: 0,
+  }
+}
+
 // ─── oai-events handler ──────────────────────────────────
 
 function _handleDataChannelMessage(raw: string): void {
@@ -271,41 +291,29 @@ function _handleDataChannelMessage(raw: string): void {
     }
     // Issue #7421: forward response.done usage to backend telemetry
     case 'response.done': {
-      _finishToolTurn((event as { response?: { id?: string; status?: string } }).response)
+      const response = (event as { response?: { id?: string; status?: string; usage?: OaiUsage } }).response
+      _finishToolTurn(response)
       if (_sessionId) {
-        const usage = (event as {
-          response?: {
-            usage?: {
-              input_tokens?: number
-              output_tokens?: number
-              input_token_details?: { cached_tokens?: number }
+        // A reply that states no usage is still reported, with how it ended: the server decides what that means
+        const usage = response?.usage ?? {}
+        const sid = _sessionId
+        void apiClient.callRaw('post', '/api/voice/realtime/session/{session_id}/response_done', {
+          path: { session_id: sid },
+          body: { ..._usageBody(usage), status: response?.status ?? null },
+        }).then(async (res) => {
+          if (res.ok) {
+            const data = await res.json() as { status?: string; reason?: string; message?: string }
+            // A late answer about an earlier call must not end the current one.
+            if (data.status === 'cap_breach' && sid === _sessionId) {
+              // Backend has ended the session — surface reason to user
+              disconnectReason.value = data.reason === 'cost_unknown'
+                ? i18n.global.t('chat.voice.session.costUnknown')
+                : i18n.global.t('chat.voice.session.sessionLimit')
+              _cleanup(data.reason ?? 'cap_breach')
+              connectionState.value = 'disconnected'
             }
           }
-        }).response?.usage
-        if (usage) {
-          const sid = _sessionId
-          void apiClient.callRaw('post', '/api/voice/realtime/session/{session_id}/response_done', {
-            path: { session_id: sid },
-            body: {
-              input_tokens: usage.input_tokens ?? 0,
-              output_tokens: usage.output_tokens ?? 0,
-              cached_input_tokens: usage.input_token_details?.cached_tokens ?? 0,
-              audio_in_s: 0,
-              audio_out_s: 0,
-            },
-          }).then(async (res) => {
-            if (res.ok) {
-              const data = await res.json() as { status?: string; reason?: string; message?: string }
-              // A late answer about an earlier call must not end the current one.
-              if (data.status === 'cap_breach' && sid === _sessionId) {
-                // Backend has ended the session — surface reason to user
-                disconnectReason.value = i18n.global.t('chat.voice.session.sessionLimit')
-                _cleanup(data.reason ?? 'cap_breach')
-                connectionState.value = 'disconnected'
-              }
-            }
-          }).catch((e) => logger.debug('response_done telemetry failed:', e))
-        }
+        }).catch((e) => logger.debug('response_done telemetry failed:', e))
       }
       break
     }
@@ -319,9 +327,9 @@ function _handleDataChannelMessage(raw: string): void {
 }
 
 // The existing voice error text for a handshake that was refused or lost (#23697).
+// #9025: realtime sends audio to a cloud provider, so no other mode is started in its place; the user chooses
 function _connectionFailedText(): string {
-  const status = i18n.global.t('chat.voice.disconnected')
-  return i18n.global.t('chat.voice.connectionLabel', { status })
+  return i18n.global.t('chat.voice.realtimeUnavailable')
 }
 
 // Why the mic could not be opened, in the voice UI's existing words.
@@ -331,9 +339,38 @@ function _micFailedText(): string {
   return i18n.global.t('chat.voice.micUnavailable', { mode, origin: window.location.origin })
 }
 
+/** A handshake not made, or refused, with the text the user is to read. */
+class HandshakeNotice extends Error {}
+
+// #23708: audio goes only to a provider the user was shown. The list is loaded again, the one chosen now is
+// named, and the next click is the knowing choice.
+async function _refuseNaming(key: string): Promise<never> {
+  await refreshRealtimeProvider()
+  const { shown, unusable, failed } = realtimeProviderLookup()
+  if (shown) throw new HandshakeNotice(i18n.global.t(key, { name: shown }))
+  // why none is named: no list, a chosen one that cannot be used, or nothing chosen
+  if (failed) throw new HandshakeNotice(i18n.global.t('chat.voice.realtimeListUnavailable'))
+  if (unusable) throw new HandshakeNotice(i18n.global.t('chat.voice.realtimeUnavailableFor', { name: unusable }))
+  throw new HandshakeNotice(i18n.global.t('chat.voice.realtimeNotShown'))
+}
+
+// #16326: the server opens no call for a model whose price it does not know
+function _refusePrice(): never {
+  realtimePriceNotice.value = i18n.global.t('chat.voice.realtimePriceUnknown')
+  throw new HandshakeNotice(realtimePriceNotice.value)
+}
+
+// A 503 with this code: the price list itself could not be read, so trying again may work
+async function _refuseWithoutPriceList(res: Response): Promise<void> {
+  const body = (await res.json().catch(() => null)) as { detail?: { code?: string } } | null
+  if (body?.detail?.code !== 'price_list_unavailable') return
+  throw new HandshakeNotice(i18n.global.t('chat.voice.realtimePriceListUnavailable'))
+}
+
 // Offer and answer through the backend proxy: form fields out, the provider's SDP text back.
 // `stale` is asked after every await; a stale attempt neither posts nor touches the current call.
-async function _negotiate(peer: RTCPeerConnection, stale: () => boolean): Promise<void> {
+async function _negotiate(peer: RTCPeerConnection, shown: string, stale: () => boolean): Promise<void> {
+  if (!shown) await _refuseNaming('chat.voice.realtimeProviderNamed') // nothing is sent
   const offer = await peer.createOffer()
   if (stale()) return
   await peer.setLocalDescription(offer)
@@ -341,7 +378,7 @@ async function _negotiate(peer: RTCPeerConnection, stale: () => boolean): Promis
 
   const form = new FormData()
   form.append('sdp', offer.sdp ?? '')
-  form.append('session', '{}') // required by the route; the server decides the session configuration
+  form.append('provider', shown) // the one on screen when the call was started; the server refuses another
   const res = await apiClient.callRaw('post', '/api/voice/realtime/session', {
     body: form,
     timeout: appConfig.getTimeout('long'), // the default is no longer than the backend's own wait for the provider
@@ -352,11 +389,15 @@ async function _negotiate(peer: RTCPeerConnection, stale: () => boolean): Promis
     return
   }
   if (!res.ok) {
+    if (res.status === 424) _refusePrice()
+    if (res.status === 503) await _refuseWithoutPriceList(res)
+    if (res.status === 409) await _refuseNaming('chat.voice.realtimeProviderChanged')
     throw new Error(`SDP proxy returned ${res.status}`)
   }
 
   // Issue #7421: capture session_id for telemetry
   _sessionId = sessionId
+  if (res.headers.get('X-Realtime-Tools') === 'unavailable') _warnToolsUnavailable()
   const sdp = await res.text()
   if (stale()) return
   await peer.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp }))
@@ -371,7 +412,7 @@ export function useRealtimeVoice() {
    * 1. getUserMedia
    * 2. create RTCPeerConnection + oai-events data channel
    * 3. createOffer → POST /api/voice/realtime/session (form) → setRemoteDescription (SDP text)
-   * 4. register tool list via session.update
+   * The server configures the session, tools included; nothing here sends `session.update` (#23707).
    */
   async function connect(): Promise<void> {
     if (_peerConnection) {
@@ -381,7 +422,9 @@ export function useRealtimeVoice() {
 
     connectionState.value = 'connecting'
     errorMessage.value = ''
+    disconnectReason.value = null
     const attempt = ++_attempt
+    const shown = shownRealtimeProvider() // before anything is awaited (#23708)
     const stale = (): boolean => attempt !== _attempt
 
     try {
@@ -410,7 +453,7 @@ export function useRealtimeVoice() {
       _dataChannel = _peerConnection.createDataChannel('oai-events')
       _dataChannel.onopen = () => {
         logger.debug('oai-events data channel open')
-        void _loadTools()
+        void _checkTools()
       }
       _dataChannel.onmessage = (ev) => _handleDataChannelMessage(ev.data as string)
       _dataChannel.onclose = () => logger.debug('oai-events data channel closed')
@@ -430,12 +473,13 @@ export function useRealtimeVoice() {
       }
 
       // Step 3: SDP exchange
-      await _negotiate(peer, stale)
+      await _negotiate(peer, shown, stale)
     } catch (e) {
       if (stale()) return // torn down or replaced while connecting; nothing to report
       const err = e instanceof Error ? e : new Error(String(e))
       logger.error('Realtime connect failed:', err)
-      errorMessage.value = _localStream ? _connectionFailedText() : _micFailedText()
+      const failed = _localStream ? _connectionFailedText() : _micFailedText()
+      errorMessage.value = e instanceof HandshakeNotice ? e.message : failed
       connectionState.value = 'failed'
       _cleanup('error')
     }

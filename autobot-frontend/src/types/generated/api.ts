@@ -43051,8 +43051,8 @@ export interface components {
         Body_create_realtime_session_api_voice_realtime_session_post: {
             /** Sdp */
             sdp: string;
-            /** Session */
-            session: string;
+            /** Provider */
+            provider: string;
         } & {
             [key: string]: unknown;
         };
@@ -68799,16 +68799,16 @@ export interface components {
             input_per_1m: number;
             /** Output Per 1M */
             output_per_1m: number;
-            /**
-             * Cache Read Per 1M
-             * @default 0
-             */
-            cache_read_per_1m: number;
-            /**
-             * Cache Write Per 1M
-             * @default 0
-             */
-            cache_write_per_1m: number;
+            /** Cache Read Per 1M */
+            cache_read_per_1m?: number | null;
+            /** Cache Write Per 1M */
+            cache_write_per_1m?: number | null;
+            /** Audio Input Per 1M */
+            audio_input_per_1m?: number | null;
+            /** Audio Output Per 1M */
+            audio_output_per_1m?: number | null;
+            /** Audio Cache Read Per 1M */
+            audio_cache_read_per_1m?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -70164,7 +70164,7 @@ export interface components {
             /** Tool Calls */
             tool_calls: number;
             /** Estimated Cost Usd */
-            estimated_cost_usd: number;
+            estimated_cost_usd: number | null;
             /** Disconnect Reason */
             disconnect_reason: string;
         } & {
@@ -71034,6 +71034,12 @@ export interface components {
              * @default 0
              */
             cached_input_tokens: number;
+            /** Audio Input Tokens */
+            audio_input_tokens?: number | null;
+            /** Audio Output Tokens */
+            audio_output_tokens?: number | null;
+            /** Cached Audio Tokens */
+            cached_audio_tokens?: number | null;
             /**
              * Audio In S
              * @default 0
@@ -71044,6 +71050,8 @@ export interface components {
              * @default 0
              */
             audio_out_s: number;
+            /** Status */
+            status?: string | null;
         } & {
             [key: string]: unknown;
         };

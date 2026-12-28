@@ -33,6 +33,20 @@ logger = get_logger(__name__)
 FIRST_REFRESH_TIMEOUT_S: float = env_float_clamped("AUTOBOT_PRICING_FIRST_REFRESH_TIMEOUT_S", 10.0, min_v=0.1)
 
 
+_on_demand: asyncio.Task | None = None
+
+
+async def refresh_snapshot_now() -> None:
+    """Read the price list once for a caller that cannot wait for the next tick (#16326). Raises when it fails.
+
+    Bounded by FIRST_REFRESH_TIMEOUT_S, and callers that arrive while it runs share it.
+    """
+    global _on_demand
+    if _on_demand is None or _on_demand.done():
+        _on_demand = asyncio.create_task(asyncio.wait_for(refresh_snapshot(), timeout=FIRST_REFRESH_TIMEOUT_S))
+    await asyncio.shield(_on_demand)  # one caller going away does not end it for the others
+
+
 class PricingCacheScheduler(PollLoopScheduler):
     """Periodically mirrors `PricingRedisStore` into this process's memory (#16230).
 
