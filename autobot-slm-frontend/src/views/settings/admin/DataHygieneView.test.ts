@@ -127,12 +127,12 @@ describe('DataHygieneView (#17040)', () => {
 
   it('counts the old OAuth credential copies when asked to, not when the page opens (#22219)', async () => {
     const wrapper = await mountAndSettle()
-    expect(backendClient.get).not.toHaveBeenCalledWith('/admin/oauth-bundle-strip')
+    expect(backendClient.get).not.toHaveBeenCalledWith('/admin/oauth-bundle-strip', { maxRetries: 1 })
 
     await wrapper.get('[data-testid="oauth-bundle-check"]').trigger('click')
     await flushPromises()
 
-    expect(backendClient.get).toHaveBeenCalledWith('/admin/oauth-bundle-strip')
+    expect(backendClient.get).toHaveBeenCalledWith('/admin/oauth-bundle-strip', { maxRetries: 1 })
   })
 
   it('cancelling the preview issues no POST /approval-gates request', async () => {

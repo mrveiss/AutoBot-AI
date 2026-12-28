@@ -68,7 +68,7 @@ describe('OauthBundleStripSection (#22219)', () => {
     backendClient.get.mockResolvedValue(PREVIEW)
     const wrapper = await mountAndCheck()
 
-    expect(backendClient.get.mock.calls).toEqual([['/admin/oauth-bundle-strip']])
+    expect(backendClient.get.mock.calls).toEqual([['/admin/oauth-bundle-strip', { maxRetries: 1 }]])
     expect(cells(wrapper)).toEqual([
       ['google', texts.outcomes.stripped, '3'],
       ['gitlab', texts.outcomes.stripped, '1'],
@@ -83,6 +83,17 @@ describe('OauthBundleStripSection (#22219)', () => {
     const wrapper = await mountAndCheck()
 
     expect(wrapper.text()).toContain('bundle-9')
+  })
+
+  it('does not show the sign-ins of the last count while it counts again', async () => {
+    backendClient.get.mockResolvedValueOnce(PREVIEW)
+    const wrapper = await mountAndCheck()
+    backendClient.get.mockReturnValueOnce(new Promise(() => {}))
+
+    await check(wrapper)
+
+    expect(wrapper.text()).not.toContain('bundle-9')
+    expect(wrapper.text()).toContain(texts.loading)
   })
 
   it('shows an outcome it does not know under its own name', async () => {

@@ -4579,13 +4579,13 @@
       "outcome": "What was found",
       "outcomes": {
         "clean": "No copy",
-        "skippedUnconfigured": "Copy that has to stay: the provider's app credentials are not set up on this server",
+        "skippedUnconfigured": "Copy that has to stay: no app set up on this server can replace it",
         "stripped": "Copy that can be removed",
         "unreadable": "Could not be read"
       },
       "provider": "Provider",
-      "subtitle": "Older sign-ins keep their own copy of the app's client ID and client secret, which is no longer needed once the provider is set up on this server. Counting changes nothing in them, but the access history of every stored sign-in records it.",
-      "title": "Old copies of OAuth app credentials",
+      "subtitle": "Some stored sign-ins hold their own copy of an app's client ID and client secret. Older sign-ins no longer need it once their provider is set up on this server. Credentials entered on the Secrets page have to keep theirs. Counting changes nothing in them, but the access history of every stored sign-in records it.",
+      "title": "Copies of OAuth app credentials",
       "unknownProvider": "Unknown",
       "unreadableIds": "These sign-ins could not be read, so they may still hold a copy: {ids}"
     },

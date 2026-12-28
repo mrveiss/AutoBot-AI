@@ -5,8 +5,9 @@
 
 <script setup lang="ts">
 /**
- * OauthBundleStripSection - which stored OAuth sign-ins still hold a copy of the app's own
- * credentials (#22219). Before #13630 every sign-in kept one.
+ * OauthBundleStripSection - which stored OAuth sign-ins hold a copy of an app's own credentials
+ * (#22219). Before #13630 every sign-in kept one; refresh credentials that a person enters on the
+ * Secrets page name no provider and hold the only copy, so those always have to stay.
  *
  * Read-only: it shows what a clean-up would do, as counts per provider. It changes nothing and
  * has no button that would; a clean-up is a proposal a person approves (#17038).
@@ -105,7 +106,7 @@ const columns = computed<BaseTableColumn[]>(() => [
     <BaseAlert v-if="loadError" variant="error" :message="loadError" />
     <template v-else-if="preview || loading">
       <BaseAlert
-        v-if="unreadableIds.length > 0"
+        v-if="!loading && unreadableIds.length > 0"
         variant="warning"
         :message="$t('dataHygiene.oauthBundles.unreadableIds', { ids: unreadableIds.join(', ') })"
         class="mb-3"

@@ -4,7 +4,7 @@
 // Author: mrveiss
 
 /**
- * Preview of the OAuth app credentials that older stored sign-ins still carry (#22219, #13630).
+ * Preview of the OAuth app credentials that stored sign-ins carry (#22219, #13630).
  *
  * Read-only: the backend counts, writes nothing and never returns a credential. Admin only.
  * The `/autobot-api` proxy strips its prefix, so this reaches `/api/admin/oauth-bundle-strip`.
@@ -23,7 +23,8 @@ export function useOauthBundleStripApi() {
   const client = createAutobotBackendClient()
 
   function getOauthBundleStripPreview(): Promise<OauthBundleStripPreview> {
-    return client.get<OauthBundleStripPreview>('/admin/oauth-bundle-strip')
+    // One attempt: every attempt opens each stored sign-in again and records that access.
+    return client.get<OauthBundleStripPreview>('/admin/oauth-bundle-strip', { maxRetries: 1 })
   }
 
   return { getOauthBundleStripPreview }
