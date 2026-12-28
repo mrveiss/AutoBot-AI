@@ -332,7 +332,7 @@ async def _publish_completion(approval: "Approval", outcome: str, reason: str | 
             "global",
             event_type=COMPLETION_EVENT,
             payload={"approval_id": str(approval.id), "outcome": outcome, "reason": reason},
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
     except Exception as exc:
         logger.warning("Failed to publish %s for approval %s: %s", COMPLETION_EVENT, approval.id, type(exc).__name__)

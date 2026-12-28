@@ -513,7 +513,7 @@ class CaptchaHumanLoop:
                 "timestamp": utc_timestamp(),
                 "message": f"CAPTCHA detected at {url}. Please solve manually via VNC.",
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
     async def _notify_captcha_timeout(self, captcha_id: str, url: str) -> None:
@@ -527,7 +527,7 @@ class CaptchaHumanLoop:
                 "timestamp": utc_timestamp(),
                 "message": f"CAPTCHA resolution timed out for {url}. Source will be skipped.",
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
     async def _notify_captcha_resolved(self, captcha_id: str, url: str, status: CaptchaResolutionStatus) -> None:
@@ -541,7 +541,7 @@ class CaptchaHumanLoop:
                 "status": status.value,
                 "timestamp": utc_timestamp(),
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
     def get_pending_captchas(self) -> Dict[str, Any]:
