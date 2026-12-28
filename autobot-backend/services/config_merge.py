@@ -15,7 +15,7 @@ from config import config_manager
 from config.config_masks import restore_masks
 from config.config_removal import (
     KeyPath,
-    delete_path,
+    drop_config_path,
     refuse_credential_loss,
     refuse_dropped_mappings,
     refuse_unknown_paths,
@@ -89,7 +89,7 @@ def with_section_edits(
     refuse_unknown_paths(before, remove)
     apply_changes(held, view, deep_merge(view, restore_masks(submitted, view)), set())
     for path in remove:
-        delete_path(held, path)
+        drop_config_path(held, path)
     refuse_credential_loss(before, held, section)
     refuse_dropped_mappings(before, held, section)
     content[section] = held

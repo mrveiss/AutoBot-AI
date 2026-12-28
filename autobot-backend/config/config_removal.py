@@ -43,7 +43,7 @@ def has_path(config: Any, path: KeyPath) -> bool:
     return True
 
 
-def delete_path(config: Dict[str, Any], path: KeyPath) -> None:
+def drop_config_path(config: Dict[str, Any], path: KeyPath) -> None:
     """Remove the key at *path* from *config* when it is there."""
     node = config
     for key in path[:-1]:
@@ -152,5 +152,5 @@ def state_after_save(before: Any, submitted: Dict[str, Any], remove: Iterable[Ke
     """What a merged save of *submitted* leaves of *before*: the revision must not read a left-out key as removed."""
     after = deep_merge(deepcopy(before or {}), submitted)
     for path in remove:
-        delete_path(after, path)
+        drop_config_path(after, path)
     return after

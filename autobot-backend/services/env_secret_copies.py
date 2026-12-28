@@ -29,7 +29,7 @@ from autobot_shared.generated_file_output import exclusive_file_lock, write_atom
 from autobot_shared.secret_redaction import is_credential_entry
 from autobot_shared.ssot_config import get_config
 from config import config_manager
-from config.config_removal import KeyPath, delete_path, has_path
+from config.config_removal import KeyPath, drop_config_path, has_path
 from config.defaults import get_default_config
 from config.loader import apply_env_overrides, deep_merge, merge_layers, require_loadable
 from config.settings_merge import file_with_changes, save_changes
@@ -137,7 +137,7 @@ def _without(data: Dict[str, Any], paths: List[KeyPath]) -> Dict[str, Any]:
     pruned = deepcopy(data)
     for path in paths:
         if has_path(pruned, path):
-            delete_path(pruned, path)
+            drop_config_path(pruned, path)
     return pruned
 
 

@@ -17,7 +17,7 @@ from autobot_shared.generated_file_output import exclusive_file_lock
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_nested
 from config.config_masks import is_placeholder, keep_live_secrets, refuse_masked
-from config.config_removal import delete_path, has_path, refuse_credential_loss
+from config.config_removal import drop_config_path, has_path, refuse_credential_loss
 from config.settings_merge import edited_only
 from services import config_merge
 from services.config_merge import full_view, merge_into_persisted, read_fresh
@@ -93,7 +93,7 @@ def _merged_live(live: Dict[str, Any], snapshot: Dict[str, Any], before: Dict[st
     refuse_masked(changes, live)
     merged = deep_merge(copy.deepcopy(live), changes)
     for path in deleted:
-        delete_path(merged, path)
+        drop_config_path(merged, path)
     return merged, deleted
 
 
@@ -108,7 +108,7 @@ def _rolled_back(view: Dict[str, Any], snapshot: Dict[str, Any], before: Dict[st
     held = copy.deepcopy(merge_into_persisted({}))
     content = merge_into_persisted(edited_only(changes, view))
     for path in deleted:
-        delete_path(content, path)
+        drop_config_path(content, path)
     refuse_credential_loss(held, content)  # a rollback is not an approval to remove one (#23908)
     return content
 
