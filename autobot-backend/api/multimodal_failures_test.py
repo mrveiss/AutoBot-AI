@@ -22,7 +22,8 @@ from multimodal_processor import MultiModalProcessor
 _LEAK = "leak-sentinel-dsn-9f3a"
 _BASE = "/api/multimodal"
 _IMAGE = {"file": ("shot.png", b"png-bytes", "image/png")}
-_AUDIO = {"file": ("clip.wav", b"wav-bytes", "audio/wav")}
+_WAV_BYTES = b"RIFF\x00\x00\x00\x00WAVE"
+_AUDIO = {"file": ("clip.wav", _WAV_BYTES, "audio/wav")}
 
 
 @pytest.fixture
@@ -196,7 +197,7 @@ def test_process_audio_builds_its_input_through_the_builder(client):
     assert response.status_code == 200
     assert len(seen) == 1
     ((audio_data, upload, intent, user_id),) = seen
-    assert audio_data == b"wav-bytes"
+    assert audio_data == _WAV_BYTES
     assert (upload.filename, upload.content_type) == ("clip.wav", "audio/wav")
     assert intent == "voice_command"
     assert user_id == "u1"

@@ -377,6 +377,13 @@ def save_uploaded_file(file_content: bytes, original_filename: str, user_id: int
     # Generate secure filename
     secure_filename = generate_secure_filename(original_filename)
 
+    from media.audio.container import ContainerMismatchError, require_bytes_match  # not inert (#17138)
+
+    try:
+        require_bytes_match(file_content, original_filename)  # #17993: before anything is written
+    except ContainerMismatchError as exc:
+        raise UploadSecurityError(str(exc)) from exc
+
     # Get user upload directory
     user_dir = get_user_upload_dir(user_id)
 

@@ -17,6 +17,8 @@ from transcriber import handover_run
 from transcriber.database import Database, _note_files
 from transcriber.routes import projects, recordings
 
+_WAV = b"RIFF\x00\x00\x00\x00WAVEfmt "
+
 
 @pytest_asyncio.fixture
 async def store(tmp_path, monkeypatch):
@@ -36,7 +38,7 @@ async def store(tmp_path, monkeypatch):
 
 
 def _write(path: Path) -> None:
-    path.write_bytes(b"audio")
+    path.write_bytes(_WAV)
 
 
 def _contents(folder: Path) -> list[bytes]:
@@ -79,7 +81,7 @@ async def test_an_upload_that_ends_after_the_project_is_gone_leaves_no_file(stor
         await _delete(store)
         return await insert(*args, **kwargs)
 
-    upload = SimpleNamespace(filename="talk.wav", read=AsyncMock(side_effect=[b"audio", b""]))
+    upload = SimpleNamespace(filename="talk.wav", read=AsyncMock(side_effect=[_WAV, b""]))
     with patch.object(store.db, "create_recording", the_project_goes_first):
         with pytest.raises(HTTPException) as refused:
             await recordings.upload_recording(
@@ -194,7 +196,8 @@ async def test_a_file_being_moved_in_stays_listed_through_a_delete(store):
         with patch.object(handover_run, "_move_into_store", moving):
             with pytest.raises(handover_run.RecordingDeleted):
                 await handover_run.fetch_source(store.db, recording)
-    assert (recording_id, str(link.with_suffix(".mp3"))) in listed
+    # stored by what the bytes say, not by the link's name (#17993)
+    assert (recording_id, str(link.with_suffix(".wav"))) in listed
     assert list(store.uploads.iterdir()) == [] and await store.db.files_to_remove() == []
 
 
@@ -262,7 +265,7 @@ async def test_an_upload_cancelled_as_its_project_is_deleted_leaves_no_file(stor
         finally:
             done.set()
 
-    upload = SimpleNamespace(filename="talk.wav", read=AsyncMock(side_effect=[b"audio", b""]))
+    upload = SimpleNamespace(filename="talk.wav", read=AsyncMock(side_effect=[_WAV, b""]))
     with patch.object(store.db, "create_recording", racing):
         call = recordings.upload_recording(
             store.project_id, store.request, file=upload, db=store.db, expected_speakers=None
@@ -286,7 +289,7 @@ async def test_a_file_still_being_uploaded_is_not_removed_by_another_delete(stor
             await handover_run.remove_audio(store.db, [])
             await asyncio.to_thread(handover_run.remove_abandoned_parts, store.uploads)
             seen.extend(path.name for path in store.uploads.iterdir())
-            return b"audio"
+            return _WAV
         return b""
 
     upload = SimpleNamespace(filename="talk.wav", read=read)
@@ -295,7 +298,7 @@ async def test_a_file_still_being_uploaded_is_not_removed_by_another_delete(stor
             store.project_id, store.request, file=upload, db=store.db, expected_speakers=None
         )
     assert len(seen) == 1 and seen[0].endswith(".part")
-    assert _contents(store.uploads) == [b"audio"]
+    assert _contents(store.uploads) == [_WAV]
 
 
 @pytest.mark.asyncio
@@ -313,7 +316,7 @@ async def test_an_upload_cancelled_once_its_row_exists_is_still_queued(store):
         assert row["expected_speakers"] == 3
         queued.set()
 
-    upload = SimpleNamespace(filename="talk.wav", read=AsyncMock(side_effect=[b"audio", b""]))
+    upload = SimpleNamespace(filename="talk.wav", read=AsyncMock(side_effect=[_WAV, b""]))
     with (
         patch.object(store.db, "create_recording", slow_insert),
         patch.object(recordings, "enqueue_transcription", enqueue),
@@ -328,4 +331,4 @@ async def test_an_upload_cancelled_once_its_row_exists_is_still_queued(store):
             await uploading
         release.set()
         await asyncio.wait_for(queued.wait(), 5)
-    assert _contents(store.uploads) == [b"audio"]
+    assert _contents(store.uploads) == [_WAV]

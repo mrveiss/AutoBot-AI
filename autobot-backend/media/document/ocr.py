@@ -23,6 +23,7 @@ report what was not done rather than return an empty success.
 from __future__ import annotations
 
 import os
+import subprocess  # nosec B404  # one fixed query to the configured program
 from dataclasses import dataclass, field
 from typing import Dict, List, Sequence, Tuple
 
@@ -228,8 +229,25 @@ class OcrResult:
         return any(text.strip() for text in self.pages.values())
 
 
+#: The language tesseract reads when a call names none, as every call here does.
+_DEFAULT_LANGUAGE = "eng"
+
+
 class OcrUnavailableError(RuntimeError):
     """Raised only by :func:`require_ocr`; the normal path degrades instead."""
+
+
+def _installed_languages(program: str) -> List[str]:
+    """The languages tesseract can read, which also shows that the program starts.
+
+    Asked here and not through ``pytesseract``, whose queries have no time limit: a program that hangs would keep
+    the calling thread. ``subprocess.run`` kills it at the limit.
+    """
+    query = [program, "--list-langs"]
+    answer = subprocess.run(  # nosec B603  # no shell; the program is the operator's setting
+        query, capture_output=True, encoding="utf-8", errors="replace", check=True, timeout=ocr_page_timeout()
+    )
+    return [line.strip() for line in (answer.stdout + answer.stderr).splitlines()]
 
 
 def ocr_availability() -> Tuple[bool, str]:
@@ -242,21 +260,24 @@ def ocr_availability() -> Tuple[bool, str]:
     """
     try:
         import pytesseract
-    except ImportError:
-        return False, "pytesseract is not installed"
+    except Exception:  # whatever a broken installation raises: the rest of the system works without it
+        return False, "pytesseract is not installed or cannot be loaded"
 
     _apply_tesseract_cmd(pytesseract)
 
     try:
         import pypdfium2  # noqa: F401
-    except ImportError:
-        return False, "pypdfium2 is not installed, so PDF pages cannot be rasterized"
+    except Exception:
+        return False, "pypdfium2 is not installed or cannot be loaded, so PDF pages cannot be rasterized"
 
     try:
-        pytesseract.get_tesseract_version()
+        languages = _installed_languages(pytesseract.pytesseract.tesseract_cmd)
     except Exception as exc:
-        return False, f"the tesseract binary is not usable: {exc}"
+        logger.info("tesseract did not answer: %s", exc)
+        return False, f"the tesseract binary is not usable ({type(exc).__name__})"
 
+    if _DEFAULT_LANGUAGE not in languages:
+        return False, f"tesseract has no language data for {_DEFAULT_LANGUAGE!r}"
     return True, ""
 
 
@@ -396,7 +417,7 @@ def _ocr_one_page(document, number: int, dpi: int, pytesseract) -> str:
 
 
 def ocr_environment_report() -> Dict[str, object]:
-    """Diagnostic snapshot for a health endpoint or a support bundle.
+    """Diagnostic snapshot, reported by the health probe ``api/ocr_health.py`` (#14511).
 
     #13885 was invisible for months because nothing ever asked whether the OCR
     stack was reachable. This makes that question answerable without running a

@@ -11,6 +11,7 @@ import apiClient from '@/utils/ApiClient'
 import appConfig from '@/config/AppConfig.js'
 import { openMicStream } from '@/composables/micCapture'
 import { createLogger } from '@/utils/debugUtils'
+import { recordingName } from '@/utils/recordingName'
 import {
   isQueuedAnswer,
   queuedNotice,
@@ -125,10 +126,10 @@ export interface SpokenText {
   notice: TranscriptionNotice | null
 }
 
-/** The words in *audio*. The server goes by the recording's type, not its name. */
+/** The words in *audio*. */
 export async function transcribeSpeech(audio: Blob, language: string, signal?: AbortSignal): Promise<SpokenText> {
   const form = new FormData()
-  form.append('audio', audio, 'speech.wav')
+  form.append('audio', audio, recordingName('speech', audio.type))
   if (language) form.append('language', language)
   const response = await apiClient.callRaw('post', '/api/voice/transcribe', {
     body: form,

@@ -15,7 +15,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 import knowledge.facts as facts_mod
+from autobot_shared.ssot_config import config
 from knowledge.facts import FactsMixin, _fact_is_protected
+from knowledge.serving import STORE_REDIS, mark_superseded
 
 NOW = datetime(2026, 7, 26, tzinfo=timezone.utc)
 OLD = (NOW - timedelta(days=200)).isoformat()
@@ -37,6 +39,7 @@ class _KB(FactsMixin):
         self._facts = facts
         self.ensure_initialized = MagicMock()
         self.get_all_facts = AsyncMock(return_value=facts)
+        self.get_fact = MagicMock(side_effect=lambda fid: next((f for f in facts if f["fact_id"] == fid), None))
         self.delete_fact = AsyncMock(return_value={"status": "success"})
         self._schedule_bm25_refresh = MagicMock()
 
@@ -136,6 +139,44 @@ async def test_enforce_deletes_only_dead_facts(monkeypatch):
     assert summary["pruned"] == 1
     assert summary["remaining"] == 3
     kb._schedule_bm25_refresh.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"pinned": True},
+        {"access_count": 1},
+        {"owner_id": "u1"},
+        {"collection": config.research_quarantine_collection},
+        mark_superseded(STORE_REDIS),
+    ],
+)
+async def test_a_fact_that_changes_after_the_scan_is_kept(monkeypatch, change):
+    """#24188: the second fact is pinned, used, taken over or held back while the first one is being deleted."""
+    monkeypatch.setattr(facts_mod, "_FACTS_PRUNE_EPOCH", EPOCH)
+    facts = [_fact("first"), _fact("second")]
+    kb = _KB(facts)
+
+    async def _delete(fid, **_kwargs):
+        facts[1]["metadata"].update(change)
+        return {"status": "success"}
+
+    kb.delete_fact.side_effect = _delete
+    summary = await kb.consolidate_facts(dry_run=False, now=NOW)
+    kb.delete_fact.assert_awaited_once_with("first", _skip_bm25_refresh=True)
+    assert (summary["candidates"], summary["pruned"], summary["kept_changed"]) == (2, 1, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", [{"return_value": None}, {"side_effect": RuntimeError("redis down")}])
+async def test_a_fact_that_cannot_be_checked_again_is_not_deleted(monkeypatch, read):
+    monkeypatch.setattr(facts_mod, "_FACTS_PRUNE_EPOCH", EPOCH)
+    kb = _KB([_fact("dead")])
+    kb.get_fact = MagicMock(**read)
+    summary = await kb.consolidate_facts(dry_run=False, now=NOW)
+    kb.delete_fact.assert_not_awaited()
+    assert (summary["pruned"], summary["kept_changed"]) == (0, 0)
 
 
 @pytest.mark.asyncio

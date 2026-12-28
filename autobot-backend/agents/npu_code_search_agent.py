@@ -28,6 +28,7 @@ from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, valida
 from autobot_shared.singleton_factory import lazy_singleton
 from code_embedding_generator import get_code_embedding_generator
 from constants.ttl_constants import TTL_1_HOUR, TTL_24_HOURS
+from knowledge.search_filters import SYSTEM_SCOPE, KbPrincipal
 from npu_semantic_search import get_npu_search_engine
 from utils.file_categorization import SKIP_DIRS
 from worker_node import WorkerNode
@@ -40,6 +41,7 @@ from .npu_code_search_patterns import (
     language_name_for_extension,
     source_kb_filters,
 )
+from .npu_code_search_reader import cache_reader, serialize_results
 from .npu_code_search_status import fetch_index_status
 from .standardized_agent import ActionHandler, StandardizedAgent
 
@@ -608,29 +610,17 @@ class NPUCodeSearchAgent(StandardizedAgent):
             root_path,
         )
 
-    def _get_search_cache_key(self, query: str, search_type: str, language: str | None, source_id: str | None) -> str:
+    def _get_search_cache_key(
+        self, query: str, search_type: str, language: str | None, source_id: str | None, reader: str = ""
+    ) -> str:
         """Search cache key under the source's own prefix; JSON-encoded fields cannot run together (#398, #20402)."""
-        cache_input = json.dumps([query, search_type, language, source_id])
+        cache_input = json.dumps([query, search_type, language, source_id, reader])
         digest = hashlib.md5(cache_input.encode(), usedforsecurity=False).hexdigest()
         return f"{self._source_cache_prefix(source_id)}{digest}"
 
     def _source_cache_prefix(self, source_id: str | None) -> str:
         """The cache-key prefix of ONE source; ``source_id`` is validated to hold no ``:`` (#20402)."""
         return f"{self.search_cache_prefix}{require_source_id(source_id, 'search cache')}:"
-
-    def _serialize_results(self, results: List[NpuCodeSearchResult]) -> List[Dict[str, Any]]:
-        """Serialize results for caching (Issue #398: extracted)."""
-        return [
-            {
-                "file_path": r.file_path,
-                "content": r.content,
-                "line_number": r.line_number,
-                "confidence": r.confidence,
-                "context_lines": r.context_lines,
-                "metadata": r.metadata,
-            }
-            for r in results
-        ]
 
     def _merge_semantic_result(
         self,
@@ -732,7 +722,13 @@ class NPUCodeSearchAgent(StandardizedAgent):
         return results[:max_results]
 
     async def _execute_search_by_type(
-        self, query: str, search_type: str, language: str | None, max_results: int, source_id: str | None = None
+        self,
+        query: str,
+        search_type: str,
+        language: str | None,
+        max_results: int,
+        source_id: str | None = None,
+        principal: KbPrincipal = SYSTEM_SCOPE,
     ) -> List[NpuCodeSearchResult]:
         """Execute search based on type (Issue #207, #398: extracted)."""
         if search_type == "element":
@@ -743,11 +739,11 @@ class NPUCodeSearchAgent(StandardizedAgent):
             return await self._search_regex(query, language, max_results, source_id)
         elif search_type == "hybrid":
             return await self._search_hybrid(query, language, max_results, source_id)
-        return await self._search_semantic(query, language, max_results, source_id)
+        return await self._search_semantic(query, language, max_results, source_id, principal)
 
-    async def _cached_results(self, cache_key: str, start_time: float) -> List[NpuCodeSearchResult] | None:
-        """Results cached under ``cache_key``, recording the hit in stats; None on a miss."""
-        cached_result = await asyncio.to_thread(self.redis_client.get, cache_key)
+    async def _cached_results(self, cache_key: str | None, start_time: float) -> List[NpuCodeSearchResult] | None:
+        """Results cached under ``cache_key``, recording the hit in stats; None on a miss or with no key."""
+        cached_result = cache_key and await asyncio.to_thread(self.redis_client.get, cache_key)
         if not cached_result:
             return None
         self.stats.redis_cache_hit = True
@@ -756,11 +752,11 @@ class NPUCodeSearchAgent(StandardizedAgent):
         self.stats.results_count = len(results)
         return results
 
-    async def _cache_and_record(self, cache_key: str, results: List[NpuCodeSearchResult], start_time: float) -> None:
+    async def _cache_and_record(self, cache_key: str | None, results: list, start_time: float) -> None:
         """Cache a search's results and record its stats (#3290: keep the npu_acceleration_used the search set)."""
-        await asyncio.to_thread(
-            self.redis_client.setex, cache_key, self.cache_ttl, json.dumps(self._serialize_results(results))
-        )
+        if cache_key:
+            payload = json.dumps(serialize_results(results))
+            await asyncio.to_thread(self.redis_client.setex, cache_key, self.cache_ttl, payload)
         self.stats.search_time_ms = (time.time() - start_time) * 1000
         self.stats.redis_cache_hit = False
         self.stats.results_count = len(results)
@@ -773,18 +769,23 @@ class NPUCodeSearchAgent(StandardizedAgent):
         max_results: int = 20,
         *,
         source_id: str | None = None,
+        principal: KbPrincipal = SYSTEM_SCOPE,
     ) -> List[NpuCodeSearchResult]:
         """Search ONE source's indexed code; no source, no search (Issue #398, #20402)."""
         self._scope(source_id)  # outside the try below: a refusal must not read as "no matches"
         start_time = time.time()
 
         try:
-            cache_key = self._get_search_cache_key(query, search_type, language, source_id)
+            reader = await cache_reader(search_type, principal)
+            args = (query, search_type, language, source_id, reader)
+            cache_key = None if reader is None else self._get_search_cache_key(*args)
             cached = await self._cached_results(cache_key, start_time)
             if cached is not None:
                 return cached[:max_results]
 
-            results = await self._execute_search_by_type(query, search_type, language, max_results, source_id)
+            results = await self._execute_search_by_type(
+                query, search_type, language, max_results, source_id, principal
+            )
             await self._cache_and_record(cache_key, results, start_time)
             self._npu_by_source[source_id] = self.stats.npu_acceleration_used
             return results
@@ -1067,7 +1068,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
         )
 
     async def _run_npu_semantic_search(
-        self, query: str, language: str | None, max_results: int, source_id: str
+        self, query: str, language: str | None, max_results: int, source_id: str, principal: KbPrincipal = SYSTEM_SCOPE
     ) -> List[NpuCodeSearchResult]:
         """Run NPU-accelerated semantic search over ONE source's documents (Issue #398, #20402)."""
         await self._ensure_search_engine_initialized()
@@ -1076,6 +1077,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
             similarity_top_k=max_results,
             filters=source_kb_filters(language, source_id),
             enable_npu_acceleration=self.npu_available,
+            principal=principal,  # only what this reader may read (#16654)
         )
         raise_if_embedding_refused(metrics)  # an outage is not "no matches" (#18185)
         code_results = [await self._convert_npu_result(r) for r in search_results]
@@ -1178,7 +1180,6 @@ class NPUCodeSearchAgent(StandardizedAgent):
         self, query: str, language: str | None, max_results: int, source_id: str | None = None
     ) -> List[NpuCodeSearchResult]:
         """Fallback word-matching when embedding search unavailable.
-
         Issue #207: Deprecated fallback, prefer semantic search.
         Issue #3290: Marks npu_acceleration_used=False so stats accurately
         reflect that the NPU was NOT used for this query.
@@ -1203,14 +1204,9 @@ class NPUCodeSearchAgent(StandardizedAgent):
         return results[:max_results]
 
     async def _search_semantic(
-        self, query: str, language: str | None, max_results: int, source_id: str | None = None
+        self, query: str, language: str | None, max_results: int, source_id: str | None = None, principal=SYSTEM_SCOPE
     ) -> List[NpuCodeSearchResult]:
-        """
-        Perform semantic search using code embeddings.
-
-        Issue #207: NPU-accelerated semantic code search.
-
-        Tries:
+        """Semantic search using code embeddings. Issue #207. Tries:
         1. Code embedding search (ChromaDB + CodeBERT)
         2. General NPU semantic search (knowledge base)
         3. Word-matching fallback (deprecated)
@@ -1223,7 +1219,9 @@ class NPUCodeSearchAgent(StandardizedAgent):
             self.logger.warning("Code embedding search failed: %s, trying NPU search", e)
 
         try:
-            return await self._run_npu_semantic_search(query, language, max_results, source_id)
+            found = await self._run_npu_semantic_search(query, language, max_results, source_id, principal)
+            if found:
+                return found
         except EmbeddingUnavailableError:
             raise
         except Exception as e:
@@ -1321,9 +1319,11 @@ async def search_codebase(
     max_results: int = 20,
     *,
     source_id: str | None = None,
+    principal: KbPrincipal = SYSTEM_SCOPE,
 ) -> List[NpuCodeSearchResult]:
     """Search ONE source's index: ``search_type`` is semantic/exact/regex/element/hybrid (#20402)."""
-    return await get_npu_code_search().search_code(query, search_type, language, max_results, source_id=source_id)
+    agent = get_npu_code_search()
+    return await agent.search_code(query, search_type, language, max_results, source_id=source_id, principal=principal)
 
 
 async def index_project(root_path: str, force_reindex: bool = False, *, source_id: str | None = None) -> Dict[str, Any]:
