@@ -10,12 +10,12 @@
 -->
 <script setup lang="ts">
 import { BaseAlert } from '@autobot/ui'
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ApprovalChangedNotice from '@/components/approvals/ApprovalChangedNotice.vue'
 import ApprovalDetails from '@/components/approvals/ApprovalDetails.vue'
 import ApprovalEnvelope from '@/components/approvals/ApprovalEnvelope.vue'
-import { focusCard, useApprovalDetails, useApprovalVersions } from '@/composables/useApprovalVersions'
+import { focusCard, useApprovalDetails, useApprovalVersions, useReloadNotice } from '@/composables/useApprovalVersions'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import { useApprovalGatesStore, type ApprovalVerb } from '@/stores/useApprovalGatesStore'
 import { needsDetails } from '@/utils/approvalVersion'
@@ -27,12 +27,12 @@ const versions = useApprovalVersions(() => rows.value)
 const details = useApprovalDetails(versions)
 const approveBlocked = (row: (typeof rows.value)[number]) => needsDetails(row.approval_type, row.context) && !details.wasOpened(row.id)
 const { showToast } = useNotificationBus()
-const reloadNeeded = ref(false)
+const { needReload, reloadNeeded } = useReloadNotice(() => rows.value)
 
 async function decide(id: string, verb: ApprovalVerb): Promise<void> {
   const outcome = await store.decide(id, verb, versions.versionOf(id))
   if (outcome === 'changed') await focusCard(`waiting-card-${id}`)
-  else if (outcome === 'reload') reloadNeeded.value = true
+  else if (outcome === 'reload') needReload(id)
   else if (outcome === 'settled') showToast(t('approvals.version.settled'), 'warning')
   else if (outcome === 'failed') showToast(t('llcBrowser.approvals.decideError'), 'error')
 }

@@ -9,6 +9,7 @@ import { useNotificationBus } from '@/composables/useNotificationBus'
 import { BaseAlert, BaseButton } from '@autobot/ui'
 import { useApiClient } from '@/plugins/api'
 import { useLiveEvents } from '@/composables/useLiveEvents'
+import { useReloadNotice } from '@/composables/useApprovalVersions'
 import { createLogger } from '@/utils/debugUtils'
 import { useRouter } from 'vue-router'
 import { useLlcCompanyContext } from '@/composables/llc/useLlcCompanyContext'
@@ -111,7 +112,7 @@ async function fetchDashboardData() {
 // #23882: the version sent is the one of the row on screen; a row that turns out to be other than shown
 // is redrawn and decided in the inbox, where its content can be read.
 const changedIds = ref<string[]>([])
-const reloadNeeded = ref(false)
+const { needReload, reloadNeeded } = useReloadNotice(() => data.value.approvals)
 const approvingIds = ref<string[]>([])
 
 async function quickApprove(approvalId: string) {
@@ -138,7 +139,7 @@ function onApprovalRefused(id: string, err: unknown) {
   if (failure.outcome === 'changed') {
     data.value.approvals = data.value.approvals.map((a) => (a.id === id ? mapApproval(failure.current) : a))
     changedIds.value = [...changedIds.value, id]
-  } else if (failure.outcome === 'reload') reloadNeeded.value = true
+  } else if (failure.outcome === 'reload') needReload(id)
   else if (failure.outcome === 'settled') {
     dropApproval(id)
     showToast(t('approvals.version.settled'), 'warning')

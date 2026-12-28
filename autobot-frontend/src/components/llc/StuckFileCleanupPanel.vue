@@ -64,7 +64,7 @@ import { useI18n } from 'vue-i18n'
 import ApprovalChangedNotice from '@/components/approvals/ApprovalChangedNotice.vue'
 import ApprovalDetails from '@/components/approvals/ApprovalDetails.vue'
 import { useApiClient } from '@/plugins/api'
-import { focusCard, useApprovalDetails, useApprovalVersions } from '@/composables/useApprovalVersions'
+import { focusCard, useApprovalDetails, useApprovalVersions, useReloadNotice } from '@/composables/useApprovalVersions'
 import type { PendingApproval } from '@/stores/useApprovalGatesStore'
 import { readDecisionFailure, versionBody } from '@/utils/approvalVersion'
 import { useNotificationBus } from '@/composables/useNotificationBus'
@@ -87,7 +87,7 @@ const deciding = ref(new Set<string>())
 const versions = useApprovalVersions(() => pending.value)
 // Every row here is destructive, so each is approved only after its details were opened.
 const details = useApprovalDetails(versions)
-const reloadNeeded = ref(false)
+const { needReload, reloadNeeded } = useReloadNotice(() => pending.value)
 
 /** 401/403 mean the caller is not an admin: the panel hides. Any other failure is shown with a Retry. */
 function isNotAdmin(err: unknown): boolean {
@@ -148,7 +148,7 @@ async function onRefusal(id: string, err: unknown) {
   if (failure.outcome === 'changed') {
     pending.value = pending.value.map((row) => (row.id === id ? failure.current : row))
     await focusCard(`removal-card-${id}`)
-  } else if (failure.outcome === 'reload') reloadNeeded.value = true
+  } else if (failure.outcome === 'reload') needReload(id)
   else if (failure.outcome === 'settled') {
     showToast(t('approvals.version.settled'), 'warning')
     await load()

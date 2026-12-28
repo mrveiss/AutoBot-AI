@@ -162,7 +162,7 @@ import WaitingForYou from '@/components/approvals/WaitingForYou.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
-import { focusCard, useApprovalDetails, useApprovalVersions } from '@/composables/useApprovalVersions'
+import { focusCard, useApprovalDetails, useApprovalVersions, useReloadNotice } from '@/composables/useApprovalVersions'
 import { needsDetails, readDecisionFailure, versionBody, type Versioned } from '@/utils/approvalVersion'
 import { createLogger } from '@/utils/debugUtils'
 import { formatDateTime } from '@/utils/formatHelpers'
@@ -203,7 +203,7 @@ const pendingCount = computed(() => pendingItems.value.length)
 
 // #23882: a poll or a refused decision can replace a card; it then waits to be read again.
 const versions = useApprovalVersions(() => pendingItems.value)
-const reloadNeeded = ref(false)
+const { needReload, reloadNeeded } = useReloadNotice(() => pendingItems.value)
 const details = useApprovalDetails(versions)
 const approveBlocked = (a: Approval) => needsDetails(a.type, a.payload) && !details.wasOpened(a.id)
 
@@ -277,7 +277,7 @@ async function onRefusal(id: string, err: unknown): Promise<boolean> {
     return false
   }
   if (failure.outcome === 'reload') {
-    reloadNeeded.value = true
+    needReload(id)
     return false
   }
   if (failure.outcome === 'settled') {

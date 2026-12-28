@@ -10,7 +10,7 @@
  * with other content, `changed` is true until the person says they have read it, so a decision never
  * carries a version that arrived behind their back.
  */
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
 interface VersionedRow {
   id: string
@@ -38,7 +38,8 @@ function differing(before: Fields, after: Fields): string[] {
     if (same(a, b)) return []
     if (!isFields(a) || !isFields(b)) return [field]
     const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])]
-    return keys.filter((key) => !same(a[key], b[key])).map((key) => `${field}.${key}`)
+    // A key that is only on one side is a change even when its value is null.
+    return keys.filter((key) => Object.hasOwn(a, key) !== Object.hasOwn(b, key) || !same(a[key], b[key])).map((key) => `${field}.${key}`)
   })
 }
 
@@ -76,6 +77,30 @@ export function useApprovalVersions(rows: () => VersionedRow[]) {
   const versionOf = (id: string): string | null | undefined => read.value.get(id)?.content_version
 
   return { accept, changed, changedFields, versionOf }
+}
+
+/**
+ * Whether the page has to be reloaded before a refused decision can be taken: the request needs a
+ * version and its row had none. Ends when the row comes with a new version or leaves the list.
+ */
+export function useReloadNotice(rows: () => VersionedRow[]) {
+  const refused = ref(new Map<string, string | null>())
+
+  const rowOf = (id: string): VersionedRow | undefined => rows().find((row) => row.id === id)
+
+  function needReload(id: string): void {
+    refused.value.set(id, rowOf(id)?.content_version ?? null)
+  }
+
+  function settle(): void {
+    for (const [id, was] of [...refused.value]) {
+      const row = rowOf(id)
+      if (!row || (row.content_version && row.content_version !== was)) refused.value.delete(id)
+    }
+  }
+  watch(rows, settle, { deep: true })
+
+  return { needReload, reloadNeeded: computed(() => refused.value.size > 0) }
 }
 
 /** Which rows have their details open, and which have had them open in this view. */
