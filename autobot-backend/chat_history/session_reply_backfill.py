@@ -36,6 +36,10 @@ tests; it must never be executed against a live system as part of this
 change. ``repair_session`` is an unlocked read-modify-write over
 ``chat_mgr.load_session``/``save_session`` — run it only against a session
 with no concurrent writer (e.g. no active chat) or a late write can be lost.
+
+Run by a person, for named sessions::
+
+    python -m chat_history.session_reply_backfill --session-id <id> [--session-id <id> ...]
 """
 
 import argparse
