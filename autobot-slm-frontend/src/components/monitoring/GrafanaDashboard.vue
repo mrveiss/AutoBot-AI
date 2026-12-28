@@ -165,8 +165,8 @@ onUnmounted(() => clearTimeout(loadTimer))
       @error="fail(t(`${NS}.unreachable`))"
     />
 
-    <!-- Controls -->
-    <div class="controls" v-if="showControls && !loading && !error">
+    <!-- They stay while it loads or fails: a choice keeps its focus, and fullscreen can always be left. -->
+    <div v-if="showControls" class="controls">
       <select
         v-model="selectedTimeRange" class="select-sm" :aria-label="t(`${NS}.timeRange`)"
         @change="emit('timeRangeChange', selectedTimeRange)"

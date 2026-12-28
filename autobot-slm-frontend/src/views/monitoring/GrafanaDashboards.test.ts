@@ -36,7 +36,7 @@ const listed = provisioned.map(({ uid, title, tags }) => ({ uid, title, tags, ty
 
 const i18n = createI18n({ legacy: true, locale: 'en', fallbackLocale: 'en', messages: { en } })
 let fetchMock: ReturnType<typeof vi.fn>
-let wrapper: VueWrapper
+let wrapper: VueWrapper | undefined
 
 function answer(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -47,9 +47,9 @@ async function open(): Promise<void> {
   await flushPromises()
 }
 
-const rows = () => wrapper.findAll('[data-testid="grafana-dashboard"]')
-const embedded = () => new URL(wrapper.get('iframe').attributes('src')!, 'http://console.test')
-const linked = () => wrapper.get('[data-testid="open-in-grafana"]').attributes('href')
+const rows = () => wrapper!.findAll('[data-testid="grafana-dashboard"]')
+const embedded = () => new URL(wrapper!.get('iframe').attributes('src')!, 'http://console.test')
+const linked = () => wrapper!.get('[data-testid="open-in-grafana"]').attributes('href')
 
 beforeEach(() => {
   fetchMock = vi.fn(async () => answer(listed))
@@ -58,7 +58,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  wrapper.unmount()
+  wrapper?.unmount()
+  wrapper = undefined
   vi.useRealTimers()
   vi.unstubAllGlobals()
   useSlmTheme().set('light')
@@ -98,7 +99,7 @@ describe('the list comes from Grafana', () => {
 
   it('the category filter offers the tags Grafana reports', async () => {
     await open()
-    await wrapper.get('select').setValue('redis')
+    await wrapper!.get('select').setValue('redis')
     expect(rows().map((row) => row.text())).toEqual([expect.stringContaining('AutoBot Redis Performance')])
   })
 })
@@ -111,7 +112,7 @@ describe('both addresses use the uid', () => {
       await rows()[index].trigger('click')
       expect(embedded().pathname).toBe(`/grafana/d/${uid}`)
       expect(linked()).toBe(`/grafana/d/${uid}`)
-      expect(wrapper.html()).not.toContain('undefined')
+      expect(wrapper!.html()).not.toContain('undefined')
     }
   })
 
@@ -125,10 +126,10 @@ describe('when there is no list', () => {
   it('Grafana refuses: says so, offers no link, and a retry reads it again', async () => {
     fetchMock.mockImplementationOnce(async () => answer({ message: 'Unauthorized' }, 401))
     await open()
-    expect(wrapper.get('[data-testid="grafana-unreadable"]').text()).toContain(L.unreadableTitle)
-    expect(wrapper.find('iframe').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="open-in-grafana"]').exists()).toBe(false)
-    await wrapper.get('[data-testid="grafana-unreadable"] button').trigger('click')
+    expect(wrapper!.get('[data-testid="grafana-unreadable"]').text()).toContain(L.unreadableTitle)
+    expect(wrapper!.find('iframe').exists()).toBe(false)
+    expect(wrapper!.find('[data-testid="open-in-grafana"]').exists()).toBe(false)
+    await wrapper!.get('[data-testid="grafana-unreadable"] button').trigger('click')
     await flushPromises()
     expect(rows()).toHaveLength(provisioned.length)
   })
@@ -136,15 +137,15 @@ describe('when there is no list', () => {
   it('an answer that is not a list is a failure, not an empty list', async () => {
     fetchMock.mockImplementation(async () => answer({}))
     await open()
-    expect(wrapper.find('[data-testid="grafana-unreadable"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="grafana-empty"]').exists()).toBe(false)
+    expect(wrapper!.find('[data-testid="grafana-unreadable"]').exists()).toBe(true)
+    expect(wrapper!.find('[data-testid="grafana-empty"]').exists()).toBe(false)
   })
 
   it('an empty list says there are none', async () => {
     fetchMock.mockImplementation(async () => answer([]))
     await open()
-    expect(wrapper.get('[data-testid="grafana-empty"]').text()).toContain(L.emptyTitle)
-    expect(wrapper.find('[data-testid="grafana-unreadable"]').exists()).toBe(false)
+    expect(wrapper!.get('[data-testid="grafana-empty"]').text()).toContain(L.emptyTitle)
+    expect(wrapper!.find('[data-testid="grafana-unreadable"]').exists()).toBe(false)
   })
 })
 
@@ -163,22 +164,35 @@ describe('the embedded dashboard', () => {
   it('says so when Grafana takes too long, and a retry asks again', async () => {
     vi.useFakeTimers()
     wrapper = mount(GrafanaDashboard, { props: { uid: 'autobot-redis', title: 'Redis' }, global: { plugins: [i18n] } })
-    const first = wrapper.get('iframe').element
+    const first = wrapper!.get('iframe').element
     await vi.advanceTimersByTimeAsync(GRAFANA_TIMEOUT_MS)
-    expect(wrapper.text()).toContain(E.tooSlow)
-    await wrapper.get('button').trigger('click')
-    expect(wrapper.text()).not.toContain(E.tooSlow)
-    expect(wrapper.get('iframe').element).not.toBe(first)
-    await wrapper.get('iframe').trigger('load')
+    expect(wrapper!.text()).toContain(E.tooSlow)
+    await wrapper!.findAll('button').find((button) => button.text() === E.retry)!.trigger('click')
+    expect(wrapper!.text()).not.toContain(E.tooSlow)
+    expect(wrapper!.get('iframe').element).not.toBe(first)
+    await wrapper!.get('iframe').trigger('load')
     await vi.advanceTimersByTimeAsync(GRAFANA_TIMEOUT_MS)
-    expect(wrapper.text()).not.toContain(E.tooSlow)
+    expect(wrapper!.text()).not.toContain(E.tooSlow)
+  })
+
+  it('keeps its controls while it loads, so a choice does not lose the focus', async () => {
+    wrapper = mount(GrafanaDashboard, {
+      props: { uid: 'autobot-redis', title: 'Redis' }, attachTo: document.body, global: { plugins: [i18n] },
+    })
+    await wrapper!.get('iframe').trigger('load')
+    const range = wrapper!.get(`[aria-label="${E.timeRange}"]`)
+    ;(range.element as HTMLSelectElement).focus()
+    await range.setValue('now-7d')
+    expect(embedded().searchParams.get('from')).toBe('now-7d')
+    expect(wrapper!.find('[role="status"]').exists()).toBe(true) // loading again
+    expect(document.activeElement).toBe(range.element)
   })
 
   it('another dashboard shows as loading until it has loaded', async () => {
     wrapper = mount(GrafanaDashboard, { props: { uid: 'autobot-redis', title: 'Redis' }, global: { plugins: [i18n] } })
-    await wrapper.get('iframe').trigger('load')
-    expect(wrapper.find('[role="status"]').exists()).toBe(false)
-    await wrapper.setProps({ uid: 'autobot-errors', title: 'Errors' })
-    expect(wrapper.get('[role="status"]').text()).toContain('Errors')
+    await wrapper!.get('iframe').trigger('load')
+    expect(wrapper!.find('[role="status"]').exists()).toBe(false)
+    await wrapper!.setProps({ uid: 'autobot-errors', title: 'Errors' })
+    expect(wrapper!.get('[role="status"]').text()).toContain('Errors')
   })
 })

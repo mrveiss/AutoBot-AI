@@ -1386,7 +1386,7 @@
       "emptyBody": "Grafana has no dashboard with the tag \"{tag}\".",
       "emptyTitle": "No dashboards",
       "loadingList": "Loading dashboards...",
-      "unreadableBody": "Check whether Grafana is running, then try again.",
+      "unreadableBody": "Check whether Grafana is running and lets the console read it, then try again.",
       "unreadableTitle": "Could not load the dashboards"
     },
     "logViewer": {
