@@ -47,7 +47,8 @@ class TestSlmExec:
         assert ok is True
         assert stdout == "output"
         called_url = mock_tracked_request.call_args[0][1]
-        assert "04-Databases/exec" in called_url
+        assert called_url == "https://slm.test/slm/api/nodes/04-Databases/exec", "nginx serves the SLM under /slm"
+        assert mock_tracked_request.call_args.kwargs["ssl"] is not False, "the SLM's certificate is checked"
 
     @pytest.mark.asyncio
     async def test_returns_false_when_no_slm_url(self) -> None:

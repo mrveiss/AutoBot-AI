@@ -85,3 +85,12 @@ class TestUpdateUserDuplicateConflict:
         assert "Internal server error" not in str(exc_info.value.detail)
         assert "username" in str(exc_info.value.detail)
         assert "takenname" not in str(exc_info.value.detail)
+
+
+@pytest.mark.parametrize("field", ["email", "username"])
+def test_the_answer_is_the_shared_one(field):
+    """One text for the backend and the SLM (#22493); the two routes answer through this function."""
+    from api.user_management.users import _user_write_refusal
+
+    refusal = _user_write_refusal(DuplicateUserError("taken", field=field))
+    assert (refusal.status_code, refusal.detail) == (409, f"A user with this {field} already exists")
