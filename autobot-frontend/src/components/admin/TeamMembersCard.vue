@@ -57,7 +57,7 @@
           v-model="person"
           :options="people"
           :label="t(`${NS}.person`)"
-          :placeholder="t(people.length ? `${NS}.choosePerson` : `${NS}.nobodyFound`)"
+          :placeholder="t(nobodyLeft ? `${NS}.nobodyFound` : `${NS}.choosePerson`)"
           :disabled="busy || !people.length"
         />
       </div>
@@ -149,6 +149,9 @@ const people = computed(() => {
   const inTeam = new Set(members.value.map((member) => member.user_id))
   return candidates.value.filter((found) => !inTeam.has(found.id)).map((found) => ({ value: found.id, label: found.name }))
 })
+
+// Said only when it is known: not while the members or the people are not read.
+const nobodyLeft = computed(() => !!members.value && !searchFailed.value && !people.value.length)
 
 // Only somebody who is still offered stays chosen: not after joining the team, nor when another team is opened.
 watch(people, (offered) => {

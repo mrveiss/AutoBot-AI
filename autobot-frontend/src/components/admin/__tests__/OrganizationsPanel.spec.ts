@@ -180,6 +180,21 @@ describe('OrganizationsPanel.vue', () => {
     expect(wrapper.get('[data-testid="organization-done"]').text()).toBe(named(L.deactivated))
   })
 
+  it('still offers to repeat it after another organization was turned off', async () => {
+    const other = { ...ACME, id: 'o-3', name: 'Other' }
+    answers[`get ${ROOT}`] = () => ({ organizations: [ACME, other], total: 2, limit: 20, offset: 0 })
+    answers[`post ${ONE}/deactivate`] = () => { throw new HttpError(503, 'Service Unavailable', { detail: 'Repeat the request' }) }
+    await open()
+    await press(named(L.deactivateNamed))
+
+    answers[`post ${ONE}/deactivate`] = () => undefined
+    await press(named(L.deactivateNamed, 'Other'))
+    expect(wrapper.get('[data-testid="organization-done"]').text()).toBe(named(L.deactivated, 'Other'))
+    await press(en.common.retry)
+    expect(sent('post').at(-1)).toEqual(['post', `${ONE}/deactivate`, { path: { org_id: 'o-1' } }])
+    expect(wrapper.find('[data-testid="organization-failed"]').exists()).toBe(false)
+  })
+
   it('goes to the last page that is left when the only row of a page is gone', async () => {
     answers[`get ${ROOT}`] = () => ({ organizations: [ACME], total: 21, limit: 20, offset: 0 })
     await open()
@@ -188,7 +203,7 @@ describe('OrganizationsPanel.vue', () => {
     answers[`get ${ROOT}`] = () => ({ organizations: [ACME], total: 20, limit: 20, offset: 0 })
     await press(named(L.deactivateNamed))
     expect(reads().at(-1)?.[2]).toEqual({ query: { limit: 20, offset: 0, include_inactive: false } })
-    expect(wrapper.text()).toContain('Acme')
+    expect(wrapper.get('tbody').text()).toContain('Acme')
   })
 
   it('reads the figures of the open row again with the list', async () => {

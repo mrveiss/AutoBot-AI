@@ -224,6 +224,7 @@ describe('TeamsPanel.vue', () => {
     answers[`get ${PEOPLE}`] = () => ({ users: [], available: false })
     await openTeam()
     expect(wrapper.text()).toContain(L.searchFailed)
+    expect(wrapper.text()).not.toContain(L.nobodyFound)
   })
 
   it('the members of a team that was left do not replace those of the chosen one', async () => {

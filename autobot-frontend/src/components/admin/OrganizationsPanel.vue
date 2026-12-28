@@ -204,15 +204,17 @@ async function askToDeactivate(organization: Organization): Promise<void> {
 async function deactivate(organization: Organization): Promise<void> {
   const name = organization.name
   busy.value = true
-  failure.value = done.value = ''
-  toRepeat.value = null
+  done.value = ''
+  // Another organization's failed request stays on offer: its row may have no button left to repeat it.
+  if (toRepeat.value?.id === organization.id) toRepeat.value = null
+  if (!toRepeat.value) failure.value = ''
   try {
     await organizationsApi.deactivate(organization.id)
     done.value = t(`${NS}.deactivated`, { name })
   } catch (err) {
     logger.error('Could not deactivate the organization', err)
     failure.value = httpErrorText(err, t(`${NS}.deactivateFailed`, { name }))
-    if (isHttpError(err) && err.status === 503) toRepeat.value = organization
+    toRepeat.value = isHttpError(err) && err.status === 503 ? organization : null
   } finally {
     busy.value = false
   }
