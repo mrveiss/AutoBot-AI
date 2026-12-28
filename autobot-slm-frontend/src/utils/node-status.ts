@@ -97,7 +97,7 @@ export function getStatusBadgeClass(status: string): string {
       return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     case 'neutral':
     default:
-      return 'bg-autobot-bg-tertiary text-autobot-text-primary'
+      return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 

@@ -73,6 +73,9 @@ class _FakeKB(FactsMixin):
     async def _check_for_duplicates(self, content, metadata, **_kwargs):
         return None
 
+    async def _fact_to_replace(self, _fact_id):
+        return None
+
 
 def _config(connector_type: str, config: dict) -> ConnectorConfig:
     return ConnectorConfig(
