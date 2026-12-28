@@ -22,6 +22,7 @@ from fastapi import HTTPException
 def _collab_kb(stored_metadata: dict, write_status: str = "success"):
     kb = MagicMock()
     kb.ownership_manager = AsyncMock()
+    kb.ownership_manager.redis_client = MagicMock()  # the sync client the epoch is raised through
     redis = MagicMock()
     redis.hget = AsyncMock(return_value=json.dumps(stored_metadata))
     kb.redis.return_value = redis

@@ -34,9 +34,8 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams, apply_pagination
 from autobot_shared.redis_utils import decode_redis_value
-from knowledge import tenant_groups
 from knowledge.acl_epoch import bump_acl_epoch
-from knowledge.organization_write import require_writable_organization
+from knowledge.organization_write import require_own_teams, require_writable_organization
 from knowledge.ownership import VisibilityLevel
 from knowledge.search_filters import (
     authorize_fact_write,
@@ -128,12 +127,6 @@ def _apply_visibility_to_metadata(
     metadata["organization_id"] = permissions_request.organization_id
     metadata["group_ids"] = permissions_request.group_ids or []
     return metadata
-
-
-async def _require_own_teams(team_ids: List[str] | None, org_id: str | None) -> None:
-    """Only live teams of the caller's organisation; any other is answered as an unknown one (#24137)."""
-    if not await tenant_groups.all_teams_of_organization(team_ids, org_id):
-        raise HTTPException(status_code=404, detail="Team not found")
 
 
 async def _write_fact_metadata(kb, fact_id: str, metadata: Dict) -> None:
@@ -379,7 +372,7 @@ async def share_knowledge(
     try:
         _, user_org_id, _ = extract_user_context_from_request(current_user)
         metadata = await _authorize_share_write(fact_id, kb, current_user)
-        await _require_own_teams(share_request.group_ids, user_org_id)
+        await require_own_teams(share_request.group_ids, user_org_id)
 
         updated_metadata = await kb.ownership_manager.share_fact(
             fact_id=fact_id,
@@ -510,7 +503,7 @@ async def update_knowledge_permissions(
         # Fetch metadata and verify the caller is the owner
         user_id, user_org_id, _ = extract_user_context_from_request(current_user)
         metadata = await _fetch_and_verify_owner(fact_id, kb, current_user)
-        await _require_own_teams(permissions_request.group_ids, user_org_id)
+        await require_own_teams(permissions_request.group_ids, user_org_id)
 
         # Apply visibility changes, and the org-level and admin-only guards, to metadata dict
         old_visibility = metadata.get("visibility")

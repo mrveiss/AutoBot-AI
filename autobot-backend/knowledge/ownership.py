@@ -295,6 +295,7 @@ class KnowledgeOwnership:
         """Share a fact with additional users and/or groups.
 
         Issue #679: Extended to support group sharing.
+        ``group`` is read by the listed teams; ``shared`` by the listed people and teams (#24137).
 
         Args:
             fact_id: Fact ID to share

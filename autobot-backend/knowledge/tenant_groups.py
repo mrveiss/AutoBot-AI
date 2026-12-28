@@ -39,6 +39,7 @@ from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.scoping import Principal
 from knowledge.acl_epoch import read_membership_epoch
+from knowledge.utils import decode_id_list
 
 logger = get_logger(__name__)
 
@@ -181,6 +182,7 @@ def teams_unknown(principal: Any) -> bool:
 
 async def all_teams_of_organization(team_ids: list[str] | None, org_id: str | None) -> bool:
     """Whether every id names a live team of *org_id*; no organisation, or nothing decided, is ``False``."""
+    team_ids = decode_id_list(team_ids)  # a JSON or comma-joined string is judged by its ids, as a read does
     if not team_ids:
         return True
     if not org_id:

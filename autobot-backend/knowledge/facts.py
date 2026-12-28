@@ -1042,7 +1042,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
             decoded, current_metadata = current
             previous = await guard_update(self, fact_id, current_metadata)  # #16663 filed-under now; #19517
-            await own_organization(metadata)  # #24050: before the first write
+            await own_organization(metadata, current_metadata)  # #24050: before the first write
             if refused := reserved_category_error(metadata, current_metadata):  # #22348
                 return refused
             # #13708 round 4 review (BLOCK 2): stays None for a metadata-only update, so that

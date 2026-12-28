@@ -34,7 +34,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_constants import QueryDefaults
-from knowledge.organization_write import require_writable_organization
+from knowledge.organization_write import require_writable_ownership
 from knowledge.ownership_index import refuses_platform_wide
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, with_quarantine
 from knowledge.schemas.mcp import (
@@ -513,7 +513,7 @@ async def mcp_add_to_knowledge_base(
     if refuses_platform_wide(request.metadata, writer.get("role")):  # before the try: it swallows errors
         raise HTTPException(status_code=403, detail="Only admins can make knowledge visible to every signed-in user")
     if is_admin_role(writer.get("role")):  # anyone else's is dropped below (#24050)
-        await require_writable_organization(writer, (request.metadata or {}).get("organization_id"))
+        await require_writable_ownership(writer, request.metadata or {})
     kb = await _live_knowledge_base()
     try:
         result = await add_document_as(  # #19517: drops the caller's ownership, stamps their own id
