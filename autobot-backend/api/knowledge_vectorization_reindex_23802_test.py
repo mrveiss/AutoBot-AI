@@ -42,9 +42,9 @@ class _Collection:
         self.lookups = 0
         self._broken = broken
         for index, text in enumerate(texts):
-            self.add(text, owner_id=owners[index] if owners else "owner-a", chunk_index=index)
+            self.put_row(text, owner_id=owners[index] if owners else "owner-a", chunk_index=index)
 
-    def add(self, text: str, **record) -> str:
+    def put_row(self, text: str, **record) -> str:
         row_id = str(uuid4())
         absent = {"document_id": "None", "doc_id": "None", "ref_doc_id": "None"}
         self.rows[row_id] = (text, {"fact_id": row_id, **absent})
@@ -200,7 +200,7 @@ async def test_a_partial_failure_is_not_a_clean_run(monkeypatch):
 async def test_no_summary_spans_two_documents_or_sets_of_readers(monkeypatch, records):
     collection = _Collection()
     for text, record in zip(("alpha", "beta"), records):
-        collection.add(text, **{"owner_id": "owner-a", **record})
+        collection.put_row(text, **{"owner_id": "owner-a", **record})
     _setup(monkeypatch, _Client({_KB: collection}))
 
     assert await _task_error() is None
@@ -211,9 +211,9 @@ async def test_no_summary_spans_two_documents_or_sets_of_readers(monkeypatch, re
 
 async def test_a_document_spread_over_batches_is_summarised_once_in_its_own_order(monkeypatch):
     collection = _Collection()
-    collection.add("second", chunk_index=1)
-    collection.add("third", chunk_index=2)
-    collection.add("first", chunk_index=0)
+    collection.put_row("second", chunk_index=1)
+    collection.put_row("third", chunk_index=2)
+    collection.put_row("first", chunk_index=0)
     _setup(monkeypatch, _Client({_KB: collection}))
 
     assert await _task_error(batch_size=1) is None
@@ -224,8 +224,8 @@ async def test_a_document_spread_over_batches_is_summarised_once_in_its_own_orde
 
 async def test_the_same_readers_written_two_ways_are_one_group(monkeypatch):
     collection = _Collection()
-    collection.add("alpha", chunk_index=0, shared_with=["u2", "u1"])
-    collection.add("beta", chunk_index=1, shared_with="u1,u2", access_level="user")
+    collection.put_row("alpha", chunk_index=0, shared_with=["u2", "u1"])
+    collection.put_row("beta", chunk_index=1, shared_with="u1,u2", access_level="user")
     _setup(monkeypatch, _Client({_KB: collection}))
 
     await _task_error()
@@ -240,7 +240,7 @@ async def test_the_same_readers_written_two_ways_are_one_group(monkeypatch):
 )
 async def test_a_chunk_search_withholds_is_left_out_of_the_summary(monkeypatch, record):
     collection = _Collection("alpha")
-    collection.add("withheld", chunk_index=1, **record)
+    collection.put_row("withheld", chunk_index=1, **record)
     _setup(monkeypatch, _Client({_KB: collection}))
 
     assert await _task_error() is None
@@ -292,8 +292,8 @@ async def test_a_batch_that_cannot_be_read_means_no_document_is_enriched(monkeyp
 
 async def test_a_collection_that_moves_ends_the_run(monkeypatch):
     collection = _Collection()
-    collection.add("alpha", document_id="doc-1")
-    collection.add("beta", document_id="doc-2")
+    collection.put_row("alpha", document_id="doc-1")
+    collection.put_row("beta", document_id="doc-2")
     embed = _setup(monkeypatch, _Client({_KB: collection}))
     monkeypatch.setattr(
         reindex_collection, "_bound_space", AsyncMock(side_effect=[_space(_KB), _space("moved"), _space(_KB)])
