@@ -553,7 +553,7 @@ watch(() => props.modelValue, (newValue) => {
 
 .tags-list.clickable .tag-chip.selected {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border-color: var(--color-error);
 }
 
@@ -582,7 +582,7 @@ watch(() => props.modelValue, (newValue) => {
 
 .tag-chip.remove {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border-color: var(--color-error);
 }
 

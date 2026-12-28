@@ -296,7 +296,7 @@ defineExpose({ fetchAgentCosts })
 }
 
 .text-error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .agent-cost-table {

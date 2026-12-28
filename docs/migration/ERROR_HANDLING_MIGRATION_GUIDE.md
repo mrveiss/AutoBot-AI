@@ -1,5 +1,10 @@
 # Error Handling Migration Guide
 
+> **Out of date (#14426).** The helpers this guide imports from `error_handler.py` are deprecated or gone. New code
+> uses `autobot_shared.error_boundaries` (`with_error_handling` on routes, `with_error_boundary` elsewhere),
+> `autobot_shared.retry_mechanism` and `autobot_shared.circuit_breaker`. The docstring of
+> `autobot-backend/error_handler.py` names the replacement for each helper.
+
 This guide provides step-by-step instructions for migrating the AutoBot codebase
 to use improved error handling patterns.
 

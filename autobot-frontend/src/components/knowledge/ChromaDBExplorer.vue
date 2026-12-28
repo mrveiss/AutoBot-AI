@@ -535,7 +535,7 @@ onMounted(loadCollections)
   background: var(--color-danger-bg);
   border: 1px solid var(--color-danger-border);
   border-radius: var(--radius-md);
-  color: var(--color-error);
+  color: var(--alert-text);
   margin-bottom: var(--spacing-4);
 }
 
@@ -552,7 +552,7 @@ onMounted(loadCollections)
 .error-alert button {
   background: none;
   border: none;
-  color: var(--color-error);
+  color: var(--alert-text);
   cursor: pointer;
   padding: var(--spacing-1);
 }
