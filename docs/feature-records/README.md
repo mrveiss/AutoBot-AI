@@ -3,7 +3,9 @@ tags: [type/reference, status/current]
 date: 2026-06-04
 ---
 
-# Changelog — Feature Records Index
+# Feature Records
+
+**What belongs here:** a dated record of one significant feature, written after it is merged. Release notes do not: they go to `changelog/unreleased/` at the repository root.
 
 Post-implementation records of what was built in significant PRs. Each captures *what* was built, *how*, and *why* — preserved as historical context even after the feature is fully merged and stable.
 
