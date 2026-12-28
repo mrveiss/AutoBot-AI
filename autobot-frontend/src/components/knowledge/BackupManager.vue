@@ -163,11 +163,23 @@ const backupOptions = ref<BackupOptions>({
 const selectedBackup = ref<string | null>(null)
 const { statusMessage, showStatus, clearStatus, statusAutoDismiss } = useStatusMessage()
 
+/** Which facts have their embedding in the file, in words; empty when the server did not say (#24132). */
+const embeddingsNote = (facts?: number, embeddings?: number): string => {
+  if (!facts || embeddings === undefined) return ''
+  return embeddings < facts
+    ? t('knowledge.backup.embeddingsMissing', { embeddings, facts })
+    : t('knowledge.backup.embeddingsComplete')
+}
+
 const createBackup = async () => {
   try {
     const data = await _createBackup(backupOptions.value)
     if (data.status === 'success') {
-      showStatus('success', t('knowledge.backup.statusBackupCreated', { name: data.backup_name }))
+      const asked = backupOptions.value.includeEmbeddings
+      const note = asked ? embeddingsNote(data.facts_count, data.embeddings_count) : ''
+      const missing = asked && (data.embeddings_count ?? 0) < (data.facts_count ?? 0)
+      const created = t('knowledge.backup.statusBackupCreated', { name: data.backup_name })
+      showStatus(missing && note ? 'warning' : 'success', [created, note].filter(Boolean).join('. '))
       backupOptions.value.description = ''
       await loadBackups()
     } else {
@@ -189,9 +201,9 @@ const restoreBackup = async (backupName: string) => {
       throw new Error(dryRunData.message || t('knowledge.backup.errorValidation'))
     }
 
-    const confirmRestore = window.confirm(
-      t('knowledge.backup.backupValidated', { count: dryRunData.total_facts_in_backup }),
-    )
+    const validated = t('knowledge.backup.backupValidated', { count: dryRunData.total_facts_in_backup })
+    const note = embeddingsNote(dryRunData.total_facts_in_backup, dryRunData.embeddings_count)
+    const confirmRestore = window.confirm([validated, note].filter(Boolean).join('\n\n'))
     if (!confirmRestore) return
 
     const restoreData = await restoreBackupActual(backupName)

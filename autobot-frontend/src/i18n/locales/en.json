@@ -3312,6 +3312,8 @@
       "deleteTitle": "Delete this backup",
       "confirmRestore": "Are you sure you want to restore from \"{name}\"?\n\nThis will first run in dry-run mode to validate the backup.",
       "backupValidated": "Backup validated successfully!\n\nFacts in backup: {count}\n\nProceed with restore?",
+      "embeddingsComplete": "Every fact has its embedding in the file.",
+      "embeddingsMissing": "{embeddings} of {facts} facts have their embedding in the file. A restore has to make the others again.",
       "confirmDelete": "Are you sure you want to delete \"{name}\"?\n\nThis cannot be undone.",
       "statusBackupCreated": "Backup created: {name}",
       "statusRestored": "Restored {count} facts from backup",

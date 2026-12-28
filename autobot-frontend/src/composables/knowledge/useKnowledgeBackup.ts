@@ -55,7 +55,10 @@ interface BackupActionResponse {
   status: string
   message?: string
   backup_name?: string
+  facts_count?: number
   total_facts_in_backup?: number
+  /** How many of the facts have their embedding in the file. */
+  embeddings_count?: number
   restored?: number
   [key: string]: unknown
 }
