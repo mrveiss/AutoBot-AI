@@ -83,3 +83,25 @@ async def write_backup(kb, backup_file: str, backup_data: Dict[str, Any], compre
     except BaseException:
         await asyncio.to_thread(_discard, out, partial)
         raise
+
+
+def backup_result(
+    backup_name: str,
+    backup_file: str,
+    facts: List,
+    file_size: int,
+    include_embeddings: bool,
+    compression: bool,
+    created_at: str,
+) -> Dict[str, Any]:
+    """What a successful backup answers with (Issue #398)."""
+    return {
+        "status": "success",
+        "backup_file": backup_file,
+        "backup_name": backup_name,
+        "facts_count": len(facts),
+        "file_size": file_size,
+        "include_embeddings": include_embeddings,
+        "compression": compression,
+        "created_at": created_at,
+    }

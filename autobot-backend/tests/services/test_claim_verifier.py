@@ -543,6 +543,7 @@ class TestCacheBehavior:
     """Tests for verification result caching."""
 
     @pytest.mark.asyncio
+    @patch("services.claim_verifier.trusted_acl_epoch", AsyncMock(return_value="e1"))
     async def test_verified_claim_cached_in_memory(self, claim_verifier, sample_claim, mock_knowledge_base):
         """Verified claims should be cached in memory."""
         sample_claim.kb_status = KBStatus.IN_KB
@@ -552,7 +553,6 @@ class TestCacheBehavior:
 
         result2 = await claim_verifier.verify(sample_claim, "alice")
 
-        # Should not call KB again (cached)
         mock_knowledge_base.search.assert_not_called()
         assert result1.verified_as == result2.verified_as
 
@@ -579,6 +579,7 @@ class TestCacheBehavior:
 
     @pytest.mark.asyncio
     @patch("services.claim_verifier.get_async_redis_client")
+    @patch("services.claim_verifier.trusted_acl_epoch", AsyncMock(return_value="e1"))
     async def test_cache_stored_in_redis(self, mock_get_redis, claim_verifier, sample_claim):
         """Verified claims should be stored in Redis."""
         sample_claim.kb_status = KBStatus.IN_KB
@@ -589,7 +590,6 @@ class TestCacheBehavior:
 
         await claim_verifier.verify(sample_claim, "alice")
 
-        # Should have called Redis setex
         mock_redis.setex.assert_called_once()
 
     @pytest.mark.asyncio
@@ -644,10 +644,10 @@ class TestStatistics:
         assert stats["research_agent_available"] is True
 
     @pytest.mark.asyncio
+    @patch("services.claim_verifier.trusted_acl_epoch", AsyncMock(return_value="e1"))
     async def test_stats_cache_count(self, claim_verifier, sample_claim):
         """Stats should track cache entry count."""
         sample_claim.kb_status = KBStatus.IN_KB
-
         await claim_verifier.verify(sample_claim, "alice")
 
         stats = claim_verifier.get_stats()

@@ -22,10 +22,10 @@ field entirely (no key at all) -- verified against the installed ChromaDB
 (#12622) and against ``knowledge.backends.memory_adapter.InMemoryCollection``
 (#12623), so pre-existing facts stay visible.
 
-Research-internal readers (the corroboration/promotion gate itself --
-``services/claim_verifier.py``, ``services/research/orchestrator.py``,
-``services/research/planner.py``) must NOT use this filter: they exist to
-read the quarantine collection.
+``services/research/orchestrator.py``'s corroboration step is the one internal read that asks for the
+quarantine collection. ``KB.search`` applies the exclusion to it as to any caller, so it receives
+nothing and corroboration promotes nothing. ``services/research/planner.py`` and
+``services/claim_verifier.py`` read established knowledge and keep the exclusion.
 
 The same filter carries the store-side half of the serving predicate
 (#18820): ``knowledge.serving.SERVING_TRUST_WHERE`` is AND-ed in, so every
@@ -138,40 +138,61 @@ def _hit_id(fact_like: Any) -> str:
     return ""
 
 
-async def audit_quarantine_read(actor: str | None, surface: str, ids: Iterable[str]) -> bool:
-    """Write the one audit entry an opt-out read owes: who, which surface, how many, which ids (#19163).
-
-    Goes through the canonical ``services.audit_logger.audit_log``; there is no second audit path.
-    Raises :class:`QuarantineAuditFailed` when the entry is not written -- the caller then serves nothing.
-    """
+async def _write_read_entry(actor: str | None, surface: str, id_list: list, wait: bool) -> tuple:
+    """``(written, failure)`` for the entry of one opt-out read; ``wait`` commits it before answering."""
     from services.audit.taxonomy import AuditAction
     from services.audit_logger import audit_log
 
-    id_list = list(ids)
     try:
         written = await audit_log(
             AuditAction.KNOWLEDGE_QUARANTINE_READ.value,
             user_id=actor,
             resource=surface,
             details={"surface": surface, "count": len(id_list), "ids": id_list},
+            durable=wait,  # waited for: the row is committed before anything is served (#19144)
         )
     except Exception as exc:
-        raise QuarantineAuditFailed(surface) from exc
+        return False, exc
+    return written, None
+
+
+async def audit_quarantine_read(actor: str | None, surface: str, ids: Iterable[str]) -> bool:
+    """Write the one audit entry an opt-out read owes: who, which surface, how many, which ids (#19163).
+
+    Goes through the canonical ``services.audit_logger.audit_log``; there is no second audit path.
+    Raises :class:`QuarantineAuditFailed` when the entry is not written -- the caller then serves nothing.
+    """
+    written, failure = await _write_read_entry(actor, surface, list(ids), wait=True)
     if not written:
-        raise QuarantineAuditFailed(surface)
+        raise QuarantineAuditFailed(surface) from failure
     return True
 
 
-async def apply_quarantine(facts: list, include_quarantined: bool, audit_actor: str | None) -> list:
+async def _record_without_refusing(actor: str | None, surface: str, ids: list) -> None:
+    """The same entry, never refusing the read; a lost one is logged (#19144).
+
+    Waited for only when held facts are read, so that the loss is known.
+    """
+    written, _ = await _write_read_entry(actor, surface, ids, wait=bool(ids))
+    if not written:
+        logger.warning("Quarantine read audit entry lost on %s by %s: %d held fact(s)", surface, actor, len(ids))
+
+
+async def apply_quarantine(
+    facts: list, include_quarantined: bool, audit_actor: str | None, refuse_on_audit_loss: bool = True
+) -> list:
     """``get_all_facts``' last step: drop quarantined facts, or audit the read that keeps them (#19163).
 
-    The audit comes first; if it cannot be written :class:`QuarantineAuditFailed` propagates and no fact
-    is returned.
+    The audit comes first. It is waited for only when held facts are really in the result; then, if it
+    cannot be written, :class:`QuarantineAuditFailed` propagates and no fact is returned.
+    ``refuse_on_audit_loss=False`` warns instead; only the system's scheduled backup asks for it (#19144).
     """
-    if include_quarantined:
-        await audit_quarantine_read(audit_actor, "kb.get_all_facts", quarantined_ids(facts))
-        return facts
-    return [f for f in facts if not_quarantined(f)]
+    if not include_quarantined:
+        return [f for f in facts if not_quarantined(f)]
+    ids = quarantined_ids(facts)
+    record = audit_quarantine_read if ids and refuse_on_audit_loss else _record_without_refusing
+    await record(audit_actor, "kb.get_all_facts", ids)
+    return facts
 
 
 def store_side_where(filters: Dict[str, Any] | None, include_unservable: bool, include_quarantined: bool):

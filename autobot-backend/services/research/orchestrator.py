@@ -144,7 +144,10 @@ def _kb_result_to_source(result: dict) -> KBSource:
 
 
 async def _gather_candidate_sources(kb: Any, fact: StoredFact) -> List[KBSource]:
-    """Search the quarantine collection for other facts that might corroborate *fact*."""
+    """Search the quarantine collection for other facts that might corroborate *fact*.
+
+    ``KB.search`` leaves quarantined facts out, so this finds none and nothing is promoted (#19144).
+    """
     raw = await kb.search(
         query=fact.content,
         top_k=config.research_corroboration_search_top_k,

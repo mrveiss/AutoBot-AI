@@ -115,7 +115,8 @@ class BackupScheduler:
             from knowledge._composed import get_knowledge_base
 
             kb = await get_knowledge_base()
-            result = await kb.create_backup()
+            # The system's own job: a lost audit entry is warned about, never a lost backup (#19144).
+            result = await kb.create_backup(refuse_on_audit_loss=False)
             self._last_backup_at = datetime.now(tz=timezone.utc)
             self._last_backup_result = result
             status = result.get("status", "unknown")

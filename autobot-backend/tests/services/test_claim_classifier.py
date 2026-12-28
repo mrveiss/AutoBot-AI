@@ -12,7 +12,7 @@ Issue: Knowledge Grounding Tier 4 implementation
 
 import asyncio
 import json
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -384,9 +384,9 @@ class TestIndividualClassification:
         assert result.sources[0].source_id == "fact1"
 
     @pytest.mark.asyncio
+    @patch("services.claim_classifier.trusted_acl_epoch", AsyncMock(return_value="e1"))
     async def test_classify_caches_result(self, claim_classifier):
         """Classification results are cached in Redis."""
-        # Create a proper mock Redis client
         mock_redis = AsyncMock()
         mock_redis.get = AsyncMock(return_value=None)
         mock_redis.setex = AsyncMock()
@@ -402,6 +402,7 @@ class TestIndividualClassification:
         assert mock_redis.setex.called
 
     @pytest.mark.asyncio
+    @patch("services.claim_classifier.trusted_acl_epoch", AsyncMock(return_value="e1"))
     async def test_classify_returns_cached_result(self, claim_classifier):
         """Classification returns cached results."""
         cached_claim = Claim(
@@ -412,7 +413,6 @@ class TestIndividualClassification:
         )
 
         mock_redis = AsyncMock()
-        # Return cached JSON on first get call (cache hit)
         mock_redis.get = AsyncMock(return_value=json.dumps(cached_claim.to_dict()))
         mock_redis.setex = AsyncMock()
         claim_classifier._redis_client = mock_redis
@@ -550,16 +550,16 @@ class TestCaching:
     def test_cache_key_generation(self, claim_classifier):
         """Cache key generation is consistent."""
         claim = "The service is running"
-        key1 = claim_classifier._make_cache_key(claim)
-        key2 = claim_classifier._make_cache_key(claim)
+        key1 = claim_classifier._make_cache_key(claim, "e1")
+        key2 = claim_classifier._make_cache_key(claim, "e1")
 
         assert key1 == key2
         assert key1.startswith("claim:classification:")
 
     def test_cache_key_unique_for_different_claims(self, claim_classifier):
         """Different claims produce different cache keys."""
-        key1 = claim_classifier._make_cache_key("Claim 1")
-        key2 = claim_classifier._make_cache_key("Claim 2")
+        key1 = claim_classifier._make_cache_key("Claim 1", "e1")
+        key2 = claim_classifier._make_cache_key("Claim 2", "e1")
 
         assert key1 != key2
 

@@ -977,6 +977,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         include_quarantined: bool = False,
         audit_actor: str | None = None,
         raise_on_error: bool = False,
+        refuse_on_audit_loss: bool = True,
     ) -> List[Dict[str, Any]]:
         """
         Retrieve facts from Redis with optional pagination and filtering.
@@ -1001,7 +1002,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             stream = stream_facts(self.redis(), self._process_fact_data, collection, include_quarantined)
             facts = await collect_facts(stream, offset, limit)
 
-            return await apply_quarantine(facts, include_quarantined, audit_actor)
+            return await apply_quarantine(facts, include_quarantined, audit_actor, refuse_on_audit_loss)
 
         except QuarantineAuditFailed:
             raise  # fail closed: an unaudited privileged read is refused, not turned into []

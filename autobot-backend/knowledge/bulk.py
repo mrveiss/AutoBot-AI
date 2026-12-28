@@ -27,7 +27,7 @@ from autobot_shared.time_utils import parse_utc_iso
 from constants.threshold_constants import CategoryDefaults
 from knowledge.backup_audit import audit_backup_action, resolve_backup_name, run_audited
 from knowledge.backup_embeddings import fetch_backup_embeddings, restore_backup_embedding
-from knowledge.backup_stream import write_backup
+from knowledge.backup_stream import backup_result, write_backup
 from knowledge.export_fields import filter_fact_fields
 from knowledge.quarantine import BACKUP_AUDIT_ACTOR, EXPORT_AUDIT_ACTOR, QuarantineAuditFailed, read_every_fact
 from services.audit.taxonomy import AuditAction
@@ -1377,28 +1377,6 @@ class BulkOperationsMixin:
 
     # ===== BACKUP AND RESTORE OPERATIONS (Issue #419) =====
 
-    def _build_backup_success_result(
-        self,
-        backup_name: str,
-        backup_file: str,
-        facts: List,
-        file_size: int,
-        include_embeddings: bool,
-        compression: bool,
-        created_at: str,
-    ) -> Dict[str, Any]:
-        """Build successful backup result (Issue #398: extracted)."""
-        return {
-            "status": "success",
-            "backup_file": backup_file,
-            "backup_name": backup_name,
-            "facts_count": len(facts),
-            "file_size": file_size,
-            "include_embeddings": include_embeddings,
-            "compression": compression,
-            "created_at": created_at,
-        }
-
     async def create_backup(
         self,
         backup_dir: str | None = None,
@@ -1407,8 +1385,13 @@ class BulkOperationsMixin:
         compression: bool = True,
         description: str = "",
         audit_actor: str = BACKUP_AUDIT_ACTOR,
+        refuse_on_audit_loss: bool = True,
     ) -> Dict[str, Any]:
-        """Create a full backup; ``audit_actor`` is the human who asked, the scheduler's default is a job (#19163)."""
+        """Create a full backup; ``audit_actor`` is the human who asked, the scheduler's default is a job (#19163).
+
+        ``refuse_on_audit_loss=False`` belongs to one caller, the system's own job
+        ``backup.scheduler.BackupScheduler._run_backup``: a down audit store does not stop that backup (#19144).
+        """
         try:
             backup_dir = self._get_backup_dir(backup_dir)
             os.makedirs(backup_dir, exist_ok=True)
@@ -1416,7 +1399,7 @@ class BulkOperationsMixin:
             backup_name, backup_file = self._generate_backup_path(backup_dir, compression)
             logger.info("Creating backup: %s", backup_file)
 
-            facts = await read_every_fact(self, audit_actor)
+            facts = await read_every_fact(self, audit_actor, refuse_on_audit_loss=refuse_on_audit_loss)
             backup_data = await self._build_backup_data(facts, description, include_embeddings, include_metadata)
             await write_backup(self, backup_file, backup_data, compression)
 
@@ -1427,7 +1410,7 @@ class BulkOperationsMixin:
                 len(facts),
                 file_size,
             )
-            return self._build_backup_success_result(
+            return backup_result(
                 backup_name,
                 backup_file,
                 facts,
@@ -1437,7 +1420,7 @@ class BulkOperationsMixin:
                 backup_data["created_at"],
             )
         except QuarantineAuditFailed:
-            raise  # the route answers 503; the scheduler logs it and records the failure (#19163)
+            raise  # a requested backup: the route answers 503 (#19163)
         except Exception as e:
             logger.error("Backup failed: %s", e)
             return {"status": "error", "message": "Bulk operation failed"}

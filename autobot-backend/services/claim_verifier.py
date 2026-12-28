@@ -32,6 +32,7 @@ from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_config import config
 from constants.ttl_constants import TTL_7_DAYS
+from knowledge.acl_epoch import trusted_acl_epoch
 from knowledge.search_filters import filter_for_user_id
 from llm_shared.decisions import ChoiceQuestion, LocalModelBackend, decide
 from services.claim_verifier_types import RAGResult, ResearchAgentResult, ResearchStatus
@@ -300,11 +301,11 @@ class ClaimVerifier:
             )
         return self._score_corroboration(claim_text, agree_count)
 
-    def _build_cache_key(self, claim: Claim, user_id: str | None = None) -> str:
+    def _build_cache_key(self, claim: Claim, user_id: str | None = None, epoch: str = "") -> str:
         """Build cache key for a claim (claim text hash, partitioned by the user it was verified for, #16665)."""
         claim_hash = hashlib.sha256(claim.claim_text.encode("utf-8")).hexdigest()
         user_hash = hashlib.sha256(str(getattr(user_id, "key", user_id) or "").encode("utf-8")).hexdigest()[:16]
-        return f"{_CACHE_KEY_PREFIX}:{user_hash}:{claim_hash}"
+        return f"{_CACHE_KEY_PREFIX}:{epoch}:{user_hash}:{claim_hash}"
 
     async def _get_from_cache(self, cache_key: str) -> VerifiedClaim | None:
         """Get verified claim from cache if not expired."""
@@ -325,7 +326,7 @@ class ClaimVerifier:
                 if cached_json:
                     logger.debug("Redis cache hit for claim: %s", cache_key)
                     data = json.loads(cached_json)
-                    return self._deserialize_verified_claim(data)
+                    return VerifiedClaim.from_dict(data)
         except Exception as e:
             logger.warning("Redis cache lookup failed: %s", e)
 
@@ -333,6 +334,8 @@ class ClaimVerifier:
 
     async def _set_to_cache(self, cache_key: str, verified: VerifiedClaim) -> None:
         """Store verified claim in cache (both in-memory and Redis)."""
+        if cache_key is None:
+            return
         async with self._cache_lock:
             self._cache[cache_key] = (verified, time.time())
 
@@ -351,10 +354,6 @@ class ClaimVerifier:
                 logger.debug("Cached verified claim in Redis: %s", cache_key)
         except Exception as e:
             logger.warning("Redis cache store failed: %s", e)
-
-    def _deserialize_verified_claim(self, data: Dict[str, Any]) -> VerifiedClaim:
-        """Reconstruct VerifiedClaim from dictionary."""
-        return VerifiedClaim.from_dict(data)
 
     async def kb_rag_search(self, claim: str, user_id: str | None = None) -> RAGResult | None:
         """
@@ -617,10 +616,10 @@ class ClaimVerifier:
         Returns:
             VerifiedClaim with verification status and sources
         """
-        cache_key = self._build_cache_key(claim, user_id)
-
-        # Check cache first
-        cached = await self._get_from_cache(cache_key)
+        # Cached only under a trusted access epoch, which a knowledge write replaces (#19144).
+        epoch = await trusted_acl_epoch()
+        cache_key = self._build_cache_key(claim, user_id, epoch) if epoch else None
+        cached = await self._get_from_cache(cache_key) if cache_key else None
         if cached:
             return cached
 

@@ -20,9 +20,10 @@ from fastapi import HTTPException
 
 from api import knowledge_chroma, knowledge_maintenance
 from autobot_shared.ssot_config import config
+from backup.scheduler import BackupScheduler
 from knowledge.adapters.okf_adapter import OKFAdapter
 from knowledge.backup_export_quarantine_19163_test import _KB
-from knowledge.quarantine import QuarantineAuditFailed, audit_quarantine_read
+from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, audit_quarantine_read
 from knowledge.search_quarantine_19163_test import _ENGINE, _engine, _Facts, _Store
 
 _RESEARCH = config.research_quarantine_collection
@@ -59,6 +60,33 @@ async def test_search_opt_out_serves_nothing_when_the_audit_fails(failed_audit):
 async def test_get_all_facts_opt_out_raises_not_an_empty_list_when_the_audit_fails(failed_audit):
     with pytest.raises(QuarantineAuditFailed):
         await _Facts().get_all_facts(include_quarantined=True, audit_actor="admin")
+
+
+@pytest.mark.asyncio
+async def test_the_scheduled_backup_is_written_and_warns_when_its_audit_entry_is_lost(tmp_path, failed_audit):
+    kb = _KB()
+    kb._get_backup_dir = lambda _dir: str(tmp_path)
+    scheduler = BackupScheduler()
+
+    with (
+        patch("knowledge._composed.get_knowledge_base", AsyncMock(return_value=kb)),
+        patch("knowledge.quarantine.logger.warning") as warning,
+    ):
+        await scheduler._run_backup()
+
+    assert scheduler._last_backup_result["status"] == "success"
+    assert [p.name for p in tmp_path.glob("*")] == [scheduler._last_backup_result["backup_name"] + ".jsongz"]
+    failed_audit.assert_awaited_once()
+    warning.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_get_all_facts_waits_for_no_entry_when_no_held_fact_is_read(failed_audit):
+    facts = [{"fact_id": "good", "metadata": {}}]
+
+    assert await apply_quarantine(facts, True, "admin") == facts
+    failed_audit.assert_awaited_once()
+    assert failed_audit.await_args.kwargs["durable"] is False
 
 
 @pytest.mark.asyncio

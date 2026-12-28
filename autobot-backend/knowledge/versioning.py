@@ -22,7 +22,9 @@ from autobot_shared.fact_key_families import FACT_VERSION_META_PREFIX, FACT_VERS
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import utc_timestamp
-from knowledge.fact_delete import FACT_NOT_FOUND
+from knowledge.ingest_sanitize import CREDENTIAL_REDACTED, INJECTION_ROUTE, INJECTION_RULES_HIT, INJECTION_SANITIZED
+from knowledge.vector_metadata_sync import SEARCH_FILTER_KEYS
+from knowledge.vector_repair import VECTORIZATION_STATE_FIELDS
 
 if TYPE_CHECKING:
     import redis
@@ -33,6 +35,17 @@ logger = get_logger(__name__)
 
 # Maximum versions to keep per fact
 MAX_VERSIONS = 20
+
+#: What a revert leaves as it is today, whatever the old version recorded: who may see the fact, its quarantine
+#: and review state, and what the write path derives itself (#19144).
+KEPT_ON_REVERT = SEARCH_FILTER_KEYS.union(
+    VECTORIZATION_STATE_FIELDS,
+    ("board_id", "company_id", "tenant_id"),
+    ("requires_human_review", "verification_method", "verified_by", "verified_at", "quality_score"),
+    ("promoted_at", "promotion_confidence", "promotion_evidence_count"),
+    (INJECTION_ROUTE, INJECTION_SANITIZED, INJECTION_RULES_HIT, CREDENTIAL_REDACTED),
+    ("fact_id", "category", "category_id", "content_fingerprint"),
+)
 
 
 class VersioningMixin:
@@ -200,29 +213,18 @@ class VersioningMixin:
                 "versions": [],
             }
 
-    async def _apply_version_to_fact(self, fact_id: str, target_version: Dict[str, Any]) -> bool:
-        """Apply version content to fact (Issue #398: extracted)."""
-        fact_key = f"fact:{fact_id}"
-        exists = await asyncio.to_thread(self.redis_client.exists, fact_key)
-        if not exists:
-            return False
+    async def _apply_version_to_fact(self, fact_id: str, target_version: Dict[str, Any]) -> Dict[str, Any]:
+        """Write the version's content and descriptive metadata as an ordinary update; returns its result."""
         # #13708: a version recorded before this fix (or by any path that bypassed
-        # sanitize_fact_content) can carry a raw credential -- reverting to it must
-        # not push that back into the live Redis projection. Idempotent no-op on a
-        # version whose content is already redacted. Mutates target_version IN
+        # sanitize_fact_content) can carry a raw credential. Mutates target_version IN
         # PLACE (not just a local var): revert_to_version reads this same dict's
         # "content" again right after this returns, to record the revert itself
         # as a new version -- a local-only redaction left that second write raw.
         target_version["content"] = redact_content(target_version["content"])
-        await asyncio.to_thread(
-            self.redis_client.hset,
-            fact_key,
-            mapping={
-                "content": target_version["content"],
-                "metadata": json.dumps(target_version.get("metadata", {})),
-            },
-        )
-        return True
+        recorded = target_version.get("metadata") or {}
+        restored = {key: value for key, value in recorded.items() if key not in KEPT_ON_REVERT}
+        # update_fact, so the durable row, the access epoch, the vector rows and the indexes follow (#19144).
+        return await self.update_fact(fact_id, content=target_version["content"], metadata=restored)
 
     async def revert_to_version(self, fact_id: str, version: int, created_by: str = None) -> Dict[str, Any]:
         """Revert a fact to a previous version (Issue #398: refactored)."""
@@ -232,8 +234,9 @@ class VersioningMixin:
                 return result
 
             target_version = result["version"]
-            if not await self._apply_version_to_fact(fact_id, target_version):
-                return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
+            applied = await self._apply_version_to_fact(fact_id, target_version)
+            if applied.get("status") != "success":
+                return applied
 
             revert_summary = f"Reverted to version {version}"
             if target_version.get("change_summary"):

@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Set
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.redis_client import get_async_redis_client
 from constants.ttl_constants import TTL_7_DAYS
+from knowledge.acl_epoch import trusted_acl_epoch
 from knowledge.search_filters import SYSTEM_SCOPE, KbPrincipal, filter_for_principal
 
 from .knowledge_grounding_models import (
@@ -187,8 +188,10 @@ class ClaimClassifier:
         """
         await self._ensure_initialized()
 
-        # Check cache first. Only the no-user reading is cached: a user's sources are read afresh.
-        cache_key = self._make_cache_key(claim) if principal is SYSTEM_SCOPE else None
+        # Only the no-user reading is cached (a user's sources are read afresh), and only under a trusted
+        # access epoch: a fact write, a quarantine included, replaces it (#19144).
+        epoch = await trusted_acl_epoch() if principal is SYSTEM_SCOPE else None
+        cache_key = self._make_cache_key(claim, epoch) if epoch else None
         cached = await self._get_from_cache(cache_key) if cache_key else None
         if cached:
             logger.debug(f"Cache hit for claim: {claim[:50]}...")
@@ -447,13 +450,13 @@ class ClaimClassifier:
     # Private Methods - Caching
     # =========================================================================
 
-    def _make_cache_key(self, claim: str) -> str:
-        """Generate cache key for a claim."""
+    def _make_cache_key(self, claim: str, epoch: str) -> str:
+        """Generate cache key for a claim at one reading of the KB access epoch."""
         # Use claim hash for consistent key generation
         import hashlib
 
         claim_hash = hashlib.sha256(claim.encode()).hexdigest()
-        return f"claim:classification:{claim_hash}"
+        return f"claim:classification:{epoch}:{claim_hash}"
 
     async def _get_from_cache(self, cache_key: str) -> Claim | None:
         """Retrieve classification from Redis cache."""
