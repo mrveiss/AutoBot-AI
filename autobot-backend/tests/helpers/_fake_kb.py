@@ -44,3 +44,11 @@ class FactsFakeKB(MinimalFakeKB, FactsMixin):
 
     async def _track_session_fact_relationship(self, *_):
         pass
+
+    async def _fact_to_replace(self, _fact_id):
+        """Every id is new here; ``StoringFakeKB`` has facts to replace."""
+        return None
+
+    async def _still_holds(self, _fact_id, _digest):
+        """There are no rows to compare with here; ``StoringFakeKB`` has them."""
+        return True

@@ -38,6 +38,7 @@ class GraphRAGMetrics(RAGMetrics):
         self.reranking_time = rag_metrics.reranking_time
         self.documents_considered = rag_metrics.documents_considered
         self.hybrid_search_enabled = rag_metrics.hybrid_search_enabled
+        self.degraded = rag_metrics.degraded is True  # #22373
 
     def record_graph_results(self, graph_traversal_time: float, results_added: int) -> None:
         """Record graph expansion results (Issue #372 - reduces feature envy)."""

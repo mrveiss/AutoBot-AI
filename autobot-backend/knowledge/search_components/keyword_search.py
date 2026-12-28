@@ -15,6 +15,7 @@ import json
 import time
 from typing import Any, Dict, List, Set
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from knowledge.fact_stream import fact_keys_only
@@ -243,7 +244,7 @@ class KeywordSearcher:
         """Perform BM25 keyword search using Redis (Issue #1720 upgrade)."""
         try:
             if not self.redis_client:
-                return []
+                raise SearchFailedError("keyword search has no Redis client")  # #22373: it did not look
 
             query_terms = set(query.lower().split())
             if not query_terms:
@@ -273,4 +274,4 @@ class KeywordSearcher:
 
         except Exception as e:
             logger.error("Keyword search failed: %s", e)
-            return []
+            raise SearchFailedError("keyword search failed") from e  # #22373: not "no matches"

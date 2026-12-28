@@ -208,15 +208,14 @@ async def _generate_embedding_with_npu_fallback(
             (fast-fail) so inline user-facing paths never stall behind a downed
             backend; the background reconcile path passes a higher count to retry.
 
-    Returns:
-        Embedding vector. Empty list if all backends fail (callers downstream
-        in this module already tolerate empty/None embeddings via try/except).
+    Raises:
+        EmbeddingUnavailableError: all backends failed (#22373); ``embed_in_windows`` turns it into the
+            empty result the write paths record.
     """
     from services.npu_client import generate_embedding_with_fallback
 
     # #19379: callers pass the model of the space the KB is bound to; None means the active model.
-    embedding = await generate_embedding_with_fallback(text, model_name=model_name, max_attempts=max_attempts)
-    return embedding or []
+    return await generate_embedding_with_fallback(text, model_name=model_name, max_attempts=max_attempts)
 
 
 async def _generate_embeddings_batch_with_npu_fallback(
@@ -673,7 +672,13 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         return metadata
 
     async def _store_and_vectorize_fact(
-        self, fact_id: str, content: str, metadata: Dict[str, Any], *, hash_content: str | None = None
+        self,
+        fact_id: str,
+        content: str,
+        metadata: Dict[str, Any],
+        *,
+        hash_content: str | None = None,
+        is_new: bool = True,
     ) -> Dict[str, Any]:
         """Record the fact durably, then project it into Redis and ChromaDB.
 
@@ -686,6 +691,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             hash_content: raw, pre-redaction content for the dedup content-hash
                 (#13708 round 4) -- see _check_for_duplicates for why. Defaults
                 to `content` (post-redaction) when not given.
+            is_new: False when *fact_id* had a text before, so that it is not counted twice (#23881).
         """
         # Lazy: fact_store pulls SQLAlchemy, absent from the startup-import smoke env.
         from knowledge import fact_store
@@ -698,10 +704,8 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         await fact_store.persist_fact(fact_id, content, metadata, hash_content=resolved_hash_content)
         await self._project_fact_to_redis(fact_id, content, metadata, hash_content=resolved_hash_content)
         await self._vectorize_fact_in_chromadb(fact_id, content, metadata)
-        await asyncio.gather(
-            self._increment_stat("total_facts"),
-            self._increment_stat("total_vectors"),
-        )
+        if is_new:
+            await asyncio.gather(self._increment_stat("total_facts"), self._increment_stat("total_vectors"))
         self._schedule_bm25_refresh()
         # #13708 round 4: callers that need to do something ELSE with the content
         # after storing it (bulk.py's backup restore is the one that does) must
@@ -710,8 +714,15 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         return {"status": "success", "fact_id": fact_id, "action": "created", "content": content}
 
     @invalidates_fact_rows
-    async def store_fact(self, content: str, metadata: Dict[str, Any] = None, fact_id: str = None) -> Dict[str, Any]:
-        """Store a new fact in Redis and vectorize it (Issue #398: refactored)."""
+    async def store_fact(
+        self, content: str, metadata: Dict[str, Any] = None, fact_id: str = None, *, near_match: bool = False
+    ) -> Dict[str, Any]:
+        """Store a fact and vectorize it (Issue #398: refactored). A *fact_id* that has a text gets this one instead.
+
+        Only identical text, or the same ``unique_key``, is answered ``duplicate``. With *near_match* a similar fact
+        answers too, and these words are then NOT stored: right for a single statement that a second wording adds
+        nothing to (#3788), never for the text of a source (#23881).
+        """
         self.ensure_initialized()
         if error := reserved_fact_id_error(fact_id):  # #17530: the only rejected ids; other colon ids are valid
             return error
@@ -724,14 +735,20 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             return {"status": "error", "message": "Empty content, or nothing left after injection sanitizing"}
 
         try:
+            replaced = await self._fact_to_replace(fact_id) if fact_id else None
             fact_id = fact_id or str(uuid.uuid4())
             metadata = self._prepare_fact_metadata(fact_id, metadata, content)
 
-            duplicate_result = await self._check_for_duplicates(content, metadata, hash_content=raw_content)
+            duplicate_result = await self._check_for_duplicates(
+                content, metadata, hash_content=raw_content, near_match=near_match
+            )
             if duplicate_result:
                 return duplicate_result
 
-            return await self._store_and_vectorize_fact(fact_id, content, metadata, hash_content=raw_content)
+            async with self._replacing(fact_id, replaced, metadata):
+                return await self._store_and_vectorize_fact(
+                    fact_id, content, metadata, hash_content=raw_content, is_new=replaced is None
+                )
 
         except Exception as e:
             logger.error("Failed to store fact: %s", e)
@@ -802,37 +819,34 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
 
         Returns:
             Dict with fact data or None if not found
+
+        A store error propagates (#22373): it is not "not found".
         """
-        try:
-            fact_key = "fact:%s" % fact_id
-            fact_data = self.redis_client.hgetall(fact_key)
+        fact_key = "fact:%s" % fact_id
+        fact_data = self.redis_client.hgetall(fact_key)
 
-            if not fact_data:
-                return None
-
-            # Decode data
-            decoded = {decode_redis_value(k): decode_redis_value(v) for k, v in fact_data.items()}
-
-            # Parse metadata
-            metadata = {}
-            if "metadata" in decoded:
-                try:
-                    raw = decoded["metadata"]
-                    metadata = raw if isinstance(raw, dict) else json.loads(raw)
-                except (json.JSONDecodeError, TypeError):
-                    pass
-
-            _apply_usage_fields(decoded, metadata)
-            return {
-                "fact_id": fact_id,
-                "content": decoded.get("content", ""),
-                "metadata": metadata,
-                "timestamp": decoded.get("timestamp", ""),
-            }
-
-        except Exception as e:
-            logger.error("Error retrieving fact %s: %s", fact_id, e)
+        if not fact_data:
             return None
+
+        # Decode data
+        decoded = {decode_redis_value(k): decode_redis_value(v) for k, v in fact_data.items()}
+
+        # Parse metadata
+        metadata = {}
+        if "metadata" in decoded:
+            try:
+                raw = decoded["metadata"]
+                metadata = raw if isinstance(raw, dict) else json.loads(raw)
+            except (json.JSONDecodeError, TypeError):
+                pass
+
+        _apply_usage_fields(decoded, metadata)
+        return {
+            "fact_id": fact_id,
+            "content": decoded.get("content", ""),
+            "metadata": metadata,
+            "timestamp": decoded.get("timestamp", ""),
+        }
 
     async def record_fact_access(self, fact_ids: List[str]) -> None:
         """Schedule a non-blocking usage bump for surfaced facts (A1, #12552).
@@ -923,6 +937,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         collection: str | None = None,
         include_quarantined: bool = False,
         audit_actor: str | None = None,
+        raise_on_error: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Retrieve facts from Redis with optional pagination and filtering.
@@ -953,6 +968,8 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             raise  # fail closed: an unaudited privileged read is refused, not turned into []
         except Exception as e:
             logger.error("Error retrieving all facts: %s", e)
+            if raise_on_error:  # #22373: for a caller that must tell a failed read from an empty one
+                raise
             return []
 
     def _decode_fact_data(self, fact_data: Dict) -> Dict[str, str]:
@@ -1216,71 +1233,6 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         except Exception as e:
             logger.warning("Failed to batch check important facts: %s", e)
             return set()
-
-    async def _delete_single_fact_for_session(
-        self,
-        fact_id: str,
-        session_id: str,
-        important_ids: set,
-        preserve_important: bool,
-        result: Dict[str, Any],
-    ) -> None:
-        """Delete a single fact during session cleanup (Issue #665: extracted helper).
-
-        Args:
-            fact_id: Fact ID to process
-            session_id: Session ID being cleaned up
-            important_ids: Set of fact IDs to preserve
-            preserve_important: Whether to preserve important facts
-            result: Result dict to update with counts/errors
-        """
-        try:
-            # Check if fact should be preserved
-            if preserve_important and fact_id in important_ids:
-                logger.debug("Preserving important fact %s from session %s", fact_id, session_id)
-                result["preserved_count"] += 1
-                return
-
-            # Delete the fact
-            delete_result = await self.delete_fact(fact_id)
-
-            if delete_result.get("status") == "success":
-                result["deleted_count"] += 1
-            else:
-                result["errors"].append(
-                    {
-                        "fact_id": fact_id,
-                        "error": delete_result.get("message", "Unknown error"),
-                    }
-                )
-
-        except Exception as e:
-            logger.error("Failed to delete fact %s: %s", fact_id, e)
-            result["errors"].append({"fact_id": fact_id, "error": "Fact deletion failed"})
-
-    async def _process_session_facts_deletion(
-        self,
-        session_id: str,
-        fact_ids: List[str],
-        preserve_important: bool,
-        result: Dict[str, Any],
-    ) -> None:
-        """Process deletion of all facts in a session. Issue #620.
-
-        Args:
-            session_id: Session ID being cleaned up
-            fact_ids: List of fact IDs to process
-            preserve_important: Whether to preserve important facts
-            result: Result dict to update with counts
-        """
-        important_ids = set()
-        if preserve_important:
-            important_ids = await self._batch_check_important_facts(fact_ids)
-
-        for fact_id in fact_ids:
-            await self._delete_single_fact_for_session(fact_id, session_id, important_ids, preserve_important, result)
-
-        await self._cleanup_session_tracking(session_id, fact_ids)
 
     def _collect_prune_candidates(
         self, facts: List[Dict[str, Any]], quality_floor: float, cutoff: datetime, epoch: datetime

@@ -20,9 +20,16 @@ from api.schemas_transcripts import (
 MOCK_USER = {"user_id": "test-user", "roles": ["user"]}
 
 
+@pytest.fixture(autouse=True)
+def audited():
+    """The audit entries of a push, recorded instead of written."""
+    with patch("api.knowledge.audit_record") as recorded:
+        yield recorded
+
+
 def _make_raw_request(db) -> SimpleNamespace:
     """Build a request-like object exposing app.state.transcriber_db."""
-    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(transcriber_db=db)))
+    return SimpleNamespace(client=None, app=SimpleNamespace(state=SimpleNamespace(transcriber_db=db)))
 
 
 def _make_db(recording: dict | None) -> AsyncMock:
@@ -71,10 +78,10 @@ async def test_kb_push_success():
     # Verify KB was called with correct parameters
     mock_kb.add_document.assert_called_once()
     call_args = mock_kb.add_document.call_args
-    assert call_args.kwargs["content"] == "This is a test transcript segment."
+    content, metadata = call_args.args
+    assert content == "This is a test transcript segment."
 
     # Verify metadata
-    metadata = call_args.kwargs["metadata"]
     assert metadata["source_type"] == "transcript"
     assert metadata["transcript_id"] == "456"
     assert metadata["source"] == "transcript:456"
@@ -83,7 +90,7 @@ async def test_kb_push_success():
     assert metadata["speaker"] == "John"
     assert metadata["confidence"] == 0.95
     assert metadata["verification_status"] == "unverified"
-    assert metadata["user_id"] == "test-user"
+    assert metadata["owner_id"] == "test-user"
 
 
 @pytest.mark.asyncio
@@ -112,7 +119,7 @@ async def test_kb_push_without_timing():
 
     # Verify timing fields are not in metadata
     call_args = mock_kb.add_document.call_args
-    metadata = call_args.kwargs["metadata"]
+    _content, metadata = call_args.args
     assert "segment_start" not in metadata
     assert "segment_end" not in metadata
 

@@ -19,6 +19,7 @@ _DENIED = "Not authorized to access this organization's knowledge"
 def _kb() -> MagicMock:
     kb = MagicMock()
     kb.ownership_manager.get_organization_facts = AsyncMock(return_value=["f1"])
+    kb.ownership_manager.filter_accessible_facts = AsyncMock(return_value=["f1"])
     return kb
 
 
@@ -54,4 +55,5 @@ async def test_the_own_organisation_is_answered():
     kb = _kb()
     out = await _call(kb, _ORG_A, {"user_id": "alice", "org_id": _ORG_A})
     assert out == {"facts": [{"id": "f1"}], "count": 1}
-    kb.ownership_manager.get_organization_facts.assert_awaited_once_with(organization_id=_ORG_A, limit=10, offset=0)
+    kb.ownership_manager.get_organization_facts.assert_awaited_once_with(organization_id=_ORG_A)
+    kb.ownership_manager.filter_accessible_facts.assert_awaited_once_with(["f1"], "alice", _ORG_A, [])

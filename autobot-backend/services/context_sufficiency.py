@@ -191,6 +191,26 @@ def _extract_keywords(text: str) -> List[str]:
     return [w for w in words if w not in _STOP_WORDS and len(w) > 1]
 
 
+_QUERY_TOKEN = re.compile(r"[\w+#]+")  # "+" and "#" belong to a token (c++, c#); \w covers every script
+
+
+def keyword_hit_score(query: str, content: str) -> float | None:
+    """Share of *query*'s terms (stop words aside) that *content* has; None when the query has no term to match.
+
+    A term of 3 or more characters matches anywhere; one of 6 or more by its beginning, up to its last 2
+    characters dropped, so inflected forms match. A shorter term must be a whole token (#22373).
+    """
+    terms = [term for term in _QUERY_TOKEN.findall(query.lower()) if term not in _STOP_WORDS]
+    if not terms:
+        return None
+    text = content.lower()
+    tokens = set(_QUERY_TOKEN.findall(text))
+    hits = 0
+    for term in terms:
+        hits += (term[:-2] if len(term) >= 6 else term) in text if len(term) >= 3 else term in tokens
+    return hits / len(terms)
+
+
 def _compute_keyword_coverage(query_keywords: List[str], context: str) -> float:
     """Fraction of query keywords found in context. Ref: #1374."""
     if not query_keywords:

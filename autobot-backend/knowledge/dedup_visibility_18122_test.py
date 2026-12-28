@@ -116,9 +116,9 @@ async def test_a_near_duplicate_answers_only_its_reader(kb) -> None:
         patch("knowledge.facts.embed_in_windows", AsyncMock(return_value=[0.1])),
     ):
         with caller_write_scope("bob", None, "user"):
-            bob = await kb.store_fact(reworded, {})
+            bob = await kb.store_fact(reworded, {}, near_match=True)
         with caller_write_scope("alice", None, "user"):
-            again = await kb.store_fact(reworded + " Always.", {})
+            again = await kb.store_fact(reworded + " Always.", {}, near_match=True)
 
     assert bob["status"] == "success"
     assert (again["status"], again["fact_id"]) == ("duplicate", alice["fact_id"])

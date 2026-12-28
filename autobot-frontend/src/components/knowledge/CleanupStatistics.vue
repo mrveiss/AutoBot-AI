@@ -352,7 +352,7 @@ const runCleanup = async () => {
 }
 
 .result-item.has-issues .result-icon {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .result-value {
