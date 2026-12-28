@@ -25,6 +25,13 @@
 # coordinated re-run, `python314` stays a permanent alias tag on every task in
 # roles/python_interpreter (see that role's tasks/main.yml), so this exact,
 # already-deployed grant keeps working indefinitely.
+#
+# #23744: the command runs under root's own `timeout`, because the backend may not
+# stop a root process. The limit is the backend's AUTOBOT_PYTHON_PROVISION_TIMEOUT
+# less a few seconds, so the grant takes any whole number of three or four digits.
+# secure_path keeps the bare `ansible-playbook` out of the caller's own PATH. The
+# comma of `localhost,` is escaped: sudoers reads a bare one as the end of the
+# command, and visudo refused the whole file.
 
 - name: "Configure Python Provision Permissions"
   hosts: slm_server
@@ -34,10 +41,12 @@
   vars:
     sudoers_file: "/etc/sudoers.d/autobot-python-provision"
     autobot_user: "autobot"
-    # Absolute paths the backend passes to sudo ansible-playbook. Sudoers
-    # matches the command literally, so these MUST equal the argv the backend
-    # builds in _ensure_target_python_installed.
-    ansible_playbook_bin: "/usr/bin/ansible-playbook"
+    # What the backend passes to sudo. Sudoers matches the command literally, so
+    # these MUST equal the argv the backend builds in _run_python_provision_playbook.
+    ansible_playbook_bin: "ansible-playbook"
+    # Bounded by autobot_shared/subprocess_reap.py::sudo_argv_within (#23744).
+    timeout_command: "/usr/bin/timeout --kill-after=5"
+    provision_arguments: "{{ ansible_playbook_bin }} {{ provision_playbook }} --tags python314 -i localhost\\, --connection local"
     # This mirrors a value produced on the Python side, and the two must be byte-identical or
     # sudo stops working: api/code_sync.py builds `_PROVISION_PYTHON_PLAYBOOK` from
     # `DEFAULT_REPO_PATH` and runs `sudo ansible-playbook <that path>`, and the NOPASSWD rule
@@ -76,7 +85,9 @@
           # Created by: Ansible playbook configure-python-provision-permissions.yml
           # Date: {{ ansible_facts['date_time'].iso8601 }}
 
-          {{ autobot_user }} ALL=(root) NOPASSWD: {{ ansible_playbook_bin }} {{ provision_playbook }} --tags python314 -i localhost, --connection local
+          Defaults:{{ autobot_user }} secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+          {{ autobot_user }} ALL=(root) NOPASSWD: {{ timeout_command }} [1-9][0-9][0-9] {{ provision_arguments }}
+          {{ autobot_user }} ALL=(root) NOPASSWD: {{ timeout_command }} [1-9][0-9][0-9][0-9] {{ provision_arguments }}
         dest: "{{ sudoers_file }}.tmp"
         owner: root
         group: root
@@ -108,4 +119,4 @@
           - "Sudoers file: {{ sudoers_file }}"
           - "User: {{ autobot_user }}"
           - "The autobot user can now run the interpreter provisioning playbook:"
-          - "  sudo {{ ansible_playbook_bin }} {{ provision_playbook }} --tags python314 -i localhost, --connection local"
+          - "  sudo {{ timeout_command }} <seconds> {{ ansible_playbook_bin }} {{ provision_playbook }} --tags python314 -i localhost, --connection local"

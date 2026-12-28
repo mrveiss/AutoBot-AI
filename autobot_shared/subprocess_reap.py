@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
 import os
 import signal
 from typing import Any
@@ -26,6 +27,22 @@ logger = get_logger(__name__)
 #: Seconds a SIGTERM may take, and a bounded final wait may last (AUTOBOT_TIMEOUT_SUBPROCESS_SHORT).
 GRACE_SECONDS = config.timeout.subprocess_short
 _READ_CHUNK_BYTES = 64 * 1024
+
+#: Seconds between the two signals of the ``timeout`` that :func:`sudo_argv_within` runs as root.
+_ROOT_KILL_AFTER_S = 5
+#: The exit codes of that ``timeout`` when it ended the command: with SIGTERM, or with SIGKILL after it.
+STOPPED_BY_ROOT_TIMEOUT = (124, 137)
+
+
+def sudo_argv_within(seconds: float, *command: str) -> list[str]:
+    """``sudo`` argv for *command* in which root itself ends the command before *seconds* have passed (#23744).
+
+    A command that ``sudo`` runs as root cannot be stopped from here: the signal is refused, or it ends ``sudo``
+    alone. Its limit is therefore set inside, early enough that a caller who waits *seconds* sees the end. A
+    ``systemctl restart`` needs none: systemd owns that job, and stopping the client would not end it.
+    """
+    limit = max(1, math.floor(seconds) - _ROOT_KILL_AFTER_S - 1)
+    return ["sudo", "timeout", f"--kill-after={_ROOT_KILL_AFTER_S}", str(limit), *command]
 
 
 def _signal(process: asyncio.subprocess.Process, sig: int, process_group: bool) -> None:
@@ -141,7 +158,7 @@ async def communicate_or_kill(
 
     On a timeout or a cancelled caller the child is stopped with :func:`kill_and_reap`, which gets the *stop*
     options, and the ``TimeoutError`` or ``CancelledError`` is re-raised for the caller to handle. A command that
-    ``sudo`` started as root is beyond this process's reach and may keep running.
+    ``sudo`` started as root is beyond this process's reach: give it a limit of its own (:func:`sudo_argv_within`).
     """
     pending = process.communicate() if input is None else process.communicate(input=input)
     try:

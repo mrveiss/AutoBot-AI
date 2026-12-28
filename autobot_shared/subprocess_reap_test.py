@@ -15,7 +15,20 @@ import pytest
 
 from autobot_shared import subprocess_reap
 from autobot_shared.process_group import process_group_is_dead
-from autobot_shared.subprocess_reap import communicate_or_kill, kill_and_reap, wait_or_kill
+from autobot_shared.subprocess_reap import communicate_or_kill, kill_and_reap, sudo_argv_within, wait_or_kill
+
+
+@pytest.mark.parametrize("seconds", [30, 60.9, 600.0])
+def test_a_sudo_command_is_ended_by_root_before_its_caller_gives_up(seconds):
+    """#23744: SIGTERM, and SIGKILL after it, both come before *seconds* have passed."""
+    sudo, tool, kill_after, limit, *command = sudo_argv_within(seconds, "chown", "-R", "x")
+    assert (sudo, tool, command) == ("sudo", "timeout", ["chown", "-R", "x"])
+    assert 0 < int(limit) and int(limit) + int(kill_after.partition("=")[2]) < seconds
+
+
+def test_a_limit_too_short_to_divide_is_still_a_limit():
+    """To ``timeout`` a 0 means no limit at all."""
+    assert sudo_argv_within(1, "true")[3] == "1"
 
 
 @pytest.mark.asyncio

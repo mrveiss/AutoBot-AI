@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from autobot_shared.env_utils import env_float, env_int_clamped
-from autobot_shared.subprocess_reap import communicate_or_kill, kill_and_reap
+from autobot_shared.subprocess_reap import communicate_or_kill, kill_and_reap, sudo_argv_within
 from services.deploy_artifacts import SLM_FRONTEND_BUILD_PREFIX as _BUILD_PREFIX
 from services.deploy_artifacts import SLM_FRONTEND_CURRENT_LINK as _CURRENT_LINK
 from services.deploy_artifacts import SLM_FRONTEND_LEGACY_DIR as _LEGACY_DIR
@@ -400,11 +400,7 @@ def _remove_legacy_dist(root: Path) -> None:
 async def _chown_slm_frontend(frontend_dir: str) -> None:
     """Fix ownership before build — Ansible may have deployed as root (#1624)."""
     proc = await asyncio.create_subprocess_exec(
-        "sudo",
-        "chown",
-        "-R",
-        "autobot:autobot",
-        frontend_dir,
+        *sudo_argv_within(_CHOWN_TIMEOUT_SECONDS, "chown", "-R", "autobot:autobot", frontend_dir),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )

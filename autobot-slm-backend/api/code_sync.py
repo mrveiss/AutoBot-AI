@@ -42,7 +42,14 @@ from api._rsync_paths import (  # noqa: F401 -- re-exported: callers and tests r
     _restore_component_snapshot,
     _rsync_exclude_args,
     _with_blocked_paths,
-    communicate_or_leave_running,
+)
+from api._tree_copies import (
+    COPIED_COMPLETELY,
+    NOT_COMPLETE,
+    copy_in_progress,
+    copy_tree,
+    end_copies_before_restart,
+    remote_copy_args,
 )
 
 # _CONSTRAINTS_SOURCE_SUBDIR / _REPO_ROOT_REQUIREMENT_FILES: re-exported only —
@@ -78,7 +85,7 @@ from autobot_shared.release_info import read_release
 from autobot_shared.secret_redaction import redact_mapping
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
-from autobot_shared.subprocess_reap import communicate_or_kill
+from autobot_shared.subprocess_reap import STOPPED_BY_ROOT_TIMEOUT, communicate_or_kill, sudo_argv_within
 from autobot_shared.time_utils import utc_timestamp
 from config import settings
 from models.database import CodeStatus
@@ -1445,13 +1452,11 @@ async def _rsync_component(
 
     Helper for _sync_slm_from_code_source (#913).
     """
-    ssh_opts = f"ssh -i {ssh_key} -o StrictHostKeyChecking=accept-new"
     cmd = [
         "rsync",
         *RSYNC_ARCHIVE_ARGS,
         "--delete",
-        "-e",
-        ssh_opts,
+        *remote_copy_args(ssh_key),
         "--rsync-path=sudo rsync",  # source may need root to read e.g. /home/${USER:-autobot}/  # noqa
     ]
     cmd.extend(_rsync_exclude_args(excludes, component))
@@ -1459,14 +1464,11 @@ async def _rsync_component(
     cmd.extend(["--", remote_source, f"{FLEET_INSTALL_ROOT}/{component}/"])
 
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
-        )
-        stdout = await communicate_or_leave_running(proc, f"rsync of {component}", timeout=120.0)
+        returncode, stdout = await copy_tree(cmd, cmd[-1], f"rsync of {component}", timeout=120.0)
         output = stdout.decode("utf-8", errors="replace")
-        if proc.returncode != 0:
+        if returncode != 0:
             logger.error("rsync failed for %s: %s", component, output[:500])
-            return False, f"rsync failed for {component}: {output[:200]}"
+            return False, f"rsync failed for {component}; {NOT_COMPLETE}: {output[:200]}"
         logger.info("rsync succeeded for %s", component)
         return True, ""
     except asyncio.TimeoutError:
@@ -1556,14 +1558,11 @@ async def _rsync_component_local(
     """
     cmd = _rsync_local_cmd(source_path, component, excludes, source_dir=source_dir, dest_dir=dest_dir)
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
-        )
-        stdout = await communicate_or_leave_running(proc, f"local rsync of {component}", timeout=120.0)
+        returncode, stdout = await copy_tree(cmd, cmd[-1], f"local rsync of {component}", timeout=120.0)
         output = stdout.decode("utf-8", errors="replace")
-        if proc.returncode != 0:
+        if returncode != 0:
             logger.error("local rsync failed for %s: %s", component, output[:500])
-            return False, f"local rsync failed for {component}: {output[:200]}"
+            return False, f"local rsync failed for {component}; {NOT_COMPLETE}: {output[:200]}"
         logger.info("local rsync succeeded for %s", component)
         return True, ""
     except asyncio.TimeoutError:
@@ -1749,11 +1748,9 @@ async def _run_python_provision_playbook(target: str, steps: List[str]) -> bool:
     Invokes ansible-playbook via an ARG LIST (never a shell string) under sudo. The command matches the
     NOPASSWD sudoers grant from configure-python-provision-permissions.yml. Returns True on rc==0.
     """
-    # Use an inline localhost inventory ("localhost,") rather than the fleet
-    # inventory + "--limit localhost": the fleet inventory has no localhost host,
-    # so "--limit localhost" left ansible with no hosts to target (#11352). The
-    # playbook is `hosts: localhost` / `connection: local`.
-    cmd = ["sudo", "ansible-playbook", str(_PROVISION_PYTHON_PLAYBOOK)]
+    # An inline inventory ("localhost,"): the fleet's has no localhost, so "--limit localhost" there matched
+    # nothing (#11352). The playbook is `hosts: localhost` / `connection: local`.
+    cmd = sudo_argv_within(_PYTHON_PROVISION_TIMEOUT, "ansible-playbook", str(_PROVISION_PYTHON_PLAYBOOK))
     cmd += ["--tags", "python314", "-i", "localhost,", "--connection", "local"]  # #13843: permanent alias tag
     steps.append(f"python-provision: installing {target} via {_PROVISION_PYTHON_PLAYBOOK.name}")
     try:
@@ -1766,6 +1763,8 @@ async def _run_python_provision_playbook(target: str, steps: List[str]) -> bool:
             start_new_session=True,
         )
         stdout, _ = await communicate_or_kill(proc, timeout=_PYTHON_PROVISION_TIMEOUT, process_group=True)
+        if proc.returncode in STOPPED_BY_ROOT_TIMEOUT:
+            raise asyncio.TimeoutError  # root's own limit ended it, just before ours (#23744)
         out = stdout.decode(errors="replace") if stdout else ""
         failure = ansible_run_failure(out, "localhost", proc.returncode)  # #19475: exit 0 is not proof
         if not failure:
@@ -2278,6 +2277,7 @@ async def _restart_component_services(component: str, steps: List[str], services
     global _restart_pending
     if services is None:
         services = _COMPONENT_SERVICES.get(component, [])
+    await end_copies_before_restart(component, _SELF_SERVICE_NAME in services, steps)
     await record_backend_start(services)  # #17421: the new backend reads the old one's start time
     if component in _SELF_KILLING_COMPONENTS:
         _restart_pending = True  # #11437: this chain restarts autobot-slm-backend itself; reject new resolve jobs
@@ -2337,6 +2337,9 @@ async def _snapshot_component(component: str) -> Optional[str]:
     a snapshot under _SNAPSHOT_BASE_DIR, prune old snapshots, and return its path (None on failure).
     """
     deployed_dir = get_live_dir(component)
+    if why := copy_in_progress(deployed_dir):  # it would hold files of two versions (#23746)
+        logger.warning("snapshot: not taken for %s: %s", component, why)
+        return None
     snap_base = Path(_SNAPSHOT_BASE_DIR)
     try:
         snap_base.mkdir(parents=True, exist_ok=True)
@@ -2843,13 +2846,9 @@ async def _run_post_sync_steps(
     """
     # Noted first: a restart of our own unit further down saves the steps so far and may end this process (#24021).
     gaps = _COMPONENT_UNIT_GAPS.get(component, [])
-    steps: List[str] = [unknown_unit_step(gaps)] if gaps else []
+    steps: List[str] = [COPIED_COMPLETELY, *([unknown_unit_step(gaps)] if gaps else [])]  # callers' rsync succeeded
 
-    # Compute deps_changed post-rsync (source == deployed now; any prior delta
-    # is gone, so this is always False after a successful rsync — but we check
-    # pre-rsync via the existing hash helper using deployed_dir as the reference).
-    # For the response we report whether deps files existed and were touched.
-    deps_changed = await _compute_deps_changed(component)
+    deps_changed = await _compute_deps_changed(component)  # False after a successful rsync: the two are equal now
 
     if component in _COMPONENT_PIP_PATHS:
         pip_ok = await _run_post_sync_backend_branch(component, source_dir, deployed_dir, snapshot, steps, restart)
@@ -3034,6 +3033,7 @@ async def _sync_slm_from_code_source(node_id: str, job_id: str) -> None:
     await _mark_slm_node_up_to_date(db_service, node_id)
 
     # --- Phase 4: restart services ---
+    await end_copies_before_restart(None, True, [])  # #23746: our restart would cut any running copy off
     await _restart_slm_service("autobot-slm-backend")
     await _restart_slm_service("nginx")
     logger.info("SLM self-sync complete and services restarted")
