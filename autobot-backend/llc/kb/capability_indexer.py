@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from autobot_shared.logging_manager import get_logger
 from knowledge import get_knowledge_base
 
+from ..models.enums import LLCAgentStatus
 from .collections import KbCollectionManager, company_collection
 
 logger = get_logger(__name__)
@@ -26,7 +27,9 @@ Document = Tuple[str, str, Dict[str, Any]]
 
 
 async def _fetch_agent_rows(agent_ids: Sequence[str], company_id: str) -> List[Dict[str, Any]]:
-    """Read the agents and the agents that report to them, in one query. An agent that is not there has no row.
+    """Read the agents and the agents that report to them, in one query.
+
+    An agent that is not there has no row, and neither has a terminated one (#24127).
 
     A document names the agent's manager, so the direct reports of a renamed manager change with it.
 
@@ -44,9 +47,12 @@ async def _fetch_agent_rows(agent_ids: Sequence[str], company_id: str) -> List[D
                 LEFT JOIN agent_org_nodes mgr
                        ON mgr.agent_id = aon.reports_to AND mgr.company_id = aon.company_id
                 WHERE aon.company_id = :company_id
+                  AND aon.status IS DISTINCT FROM :terminated
                   AND (aon.agent_id IN :agent_ids OR aon.reports_to IN :agent_ids)
             """).bindparams(
-        bindparam("agent_ids", value=list(agent_ids), expanding=True), company_id=uuid.UUID(company_id)
+        bindparam("agent_ids", value=list(agent_ids), expanding=True),
+        company_id=uuid.UUID(company_id),
+        terminated=LLCAgentStatus.TERMINATED.value,
     )
     factory = get_async_session_factory()
     async with factory() as session:
@@ -129,12 +135,12 @@ class AgentCapabilityIndexer:
     async def index_many(self, agent_ids: Sequence[str], company_id: str) -> List[str]:
         """Index agents of one company, and who reports to them: one query and one write, however many there are.
 
-        Returns the ids of the documents written. An agent that is not in the table is logged and left out.
+        Returns the ids of the documents written. One not in the table, or terminated, is logged and left out.
         Raises what the database or the vector store raises, so the caller can record that nothing was written.
         """
         rows = await _fetch_agent_rows(agent_ids, company_id)
         for missing in sorted(set(agent_ids) - {row["agent_id"] for row in rows}):
-            logger.warning("Agent %s not found in agent_org_nodes; skipping capability index", missing)
+            logger.warning("Agent %s not found in agent_org_nodes or terminated; not indexed", missing)
         documents = [self._document(company_id, row) for row in rows]
         if documents:
             await self._write(company_id, documents)
@@ -146,16 +152,17 @@ class AgentCapabilityIndexer:
         return doc_id if doc_id in await self.index_many([agent_id], company_id) else None
 
     async def remove(self, agent_id: str, company_id: str) -> None:
-        """Remove agent capability document from the company agents collection.
+        """Take the agent out of the search of its company; its row and history stay.
 
-        Called when agent is terminated or deleted.
-
-        Args:
-            agent_id: Agent to remove
-            company_id: Company that owns the agent
+        Raises what the vector store raises, so the caller can record that the agent is still found.
         """
-        doc_id = self._doc_id(agent_id)
-        await self._delete(company_id, doc_id)
+        kb = await get_knowledge_base()
+        collection = await kb._async_chroma_client.get_collection_or_none(self._collection_name(company_id))
+        if collection is None:
+            logger.debug("Company %s has no agents collection; nothing to delete", company_id)
+            return
+        await collection.delete(ids=[self._doc_id(agent_id)])
+        logger.info("Deleted the capability document of agent %s of company %s", agent_id, company_id)
 
     async def _write(self, company_id: str, documents: Sequence[Document]) -> None:
         """Write the documents into the company agents collection in one call."""
@@ -181,31 +188,6 @@ class AgentCapabilityIndexer:
         except Exception as e:
             logger.exception(
                 "Failed to upsert agent capability %s for company %s: %s",
-                doc_id,
-                company_id,
-                str(e),
-            )
-
-    async def _delete(
-        self,
-        company_id: str,
-        doc_id: str,
-    ) -> None:
-        """Delete document from the company agents collection."""
-        try:
-            kb = await get_knowledge_base()
-            collection_name = self._collection_name(company_id)
-            try:
-                collection = await kb._async_chroma_client.get_collection(collection_name)
-            except Exception:
-                logger.debug("Agent collection %s not found; nothing to delete", collection_name)
-                return
-
-            await collection.delete(ids=[doc_id])
-            logger.info("Deleted agent capability: doc_id=%s, company_id=%s", doc_id, company_id)
-        except Exception as e:
-            logger.exception(
-                "Failed to delete agent capability %s for company %s: %s",
                 doc_id,
                 company_id,
                 str(e),

@@ -137,12 +137,12 @@ async def test_remove_deletes_capability_document(indexer, company_id, agent_id)
     """Remove should delete the agent capability document from the collection."""
     mock_collection = AsyncMock()
     mock_kb = MagicMock()
-    mock_kb._async_chroma_client.get_collection = AsyncMock(return_value=mock_collection)
+    mock_kb._async_chroma_client.get_collection_or_none = AsyncMock(return_value=mock_collection)
 
     with patch("llc.kb.capability_indexer.get_knowledge_base", return_value=mock_kb):
         await indexer.remove(agent_id=agent_id, company_id=company_id)
 
-    mock_kb._async_chroma_client.get_collection.assert_called_once_with(f"company:{company_id}:agents")
+    mock_kb._async_chroma_client.get_collection_or_none.assert_called_once_with(f"company:{company_id}:agents")
     mock_collection.delete.assert_called_once_with(ids=[f"agent:{agent_id}"])
 
 
@@ -150,30 +150,27 @@ async def test_remove_deletes_capability_document(indexer, company_id, agent_id)
 async def test_remove_handles_missing_collection(indexer, company_id, agent_id):
     """Remove should handle missing collection gracefully."""
     mock_kb = MagicMock()
-    mock_kb._async_chroma_client.get_collection = AsyncMock(side_effect=Exception("Collection not found"))
+    mock_kb._async_chroma_client.get_collection_or_none = AsyncMock(return_value=None)
 
     with patch("llc.kb.capability_indexer.get_knowledge_base", return_value=mock_kb):
         with patch("llc.kb.capability_indexer.logger") as mock_logger:
             await indexer.remove(agent_id=agent_id, company_id=company_id)
 
             mock_logger.debug.assert_called_once()
-            assert "not found" in str(mock_logger.debug.call_args).lower()
+            assert "nothing to delete" in str(mock_logger.debug.call_args)
 
 
 @pytest.mark.asyncio
-async def test_remove_handles_delete_failure(indexer, company_id, agent_id):
-    """Remove should handle delete failures gracefully and log."""
+async def test_a_removal_that_fails_reaches_the_caller(indexer, company_id, agent_id):
+    """The caller records it (#24127); swallowed here, the agent would stay in the search and nobody would know."""
     mock_collection = AsyncMock()
     mock_collection.delete = AsyncMock(side_effect=RuntimeError("Delete failed"))
     mock_kb = MagicMock()
-    mock_kb._async_chroma_client.get_collection = AsyncMock(return_value=mock_collection)
+    mock_kb._async_chroma_client.get_collection_or_none = AsyncMock(return_value=mock_collection)
 
     with patch("llc.kb.capability_indexer.get_knowledge_base", return_value=mock_kb):
-        with patch("llc.kb.capability_indexer.logger") as mock_logger:
+        with pytest.raises(RuntimeError, match="Delete failed"):
             await indexer.remove(agent_id=agent_id, company_id=company_id)
-
-            mock_logger.exception.assert_called_once()
-            assert "Failed to delete agent capability" in str(mock_logger.exception.call_args)
 
 
 # ---------------------------------------------------------------------------
@@ -187,7 +184,7 @@ async def test_index_and_remove_lifecycle(indexer, company_id, agent_id):
     mock_collection = AsyncMock()
     mock_kb = MagicMock()
     mock_kb._async_chroma_client.get_or_create_collection = AsyncMock(return_value=mock_collection)
-    mock_kb._async_chroma_client.get_collection = AsyncMock(return_value=mock_collection)
+    mock_kb._async_chroma_client.get_collection_or_none = AsyncMock(return_value=mock_collection)
 
     with patch("llc.kb.capability_indexer.get_knowledge_base", return_value=mock_kb):
         # Index the agent

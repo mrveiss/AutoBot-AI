@@ -23,10 +23,11 @@ from user_management.database import get_async_session_factory
 
 @pytest.fixture(autouse=True)
 def no_capability_index_run(monkeypatch) -> None:
-    """Saving an agent queues an indexing run (#14864), which would look for the real database and vector store."""
+    """Saving or terminating an agent queues work (#14864, #24127) for the real database and vector store."""
     module = sys.modules.get("llc.services.capability_index")
     if module is not None:
         monkeypatch.setattr(module, "_index", AsyncMock())
+        monkeypatch.setattr(module, "_remove", AsyncMock())
 
 
 @pytest_asyncio.fixture

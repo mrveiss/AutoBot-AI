@@ -25,6 +25,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from ..exceptions import PublicMessageMixin
 from ..models.enums import ActivityEventType, LLCAgentStatus
 from .activity_log import LLCActivityLogService
+from .capability_index import remove_after_commit
 from .company import CompanyNotFoundError
 from .controls_errors import AgentNotFoundError, AgentNotSchedulableError  # noqa: F401 -- re-exported
 from .controls_heartbeat import NEVER_SCHEDULED_STATUSES, HeartbeatControlsMixin  # noqa: F401 -- re-exported
@@ -287,6 +288,8 @@ class ControlsService(HeartbeatControlsMixin):
             before={"status": before_status},
             after={"status": LLCAgentStatus.TERMINATED.value, "reason": reason},
         )
+
+        remove_after_commit(session, agent_id, company_id)
 
         # Terminated agents also get the Redis pause flag so heartbeat skips them
         await self._set_redis_flag(_AGENT_PAUSED_KEY.format(agent_id=agent_id), "terminated")
