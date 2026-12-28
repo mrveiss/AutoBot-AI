@@ -385,15 +385,37 @@ def is_path_allowed(path: str) -> bool:
     Uses shared path validator (#1721) to resolve symlinks and
     verify containment within allowed directories.
     """
+    if _passes_read_rule(path):
+        return True
+    logger.warning("Access denied to path outside allowed directories: %s", path)
+    return False
+
+
+def _passes_read_rule(path: str) -> bool:
+    """:func:`_resolve_allowed_path` as a yes or no."""
     try:
         _resolve_allowed_path(path)
-        return True
     except ValueError:
-        logger.warning(
-            "Access denied to path outside allowed directories: %s",
-            path,
-        )
         return False
+    return True
+
+
+def _listable_names(directory: str) -> List[str]:
+    """The names in *directory* that a listing may show: each is judged where it really leads (#22474)."""
+    names = os.listdir(directory)
+    return [name for name in names if _passes_read_rule(os.path.realpath(os.path.join(directory, name)))]
+
+
+def _search_tree(directory: str, pattern: str, exclude_patterns: list) -> list:
+    """The matching files below *directory*; a folder or file that may not be listed is left out (#22474)."""
+    matches = []
+    for root, dirs, files in os.walk(directory):
+        dirs[:] = [name for name in dirs if _passes_read_rule(os.path.realpath(os.path.join(root, name)))]
+        for filename in files:
+            found = os.path.join(root, filename)
+            if _should_include_file(filename, pattern, exclude_patterns) and _passes_read_rule(os.path.realpath(found)):
+                matches.append(found)
+    return matches
 
 
 def _validated_path(path: str, *, write: bool = False) -> str:
@@ -1134,7 +1156,7 @@ async def list_directory_mcp(
         raise_invalid_input("path", f"not a directory: {request.path}")
 
     try:
-        entries = await run_in_file_executor(_prefixed_entries, safe_path)
+        entries = await run_in_file_executor(contextvars.copy_context().run, _prefixed_entries, safe_path)
         return {
             "success": True,
             "path": request.path,
@@ -1147,7 +1169,7 @@ async def list_directory_mcp(
 
 def _prefixed_entries(directory: str) -> List[str]:
     """What *directory* holds, sorted, each name behind ``[DIR]`` or ``[FILE]``; a link that leads nowhere is a file."""
-    found = [(name, os.path.isdir(os.path.join(directory, name))) for name in os.listdir(directory)]
+    found = [(name, os.path.isdir(os.path.join(directory, name))) for name in _listable_names(directory)]
     return sorted(f"{'[DIR]' if is_dir else '[FILE]'} {name}" for name, is_dir in found)
 
 
@@ -1192,7 +1214,7 @@ async def _build_directory_entries_with_sizes(path: str) -> list:
     Returns:
         List of entry dictionaries with name, type, size_bytes, path
     """
-    dir_contents = await run_in_file_executor(os.listdir, path)
+    dir_contents = await run_in_file_executor(contextvars.copy_context().run, _listable_names, path)
     full_paths = [os.path.join(path, name) for name in dir_contents]
 
     # Batch check all entries in parallel - eliminates N+1 sequential I/O
@@ -1329,17 +1351,9 @@ async def search_files_mcp(
         exclude_patterns = request.exclude_patterns or []
         pattern = request.pattern
 
-        def _search_files() -> list:
-            """Blocking file search wrapped for thread executor"""
-            matches = []
-            for root, dirs, files in os.walk(safe_path):
-                for filename in files:
-                    # Check pattern + exclusions using helper (Issue #315 - reduces nesting)
-                    if _should_include_file(filename, pattern, exclude_patterns):
-                        matches.append(os.path.join(root, filename))
-            return matches
-
-        matches = await run_in_file_executor(_search_files)
+        matches = await run_in_file_executor(
+            contextvars.copy_context().run, _search_tree, safe_path, pattern, exclude_patterns
+        )
 
         return {
             "success": True,
@@ -1378,7 +1392,7 @@ async def directory_tree_mcp(
         raise_invalid_input("path", f"not a directory: {request.path}")
 
     def build_tree(path):
-        """Recursively build directory tree (blocking, runs in thread)"""
+        """Recursively build directory tree (blocking, runs in thread); a linked folder is named, not entered"""
         tree = {
             "name": os.path.basename(path),
             "type": "directory",
@@ -1387,11 +1401,11 @@ async def directory_tree_mcp(
         }
 
         try:
-            for name in sorted(os.listdir(path)):
+            for name in sorted(_listable_names(path)):
                 full_path = os.path.join(path, name)
-                # #22474: a linked folder is entered only if it is readable itself, not another chat's workspace
-                if os.path.isdir(full_path) and (not os.path.islink(full_path) or is_path_allowed(full_path)):
-                    tree["children"].append(build_tree(full_path))
+                if os.path.isdir(full_path):
+                    linked = {"name": name, "type": "directory", "path": full_path, "children": []}
+                    tree["children"].append(linked if os.path.islink(full_path) else build_tree(full_path))
                 else:
                     tree["children"].append({"name": name, "type": "file", "path": full_path})
         except PermissionError:
@@ -1530,7 +1544,8 @@ async def list_resources_mcp(
 async def _directory_as_resource(uri: str, directory: str) -> Metadata:
     """The answer of the read route for a directory: its entries, one on a line."""
     try:
-        content = "\n".join(await run_in_file_executor(_prefixed_entries, directory))
+        listed = await run_in_file_executor(contextvars.copy_context().run, _prefixed_entries, directory)
+        content = "\n".join(listed)
     except OSError:
         raise_internal_error("Failed to read resource")
     size = len(content.encode("utf-8", errors="replace"))

@@ -272,9 +272,8 @@ class IsolatedBridgeClient:
         if len(line) > RPC_LINE_LIMIT_BYTES:
             raise _RequestTooLarge()
         self._proc.stdin.write(line)
-        await self._proc.stdin.drain()
-        try:
-            raw = await asyncio.wait_for(self._proc.stdout.readline(), timeout=timeout)
+        try:  # one limit for the write and the reply: the lock is held for both
+            raw = await asyncio.wait_for(self._drain_and_read(), timeout=timeout)
         except asyncio.TimeoutError:
             raise TimeoutError("bridge " + self._bridge + " did not respond within " + str(timeout) + "s")
         if not raw:
@@ -283,6 +282,10 @@ class IsolatedBridgeClient:
         if not isinstance(resp, dict) or resp.get("id") != req_id:
             raise _OutOfStep("bridge " + self._bridge + " answered another request")
         return resp
+
+    async def _drain_and_read(self) -> bytes:
+        await self._proc.stdin.drain()
+        return await self._proc.stdout.readline()
 
     def _failure(self, message: str, *, may_have_run: bool = False) -> Dict[str, Any]:
         """A failed call; *may_have_run* when the tool may have run although no result came back."""
@@ -307,6 +310,27 @@ class IsolatedBridgeClient:
             logger.error("mcp_isolation: the call context of %s was not read in time", tool_name)
             return {}
 
+    async def _prepare(
+        self,
+        tool_name: str,
+        params: Dict[str, Any],
+        timeout: float,
+        call_context: Callable[[], Awaitable[Dict[str, Any]]] | None,
+        recheck: Callable[[], Awaitable[Dict[str, Any] | None]] | None,
+    ) -> Dict[str, Any] | None:
+        """The steps between the lock and the write; a result here ends the call without sending it."""
+        if (call_context or recheck) and self._fresh:
+            if failed := await self._await_start(tool_name, timeout):
+                return failed
+        if call_context:
+            params["call_context"] = await self._read_context(tool_name, call_context)
+        if recheck is None:
+            return None
+        try:
+            return await asyncio.wait_for(recheck(), timeout=_CALL_CONTEXT_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            return {**self._failure(f"{tool_name}: the caller's role could not be checked"), "denied": True}
+
     async def call_tool(
         self,
         tool_name: str,
@@ -316,6 +340,7 @@ class IsolatedBridgeClient:
         workspace_claim: Dict[str, str] | None = None,
         caller: Dict[str, str] | None = None,
         call_context: Callable[[], Awaitable[Dict[str, Any]]] | None = None,
+        recheck: Callable[[], Awaitable[Dict[str, Any] | None]] | None = None,
     ) -> Dict[str, Any]:
         """Invoke a tool on the isolated bridge.
 
@@ -332,6 +357,7 @@ class IsolatedBridgeClient:
             caller: The ``role`` the dispatcher judged; the worker refuses a call without it.
             call_context: Reads what the worker needs from the backend, just before the request is sent; a fresh
                 worker is waited for first, so its start does not come between the read and the call (#24191).
+            recheck: Asked last, after any wait for the worker: a result it returns is the call's (#22474).
         """
         async with self._lock:
             await self._ensure_alive()
@@ -342,10 +368,8 @@ class IsolatedBridgeClient:
                 params["workspace_claim"] = workspace_claim
             if caller:
                 params["caller"] = caller
-            if call_context:
-                if self._fresh and (failed := await self._await_start(tool_name, timeout)):
-                    return failed
-                params["call_context"] = await self._read_context(tool_name, call_context)
+            if stopped := await self._prepare(tool_name, params, timeout, call_context, recheck):
+                return stopped
             try:
                 resp = await self._exchange({"method": "call", "params": params}, timeout)
             except _RequestTooLarge:

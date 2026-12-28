@@ -25,13 +25,21 @@ from autobot_shared.logging_manager import get_logger
 from middleware.audit_actor import record_principal
 from services.audit.audit import record_committed
 from services.audit.taxonomy import AuditAction, AuditCategory, AuditEvent, action_name
-from services.mcp_tool_routes import closed_to_chat, run_agent_id, run_task_id, tool_endpoint
+from services.mcp_tool_routes import (
+    ADMIN_GATED_BRIDGES,
+    WRITE_REFUSAL,
+    closed_to_chat,
+    run_agent_id,
+    run_task_id,
+    tool_endpoint,
+)
 from services.run_jwt import run_jwt_principal, validate_run_jwt
 from services.run_jwt_bridge_routes import RUN_JWT_BRIDGE_ROUTES
 
 logger = get_logger(__name__)
 
 _NOT_RECORDED = "The tool call could not be recorded; try again"
+_ROLE_GONE = "Permission denied: the caller may no longer use this tool"
 
 
 async def current_role_of(user_id: str) -> Optional[str]:
@@ -62,6 +70,13 @@ async def role_for_dispatch(user_id: Optional[str], role: str, bridge: str, tool
         return ""
     current = await current_role_of(user_id)
     return role if current is not None and is_admin_role(current) else ""
+
+
+async def refusal_at_send(user_id: Optional[str], role: str, bridge: str, tool: str) -> Optional[dict]:
+    """Asked again when a queued worker call is about to be sent: the refusal, or None while *role* still stands."""
+    if bridge not in ADMIN_GATED_BRIDGES or await role_for_dispatch(user_id, role, bridge, tool):
+        return None
+    return {"success": False, "result": _ROLE_GONE, "bridge": bridge, "denied": True}
 
 
 async def record_admin_tool(
@@ -112,6 +127,7 @@ async def recorded_call(
     try:
         result = await call()
         outcome = "success" if _succeeded(result) else "unknown" if result.get("may_have_run") else "failure"
+        outcome = "denied" if result.get("denied") else outcome  # refused after it was admitted
         return result
     except asyncio.CancelledError:
         outcome = "cancelled"
@@ -135,6 +151,13 @@ def bridge_call_failure(bridge: str, exc: BaseException) -> dict:
     if not _lost_after_sending(exc):
         return failed
     return {**failed, "result": f"{message}; the call may have run", "may_have_run": True}
+
+
+def bridge_refusal(bridge: str, tool: str, status_code: int, body: str) -> dict:
+    """The dispatch result of a bridge that answered with an error: its status; the body is only logged."""
+    logger.error("MCPDispatcher: bridge %s returned %s for tool %s: %s", bridge, status_code, tool, body[:200])
+    fixed = f": {WRITE_REFUSAL}" if WRITE_REFUSAL in body else ""  # the one fixed text passed on
+    return {"success": False, "result": f"Bridge {bridge} returned {status_code}{fixed}", "bridge": bridge}
 
 
 def _token_tool(principal: Dict[str, Any], path: str) -> Optional[str]:

@@ -244,3 +244,49 @@ async def test_the_delete_files_option_is_unchanged(chat):
     assert data["file_handling"] == {"files_handled": True, "action_taken": "delete", "files_deleted": 2}
     assert not _stored_chat(chat) and _live(chat) == []
     chat.auth.check_file_permissions.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_failure_after_the_original_was_removed_does_not_keep_the_chat(chat, monkeypatch):
+    log = chat.files._log_access
+
+    async def fail_on_delete(file_id, access_type, *args, **kwargs):
+        if access_type == "delete":
+            raise sqlite3.OperationalError("locked")
+        await log(file_id, access_type, *args, **kwargs)
+
+    monkeypatch.setattr(chat.files, "_log_access", fail_on_delete)
+    await _delete(chat, "transfer_shared")
+    assert not _stored_chat(chat) and _live(chat) == []
+
+
+@pytest.mark.asyncio
+async def test_an_original_still_in_the_chat_is_named_when_no_error_was_recorded(chat, monkeypatch):
+    monkeypatch.setattr(chat.files, "delete_file", AsyncMock(return_value=False))
+    detail = await _refused(chat, "transfer_shared", 409)
+    assert (detail["files"], sorted(detail["originals_kept"])) == ([], ["one.txt", "two.txt"])
+
+
+@pytest.mark.parametrize("file_action", ["transfer_shared", "delete"])
+@pytest.mark.asyncio
+async def test_an_upload_that_arrives_during_the_delete_is_refused_and_stores_nothing(chat, monkeypatch, file_action):
+    marks = chat.world.tombstones  # what the delete writes, and the upload reads
+    chat.world.manager.redis_client = SimpleNamespace(
+        set=lambda key, *_a, **_k: marks.add(key), delete=lambda *_k: None, zrem=lambda *_a: None
+    )
+    purge, uploads = chat_memory_cleanup._delete_verbatim, []
+
+    async def upload_meanwhile(session_id):
+        if not uploads:
+            uploads.append(asyncio.create_task(chat.files.upload_file(SID, "late.txt", b"late", "u-root")))
+            await asyncio.wait(uploads, timeout=0.5)
+        return await purge(session_id)
+
+    monkeypatch.setattr(chat_memory_cleanup, "_delete_verbatim", upload_meanwhile)
+    await _delete(chat, file_action)
+    with pytest.raises(HTTPException) as refusal:
+        await uploads[0]
+    assert refusal.value.status_code == 404
+    assert _live(chat) == []
+    await chat.files.upload_file("a-new-chat", "first.txt", b"first", "u-root")  # no record yet: stored
+    assert _live(chat) == ["first.txt"]

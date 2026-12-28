@@ -78,3 +78,12 @@ async def test_a_batch_read_stops_at_its_total_size(batch) -> None:
 
     assert [item["path"] for item in results] == [batch[0], batch[2]]  # the second does not fit what is left
     assert [item["path"] for item in errors] == [batch[1]]
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_grew_after_its_size_was_read_stays_within_the_batch(batch) -> None:
+    with patch("api.filesystem_mcp_io.os.path.getsize", return_value=1):
+        results, errors = await read_batch(batch, str, 4)
+
+    assert [item["path"] for item in results] == [batch[2]] and results[0]["size_bytes"] == 3
+    assert [item["path"] for item in errors] == batch[:2]

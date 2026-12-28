@@ -13,13 +13,17 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import mimetypes
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, AsyncIterator, Dict, List
 
 import aiofiles
+from fastapi import HTTPException
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_audit_actor_id
+from chat_history.conversation_tombstone import chat_was_deleted
+from chat_history.session_lease import SessionLeaseError, SessionLeaseTimeout, session_lease
 from conversation_file_quota import UploadRefused, abandon, quota_refusal, remaining_bytes, usage
 
 logger = get_logger(__name__)
@@ -75,6 +79,10 @@ SOURCE_CHANGED = (
 )
 
 
+_CHAT_GONE = "The chat was deleted, so the file was not stored."
+_CHAT_BUSY = "The chat is being changed, so the file was not stored. Try again shortly."
+
+
 class SourceChanged(RuntimeError):
     """A moved file no longer holds the bytes that were sent."""
 
@@ -100,6 +108,23 @@ class ConversationFileRouteApi:
     async def hash_content(self, content: bytes) -> str:
         """SHA-256 of *content* (``_compute_file_hash``) in a worker thread: up to 50 MiB must not stall the loop."""
         return await asyncio.to_thread(self._compute_file_hash, content)
+
+    @asynccontextmanager
+    async def _storing_into(self, session_id: str) -> AsyncIterator[None]:
+        """The chat's lease, then this manager's lock: nothing is stored into a chat that is being deleted.
+
+        A delete holds the lease from its first look at the files to its end. A chat with no stored record yet
+        carries no delete marker, so a new chat's first file passes. The order is always lease, then lock.
+        """
+        try:
+            async with session_lease(session_id, "store_file"):
+                if await chat_was_deleted(session_id):
+                    raise HTTPException(status_code=404, detail=_CHAT_GONE)
+                async with self._lock:
+                    yield
+        except SessionLeaseError as exc:
+            status = 409 if isinstance(exc, SessionLeaseTimeout) else 503
+            raise HTTPException(status_code=status, detail=_CHAT_BUSY) from exc
 
     async def upload_file(
         self,
@@ -144,7 +169,7 @@ class ConversationFileRouteApi:
 
         It does not dedupe, so *quota_owner* pays for the bytes and is refused over quota as for an upload.
         """
-        async with self._lock:
+        async with self._storing_into(session_id):
             connection = await self._get_async_db_connection()
             try:
                 row, content = await self._read_source(connection, session_id, file_id)
@@ -155,6 +180,7 @@ class ConversationFileRouteApi:
                     mime_type=row["mime_type"],
                     uploaded_by=uploaded_by,
                     quota_owner=quota_owner,
+                    file_hash=await self.hash_content(content),
                 )
                 copied = await self._store_copy(connection, info, content)
             finally:
