@@ -37,11 +37,24 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.node_proxy import key_headers
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
-from services.mcp_admin_access import bridge_call_failure, record_admin_tool, recorded_call, role_for_dispatch
+from services.mcp_admin_access import (
+    bridge_call_failure,
+    bridge_refusal,
+    record_admin_tool,
+    recorded_call,
+    refusal_at_send,
+    role_for_dispatch,
+)
 from services.mcp_approval_grant import grant_headers, grant_refusal
 from services.mcp_bridge_body import bridge_body
 from services.mcp_external_merge import merge_external_tools
-from services.mcp_tool_routes import ADMIN_GATED_BRIDGES, GET_TOOLS, IN_PROCESS_ONLY_BRIDGES, run_agent_id, run_task_id
+from services.mcp_tool_routes import (
+    ADMIN_GATED_BRIDGES,
+    GET_TOOLS,
+    IN_PROCESS_ONLY_BRIDGES,
+    run_agent_id,
+    run_task_id,
+)
 from services.worker_call_context import read_call_context
 
 logger = get_logger(__name__)
@@ -500,6 +513,7 @@ class MCPDispatcher:
                 workspace_claim=claim,
                 caller={"role": role_value(role)},
                 call_context=partial(read_call_context, bridge, tool_name, arguments),
+                recheck=partial(refusal_at_send, user_id, role, bridge, tool_name),
             )
 
         try:
@@ -521,19 +535,7 @@ class MCPDispatcher:
                 if response.status == 200:
                     result = await response.json()
                     return {"success": True, "result": result, "bridge": bridge}
-                text = await response.text()
-                logger.error(
-                    "MCPDispatcher: bridge %s returned %s for tool %s: %s",
-                    bridge,
-                    response.status,
-                    tool_name,
-                    text[:200],
-                )
-                return {
-                    "success": False,
-                    "result": f"Bridge {bridge} returned {response.status}: {text[:200]}",
-                    "bridge": bridge,
-                }
+                return bridge_refusal(bridge, tool_name, response.status, await response.text())
         except Exception as exc:
             logger.error(
                 "MCPDispatcher: error calling %s via %s: %s",

@@ -10,6 +10,7 @@ The routes validate paths; the callables here are handed validated paths, or the
 from __future__ import annotations
 
 import contextlib
+import io
 import logging
 import os
 import stat
@@ -165,11 +166,15 @@ async def _read_one(path: str, validate: Callable[[str], str], max_bytes: int, l
         file_size = await run_in_file_executor(os.path.getsize, safe_path)
         if file_size > max_bytes:
             return {"error": {"path": path, "error": f"File too large ({file_size} bytes)"}}
+        over = {"error": {"path": path, "error": f"Not read: a batch is limited to {max_bytes} bytes in total"}}
         if file_size > left:
-            return {"error": {"path": path, "error": f"Not read: a batch is limited to {max_bytes} bytes in total"}}
-        async with aiofiles.open(safe_path, "r", encoding="utf-8") as f:
-            content = await f.read()
-        return {"result": {"path": path, "content": content, "size_bytes": file_size}}
+            return over
+        async with aiofiles.open(safe_path, "rb") as f:
+            raw = await f.read(left + 1)  # no more than is left, and one byte to see that the file has grown
+        if len(raw) > left:
+            return over
+        content = io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8").read()  # newlines as a text read gives them
+        return {"result": {"path": path, "content": content, "size_bytes": len(raw)}}
     except OSError:
         return {"error": {"path": path, "error": "Failed to read file"}}
     except Exception:

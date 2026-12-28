@@ -85,9 +85,10 @@ A worker calls the tool's handler directly, so no route or router dependency run
 1. `MCPDispatcher.dispatch`: the tool's declared permission, and for an admin-only bridge
    (`ADMIN_GATED_BRIDGES`) the turn's role and the role the account holds now, a verified user, and the tools
    closed to chat. The call is recorded. A missing or unknown user is refused while authentication is on.
+   The role is read again just before a queued call is sent to the worker.
 2. The worker (`_require_caller`): the dispatcher sends `caller` (`role`) beside the call, never in
    its arguments. A call without a role that holds the tool's permission, and is an administrator's on an
-   admin-only bridge, is refused.
+   admin-only bridge, is refused. With `MCP_RUN_JWT_ENFORCE=1` the run token must also be the one for that tool.
 
 A handler parameter filled by `Depends` gets a value only for the admin gate (`check_admin_permission`, `True`
 for an administrator); any other dependency refuses the call. The filesystem router's workspace binding is
