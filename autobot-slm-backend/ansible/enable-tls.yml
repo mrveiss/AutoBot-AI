@@ -180,26 +180,23 @@
         state: reloaded
         enabled: true
 
-    # #10084: VITE_* is baked into the SPA bundle at BUILD time, so the HTTPS
-    # backend URL must land in the build dir's env (was the wrong dir
-    # /opt/autobot/autobot-vue) and the frontend must be REBUILT (a reload
-    # alone cannot change the already-built bundle). .env.production.local is
-    # Vite's highest-precedence production layer, overriding .env.production.
-    - name: Update frontend build env for HTTPS backend (#10084)
+    # #16258: the web client calls /api and /ws on the origin it was loaded from, and the nginx
+    # site above proxies both, so no backend address is built into it. Earlier versions of this
+    # playbook wrote one into the build env; take that line out again and rebuild.
+    - name: Remove the backend address an earlier run put into the frontend build env (#16258)
+      become: true
       ansible.builtin.lineinfile:
         path: "{{ autobot.base_dir }}/autobot-frontend/.env.production.local"
-        regexp: '^VITE_API_BASE_URL='
         line: "VITE_API_BASE_URL=https://{{ backend_host }}:{{ backend_tls_port }}"
-        create: true
-        mode: "0640"
-        owner: autobot
-        group: autobot
-      when: backend_tls_enabled | default(false)
+        state: absent
+      when:
+        - backend_host is defined
+        - backend_tls_port is defined
       notify: rebuild frontend
 
   handlers:
-    # #10084: rebuild the SPA so the new VITE_API_BASE_URL is baked into
-    # dist/. #15603: staged build-then-swap (#15557, #15610's mechanism)
+    # #10084: rebuild the SPA so a changed build env reaches dist/.
+    # #15603: staged build-then-swap (#15557, #15610's mechanism)
     # — a failed rebuild here used to empty the served directory. nginx
     # serves the new build without a restart.
     - name: rebuild frontend

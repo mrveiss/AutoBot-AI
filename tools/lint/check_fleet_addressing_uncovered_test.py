@@ -192,3 +192,26 @@ class TestAnUnscannedFileIsNotACleanFile:
         assert counts == {}
         assert reached == 0
         assert unreadable == ["ghost.txt: FileNotFoundError"], unreadable
+
+
+def test_client_source_naming_a_host_variable_is_reported(tmp_path, monkeypatch) -> None:
+    """#16258: a shipped file that names ``VITE_*_HOST`` or ``VITE_*_IP`` fails; ports and tests pass."""
+    files = {
+        "autobot-frontend/src/config/a.ts": "const h = import.meta.env.VITE_REDIS_HOST\n",
+        "autobot-frontend/src/config/b.js": "getEnv('VITE_VM0_IP', '')\n",
+        "autobot-frontend/src/config/ports.ts": "import.meta.env.VITE_REDIS_PORT\n",
+        "libs/autobot-ui/src/c.vue": "import.meta.env.VITE_BACKEND_HOST_DOCKER\n",
+        "autobot-frontend/src/config/__tests__/a.spec.ts": "env.VITE_REDIS_HOST = 'x'\n",
+    }
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    monkeypatch.setattr(hook, "tracked_files", lambda base=None: sorted(files))
+
+    reported = [line.split(":")[0] for line in hook.client_host_reads(tmp_path)]
+
+    assert reported == [
+        "autobot-frontend/src/config/a.ts",
+        "autobot-frontend/src/config/b.js",
+        "libs/autobot-ui/src/c.vue",
+    ]

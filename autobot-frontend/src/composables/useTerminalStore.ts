@@ -3,9 +3,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import appConfig from '@/config/AppConfig.js'
-import type { BackendConfig } from '@/types/app-config'
-// FIXED: Import NetworkConstants for default host IPs
-import { NetworkConstants } from '@/constants/network'
+import { useHostSelection } from '@/composables/useHostSelection'
 import { createLogger } from '@/utils/debugUtils'
 import apiClient from '@/utils/ApiClient'
 import { getApiBase } from '@/config/ssot-config'
@@ -41,104 +39,34 @@ export interface TerminalTab {
   isActive: boolean
 }
 
-// FIXED: Default fallback hosts (used only if backend config fails) - Use NetworkConstants
-const DEFAULT_HOSTS: HostConfig[] = [
-  {
-    id: 'main',
-    name: 'Main (WSL Backend)',
-    ip: NetworkConstants.MAIN_MACHINE_IP,
-    port: NetworkConstants.BACKEND_PORT,
-    description: 'Main backend server on WSL'
-  },
-  {
-    id: 'frontend',
-    name: 'VM1 (Frontend)',
-    ip: NetworkConstants.FRONTEND_VM_IP,
-    port: NetworkConstants.FRONTEND_PORT,
-    description: 'Frontend web interface server'
-  },
-  {
-    id: 'npu-worker',
-    name: 'VM2 (NPU Worker)',
-    ip: NetworkConstants.NPU_WORKER_VM_IP,
-    port: NetworkConstants.NPU_WORKER_PORT,
-    description: 'Hardware AI acceleration worker'
-  },
-  {
-    id: 'redis',
-    name: 'VM3 (Redis)',
-    ip: NetworkConstants.REDIS_VM_IP,
-    port: NetworkConstants.REDIS_PORT,
-    description: 'Redis data layer server'
-  },
-  {
-    id: 'ai-stack',
-    name: 'VM4 (AI Stack)',
-    ip: NetworkConstants.AI_STACK_VM_IP,
-    port: NetworkConstants.AI_STACK_PORT,
-    description: 'AI processing stack server'
-  },
-  {
-    id: 'browser',
-    name: 'VM5 (Browser)',
-    ip: NetworkConstants.BROWSER_VM_IP,
-    port: NetworkConstants.BROWSER_SERVICE_PORT,
-    description: 'Web automation browser server'
-  }
-]
+// #16258: no built-in hosts, so no server address is compiled into the web client. The list is
+// the hosts the signed-in user may see, from GET /api/infrastructure/hosts.
+export let AVAILABLE_HOSTS: HostConfig[] = []
 
-// Available hosts configuration - will be loaded from backend
-export let AVAILABLE_HOSTS: HostConfig[] = [...DEFAULT_HOSTS]
-
-// Safe getter for hosts - ensures we always have valid hosts
 export function getAvailableHosts(): HostConfig[] {
-  // CRITICAL: Always ensure we have hosts available
-  if (!AVAILABLE_HOSTS || AVAILABLE_HOSTS.length === 0) {
-    logger.warn('AVAILABLE_HOSTS was empty, resetting to defaults')
-    AVAILABLE_HOSTS = [...DEFAULT_HOSTS]
-  }
   return AVAILABLE_HOSTS
 }
 
-// Load hosts configuration from backend
-async function loadHostsFromBackend(): Promise<void> {
-  try {
-    const config: BackendConfig = await appConfig.getBackendConfig()
-
-    // Issue #156 Fix: Use typed AppConfig with BackendConfig interface
-    // Proper type safety without type assertions
-    const hosts = config.hosts || config.config?.hosts
-
-    if (hosts && Array.isArray(hosts) && hosts.length > 0) {
-      // Validate that each host has required fields
-      const validHosts = hosts.filter((h) => h.id && h.name && h.ip)
-      if (validHosts.length > 0) {
-        // Backend provided valid host configuration
-        AVAILABLE_HOSTS = validHosts
-        logger.debug('Loaded hosts from backend:', validHosts.length)
-      } else {
-        logger.warn('Backend hosts array contained no valid hosts, using defaults')
-      }
-    } else {
-      // Debug level - using defaults is expected when backend doesn't provide hosts
-      logger.debug('Backend config does not contain hosts array, using defaults')
-    }
-  } catch (error) {
-    logger.warn('Failed to load hosts from backend, using defaults:', error)
-  }
+// A person who may not list hosts, or is signed out, gets an empty list.
+export async function loadAvailableHosts(): Promise<void> {
+  const { loadTerminalHosts } = useHostSelection()
+  AVAILABLE_HOSTS = [...(await loadTerminalHosts())]
 }
-
-// Initialize hosts configuration
-loadHostsFromBackend()
 
 export const useTerminalStore = defineStore('terminal', () => {
   // State
   const sessions = ref<Map<string, TerminalSession>>(new Map())
   const activeSessionId = ref<string | null>(null)
-  const selectedHost = ref<HostConfig>(getAvailableHosts()[0]) // Default to main host
+  const selectedHost = ref<HostConfig | null>(getAvailableHosts()[0] ?? null)
   const terminalTabs = ref<TerminalTab[]>([])
   const commandHistory = ref<Map<string, string[]>>(new Map()) // host.id -> commands[]
   const agentControlEnabled = ref<boolean>(false)
+
+  loadAvailableHosts()
+    .then(() => {
+      selectedHost.value ??= getAvailableHosts()[0] ?? null
+    })
+    .catch((error: unknown) => logger.warn('Failed to load terminal hosts:', error))
 
   // Computed
   const activeSession = computed(() => {
