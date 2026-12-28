@@ -29,6 +29,8 @@ import importlib
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Type
 
+from redis.exceptions import WatchError
+
 if TYPE_CHECKING:
     from .base import AbstractConnector  # noqa: F401  # forward-ref for string annotations
 
@@ -225,11 +227,9 @@ class ConnectorRegistry:
         """Migrate the stored record's config and write it back (Issue #8152).
 
         *config* may carry merged credentials, so it only names the record: what is migrated and written is the
-        stored config (#23093). Failures are logged at WARNING and never propagate — a failed persist means the
-        migration runs again on next load, which is safe.
+        stored config (#23093). The write is given up when the record changes meanwhile. Failures are logged and
+        never propagate; the migration runs again on next load.
         """
-        import json
-
         try:
             from autobot_shared.redis_client import get_async_redis_client
 
@@ -237,21 +237,32 @@ class ConnectorRegistry:
             klass = cls.get_registered_class(config.connector_type)
             if redis is None or klass is None:
                 return
-            key = "connector:%s" % config.connector_id
-            raw = await redis.get(key)
+            await cls._migrate_record(redis, "connector:%s" % config.connector_id, klass)
+        except WatchError:
+            logger.info("Connector %s changed while its config was migrated; left as it is", config.connector_id)
+        except Exception as exc:
+            logger.warning("Failed to persist migrated config for %s: %s", config.connector_id, exc)
+
+    @staticmethod
+    async def _migrate_record(redis, key: str, klass: Any) -> None:
+        """WATCH the record, migrate its config and write it in one transaction."""
+        import json
+
+        async with redis.pipeline() as pipe:
+            await pipe.watch(key)
+            raw = await pipe.get(key)
             if raw is None:
                 return
             data = json.loads(decode_redis_value(raw))
             stored = dict(data.get("config") or {})
             current_version = getattr(klass, "config_version", 1)
             if stored.get("_version", 1) == current_version:
-                return  # nothing to migrate, and an edit made meanwhile is not overwritten
+                return
             data["config"] = klass.migrate_config(stored.get("_version", 1), stored)
             data["config"]["_version"] = current_version
-            await redis.set(key, json.dumps(data, ensure_ascii=False), xx=True)  # a deleted record stays deleted
-            logger.debug("Persisted migrated config for connector %s", config.connector_id)
-        except Exception as exc:
-            logger.warning("Failed to persist migrated config for %s: %s", config.connector_id, exc)
+            pipe.multi()
+            pipe.set(key, json.dumps(data, ensure_ascii=False))
+            await pipe.execute()
 
     @classmethod
     def add_instance(cls, instance: "object") -> None:

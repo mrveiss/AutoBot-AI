@@ -337,15 +337,12 @@ class ConnectorCredentialStore(OAuthBundleMixin):
                     raise ValueError("; ".join(errors))
 
         new_value = json.dumps(current_creds, ensure_ascii=False)
-
-        await asyncio.get_running_loop().run_in_executor(
+        updated = await asyncio.get_running_loop().run_in_executor(
             None,
-            lambda: self._svc.update_secret(
-                secret_id=secret_id,
-                value=new_value,
-                updated_by=owner_id,
-            ),
+            lambda: self._svc.update_secret(secret_id=secret_id, value=new_value, updated_by=owner_id),
         )
+        if not updated:  # revoked since the read above
+            raise LookupError(f"Credential secret {secret_id!r} not found or expired")
         if _vault_write_enabled():
             await mirror_credential_to_vault(secret_id, owner_id, new_value)
 

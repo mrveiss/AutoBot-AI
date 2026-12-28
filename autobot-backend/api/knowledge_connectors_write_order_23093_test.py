@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The connector record is written before the credential store, and taken back when the store write fails (#23093)."""
 
+import asyncio
 import json
 import uuid
 from contextlib import contextmanager
@@ -18,7 +19,9 @@ from fastapi import BackgroundTasks, HTTPException
 import knowledge.connectors.gitlab  # noqa: F401 — register gitlab
 from api import _connector_auth_validation as cav
 from api import _connector_keys as keys
+from api import _connector_sync_claim as claims
 from api import knowledge_connectors as mod
+from knowledge.connectors import sync_lease
 from knowledge.connectors.credential_store import VAULT_READ_ENV, VAULT_WRITE_ENV, ConnectorCredentialStore
 from knowledge.connectors.models import ConnectorConfig
 from knowledge.schemas.connectors import CreateConnectorRequest, UpdateConnectorRequest
@@ -100,9 +103,10 @@ def _put(value=_NEW, url=_URL) -> UpdateConnectorRequest:
     return UpdateConnectorRequest(config={"gitlab_url": url, "key": value})
 
 
-async def _refused(call) -> HTTPException:
+async def _refused(call, status: int) -> HTTPException:
     with pytest.raises(HTTPException) as caught:
         await call
+    assert caught.value.status_code == status, caught.value.detail
     return caught.value
 
 
@@ -125,8 +129,9 @@ def _disk_full(*_args, **_kwargs):
 @pytest.mark.asyncio
 async def test_a_failed_record_write_on_the_first_credential_stores_no_secret(secrets, redis):
     _seed(redis, _record())
-    with _record_store_down():
-        await _refused(mod.update_connector("c1", _put()))
+    with _record_store_down() as save:
+        await _refused(mod.update_connector("c1", _put()), 500)
+    save.assert_awaited_once()
     assert _active(secrets) == []
 
 
@@ -134,8 +139,9 @@ async def test_a_failed_record_write_on_the_first_credential_stores_no_secret(se
 async def test_a_failed_record_write_on_a_rotate_keeps_the_old_credential(secrets, store, redis):
     secret_id = await _existing_secret(store)
     _seed(redis, _record(secret_id))
-    with _record_store_down():
-        await _refused(mod.update_connector("c1", _put()))
+    with _record_store_down() as save:
+        await _refused(mod.update_connector("c1", _put()), 500)
+    save.assert_awaited_once()
     assert _OLD in _value(secrets, secret_id) and _NEW not in _value(secrets, secret_id)
 
 
@@ -145,8 +151,8 @@ async def test_a_host_check_that_fails_the_second_time_changes_nothing(secrets, 
     secret_id = await _existing_secret(store) if rotate else None
     before = _seed(redis, _record(secret_id))
     with patch("autobot_shared.url_safety.is_public_url_async", AsyncMock(side_effect=[True, False])):
-        error = await _refused(mod.update_connector("c1", _put()))
-    assert error.status_code == 422 and _stored(redis) == before
+        await _refused(mod.update_connector("c1", _put()), 422)
+    assert _stored(redis) == before
     if rotate:
         assert _OLD in _value(secrets, secret_id)
     else:
@@ -157,8 +163,8 @@ async def test_a_host_check_that_fails_the_second_time_changes_nothing(secrets, 
 async def test_a_failed_store_write_leaves_a_clear_text_record_working_as_before(secrets, redis):
     before = _seed(redis, _record(config={"gitlab_url": _URL, "key": _OLD}))
     with patch.object(cav, "logger") as log, patch.object(secrets, "create_secret", side_effect=_disk_full):
-        error = await _refused(mod.update_connector("c1", _put(url=_OTHER_URL)))
-    assert error.status_code == 503 and "nothing was saved" in error.detail
+        error = await _refused(mod.update_connector("c1", _put(url=_OTHER_URL)), 503)
+    assert "nothing was saved" in error.detail
     assert _NEW not in error.detail and _NEW not in str(log.error.call_args)
     assert _stored(redis) == before and _active(secrets) == []
 
@@ -173,8 +179,8 @@ async def test_a_failed_rotate_puts_the_record_back(secrets, store, redis):
     secret_id = await _existing_secret(store)
     before = _seed(redis, _record(secret_id))
     with patch.object(secrets, "update_secret", side_effect=_disk_full):
-        error = await _refused(mod.update_connector("c1", _put(url=_OTHER_URL)))
-    assert error.status_code == 503 and "nothing was saved" in error.detail
+        error = await _refused(mod.update_connector("c1", _put(url=_OTHER_URL)), 503)
+    assert "nothing was saved" in error.detail
     assert _stored(redis) == before and _OLD in _value(secrets, secret_id)
 
 
@@ -185,8 +191,8 @@ async def test_a_failed_undo_says_so_and_saving_again_completes_it(secrets, redi
         patch.object(secrets, "create_secret", side_effect=_disk_full),
         patch.object(cav, "undo_record_write", AsyncMock(side_effect=ConnectionError("down"))),
     ):
-        error = await _refused(mod.update_connector("c1", _put()))
-    assert error.status_code == 503 and "could not be undone" in error.detail
+        error = await _refused(mod.update_connector("c1", _put()), 503)
+    assert "could not be undone" in error.detail
     assert _stored(redis)["secret_id"] == cav.reserved_secret_id("c1") and _active(secrets) == []
 
     await mod.update_connector("c1", _put())
@@ -207,7 +213,7 @@ async def test_the_undo_leaves_a_record_somebody_else_changed_or_deleted(secrets
         _disk_full()
 
     with patch.object(secrets, "create_secret", side_effect=interfere_then_fail):
-        await _refused(mod.update_connector("c1", _put()))
+        await _refused(mod.update_connector("c1", _put()), 503)
     assert _stored(redis) is None if meanwhile == "deleted" else _stored(redis)["name"] == "theirs"
 
 
@@ -222,8 +228,8 @@ async def test_the_second_save_never_brings_back_a_deleted_connector(redis):
 async def test_a_failed_second_save_keeps_the_copy_until_the_credential_is_entered_again(secrets, redis):
     _seed(redis, _record(config={"gitlab_url": _URL, "key": _OLD}))
     with patch.object(cav, "set_record_config", AsyncMock(side_effect=ConnectionError("down"))):
-        error = await _refused(mod.update_connector("c1", _put()))
-    assert error.status_code == 503 and "enter the credential again" in error.detail
+        error = await _refused(mod.update_connector("c1", _put()), 503)
+    assert "enter the credential again" in error.detail
     assert _stored(redis)["config"]["key"] == _OLD and _NEW in _value(secrets, cav.reserved_secret_id("c1"))
 
     await mod.update_connector("c1", _put())
@@ -241,8 +247,8 @@ async def test_a_named_secret_that_is_not_active_is_neither_overwritten_nor_revi
         secrets.update_secret(secret_id=secret_id, expires_at=_PAST)
     before = _seed(redis, _record(secret_id))
     with patch.object(secrets, "update_secret") as update:
-        error = await _refused(mod.update_connector("c1", _put()))
-    assert error.status_code == 409 and "revoked or expired" in error.detail
+        error = await _refused(mod.update_connector("c1", _put()), 409)
+    assert "revoked or expired" in error.detail
     assert _stored(redis) == before
     assert secrets.get_secret(secret_id=secret_id) is None
     update.assert_not_called()
@@ -287,16 +293,17 @@ async def test_create_stores_the_secret_under_the_id_the_record_names(secrets, r
 
 @pytest.mark.asyncio
 async def test_create_with_a_failed_record_write_stores_no_secret(secrets, redis):
-    with _create_route(), _record_store_down():
-        await _refused(_post())
+    with _create_route(), _record_store_down() as save:
+        await _refused(_post(), 500)
+    save.assert_awaited_once()
     assert _active(secrets) == []
 
 
 @pytest.mark.asyncio
 async def test_create_with_a_failed_connection_test_stores_and_deletes_nothing(secrets, redis):
     with _create_route(healthy=False), patch.object(secrets, "delete_secret") as delete:
-        error = await _refused(_post())
-    assert error.status_code == 400 and _active(secrets) == []
+        await _refused(_post(), 400)
+    assert _active(secrets) == []
     delete.assert_not_called()
 
 
@@ -304,8 +311,8 @@ async def test_create_with_a_failed_connection_test_stores_and_deletes_nothing(s
 async def test_create_with_a_failed_store_write_leaves_no_connector_and_saving_again_makes_one(secrets, redis):
     with _create_route(), patch.object(mod.ConnectorRegistry, "remove_instance") as remove:
         with patch.object(secrets, "create_secret", side_effect=_disk_full):
-            error = await _refused(_post())
-        assert error.status_code == 503 and "nothing was saved" in error.detail
+            error = await _refused(_post(), 503)
+        assert "nothing was saved" in error.detail
         assert _connector_ids(redis) == [] and _active(secrets) == []
         remove.assert_called_once()
 
@@ -320,7 +327,7 @@ async def test_a_delete_cannot_land_between_the_record_and_the_credential(secret
     real_store, refusals = store.store, []
 
     async def delete_then_store(connector_id, *args, **kwargs):
-        refusals.append((await _refused(mod.delete_connector(connector_id))).status_code)
+        refusals.append((await _refused(mod.delete_connector(connector_id), 409)).status_code)
         return await real_store(connector_id, *args, **kwargs)
 
     if route == "update":
@@ -351,3 +358,158 @@ def test_only_the_record_itself_counts_as_a_connector(rest):
     key = f"connector:c1{rest}" if rest.startswith(":") else f"connector:{rest}"
     assert not keys.is_config_key(key)
     assert keys.is_config_key("connector:c1") and keys.is_config_key(f"connector:{uuid.uuid4()}")
+
+
+@contextmanager
+def _tested_with(on_test):
+    """A stand-in instance whose connection test runs *on_test* with the config it was built from."""
+    built = []
+
+    async def load(cfg):
+        async def test_connection():
+            return await on_test(cfg)
+
+        built.append(cfg)
+        return MagicMock(test_connection=test_connection, sync=AsyncMock())
+
+    with patch.object(mod, "_load_or_create_instance", load):
+        yield built
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call", ["test", "sync"])
+async def test_a_test_or_manual_sync_is_refused_while_the_connector_is_changing(store, redis, call):
+    _seed(redis, _record(await _existing_secret(store)))
+    tasks = BackgroundTasks()
+    async with claims.write_lease("c1"):
+        if call == "test":
+            await _refused(mod.test_connector_connection("c1"), 409)
+        else:
+            await _refused(mod.trigger_sync("c1", tasks), 409)
+    assert tasks.tasks == [] and not await sync_lease.sync_lease_held("c1")
+
+
+@pytest.mark.asyncio
+async def test_the_write_lease_is_free_again_before_the_connector_is_reached(store, redis):
+    _seed(redis, _record(await _existing_secret(store)))
+
+    async def claim_it(cfg):
+        async with claims.write_lease("c1"):
+            return cfg.config["key"] == _OLD
+
+    with _tested_with(claim_it):
+        assert await mod.test_connector_connection("c1") == {"connector_id": "c1", "healthy": True}
+
+
+async def _manual_run(redis, meanwhile=None) -> tuple:
+    """Press Sync, apply *meanwhile* after the answer, run the job; the built instance and the history entries."""
+    tasks = BackgroundTasks()
+    await mod.trigger_sync("c1", tasks)
+    if meanwhile is not None:
+        await meanwhile()
+    instance = MagicMock(sync=AsyncMock(return_value=None))
+    with (
+        patch.object(mod, "_load_or_create_instance", AsyncMock(return_value=instance)) as build,
+        patch.object(mod, "_append_history", AsyncMock()) as history,
+    ):
+        await tasks()
+    return build, [call.args[1] for call in history.await_args_list]
+
+
+@pytest.mark.asyncio
+async def test_a_manual_sync_reads_the_connector_when_it_runs(store, redis):
+    _seed(redis, _record(await _existing_secret(store)))
+
+    async def edit():
+        await mod.update_connector("c1", _put())
+
+    build, _ = await _manual_run(redis, edit)
+
+    assert build.await_args.args[0].config["key"] == _NEW
+
+
+@pytest.mark.asyncio
+async def test_a_manual_sync_of_a_connector_deleted_after_the_answer_does_not_run(store, redis):
+    _seed(redis, _record(await _existing_secret(store)))
+
+    async def delete():
+        redis.delete("connector:c1")
+
+    build, history = await _manual_run(redis, delete)
+
+    build.assert_not_awaited()
+    assert history == []
+
+
+@pytest.mark.asyncio
+async def test_a_manual_sync_that_finds_the_connector_still_changing_is_recorded(store, redis):
+    _seed(redis, _record(await _existing_secret(store)))
+    held = []
+
+    async def start_a_change():
+        held.append(await sync_lease.claim_connector_write("c1"))
+
+    with patch.object(claims, "_READ_WAIT_S", 0.2):
+        build, (entry,) = await _manual_run(redis, start_a_change)
+
+    build.assert_not_awaited()
+    assert (entry["status"], entry["errors"]) == ("failed", ["The connector was being changed; try again."])
+    await held[0].release()
+
+
+@pytest.mark.asyncio
+async def test_a_test_waits_for_a_lease_held_only_for_a_moment(store, redis):
+    _seed(redis, _record(await _existing_secret(store)))
+    lease = await sync_lease.claim_connector_write("c1")
+
+    async def give_back():
+        await asyncio.sleep(0.3)
+        await lease.release()
+
+    with _tested_with(AsyncMock(return_value=True)):
+        answer, _ = await asyncio.gather(mod.test_connector_connection("c1"), give_back())
+
+    assert answer == {"connector_id": "c1", "healthy": True}
+
+
+@pytest.mark.asyncio
+async def test_a_type_that_is_not_registered_takes_no_credential(secrets, redis):
+    cfg = _record()
+    cfg.connector_type = "not_registered"
+    before = _seed(redis, cfg)
+    request = UpdateConnectorRequest(config={"gitlab_url": _URL, "nested": [{"api_key": _NEW}]})
+    await _refused(mod.update_connector("c1", request), 422)
+    assert _stored(redis) == before and _active(secrets) == []
+
+    await mod.update_connector("c1", UpdateConnectorRequest(config={"gitlab_url": _OTHER_URL, "api_key": ""}))
+
+    assert _stored(redis)["config"]["gitlab_url"] == _OTHER_URL
+
+
+@pytest.mark.asyncio
+async def test_a_secret_revoked_during_a_rotate_is_reported_as_not_active(secrets, store, redis):
+    secret_id = await _existing_secret(store)
+    before = _seed(redis, _record(secret_id))
+    real_update = secrets.update_secret
+
+    def revoke_then_update(*args, **kwargs):
+        secrets.delete_secret(secret_id=secret_id)
+        return real_update(*args, **kwargs)
+
+    with patch.object(secrets, "update_secret", side_effect=revoke_then_update):
+        error = await _refused(mod.update_connector("c1", _put()), 409)
+    assert "revoked or expired" in error.detail and _stored(redis) == before
+
+
+@pytest.mark.asyncio
+async def test_a_lease_lost_before_the_store_write_takes_the_record_back(secrets, redis):
+    before = _seed(redis, _record())
+    real_save = mod._save_connector
+
+    async def save_then_lose_the_lease(cfg):
+        await real_save(cfg)
+        sync_lease._LEASE_LOST.get().set()
+
+    with patch.object(mod, "_save_connector", save_then_lose_the_lease):
+        await _refused(mod.update_connector("c1", _put()), 503)
+    assert _stored(redis) == before and _active(secrets) == []

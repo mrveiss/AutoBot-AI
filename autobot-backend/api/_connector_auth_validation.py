@@ -27,6 +27,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
 from knowledge.connectors.credential_store import get_credential_store
 from knowledge.connectors.registry import ConnectorRegistry
+from knowledge.connectors.sync_lease import raise_if_sync_lease_lost
 from knowledge.schemas.connectors import CreateConnectorRequest
 from services.connector_credential_scan import credential_matcher_for, sensitive_fields_for
 from services.credential_write import connector_secret_name
@@ -283,6 +284,7 @@ async def save_with_credential(cfg: Any, pending: PendingCredentialWrite | None,
         await save(cfg)
         written = record_data(cfg)
         try:
+            raise_if_sync_lease_lost()  # without the lease a delete can run: take the record back
             await pending.apply()
         except Exception as exc:
             raise await _take_back(cfg.connector_id, written, previous, exc) from None
@@ -326,6 +328,15 @@ def _plan_update(cfg: Any, auth_cls: Any, new_creds: dict, final_config: dict) -
     return PendingCredentialWrite(cfg.connector_id, cfg.secret_id, owner_id, auth_cls, new_creds, rotates, final_config)
 
 
+def _refuse_unregistered_credential(connector_type: str, config: dict, matches: Callable[[Any], bool]) -> None:
+    """422 for a non-blank credential-named key, at any depth, on a type that is not registered."""
+    if ConnectorRegistry.get_registered_class(connector_type) is None and _nested_credential_key(config, matches):
+        raise HTTPException(
+            status_code=422,
+            detail="This connector type is not available; send the change without credential fields",
+        )
+
+
 async def apply_credential_update(
     cfg: Any, request: Any, check_candidate: Callable[[Any], Awaitable[None]] | None = None
 ) -> PendingCredentialWrite | None:
@@ -338,11 +349,12 @@ async def apply_credential_update(
     served config hides them, so an edit that round-trips it must not delete them. Everything that can refuse
     the update runs here, before anything is written:
     *check_candidate* (the caller's own checks, e.g. the instance-host egress check) sees a copy of the record
-    carrying the merged config and may raise.
+    carrying the merged config and may raise. A type that is not registered takes no credential field.
     """
     if request.config is None:
         return None
     matches = credential_matcher_for(cfg.connector_type)
+    _refuse_unregistered_credential(cfg.connector_type, request.config, matches)
     sensitive = sensitive_fields_for(cfg.connector_type) or frozenset()
     auth_cls = _auth_cls(cfg.connector_type)
     schema_backed = bool(sensitive) and auth_cls is not None

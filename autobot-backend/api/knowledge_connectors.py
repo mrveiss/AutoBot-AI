@@ -45,7 +45,14 @@ from api._connector_auth_validation import (
 from api._connector_keys import _REDIS_KEY_PREFIX, _connector_key, _delete_connector_keys, _history_key
 from api._connector_keys import is_config_key as _is_config_key
 from api._connector_keys import record_data
-from api._connector_sync_claim import claim_or_refuse, one_write_per_connector, run_claimed_sync
+from api._connector_sync_claim import (
+    ConnectorChangeRefused,
+    claim_or_refuse,
+    one_write_per_connector,
+    read_pair,
+    refuse_while_changing,
+    run_claimed_sync,
+)
 from api._connector_sync_result import record_last_sync
 from api.admin_connector_credentials import router as _credentials_router
 from api.knowledge_connector_oauth import attachable_secret_id
@@ -303,14 +310,14 @@ async def _load_or_create_instance(cfg: ConnectorConfig):
     return instance
 
 
-async def _record_failed_sync(connector_id: str, started_at: datetime, stage: str) -> None:
+async def _record_failed_sync(connector_id: str, started_at: datetime, stage: str, reason: str | None = None) -> None:
     """A failed run leaves a history entry, so the panel can say so (#19714). The details stay in the log."""
     entry = {
         "connector_id": connector_id,
         "started_at": started_at.isoformat(),
         "completed_at": now_utc().isoformat(),
         "status": "failed",
-        "errors": [f"The sync failed while {stage}. See the backend log."],
+        "errors": [reason or f"The sync failed while {stage}. See the backend log."],
     }
     await _append_history(connector_id, entry)
 
@@ -319,19 +326,17 @@ async def _record_failed_sync(connector_id: str, started_at: datetime, stage: st
 async def _run_sync_background(connector_id: str, incremental: bool) -> None:
     """Background task: run sync and persist result + last_sync_at."""
     started_at = now_utc()
-    cfg = await _load_connector(connector_id)
-    if cfg is None:
-        logger.error("Background sync: connector %s not found", connector_id)
-        return
-
-    # ADR-007: reconstruct full config with credentials before invoking connector.
-    klass = ConnectorRegistry.get_registered_class(cfg.connector_type)
-    auth_cls = klass.auth_schema() if klass else None
+    # ADR-007: record and credentials, read as one, before the connector is invoked.
     try:
-        cfg = await _cfg_with_credentials(cfg, auth_cls)
+        cfg = await read_pair(connector_id, _load_connector, _cfg_with_credentials)
     except Exception as exc:
         logger.error("Background sync: credential load failed for %s: %s", connector_id, describe_failure(exc))
-        await _record_failed_sync(connector_id, started_at, "loading its credentials")
+        busy = isinstance(exc, ConnectorChangeRefused) and exc.status_code == 409
+        reason = "The connector was being changed; try again." if busy else None
+        await _record_failed_sync(connector_id, started_at, "loading its credentials", reason)
+        return
+    if cfg is None:
+        logger.error("Background sync: connector %s not found", connector_id)
         return
 
     try:
@@ -656,13 +661,9 @@ async def delete_connector(connector_id: str):
 )
 async def test_connector_connection(connector_id: str):
     """Run a connection test against the connector's target."""
-    cfg = await _load_connector(connector_id)
+    cfg = await read_pair(connector_id, _load_connector, _cfg_with_credentials)  # ADR-007
     if cfg is None:
         raise HTTPException(status_code=404, detail=ERR_CONNECTOR_NOT_FOUND)
-    # ADR-007: reconstruct full config with credentials before invoking connector.
-    klass = ConnectorRegistry.get_registered_class(cfg.connector_type)
-    auth_cls = klass.auth_schema() if klass else None
-    cfg = await _cfg_with_credentials(cfg, auth_cls)
     instance = await _load_or_create_instance(cfg)
     try:
         healthy = await instance.test_connection()
@@ -688,6 +689,7 @@ async def trigger_sync(
     if cfg is None:
         raise HTTPException(status_code=404, detail=ERR_CONNECTOR_NOT_FOUND)
     lease = await claim_or_refuse(connector_id)
+    await refuse_while_changing(connector_id, lease)
     background_tasks.add_task(run_claimed_sync, _run_sync_background.__wrapped__, connector_id, lease, incremental)
     logger.info("Triggered sync for connector %s (incremental=%s)", connector_id, incremental)
     return {

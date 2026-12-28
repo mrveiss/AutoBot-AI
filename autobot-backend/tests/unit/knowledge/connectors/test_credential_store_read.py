@@ -168,6 +168,7 @@ class _WritableSvc:
 
     def update_secret(self, *, secret_id, value, updated_by):
         self.rows[secret_id]["value"] = value
+        return True
 
 
 class _FakeVault:

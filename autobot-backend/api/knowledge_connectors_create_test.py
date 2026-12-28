@@ -11,6 +11,7 @@ Verifies the create endpoint now accepts ``connector_type="gdrive"`` (previously
 resolved at invocation time via ``get_access_token`` (ADR-007 §10).
 """
 
+from contextlib import nullcontext
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -295,7 +296,8 @@ async def test_a_failed_sync_leaves_a_history_entry(failing: str, stage: str):
         ),
         "_append_history": AsyncMock(),
     }
-    with patch.multiple(mod, **patches):
+    lease = patch("api._connector_sync_claim.write_lease", lambda _connector_id: nullcontext())
+    with patch.multiple(mod, **patches), lease:
         # The body under the lease (#20556), as the route runs it once its claim is held.
         await mod._run_sync_background.__wrapped__("c1", False)
     entry = patches["_append_history"].await_args.args[1]
