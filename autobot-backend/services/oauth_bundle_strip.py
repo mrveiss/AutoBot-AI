@@ -35,6 +35,8 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 
+from cryptography.fernet import InvalidToken
+
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.status_enums import SecretType
@@ -88,11 +90,17 @@ def token_digest(creds: dict) -> str:
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
+def _provider_name(creds: dict) -> str:
+    """The stored provider name; empty when there is none, or when it is not a text (#24107)."""
+    name = creds.get("provider")
+    return name if isinstance(name, str) else ""
+
+
 def _provider_label(creds: dict) -> str:
     """The provider name only when it is a registered one; anything else is not echoed."""
     from knowledge.connectors import oauth_flow
 
-    name = creds.get("provider")
+    name = _provider_name(creds)
     return name if name in oauth_flow.OAUTH_PROVIDERS else UNKNOWN_PROVIDER
 
 
@@ -101,7 +109,7 @@ def _provider_configured(creds: dict) -> bool:
     from knowledge.connectors import oauth_flow
 
     try:
-        oauth_flow.resolve_client_credentials(oauth_flow.get_provider(creds.get("provider") or ""))
+        oauth_flow.resolve_client_credentials(oauth_flow.get_provider(_provider_name(creds)))
     except (KeyError, ValueError):
         return False
     return True
@@ -138,10 +146,17 @@ def _classify(svc, secret_id: str, accessed_by: str) -> tuple[str, str, dict | N
 
 
 def preview_sync(svc, accessed_by: str) -> StripReport:
-    """Dry run: what a strip WOULD do. ``stripped`` here means 'would be stripped'. Writes nothing."""
+    """Dry run: what a strip WOULD do. ``stripped`` here means 'would be stripped'. Writes nothing.
+
+    A bundle that cannot be decrypted is counted as unreadable and does not stop the others (#24107).
+    Any other failure, such as the database's, fails the whole preview.
+    """
     report = StripReport()
     for secret_id in _list_bundle_ids(svc):
-        outcome, label, _, _ = _classify(svc, secret_id, accessed_by)
+        try:
+            outcome, label, _, _ = _classify(svc, secret_id, accessed_by)
+        except InvalidToken:
+            outcome, label = UNREADABLE, UNKNOWN_PROVIDER
         report.add(outcome or STRIPPED, label, secret_id)
     return report
 
