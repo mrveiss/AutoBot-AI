@@ -461,11 +461,15 @@ def test_every_group_the_real_playbooks_name_is_in_the_inventory():
 
 @pytest.mark.parametrize(
     "text",
-    ["- name: x\n  hosts: planted_group\n", "x: \"{{ groups['planted_group'][0] }}\"\n"],
-    ids=["hosts", "groups-lookup"],
+    [
+        "- name: x\n  hosts: planted_group\n",
+        "- name: x\n  hosts: backend:!planted_group\n",
+        "x: \"{{ groups['planted_group'][0] }}\"\n",
+    ],
+    ids=["hosts", "hosts-pattern", "groups-lookup"],
 )
 def test_a_playbook_naming_an_unknown_group_is_reported(tmp_path, text):
-    """#23541: the planted defect, in both spellings the scan reads."""
+    """#23541: the planted defect, in each spelling the scan reads."""
     (tmp_path / "nested").mkdir()
     (tmp_path / "nested" / "play.yml").write_text(text, encoding="utf-8")
     assert _unlisted_groups(tmp_path) == {"planted_group"}

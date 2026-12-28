@@ -614,9 +614,8 @@ def scan_playbook_dir_for_groups(playbook_dir: Path) -> frozenset:
         for line in text.splitlines():
             m = hosts_re.match(line)
             if m:
-                val = m.group(1).strip()
-                if _STATIC.match(val) and val not in _IGNORE:
-                    found.add(val)
+                names = (part.lstrip("!&") for part in re.split(r"[:,]", m.group(1).strip("\"'")))
+                found.update(name for name in names if _STATIC.match(name) and name not in _IGNORE)
             for g in groups_re.findall(line):
                 if g not in _IGNORE:
                     found.add(g)

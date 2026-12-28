@@ -46,8 +46,9 @@ describe('getSlmApiBase (#15761)', () => {
   })
 })
 
-/** Two objects side by side in a list, each with a host taken from the configuration: a fleet written down by hand. */
-const HOST_LIST = /\{[^{}]*\b(?:ip|host)\s*:\s*config\.vm\.\w+[^{}]*\}\s*,\s*\{[^{}]*\b(?:ip|host)\s*:\s*config\.vm\./
+/** Two objects side by side in a list, each with a host from the configuration or typed in: a fleet written down by hand. */
+const HOST = String.raw`\{[^{}]*\b(?:ip|host)\s*:\s*(?:config\.vm\.|['"]\w)[^{}]*\}`
+const HOST_LIST = new RegExp(String.raw`${HOST}\s*,\s*${HOST}`)
 
 describe('the fleet is not written down in this app (#15231)', () => {
   const sources = import.meta.glob('/src/**/*.{ts,vue}', { eager: true, query: '?raw', import: 'default' }) as Record<
@@ -64,6 +65,7 @@ describe('the fleet is not written down in this app (#15231)', () => {
   it('a planted list is seen, and a single host is not one', () => {
     const entry = (name: string) => `{ hostname: '${name}', ip: config.vm.${name} }`
     expect(HOST_LIST.test(`return [\n    ${entry('main')},\n    ${entry('redis')},\n  ]`)).toBe(true)
+    expect(HOST_LIST.test(`[{ host: 'node-a' }, { host: 'node-b' }]`)).toBe(true)
     expect(HOST_LIST.test(`const target = ${entry('main')}`)).toBe(false)
   })
 })

@@ -29,19 +29,18 @@ async def test_the_first_connection_is_handed_out(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_an_empty_pool_below_its_limit_grows(tmp_path):
-    """The second caller of ``_create_connection`` holds the lock too."""
-    pool = AsyncSQLiteConnectionPool(str(tmp_path / "b.db"), pool_size=6, timeout=0.01)
+async def test_the_pool_grows_to_its_limit_and_keeps_its_connections(tmp_path):
+    pool = AsyncSQLiteConnectionPool(str(tmp_path / "b.db"), pool_size=6)
+    all_in = asyncio.Barrier(6)
 
-    async def grow():
-        await pool._initialize_pool()
-        held = [await pool._acquire_connection() for _ in range(6)]
-        for conn in held:
-            await pool._return_connection(conn)
+    async def hold():
+        async with pool.get_connection():
+            await all_in.wait()
 
     try:
-        await asyncio.wait_for(grow(), _HANG_GUARD)
-        assert pool.get_stats()["total_connections_created"] == 6
+        await asyncio.wait_for(asyncio.gather(*(hold() for _ in range(6))), _HANG_GUARD)
+        stats = pool.get_stats()
+        assert (stats["total_connections_created"], stats["current_pool_size"]) == (6, 6)
     finally:
         await pool.close_all()
 
@@ -79,3 +78,69 @@ async def test_a_caller_that_got_nothing_is_not_counted_as_done(tmp_path):
         assert pool.get_stats()["active_connections"] == 0
     finally:
         await pool.close_all()
+
+
+@pytest.mark.asyncio
+async def test_a_waiting_caller_gets_the_place_of_a_failed_one(tmp_path):
+    pool = AsyncSQLiteConnectionPool(str(tmp_path / "e.db"), pool_size=1, timeout=_HANG_GUARD)
+
+    async def fail_while_another_waits():
+        with pytest.raises(ValueError):
+            async with pool.get_connection():
+                waiting = asyncio.create_task(_select(pool, 5))
+                while not pool.get_stats()["max_connections_reached"]:
+                    await asyncio.sleep(0)
+                raise ValueError("planted")
+        return await waiting
+
+    try:
+        assert await asyncio.wait_for(fail_while_another_waits(), _HANG_GUARD) == 5
+    finally:
+        await pool.close_all()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("step", ["pragmas", "rollback", "close"])
+async def test_a_cancelled_caller_frees_its_place(tmp_path, monkeypatch, step):
+    """Cancelled while opening, resetting or closing: the next caller is still served."""
+    pool = AsyncSQLiteConnectionPool(str(tmp_path / "f.db"), pool_size=1, timeout=1)
+    reached = asyncio.Event()
+
+    async def stand_still(*_args):
+        reached.set()
+        await asyncio.Event().wait()
+
+    async def use():
+        async with pool.get_connection() as conn:
+            if step != "pragmas":
+                patch.setattr(conn, step, stand_still)
+            if step == "close":
+                raise ValueError("planted")
+
+    async def cancel_then_use():
+        task = asyncio.create_task(use())
+        await reached.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    with monkeypatch.context() as patch:
+        if step == "pragmas":
+            patch.setattr("utils.async_database_pool.apply_sqlite_pragmas_async", stand_still)
+        await asyncio.wait_for(cancel_then_use(), _HANG_GUARD)
+    try:
+        assert await asyncio.wait_for(_select(pool, 9), _HANG_GUARD) == 9
+        assert pool.get_stats()["total_connections_created"] == 1
+    finally:
+        await pool.close_all()
+
+
+@pytest.mark.asyncio
+async def test_a_connection_in_use_while_the_pool_closes_is_closed_afterwards(tmp_path):
+    pool = AsyncSQLiteConnectionPool(str(tmp_path / "g.db"), pool_size=1)
+    async with pool.get_connection():
+        await pool.close_all()
+    stats = pool.get_stats()
+    assert (stats["total_connections_created"], stats["current_pool_size"]) == (0, 0)
+    assert await asyncio.wait_for(_select(pool, 2), _HANG_GUARD) == 2
+    await pool.close_all()

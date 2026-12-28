@@ -41,14 +41,18 @@ class TestSlmExec:
         resp_cm.__aexit__ = AsyncMock(return_value=False)
         manager = get_http_client()
 
-        with patch.object(manager, "tracked_request", return_value=resp_cm) as mock_tracked_request:
+        with (
+            patch.object(manager, "tracked_request", return_value=resp_cm) as mock_tracked_request,
+            patch("services.command_extraction_service.get_internal_tls_context") as tls,
+        ):
             ok, stdout, stderr = await _slm_exec("04-Databases", "ls -la", slm_url="https://slm.test")
 
         assert ok is True
         assert stdout == "output"
         called_url = mock_tracked_request.call_args[0][1]
         assert called_url == "https://slm.test/slm/api/nodes/04-Databases/exec", "nginx serves the SLM under /slm"
-        assert mock_tracked_request.call_args.kwargs["ssl"] is not False, "the SLM's certificate is checked"
+        tls.assert_called_once_with(called_url)
+        assert mock_tracked_request.call_args.kwargs["ssl"] is tls.return_value, "the shared certificate rule decides"
 
     @pytest.mark.asyncio
     async def test_returns_false_when_no_slm_url(self) -> None:
