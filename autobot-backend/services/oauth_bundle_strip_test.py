@@ -413,37 +413,51 @@ async def test_propose_then_approve_runs_the_strip_and_audits(configured, backup
     assert _SECRET not in json.dumps(audited[-1][1], default=str)
 
 
-def _inbox() -> tuple[ApprovalClaimSession, list[str]]:
-    """A session that answers the look for a pending proposal by the state of the last one, and what it was asked."""
-    asked: list[str] = []
+def _inbox() -> tuple[ApprovalClaimSession, list]:
+    """A session that answers the look for an open proposal from the last one added, and what it was asked."""
+    asked: list = []
 
     def _answer(statement) -> FakeResult:
-        asked.append(str(statement))
+        asked.append(statement)
+        looked_for = statement.compile().params.get("status_1", [])
         last = session.approval
-        return FakeResult([last] if last is not None and last.status == "pending" else [])
+        return FakeResult([last] if last is not None and last.status in looked_for else [])
 
     session = ApprovalClaimSession(default_result=_answer)
     return session, asked
 
 
-async def test_one_proposal_waits_at_a_time_and_a_new_one_follows_its_decision(configured, monkeypatch):
-    """#24186: a second request is refused, also one that names another backup, until the first is decided."""
+async def _propose_strip(session: ApprovalClaimSession, backup: str):
+    request = OAuthBundleStripRequest(backup_reference=backup)
+    return await proposer.propose_oauth_bundle_strip(request, current_user={"id": "u-agent"}, session=session)
+
+
+@pytest.mark.parametrize(
+    ("status", "says"),
+    [("pending", "waits for a decision"), ("revision_requested", "sent back for a revision")],
+)
+async def test_one_proposal_is_open_at_a_time_and_a_new_one_follows_its_decision(configured, monkeypatch, status, says):
+    """#24186: a second request is refused, also one that names another backup, until the first is decided.
+
+    One that was sent back is not decided: a resubmit makes it pending again, so two would wait at once.
+    """
     monkeypatch.setattr(ApprovalGateService, "_notify", lambda self, event, approval: _noop())
     session, asked = _inbox()
 
-    async def _propose(backup: str):
-        request = OAuthBundleStripRequest(backup_reference=backup)
-        return await proposer.propose_oauth_bundle_strip(request, current_user={"id": "u-agent"}, session=session)
+    first = await _propose_strip(session, "snap-1")
+    lock, look = asked[:2]
+    assert "pg_advisory_xact_lock" in str(lock) and "FROM approvals" in str(look), "it looks only once it is alone"
+    assert lock.compile().params == {"name": oauth_bundle_strip_action.ACTION}
 
-    first = await _propose("snap-1")
-    assert "pg_advisory_xact_lock" in asked[0] and "FROM approvals" in asked[1], "it looks only once it is alone"
+    session.approval.status = status
     with pytest.raises(HTTPException) as refused:
-        await _propose("snap-2")
-    assert refused.value.status_code == 409 and first.approval_id in refused.value.detail
+        await _propose_strip(session, "snap-2")
+    assert refused.value.status_code == 409
+    assert first.approval_id in refused.value.detail and says in refused.value.detail
     assert [o.context["backup_reference"] for o in session.added if isinstance(o, Approval)] == ["snap-1"]
 
     session.approval.status = "rejected"
-    assert (await _propose("snap-2")).approval_id != first.approval_id
+    assert (await _propose_strip(session, "snap-2")).approval_id != first.approval_id
 
 
 async def test_a_proposal_from_a_bare_username_is_refused_and_records_the_id_otherwise(configured, monkeypatch):
