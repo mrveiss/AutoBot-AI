@@ -7,7 +7,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseButton } from '@autobot/ui'
-import AsrProviderSelector from '@/components/transcriber/AsrProviderSelector.vue'
+import SpeechRecognitionNotice from '@/components/speech/SpeechRecognitionNotice.vue'
 import { useUserStore } from '@/stores/useUserStore'
 
 const { t } = useI18n()
@@ -42,8 +42,9 @@ watch(isAdmin, (admin) => {
       :aria-label="t('transcriber.layout.settingsHeading')"
     >
       <h2 class="transcriber-layout-settings-heading">{{ t('transcriber.layout.settingsHeading') }}</h2>
-      <AsrProviderSelector />
+      <SpeechRecognitionNotice show-state />
     </section>
+    <SpeechRecognitionNotice v-else class="mx-4" />
 
     <RouterView />
   </div>

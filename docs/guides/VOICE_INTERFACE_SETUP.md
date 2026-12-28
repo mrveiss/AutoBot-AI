@@ -35,21 +35,38 @@ knowledge ingest needs the `ffmpeg` binary.
 
 ## Where audio goes
 
-Audio leaves the AutoBot host only for the selected speech provider. A stored key is not a selection, and by
-default nothing falls back to an external service on its own.
+Speech recognition uses what an administrator chose, and nothing else: an external provider, AutoBot's own servers, or
+nothing. A new install is not configured, and then recognition is answered with "Speech recognition is not configured".
+A stored key is not a choice.
 
-To select one, an admin uses the provider selector on the transcriber page (`PATCH /api/transcriber/providers`):
-Deepgram, AssemblyAI, Google Cloud or Tilde (Latvian). The choice applies to speech recognition that goes through the
-speech provider registry (the transcriber and the server microphone). `POST /api/voice/transcribe` and knowledge-base
-audio always use the local Whisper model, whatever is selected. The choice is saved in
-the backend settings and survives a restart; with Docker Compose they are on the `backend_config` volume, which the
-worker reads too. `TRANSCRIBER_ASR_PROVIDER` is only the default until a choice is
-saved; it also accepts `generic` (the engine that can use Google's free web recognition). `PATCH` with `{"provider": null}`
-chooses none, which keeps audio on the host; on the page that is "Only on this computer". A cloud key stored after startup is picked
-up at the next restart.
+An administrator chooses on the SLM, under **Settings, Admin, Speech recognition** (`PUT
+/api/voice/speech-setup/choice`, accepted only from that page of a signed-in administrator): Deepgram, AssemblyAI, Google Cloud, Tilde (Latvian), this server, or nothing. The
+choice holds for every way speech is recognised: the transcriber and recordings handed to it, `POST
+/api/voice/transcribe`, knowledge-base audio, multimodal voice input and the server microphone. Nothing switches between
+a provider and this server by itself:
 
-The chosen provider is the only way speech recognition leaves the host: no other external provider is tried, not
-even when the chosen one and the local engines fail.
+- A provider that fails, or does not take the language, gives an error. In a transcript that is read turn by turn,
+  the turn is marked as not recognised, with the reason; the recording is kept and can be run again.
+- A file or clip whose language nobody named and that cannot be identified goes without one to Deepgram or
+  AssemblyAI, which detect it. Other providers get it under `voice_interface.stt_language`, and refuse it when that
+  is not set; the interface language is not used. In a transcript read turn by turn, a turn whose language cannot be decided is
+  still not sent.
+- Google (Cloud and web) takes about a minute in one request, and Tilde publishes no limit: a longer file goes to
+  them in pieces of at most a minute, the transcriber's recordings included. The pieces keep their own times; speakers
+  are separated on AutoBot's servers, when separation is on, since a provider's speaker names do not carry between
+  pieces.
+- With an external provider, the local Whisper model is used only to name a language, and only when it is already
+  complete on the host: it is never downloaded for that. Without it the provider detects the language, or gets
+  `voice_interface.stt_language`; a transcriber recording then goes to the provider whole, not turn by turn. A
+  configured default language of the transcriber is not sent as if someone had named it.
+
+The choice is saved in `config/speech_recognition.json` of the backend and survives a restart; with Docker Compose it
+is on the `backend_config` volume, which the worker reads too. The general settings routes do not write it. A choice
+written earlier as `transcriber.asr_provider` in the settings files is taken over at the first start, which says so in
+the log; afterwards that key is not read. This happens once per installation: if the choice file goes missing later,
+recognition reads as not configured until it is chosen again. `TRANSCRIBER_ASR_PROVIDER` is only the default until a choice is
+saved; it also accepts `generic` (the engine that can use Google's free web recognition). A provider key stored or
+changed later takes effect without a restart.
 
 Realtime voice (speech to speech) is separate: it has its own provider setting and does not follow this selection
 (#23703).

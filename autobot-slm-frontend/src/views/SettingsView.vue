@@ -53,6 +53,8 @@ const tabs = [
   { id: 'llm', name: 'settings.nav.llm', path: '/settings/admin/llm', icon: 'M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z' },
   // #23316: TTS worker settings (the audio watermark switch)
   { id: 'tts-worker', name: 'settings.nav.ttsWorker', path: '/settings/admin/tts-worker', icon: 'M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z' },
+  // #24187: speech recognition choice and models
+  { id: 'speech', name: 'settings.nav.speechRecognition', path: '/settings/admin/speech', icon: 'M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z' },
   // GH#8998 / #10488: LLM fallback monitoring moved from user frontend to SLM admin
   { id: 'llm-fallbacks', name: 'settings.nav.llmFallbacks', path: '/settings/admin/llm-fallbacks', icon: 'M13 10V3L4 14h7v7l9-11h-7z' },
   // #10488 Workstream A: read-only budget policy audit

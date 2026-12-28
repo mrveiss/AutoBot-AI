@@ -49,6 +49,8 @@ class GenericProvider(SpeechProvider):
     # recognize_google sends the audio to a third party, so this runs only when chosen: never as an automatic
     # fallback (owner rulings of 2026-10-30/31 on #18229, which replace #17781 AC3).
     is_external = True
+    #: The web service behind ``recognize_google`` publishes no limit; a minute, as for Google Cloud.
+    max_audio_seconds = 60
 
     def __init__(self):
         """Initialize generic provider with speech recognition engine."""

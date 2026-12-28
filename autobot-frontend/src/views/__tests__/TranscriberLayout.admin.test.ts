@@ -22,7 +22,11 @@ function mountLayout() {
   return mount(TranscriberLayout, {
     global: {
       plugins: [i18n],
-      stubs: { RouterView: true, AsrProviderSelector: { template: '<div data-test="asr" />' } },
+      stubs: {
+        RouterView: true,
+        // Only the one in the settings panel carries the panel's marker.
+        SpeechRecognitionNotice: { props: ['showState'], template: '<div :data-test="showState === undefined || showState === false ? undefined : `asr`" />' },
+      },
     },
   })
 }

@@ -5,6 +5,7 @@
 # Author: mrveiss
 """Pydantic request/response schemas and status enum for the transcriber module."""
 
+import json
 from datetime import datetime
 from enum import Enum
 from typing import Annotated, Literal
@@ -73,8 +74,15 @@ class RecordingOut(BaseModel):
     speech_model: str | None = None
     speech_model_revision: str | None = None
     speech_model_note: str | None = None
+    #: ``[start, end, code]`` of each turn of the shown run that was not recognised (#24187).
+    unrecognised_turns: list[tuple[float, float, str]] = []
     has_transcript: bool = False
     has_video: bool = False
+
+    @field_validator("unrecognised_turns", mode="before")
+    @classmethod
+    def _stored_as_text(cls, value: object) -> object:
+        return json.loads(value) if isinstance(value, str) else value or []
 
     @field_validator("has_video", mode="before")
     @classmethod

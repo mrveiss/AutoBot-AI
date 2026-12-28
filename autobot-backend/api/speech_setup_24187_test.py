@@ -1,0 +1,72 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""#24187: the speech setup routes save the one choice, admit the SLM by name and return no key."""
+
+import asyncio
+import threading
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from api import speech_setup
+from auth_service_opt_in import SERVICE_OPT_IN_ATTR
+from voice_processing.providers import selection
+
+
+def test_the_service_key_is_admitted_by_name_on_the_read_route_only():
+    named = {route.name: getattr(route.endpoint, SERVICE_OPT_IN_ATTR, None) for route in speech_setup.router.routes}
+
+    assert named == {
+        "speech_setup_status": None,
+        "read_speech_setup": "slm-voice-proxy",
+        "choose_speech_recognition": None,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice", [None, "local", "deepgram"])
+async def test_the_choice_is_saved_and_answered_as_saved(monkeypatch, choice):
+    saved = []
+    monkeypatch.setattr(selection, "_store", saved.append)
+    monkeypatch.setattr(selection, "recognition_choice", lambda: choice)
+    monkeypatch.setattr(selection, "list_available_providers", lambda: [])
+    monkeypatch.setattr(speech_setup, "audit_log_from_request", AsyncMock())
+
+    answer = await speech_setup.choose_speech_recognition(speech_setup.SpeechChoice(choice=choice), MagicMock())
+
+    assert saved == [{None: "unconfigured", "local": "none"}.get(choice, choice)]
+    assert answer.choice == choice
+
+
+@pytest.mark.asyncio
+async def test_a_save_without_its_record_succeeds_and_is_audited(tmp_path, monkeypatch):
+    await asyncio.to_thread((tmp_path / "a-file").write_text, "", encoding="utf-8")
+    monkeypatch.setattr(selection, "_choice_path", lambda: tmp_path / "speech_recognition.json")
+    monkeypatch.setattr(selection, "_record_path", lambda: tmp_path / "a-file" / "record")  # cannot be made
+    monkeypatch.setattr(selection, "list_available_providers", lambda: [])
+    audit = AsyncMock()
+    monkeypatch.setattr(speech_setup, "audit_log_from_request", audit)
+
+    answer = await speech_setup.choose_speech_recognition(speech_setup.SpeechChoice(choice="local"), MagicMock())
+
+    assert answer.choice == "local"
+    assert selection.recognition_choice() == "local"
+    audit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_the_key_state_is_read_off_the_event_loop(monkeypatch):
+    seen: list[int] = []
+
+    def listing() -> list:
+        seen.append(threading.get_ident())
+        return []
+
+    monkeypatch.setattr(selection, "list_available_providers", listing)
+    monkeypatch.setattr(selection, "recognition_choice", lambda: None)
+
+    await speech_setup.read_speech_setup()
+
+    assert seen and threading.get_ident() not in seen

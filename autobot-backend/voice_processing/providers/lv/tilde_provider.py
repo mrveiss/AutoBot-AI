@@ -31,6 +31,8 @@ class TildeProvider(SpeechProvider):
     """Tilde cloud ASR provider for Latvian speech recognition."""
 
     is_external = True  # audio is posted to the Tilde service
+    #: No limit is published for this endpoint; a minute, as for Google, stays inside the call's timeout.
+    max_audio_seconds = 60
 
     def __init__(
         self,
@@ -55,8 +57,10 @@ class TildeProvider(SpeechProvider):
         is returned, not stored, so concurrent calls cannot see each other's. Synchronous: the first
         resolution in an unhydrated process reads the vault, so async callers run it off the event loop.
         """
+        from services.provider_key_generation import rehydrate_if_changed
         from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
 
+        rehydrate_if_changed()  # #24187: a key stored in another process since
         try:
             key = self._explicit_key or resolve_provider_key("TILDE_API_KEY", "")
         except VaultKeyUnavailableError as exc:

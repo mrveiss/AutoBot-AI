@@ -27,3 +27,18 @@ describe('RecordingNotices.vue speech model notes', () => {
     expect(notices(note)).toBe(en.transcriber.notices.smallerModel.replace('{model}', 'base-model'))
   })
 })
+
+describe('RecordingNotices.vue turns that were not recognised (#24187)', () => {
+  it('names each turn with its reason', () => {
+    const recording = {
+      unrecognised_turns: [
+        [3, 6, 'provider_failed'],
+        [65, 70, 'provider_failed'],
+      ],
+    } as Recording
+    const text = mount(RecordingNotices, { props: { recording }, global: { plugins: [i18n] } }).text()
+
+    expect(text).toContain('0:03-0:06, 1:05-1:10')
+    expect(text).toContain(en.transcriber.notices.unrecognisedReason.provider_failed)
+  })
+})

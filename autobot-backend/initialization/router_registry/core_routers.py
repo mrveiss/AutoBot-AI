@@ -120,6 +120,7 @@ from api.redis_mcp import router as redis_mcp_router  # Issue #2511
 from api.sequential_thinking_mcp import router as sequential_thinking_mcp_router
 from api.service_messages import router as service_messages_router
 from api.settings import router as settings_router
+from api.speech_setup import router as speech_setup_router  # #24187
 from api.structured_thinking_mcp import router as structured_thinking_mcp_router
 from api.system import router as system_router
 from api.telegram_bot import router as telegram_bot_router  # MVA-2074
@@ -376,11 +377,9 @@ def _get_knowledge_feature_routers() -> list:
             ["knowledge-multi-source"],
             "knowledge_search_documentation",
         ),
-        # #11072: knowledge_vectorization is NOT registered here — api/knowledge.py
-        # already includes it into knowledge_router (mounted at /knowledge_base),
-        # so a second standalone mount at the same prefix produced duplicate
-        # OpenAPI operation IDs (get_/clear_failed_vectorization_jobs) and api.ts
-        # drift. The knowledge_router include is the single source.
+        # #11072: knowledge_vectorization is NOT registered here: api/knowledge.py includes it into
+        # knowledge_router (mounted at /knowledge_base), and a second mount duplicated operation IDs
+        # (get_/clear_failed_vectorization_jobs) and drifted api.ts.
         # Issue #4453: document sync queue admin endpoints
         (
             knowledge_sync_queue_router,
@@ -417,6 +416,7 @@ def _get_service_routers() -> list:
         ),  # GH#4458, MVA-2227
         (voice_realtime_router, "/voice", ["voice"], "voice_realtime"),
         (voice_router, "/voice", ["voice"], "voice"),
+        (speech_setup_router, "/voice", ["voice"], "speech_setup"),
         (bundle_me_router, "/voice", ["voice", "rbac"], "voice_bundle_me"),
         (bundle_admin_router, "", ["admin", "voice", "rbac"], "voice_bundle_admin"),
         (voice_bundle_user_router, "/voice", ["voice", "rbac"], "voice_bundle_user"),

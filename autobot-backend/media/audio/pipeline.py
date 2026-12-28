@@ -238,18 +238,26 @@ def loaded_whisper_pipeline() -> Any | None:
     return _whisper_pipeline
 
 
+def may_load(model_id: str = WHISPER_MODEL) -> bool:
+    """Whether *model_id* may be loaded: once recognition is chosen; for an external provider only if here (#24187)."""
+    from autobot_shared.pinned_model_registry import cached_snapshot
+    from voice_processing.providers import selection  # here: it loads the cloud providers
+
+    choice = selection.recognition_choice()
+    return choice == selection.LOCAL or (choice is not None and cached_snapshot(model_id) is not None)
+
+
 def get_whisper_pipeline() -> Any | None:
     """Lazy-load the Whisper pipeline; None if unavailable (thread-safe). BLOCKING on first use.
 
-    Public since #17780. Call it from a worker thread (``asyncio.to_thread``), never
-    on the event loop -- the first call downloads/loads the model. Use
-    :func:`whisper_loadable` for a cheap availability check.
+    Public since #17780. Call it from a worker thread (``asyncio.to_thread``), never on the event loop --
+    the first call downloads/loads the model. Use :func:`whisper_loadable` for a cheap availability check.
 
     Raises:
         ModelIntegrityError: the cached model does not match its pin. Remembered, so
             every later call raises too.
     """
-    if not _TRANSFORMERS_AVAILABLE:
+    if not _TRANSFORMERS_AVAILABLE or not may_load():
         return None
     if _whisper_pipeline is not None:
         return _whisper_pipeline
@@ -568,15 +576,18 @@ def _transcribe_file_blocking(path: str, language: str) -> str | None:
 async def transcribe_file(path: str, *, language: str = "", timeout: float | None = None) -> str | None:
     """Transcribe a local audio file on this node with the one pinned pipeline (#20604).
 
-    The single entry point for callers that hold a file path and want text (the
-    knowledge-base audio connector, ``NPUClient.transcribe_audio``). Audio never
-    leaves this node: there is no HTTP hop, and no NPU transcription route exists
-    for one to use. Returns None when the pipeline is unavailable, so the caller
-    can fall back; raises ``asyncio.TimeoutError`` once *timeout* seconds have passed AND the inference
-    thread has ended, so the caller's fallback never runs beside it (#23121). An inference past its own
-    budget is not waited for: :class:`TranscriptionEngineHung` is raised. A first model load has no budget, so a
-    caller that arrives during one waits for it past *timeout*.
+    The single entry point for callers that hold a file path and want text
+    (``NPUClient.transcribe_audio``). A chosen external provider gets the file (#24187); else it is
+    recognised on this node, with no HTTP hop: no NPU transcription route exists. Returns None when the
+    pipeline is unavailable, so the caller can fall back; raises ``asyncio.TimeoutError`` once *timeout*
+    seconds have passed AND the inference thread has ended, so the caller's fallback never runs beside it
+    (#23121). An inference past its own budget is not waited for: :class:`TranscriptionEngineHung` is
+    raised. A first model load has no budget, so a caller that arrives during one waits for it past *timeout*.
     """
+    from voice_processing import by_choice
+
+    if (text := await by_choice.file_text(path, language)) is not None:
+        return text
     work, needed = _in_thread(_transcribe_file_blocking, path, language)
     try:
         return await asyncio.wait_for(asyncio.shield(work), timeout)

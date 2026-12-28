@@ -45,11 +45,8 @@ def initialize_providers():
     - Vosk (2) and Sphinx (1) are local reserves, registered when this host has them
     - Generic provider is fallback for all languages (priority 0)
 
-    Cloud providers are credential-gated AT STARTUP: one is registered only when the vault holds its key then
-    (#23409). A key stored on /secrets after startup is therefore not registered until the next restart. Registering
-    every cloud provider and gating per call was not done on purpose: ``get_provider`` returns the first registered
-    provider without an availability check, and the chain's "external fallthrough refused" reasons would change for
-    unconfigured providers. Once registered, a rotation takes effect without a restart (the key is read per call).
+    Every cloud provider is registered, with or without its key (#24187), and runs only while it is chosen. The
+    key is read per call, so one stored or rotated later takes effect without a restart, in every process.
     Never crashes startup — each cloud registration is wrapped in try/except.
 
     Idempotent per registry (#22302). Startup imports this module, whose import already calls it, and then
@@ -60,19 +57,28 @@ def initialize_providers():
     registry = get_speech_provider_registry()
     if registry.defaults_registered:
         return
+    from voice_processing.providers.selection import take_over_earlier_choice
+
+    take_over_earlier_choice()  # before this process serves a request or a task
+    registry.declare_choice(_chosen)
     with registry.all_or_nothing():
         _register_cloud(registry)
         _register_latvian(registry)
         _register_local_and_generic(registry)
         _register_reserves(registry)
     registry.defaults_registered = True  # set only once every registration above completed
-    logger.info("Speech providers initialized: cloud (if configured), LATE (lv), Tilde (lv), Generic (...)")
+    logger.info("Speech providers initialized: cloud, LATE (lv), Tilde (lv), Generic (...)")
 
 
 def _is_selected(provider_id: str):
-    from voice_processing.providers.selection import get_active_asr_provider_id
+    return lambda: _chosen() == provider_id  # one read of the choice for one chain
 
-    return lambda: read_once("asr", get_active_asr_provider_id) == provider_id
+
+def _chosen():
+    """What was chosen for speech recognition, read once for one chain (#24187)."""
+    from voice_processing.providers.selection import recognition_choice
+
+    return read_once("choice", recognition_choice)
 
 
 def _register_cloud(registry) -> None:
@@ -82,14 +88,9 @@ def _register_cloud(registry) -> None:
 
     for provider_id, provider_cls in _PROVIDER_MAP.items():
         try:
-            instance = provider_cls()
-            if not instance.is_configured:
-                logger.info(
-                    "Cloud provider %r not configured (no API key) — skipping registration",
-                    provider_id,
-                )
-                continue
-            for lang in instance.supported_languages:
+            instance = provider_cls()  # listed without its key too (#24187): one stored later then works
+            detects = [AUTO_LANGUAGE] if instance.detects_language else []
+            for lang in [*instance.supported_languages, *detects]:
                 registry.register(lang, instance, priority=CLOUD_PRIORITY)
             registry.declare_opt_in(instance, _is_selected(provider_id))
             logger.info(
@@ -124,11 +125,10 @@ def _register_local_and_generic(registry) -> None:
         registry.register(lang, whisper, priority=WHISPER_PRIORITY)
     for lang in ("lv", "lat"):
         registry.register(lang, whisper, priority=WHISPER_LATVIAN_PRIORITY)
-    # #22302: audio heard below the language-ID threshold goes to Whisper with no hint. Only a local model
-    # takes it: no external provider is ever handed audio whose language nobody has decided. Generic cannot
-    # take a no-hint transcription anyway. AUTO is routed only after Whisper itself identified the language,
-    # so it is loaded. Its failing at transcribe time ends as TranscriptionUnavailableError, the same as any
-    # local failure.
+    # #22302: audio heard below the language-ID threshold goes with no hint: to Whisper here, or, while chosen, to
+    # a provider that detects the language itself (#24187). AUTO is routed only after Whisper itself identified the
+    # language, so it is loaded. Its failing at transcribe time ends as TranscriptionUnavailableError, the same as
+    # any local failure.
     registry.register(AUTO_LANGUAGE, whisper, priority=WHISPER_PRIORITY)
 
     # ── Generic fallback ──────────────────────────────────────────────────────

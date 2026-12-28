@@ -558,7 +558,7 @@ async def voice_transcribe_api(
     language: str = Form(""),
     current_user: dict = Depends(get_current_user),
 ):
-    """Transcribe audio to text via Whisper (#1030, #1329); *language* is a BCP-47 hint, empty = auto-detect."""
+    """Transcribe audio to text by the chosen engine (#1030, #24187); *language* is a BCP-47 hint, empty = none."""
     security_layer = request.app.state.security_layer
     user_role = role_value(current_user.get("role"))
     if not security_layer.check_permission(user_role, "allow_voice_listen"):
@@ -568,6 +568,9 @@ async def voice_transcribe_api(
         )
 
     # Function-local: the media package import chain is not inert (see _whisper_sync).
+    from voice_processing import by_choice  # noqa: PLC0415
+
+    await by_choice.chosen_provider()  # "not configured" is answered before anything is read or queued
     from media.audio.upload_limits import judged_mime, read_capped_audio  # noqa: PLC0415
 
     audio_bytes = await read_capped_audio(audio, name_from_mime=audio.content_type or "audio/webm")
@@ -580,7 +583,8 @@ async def voice_transcribe_api(
     if queued := await queued_if_long(request, current_user, audio_bytes, audio.filename, language):
         return queued
     try:
-        result = await _transcribe_with_whisper(audio_bytes, judged_mime(audio), language)
+        result = await by_choice.clip_result(audio_bytes, language)  # None: this server is chosen
+        result = result or await _transcribe_with_whisper(audio_bytes, judged_mime(audio), language)
     except TranscriptionFailed as exc:
         security_layer.audit_log("voice_transcribe", user_role, "failure", {"reason": str(exc)})
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

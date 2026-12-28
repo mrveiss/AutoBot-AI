@@ -545,10 +545,11 @@ def _optimization_route():
 
 
 def _speech_provider_route():
-    from transcriber.routes import providers
+    from api import speech_setup
+    from voice_processing.providers import selection
 
-    with patch.object(providers, "set_active_asr_provider", _refuse):
-        asyncio.run(providers.set_provider(providers.SetProviderRequest(provider=None)))
+    with patch.object(selection, "set_recognition_choice", _refuse):
+        asyncio.run(speech_setup.choose_speech_recognition(speech_setup.SpeechChoice(choice=None), None))
 
 
 @pytest.mark.parametrize(

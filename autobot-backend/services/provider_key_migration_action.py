@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from autobot_shared.logging_manager import get_logger
 from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
 from services.kb_cleanup_proposals import record_cleanup_outcome, require_context
+from services.provider_key_generation import announce_change
 from services.provider_key_vault import (
     VAULT_RESOLVED_CREDENTIAL_NAMES,
     _find_system_secret_id,
@@ -71,6 +72,7 @@ async def _migrate_one(session: "AsyncSession", name: str, actor: uuid.UUID) -> 
             return "skipped"  # the vault wins: never overwrite what it holds
         await session.commit()
         refresh_hydrated_key(name, value)  # only after the commit: a rolled-back write stays unserved
+        await announce_change()
     except IntegrityError:
         await session.rollback()
         if await _find_system_secret_id(session, name) is not None:

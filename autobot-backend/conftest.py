@@ -44,6 +44,7 @@ from testkit.redis_management_stub import install_redis_management_stubs
 from testkit.redis_standin import ScopedRedisClient, import_real_redis_client
 from testkit.requirements_report import pytest_report_header  # noqa: F401 -- pytest hook
 from testkit.singleton_state import fake_session_lease, reset_feature_flags_singleton  # noqa: F401 -- autouse
+from testkit.speech_choice import local_speech_recognition  # noqa: F401 -- autouse (#24187)
 from testkit.torch_stub import configure_absent_torch_stub, install_absent_torch_stubs
 from testkit.workspace_registries import empty_workspace_registries  # noqa: F401 -- autouse (#23221)
 
@@ -114,7 +115,6 @@ install_celery_stub()
 # test environment.  We inject a lightweight in-process Celery app so that
 # ``from celery_app import celery_app`` in task modules succeeds and the
 # ``@celery_app.task`` decorators register tasks on a real (but isolated) app.
-#
 # Strategy: use the real celery package if it is installed (it is in the dev
 # venv — see the ``try`` block above); otherwise use the stub _StubCelery.
 # Either way the resulting object must support .task() as a decorator and must

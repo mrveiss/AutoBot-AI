@@ -305,6 +305,13 @@ const router = createRouter({
           meta: { title: 'TTS Worker', parent: 'settings', admin: true }
         },
         {
+          // #24187: how speech is recognised, and the optional speech models
+          path: 'admin/speech',
+          name: 'settings-admin-speech',
+          component: () => import('@/views/settings/admin/SpeechRecognitionSettings.vue'),
+          meta: { title: 'Speech Recognition', parent: 'settings', admin: true }
+        },
+        {
           // GH#8998 / #10488: LLM fallback monitoring moved from user frontend to SLM admin
           path: 'admin/llm-fallbacks',
           name: 'settings-admin-llm-fallbacks',

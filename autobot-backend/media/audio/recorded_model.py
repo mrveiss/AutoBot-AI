@@ -136,6 +136,8 @@ def load_recorded(model_id: str, needed_mb: int, *, local: bool = False) -> tupl
     *needed_mb* is the free memory asked for before loading; *local*: the load downloads nothing.
     Raises ModelIntegrityError: a tampered model is never swapped for another silently.
     """
+    if not pipeline.may_load(model_id):  # not before recognition is configured, nor fetched for a provider (#24187)
+        return None, NOTE_LOAD_FAILED
     if model_id in _integrity_errors:
         raise _integrity_errors[model_id]
     if (loaded := _loaded.get(model_id)) is not None:

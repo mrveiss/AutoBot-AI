@@ -1,4 +1,11 @@
 {
+  "speechRecognition": {
+    "notConfigured": "Speech recognition is not configured, so speech is not recognised.",
+    "local": "Speech recognition runs on AutoBot's own servers.",
+    "external": "Speech is recognised by a provider outside AutoBot: audio is sent to it.",
+    "configureLink": "Set it up in the SLM admin pages",
+    "askAdministrator": "Ask an administrator to set it up."
+  },
   "common": {
     "appName": "AutoBot",
     "submit": "Submit",
@@ -11539,20 +11546,6 @@
     }
   },
   "transcriber": {
-    "asr": {
-      "heading": "Speech-to-text provider",
-      "help": "Choose which external provider, if any, recognises speech. The choice applies to all speech recognition, recordings and the server microphone included. Audio leaves this server only while a provider is selected. Only providers with a server-side API key configured are selectable.",
-      "loading": "Loading providers…",
-      "empty": "No speech-to-text providers are available. Configure a provider API key on the server to enable cloud transcription.",
-      "activeProvider": "Active provider",
-      "selectPlaceholder": "Select a provider…",
-      "localOnly": "No external provider",
-      "unlistedActive": "{id} is active: audio leaves this server",
-      "optionNotConfigured": "{name} — not configured",
-      "saving": "Saving…",
-      "notConfigured": "not configured",
-      "notConfiguredHelp": "Providers marked \"not configured\" require a server-side API key before they can be selected."
-    },
     "layout": {
       "settingsButton": "Settings",
       "hideSettingsButton": "Hide settings",
@@ -11596,6 +11589,16 @@
       },
       "failedTurns": "Speaker turns that could not be transcribed: {count}.",
       "noiseTurns": "Turns dropped as noise only: {count}.",
+      "unrecognisedTurns": "Not recognised: {turns}. {reason}",
+      "unrecognisedReason": {
+        "not_configured": "Speech recognition was not configured.",
+        "language_undecided": "The language could not be identified, so the audio was not sent to the provider.",
+        "language_not_supported": "The chosen speech provider does not take this language.",
+        "language_not_set": "The chosen speech provider cannot detect the language. Name it, or set voice_interface.stt_language.",
+        "provider_unavailable": "The chosen speech provider could not be used. Check that its key is stored.",
+        "provider_failed": "The chosen speech provider failed. Run the recording again to retry.",
+        "engine_failed": "Speech recognition failed. Run the recording again to retry."
+      },
       "smallerModel": "The smaller model {model} was used because the configured one could not be.",
       "languageModelNotInstalled": "The speech model for this language is not installed, so {model} was used."
     },

@@ -115,8 +115,7 @@ def test_a_reload_cannot_land_between_a_set_and_its_save(tmp_path, monkeypatch):
         assert reloads[0].is_alive(), "the reload ran between the set and the save"
 
     monkeypatch.setattr(manager, "set_nested", set_then_let_a_reload_try)
-    monkeypatch.setattr("config.config_manager", manager, raising=False)
-    selection.set_active_asr_provider(None)  # saves "none"
+    set_nested_and_save(manager, "transcriber.asr_provider", "none")
     reloads[0].join(5)
 
     assert _saved(tmp_path)["transcriber"]["asr_provider"] == "none"
@@ -130,7 +129,11 @@ def test_the_sync_endpoint_keeps_the_saved_choice(tmp_path, monkeypatch):
     (tmp_path / "config").mkdir()
     settings_file = tmp_path / "config" / "settings.json"
     settings_file.write_text(json.dumps({"transcriber": {"asr_provider": "none"}}), encoding="utf-8")
-    manager = SimpleNamespace(settings_file=settings_file, base_config_file=tmp_path / "config" / "config.yaml")
+    manager = SimpleNamespace(
+        config_dir=tmp_path / "config",
+        settings_file=settings_file,
+        base_config_file=tmp_path / "config" / "config.yaml",
+    )
     monkeypatch.setattr("config.config_manager", manager, raising=False)
     monkeypatch.setattr("constants.path_constants.PATH", SimpleNamespace(PROJECT_ROOT=tmp_path))
     monkeypatch.setenv("TRANSCRIBER_ASR_PROVIDER", "deepgram")
@@ -144,7 +147,7 @@ def test_the_sync_endpoint_keeps_the_saved_choice(tmp_path, monkeypatch):
         revisions.return_value.create_revision = AsyncMock()
         asyncio.run(settings_api.sync_config(request, session=None, actor="admin"))
 
-    assert selection.get_active_asr_provider_id() is None
+    assert selection.recognition_choice() == "local"  # "none", taken over before or after the sync
     assert json.loads(settings_file.read_text(encoding="utf-8"))["ui"] == {"theme": "b"}
 
 
@@ -152,7 +155,7 @@ def test_a_save_that_fails_leaves_nothing_for_a_later_save_to_write(tmp_path, mo
     manager = _manager(tmp_path, {"transcriber": {"asr_provider": "none"}})
     monkeypatch.setattr("config.config_manager", manager, raising=False)
     with patch("config.sync_ops.save_changes", side_effect=OSError("disk full")), pytest.raises(OSError):
-        selection.set_active_asr_provider("google")
+        set_nested_and_save(manager, "transcriber.asr_provider", "google")
     assert manager.get_nested_loaded("transcriber.asr_provider") == "none"
 
     _write(tmp_path, {"transcriber": {"asr_provider": "deepgram"}})  # another process chose since

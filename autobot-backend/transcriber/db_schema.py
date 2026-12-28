@@ -294,3 +294,13 @@ MIGRATIONS.append(
         "noted_at REAL NOT NULL, arriving INTEGER NOT NULL DEFAULT 0);",
     )
 )
+# Which turns of a run were not recognised, and why (#24187).
+MIGRATIONS.append(
+    (
+        16,
+        """
+ALTER TABLE recordings ADD COLUMN unrecognised_turns TEXT;
+ALTER TABLE transcript_versions ADD COLUMN unrecognised_turns TEXT;
+""",
+    )
+)

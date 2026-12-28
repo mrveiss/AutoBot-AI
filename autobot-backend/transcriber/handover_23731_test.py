@@ -269,13 +269,15 @@ class _Engine(SpeechProvider):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("note", "expected"), [("{}", (0, 1)), ("not json", (0, 1)), (None, (1, 0))])
-async def test_a_handed_over_recording_is_not_sent_to_an_external_provider(note, expected):
+@pytest.mark.parametrize("note", ["{}", "not json", None])
+@pytest.mark.parametrize(("choice", "expected"), [("external", (1, 0)), ("local", (0, 1))])
+async def test_a_handed_over_recording_is_recognised_by_what_was_chosen(note, choice, expected):
     external, local = _Engine(True), _Engine(False)
     registry = SpeechProviderRegistry()
     registry.register("en", external, priority=20)
     registry.register("en", local, priority=5)
-    registry.declare_opt_in(external, lambda: True)  # chosen for the transcriber page
+    registry.declare_opt_in(external, lambda: choice == "external")
+    registry.declare_choice(lambda: choice)  # #24187: handed over or not
     orchestrator = TranscriberOrchestrator.__new__(TranscriberOrchestrator)
     orchestrator.provider_registry = registry
     orchestrator._diarize = AsyncMock(return_value=SeparationResult("unavailable"))

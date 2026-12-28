@@ -9,20 +9,18 @@ These cover the gaps from the #16259 review:
 - ownership on ``ai/ask`` and the ``kb`` routes, which no test covered;
 - a real anonymous 401 from each sub-router, with ``authenticate`` left in
   place (every other fixture overrides it);
-- the reserved ``"default"`` identity;
-- the owner ruling (2026-09-11) that ``PATCH /providers`` is admin-only.
+- the reserved ``"default"`` identity.
 """
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI, HTTPException, Request
 from httpx import ASGITransport, AsyncClient
 
-from testkit.canonical_gate import no_user_middleware, real_admin_gate
 from transcriber.database import Database
 from transcriber.deps import (
     DEFAULT_USER,
@@ -36,7 +34,6 @@ from transcriber.routes.export import router as export_router
 from transcriber.routes.kb import router as kb_router
 from transcriber.routes.media import router as media_router
 from transcriber.routes.projects import router as projects_router
-from transcriber.routes.providers import router as providers_router
 from transcriber.routes.recordings import router as recordings_router
 from transcriber.routes.transcripts import router as transcripts_router
 
@@ -51,7 +48,6 @@ _ALL_ROUTERS = (
     kb_router,
     media_router,
     projects_router,
-    providers_router,
     recordings_router,
     transcripts_router,
 )
@@ -148,7 +144,6 @@ _ONE_ROUTE_PER_SUB_ROUTER = [
     ("kb", "GET", "/recordings/1/kb/status", None),
     ("media", "POST", "/recordings/1/media-ticket", None),
     ("projects", "GET", "/projects", None),
-    ("providers", "GET", "/providers", None),
     ("recordings", "GET", "/projects/1/recordings", None),
     ("transcripts", "GET", "/recordings/1/transcript", None),
 ]
@@ -174,60 +169,11 @@ async def test_an_anonymous_caller_gets_401_from_every_sub_router(module, method
 async def test_a_signed_in_caller_passes_the_same_gate():
     """The contrast case: the same app with a signed-in caller reaches the handler."""
     app = _unauthenticated_app(lambda: {"user_id": OWNER, "role": "user"})
-    with (
-        patch("transcriber.routes.providers.list_available_providers", return_value=[]),
-        patch("transcriber.routes.providers.get_active_asr_provider_id", return_value=None),
-    ):
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-            r = await c.get(f"{PREFIX}/providers")
+    db = MagicMock(list_projects=AsyncMock(return_value=[]))
+    app.dependency_overrides[get_transcriber_db_from_request] = lambda: db
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        r = await c.get(f"{PREFIX}/projects")
     assert r.status_code == 200, r.text
-
-
-# ---------------------------------------------------------------------------
-# PATCH /providers is admin-only (owner ruling, 2026-09-11).
-# ---------------------------------------------------------------------------
-
-
-async def _patch_providers_as(role: str):
-    """PATCH /providers through the REAL one admin gate (#16333), the caller holding *role*."""
-    caller = {"username": "someone", "user_id": "someone", "role": role, "auth_method": "session"}
-    middleware = no_user_middleware()
-    middleware.get_user_from_request.return_value = caller
-    app = _unauthenticated_app(lambda: caller)
-    with (
-        real_admin_gate(middleware) as wire,
-        patch("transcriber.routes.providers.set_active_asr_provider") as set_provider,
-        patch("transcriber.routes.providers.list_available_providers", return_value=[]),
-        patch("transcriber.routes.providers.get_active_asr_provider_id", return_value=None),
-    ):
-        wire(SimpleNamespace(app=app))
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-            r = await c.patch(f"{PREFIX}/providers", json={"provider": None})
-    return r, set_provider
-
-
-@pytest.mark.asyncio
-async def test_a_non_admin_cannot_switch_the_provider():
-    """It would route every user's audio to another cloud provider."""
-    r, set_provider = await _patch_providers_as("user")
-    assert r.status_code == 403, r.text
-    set_provider.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_an_admin_can_switch_the_provider():
-    r, set_provider = await _patch_providers_as("admin")
-    assert r.status_code == 200, r.text
-    set_provider.assert_called_once_with(None)
-
-
-@pytest.mark.asyncio
-async def test_a_superadmin_and_a_capitalised_admin_can_switch_the_provider():
-    """The one predicate decides (#16333): superadmin and "Admin" are admins."""
-    for role in ("superadmin", "Admin"):
-        r, set_provider = await _patch_providers_as(role)
-        assert r.status_code == 200, (role, r.text)
-        set_provider.assert_called_once_with(None)
 
 
 # ---------------------------------------------------------------------------

@@ -110,6 +110,8 @@ class Draft:
     engine: str | None = None
     failed_turns: int = 0
     noise_turns: int = 0
+    #: ``[start, end, code]`` of the turns that were not recognised.
+    unrecognised: list[list] = field(default_factory=list)
 
     def labels(self) -> list[str]:
         """Every speaker the run knows of: those with text, and those separation heard."""

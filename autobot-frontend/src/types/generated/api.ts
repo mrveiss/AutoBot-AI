@@ -7172,6 +7172,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/voice/speech-setup/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["speech_setup_status_api_voice_speech_setup_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voice/speech-setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_speech_setup_api_voice_speech_setup_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voice/speech-setup/choice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["choose_speech_recognition_api_voice_speech_setup_choice_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/voice/realtime/bundle/me": {
         parameters: {
             query?: never;
@@ -7698,22 +7746,6 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["update_project_api_transcriber_projects__project_id__patch"];
-        trace?: never;
-    };
-    "/api/transcriber/providers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["list_providers_api_transcriber_providers_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch: operations["set_provider_api_transcriber_providers_patch"];
         trace?: never;
     };
     "/api/transcriber/projects/{project_id}/recordings": {
@@ -70240,6 +70272,15 @@ export interface components {
             /** Speech Model Note */
             speech_model_note?: string | null;
             /**
+             * Unrecognised Turns
+             * @default []
+             */
+            unrecognised_turns: [
+                number,
+                number,
+                string
+            ][];
+            /**
              * Has Transcript
              * @default false
              */
@@ -74472,13 +74513,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** SetProviderRequest */
-        SetProviderRequest: {
-            /** Provider */
-            provider: string | null;
-        } & {
-            [key: string]: unknown;
-        };
         /** SetRealtimeProviderRequest */
         SetRealtimeProviderRequest: {
             /** Provider */
@@ -75304,6 +75338,44 @@ export interface components {
             host_id: string;
             /** Key */
             key: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeechChoice */
+        SpeechChoice: {
+            /** Choice */
+            choice?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeechProviderState */
+        SpeechProviderState: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Configured */
+            configured: boolean;
+            /** Languages */
+            languages: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeechSetup */
+        SpeechSetup: {
+            /** Choice */
+            choice: string | null;
+            /** Providers */
+            providers: components["schemas"]["SpeechProviderState"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeechSetupStatus */
+        SpeechSetupStatus: {
+            /** Configured */
+            configured: boolean;
+            /** External */
+            external: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -78587,28 +78659,6 @@ export interface components {
              * @default
              */
             description: string;
-        } & {
-            [key: string]: unknown;
-        };
-        /** TranscriberProviderInfo */
-        TranscriberProviderInfo: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Configured */
-            configured: boolean;
-            /** Languages */
-            languages: string[];
-        } & {
-            [key: string]: unknown;
-        };
-        /** TranscriberProvidersResponse */
-        TranscriberProvidersResponse: {
-            /** Selected */
-            selected: string | null;
-            /** Providers */
-            providers: components["schemas"]["TranscriberProviderInfo"][];
         } & {
             [key: string]: unknown;
         };
@@ -96773,6 +96823,75 @@ export interface operations {
             };
         };
     };
+    speech_setup_status_api_voice_speech_setup_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechSetupStatus"];
+                };
+            };
+        };
+    };
+    read_speech_setup_api_voice_speech_setup_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechSetup"];
+                };
+            };
+        };
+    };
+    choose_speech_recognition_api_voice_speech_setup_choice_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeechChoice"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechSetup"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_my_bundle_api_voice_realtime_bundle_me_get: {
         parameters: {
             query?: never;
@@ -97912,58 +98031,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectOut"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_providers_api_transcriber_providers_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TranscriberProvidersResponse"];
-                };
-            };
-        };
-    };
-    set_provider_api_transcriber_providers_patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetProviderRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
                 };
             };
             422: {

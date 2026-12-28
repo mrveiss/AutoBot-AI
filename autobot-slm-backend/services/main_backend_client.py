@@ -61,6 +61,7 @@ async def call_main_backend(
     content_type: Optional[str] = None,
     params: Optional[Mapping[str, Any]] = None,
     service: str = "Main backend",
+    extra_headers: Optional[Mapping[str, str]] = None,
 ) -> httpx.Response:
     """One request to ``<backend>/api/<api_path>`` with the internal key; raises MainBackendUnavailable.
 
@@ -76,7 +77,7 @@ async def call_main_backend(
     if not base:
         raise MainBackendUnavailable(503, f"{service} service not configured", node_proxy.REASON_URL_NOT_CONFIGURED)
     path = f"/api/{api_path.lstrip('/')}"
-    headers = _headers(method, path, content_type, service)
+    headers = {**(extra_headers or {}), **_headers(method, path, content_type, service)}
     try:
         async with node_proxy.node_client() as client:
             response = await client.request(
@@ -131,8 +132,13 @@ def _report_done(task: "asyncio.Task") -> None:
         logger.warning("Could not record the refused-key finding: %s", task.exception())
 
 
-async def forward_to_main_backend(request: Request, api_path: str, service: str) -> Response:
-    """Pass *request* through to ``/api/<api_path>`` unchanged and return the backend's answer as-is."""
+async def forward_to_main_backend(
+    request: Request, api_path: str, service: str, *, extra_headers: Optional[Mapping[str, str]] = None
+) -> Response:
+    """Pass *request* through to ``/api/<api_path>`` unchanged and return the backend's answer as-is.
+
+    *extra_headers* go with it; they never replace the client's own.
+    """
     try:
         response = await call_main_backend(
             request.method,
@@ -140,6 +146,7 @@ async def forward_to_main_backend(request: Request, api_path: str, service: str)
             content=await request.body(),
             content_type=request.headers.get("Content-Type", "application/json"),
             service=service,
+            extra_headers=extra_headers,
         )
     except MainBackendUnavailable as unavailable:
         raise HTTPException(status_code=unavailable.status_code, detail=unavailable.detail) from unavailable

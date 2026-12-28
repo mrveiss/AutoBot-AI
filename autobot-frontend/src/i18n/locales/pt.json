@@ -5426,20 +5426,6 @@
       "submit": "Carregar e processar",
       "uploading": "A carregar…"
     },
-    "asr": {
-      "heading": "Fornecedor de voz para texto",
-      "help": "Escolha qual fornecedor externo, se algum, reconhece a fala. A escolha aplica-se a todo o reconhecimento de fala, incluindo gravações e o microfone do servidor. O áudio só sai deste servidor enquanto houver um fornecedor selecionado. Só podem ser selecionados fornecedores com uma chave de API configurada no servidor.",
-      "localOnly": "Sem fornecedor externo",
-      "unlistedActive": "{id} está ativo: o áudio sai deste servidor",
-      "loading": "A carregar fornecedores…",
-      "empty": "Não há fornecedores de voz para texto disponíveis. Configure uma chave API de um fornecedor no servidor para ativar a transcrição na nuvem.",
-      "activeProvider": "Fornecedor ativo",
-      "selectPlaceholder": "Selecione um fornecedor…",
-      "optionNotConfigured": "{name} — não configurado",
-      "saving": "A guardar…",
-      "notConfigured": "não configurado",
-      "notConfiguredHelp": "Os fornecedores marcados «não configurado» precisam de uma chave API no servidor antes de poderem ser selecionados."
-    },
     "unsaved": {
       "title": "Texto não guardado",
       "explain": "Este texto perder-se-á se continuar. Copie-o se ainda precisar dele.",

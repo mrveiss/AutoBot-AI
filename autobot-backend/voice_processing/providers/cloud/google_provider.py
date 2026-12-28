@@ -59,6 +59,8 @@ class GoogleSpeechProvider(CloudSpeechProvider):
 
     # Google uses a service-account JSON, not a simple API key: the vault holds the JSON text.
     _api_key_env = "GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON"  # pragma: allowlist secret  # nosec B105
+    #: The synchronous ``recognize`` call takes at most about a minute of audio (and 10 MB), as documented.
+    max_audio_seconds = 60
 
     def _usable(self, key: Optional[str]) -> bool:
         """True only when the google lib is present AND *key* is a service-account JSON object (never logs it)."""

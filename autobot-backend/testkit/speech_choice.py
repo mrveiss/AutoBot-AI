@@ -1,0 +1,17 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Tests recognise speech on this host unless they say otherwise; a real install starts not configured (#24187)."""
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def local_speech_recognition(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSCRIBER_ASR_PROVIDER", "none")
+    # A speech provider asks Redis whether a key changed before it resolves one; CI has no Redis.
+    monkeypatch.setattr("services.provider_key_generation.rehydrate_if_changed", lambda: None)
+    # One test's take-over is not the next one's.
+    record = tmp_path / "speech_recognition.taken_over"
+    monkeypatch.setattr("voice_processing.providers.selection._record_path", lambda: record)

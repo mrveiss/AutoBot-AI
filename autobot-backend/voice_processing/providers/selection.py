@@ -5,26 +5,41 @@
 """
 Active cloud ASR provider selection (Issue #10147).
 
-The choice is kept in the settings file the backend and the Celery worker both read, under
-``transcriber.asr_provider``. TRANSCRIBER_ASR_PROVIDER is only the default until a choice has been saved;
-a saved "none" wins over it (#18233). It is read from disk on every call, so a change in one process holds
-in every other at once; a file that cannot be read means nothing is chosen.
+The choice is kept in its own file beside the settings files, which the backend and the Celery worker both
+read, and only this module writes it: the general settings routes do not reach it (#24187). Nothing saved or
+"unconfigured" means speech recognition is not configured, "none" means the engines on this server, and anything
+else names one external provider. TRANSCRIBER_ASR_PROVIDER is only the default until a choice has been saved; a
+saved value wins over it (#18233). It is read from disk on every call, so a change in one process holds in every
+other at once; a file that cannot be read means not configured.
 """
 
 import os
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.logging_manager import get_logger
 from voice_processing.providers.cloud.assemblyai_provider import AssemblyAIProvider
 from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
 from voice_processing.providers.cloud.google_provider import GoogleSpeechProvider
 from voice_processing.providers.lv.tilde_provider import TildeProvider
-from voice_processing.saved_choice import SavedChoiceUnreadable, read_choice, write_choice
+from voice_processing.saved_choice import SavedChoiceUnreadable, read_choice, read_choice_file, write_choice_file
 
 logger = get_logger(__name__)
 
-_SETTING = "transcriber.asr_provider"
+#: The one place the choice is read from. ``asr_provider`` in it is null while nothing was ever chosen.
+_CHOICE_FILE = "speech_recognition.json"
+#: The key in that file.
+_KEY = "asr_provider"
+#: Where the choice was kept before: a value in the general settings, read once to take it over.
+_EARLIER_SETTING = "transcriber.asr_provider"
+#: Kept with the data, not the settings: the earlier choice has been taken over, which happens once.
+_TAKEN_OVER_FILE = "speech_recognition.taken_over"
 _NONE = "none"
+_UNSET = "unconfigured"
+_UNREADABLE = "unreadable"
+#: The choice that means the engines on this server; anything else but None names an external provider.
+LOCAL = "local"
 
 #: External engines that are not cloud-credential providers but need the same choice (#18233).
 _OTHER_EXTERNAL = ("tilde", "generic")
@@ -42,30 +57,118 @@ def _env_selected() -> Optional[str]:
     return raw or None
 
 
+def _choice_path() -> Path:
+    from config import config_manager
+
+    return Path(config_manager.config_dir) / _CHOICE_FILE
+
+
+def _record_path() -> Path:
+    from autobot_shared.ssot_config import config
+
+    return config.path.data_path / _TAKEN_OVER_FILE
+
+
+def _record_take_over() -> None:
+    """Called once the choice file is written. A record that cannot be written is logged: the choice applies."""
+    try:
+        record = _record_path()
+        if not record.exists():
+            record.parent.mkdir(parents=True, exist_ok=True)
+            write_atomically(record, "taken over\n")
+    except OSError as exc:
+        logger.error(
+            "The take-over record could not be written; the saved choice applies and the next start writes it: %s", exc
+        )
+
+
+#: Set when an earlier choice could not be taken over: nothing is chosen until a start-up or a save succeeds.
+_take_over_failed = False
+
+
+def take_over_earlier_choice() -> None:
+    """Once per installation: move a choice saved in the general settings into the choice file. BLOCKING.
+
+    A choice written there by hand counts. That this has happened is recorded beside the data, so a choice file
+    that goes missing later reads as not configured. A settings file that cannot be read records nothing, and
+    the next start tries again. The general settings are left as they are.
+    """
+    global _take_over_failed
+    path = _choice_path()
+    earlier = None
+    try:
+        with exclusive_file_lock(path):  # every process starting at once waits here
+            if not path.exists():
+                if _record_path().exists():
+                    return
+                earlier = read_choice(_EARLIER_SETTING) or None  # an empty value chose nothing
+                write_choice_file(path, _KEY, earlier)
+            _record_take_over()  # after the choice file: stopping in between loses nothing
+    except (OSError, SavedChoiceUnreadable) as exc:
+        if not _take_over_failed:  # every read tries again until it works; it is said once per process
+            logger.error("An earlier speech choice was not written to the choice file; nothing is chosen: %s", exc)
+        _take_over_failed = True
+        return
+    _take_over_failed = False
+    if earlier is not None:
+        logger.warning(
+            "Speech provider choice %r was taken over from the general settings. It is now changed on the SLM "
+            "page only; transcriber.asr_provider in the settings files is no longer read",
+            earlier,
+        )
+
+
 def _stored() -> Optional[str]:
     """The saved choice, ``"none"`` included; None when nothing was ever saved. BLOCKING file read.
 
     Read from disk, never from the process's cached copy: audio may leave only while the user's choice of
-    that provider stands (#18233). A read that fails counts as ``"none"``.
+    that provider stands (#18233). A file that is missing or cannot be read chooses nothing.
     """
     try:
-        return read_choice(_SETTING)
-    except SavedChoiceUnreadable as exc:
-        logger.error("The saved speech provider choice could not be read; treating it as none: %s", exc)
-        return _NONE
+        path = _choice_path()
+        if not path.exists():  # a process that reads before registering the providers
+            take_over_earlier_choice()
+        return read_choice_file(path, _KEY)
+    except FileNotFoundError:
+        return _UNREADABLE if _take_over_failed else _UNSET
+    except (OSError, SavedChoiceUnreadable) as exc:
+        logger.error("The saved speech provider choice could not be read; treating it as not configured: %s", exc)
+        return _UNREADABLE
 
 
 def _store(value: str) -> None:
-    """Save the choice where every process reads it. BLOCKING."""
-    write_choice(_SETTING, value)
+    """Save *value* as the choice, for every process at once. BLOCKING."""
+    path = _choice_path()
+    with exclusive_file_lock(path):
+        write_choice_file(path, _KEY, value)
+        _record_take_over()  # a saved choice is never replaced by an earlier one
 
 
 def get_active_asr_provider_id() -> Optional[str]:
-    """The provider the user has chosen: the saved choice, else TRANSCRIBER_ASR_PROVIDER, else None."""
+    """The external provider the user has chosen, or None. BLOCKING."""
+    choice = recognition_choice()
+    return None if choice == LOCAL else choice
+
+
+def recognition_choice() -> Optional[str]:
+    """What was chosen for speech recognition: None (not configured), ``LOCAL`` or a provider id. BLOCKING.
+
+    The saved choice, else TRANSCRIBER_ASR_PROVIDER.
+    """
     saved = _stored()
-    if saved:
-        return None if saved == _NONE else saved
-    return _env_selected()
+    chosen = saved or _env_selected()
+    if chosen in (_NONE, LOCAL):
+        return LOCAL
+    return None if chosen in (_UNSET, _UNREADABLE) else chosen
+
+
+def set_recognition_choice(choice: Optional[str]) -> None:
+    """Save *choice* for every process: None (not configured), ``LOCAL`` or a provider id. BLOCKING."""
+    if choice is None:
+        _store(_UNSET)
+        logger.info("Speech recognition is now not configured")
+        return
+    set_active_asr_provider(None if choice == LOCAL else choice)
 
 
 def set_active_asr_provider(provider_id: Optional[str]) -> None:
