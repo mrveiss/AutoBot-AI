@@ -24,7 +24,7 @@ aliases:
 | --- | --- |
 | [DOCKER_ARCHITECTURE](DOCKER_ARCHITECTURE.md) | Docker architecture |
 | [DOCKER_INFRASTRUCTURE_MODERNIZATION](DOCKER_INFRASTRUCTURE_MODERNIZATION.md) | Infrastructure modernization |
-| [DOCKER_MIGRATION_NOTES](DOCKER_MIGRATION_NOTES.md) | Migration notes |
+| [DOCKER_MIGRATION_NOTES](DOCKER_MIGRATION_NOTES.md) | Migration plan of 2025-08 (superseded) |
 
 ## CI/CD & Operations
 

@@ -1,0 +1,101 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Our own MCP servers start with the installed SDK and answer its client (#24177).
+
+Both registered their handlers in a way the SDK dropped in version 2. No test loaded them, so nobody saw it.
+"""
+
+import importlib.util
+from unittest.mock import AsyncMock, MagicMock
+
+import httpx
+import pytest
+from mcp import Client
+from mcp.types import TextContent
+
+from autobot_shared.paths import project_root
+
+_MCP = project_root() / "autobot-infrastructure" / "shared" / "mcp"
+_KNOWLEDGE = _MCP / "tools" / "knowledge-base-mcp" / "autobot_knowledge_mcp" / "server.py"
+_PROMETHEUS = _MCP / "servers" / "prometheus-mcp" / "server.py"
+
+
+def _load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def knowledge():
+    return _load(_KNOWLEDGE, "own_knowledge_mcp_24177").KnowledgeBaseMCPServer()
+
+
+@pytest.fixture
+def prometheus():
+    return _load(_PROMETHEUS, "own_prometheus_mcp_24177")
+
+
+#: ``legacy`` goes over streams with the handshake a client on standard input and output uses.
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+async def test_the_knowledge_server_lists_and_runs_its_tools(knowledge, mode):
+    knowledge._knowledge_stats = AsyncMock(return_value=[TextContent(type="text", text="12 documents")])
+    async with Client(knowledge.server, mode=mode) as client:
+        listed = {tool.name for tool in (await client.list_tools()).tools}
+        answer = await client.call_tool("knowledge_stats", {"include_details": True})
+    assert listed == {"search_knowledge", "add_knowledge", "knowledge_stats", "summarize_topic", "vector_search"}
+    assert (answer.content[0].text, answer.is_error) == ("12 documents", False)
+    knowledge._knowledge_stats.assert_awaited_once_with({"include_details": True})
+
+
+@pytest.mark.parametrize(
+    "error, said", [(httpx.ConnectError("refused"), "Failed to connect"), (ValueError("bad value"), "bad value")]
+)
+async def test_a_failed_knowledge_call_is_marked_as_failed(knowledge, error, said):
+    knowledge._search_knowledge = AsyncMock(side_effect=error)
+    async with Client(knowledge.server) as client:
+        answer = await client.call_tool("search_knowledge", {"query": "relay"})
+        unknown = await client.call_tool("no_such_tool", {})
+    assert answer.is_error and said in answer.content[0].text
+    assert unknown.is_error and "no_such_tool" in unknown.content[0].text
+
+
+async def test_a_refusal_of_the_backend_is_marked_as_failed(knowledge):
+    refusal = MagicMock(json=MagicMock(return_value={"success": False, "error": "store down"}))
+    knowledge._get_client = AsyncMock(return_value=MagicMock(post=AsyncMock(return_value=refusal)))
+    async with Client(knowledge.server) as client:
+        for tool, arguments in (
+            ("search_knowledge", {"query": "relay"}),
+            ("add_knowledge", {"content": "The relay restarts at three."}),
+            ("knowledge_stats", {}),
+            ("summarize_topic", {"topic": "relay"}),
+            ("vector_search", {"query": "relay"}),
+        ):
+            answer = await client.call_tool(tool, arguments)
+            assert answer.is_error and "store down" in answer.content[0].text, tool
+
+
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+async def test_the_prometheus_server_lists_and_runs_its_tools(prometheus, monkeypatch, mode):
+    query = AsyncMock(return_value=[TextContent(type="text", text="cpu 12 %")])
+    monkeypatch.setattr(prometheus, "query_metric", query)
+    async with Client(prometheus.app, mode=mode) as client:
+        listed = [tool.name for tool in (await client.list_tools()).tools]
+        answer = await client.call_tool("query_metric", {"query": "cpu"})
+        failed = await client.call_tool("query_metric", {})
+    assert len(listed) == len(set(listed)) == 6 and "query_metric" in listed
+    assert (answer.content[0].text, answer.is_error) == ("cpu 12 %", False)
+    assert failed.is_error and "query_metric" in failed.content[0].text
+    query.assert_awaited_once_with("cpu")
+
+
+async def test_the_prometheus_resource_can_be_read(prometheus, monkeypatch):
+    metrics = AsyncMock(return_value=[TextContent(type="text", text="all quiet")])
+    monkeypatch.setattr(prometheus, "get_system_metrics", metrics)
+    async with Client(prometheus.app) as client:
+        (resource,) = (await client.list_resources()).resources
+        read = await client.read_resource(str(resource.uri))
+    assert read.contents[0].text == "all quiet"

@@ -17,10 +17,20 @@ from pathlib import Path
 from typing import Any, List
 
 import aiohttp
-
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
-from mcp.types import Resource, TextContent, Tool
+from mcp.types import (
+    CallToolRequestParams,
+    CallToolResult,
+    ListResourcesResult,
+    ListToolsResult,
+    ReadResourceRequestParams,
+    ReadResourceResult,
+    Resource,
+    TextContent,
+    TextResourceContents,
+    Tool,
+)
 
 # The instant and range queries are the canonical client's (#18964); `autobot_shared` is the repo-root package.
 _REPO_ROOT = Path(__file__).resolve().parents[5]
@@ -35,8 +45,6 @@ PROMETHEUS_URL = os.getenv("AUTOBOT_PROMETHEUS_URL", "") or NetworkConstants.PRO
 
 _query_instant = partial(query_instant, base_url=PROMETHEUS_URL)
 _query_range_series = partial(query_range_series, base_url=PROMETHEUS_URL)
-
-app = Server("prometheus-mcp")
 
 # Tool definitions extracted as module-level constant (#639)
 _PROMQL_QUERY_SCHEMA = {
@@ -93,8 +101,7 @@ _FILTER_SCHEMA = {
 _EMPTY_SCHEMA = {"type": "object", "properties": {}}
 
 
-@app.list_tools()
-async def list_tools() -> List[Tool]:
+def _tools() -> List[Tool]:
     """List available Prometheus query tools."""
     return [
         Tool(
@@ -130,9 +137,8 @@ async def list_tools() -> List[Tool]:
     ]
 
 
-@app.call_tool()
-async def call_tool(name: str, arguments: Any) -> List[TextContent]:
-    """Handle tool calls."""
+async def _dispatch_tool_call(name: str, arguments: dict[str, Any]) -> List[TextContent]:
+    """Run the tool called *name*."""
 
     if name == "query_metric":
         return await query_metric(arguments["query"])
@@ -156,7 +162,7 @@ async def call_tool(name: str, arguments: Any) -> List[TextContent]:
         return await list_available_metrics(filter_pattern)
 
     else:
-        return [TextContent(type="text", text=f"Unknown tool: {name}")]
+        raise ValueError(f"Unknown tool: {name}")
 
 
 async def query_metric(query: str) -> List[TextContent]:
@@ -395,11 +401,10 @@ async def list_available_metrics(filter_pattern: str) -> List[TextContent]:
                 return [TextContent(type="text", text=output)]
 
     except Exception as e:
-        return [TextContent(type="text", text=f"Error fetching metrics: {str(e)}")]
+        raise RuntimeError(f"Error fetching metrics: {e}") from e
 
 
-@app.list_resources()
-async def list_resources() -> List[Resource]:
+def _resources() -> List[Resource]:
     """List available resources."""
     return [
         Resource(
@@ -411,14 +416,48 @@ async def list_resources() -> List[Resource]:
     ]
 
 
-@app.read_resource()
-async def read_resource(uri: str) -> str:
-    """Read resource content."""
+async def _resource_text(uri: str) -> str:
+    """The content of the resource at *uri*."""
     if uri == "prometheus://current_metrics":
         result = await get_system_metrics()
         return result[0].text
 
-    return f"Unknown resource: {uri}"
+    raise ValueError(f"Unknown resource: {uri}")
+
+
+async def _on_list_tools(_context: Any, _params: Any) -> ListToolsResult:
+    """Answer ``tools/list``."""
+    return ListToolsResult(tools=_tools())
+
+
+async def _on_call_tool(_context: Any, params: CallToolRequestParams) -> CallToolResult:
+    """Answer ``tools/call``; a failure is marked as one, so the client need not read it out of the text."""
+    try:
+        return CallToolResult(content=await _dispatch_tool_call(params.name, params.arguments or {}))
+    except Exception as e:
+        text = f"Error executing {params.name}: {type(e).__name__}: {e}"
+        return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
+
+
+async def _on_list_resources(_context: Any, _params: Any) -> ListResourcesResult:
+    """Answer ``resources/list``."""
+    return ListResourcesResult(resources=_resources())
+
+
+async def _on_read_resource(_context: Any, params: ReadResourceRequestParams) -> ReadResourceResult:
+    """Answer ``resources/read``."""
+    uri = str(params.uri)
+    text = await _resource_text(uri)
+    return ReadResourceResult(contents=[TextResourceContents(uri=uri, mimeType="text/plain", text=text)])
+
+
+app = Server(
+    "prometheus-mcp",
+    on_list_tools=_on_list_tools,
+    on_call_tool=_on_call_tool,
+    on_list_resources=_on_list_resources,
+    on_read_resource=_on_read_resource,
+)
 
 
 async def main():
