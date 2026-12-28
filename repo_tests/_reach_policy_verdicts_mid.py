@@ -320,4 +320,9 @@ MID: dict[str, tuple[str, str, str]] = {
         "Every tracked .py file, so a blocking sleep in a coroutine anywhere is seen (#21527); files are added "
         "in every PR, so an exact floor would fail any new file.",
     ),
+    "file-type-sites-23845": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test source is a subset of tracked .py under its two roots; the test-file share drifts.",
+    ),
 }

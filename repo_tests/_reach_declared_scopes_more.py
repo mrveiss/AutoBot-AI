@@ -25,6 +25,7 @@ MORE_DECLARED_SCOPES = {
         "scripts",
         "tools",
     ),
+    "file-type-sites-23845": ("autobot-backend", "autobot_shared"),
     "kb-destructive-paths": (
         ".claude",
         ".github",
