@@ -129,3 +129,25 @@ async def test_the_claim_classifier_reads_as_its_principal():
     assert [r["content"] for r in await read("claim")] == ["system"]
     assert [r["content"] for r in await read("claim", kb_principal(_B))] == ["system"]
     assert [r["content"] for r in await read("claim", kb_principal(_A))] == ["private", "system"]
+
+
+@pytest.mark.asyncio
+async def test_a_claim_is_read_afresh_after_the_access_epoch_changes(monkeypatch):
+    """A reading made before a change of access is not served after it."""
+    stored, epoch, kb = {}, AsyncMock(), SimpleNamespace(search=AsyncMock(return_value=[]))
+    monkeypatch.setattr("services.claim_classifier.trusted_acl_epoch", epoch)
+    classifier = ClaimClassifier(kb)
+    classifier._initialized = True
+    classifier._redis_client = SimpleNamespace(
+        get=AsyncMock(side_effect=stored.get),
+        setex=AsyncMock(side_effect=lambda key, _ttl, text: stored.update({key: text})),
+    )
+
+    reads = []
+    for value in ("e1", "e1", "e2", None, None):
+        epoch.return_value = value
+        await classifier.classify("The service is running")
+        reads.append(kb.search.await_count)
+
+    assert reads == [1, 1, 2, 3, 4]  # with no trusted epoch nothing is served from the cache or stored
+    assert len(stored) == 2

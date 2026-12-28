@@ -37,7 +37,7 @@ def _fact_client() -> MagicMock:
 
 
 def _kb(store: dict) -> MagicMock:
-    kb = MagicMock()
+    kb = MagicMock(embedding_dimensions=3)
     kb.ownership_manager = KnowledgeOwnership(redis_client=_fact_client())
     kb.redis_client.get = MagicMock(side_effect=store.get)
     kb.redis_client.setex = MagicMock(side_effect=lambda key, _ttl, value: store.__setitem__(key, value))
@@ -75,6 +75,17 @@ async def test_a_cached_status_of_one_reader_is_not_served_to_another():
                 assert set(answer["statuses"]) == set(asked)
                 assert answer["summary"]["total_checked"] == len(asked)
                 assert answer["summary"]["vectorized"] == sum(fact_id in facts for fact_id in asked)
+
+
+@pytest.mark.asyncio
+async def test_a_cached_status_without_dimensions_does_not_answer_a_request_for_them():
+    store: dict = {}
+    with _vectorization(store) as mod:
+        for dimensions in (False, True):
+            body = {"fact_ids": ["f1"], "include_dimensions": dimensions}
+            answer = await mod.check_vectorization_status_batch(body, MagicMock(), U1)
+            assert answer["cached"] is False
+            assert ("dimensions" in answer["statuses"]["f1"]) is dimensions
 
 
 @pytest.mark.asyncio

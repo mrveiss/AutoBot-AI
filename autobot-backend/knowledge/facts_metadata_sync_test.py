@@ -138,16 +138,20 @@ async def test_a_failed_write_of_any_field_search_filters_on_is_reported(key):
 
 
 @pytest.mark.asyncio
-async def test_rows_that_only_name_the_fact_as_a_document_count_as_not_written():
+@pytest.mark.parametrize("proven", [[], ["fact-1"]], ids=["alone", "beside the fact's own row"])
+async def test_rows_that_only_name_the_fact_as_a_document_count_as_not_written(proven):
     kb = _KB({"visibility": "system"})
-    found = {"ids": ["uuid-1"], "metadatas": [{"document_id": "fact-1"}]}
+    named = {"ids": ["uuid-1"], "metadatas": [{"document_id": "fact-1"}]}
+    own = {"ids": proven, "metadatas": [{"fact_id": "fact-1"} for _ in proven]}
     kb.vector_store._collection.get.side_effect = lambda ids=None, where=None, include=None: (
-        found if where and "$or" in where else {"ids": [], "metadatas": []}
+        named if where and "$or" in where else own
     )
 
     result = await kb.update_fact("fact-1", metadata={"visibility": "private"})
 
     assert result["status"] == "error" and result["search_stale"]
+    assert "save the text of the fact again" in result["message"]
+    assert kb.vector_store._collection.update.call_args.kwargs["ids"] == ["fact-1"]
 
 
 @pytest.mark.asyncio

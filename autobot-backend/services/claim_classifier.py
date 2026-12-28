@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Set
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.redis_client import get_async_redis_client
 from constants.ttl_constants import TTL_7_DAYS
+from knowledge.acl_epoch import principal_scope_key, trusted_acl_epoch
 from knowledge.search_filters import SYSTEM_SCOPE, KbPrincipal, filter_for_principal
 
 from .knowledge_grounding_models import (
@@ -188,7 +189,7 @@ class ClaimClassifier:
         await self._ensure_initialized()
 
         # Check cache first. Only the no-user reading is cached: a user's sources are read afresh.
-        cache_key = self._make_cache_key(claim) if principal is SYSTEM_SCOPE else None
+        cache_key = await self._reading_cache_key(claim, principal)
         cached = await self._get_from_cache(cache_key) if cache_key else None
         if cached:
             logger.debug(f"Cache hit for claim: {claim[:50]}...")
@@ -447,13 +448,20 @@ class ClaimClassifier:
     # Private Methods - Caching
     # =========================================================================
 
-    def _make_cache_key(self, claim: str) -> str:
-        """Generate cache key for a claim."""
+    async def _reading_cache_key(self, claim: str, principal: KbPrincipal) -> str | None:
+        """The cache key of a no-user reading at the current access epoch; ``None``: do not cache (#16654)."""
+        if principal is not SYSTEM_SCOPE:
+            return None
+        epoch = await trusted_acl_epoch()
+        return None if epoch is None else self._make_cache_key(claim, principal_scope_key(principal, epoch))
+
+    def _make_cache_key(self, claim: str, scope: str) -> str:
+        """Generate cache key for a claim read in *scope*."""
         # Use claim hash for consistent key generation
         import hashlib
 
         claim_hash = hashlib.sha256(claim.encode()).hexdigest()
-        return f"claim:classification:{claim_hash}"
+        return f"claim:classification:{scope}:{claim_hash}"
 
     async def _get_from_cache(self, cache_key: str) -> Claim | None:
         """Retrieve classification from Redis cache."""
