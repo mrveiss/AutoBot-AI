@@ -1,238 +1,263 @@
 # LLM Interface Migration Guide
 
-> **Note (2026-01-31):** This guide has been updated after the Issue #738 code consolidation.
-> The files `llm_interface_unified.py` and `unified_llm_interface.py` have been **deleted** as orphaned code.
-> The canonical LLM interface is now `src/llm_interface.py` (facade) + `autobot-backend/llm_interface_pkg/` (implementation).
+All inference goes through one service, `LLMService` in
+`autobot-backend/services/llm_service.py`. Code that was written against the
+older facade interface, removed in #3185, moves to it.
 
-## Overview
+## Architecture
 
-The AutoBot LLM interface provides consistent API access to all LLM providers through a facade pattern:
+| Part | Where | What it does |
+|------|-------|--------------|
+| `LLMService` | `services/llm_service.py` | The entry point: task defaults, routing, cache, budget gate, usage records |
+| `ProviderRegistry` | `llm_shared/provider_registry.py` | The registered providers, selection order and health checks |
+| `BaseProvider` | `llm_shared/base_provider.py` | Base class of the providers in `llm_shared/providers/` |
+| `LLMRequest`, `LLMResponse` | `llm_shared/models.py` | The request and reply structures |
+| `LLMType`, `ProviderType` | `llm_shared/types.py` | The task types and provider names |
 
-- **`src/llm_interface.py`** - Public facade (import from here)
-- **`autobot-backend/llm_interface_pkg/`** - Implementation package (internal)
+Paths are relative to `autobot-backend/`.
 
-## Current Architecture
+The default providers are registered by `register_default_providers` in
+`llm_shared/providers/bootstrap.py`. Ollama is always registered. The others are
+registered when their key, URL, project or model is configured.
 
-### Core Components
+## Migrating a caller
 
-1. **LLMInterface**: Main interface class (facade)
-2. **LLMProvider**: Abstract base class for all providers
-3. **Provider Implementations**:
-   - `OllamaProvider`
-   - `OpenAIProvider`
-   - `MockHandler` (for testing)
-   - (Extensible for additional providers)
-
-### Standardized Data Structures
-
-```python
-@dataclass
-class LLMRequest:
-    messages: List[Dict[str, str]]
-    llm_type: LLMType = LLMType.GENERAL
-    provider: Optional[ProviderType] = None
-    model_name: Optional[str] = None
-    temperature: float = 0.7
-    max_tokens: Optional[int] = None
-    # ... additional parameters
-
-@dataclass
-class LLMResponse:
-    content: str
-    provider: ProviderType
-    model: str
-    usage: Dict[str, int] = field(default_factory=dict)
-    finish_reason: str = "stop"
-    response_time: float = 0.0
-    # ... additional metadata
-```
-
-## Usage
-
-### Recommended Pattern (Current)
+1. Get the shared service with `get_llm_service()`. Do not build a second one.
+2. Call `chat()` for a whole reply, or `stream()` for text chunks.
+3. Pass an `LLMType` member as `llm_type`.
+4. Read `response.content`, and check `response.error`: `chat()` reports provider
+   failures there.
 
 ```python
-from src.llm_interface import get_llm_interface
+from llm_shared.types import LLMType
+from services.llm_service import get_llm_service
 
-llm = get_llm_interface()
-response = await llm.chat_completion(messages, llm_type="task")
-content = response.content  # Direct access to content
+service = get_llm_service()
+response = await service.chat(messages, llm_type=LLMType.TASK)
+if response.error:
+    raise RuntimeError(response.error)
+text = response.content
 ```
 
-### Alternative Import
+Streaming raises instead: `RuntimeError` when no provider can serve the request,
+and the provider's own exception when a stream fails.
 
 ```python
-from src.llm_interface import LLMInterface
-
-llm = LLMInterface()
-response = await llm.chat_completion(messages, llm_type="orchestrator")
+async for chunk in service.stream(messages, llm_type=LLMType.CHAT):
+    ...
 ```
 
-### For Testing Code
+To choose a provider or model, pass `provider_name` or `model_name`. Take the
+model from a setting or a constant, never a literal:
 
 ```python
-from src.llm_interface import get_llm_interface
-import config_manager
+from autobot_shared.ssot_hosted_models import hosted_default_model
 
-# Enable mock provider for testing
-config_manager.set_nested("llm.mock.enabled", True)
-config_manager.set_nested("llm.ollama.enabled", False)
-config_manager.set_nested("llm.openai.enabled", False)
-
-llm = get_llm_interface()
-# Mock provider will be used automatically
+response = await service.chat(
+    messages,
+    provider_name="openai",
+    model_name=hosted_default_model("openai"),
+)
 ```
 
-## Configuration
+For a reply that must match a JSON Schema, use `extract` in
+`llm_shared/structured_ops.py`. It validates the reply, retries, and raises
+`ExtractionError` when no attempt passes.
 
-### Centralized LLM Configuration
+## API reference
 
-```yaml
-# Centralized LLM configuration
-llm:
-  ollama:
-    enabled: true
-    base_url: "http://localhost:11434"
-    default_model: "qwen3.5:9b"
-  openai:
-    enabled: false
-    api_key: ""
-    default_model: "gpt-3.5-turbo"
-  mock:
-    enabled: true  # For testing
-```
-
-## API Reference
-
-### Main Methods
-
-#### chat_completion()
+`LLMService.chat` and `LLMService.stream` take the same arguments, except that
+`use_cache` belongs to `chat` only:
 
 ```python
-async def chat_completion(
-    messages: List[Dict[str, str]],
-    llm_type: Union[str, LLMType] = LLMType.GENERAL,
-    provider: Optional[Union[str, ProviderType]] = None,
-    model_name: Optional[str] = None,
-    **kwargs
+async def chat(
+    messages,
+    *,
+    conversation_id=None,
+    provider_name=None,
+    model_name=None,
+    llm_type=None,
+    temperature=None,
+    max_tokens=None,
+    timeout=60,  # stream() has its own default
+    use_cache=True,
+    **kwargs,  # further LLMRequest fields
 ) -> LLMResponse
 ```
 
-#### Legacy Compatibility Methods
+| Method | Returns or does |
+|--------|-----------------|
+| `list_providers()` | Registered providers and whether each is available (async) |
+| `list_models(provider_name=None)` | `{provider: [model, ...]}` (async) |
+| `get_all_provider_status()` | Availability, active flag and error for each provider (async) |
+| `is_provider_healthy(provider_name)` | `(healthy, error)` (async) |
+| `get_stats()` | Request and error counts, registry statistics |
+| `get_metrics()` | Cache, provider and routing metrics |
+| `set_conversation_provider(conversation_id, provider_name)` | Pins a provider for one conversation |
+| `clear_conversation_provider(conversation_id)` | Removes the pin |
+| `switch_provider(provider, model="", validate=False)` | Moves default requests to a provider until cleared (async) |
+| `clear_provider_switch()` | Returns default requests to normal selection (async) |
+| `get_active_provider()` | What serves a default request now (async) |
 
-```python
-# For backward compatibility
-async def generate_response(prompt: str, llm_type: str = "task", **kwargs) -> str
-async def safe_query(prompt: str, **kwargs) -> Dict[str, Any]
-```
+## LLM types
 
-#### Provider Management
+A caller's `temperature` or `max_tokens` wins. Otherwise the type sets them, in
+`task_type_defaults` (`services/llm_task_defaults.py`).
 
-```python
-def get_provider_stats() -> Dict[str, Any]
-async def get_available_models(provider: Optional[ProviderType] = None) -> Dict[str, List[str]]
-async def health_check() -> Dict[str, Any]
-```
+| `LLMType` | Default temperature |
+|-----------|---------------------|
+| `ORCHESTRATOR` | 0.3 |
+| `TASK` | 0.5 |
+| `CHAT` | `config.llm_temperature` |
+| `RAG` | 0.2 |
+| `ANALYSIS` | 0.4 |
+| `CLASSIFICATION` | 0.1 |
+| `EXTRACTION` | 0.1 |
+| `GENERAL` (used when none is given) | `config.llm_temperature` |
 
-## LLM Types
+## Provider selection
 
-The interface supports different LLM usage contexts:
+A provider switch set with `switch_provider` decides first for requests that
+name no provider. It does not apply to a conversation pinned to a provider, or a
+run that brought its own provider credentials.
 
-- `LLMType.ORCHESTRATOR`: For orchestration tasks (temperature: 0.3)
-- `LLMType.TASK`: For specific task execution (temperature: 0.5)
-- `LLMType.CHAT`: For conversational interactions (temperature: 0.7)
-- `LLMType.RAG`: For retrieval-augmented generation (temperature: 0.2)
-- `LLMType.EXTRACTION`: For data extraction tasks (temperature: 0.1, structured output)
-- `LLMType.CLASSIFICATION`: For classification tasks
-- `LLMType.ANALYSIS`: For analysis tasks
-- `LLMType.GENERAL`: Default type
+Otherwise `ProviderRegistry.get_provider_for_request` tries, in order:
 
-Each type has optimized defaults for temperature, max_tokens, and other parameters.
+1. The `provider_name` of the request.
+2. The provider pinned to the conversation.
+3. The organisation's preference, when the caller passes `org_id` to the registry.
+4. The configured order, `AUTOBOT_LLM_PROVIDER_ORDER` (`ollama,*` when unset).
+5. Any other registered provider the order permits.
 
-## Provider Priority and Fallback
+A provider that fails its health check, or whose circuit breaker is open, is
+passed over. The choice made in the Settings panel is read by
+`resolve_active_llm` (`config/model_config.py`); the selection above does not
+call it.
 
-The interface implements intelligent provider selection:
+### Fallback on rate limits
 
-1. **Explicit Provider**: If specified, use that provider only
-2. **Type-Based Preferences**: Each LLM type has preferred providers
-3. **Automatic Fallback**: If preferred provider fails, fallback to others
-4. **Health Checking**: Providers checked for availability before use
+When a provider answers with a rate limit or an exhausted quota, the service
+tries the model's fallback chain (`llm_shared/fallback_chain.py`). Chains are set
+with `AUTOBOT_FALLBACK_CHAINS` or `AUTOBOT_FALLBACK_CHAIN_<MODEL>`. Any other
+error is returned to the caller.
 
-Example provider priority for different types:
+## Configuration
 
-```python
-LLMType.ORCHESTRATOR: [OLLAMA, OPENAI, MOCK]
-LLMType.CHAT: [OPENAI, OLLAMA, MOCK]
-LLMType.RAG: [OLLAMA, OPENAI, MOCK]
-```
+Settings are read from the environment through `config`
+(`autobot_shared/ssot_config.py`). Provider keys are read from the secrets vault
+first. The environment is the fallback for a key the vault does not hold.
 
-## Error Handling and Monitoring
+| Setting | Meaning |
+|---------|---------|
+| `AUTOBOT_DEFAULT_LLM_MODEL` | `config.default_llm_model` |
+| `AUTOBOT_OLLAMA_ENDPOINT` | Where Ollama is |
+| `AUTOBOT_LLM_TEMPERATURE`, `AUTOBOT_LLM_TOP_P` | Sampling defaults |
+| `AUTOBOT_LLM_PROVIDER_ORDER` | Fallback order of providers |
+| `AUTOBOT_LLM_RESPONSE_CACHE` | Turns the response cache on or off |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | Register those providers |
+| `CUSTOM_OPENAI_BASE_URL` | Registers an OpenAI-compatible endpoint |
+| `VLLM_MODEL` | Registers vLLM |
 
-### Enhanced Error Handling
+## Errors and monitoring
 
-- **Circuit Breaker**: Automatic provider isolation on failures
-- **Retry Logic**: Configurable retry attempts with exponential backoff
-- **Graceful Degradation**: Fallback to available providers
-- **Structured Error Responses**: Consistent error format across providers
+- Each provider has a circuit breaker, so a failing provider fails fast.
+- A rate-limited `chat()` call is retried with backoff.
+- Each provider caps its non-streaming requests in flight.
+- `chat()` reports a provider's failure in `LLMResponse.error`.
+- Token usage is recorded for cost tracking, and a spending limit can refuse a
+  request before it is sent.
+- `get_stats`, `get_metrics` and `get_all_provider_status` show what is
+  happening.
 
-### Comprehensive Monitoring
+## Adding a provider
 
-- **Request Statistics**: Success/failure rates per provider
-- **Performance Metrics**: Response times and usage tracking
-- **Health Monitoring**: Real-time provider availability
-- **Usage Analytics**: Token usage and cost tracking
-
-## Files Structure
-
-### Current (After Issue #738 Consolidation)
-
-- `src/llm_interface.py` - Public facade (61 lines)
-- `autobot-backend/llm_interface_pkg/` - Implementation package (~1000 lines)
-  - `__init__.py` - Package exports
-  - `providers/` - Provider implementations
-  - `types.py` - Type definitions
-
-### Removed Files (Issue #738)
-
-- ~~`src/llm_interface_unified.py`~~ - DELETED (orphaned)
-- ~~`src/unified_llm_interface.py`~~ - DELETED (orphaned)
+Subclass `BaseProvider`, set `provider_name`, and implement
+`_chat_completion_impl`, `stream_completion`, `is_available` and `list_models`.
+Return errors in `LLMResponse.error`. Register it in
+`register_default_providers`. Callers do not change.
 
 ## Testing
 
-### Running Tests
+No test needs a running model. Pick by what the test is about.
 
-```bash
-pytest tests/unit/test_llm_interface.py -v
+### Testing code that calls the service
+
+Give the code a stand-in whose `chat` returns an `LLMResponse`. Functions such as
+`extract` take it as `llm_service=`.
+
+```python
+from unittest.mock import AsyncMock, MagicMock
+
+from llm_shared.models import LLMResponse
+from llm_shared.structured_ops import extract
+
+llm = MagicMock()
+llm.chat = AsyncMock(return_value=LLMResponse(content='{"facts": []}'))
+
+result = await extract("Some text", {"type": "object"}, llm_service=llm)
 ```
 
-## Benefits
+For code that calls `get_llm_service()` itself, patch
+`services.llm_service.get_llm_service` to return the stand-in. A module that
+imported the name at the top must be patched where it uses it.
 
-### For Developers
+`MockLLMInterface`, in
+`autobot-infrastructure/shared/tests/mock_llm_interface.py`, is a ready stand-in
+for fact extraction. Tests in that folder import it directly:
 
-- **Single API**: One consistent interface for all LLM operations
-- **Better Testing**: Unified mock provider for all test scenarios
-- **Easier Configuration**: Centralized configuration management
-- **Enhanced Debugging**: Comprehensive logging and monitoring
+```python
+from llm_shared.structured_ops import extract
+from mock_llm_interface import MockLLMInterface
 
-### For System Performance
+schema = {"type": "object", "required": ["facts"]}
+result = await extract("AutoBot uses Redis", schema, llm_service=MockLLMInterface())
+```
 
-- **Intelligent Routing**: Automatic provider selection based on availability and performance
-- **Fault Tolerance**: Graceful handling of provider failures with automatic fallback
-- **Resource Management**: Connection pooling and concurrent request limiting
-- **Cost Optimization**: Usage tracking and provider cost optimization
+### Testing the service with a mock provider
 
-### For Maintenance
+To run the real routing and task defaults, register a mock provider on a registry
+of your own. A service over its own registry also keeps its own provider switch.
 
-- **Reduced Complexity**: Single codebase instead of multiple implementations
-- **Easier Updates**: Provider updates isolated from interface changes
-- **Better Documentation**: Centralized documentation and examples
-- **Extensibility**: Easy addition of new providers without interface changes
+```python
+from llm_shared.base_provider import BaseProvider
+from llm_shared.models import LLMResponse
+from llm_shared.provider_registry import ProviderRegistry
+from testkit.real_llm_service import load_real_llm_service
 
-## Support
 
-For questions or issues:
+class MockProvider(BaseProvider):
+    provider_name = "mock"
 
-- Check logs for detailed error messages
-- Use health_check() method to verify provider status
-- Review provider statistics with get_provider_stats()
-- Enable debug logging for detailed troubleshooting
+    async def _chat_completion_impl(self, request):
+        return LLMResponse(content="mock reply", provider=self.provider_name)
+
+    async def stream_completion(self, request):
+        yield "mock reply"
+
+    async def is_available(self):
+        return True
+
+    async def list_models(self):
+        return []
+
+
+registry = ProviderRegistry()
+registry.register(MockProvider())
+registry.set_fallback_chain(["mock"])
+
+service = load_real_llm_service().LLMService(registry=registry)
+response = await service.chat([{"role": "user", "content": "Hello"}], use_cache=False)
+assert response.content == "mock reply"
+```
+
+The backend `conftest.py` replaces `services.llm_service` with a stub, which is
+why the example loads the real one with `load_real_llm_service`. A call through
+the service also reaches Redis-backed stores (rate limit, provider health, spend),
+so a test must stand in for Redis.
+
+## Troubleshooting
+
+- Read `response.error` and the logs.
+- Check the providers with `get_all_provider_status()`.
+- If a provider is never chosen, check that it was registered and that
+  `AUTOBOT_LLM_PROVIDER_ORDER` does not leave it out.

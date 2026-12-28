@@ -3,30 +3,24 @@
 """
 Mock LLM Interface for testing atomic facts extraction without real LLM calls.
 
-DEPRECATED: This file is deprecated in favor of the unified MockProvider in
-src.llm_interface.py. Use the unified interface for new code.
+It stands in for ``services.llm_service.LLMService``: pass an instance where a
+caller takes ``llm_service=`` or ``llm_interface=``.
 """
 
 import asyncio
 import json
 import re
+from types import SimpleNamespace
 from typing import Any, Dict, List
-
-# Import unified interface for migration
 
 
 class MockLLMInterface:
     """
     Mock LLM interface that generates realistic fact extraction responses.
 
-    DEPRECATED: Use the unified interface with mock provider instead:
-
-    # Old usage:
-    mock_llm = MockLLMInterface()
-
-    # New usage:
-    config_manager.set_nested("llm.mock.enabled", True)
-    llm = get_llm_interface()
+    ``chat()`` answers as ``LLMService.chat()`` does, with the main fields of an
+    ``LLMResponse`` (infrastructure code does not import the backend).
+    ``chat_completion()`` keeps the older dict shape.
     """
 
     def __init__(self):
@@ -239,3 +233,17 @@ class MockLLMInterface:
         response_json = json.dumps(response_data, indent=2)
 
         return {"choices": [{"message": {"content": response_json}}]}
+
+    async def chat(self, messages: List[Dict[str, str]], **kwargs) -> SimpleNamespace:
+        """``LLMService.chat``: the facts of ``chat_completion`` in the fields of an ``LLMResponse``."""
+        reply = await self.chat_completion(messages, **kwargs)
+        return SimpleNamespace(
+            content=reply["choices"][0]["message"]["content"],
+            error=None,
+            model="mock",
+            provider="mock",
+            usage={},
+            metadata={},
+            finish_reason="stop",
+            tool_calls=None,
+        )

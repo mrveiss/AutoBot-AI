@@ -1688,7 +1688,7 @@ health data from your infrastructure.
 
 ## Related Documentation
 
-- [LLM Interface Migration Guide](./LLM_Interface_Migration_Guide.md)
+- [LLM Interface Migration Guide](../migration/LLM_Interface_Migration_Guide.md)
 - [Configuration Guide](./CONFIGURATION_GUIDE.md)
 - [Agent System Guide](./AGENT_SYSTEM_GUIDE.md)
 - [Getting Started](./GETTING_STARTED_COMPLETE.md)
