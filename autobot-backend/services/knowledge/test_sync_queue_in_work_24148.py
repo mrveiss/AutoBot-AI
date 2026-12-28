@@ -23,7 +23,7 @@ from services.knowledge.sync_queue import (
     SyncReason,
     SyncStatus,
 )
-from services.knowledge.sync_queue_entry import entry_key
+from services.knowledge.sync_queue_entry import sync_entry_key
 
 
 @pytest.fixture
@@ -97,7 +97,7 @@ async def test_the_start_finds_an_entry_taken_before_its_worker_was_recorded(que
     """As earlier versions left them: status ``processing``, and no list that names the entry."""
     lost = await _taken(queue)
     await redis.zrem(in_work.IN_WORK_KEY, lost.id)
-    await redis.hdel(entry_key(lost.id), "claim")
+    await redis.hdel(sync_entry_key(lost.id), "claim")
     assert await queue.return_abandoned() == 0
     seen: list[str] = []
 
@@ -200,8 +200,8 @@ async def test_the_start_puts_a_waiting_entry_back_that_the_queue_lost(queue, re
 
 async def test_an_entry_that_cannot_be_read_counts_as_failed_and_holds_up_no_other(queue, redis) -> None:
     broken, lapsed = await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED), "lapsed"
-    await redis.hset(entry_key(broken.id), "reason", "unknown")
-    await redis.hset(entry_key(lapsed), mapping={"id": lapsed, "status": "processing", "attempts": "many"})
+    await redis.hset(sync_entry_key(broken.id), "reason", "unknown")
+    await redis.hset(sync_entry_key(lapsed), mapping={"id": lapsed, "status": "processing", "attempts": "many"})
     await redis.zadd(in_work.IN_WORK_KEY, {lapsed: time.time() - 1})
     good = await queue.enqueue_sync("b.md", SyncReason.CONTENT_CHANGED)
 
@@ -215,7 +215,7 @@ async def test_an_entry_that_cannot_be_read_counts_as_failed_and_holds_up_no_oth
 
 async def test_an_entry_at_the_head_that_cannot_be_read_does_not_stop_the_claims(queue, redis) -> None:
     broken = await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
-    await redis.hset(entry_key(broken.id), "status", "unknown")
+    await redis.hset(sync_entry_key(broken.id), "status", "unknown")
     good = await queue.enqueue_sync("b.md", SyncReason.CONTENT_CHANGED)
 
     assert await queue.claim_next_pending() is None

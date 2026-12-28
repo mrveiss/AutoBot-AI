@@ -35,9 +35,9 @@ from services.knowledge.sync_queue_entry import (
     ENTRY_KEY_PREFIX,
     SyncQueueEntry,
     SyncStatus,
-    entry_key,
     queue_score,
     readable,
+    sync_entry_key,
 )
 
 logger = get_logger(__name__)
@@ -61,7 +61,7 @@ def _hold(pipe: Any, entry: SyncQueueEntry) -> None:
     entry.status, entry.claim = SyncStatus.PROCESSING, uuid.uuid4().hex
     entry.updated_at = datetime.now(tz=timezone.utc).isoformat()
     pipe.zadd(IN_WORK_KEY, {entry.id: lease_end()})
-    pipe.hset(entry_key(entry.id), mapping=entry.to_redis_mapping())
+    pipe.hset(sync_entry_key(entry.id), mapping=entry.to_redis_mapping())
 
 
 def _set_aside(pipe: Any, entry_id: str) -> None:
@@ -77,7 +77,7 @@ async def take(redis: Any, entry_id: str) -> SyncQueueEntry | None:
     Two workers may see the same ID. Both change the entry's hash, so the second one's transaction starts
     again and finds the entry taken (#5079).
     """
-    key = entry_key(entry_id)
+    key = sync_entry_key(entry_id)
 
     async def _step(pipe: Any) -> SyncQueueEntry | None:
         raw = await pipe.hgetall(key)
@@ -99,7 +99,7 @@ async def is_held(pipe: Any, entry_id: str, claim: str | None) -> bool:
     """Whether the entry is still in work under *claim*. None, for a caller outside the worker loop, asks nothing."""
     if claim is None:
         return True
-    entry = readable(await pipe.hgetall(entry_key(entry_id)), entry_id)
+    entry = readable(await pipe.hgetall(sync_entry_key(entry_id)), entry_id)
     return entry is not None and entry.status == SyncStatus.PROCESSING and entry.claim == claim
 
 
@@ -113,7 +113,7 @@ async def extend(redis: Any, entry: SyncQueueEntry) -> bool:
             pipe.zadd(IN_WORK_KEY, {entry.id: lease_end()})
         return held
 
-    return await redis.transaction(_step, entry_key(entry.id), value_from_callable=True)
+    return await redis.transaction(_step, sync_entry_key(entry.id), value_from_callable=True)
 
 
 async def _keep(redis: Any, entry: SyncQueueEntry) -> None:
@@ -155,7 +155,7 @@ async def take_over(redis: Any, entry_id: str) -> SyncQueueEntry | None:
     time on after :func:`to_judge`, is left alone. Two lists are put right on the way: one that names an
     entry in work that is not, and a queue that does not name an entry that waits.
     """
-    key = entry_key(entry_id)
+    key = sync_entry_key(entry_id)
 
     async def _step(pipe: Any) -> SyncQueueEntry | None:
         raw = await pipe.hgetall(key)

@@ -21,7 +21,7 @@ logger = get_logger(__name__)
 ENTRY_KEY_PREFIX = "doc_sync:entry:"
 
 
-def entry_key(entry_id: str) -> str:
+def sync_entry_key(entry_id: str) -> str:
     return f"{ENTRY_KEY_PREFIX}{entry_id}"
 
 

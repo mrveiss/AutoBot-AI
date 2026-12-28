@@ -199,7 +199,7 @@ async def execute_key_removal(approval: "Approval", session: "AsyncSession") -> 
     )
 
 
-async def record_refusal(approval: "Approval", _session: "AsyncSession") -> None:
+async def record_key_removal_refusal(approval: "Approval", _session: "AsyncSession") -> None:
     """The durable audit entry of a request that ended without a yes; the entries stay as they are."""
     details = {"approval_id": str(approval.id), "decision": approval.status}
     written = await audit_log(
@@ -222,7 +222,7 @@ def register_key_removal() -> None:
         proposed_by=PROPOSED_BY,
         server_only=True,
         admin_only=True,
-        on_declined=record_refusal,
+        on_declined=record_key_removal_refusal,
     )
 
 

@@ -43,9 +43,9 @@ from services.knowledge.sync_queue_entry import (
     SyncQueueEntry,
     SyncReason,
     SyncStatus,
-    entry_key,
     queue_score,
     readable,
+    sync_entry_key,
 )
 from services.knowledge.sync_queue_in_work import FAILED_KEY as _FAILED_KEY
 from services.knowledge.sync_queue_in_work import IN_WORK_KEY as _IN_WORK_KEY
@@ -135,13 +135,13 @@ class DocumentSyncQueue:
         held_id = await pipe.get(path_key)
         if held_id is None:
             return None
-        held_key = entry_key(decode_redis_value(held_id))
+        held_key = sync_entry_key(decode_redis_value(held_id))
         await pipe.watch(held_key)
         held = readable(await pipe.hgetall(held_key), decode_redis_value(held_id))
         return held if held and held.status in (SyncStatus.PENDING, SyncStatus.PROCESSING) else None
 
     def _put(self, pipe: Any, entry: SyncQueueEntry) -> None:
-        pipe.hset(entry_key(entry.id), mapping=entry.to_redis_mapping())
+        pipe.hset(sync_entry_key(entry.id), mapping=entry.to_redis_mapping())
         pipe.zadd(_PENDING_KEY, {entry.id: queue_score(entry.reason)})
         pipe.set(self._pending_path_key(entry.document_path), entry.id)
 
@@ -156,7 +156,7 @@ class DocumentSyncQueue:
                 return False
             edited = await pipe.exists(note)
             pipe.multi()
-            pipe.hset(entry_key(entry_id), mapping=entry.to_redis_mapping())
+            pipe.hset(sync_entry_key(entry_id), mapping=entry.to_redis_mapping())
             pipe.zrem(_PENDING_KEY, entry_id)
             pipe.zrem(_IN_WORK_KEY, entry_id)
             pipe.zadd(collection, {entry_id: time.time()})
@@ -165,7 +165,9 @@ class DocumentSyncQueue:
                 self._put(pipe, SyncQueueEntry(str(uuid.uuid4()), path, SyncReason.CONTENT_CHANGED))
             return True
 
-        return _recorded(await redis.transaction(_step, note, entry_key(entry_id), value_from_callable=True), entry)
+        return _recorded(
+            await redis.transaction(_step, note, sync_entry_key(entry_id), value_from_callable=True), entry
+        )
 
     async def _to_pending(self, entry: SyncQueueEntry, claim: str | None) -> bool:
         """Put an entry that was in work back into the queue, unless *claim* is no longer in force."""
@@ -175,13 +177,13 @@ class DocumentSyncQueue:
             if not await in_work.is_held(pipe, entry.id, claim):
                 return False
             pipe.multi()
-            pipe.hset(entry_key(entry.id), mapping=entry.to_redis_mapping())
+            pipe.hset(sync_entry_key(entry.id), mapping=entry.to_redis_mapping())
             pipe.zadd(_PENDING_KEY, {entry.id: queue_score(entry.reason)})
             pipe.zrem(_IN_WORK_KEY, entry.id)
             return True
 
         redis = await self._redis()
-        return _recorded(await redis.transaction(_step, entry_key(entry.id), value_from_callable=True), entry)
+        return _recorded(await redis.transaction(_step, sync_entry_key(entry.id), value_from_callable=True), entry)
 
     async def get_next_pending(self) -> SyncQueueEntry | None:
         """Return the highest-priority pending entry without dequeuing it.
@@ -199,7 +201,7 @@ class DocumentSyncQueue:
             return None
         entry_id = ids[0]
         entry_id = decode_redis_value(entry_id)
-        raw = await redis.hgetall(entry_key(entry_id))
+        raw = await redis.hgetall(sync_entry_key(entry_id))
         if not raw:
             # Orphaned zset member; clean it up so we don't loop forever.
             await redis.zrem(_PENDING_KEY, entry_id)
@@ -242,7 +244,7 @@ class DocumentSyncQueue:
         redis = await self._redis()
         pipe = redis.pipeline()
         pipe.hset(
-            entry_key(entry_id),
+            sync_entry_key(entry_id),
             mapping={"status": SyncStatus.PROCESSING.value, "updated_at": now},
         )
         pipe.zrem(_PENDING_KEY, entry_id)
@@ -256,7 +258,7 @@ class DocumentSyncQueue:
         of the same path can be re-enqueued (#5080).
         """
         redis = await self._redis()
-        raw = await redis.hgetall(entry_key(entry_id))
+        raw = await redis.hgetall(sync_entry_key(entry_id))
         if not raw:
             raise KeyError(f"unknown sync entry: {entry_id}")
         entry = SyncQueueEntry.from_redis_mapping(raw)
@@ -269,7 +271,7 @@ class DocumentSyncQueue:
         Returns the updated entry so callers can inspect the new status.
         """
         redis = await self._redis()
-        raw = await redis.hgetall(entry_key(entry_id))
+        raw = await redis.hgetall(sync_entry_key(entry_id))
         if not raw:
             raise KeyError(f"unknown sync entry: {entry_id}")
         entry = SyncQueueEntry.from_redis_mapping(raw)
@@ -321,7 +323,7 @@ class DocumentSyncQueue:
     async def _load_entries(self, redis: Any, ids: List[Any]) -> List[SyncQueueEntry]:
         """Load the entries behind *ids*, skipping any whose hash has expired or cannot be read."""
         decoded = [decode_redis_value(i) for i in ids]
-        entries = [readable(await redis.hgetall(entry_key(i)), i) for i in decoded]
+        entries = [readable(await redis.hgetall(sync_entry_key(i)), i) for i in decoded]
         return [entry for entry in entries if entry is not None]
 
     async def _list_terminal(self, redis: Any, status: SyncStatus, limit: int, offset: int) -> List[SyncQueueEntry]:
@@ -346,7 +348,7 @@ class DocumentSyncQueue:
         decoded = [decode_redis_value(i) for i in old_ids]
         pipe = redis.pipeline()
         for eid in decoded:
-            pipe.delete(entry_key(eid))
+            pipe.delete(sync_entry_key(eid))
         pipe.zrem(_DONE_KEY, *decoded)
         await pipe.execute()
         return len(decoded)
