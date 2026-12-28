@@ -37,6 +37,7 @@ import type {
   ServiceListResponse,
   ServiceActionResponse,
   ServiceLogsResponse,
+  FleetServiceActionResponse,
   FleetServicesResponse,
   MaintenanceWindow,
   MaintenanceWindowCreate,
@@ -174,8 +175,7 @@ export function useSlmApi() {
   }
 
   async function enrollNode(nodeId: string, sshPassword?: string): Promise<ActionResponse> {
-    const body = sshPassword ? { ssh_password: sshPassword } : {}
-    const response = await client.post<ActionResponse>(`/nodes/${nodeId}/enroll`, body)
+    const response = await client.post<ActionResponse>(`/nodes/${nodeId}/enroll`, sshPassword ? { ssh_password: sshPassword } : {}, { timeout: REMOTE_EXEC_TIMEOUT_MS })
     return response.data
   }
 
@@ -448,22 +448,22 @@ export function useSlmApi() {
     return response.data
   }
 
-  async function startFleetService(serviceName: string): Promise<ServiceActionResponse> {
-    const response = await client.post<ServiceActionResponse>(
+  async function startFleetService(serviceName: string): Promise<FleetServiceActionResponse> {
+    const response = await client.post<FleetServiceActionResponse>(
       `/fleet/services/${serviceName}/start`
     )
     return response.data
   }
 
-  async function stopFleetService(serviceName: string): Promise<ServiceActionResponse> {
-    const response = await client.post<ServiceActionResponse>(
+  async function stopFleetService(serviceName: string): Promise<FleetServiceActionResponse> {
+    const response = await client.post<FleetServiceActionResponse>(
       `/fleet/services/${serviceName}/stop`
     )
     return response.data
   }
 
-  async function restartFleetService(serviceName: string): Promise<ServiceActionResponse> {
-    const response = await client.post<ServiceActionResponse>(
+  async function restartFleetService(serviceName: string): Promise<FleetServiceActionResponse> {
+    const response = await client.post<FleetServiceActionResponse>(
       `/fleet/services/${serviceName}/restart`
     )
     return response.data

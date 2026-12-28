@@ -165,31 +165,10 @@ export type FileDriftReport = components['schemas']['FileDriftReport']
 // (autobot-slm-backend/api/full_tree_drift.py) is additive to the Issue
 // #2834 endpoint above -- every component, every file, one run, classified
 // into one of four verdicts (services/full_tree_drift.py's VERDICT_*
-// constants). Hand-written rather than sourced from `components['schemas']`:
-// this route is not yet in the generated OpenAPI contract.
-export interface FullTreeFileVerdict {
-  path: string
-  verdict: string
-  detail: string | null
-}
-
-export interface FullTreeComponentDrift {
-  component: string
-  compared: number
-  drifted: FullTreeFileVerdict[]
-  exclusions: Record<string, number>
-  error: string | null
-  skipped: boolean
-}
-
-export interface FullTreeDriftReport {
-  components: FullTreeComponentDrift[]
-  total_compared: number
-  total_drift: number
-  exclusions: Record<string, number>
-  checked_at: string
-  errors: string[]
-}
+// constants).
+export type FullTreeFileVerdict = components['schemas']['FileVerdictModel']
+export type FullTreeComponentDrift = components['schemas']['ComponentDriftModel']
+export type FullTreeDriftReport = components['schemas']['FullTreeDriftReport']
 
 // Issue #7149: Drift resolution types.
 // POST /api/code-sync/drift/resolve (autobot-slm-backend/models/schemas.py:1681).

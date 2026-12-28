@@ -22,7 +22,7 @@ const items = [
   { key: 'rename', label: 'Rename' },
   { key: 'duplicate', label: 'Duplicate', disabled: true },
   { key: 'move', label: 'Move to folder' },
-  { key: 'delete', label: 'Delete', variant: 'danger', separatorBefore: true },
+  { key: 'delete', label: 'Delete', variant: 'error', separatorBefore: true },
 ]
 
 const render = (args: Record<string, unknown>) => ({

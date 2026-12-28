@@ -61,14 +61,9 @@ export type ServiceActionRequest = Partial<
 // (autobot-slm-backend/models/schemas.py, ServiceMigrateRequest)
 export type ServiceMigrateRequest = components['schemas']['ServiceMigrateRequest']
 
-export interface ServiceActionResponse {
-  service_name: string
-  action: string
-  success: boolean
-  message: string
-  node_id: string | null
-  host: string | null
-}
+// POST /api/orchestration/services/{name}/{start,stop,restart,migrate}. The node routes have a
+// `ServiceActionResponse` of their own with other fields (`types/slm.ts`), so this keeps the server's name.
+export type OrchestrationServiceActionResponse = components['schemas']['OrchestrationServiceActionResponse']
 
 export interface FleetServiceEntry {
   status: string
@@ -243,11 +238,11 @@ export function useOrchestration() {
   async function startService(
     serviceName: string,
     options?: ServiceActionRequest
-  ): Promise<ServiceActionResponse | null> {
+  ): Promise<OrchestrationServiceActionResponse | null> {
     error.value = null
 
     try {
-      const response = await client.post<ServiceActionResponse>(
+      const response = await client.post<OrchestrationServiceActionResponse>(
         `/orchestration/services/${serviceName}/start`,
         options || {}
       )
@@ -266,11 +261,11 @@ export function useOrchestration() {
   async function stopService(
     serviceName: string,
     options?: ServiceActionRequest
-  ): Promise<ServiceActionResponse | null> {
+  ): Promise<OrchestrationServiceActionResponse | null> {
     error.value = null
 
     try {
-      const response = await client.post<ServiceActionResponse>(
+      const response = await client.post<OrchestrationServiceActionResponse>(
         `/orchestration/services/${serviceName}/stop`,
         options || {}
       )
@@ -289,11 +284,11 @@ export function useOrchestration() {
   async function restartService(
     serviceName: string,
     options?: ServiceActionRequest
-  ): Promise<ServiceActionResponse | null> {
+  ): Promise<OrchestrationServiceActionResponse | null> {
     error.value = null
 
     try {
-      const response = await client.post<ServiceActionResponse>(
+      const response = await client.post<OrchestrationServiceActionResponse>(
         `/orchestration/services/${serviceName}/restart`,
         options || {}
       )
@@ -319,11 +314,11 @@ export function useOrchestration() {
   async function migrateService(
     serviceName: string,
     request: ServiceMigrateRequest
-  ): Promise<ServiceActionResponse | null> {
+  ): Promise<OrchestrationServiceActionResponse | null> {
     error.value = null
 
     try {
-      const response = await client.post<ServiceActionResponse>(
+      const response = await client.post<OrchestrationServiceActionResponse>(
         `/orchestration/services/${serviceName}/migrate`,
         request
       )

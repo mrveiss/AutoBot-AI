@@ -31,7 +31,7 @@ import { computed } from 'vue'
 import { resolveDirection, type KitDirection } from '../utils/direction'
 
 export type MenuSize = 'sm' | 'md'
-export type MenuItemVariant = 'default' | 'danger'
+export type MenuItemVariant = 'default' | 'error'
 export interface MenuItem {
   key: string
   label: string
@@ -140,7 +140,7 @@ const direction = computed(() => resolveDirection(props.dir))
   outline-offset: -2px;
 }
 
-.aui-menu__item--danger {
+.aui-menu__item--error {
   color: var(--aui-color-error-text);
 }
 

@@ -140,27 +140,23 @@ export interface SLMNode {
 }
 
 /**
- * Payload for creating/registering a new node
+ * Payload for creating/registering a new node.
+ *
+ * `Partial`, because the contract lists every field with a server default as required. The named fields keep what
+ * the contract cannot say: the two that must be sent, and the unions behind `string`. The form also sends
+ * `ssh_key` and `deploy_pki`, which the server does not read yet (#13145).
  */
-export interface NodeCreate {
+export type NodeCreate = Partial<components['schemas']['NodeCreate']> & {
   hostname: string
   ip_address: string
   roles?: NodeRole[]
-  ssh_user?: string
-  ssh_port?: number
-  ssh_password?: string
   auth_method?: AuthMethod
   ssh_key?: string
-  auto_enroll?: boolean
   deploy_pki?: boolean
 }
 
-/**
- * Payload for updating an existing node
- */
-export interface NodeUpdate {
-  hostname?: string
-  ip_address?: string
+/** Payload for updating an existing node. The server does not read the fields after `roles` yet (#13145). */
+export type NodeUpdate = components['schemas']['NodeUpdate'] & {
   roles?: NodeRole[]
   ssh_user?: string
   ssh_port?: number
@@ -290,15 +286,10 @@ export interface ConnectionTestResult {
   os?: string
 }
 
-/**
- * Request payload for connection test
- */
-export interface ConnectionTestRequest {
+/** Request payload for connection test; `Partial` as for `NodeCreate`. The server does not read `ssh_key` yet (#13145). */
+export type ConnectionTestRequest = Partial<components['schemas']['ConnectionTestRequest']> & {
   ip_address: string
-  ssh_user?: string
-  ssh_port?: number
   auth_method: AuthMethod
-  password?: string
   ssh_key?: string
 }
 
@@ -493,40 +484,21 @@ export type NodeService = components['schemas']['ServiceResponse'] & {
  */
 export type ServiceListResponse = { services: NodeService[] } & components['schemas']['ServiceListResponse']
 
-export interface ServiceActionResponse {
-  action: string
-  service_name: string
-  node_id: string
-  success: boolean
-  message: string
-  job_id?: string
-}
+/** Response model of POST `/nodes/{node_id}/services/{name}/{start,stop,restart}` (#13138). */
+export type ServiceActionResponse = components['schemas']['ServiceActionResponse']
 
 /** Response model of GET `/nodes/{node_id}/services/{name}/logs` (#13138). */
 export type ServiceLogsResponse = components['schemas']['ServiceLogsResponse']
-
-export interface FleetServiceStatus {
-  service_name: string
-  category: ServiceCategory
-  nodes: Array<{
-    node_id: string
-    hostname: string
-    status: ServiceStatus
-  }>
-  running_count: number
-  stopped_count: number
-  failed_count: number
-  total_nodes: number
-}
 
 export interface ServiceCategoryUpdateRequest {
   category: ServiceCategory
 }
 
-export interface FleetServicesResponse {
-  services: FleetServiceStatus[]
-  total_services: number
-}
+/** Response model of POST `/fleet/services/{name}/{start,stop,restart}` (#13138). */
+export type FleetServiceActionResponse = components['schemas']['FleetServiceActionResponse']
+
+/** Response model of GET `/fleet/services` (#13138). */
+export type FleetServicesResponse = components['schemas']['FleetServicesResponse']
 
 // =============================================================================
 // Blue-Green Deployment Types (Issue #726 Phase 3)

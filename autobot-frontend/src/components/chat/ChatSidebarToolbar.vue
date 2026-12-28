@@ -91,7 +91,7 @@ const { t } = useI18n()
 
 const moreItems = computed<MenuItem[]>(() => [
   { key: 'reset', label: t('chat.sidebar.resetChat'), disabled: !props.hasCurrentSession },
-  { key: 'delete', label: t('chat.sidebar.deleteChat'), disabled: !props.hasCurrentSession, variant: 'danger', separatorBefore: true },
+  { key: 'delete', label: t('chat.sidebar.deleteChat'), disabled: !props.hasCurrentSession, variant: 'error', separatorBefore: true },
   { key: 'refresh', label: t('chat.sidebar.refreshList'), separatorBefore: true },
 ])
 

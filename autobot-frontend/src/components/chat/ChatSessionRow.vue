@@ -94,7 +94,7 @@ const menuItems = computed<MenuItem[]>(() => [
   { key: 'rename', label: t('chat.editName') },
   { key: NO_FOLDER, label: t('chat.folders.removeFromFolder'), separatorBefore: true },
   ...props.folders.map((f) => ({ key: `${FOLDER_PREFIX}${f.id}`, label: t('chat.sidebar.moveToFolder', { name: f.name }) })),
-  { key: 'delete', label: t('common.delete'), variant: 'danger' as const, separatorBefore: true },
+  { key: 'delete', label: t('common.delete'), variant: 'error' as const, separatorBefore: true },
 ])
 
 /*

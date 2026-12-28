@@ -10,7 +10,7 @@ import BaseTimeline from '../BaseTimeline.vue'
 
 const items = [
   { id: 'a', timestamp: '2026-01-02T09:00:00Z', status: 'success' as const },
-  { id: 'b', timestamp: new Date('2026-01-02T08:00:00Z'), status: 'danger' as const },
+  { id: 'b', timestamp: new Date('2026-01-02T08:00:00Z'), status: 'error' as const },
   { id: 'c', timestamp: '2026-01-01T07:00:00Z' },
 ]
 const formatTime = (ts: string | Date) => `T(${typeof ts === 'string' ? ts : ts.getTime()})`
@@ -37,7 +37,7 @@ describe('BaseTimeline structure', () => {
   it('tints each item by status, neutral by default', () => {
     const lis = render().findAll('li.aui-timeline__item')
     expect(lis[0].classes()).toContain('aui-timeline__item--success')
-    expect(lis[1].classes()).toContain('aui-timeline__item--danger')
+    expect(lis[1].classes()).toContain('aui-timeline__item--error')
     expect(lis[2].classes()).toContain('aui-timeline__item--neutral')
   })
 

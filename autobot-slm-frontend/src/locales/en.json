@@ -764,6 +764,17 @@
     "errors": {
       "nodeNotFound": "Node {nodeId} was not found in the fleet."
     },
+    "enrollNodeDialog": {
+      "done": "The agent is installed on {hostname}",
+      "enrollTitle": "Enroll Node: {hostname}",
+      "failed": "The agent could not be installed on {hostname}: {message}",
+      "noAnswer": "There is no answer yet about {hostname}. The installation may still be running; look at the status of the node before you start it again.",
+      "sshCredential": "SSH password (optional)",
+      "sshCredentialHint": "Leave it empty to use the password stored for this node. A password entered here is used for this run only and is not stored.",
+      "recoverTitle": "Recover Connection: {hostname}",
+      "running": "The agent is being installed. This can take a few minutes; you can close this window meanwhile.",
+      "whatHappens": "This connects to the node over SSH and installs the agent on it."
+    },
     "fleetSummary": {
       "fleetHealthSummary": "Fleet health summary"
     },

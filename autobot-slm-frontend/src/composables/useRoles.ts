@@ -16,6 +16,11 @@ import i18n from '@/i18n'
 import { SYNC_RUN_ERROR_LIMIT, SYNC_RUN_POLL_MS } from '@/constants/api-timeouts'
 import { noteSyncActions, type SyncAction } from './syncActions'
 
+/**
+ * GET /api/roles. The contract types the two lists as `unknown[]` (`list` without an item type in
+ * `RoleDefinitionResponse`, autobot-slm-backend/api/roles.py) and marks fields that are always sent as optional,
+ * so this one is written out.
+ */
 export interface Role {
   name: string
   display_name: string | null

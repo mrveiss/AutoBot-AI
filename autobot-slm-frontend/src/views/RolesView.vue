@@ -17,30 +17,13 @@ import { useI18n } from 'vue-i18n'
 import { slmApiClient } from '@/utils/ApiClient'
 import { useFleetStore } from '@/stores/fleet'
 import { REMOTE_EXEC_TIMEOUT_MS } from '@/constants/api-timeouts'
-import { joinSystemdUnits, parseSystemdUnits } from '@/composables/useRoles'
+import { joinSystemdUnits, parseSystemdUnits, type Role } from '@/composables/useRoles'
 
 const logger = createLogger('RolesView')
 const { t } = useI18n()
 const fleetStore = useFleetStore()
 
 // Types
-interface RoleDefinition {
-  name: string
-  display_name: string | null
-  sync_type: string | null
-  source_paths: string[]
-  target_path: string
-  systemd_service: string[] | null // #16025: a role can own >1 systemd unit
-  auto_restart: boolean
-  health_check_port: number | null
-  health_check_path: string | null
-  pre_sync_cmd: string | null
-  post_sync_cmd: string | null
-  required: boolean
-  degraded_without: string[]
-  ansible_playbook: string | null
-}
-
 interface RoleFormData {
   name: string
   display_name: string
@@ -73,7 +56,7 @@ interface NodeSummary {
 }
 
 // State
-const roles = ref<RoleDefinition[]>([])
+const roles = ref<Role[]>([])
 const isLoading = ref(false)
 const showForm = ref(false)
 const editingRole = ref<string | null>(null)
@@ -87,7 +70,7 @@ const isLoadingHealth = ref(false)
 // Migration / redeploy dialog (#11719: same dialog, "Redeploy" preselects the
 // node already running the role instead of asking the operator to pick one)
 const showMigrateDialog = ref(false)
-const migratingRole = ref<RoleDefinition | null>(null)
+const migratingRole = ref<Role | null>(null)
 const targetNodeId = ref('')
 const migrateLoading = ref(false)
 const migrateOutput = ref<string | null>(null)
@@ -167,7 +150,7 @@ async function apiFetch<T>(
 async function fetchRoles(): Promise<void> {
   isLoading.value = true
   errorMessage.value = null
-  const result = await apiFetch<RoleDefinition[]>('/roles')
+  const result = await apiFetch<Role[]>('/roles')
   if (result) roles.value = result
   isLoading.value = false
 }
@@ -203,7 +186,7 @@ function openCreateForm(): void {
   showForm.value = true
 }
 
-function openEditForm(role: RoleDefinition): void {
+function openEditForm(role: Role): void {
   editingRole.value = role.name
   formData.value = {
     name: role.name,
@@ -247,7 +230,7 @@ async function saveRole(): Promise<void> {
   const payload = buildPayload()
 
   if (editingRole.value) {
-    const result = await apiFetch<RoleDefinition>(
+    const result = await apiFetch<Role>(
       `/roles/${editingRole.value}`,
       { method: 'PUT', body: payload }
     )
@@ -258,7 +241,7 @@ async function saveRole(): Promise<void> {
       setTimeout(() => { successMessage.value = null }, 3000)
     }
   } else {
-    const result = await apiFetch<RoleDefinition>(
+    const result = await apiFetch<Role>(
       '/roles',
       { method: 'POST', body: payload }
     )
@@ -284,7 +267,7 @@ async function deleteRole(roleName: string): Promise<void> {
   }
 }
 
-function openMigrateDialog(role: RoleDefinition): void {
+function openMigrateDialog(role: Role): void {
   migratingRole.value = role
   targetNodeId.value = ''
   migrateOutput.value = null
@@ -293,7 +276,7 @@ function openMigrateDialog(role: RoleDefinition): void {
   fetchNodes()
 }
 
-async function openRedeployDialog(role: RoleDefinition): Promise<void> {
+async function openRedeployDialog(role: Role): Promise<void> {
   migratingRole.value = role
   migrateOutput.value = null
   isRedeploy.value = true

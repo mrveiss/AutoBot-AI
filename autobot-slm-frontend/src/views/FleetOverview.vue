@@ -30,6 +30,7 @@ import NodeServicesPanel from '@/components/fleet/NodeServicesPanel.vue'
 import NPUWorkersTab from '@/components/fleet/NPUWorkersTab.vue'
 import RoleManagementModal from '@/components/RoleManagementModal.vue'
 import DecommissionModal from '@/components/fleet/DecommissionModal.vue'
+import EnrollNodeDialog from '@/components/fleet/EnrollNodeDialog.vue'
 import InfrastructureView from '@/views/InfrastructureView.vue'
 import { BaseModal, BaseDrawer, useToast, createLogger } from '@autobot/ui'
 
@@ -80,6 +81,7 @@ const showLifecyclePanel = ref(false)
 const showServicesPanel = ref(false)
 const showConnectionTestResult = ref(false)
 const showDecommissionModal = ref(false)
+const showEnrollDialog = ref(false)
 
 // Selected node for actions
 const selectedNode = ref<SLMNode | null>(null)
@@ -90,7 +92,6 @@ const selectedNodeForRoles = ref<{ id: string; hostname: string } | null>(null)
 
 // Action states
 const isDeleting = ref(false)
-const isEnrolling = ref(false)
 
 // Connection test state from composable (Issue #737)
 const connectionTestResult = computed(() => connectionTest.result.value)
@@ -195,7 +196,7 @@ function handleNodeAction(action: string, nodeId: string): void {
       openDeleteConfirm()
       break
     case 'enroll':
-      handleEnroll(nodeId)
+      showEnrollDialog.value = true
       break
     case 'test':
       handleTestConnection(nodeId)
@@ -266,17 +267,6 @@ async function confirmDelete(): Promise<void> {
     logger.error('Failed to delete node:', err)
   } finally {
     isDeleting.value = false
-  }
-}
-
-async function handleEnroll(nodeId: string): Promise<void> {
-  isEnrolling.value = true
-  try {
-    await fleetStore.enrollNode(nodeId)
-  } catch (err) {
-    logger.error('Failed to enroll node:', err)
-  } finally {
-    isEnrolling.value = false
   }
 }
 
@@ -599,6 +589,8 @@ const formatLastSeen = formatCompactRelativeTime
       @close="closeDecommissionModal"
       @decommissioned="handleDecommissioned"
     />
+
+    <EnrollNodeDialog v-if="showEnrollDialog && selectedNode" :node="selectedNode" @close="showEnrollDialog = false" />
 
     <!-- Connection Test Result Modal (Issue #754: role=dialog) -->
     <BaseModal

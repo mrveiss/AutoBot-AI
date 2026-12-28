@@ -15,7 +15,7 @@ type Story = StoryObj<Record<string, unknown>>
 const items = [
   { id: 'a', timestamp: '2026-01-02T09:00:00Z', status: 'success', title: 'Deployed' },
   { id: 'b', timestamp: '2026-01-02T08:00:00Z', status: 'warning', title: 'Queued' },
-  { id: 'c', timestamp: '2026-01-01T17:30:00Z', status: 'danger', title: 'Failed' },
+  { id: 'c', timestamp: '2026-01-01T17:30:00Z', status: 'error', title: 'Failed' },
 ]
 const formatTime = (ts: string | Date) => new Date(ts).toISOString().slice(0, 16).replace('T', ' ')
 const labels = { showDetails: 'Show details', hideDetails: 'Hide details' }

@@ -431,14 +431,12 @@ export const useFleetStore = defineStore('fleet', () => {
    * Start enrollment process for a node
    * Sets status to 'enrolling' optimistically
    */
-  async function enrollNode(nodeId: string): Promise<void> {
+  async function enrollNode(nodeId: string, sshPassword?: string): Promise<void> {
     // Optimistic update
     updateNodeStatus(nodeId, 'enrolling')
 
     try {
-      await api.enrollNode(nodeId)
-      // Refresh to get actual status after enrollment starts
-      await refreshNode(nodeId)
+      await api.enrollNode(nodeId, sshPassword)
     } catch (err) {
       // Revert on failure - fetch fresh state
       await refreshNode(nodeId).catch(() => {
@@ -448,6 +446,8 @@ export const useFleetStore = defineStore('fleet', () => {
       error.value = errorText(err)
       throw err
     }
+    // The node is enrolled; a failed read of its status is kept in `error` and does not undo that.
+    await refreshNode(nodeId).catch(() => {})
   }
 
   /**

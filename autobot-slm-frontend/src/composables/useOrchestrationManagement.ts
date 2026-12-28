@@ -25,7 +25,7 @@ import type {
   ServiceDefinition,
   ServiceActionRequest,
   ServiceMigrateRequest,
-  ServiceActionResponse,
+  OrchestrationServiceActionResponse,
   FleetStatusResponse,
   BulkActionRequest,
   BulkActionResponse,
@@ -56,20 +56,11 @@ const client = makeAxiosCompatClient()
 // (autobot-slm-backend/api/orchestration.py:102)
 export type FleetServiceNodeStatus = components['schemas']['FleetServiceNodeStatus']
 
-export interface FleetServiceStatus {
-  service_name: string
-  category: string
-  nodes: FleetServiceNodeStatus[]
-  running_count: number
-  stopped_count: number
-  failed_count: number
-  total_nodes: number
-}
+export type FleetServiceStatus = components['schemas']['FleetServiceStatus']
+export type FleetServicesResponse = components['schemas']['FleetServicesResponse']
 
-export interface FleetServicesResponse {
-  services: FleetServiceStatus[]
-  total_services: number
-}
+// POST /api/fleet/services/{name}/{start,stop,restart} (autobot-slm-backend/models/fleet_schemas.py)
+export type FleetServiceActionResponse = components['schemas']['FleetServiceActionResponse']
 
 /**
  * PATCH /api/orchestration/services/{name}/category
@@ -274,11 +265,11 @@ export function useOrchestrationManagement() {
     }
   }
 
-  async function startFleetService(serviceName: string): Promise<ServiceActionResponse | null> {
+  async function startFleetService(serviceName: string): Promise<FleetServiceActionResponse | null> {
     error.value = null
 
     try {
-      const response = await client.post<ServiceActionResponse>(
+      const response = await client.post<FleetServiceActionResponse>(
         `/fleet/services/${serviceName}/start`
       )
       logger.info(`Fleet start ${serviceName}:`, response.data.message)
@@ -290,11 +281,11 @@ export function useOrchestrationManagement() {
     }
   }
 
-  async function stopFleetService(serviceName: string): Promise<ServiceActionResponse | null> {
+  async function stopFleetService(serviceName: string): Promise<FleetServiceActionResponse | null> {
     error.value = null
 
     try {
-      const response = await client.post<ServiceActionResponse>(
+      const response = await client.post<FleetServiceActionResponse>(
         `/fleet/services/${serviceName}/stop`
       )
       logger.info(`Fleet stop ${serviceName}:`, response.data.message)
@@ -306,11 +297,11 @@ export function useOrchestrationManagement() {
     }
   }
 
-  async function restartFleetService(serviceName: string): Promise<ServiceActionResponse | null> {
+  async function restartFleetService(serviceName: string): Promise<FleetServiceActionResponse | null> {
     error.value = null
 
     try {
-      const response = await client.post<ServiceActionResponse>(
+      const response = await client.post<FleetServiceActionResponse>(
         `/fleet/services/${serviceName}/restart`
       )
       logger.info(`Fleet restart ${serviceName}:`, response.data.message)
@@ -329,11 +320,11 @@ export function useOrchestrationManagement() {
   async function startService(
     serviceName: string,
     options?: ServiceActionRequest
-  ): Promise<ServiceActionResponse | null> {
+  ): Promise<OrchestrationServiceActionResponse | null> {
     error.value = null
 
     try {
-      const response = await client.post<ServiceActionResponse>(
+      const response = await client.post<OrchestrationServiceActionResponse>(
         `/orchestration/services/${serviceName}/start`,
         options || {}
       )
@@ -358,11 +349,11 @@ export function useOrchestrationManagement() {
   async function stopService(
     serviceName: string,
     options?: ServiceActionRequest
-  ): Promise<ServiceActionResponse | null> {
+  ): Promise<OrchestrationServiceActionResponse | null> {
     error.value = null
 
     try {
-      const response = await client.post<ServiceActionResponse>(
+      const response = await client.post<OrchestrationServiceActionResponse>(
         `/orchestration/services/${serviceName}/stop`,
         options || {}
       )
@@ -387,11 +378,11 @@ export function useOrchestrationManagement() {
   async function restartService(
     serviceName: string,
     options?: ServiceActionRequest
-  ): Promise<ServiceActionResponse | null> {
+  ): Promise<OrchestrationServiceActionResponse | null> {
     error.value = null
 
     try {
-      const response = await client.post<ServiceActionResponse>(
+      const response = await client.post<OrchestrationServiceActionResponse>(
         `/orchestration/services/${serviceName}/restart`,
         options || {}
       )
@@ -420,11 +411,11 @@ export function useOrchestrationManagement() {
   async function migrateService(
     serviceName: string,
     request: ServiceMigrateRequest
-  ): Promise<ServiceActionResponse | null> {
+  ): Promise<OrchestrationServiceActionResponse | null> {
     error.value = null
 
     try {
-      const response = await client.post<ServiceActionResponse>(
+      const response = await client.post<OrchestrationServiceActionResponse>(
         `/orchestration/services/${serviceName}/migrate`,
         request
       )

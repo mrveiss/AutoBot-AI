@@ -34,7 +34,7 @@ import type {
   SecurityEventResponse,
   SecurityOverviewResponse,
   AuditLogResponse,
-  ThreatSummary as ThreatSummaryType,
+  ThreatSummary,
   SecurityPolicyResponse,
 } from '@/types/slm'
 
@@ -50,7 +50,6 @@ type SecurityEvent = SecurityEventResponse
 type AuditLog = AuditLogResponse
 type SecurityPolicy = SecurityPolicyResponse
 type SecurityOverview = SecurityOverviewResponse
-type ThreatSummary = ThreatSummaryType
 
 // Active tab — route-based
 type SecurityTab = 'overview' | 'tls-settings' | 'certificates' | 'audit' | 'threats' | 'policies'

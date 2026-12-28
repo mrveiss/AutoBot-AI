@@ -14,7 +14,7 @@ const ITEMS = [
   { key: 'rename', label: 'Rename' },
   { key: 'copy', label: 'Copy', disabled: true },
   { key: 'move', label: 'Move', separatorBefore: true },
-  { key: 'delete', label: 'Delete', variant: 'danger' as const },
+  { key: 'delete', label: 'Delete', variant: 'error' as const },
 ]
 
 let wrapper: VueWrapper | undefined
@@ -81,7 +81,7 @@ describe('BaseDropdownMenu roles and aria', () => {
     await render({ size: 'sm' })
     await openWithKey('Enter')
     expect(menu()?.classList.contains('aui-menu--sm')).toBe(true)
-    expect(items()[3].classList.contains('aui-menu__item--danger')).toBe(true)
+    expect(items()[3].classList.contains('aui-menu__item--error')).toBe(true)
   })
 })
 

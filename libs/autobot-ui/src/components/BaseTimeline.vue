@@ -14,7 +14,7 @@
     models  : v-model:expanded (Set of item ids whose details are open)
     slots   : item (the whole entry body; { item, open, toggle }), marker, time, title, body,
               details (collapsible), group-header, empty, footer
-    status  : neutral | info | success | warning | danger (tints the marker). The tint is colour
+    status  : neutral | info | success | warning | error (tints the marker). The tint is colour
               alone: adopters must give each status a text equivalent (a title, badge or marker text)
     tokens  : --aui-timeline-marker (marker diameter, default 0.75rem; set it on the component, the
               single root element receives every fallthrough attribute and style)
@@ -22,7 +22,7 @@
   The kit ships no user-facing text: label, labels and every string come from the app.
 -->
 <script lang="ts">
-export type TimelineStatus = 'neutral' | 'info' | 'success' | 'warning' | 'danger'
+export type TimelineStatus = 'neutral' | 'info' | 'success' | 'warning' | 'error'
 
 export interface TimelineItem {
   id: string
@@ -172,7 +172,7 @@ const rowKey = (row: Row): string => (row.kind === 'group' ? `g:${row.key}` : `i
 .aui-timeline__item--info { --aui-timeline-tone: var(--aui-color-info); }
 .aui-timeline__item--success { --aui-timeline-tone: var(--aui-color-success); }
 .aui-timeline__item--warning { --aui-timeline-tone: var(--aui-color-warning); }
-.aui-timeline__item--danger { --aui-timeline-tone: var(--aui-color-error); }
+.aui-timeline__item--error { --aui-timeline-tone: var(--aui-color-error); }
 
 .aui-timeline__marker {
   display: inline-flex;
