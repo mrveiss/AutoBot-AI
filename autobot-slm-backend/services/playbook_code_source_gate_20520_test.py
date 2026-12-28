@@ -55,6 +55,16 @@ def test_no_code_source_refuses_naming_how_to_create_it_before_any_sync(
     sync.assert_not_awaited()
 
 
+def test_with_neither_directory_the_refusal_stays_and_names_both(playbook_executor, tmp_path, monkeypatch) -> None:
+    """#14574: the caller still gets the result that says what to do, not an unhandled FileNotFoundError."""
+    executor = _executor(playbook_executor, tmp_path, monkeypatch, code_source_exists=False)
+    absent = tmp_path / "absent" / "ansible"
+    monkeypatch.setattr(playbook_executor, "FALLBACK_ANSIBLE_DIR", absent)
+    result = asyncio.run(executor.execute_playbook("site.yml"))
+    assert result["success"] is False and "install.sh" in result["output"]
+    assert str(tmp_path / "code_source" / "ansible") in result["output"] and str(absent) in result["output"]
+
+
 def test_contrast_a_code_source_does_not_get_this_refusal(playbook_executor, tmp_path, monkeypatch) -> None:
     """It goes on to look for the playbook there, which this test did not put in place."""
     executor = _executor(playbook_executor, tmp_path, monkeypatch, code_source_exists=True)
