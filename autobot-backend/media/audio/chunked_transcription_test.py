@@ -302,3 +302,32 @@ def test_a_wait_setting_that_is_not_a_positive_finite_number_means_the_default(m
     read_again = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(read_again)
     assert read_again._PLAYBACK_WAIT_SECONDS == 60.0
+
+
+@pytest.mark.parametrize("windows", [25, 31, 40, 101], ids=lambda count: f"{count} windows")
+def test_no_piece_is_longer_than_what_may_be_decoded_whole(monkeypatch, windows):
+    monkeypatch.setenv("AUTOBOT_AUDIO_DECODE_MAX_SECONDS", "0.5")  # under the piece length of 1 s
+    pieces = plan_pieces(AudioEnergy(np.full(windows, 0.5), _WINDOW, windows * _WINDOW))
+    assert max(last - first for first, last in pieces) <= 5
+    assert [first for first, _ in pieces] == [0] + [last for _, last in pieces[:-1]] and pieces[-1][1] == windows
+
+
+def test_a_short_tail_stays_apart_when_joining_it_would_pass_the_limit(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_AUDIO_DECODE_MAX_SECONDS", "1")  # as long as a piece: no room for a tail
+    monkeypatch.setenv("AUTOBOT_KB_AUDIO_CUT_SEARCH_SECONDS", "0")
+    assert plan_pieces(AudioEnergy(np.full(22, 0.5), _WINDOW, 2.2)) == [(0, 9), (9, 18), (18, 22)]
+
+
+@pytest.mark.asyncio
+async def test_the_time_allowed_per_piece_follows_the_length_used(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTOBOT_AUDIO_DECODE_MAX_SECONDS", "0.5")
+    path, _energy = _recording(tmp_path / "talk.wav", [0.5] * 10)
+    asked = []
+
+    async def heard(_path, _energy, **kwargs):
+        asked.append(kwargs["piece_timeout"])
+        return chunked_transcription.PieceTranscript("words")
+
+    monkeypatch.setattr(chunked_transcription, "transcribe_in_pieces", heard)
+    await chunked_transcription.transcribe_long_recording(path, language="en")
+    assert asked == [pipeline.inference_budget_seconds(0.5)]
