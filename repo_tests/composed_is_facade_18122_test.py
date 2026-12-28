@@ -35,6 +35,7 @@ _WRITE_METHODS = {
     "BulkOperationsMixin": ("update_fact", "delete_fact"),
     "FactsMixin": ("delete_facts_by_session",),
     "CollectionsMixin": ("delete_collection", "bulk_delete_collection_facts"),
+    "VersioningMixin": ("revert_to_version",),
 }
 _MIXIN_MODULES = {
     "base": "KnowledgeBaseCore",

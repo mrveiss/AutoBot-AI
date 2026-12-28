@@ -100,6 +100,7 @@ async def test_chat_gets_the_keyword_hit_the_docs_hit_and_the_partial_note():
 @pytest.mark.asyncio
 async def test_chat_holds_only_the_semantic_hits_of_a_degraded_search_to_the_threshold():
     low = {"metadata": {DEGRADED_KEY: True}, "keyword_score": 0.1, "hybrid_score": 0.1}
+    low |= {"relevance_rank": 1, "source_path": ""}
     keyword = RankedResult(content="keyword hit", semantic_score=0.0, **low)
     weak = RankedResult(content="weak semantic hit", semantic_score=0.1, **low)
     rag = SimpleNamespace(advanced_search=AsyncMock(return_value=([keyword, weak], RAGMetrics(degraded=True))))
@@ -112,7 +113,8 @@ async def test_chat_holds_only_the_semantic_hits_of_a_degraded_search_to_the_thr
 
 @pytest.mark.asyncio
 async def test_a_failed_agentic_pass_keeps_what_the_earlier_pass_found():
-    first = RankedResult(content="found first", metadata={}, semantic_score=0.9, keyword_score=0.0, hybrid_score=0.6)
+    scores = {"semantic_score": 0.9, "keyword_score": 0.0, "hybrid_score": 0.6}
+    first = RankedResult(content="found first", metadata={}, relevance_rank=1, source_path="", **scores)
     rag = SimpleNamespace(advanced_search=AsyncMock(side_effect=[([first], RAGMetrics()), SearchFailedError("down")]))
     tool = AgenticSearchTool(rag, AgenticSearchConfig(max_search_iterations=2))
     tool._refine_query = AsyncMock(return_value="refined")

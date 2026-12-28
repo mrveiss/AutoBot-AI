@@ -28,6 +28,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.time_utils import parse_utc_iso
+from knowledge.connectors.claim import writing_for
 from knowledge.connectors.job_state import job_key
 from knowledge.connectors.models import (
     ChangeInfo,
@@ -38,7 +39,6 @@ from knowledge.connectors.models import (
     SyncResult,
 )
 from knowledge.connectors.sync_lease import ConnectorSyncLeaseLost, raise_if_sync_lease_lost
-from knowledge.ingestion_visibility import stamp_if_document
 
 T = TypeVar("T")
 
@@ -571,7 +571,7 @@ class AbstractConnector(ABC):
                 self.logger.warning("Output schema type mismatch: %s", msg)
                 result.errors.append(msg)
 
-    async def _ingest_content(self, content: ContentResult) -> None:
+    async def _ingest_content(self, content: ContentResult) -> str | None:
         """Store fetched content in the knowledge base (Issue #1254: extracted).
 
         Uses the global KB singleton so the connector does not need a direct
@@ -580,26 +580,25 @@ class AbstractConnector(ABC):
         from knowledge import get_knowledge_base
 
         kb = await get_knowledge_base()
-        ingest_metadata = dict(content.metadata)
-        ingest_metadata.update(
-            {
-                "source_type": CONNECTOR_SOURCE_TYPE,
-                "source_connector_id": self.config.connector_id,
-                "connector_type": self.connector_type,
-                "source_id": content.source_id,
-                "content_type": content.content_type,
-                "verification_status": self.config.verification_mode,
-            }
-        )
-        stamp_if_document(ingest_metadata)  # #16693: unclaimed connector content is a document
-
+        ingest_metadata = {
+            **content.metadata,
+            "source_type": CONNECTOR_SOURCE_TYPE,
+            "source_connector_id": self.config.connector_id,
+            "connector_type": self.connector_type,
+            "source_id": content.source_id,
+            "content_type": content.content_type,
+            "verification_status": self.config.verification_mode,
+        }
         if not (text := content.content).strip():
             self.logger.debug("Skipping empty content for source %s", content.source_id)
-            return
+            return "empty"
 
-        if (stored := await kb.store_fact(text, ingest_metadata, fact_id=content.source_id)).get("status") == "error":
+        with writing_for(ingest_metadata, content.source_id) as fact_id:  # #16693 / #18122: owner and id
+            stored = await kb.store_fact(text, ingest_metadata, fact_id=fact_id)
+        if stored.get("status") == "error":
             raise RuntimeError("store_fact failed for source %s: %s" % (content.source_id, stored.get("message")))
         self.logger.debug("Ingested source %s into KB (connector=%s)", content.source_id, self.config.connector_id)
+        return stored.get("status")
 
     # ------------------------------------------------------------------
     # Job state helpers (Issue #8149)

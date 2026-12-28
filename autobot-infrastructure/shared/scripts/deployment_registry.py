@@ -67,8 +67,11 @@ from autobot_shared.service_registry_core import (  # noqa: E402 - follows the s
     ServiceHealth,
     join_service_path,
     resolve_deployment_mode,
+    service_base_urls,
 )
+from autobot_shared.ssot_config import config as ssot_config  # noqa: E402
 from autobot_shared.status_enums import HealthStatus  # noqa: E402
+from autobot_shared.tls import get_internal_tls_context  # noqa: E402
 
 logger = get_logger(__name__)
 
@@ -95,9 +98,7 @@ class ServiceRegistry:
     def __init__(self, config_file: Optional[str] = None, *, populate_services: bool = True) -> None:
         self.config_file = config_file
         self.deployment_mode = self._detect_deployment_mode()
-        self.services: Dict[str, str] = (
-            {name: d.base_url() for name, d in SERVICE_DEFINITIONS.items()} if populate_services else {}
-        )
+        self.services: Dict[str, str] = service_base_urls() if populate_services else {}
 
     @staticmethod
     def _detect_deployment_mode() -> DeploymentMode:
@@ -108,14 +109,15 @@ class ServiceRegistry:
     def _probe(url: str, timeout: float = 5.0) -> bool:
         """Probe a service: TCP connect for redis, HTTP GET otherwise."""
         parsed = urllib.parse.urlparse(url)
-        if parsed.scheme == "redis":
+        if parsed.scheme in ("redis", "rediss"):
             try:
                 with socket.create_connection((parsed.hostname, parsed.port), timeout=timeout):
                     return True
             except OSError:
                 return False
         try:
-            with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310
+            tls = get_internal_tls_context(url, ssot_config.misc.tls_ca_path) if parsed.scheme == "https" else None
+            with urllib.request.urlopen(url, timeout=timeout, context=tls) as response:  # noqa: S310
                 # bool() because urlopen's response is typed Any under strict mypy.
                 return bool(response.status == 200)
         except (urllib.error.URLError, OSError, ValueError):
@@ -135,7 +137,8 @@ class ServiceRegistry:
         return ServiceHealth(
             status=ServiceStatus.HEALTHY if ok else ServiceStatus.UNHEALTHY,
             last_check=time.time(),
-            response_time=time.time() - start,
+            response_time=time.time() - start if ok else None,
+            error=None if ok else "no healthy answer",
         )
 
     def get_deployment_info(self) -> Dict[str, Any]:

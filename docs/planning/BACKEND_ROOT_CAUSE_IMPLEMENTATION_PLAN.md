@@ -4,7 +4,7 @@
 **Policy Compliance**: ZERO feature flags, ZERO temporary fixes, ZERO workarounds
 **Total Timeline**: 5.5 days (parallel execution) / 8 days (sequential)
 
-> **Historical record:** this plan targets the 6-machine install in place at the time. AutoBot's architecture is role-based and count-agnostic; the counts and addresses below describe that one install.
+> **Historical record:** this plan targets the 6-machine install in place at the time. AutoBot's architecture is role-based and count-agnostic; the counts and addresses below describe that one install. The playbook `deploy-redis-acl.yml` it names does not exist.
 
 ---
 

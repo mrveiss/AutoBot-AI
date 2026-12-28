@@ -25,7 +25,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from user_management.models.base import Base
 
-from .enums import SprintStatus, pg_enum_values
+from .enums import PlanGroupStatus, ProjectWorkStatus, SprintStatus, pg_enum_values
 
 
 class LLCPortfolio(Base):
@@ -40,7 +40,7 @@ class LLCPortfolio(Base):
     name: Mapped[str] = mapped_column(String(256), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
-        sa.Enum("active", "paused", "archived", name="portfoliostatus", create_type=True),
+        sa.Enum(*pg_enum_values(PlanGroupStatus), name="portfoliostatus", create_type=True),
         nullable=False,
         server_default="active",
         index=True,
@@ -75,7 +75,7 @@ class LLCProgram(Base):
     name: Mapped[str] = mapped_column(String(256), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
-        sa.Enum("active", "paused", "archived", name="programstatus", create_type=True),
+        sa.Enum(*pg_enum_values(PlanGroupStatus), name="programstatus", create_type=True),
         nullable=False,
         server_default="active",
         index=True,
@@ -116,15 +116,7 @@ class LLCProject(Base):
     name: Mapped[str] = mapped_column(String(256), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
-        sa.Enum(
-            "backlog",
-            "planned",
-            "in_progress",
-            "completed",
-            "cancelled",
-            name="projectstatus",
-            create_type=True,
-        ),
+        sa.Enum(*pg_enum_values(ProjectWorkStatus), name="projectstatus", create_type=True),
         nullable=False,
         server_default="backlog",
         index=True,

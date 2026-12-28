@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
+from autobot_shared.ssot_constants import QueryDefaults
 from llc.api._common import acting_user_id
 from llc.deps import SESSION_DEP, assert_company_access, service_dep
 from user_management.services import TenantContext
@@ -94,7 +95,7 @@ async def get_backlog(
         None,
         description="Filter by sprint UUID. When omitted, returns unassigned items (sprint_id IS NULL).",
     ),
-    limit: int = Query(50, ge=1, le=500, description="Page size"),
+    limit: int = Query(QueryDefaults.DEFAULT_PAGE_SIZE, ge=1, le=500, description="Page size"),
     offset: int = Query(0, ge=0, description="Page offset"),
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),

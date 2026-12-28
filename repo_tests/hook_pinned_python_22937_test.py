@@ -164,6 +164,16 @@ def test_a_cache_hit_touches_the_venv_and_prunes_nothing(env: dict[str, str]) ->
     assert _resolve(env).stdout == first.stdout and stale.exists()
 
 
+def test_a_missing_interpreter_is_reported_without_a_setup_step(env: dict[str, str]) -> None:
+    (Path(env["ROOT"]) / ".python-version").write_text("99.0\n", encoding="utf-8")
+    done = _resolve(env)
+    assert done.returncode == 1 and done.stdout == ""
+    assert "ERROR: no Python 99.0+ interpreter found." in done.stderr
+    assert ".python-version requires 99.0" in done.stderr
+    assert "Install" not in done.stderr and "create the repo venv" not in done.stderr, done.stderr
+    assert not _installs(env)
+
+
 def test_the_regen_script_resolves_through_the_pinned_resolver_and_names_no_manual_step() -> None:
     text = _SCRIPT.read_text(encoding="utf-8")
     assert "resolve_pinned_python" in text and "hook-python.sh" in text

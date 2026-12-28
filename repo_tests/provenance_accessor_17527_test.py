@@ -43,6 +43,7 @@ _OTHER_QUESTIONS = {
     "autobot-backend/knowledge/ingest_sanitize.py": "the sanitizer's route label: a bounded metrics label, where an origin would be per-item",
     "autobot-backend/knowledge/ingestion_visibility.py": "which ownerless facts are visible to everyone (#16693): a visibility class",
     "autobot-backend/knowledge/ownership.py": "ownership rules keyed on how a fact entered",
+    "autobot-backend/knowledge/connectors/claim.py": "the page's own `source_type`, handed on unchanged so the store keeps it",
     "autobot-backend/knowledge/fact_projection.py": "a projection's source_type/category grouping key",
     "autobot-backend/knowledge/facts.py": "dedupe: a connector item's unique key",
     "autobot-backend/api/knowledge_organization.py": "a count of facts per source_type",

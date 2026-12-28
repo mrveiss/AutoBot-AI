@@ -22,6 +22,7 @@ from typing import Optional
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
+from autobot_shared.security.failure_description import describe_failure
 
 logger = get_logger(__name__)
 metrics = get_metrics_manager()
@@ -108,8 +109,8 @@ async def send_push_to_user(
             logger.warning("Invalid token for device %s (platform: %s) — marking for removal", dev_id, platform)
             invalid_device_ids.append(dev_id)
             results["failed"] += 1
-        except Exception:
-            logger.exception("Unexpected error sending push to device %s", dev_id)
+        except Exception as exc:
+            logger.error("Unexpected error sending push to device %s: %s", dev_id, describe_failure(exc))
             results["failed"] += 1
 
     # Clean up invalid tokens
@@ -153,8 +154,8 @@ async def _get_target_devices(user_id: str, device_id: Optional[str] = None) -> 
                 if d.last_seen_at is None or d.last_seen_at >= cutoff
             ]
             return active
-    except Exception:
-        logger.exception("Failed to load mobile devices for user %s", user_id)
+    except Exception as exc:
+        logger.error("Failed to load mobile devices for user %s: %s", user_id, describe_failure(exc))
         return []
 
 
@@ -206,13 +207,13 @@ async def _send_apns(device_token: str, title: str, body: str, url: str) -> bool
             return False
 
     except (BadDeviceToken, Unregistered) as exc:
-        logger.warning("APNs token invalid or unregistered: %s", exc)
+        logger.warning("APNs token invalid or unregistered: %s", describe_failure(exc))
         raise InvalidTokenError(f"APNs token invalid: {exc}") from exc
     except ImportError:
         logger.warning("apns2 library not installed — install with: pip install apns2")
         return False
-    except Exception:
-        logger.exception("Unexpected error sending APNs notification")
+    except Exception as exc:
+        logger.error("Unexpected error sending APNs notification: %s", describe_failure(exc))
         return False
 
 
@@ -257,16 +258,16 @@ async def _send_fcm(device_token: str, title: str, body: str, url: str) -> bool:
     except FirebaseError as exc:
         error_code = getattr(exc, "code", "")
         if error_code in ("registration-token-not-registered", "invalid-registration-token"):
-            logger.warning("FCM token invalid: %s", exc)
+            logger.warning("FCM token invalid: %s", describe_failure(exc))
             raise InvalidTokenError(f"FCM token invalid: {exc}") from exc
         else:
-            logger.warning("FCM delivery failed: %s", exc)
+            logger.warning("FCM delivery failed: %s", describe_failure(exc))
             return False
     except ImportError:
         logger.warning("firebase-admin library not installed — install with: pip install firebase-admin")
         return False
-    except Exception:
-        logger.exception("Unexpected error sending FCM notification")
+    except Exception as exc:
+        logger.error("Unexpected error sending FCM notification: %s", describe_failure(exc))
         return False
 
 

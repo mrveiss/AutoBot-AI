@@ -14,7 +14,7 @@
     <template v-for="item in leading" :key="item.labelKey">
       <NavIconLink :item="item" :badge="badgeFor(item)" />
     </template>
-    <UiModeToggle />
+    <UiModeToggle ref="modeToggle" />
     <template v-for="item in trailing" :key="item.labelKey">
       <NavIconLink :item="item" />
     </template>
@@ -22,7 +22,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { navIconItems, type NavIconItem } from '@/config/navItems'
 import { useApprovalGatesStore } from '@/stores/useApprovalGatesStore'
 import { useUserStore } from '@/stores/useUserStore'
@@ -46,4 +46,7 @@ const allowed = computed(() =>
 )
 const leading = computed(() => allowed.value.filter((item) => !item.afterToggle))
 const trailing = computed(() => allowed.value.filter((item) => item.afterToggle))
+
+const modeToggle = ref<InstanceType<typeof UiModeToggle> | null>(null)
+defineExpose({ focusModeToggle: () => modeToggle.value?.focus() })
 </script>

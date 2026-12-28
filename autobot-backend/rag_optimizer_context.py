@@ -114,11 +114,12 @@ class OptimizedContextMixin:
         final_context = header + "\n---\n".join(context_parts)
 
         # #10552, #16771: the one shared RAG inspection point
-        from security.content_firewall import apply_verdict, inspect_rag_context
+        from security.content_firewall import TextMode, apply_verdict, inspect_rag_context
+        from security.withheld_notices import WITHHELD_STATUS
 
-        fw_verdict = await inspect_rag_context(final_context, context_label=query[:80])
-        if fw_verdict.blocked or fw_verdict.escalated:
-            return "[RAG context withheld by content firewall]"
+        fw_verdict = await inspect_rag_context(final_context, mode=TextMode.READ, context_label=query[:80])
+        if fw_verdict.blocked or fw_verdict.escalated or fw_verdict.unclean:
+            return WITHHELD_STATUS  # #17820: the status alone, so this does not read as nothing found
         safe_context = with_partial_note(apply_verdict(fw_verdict, final_context), was_degraded(results))
         logger.info("Optimized context generated: %s characters from %s sources", len(safe_context), len(context_parts))
         return safe_context

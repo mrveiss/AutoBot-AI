@@ -804,8 +804,8 @@ def _heartbeat_status_to_org_status(run_status: Optional[str]) -> str:
     """Map an ``LLCRunStatus`` value onto the org-chart node status vocabulary."""
     if run_status == "running":
         return "active"
-    # LLCRunStatus failure-ish terminal states (values, not names).
-    if run_status in ("failed", "timeout", "interrupted"):
+    # LLCRunStatus failure-ish terminal states (values, not names); "timed_out" is on older rows (#14772).
+    if run_status in ("failed", "timeout", "timed_out", "stalled", "interrupted"):
         return "error"
     # completed / cancelled / rate_limited / queued / no-run → idle
     return "idle"

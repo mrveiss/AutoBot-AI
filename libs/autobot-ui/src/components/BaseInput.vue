@@ -162,8 +162,8 @@ defineExpose({ focus: () => inputRef.value?.focus(), blur: () => inputRef.value?
 }
 
 [data-slot="input-asterisk"] {
-  margin-left: var(--aui-space-1);
-  color: var(--aui-color-error);
+  margin-inline-start: var(--aui-space-1);
+  color: var(--aui-color-error-text);
 }
 
 [data-slot="input-control"] {
@@ -193,7 +193,7 @@ defineExpose({ focus: () => inputRef.value?.focus(), blur: () => inputRef.value?
 
 .aui-input__control--error,
 .aui-input__control--error:focus-within {
-  border-color: var(--aui-color-error);
+  border-color: var(--aui-color-error-border);
 }
 
 .aui-input__control--disabled {
@@ -206,9 +206,14 @@ defineExpose({ focus: () => inputRef.value?.focus(), blur: () => inputRef.value?
   flex: 1;
   min-width: 0;
   width: 100%;
+  /* An app's form reset (the Tailwind forms plugin, base.css) pads every input and draws its focus ring as a
+     shadow. The frame around this field has the padding and the ring, in both apps. */
+  padding: 0;
   background: transparent;
   border: none;
+  border-radius: 0;
   outline: none;
+  box-shadow: none;
   color: var(--aui-color-text);
   font-family: inherit;
   font-size: var(--aui-text-sm);
@@ -259,7 +264,7 @@ defineExpose({ focus: () => inputRef.value?.focus(), blur: () => inputRef.value?
   color: var(--aui-color-text-muted);
 }
 [data-slot="input-error"] {
-  color: var(--aui-color-error);
-  font-weight: var(--aui-font-weight-medium);
+  color: var(--aui-color-error-text);
+  font-weight: var(--aui-font-weight-semibold);
 }
 </style>

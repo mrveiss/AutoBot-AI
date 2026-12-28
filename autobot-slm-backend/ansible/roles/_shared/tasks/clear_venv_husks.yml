@@ -63,6 +63,7 @@
 - name: "Venv husks | Does {{ husk_venv_dir }} exist yet? (#17339)"
   ansible.builtin.stat:
     path: "{{ husk_venv_dir }}"
+  become: true
   register: _husk_venv_stat
 
 - name: "Venv husks | Clear husks with the venv's own interpreter (#17339)"

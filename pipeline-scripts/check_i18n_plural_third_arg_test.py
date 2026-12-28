@@ -29,6 +29,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = Path(__file__).with_name("check_i18n_plural_third_arg.py")
 EN_JSON = REPO_ROOT / "autobot-frontend" / "src" / "i18n" / "locales" / "en.json"
+SLM_EN_JSON = REPO_ROOT / "autobot-slm-frontend" / "src" / "locales" / "en.json"
 
 
 def _load_script():
@@ -52,7 +53,7 @@ def plural_key(checker):
     the whole suite would then exercise a key the checker ignores — passing for
     the wrong reason.
     """
-    keys = sorted(checker._load_plural_keys())
+    keys = sorted(checker._load_plural_keys(EN_JSON))
     assert keys, "en.json carries no plural key; this suite would assert nothing"
     return keys[0]
 
@@ -158,21 +159,21 @@ class TestTheKeySetIsNotSilentlyEmpty:
     file while still reporting success — the emptied-allowlist shape (#13200).
     """
 
-    def test_the_repository_really_has_plural_keys(self, checker):
-        assert checker._load_plural_keys(), (
-            "en.json yields no plural key, so this hook currently inspects nothing "
+    @pytest.mark.parametrize("en_json", [EN_JSON, SLM_EN_JSON], ids=["user-app", "slm"])
+    def test_the_repository_really_has_plural_keys(self, checker, en_json):
+        assert checker._load_plural_keys(en_json), (
+            f"{en_json} yields no plural key, so this hook currently inspects nothing "
             "and every test above would pass vacuously"
         )
 
-    def test_an_unreadable_locale_file_blocks_rather_than_passing(self, checker, tmp_path, monkeypatch):
-        monkeypatch.setattr(checker, "_EN_JSON", tmp_path / "gone.json")
-
+    def test_an_unreadable_locale_file_blocks_rather_than_passing(self, checker, tmp_path):
         with pytest.raises(checker.PluralKeysUnavailable):
-            checker._load_plural_keys()
+            checker._load_plural_keys(tmp_path / "gone.json")
 
-    def test_an_unparseable_locale_file_blocks_rather_than_passing(self, checker, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("locale", ["_EN_JSON", "_SLM_EN_JSON"])
+    def test_an_unparseable_locale_file_blocks_rather_than_passing(self, checker, tmp_path, monkeypatch, locale):
         broken = _write(tmp_path, "en.json", "{not json")
-        monkeypatch.setattr(checker, "_EN_JSON", broken)
+        monkeypatch.setattr(checker, locale, broken)
 
         assert checker.main([]) == 1
 
@@ -188,6 +189,53 @@ class TestTheKeySetIsNotSilentlyEmpty:
         assert collected == {"a.b"}
 
 
+class TestEachAppIsCheckedAgainstItsOwnKeys:
+    """#19313: an SLM plural key was unknown to the hook, so an SLM call without the count passed."""
+
+    @pytest.fixture
+    def slm_only_key(self, checker):
+        only = sorted(checker._load_plural_keys(SLM_EN_JSON) - checker._load_plural_keys(EN_JSON))
+        assert only, "every SLM plural key is also a user-app key; this class would prove nothing"
+        return only[0]
+
+    @pytest.fixture
+    def slm_dir(self, checker, tmp_path, monkeypatch):
+        """A stand-in for the SLM frontend directory, so no file is written into the repository."""
+        root = tmp_path / "autobot-slm-frontend"
+        root.mkdir()
+        monkeypatch.setattr(checker, "_SLM_ROOT", root)
+        return root
+
+    def test_an_slm_call_without_the_count_blocks(self, checker, slm_only_key, slm_dir):
+        target = _write(slm_dir, "Bad.vue", f"t('{slm_only_key}', {{ count: n }})\n")
+
+        assert checker.main([str(target)]) == 1
+
+    def test_the_corrected_slm_call_passes(self, checker, slm_only_key, slm_dir):
+        target = _write(slm_dir, "Ok.vue", f"t('{slm_only_key}', {{ count: n }}, n)\n")
+
+        assert checker.main([str(target)]) == 0
+
+    def test_an_slm_key_means_nothing_to_the_user_app(self, checker, slm_only_key, slm_dir, tmp_path):
+        target = _write(tmp_path, "UserApp.vue", f"t('{slm_only_key}', {{ count: n }})\n")
+
+        assert checker.main([str(target)]) == 0
+
+    def test_a_relative_path_is_recognised_as_the_slm_app(self, checker, monkeypatch):
+        """pre-commit hands the hook paths relative to the repository root."""
+        monkeypatch.chdir(REPO_ROOT)
+
+        assert checker._is_slm_file(Path("autobot-slm-frontend/src/App.vue"))
+        assert not checker._is_slm_file(Path("autobot-frontend/src/App.vue"))
+
+    def test_the_slm_sources_carry_no_such_call(self, checker):
+        keys = checker._load_plural_keys(SLM_EN_JSON)
+        sources = [p for p in (checker._SLM_ROOT / "src").rglob("*") if p.suffix in {".ts", ".vue"}]
+        assert sources, "no SLM source was read"
+
+        assert [v for p in sources for v in checker.check_file(p, keys)] == []
+
+
 class TestHookWiring:
     """A checker the config stopped calling blocks nothing."""
 
@@ -200,6 +248,7 @@ class TestHookWiring:
 
     def test_the_locale_file_the_checker_reads_exists(self):
         assert EN_JSON.exists(), f"{EN_JSON} is missing; the checker would block every commit"
+        assert SLM_EN_JSON.exists(), f"{SLM_EN_JSON} is missing; the checker would block every commit"
 
 
 if __name__ == "__main__":

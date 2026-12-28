@@ -19,6 +19,7 @@ import yaml
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from tools.lint._comment_syntax import code_text
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 ROOT = repo_root()
@@ -141,13 +142,19 @@ def test_control_the_narrowed_template_sweep_finds_what_the_whole_tree_sweep_fin
     assert {"backend.env.j2", "ai-stack.env.j2"} <= {Path(f).name for f in narrowed}
 
 
+def _never_runs(task: dict) -> bool:
+    """A literal ``when: false``, alone or in a list."""
+    when = task.get("when")
+    return any(str(c).strip().lower() == "false" for c in (when if isinstance(when, list) else [when]))
+
+
 def _renders_before_reading(tasks, key_templates: set[str]) -> list[str]:
     """Names of renders of a key-writing template with no reader include earlier in the same file."""
     read, bad = False, []
     for t in tasks:
         inc = t.get("ansible.builtin.include_tasks", t.get("include_tasks"))
         inc = inc.get("file") if isinstance(inc, dict) else inc
-        read = read or (isinstance(inc, str) and inc.endswith(_READERS))
+        read = read or (isinstance(inc, str) and inc.endswith(_READERS) and not _never_runs(t))
         mod = _module(t, ("template",))
         if mod and Path(str(mod.get("src"))).name in key_templates and not read:
             bad.append(str(t.get("name")))
@@ -178,6 +185,9 @@ def test_control_a_render_with_no_reader_before_it_is_caught() -> None:
     assert _renders_before_reading([render], {"backend.env.j2"}) == ["r"]
     assert _renders_before_reading([render, reader], {"backend.env.j2"}) == ["r"], "a reader AFTER does not count"
     assert _renders_before_reading([reader, render], {"backend.env.j2"}) == []
+    for off in (False, "false", ["x is defined", False]):
+        assert _renders_before_reading([{**reader, "when": off}, render], {"backend.env.j2"}) == ["r"], off
+    assert _renders_before_reading([{**reader, "when": "x is defined"}, render], {"backend.env.j2"}) == []
 
 
 # --- populated SLM file -> reader -> rendered env, offline ----------------------------------------
@@ -304,9 +314,8 @@ def test_both_envs_read_the_postgres_password_with_the_one_shared_reader() -> No
         assert len(incs) == 1, f"{rel}: expected one include of {_PG_READER}, found {len(incs)}"
         assert {tag, "config"} <= set(incs[0]["ansible.builtin.include_tasks"]["apply"]["tags"]), rel
         assert {tag, "config"} <= set(incs[0]["tags"]), rel
-        assert "autobot-db-credentials.env 2>" not in (_ANSIBLE / rel).read_text(
-            encoding="utf-8"
-        ), f"{rel} re-reads it itself"
+        code = code_text((_ANSIBLE / rel).read_text(encoding="utf-8"), name=rel)
+        assert "db-credentials.env" not in code, f"{rel} reads the file itself"
     assert "autobot-db-credentials.env" in (_ANSIBLE / "_shared" / "tasks" / _PG_READER).read_text(encoding="utf-8")
 
 

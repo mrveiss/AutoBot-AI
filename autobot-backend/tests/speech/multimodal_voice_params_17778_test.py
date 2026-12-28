@@ -131,6 +131,6 @@ def test_a_file_path_is_loaded_at_16khz_and_reports_the_loaders_rate(processor, 
 def test_the_result_reports_the_device_whisper_actually_runs_on(processor) -> None:
     """processing_device is Whisper's device, not the Wav2Vec2 model's (#17778)."""
     with patch.object(voice_module, "whisper_device", return_value="cpu"):
-        result = processor._build_voice_result("hi", "hi", "x", np.zeros(16, dtype=np.float32), 16000, None)
+        result = processor._build_voice_result("hi", "x", np.zeros(16, dtype=np.float32), 16000, None)
     assert result["processing_device"] == "cpu"
     assert "wav2vec_device" in result

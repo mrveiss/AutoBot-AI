@@ -35,6 +35,7 @@ from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from services.mcp_approval_grant import grant_headers, grant_refusal
+from services.mcp_bridge_body import bridge_body
 
 logger = get_logger(__name__)
 
@@ -319,11 +320,11 @@ class MCPDispatcher:
             Dict with keys: success (bool), result (str | dict), bridge (str | None).
         """
         from chat_workflow.cot_events import emit_tool_call, emit_tool_result
+        from chat_workflow.typed_values import scrub_result
 
         await self._ensure_cache_fresh()
 
-        # #14523: _would_deny now decides, replacing the retired _ADMIN_ONLY_TOOLS
-        # substring blocklist — see the class docstring for the coverage proof.
+        # #14523: _would_deny decides; see the class docstring for the coverage proof.
         verdict = self._would_deny(tool_name, role)
         self._log_rbac_shadow(tool_name, role, verdict)
         if verdict is not None:
@@ -340,7 +341,6 @@ class MCPDispatcher:
         bridge = tool.get("bridge", "unknown")
         endpoint = tool.get("endpoint", "")
 
-        # Issue #3232: emit CoT events around bridge call.
         _cot_start = emit_tool_call(tool_name, arguments, session_id=session_id)
         result = await self._call_bridge(
             tool_name,
@@ -352,6 +352,7 @@ class MCPDispatcher:
             session_id=session_id,
             person_approved=person_approved,
         )
+        result = scrub_result(tool_name, arguments, result)  # #24000: a result may repeat a typed password
         emit_tool_result(
             tool_name,
             result.get("result", ""),
@@ -449,13 +450,13 @@ class MCPDispatcher:
         session_id: str | None,
         ok: bool,
     ) -> dict:
-        """Headers of the in-process bridge request (#23347): the verified caller's short-lived run JWT, so the
-        bridge's ``get_current_user`` resolves the chat user (no credential was sent before), plus the signed
-        single-use grant for a person-approved call to a bridge that redeems one."""
+        """Body (#18122) and headers (#23347) of the in-process bridge request: the caller's short-lived run JWT,
+        so the bridge's ``get_current_user`` resolves the chat user, plus the signed single-use grant for a
+        person-approved call to a bridge that redeems one."""
         headers = grant_headers(tool_name, bridge, arguments, user_id, session_id) if ok else {}
         if jwt := cls._mint_bridge_jwt(bridge, tool_name, user_id, role):
             headers["Authorization"] = f"Bearer {jwt}"
-        return {"headers": headers} if headers else {}
+        return {"json": bridge_body(bridge, arguments), **({"headers": headers} if headers else {})}
 
     async def _call_bridge(
         self,
@@ -508,7 +509,6 @@ class MCPDispatcher:
             http_client = get_http_client()
             async with await http_client.post(  # #18355: registry endpoints are relative; resolved here
                 self._resolve_bridge_url(endpoint),
-                json={"arguments": arguments},
                 timeout=aiohttp.ClientTimeout(total=30),
                 guard_egress=EGRESS_POLICY,
                 **self._bridge_request_kwargs(tool_name, bridge, arguments, role, user_id, session_id, person_approved),

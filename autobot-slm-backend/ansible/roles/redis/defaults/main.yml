@@ -19,7 +19,6 @@ redis_client_password: "{{ redis_password }}"
 redis_memory_limit: "6gb"
 redis_persistence: true
 redis_insight_port: 8002
-redis_maxmemory: "2gb"
 redis_maxmemory_policy: "allkeys-lru"
 redis_data_dir: "/var/lib/redis"
 # #17434: THE canonical Redis config path. Every other site derives from this

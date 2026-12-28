@@ -130,7 +130,7 @@
           - "Host Recovery Complete"
           - "========================================"
           - "Host: {{ inventory_hostname }}"
-          - "Roles Recovered: {{ ansible_facts['play_role_names'] | join(', ') }}"
+          - "Roles Recovered: {{ ansible_play_role_names | join(', ') }}"
           - "Status: Ready for code sync and service startup"
           - ""
           - "Next Steps:"

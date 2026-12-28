@@ -60,11 +60,6 @@ UNCOVERED_READS: frozenset[str] = frozenset(
         "docs/developer/WSL2_NETWORKING.md",
         "docs/development/MCP_DEBUG_SCENARIOS.md",
         "docs/runbooks/ROTATE_SSH_KEYS.md",
-        # #17133: "README.md" is a literal pre_push_no_open_pr_cap_19397_test.py
-        # writes inside its own synthetic tmp_path repo fixture (_seed_repo),
-        # never a read of the real root-level file -- same shape as the
-        # CLAUDE.md entry above (#17129).
-        "README.md",
         # #17133: secrets_baseline_reasons.py's SPECIFIC_REASONS dict carries
         # this path as a (filename, type, hash) key, never opens the file --
         # the guard works off the baseline's stored hash, not this doc's
@@ -141,7 +136,8 @@ UNCOVERED_READS: frozenset[str] = frozenset(
 #: with it the only guard that read it.
 #: LOWERED 23 -> 18 by #23643: the filter now covers `.github/workflows/**`, `.github/actions/**` and
 #: `.github/filters/**`, which the stack run's full-suite list already named.
-MAX_UNCOVERED_READS = 18
+#: LOWERED 18 -> 17 by #19187: the filter now covers `README.md`, which the deployment-mode guard reads.
+MAX_UNCOVERED_READS = 17
 
 #: A deliberate raise of ``MAX_UNCOVERED_READS`` is recorded here, as
 #: ``(value, "#issue")``. #17650's criterion is that raising is **justified**, not

@@ -277,6 +277,9 @@
 
     - name: "{{ slm_frontend_publish_label }} | Frontend: deliver the SLM locale generator inputs (#22744)"
       ansible.builtin.include_tasks: slm_locales.yml
+      args:
+        apply:
+          tags: [slm, frontend, slm-frontend]
       when: _slm_locales_is_slm | bool
       tags: ['slm', 'frontend', 'slm-frontend']
 
@@ -331,6 +334,8 @@
     - name: "{{ slm_frontend_publish_label }} | Frontend: verify the build produced an entrypoint (#15557)"
       ansible.builtin.stat:
         path: "{{ slm_frontend_publish_dir }}/dist-{{ _slm_frontend_build_id.stdout }}/index.html"
+      become: true
+      become_user: "{{ slm_frontend_publish_user }}"
       register: _slm_frontend_staged_index
       tags: ['slm', 'frontend', 'slm-frontend']
 
@@ -374,6 +379,8 @@
       ansible.builtin.stat:
         path: "{{ slm_frontend_publish_dir }}/current"
         follow: false
+      become: true
+      become_user: "{{ slm_frontend_publish_user }}"
       register: _slm_frontend_current_before
       tags: ['slm', 'frontend', 'slm-frontend']
 

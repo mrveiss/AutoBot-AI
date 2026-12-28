@@ -279,6 +279,7 @@ def test_a_pipe_in_a_description_is_escaped(checker, generator):
         type = str
         default = ""
         range = None
+        choices = None
         description = "before | after"
 
     table = generator.build_table({"AUTOBOT_PIPE": _Piped()})

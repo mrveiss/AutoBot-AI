@@ -329,3 +329,62 @@ class TestHoverPair:
         hover = contrast.resolve_colour("--color-error-solid-hover", decls)
         assert hover and hover != contrast.resolve_colour("--color-error-solid", decls)
         assert contrast.contrast_ratio(contrast.resolve_colour("--text-on-error", decls), hover) >= 4.5
+
+
+class TestErrorWords:
+    """#23967: error words read on every surface of every theme of both apps, not only on the page background."""
+
+    SURFACES = " ".join(f"{name}: #ffffff;" for name in contrast.ERROR_SURFACES)
+    PILL = "--bad-bg: #000000; --bad-fg: #ffffff; --color-error: #ef4444;"
+
+    def _failures(self, tmp_path, declarations):
+        path = tmp_path / "fx.css"
+        path.write_text(f":root {{ {self.PILL} {self.SURFACES} {declarations} }}", encoding="utf-8")
+        return contrast.check_error_text([contrast.ThemeSpec("fx", [(path, ":root", "")])])[1]
+
+    def test_the_readable_colour_passes(self, tmp_path):
+        assert self._failures(tmp_path, "--alert-text: #9a3412;") == []
+
+    def test_the_status_red_fails_on_every_surface(self, tmp_path):
+        failures = self._failures(tmp_path, "--alert-text: #ef4444;")
+
+        assert len(failures) == 2 * len(contrast.ERROR_SURFACES)
+        assert "fx: --alert-text on --bg-primary = 3.76:1 < 4.5" in failures
+
+    def test_a_colour_that_reads_only_without_the_red_tint_fails(self, tmp_path):
+        failures = self._failures(tmp_path, "--alert-text: #dc2626;")
+
+        assert failures and all("red tint" in f for f in failures)
+
+    def test_one_dark_surface_is_enough_to_fail(self, tmp_path):
+        failures = self._failures(tmp_path, "--alert-text: #9a3412; --bg-card: #1e293b;")
+
+        assert any("--bg-card = " in f for f in failures)
+
+    def test_words_on_the_dark_bar_have_a_colour_of_their_own(self, tmp_path):
+        bar = "--alert-text: #9a3412; --slm-bar: #0b2e2b;"
+
+        assert any("cannot evaluate --slm-bar-alert" in f for f in self._failures(tmp_path, bar))
+        assert self._failures(tmp_path, f"{bar} --slm-bar-alert: #f5a48c;") == []
+
+    def test_a_missing_token_fails_rather_than_passing_silently(self, tmp_path):
+        assert any("cannot evaluate --alert-text" in f for f in self._failures(tmp_path, ""))
+
+    def test_every_theme_of_both_apps_passes(self):
+        lines, failures = contrast.check_error_text()
+
+        assert not failures, "; ".join(failures)
+        assert len(lines) == len(contrast.TEXT_THEMES)
+
+    def test_every_block_that_paints_a_surface_is_measured(self):
+        """A theme with its own page background and no entry in TEXT_THEMES would escape the check."""
+        layers = [layer for theme in contrast.TEXT_THEMES for layer in theme.layers]
+        escaped = [
+            f"{path.name}: {selector} {at}"
+            for path in contrast._SCANNED_FILES
+            for selector, at, body in contrast.parse_blocks(path.read_text(encoding="utf-8"))
+            if {"--bg", "--bg-primary"} & set(body)
+            and not any(layer[0] == path and contrast._layer_applies((selector, at), layer) for layer in layers)
+        ]
+        # The same surfaces as the default :root, for a light system before a theme is set.
+        assert escaped == ["light.css: :root:not([data-theme]) @media (prefers-color-scheme: light)"]

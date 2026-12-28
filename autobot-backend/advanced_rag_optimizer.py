@@ -391,7 +391,13 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
         # get_fact() only accepts fact_id, not query. Use search() instead.
         # Issue #13009: reachable via RAGService -> ChatWorkflowManager on every
         # chat turn -- must exclude quarantined research facts (#12622).
-        facts = await self.kb.search(query, top_k=limit, filters=RESEARCH_QUARANTINE_FILTER)
+        try:
+            facts = await self.kb.search(query, top_k=limit, filters=RESEARCH_QUARANTINE_FILTER)
+        except SearchFailedError:
+            raise
+        except Exception as e:  # any other error is a failed leg too, never "no results"
+            logger.error("Semantic search failed: %s", e)
+            raise SearchFailedError("semantic search failed") from e
 
         semantic_results = []
         for i, fact in enumerate(facts[:limit]):

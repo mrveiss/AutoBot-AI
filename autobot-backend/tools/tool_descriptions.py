@@ -27,9 +27,9 @@ class ToolDescriptionsMixin:
             if doc:
                 return doc.split("\n")[0]
         try:
-            from chat_workflow.tool_handler import _BUILTIN_TOOL_SCHEMAS  # noqa: PLC0415
+            from chat_workflow.tool_handler import _BUILTIN_TOOL_SCHEMAS, module_tool_schemas  # noqa: PLC0415
 
-            schema = _BUILTIN_TOOL_SCHEMAS.get(name, {})
+            schema = _BUILTIN_TOOL_SCHEMAS.get(name) or module_tool_schemas().get(name, {})
             desc = (schema or {}).get("description", "")
             if desc:
                 return desc

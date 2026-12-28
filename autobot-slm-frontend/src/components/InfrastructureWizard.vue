@@ -240,7 +240,7 @@ function getStatusColor(status: string): string {
     case 'completed':
       return 'text-autobot-success bg-autobot-pill-ok-bg'
     case 'failed':
-      return 'text-autobot-error bg-autobot-pill-bad-bg'
+      return 'text-autobot-pill-bad-fg bg-autobot-pill-bad-bg'
     case 'running':
       return 'text-autobot-text-link bg-autobot-pill-info-bg'
     case 'cancelled':
@@ -324,7 +324,7 @@ function getStatusColor(status: string): string {
                   >
                     <div
                       v-if="selectedPlaybookId === playbook.id"
-                      class="w-2 h-2 bg-white rounded-full"
+                      class="w-2 h-2 bg-autobot-bg-secondary rounded-full"
                     />
                   </div>
                   <div class="flex-1">

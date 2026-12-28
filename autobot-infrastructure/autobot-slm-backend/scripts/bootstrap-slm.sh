@@ -20,8 +20,7 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 # which -- now that it exists -- fills in a 127.0.0.1 default when the caller left it unset. Line ~406 below depends
 # on being able to tell "the operator set it" from "the library defaulted it": #2224 made an unset AUTOBOT_REDIS_HOST
 # fail loudly on purpose, because this script bakes the value into a REMOTE node's generated .env, and a loopback
-# default there silently points a distributed Redis at the wrong host. Do not fold this into the library's own
-# defaulting.
+# default there silently points a distributed Redis at the wrong host. Do not fold this into the library's defaults.
 _OPERATOR_REDIS_HOST="${AUTOBOT_REDIS_HOST:-}"
 # shellcheck source=/dev/null
 source "$PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
@@ -518,20 +517,21 @@ frontend_setup() {
     remote_exec_sudo "chmod +x ${REMOTE_FRONTEND}/build-publish.sh"
 
     info "Building and publishing frontend..."
-    # No `|| warn ... continuing` here: a failed build must abort bootstrap,
-    # not silently promote an empty/partial dist- directory. vite empties its
-    # outDir before writing, so publishing a failed build serves 403 for
-    # every /slm/ path (#15430, #15462) -- exactly what #15650 found this
-    # script doing.
+    # No `|| warn ... continuing` here: a failed build must abort bootstrap, not silently promote an empty/partial
+    # dist- directory. vite empties its outDir before writing, so publishing a failed build serves 403 for every
+    # /slm/ path (#15430, #15462) -- exactly what #15650 found this script doing.
     remote_exec_sudo "cd ${REMOTE_FRONTEND} && ./build-publish.sh"
     success "Frontend built and published"
 
-    # Generate self-signed certificate
+    # Generate self-signed certificate. A client that checks it reads the names below, not the CN (#23858).
     info "Generating self-signed TLS certificate..."
+    local cert_name="DNS:${TARGET_HOST}"
+    [[ "${TARGET_HOST}" =~ ^[0-9.]+$|: ]] && cert_name="IP:${TARGET_HOST}"
     remote_exec_sudo "openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
         -keyout ${REMOTE_CERTS}/slm.key \
         -out ${REMOTE_CERTS}/slm.crt \
         -subj '/CN=${TARGET_HOST}/O=AutoBot/C=US' \
+        -addext 'subjectAltName=${cert_name},DNS:localhost,IP:127.0.0.1' \
         2>/dev/null"
     remote_exec_sudo "chmod 600 ${REMOTE_CERTS}/slm.key"
     success "TLS certificate generated"

@@ -2,7 +2,7 @@
   "common": {
     "submit": "Entregar",
     "cancel": "Cancelar",
-    "save": "Ahorrar",
+    "save": "Guardar",
     "delete": "Borrar",
     "edit": "Editar",
     "close": "Cerca",
@@ -311,6 +311,8 @@
       "riskLevel": "Nivel de riesgo",
       "purpose": "Objetivo",
       "reasons": "Razones",
+      "calls": "Llamadas",
+      "unnamedTool": "(herramienta sin nombre)",
       "interactiveCommand": "Comando interactivo",
       "interactiveInfo": "Este comando puede requerir la intervención del usuario durante la ejecución. Se ejecutará en una sesión de terminal interactiva.",
       "inputRequired": "Entrada requerida para",
@@ -630,6 +632,20 @@
       "browser": "Navegador",
       "novnc": "Escritorio remoto",
       "ariaLabel": "Secciones del chat"
+    },
+    "contentNotice": {
+      "flagged": "Se retuvo contenido (origen: {source}) porque la comprobación de seguridad lo calificó como un posible intento de dar instrucciones al asistente o de ejecutar un comando dañino.",
+      "unchecked": "Se retuvo contenido (origen: {source}) porque no se pudo realizar la comprobación de seguridad.",
+      "source": {
+        "mcp": "una herramienta conectada",
+        "web": "una página web",
+        "web_title": "el título de una página web",
+        "rag": "la base de conocimientos",
+        "history": "conversaciones anteriores",
+        "file": "un archivo",
+        "stdout": "la salida de una herramienta",
+        "unknown": "una fuente externa"
+      }
     },
     "attachmentNotice": {
       "unavailable": "No se encontró un archivo adjunto en esta conversación, así que no se usó.",
@@ -2168,6 +2184,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "No hay contenido disponible",
+      "readFailed": "No se pudo cargar el contenido del recurso."
+    },
     "title": "Base de conocimientos",
     "upload": {
       "tagsPlaceholder": "Ingrese etiquetas separadas por comas...",
@@ -4722,7 +4742,8 @@
       "stepRollupEmpty": "Aún no hay pasos de proceso mapeados, por lo que no hay nada que sumar.",
       "stepRollupUnavailable": "No se pudieron cargar los totales.",
       "stepRollupToolNote": "Un paso cuenta para cada herramienta de su función, por lo que los totales por herramienta no suman los de función.",
-      "perMonth": "al mes"
+      "perMonth": "al mes",
+      "loadFailed": "No se pudieron cargar algunos costes, por lo que los totales de abajo están incompletos"
     },
     "heartbeat": {
       "title": "Monitor de heartbeat",
@@ -4775,7 +4796,7 @@
       "statusChangesRequested": "Cambios solicitados",
       "searchPlaceholder": "Buscar...",
       "loading": "Cargando...",
-      "noPending": "No hay aprobaciones pendientes.",
+      "noPending": "No hay aprobaciones en espera",
       "requestedBy": "Solicitado por: {id}",
       "showPayload": "Mostrar payload",
       "hidePayload": "Ocultar payload",
@@ -4786,13 +4807,17 @@
       "cancel": "Cancelar",
       "confirm": "Confirmar",
       "noHistory": "No se encontró historial.",
-      "decidedBy": "Decidido por: {id}"
+      "decidedBy": "Decidido por: {id}",
+      "noPendingHint": "Cuando un agente necesite tu visto bueno antes de una acción restringida, la solicitud aparecerá aquí.",
+      "seeActivity": "Ver actividad reciente",
+      "noMatch": "Ninguna aprobación coincide con estos filtros",
+      "loadFailed": "No se pudieron cargar las aprobaciones"
     },
     "boards": {
       "title": "Tableros",
-      "count": "{count} tableros",
+      "count": "{count} tablero | {count} tableros",
       "loading": "Cargando tableros…",
-      "empty": "Aún no hay tableros — los tableros se crean por proyecto (Kanban) y por sprint (Sprint).",
+      "empty": "Aún no hay tableros",
       "created": "Creado el {date}",
       "newKanban": "Nuevo tablero Kanban",
       "createTitle": "Crear tablero Kanban",
@@ -4801,7 +4826,24 @@
       "loadingProjects": "Cargando proyectos…",
       "noProjects": "Aún no hay proyectos — crea un proyecto primero.",
       "creating": "Creando…",
-      "create": "Crear tablero"
+      "create": "Crear tablero",
+      "loadFailed": "No se pudieron cargar los tableros",
+      "emptyHint": "Crea un tablero para ver cómo los elementos de trabajo de un proyecto pasan de pendientes a terminados.",
+      "kinds": "Kanban por proyecto, Sprint por sprint",
+      "newSprint": "Nuevo tablero de sprint",
+      "createSprintTitle": "Crear tablero de sprint",
+      "selectSprint": "Selecciona un sprint…",
+      "loadingSprints": "Cargando sprints…",
+      "noSprints": "Este proyecto no tiene ningún sprint abierto — crea uno primero.",
+      "sprintsFailed": "No se pudieron cargar los sprints",
+      "projectsFailed": "No se pudieron cargar los proyectos",
+      "createFailed": "No se pudo crear el tablero",
+      "renameFailed": "No se pudo cambiar el nombre del tablero",
+      "rename": "Cambiar nombre del tablero",
+      "nameLabel": "Nombre del tablero",
+      "actionsFor": "Más acciones para {name}",
+      "typeKanbanHint": "Kanban: flujo continuo con límites WIP, sin sprints",
+      "typeSprintHint": "Sprint: tablero de duración fija para los elementos comprometidos de un sprint"
     },
     "kanban": {
       "title": "Tablero Kanban",
@@ -4838,7 +4880,9 @@
       "ariaChart": "Diagrama de Gantt del cronograma del proyecto",
       "unscheduled": "sin planificar",
       "scopedTo": "Limitado a {name}",
-      "showAll": "Mostrar toda la empresa"
+      "showAll": "Mostrar toda la empresa",
+      "loadFailed": "No se pudo cargar la cronología",
+      "scopeLoadFailed": "No se pudo cargar el filtro del tablero, por lo que no se aplica"
     },
     "backlog": {
       "itemCount": "{count} elementos",
@@ -5071,11 +5115,12 @@
       "title": "Árbol de objetivos",
       "retry": "Reintentar",
       "loading": "Cargando…",
-      "empty": "No se encontraron objetivos.",
+      "empty": "Aún no hay objetivos",
       "linkedItemsFor": "Elementos vinculados a:",
       "loadingItems": "Cargando elementos…",
       "noLinkedItems": "No hay elementos de trabajo vinculados.",
-      "itemCount": "{count} elementos"
+      "itemCount": "{count} elementos",
+      "emptyHint": "Empieza con una visión y divídela en misiones, objetivos y resultados clave."
     },
     "companyTree": {
       "title": "Jerarquía de empresas",
@@ -5133,7 +5178,8 @@
       "toastImportFailedMsg": "La importación falló: {msg}"
     },
     "reviewInbox": {
-      "breadcrumbMyReviews": "Mis revisiones"
+      "breadcrumbMyReviews": "Mis revisiones",
+      "loadFailed": "No se pudieron cargar las revisiones"
     },
     "enums": {
       "workItemType": {
@@ -6069,6 +6115,8 @@
         "token_unreadable": "HF_TOKEN está guardado pero no se puede leer. Revise la página de secretos.",
         "licence_not_accepted": "La licencia del modelo no está aceptada para este token. Acéptela en huggingface.co.",
         "model_integrity": "Los archivos del modelo no coinciden con los resúmenes fijados; no se cargó nada.",
+        "not_enough_memory": "El servidor no tenía suficiente memoria libre para separar a los hablantes de una grabación tan larga. El texto está completo.",
+        "disk_full": "El servidor no tenía suficiente espacio libre en el disco para separar a los hablantes. El texto está completo.",
         "error": "Consulte los registros del servidor para conocer la causa."
       },
       "failedTurns": "Intervenciones no transcritas: {count}.",
@@ -6272,7 +6320,6 @@
     "failure": {
       "stopped": "El proceso se detuvo sin resultado. Vuelve a ejecutarlo.",
       "diskFull": "No hay suficiente espacio libre en el disco. Libera espacio y vuelve a ejecutarlo.",
-      "tooLong": "La grabación es demasiado larga para decodificarla (unas 37 horas como máximo). Divídela en partes más cortas y súbelas.",
       "decodingStalled": "La decodificación del archivo dejó de avanzar. Comprueba que el archivo se reproduce y vuelve a ejecutarlo.",
       "modelStalled": "La carga del modelo de voz dejó de avanzar. Comprueba la red y vuelve a ejecutarlo.",
       "engineHung": "El motor de voz no responde. Pide a un administrador que lo reinicie y vuelve a ejecutarlo.",

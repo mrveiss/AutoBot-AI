@@ -9,6 +9,10 @@
  */
 
 import { ref, watch } from 'vue'
+import {
+  DEFAULT_LAYOUT_DENSITY, PREFERENCES_STORAGE_KEY, applyLayoutDensity, normaliseLayoutDensity,
+  type LayoutDensity,
+} from '@autobot/ui'
 import { setLocale } from '@/i18n'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
@@ -54,7 +58,8 @@ export type FontSize = 'small' | 'medium' | 'large'
 // so the accent applied or not depending on which composable a view called.
 // Re-exported rather than redeclared -- a second declaration is the fork.
 export type AccentColor = ThemeAccentColor
-export type LayoutDensity = 'compact' | 'comfortable' | 'spacious'
+// #22008: the densities, their storage key and the attribute are the kit's, shared with the SLM.
+export type { LayoutDensity }
 export type VoiceDisplayMode = 'modal' | 'sidepanel'
 export type ContextOverflowMode = 'auto' | 'warn' | 'disabled'
 // Reasoning effort default (#9460/#9471) — matches backend UserPreferences pattern.
@@ -74,7 +79,7 @@ export interface UserPreferences {
 const DEFAULT_PREFERENCES: UserPreferences = {
   fontSize: 'medium',
   accentColor: 'theme',
-  layoutDensity: 'comfortable',
+  layoutDensity: DEFAULT_LAYOUT_DENSITY,
   voiceDisplayMode: 'sidepanel',
   language: 'en',
   contextOverflowMode: 'auto',
@@ -84,14 +89,11 @@ const DEFAULT_PREFERENCES: UserPreferences = {
 // Reactive preferences state
 const fontSize = ref<FontSize>('medium')
 const accentColor = ref<AccentColor>('theme')
-const layoutDensity = ref<LayoutDensity>('comfortable')
+const layoutDensity = ref<LayoutDensity>(DEFAULT_LAYOUT_DENSITY)
 const voiceDisplayMode = ref<VoiceDisplayMode>('sidepanel')
 const language = ref<string>('en')
 const contextOverflowMode = ref<ContextOverflowMode>('auto')
 const reasoningEffort = ref<ReasoningEffort>('auto')
-
-// Local storage key
-const STORAGE_KEY = 'autobot-preferences'
 
 // Debounce window for coalescing appearance changes into one account-sync request (#8988)
 const APPEARANCE_SYNC_DEBOUNCE_MS = 600
@@ -104,12 +106,12 @@ let _initialized = false
  */
 function loadPreferences(): void {
   try {
-    const stored = localStorage.getItem(STORAGE_KEY)
+    const stored = localStorage.getItem(PREFERENCES_STORAGE_KEY)
     if (stored) {
       const parsed = JSON.parse(stored) as UserPreferences
       fontSize.value = parsed.fontSize || DEFAULT_PREFERENCES.fontSize
       accentColor.value = normaliseAccent(parsed.accentColor || DEFAULT_PREFERENCES.accentColor)
-      layoutDensity.value = parsed.layoutDensity || DEFAULT_PREFERENCES.layoutDensity
+      layoutDensity.value = normaliseLayoutDensity(parsed.layoutDensity)
       voiceDisplayMode.value = parsed.voiceDisplayMode || DEFAULT_PREFERENCES.voiceDisplayMode
       language.value = parsed.language || localStorage.getItem('autobot-language') || DEFAULT_PREFERENCES.language
       contextOverflowMode.value = parsed.contextOverflowMode || DEFAULT_PREFERENCES.contextOverflowMode
@@ -142,7 +144,7 @@ function savePreferences(): void {
       contextOverflowMode: contextOverflowMode.value,
       reasoningEffort: reasoningEffort.value
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences))
+    localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(preferences))
     logger.debug('Preferences saved to localStorage', preferences)
   } catch (error) {
     logger.error('Failed to save preferences to localStorage', error)
@@ -181,15 +183,6 @@ function applyAccentColor(color: AccentColor): void {
   // attribute. `data-accent-color` is retired; `accents.css` reads `data-accent`.
   useTheme().setAccentColor(normaliseAccent(color))
   logger.debug(`Accent color applied: ${color}`)
-}
-
-/**
- * Apply layout density preference to document root
- */
-function applyLayoutDensity(density: LayoutDensity): void {
-  const root = document.documentElement
-  root.setAttribute('data-layout-density', density)
-  logger.debug(`Layout density applied: ${density}`)
 }
 
 /**
@@ -302,7 +295,7 @@ export function usePreferences() {
         if (prefs.theme) theme.setTheme(prefs.theme)
         if (prefs.accent_color) theme.setAccentColor(prefs.accent_color)
       }
-      if (prefs.layout_density) setLayoutDensity(prefs.layout_density)
+      if (prefs.layout_density) setLayoutDensity(normaliseLayoutDensity(prefs.layout_density))
       if (prefs.font_size) setFontSize(prefs.font_size)
       if (prefs.reasoning_effort) setReasoningEffort(prefs.reasoning_effort)
       uiMode.applyAccount(prefs.ui_mode, prefs.ui_start)

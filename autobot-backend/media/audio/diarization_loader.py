@@ -29,6 +29,8 @@ REASON_TOKEN_REJECTED = "token_rejected"  # nosec B105  # a reason code
 REASON_TOKEN_UNREADABLE = "token_unreadable"  # nosec B105  # a reason code
 REASON_LICENCE = "licence_not_accepted"
 REASON_INTEGRITY = "model_integrity"
+REASON_MEMORY = "not_enough_memory"
+REASON_DISK = "disk_full"
 REASON_ERROR = "error"
 
 _MESSAGES = {

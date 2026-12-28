@@ -7,7 +7,7 @@
 Exercises the module's own logic directly rather than through
 ``PricingCacheScheduler``'s asyncio poll loop, which is
 ``PollLoopScheduler``'s responsibility and already covered by
-``llc/tests/test_poll_loop_scheduler.py`` and its concrete-subclass sibling
+``autobot_shared/poll_loop_scheduler_test.py`` and its concrete-subclass sibling
 suites (e.g. ``community_cluster_scheduler_test.py``). What is specific to
 this module -- and therefore what needs its own coverage -- is: the cold/
 populated/stale three-state snapshot, and that a failed refresh cannot make
@@ -159,6 +159,6 @@ async def test_refresh_snapshot_replaces_a_stale_snapshot_with_a_fresh_one(monke
 
 
 # `PricingCacheScheduler`'s own test moved to `sync_cache_scheduler_test.py`
-# (#16230): it is the only test here that touches `llc.scheduler.base`, and
+# (#16230): it is the only test here that touches `autobot_shared.poll_loop_scheduler`, and
 # importing it took this whole file down at collect time below Python 3.11 --
 # including the 14 tests that need nothing of the sort.

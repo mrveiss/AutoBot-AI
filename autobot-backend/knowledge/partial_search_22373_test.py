@@ -45,6 +45,16 @@ async def test_with_embeddings_down_a_keyword_hit_is_still_returned_and_marked_d
 
 
 @pytest.mark.asyncio
+async def test_an_unexpected_semantic_error_keeps_the_keyword_hits_and_marks_them():
+    optimizer = _optimizer([{"content": "redis restarts nightly", "metadata": {}}])
+    optimizer.kb.search = AsyncMock(side_effect=TypeError("unexpected"))
+
+    results, metrics = await optimizer.advanced_search("redis", max_results=5)
+
+    assert [r.content for r in results] == ["redis restarts nightly"] and metrics.degraded
+
+
+@pytest.mark.asyncio
 async def test_with_embeddings_down_and_no_keyword_hit_the_search_fails():
     with pytest.raises(SearchFailedError):
         await _optimizer([]).advanced_search("redis worker", max_results=5)
@@ -154,7 +164,8 @@ class _TwoRounds:
 @pytest.mark.asyncio
 async def test_a_failed_refinement_round_keeps_the_earlier_results(monkeypatch):
     monkeypatch.setattr("rlm.rag_refiner.AdaptiveRAGRefiner", _TwoRounds)
-    first = RankedResult(content="found first", metadata={}, semantic_score=0.9, keyword_score=0.0, hybrid_score=0.6)
+    scores = {"semantic_score": 0.9, "keyword_score": 0.0, "hybrid_score": 0.6}
+    first = RankedResult(content="found first", metadata={}, relevance_rank=1, source_path="", **scores)
     failure = SearchFailedError("down")
     optimizer = AdvancedRAGOptimizer()
     optimizer.advanced_search = AsyncMock(side_effect=[([first], RAGMetrics()), failure, failure])

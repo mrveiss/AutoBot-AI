@@ -63,13 +63,17 @@ def _format_range(spec: EnvVarSpec) -> str:
     return f" Range: {lo}–{hi}."
 
 
+def _format_choices(spec: EnvVarSpec) -> str:
+    return "" if spec.choices is None else " One of: " + ", ".join(f"`{c}`" for c in spec.choices) + "."
+
+
 def build_table(registry: dict) -> str:
     """Return the Markdown table string (without surrounding markers)."""
     rows = []
     for name in sorted(registry):
         spec = registry[name]
         desc = spec.description.replace("|", "\\|")
-        desc += _format_range(spec)
+        desc += _format_range(spec) + _format_choices(spec)
         row = f"| `{name}` | {spec.component} | {_format_type(spec)} " f"| {_format_default(spec)} | {desc} |"
         rows.append(row)
 

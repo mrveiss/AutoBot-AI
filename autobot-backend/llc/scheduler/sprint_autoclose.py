@@ -52,7 +52,7 @@ SUMMARY_RERUN_BATCH_SIZE = env_int_clamped("AUTOBOT_LLC_SPRINT_SUMMARY_RERUN_BAT
 #                                 "PyTorch not available or CUDA libraries missing")
 #       -> llc.kb.collections    (ChromaDB / knowledge stack)
 #
-# So merely touching `llc.scheduler.base` — three stdlib imports — booted the
+# So merely touching `autobot_shared.poll_loop_scheduler` — three stdlib imports — booted the
 # vector/LLM stack, which is the chain #13332 measured.  Deferring the service to
 # first call keeps registration eager (the decorator still runs at import) while
 # the expensive tail is paid only when the task actually executes, once a day.

@@ -25,7 +25,7 @@ async def _run(context):
     results: list = []
     call = {"name": "create_task", "params": {"title": "x"}, "description": ""}
     dispatch = AsyncMock(return_value={"status": "success"})
-    with patch("chat_workflow.tool_handler.dispatch_llc_tool", dispatch):
+    with patch("llc.agent_tools.dispatch_llc_tool", dispatch):
         messages = [
             m
             async for m in handler._handle_llc_tool(

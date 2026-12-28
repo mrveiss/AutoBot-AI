@@ -176,13 +176,16 @@ async def _record_recopies() -> bool:
         return True
     try:
         from transcriber.store_relocation_proposal import record_recopy
-
-        while _recopies:
-            ok, body, approval_id = _recopies[0]
-            await record_recopy(ok=ok, body=body, approval_id=approval_id)
-            _recopies.pop(0)  # only once it is on the approval
     except Exception as exc:
         logger.error("Could not record the startup copy on its approval: %s", exc)
+        return False
+    for entry in list(_recopies):  # every one is tried, so that each is kept on disk
+        ok, body, approval_id = entry
+        try:
+            await record_recopy(ok=ok, body=body, approval_id=approval_id)
+            _recopies.remove(entry)  # only once it is on the approval
+        except Exception as exc:
+            logger.error("Could not record the startup copy on its approval: %s", exc)
     return not _recopies
 
 
@@ -262,11 +265,23 @@ def _open_later(app) -> None:
     app.state.transcriber_open_task = asyncio.create_task(_open_once_free(app), name="transcriber-store-open")
 
 
+async def _propose_leftovers(app) -> None:
+    """Ask a person about audio files no recording names (#23906); nothing is removed here."""
+    try:
+        from transcriber.leftover_audio_proposal import propose_leftover_audio  # importing registers the removal
+
+        if getattr(app.state, "transcriber_db", None) is not None:  # no list beside a store that did not open
+            await propose_leftover_audio()
+    except Exception as exc:
+        logger.warning("Leftover audio could not be proposed for removal (non-critical): %s", type(exc).__name__)
+
+
 async def _open_and_propose(app) -> None:
     try:
         await _open_store(app)
     except Exception as _tc_err:
         logger.warning("Transcriber DB init failed (non-critical): %s", _tc_err)
+    await _propose_leftovers(app)
     try:  # once: a module whose import failed must not be run a second time
         import transcriber.store_relocation_proposal as proposer
     except Exception as _load_err:

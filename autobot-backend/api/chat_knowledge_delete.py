@@ -142,28 +142,15 @@ def _find_orphaned_context_ids(manager, existing_chat_ids: set) -> list:
     error_code_prefix="CHAT_KNOWLEDGE",
 )
 async def delete_chat_context(chat_id: str, request: Request):
-    """Delete a chat-knowledge context -- its owner or an admin only (#16490).
+    """Delete a chat-knowledge context (#16490).
 
-    404 is checked before authorization, using ``peek_chat_knowledge_manager``
-    (never the constructing accessor -- a manager that was never built has
-    certainly never held a context for *chat_id*). Checking existence first
-    also matters for a reason beyond cost: ``validate_chat_ownership``
-    (``api/chat.py``) silently claims an unowned ``chat_id`` for the caller
-    on its legacy-migration path (sessions predating ownership tracking)
-    rather than 404ing, so calling it before this existence check would let a
-    probe against a chat_id nothing ever created come back authorized with
-    nothing to delete, instead of a clean 404.
+    Who may is decided before this runs, by the router's ``require_chat_ids_access`` (#17722): the chat's owner,
+    a person it is shared with, or an admin, and only for a chat that is stored. A context left behind by a chat
+    that no longer exists is the admin orphan cleanup's.
     """
     manager = peek_chat_knowledge_manager(request)
     if manager is None or chat_id not in manager.chat_contexts:
         raise HTTPException(status_code=404, detail="No context found for chat")
-
-    # Local import: api.chat also imports api.chat_sessions at module level,
-    # and this module's own router gets pulled in from api.chat_sessions_
-    # delete_cleanup -- importing api.chat at this module's top would cycle.
-    from api.chat import validate_chat_ownership
-
-    ownership = await validate_chat_ownership(chat_id, request)  # SECURITY: owner/org-admin/#689-shared only
 
     removed = await delete_chat_knowledge_context(manager, chat_id)
 
@@ -173,7 +160,7 @@ async def delete_chat_context(chat_id: str, request: Request):
             "chat_id": chat_id,
             "deleted": True,
             "file_associations_removed": removed,
-            "authorized_via": ownership.get("reason"),
+            "authorized_via": getattr(request.state, "chat_access", {}).get("reason"),
         },
     }
 

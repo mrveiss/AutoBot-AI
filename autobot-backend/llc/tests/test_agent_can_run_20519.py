@@ -16,8 +16,8 @@ import sqlalchemy as sa
 from llc.api.agents import _agent_row
 from llc.api.companies import _compose_agent_node
 from llc.exceptions import HeartbeatDispatchSkipped
+from llc.scheduler.adapter_dispatch import _dispatch_autobot_agent
 from llc.scheduler.dispatch_gate import adapter_block_reason, run_block_reason
-from llc.scheduler.heartbeat_scheduler import _dispatch_autobot_agent
 from llc.services.company_ceo import CompanyCEOService
 from llc.tests.test_llc_org_chart import app, client, engine, session_factory  # noqa: F401
 from models.agent_org import AgentOrgNode
@@ -88,7 +88,7 @@ async def test_in_process_dispatch_skips_with_the_shared_gate_answer():
     with pytest.raises(HeartbeatDispatchSkipped) as real:
         await _dispatch_autobot_agent(agent, {})
     assert _NO_CLASS in str(real.value)
-    target = "llc.scheduler.heartbeat_scheduler.adapter_block_reason"
+    target = "llc.scheduler.adapter_dispatch.adapter_block_reason"
     with patch(target, return_value="shared answer") as gate:
         with pytest.raises(HeartbeatDispatchSkipped) as shared:
             await _dispatch_autobot_agent(agent, {})

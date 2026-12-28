@@ -7,8 +7,9 @@ import { fetchChatList } from './sessionList'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
+import { silenceLimit } from '@/utils/silenceLimit'
 import { clearStoredAuth } from '@/utils/authToken'
-import { storedMessageText } from '@/utils/attachmentNotice'
+import { isNoticeType, storedMessageText } from '@/utils/attachmentNotice'
 import { withoutContextSummary } from '@/utils/contextSummary'
 import { readSseLines, sseData } from '@/utils/sseReader'
 import { toSource, type StoredSource } from '@/utils/messageCitations'
@@ -358,8 +359,8 @@ export class ChatRepository {
       return messages as ChatMessage[]
     } catch (error: unknown) {
       logger.error('Failed to get chat messages:', error)
-      // Return empty array on error to prevent UI breakage
-      return []
+      // An empty list would read as a chat without messages (#23996)
+      throw error
     }
   }
 
@@ -384,7 +385,7 @@ export class ChatRepository {
     if (type.includes('utility')) return 'utility'
     if (type.includes('source')) return 'sources'
     if (type.includes('json')) return 'json'
-    if (type === 'command_approval_request' || type === 'human_question') return type // #21022: keep the stall card
+    if (type === 'command_approval_request' || type === 'human_question' || isNoticeType(type)) return type // #21022, #17820
     if (type === 'terminal_output' || type === 'terminal_command') return type
 
     // Default to 'message' for unrecognized types
@@ -452,7 +453,7 @@ export class ChatRepository {
       return (response.data || response) as { messages: ChatMessage[] }
     } catch (error: unknown) {
       logger.warn('Failed to get chat history (legacy):', error)
-      return { messages: [] }
+      throw error // not an empty history (#23996)
     }
   }
 
@@ -538,22 +539,19 @@ export class ChatRepository {
       if (query) fullUrl += `?${query}`
     }
 
-    const controller = new AbortController()
-    const timeoutMs = config?.timeout ?? ChatRepository.REQUEST_TIMEOUT_MS
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
+    const silence = silenceLimit(config?.timeout ?? ChatRepository.REQUEST_TIMEOUT_MS)
 
     try {
       const init: RequestInit = {
         method,
         headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
+        signal: silence.signal,
       }
       if (data !== undefined) {
         init.body = JSON.stringify(data)
       }
 
-      const response = await fetchWithAuth(fullUrl, init)
-      clearTimeout(timeoutId)
+      const response = silence.follow(await fetchWithAuth(fullUrl, init)) // bounds the body too (#23996)
 
       if (!response.ok) {
         let errorBody: unknown
@@ -571,6 +569,7 @@ export class ChatRepository {
       const body: unknown = contentType.includes('application/json')
         ? await response.json()
         : await response.text()
+      silence.stop()
 
       return {
         data: body as T,
@@ -580,7 +579,7 @@ export class ChatRepository {
         headers: response.headers,
       }
     } catch (error: unknown) {
-      clearTimeout(timeoutId)
+      silence.stop()
       logger.error('Request failed:', error)
       this._redirectOnUnauthorized(error)
       throw error

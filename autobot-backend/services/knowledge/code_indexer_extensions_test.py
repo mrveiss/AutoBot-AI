@@ -229,6 +229,7 @@ class _StubIndexer(CodeIndexer):
         self._hash_cache = {}
         self._known_ids = set()
         self._source_id = "src-a"
+        self._collection = self._embed_model = None  # the model check reads both, and finds nothing (#23514)
         self._pruner = _NoPruner()  # the real one needs the collection this stub never opens (#23514)
 
     def _load_cache(self):

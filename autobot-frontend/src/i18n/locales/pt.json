@@ -311,6 +311,8 @@
       "riskLevel": "Nível de risco",
       "purpose": "Propósito",
       "reasons": "Razões",
+      "calls": "Chamadas",
+      "unnamedTool": "(ferramenta sem nome)",
       "interactiveCommand": "Comando interativo",
       "interactiveInfo": "Este comando pode exigir a entrada do usuário durante a execução. Ele será executado em uma sessão de terminal interativa.",
       "inputRequired": "Entrada necessária para",
@@ -631,6 +633,20 @@
       "browser": "Navegador",
       "novnc": "Área de trabalho remota",
       "ariaLabel": "Seções do chat"
+    },
+    "contentNotice": {
+      "flagged": "O conteúdo foi retido (origem: {source}), porque a verificação de segurança o classificou como uma possível tentativa de dar instruções ao assistente ou de executar um comando prejudicial.",
+      "unchecked": "O conteúdo foi retido (origem: {source}), porque não foi possível efetuar a verificação de segurança.",
+      "source": {
+        "mcp": "uma ferramenta ligada",
+        "web": "uma página web",
+        "web_title": "o título de uma página web",
+        "rag": "a base de conhecimento",
+        "history": "conversas anteriores",
+        "file": "um ficheiro",
+        "stdout": "a saída de uma ferramenta",
+        "unknown": "uma fonte externa"
+      }
     },
     "attachmentNotice": {
       "unavailable": "Não foi possível encontrar um arquivo anexado nesta conversa, por isso ele não foi usado.",
@@ -1351,6 +1367,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "Sem conteúdo disponível",
+      "readFailed": "Não foi possível carregar o conteúdo do recurso."
+    },
     "title": "Base de conhecimento",
     "upload": {
       "tagsPlaceholder": "Insira tags separadas por vírgulas...",
@@ -3930,7 +3950,8 @@
       "stepRollupEmpty": "Ainda não há passos de processo mapeados, portanto não há nada a totalizar.",
       "stepRollupUnavailable": "Não foi possível carregar os totais.",
       "stepRollupToolNote": "Um passo conta para cada ferramenta da sua função, pelo que os totais por ferramenta não somam os totais por função.",
-      "perMonth": "por mês"
+      "perMonth": "por mês",
+      "loadFailed": "Não foi possível carregar alguns custos, por isso os totais abaixo estão incompletos"
     },
     "heartbeat": {
       "title": "Monitor de heartbeat",
@@ -3982,7 +4003,7 @@
       "statusChangesRequested": "Alterações solicitadas",
       "searchPlaceholder": "Pesquisar...",
       "loading": "Carregando...",
-      "noPending": "Nenhuma aprovação pendente.",
+      "noPending": "Nenhuma aprovação aguardando",
       "requestedBy": "Solicitado por: {id}",
       "showPayload": "Mostrar payload",
       "hidePayload": "Ocultar payload",
@@ -3993,13 +4014,17 @@
       "cancel": "Cancelar",
       "confirm": "Confirmar",
       "noHistory": "Nenhum histórico encontrado.",
-      "decidedBy": "Decidido por: {id}"
+      "decidedBy": "Decidido por: {id}",
+      "noPendingHint": "Quando um agente precisar do seu aval antes de uma ação restrita, a solicitação aparecerá aqui.",
+      "seeActivity": "Ver atividade recente",
+      "noMatch": "Nenhuma aprovação corresponde a estes filtros",
+      "loadFailed": "Não foi possível carregar as aprovações"
     },
     "boards": {
       "title": "Quadros",
-      "count": "{count} quadros",
+      "count": "{count} quadro | {count} quadros",
       "loading": "Carregando quadros…",
-      "empty": "Ainda não há quadros — os quadros são criados por projeto (Kanban) e por sprint (Sprint).",
+      "empty": "Ainda não há quadros",
       "created": "Criado em {date}",
       "newKanban": "Novo quadro Kanban",
       "createTitle": "Criar quadro Kanban",
@@ -4008,7 +4033,24 @@
       "loadingProjects": "Carregando projetos…",
       "noProjects": "Ainda não há projetos — crie um projeto primeiro.",
       "creating": "Criando…",
-      "create": "Criar quadro"
+      "create": "Criar quadro",
+      "loadFailed": "Não foi possível carregar os quadros",
+      "emptyHint": "Crie um quadro para ver os itens de trabalho de um projeto passarem de pendentes a concluídos.",
+      "kinds": "Kanban por projeto, Sprint por sprint",
+      "newSprint": "Novo quadro de sprint",
+      "createSprintTitle": "Criar quadro de sprint",
+      "selectSprint": "Selecione um sprint…",
+      "loadingSprints": "Carregando sprints…",
+      "noSprints": "Este projeto não tem nenhum sprint aberto — crie um primeiro.",
+      "sprintsFailed": "Não foi possível carregar os sprints",
+      "projectsFailed": "Não foi possível carregar os projetos",
+      "createFailed": "Não foi possível criar o quadro",
+      "renameFailed": "Não foi possível renomear o quadro",
+      "rename": "Renomear quadro",
+      "nameLabel": "Nome do quadro",
+      "actionsFor": "Mais ações para {name}",
+      "typeKanbanHint": "Kanban: fluxo contínuo com limites WIP, sem sprints",
+      "typeSprintHint": "Sprint: quadro com duração fixa para os itens comprometidos de um sprint"
     },
     "kanban": {
       "title": "Quadro Kanban",
@@ -4045,7 +4087,9 @@
       "ariaChart": "Gráfico de Gantt da linha do tempo do projeto",
       "unscheduled": "não agendado",
       "scopedTo": "Limitado a {name}",
-      "showAll": "Mostrar toda a empresa"
+      "showAll": "Mostrar toda a empresa",
+      "loadFailed": "Não foi possível carregar a linha do tempo",
+      "scopeLoadFailed": "Não foi possível carregar o filtro do quadro, por isso não está aplicado"
     },
     "backlog": {
       "itemCount": "{count} itens",
@@ -4279,11 +4323,12 @@
       "title": "Árvore de objetivos",
       "retry": "Tentar novamente",
       "loading": "Carregando…",
-      "empty": "Nenhum objetivo encontrado.",
+      "empty": "Ainda não há objetivos",
       "linkedItemsFor": "Itens vinculados a:",
       "loadingItems": "Carregando itens…",
       "noLinkedItems": "Nenhum item de trabalho vinculado.",
-      "itemCount": "{count} itens"
+      "itemCount": "{count} itens",
+      "emptyHint": "Comece com uma visão e divida-a em missões, objetivos e resultados-chave."
     },
     "companyTree": {
       "title": "Hierarquia de empresas",
@@ -4341,7 +4386,8 @@
       "toastImportFailedMsg": "Falha na importação: {msg}"
     },
     "reviewInbox": {
-      "breadcrumbMyReviews": "Minhas revisões"
+      "breadcrumbMyReviews": "Minhas revisões",
+      "loadFailed": "Não foi possível carregar as revisões"
     },
     "enums": {
       "workItemType": {
@@ -5270,6 +5316,8 @@
         "token_unreadable": "O HF_TOKEN está guardado mas não pode ser lido. Verifique a página de segredos.",
         "licence_not_accepted": "A licença do modelo não foi aceite para este token. Aceite-a em huggingface.co.",
         "model_integrity": "Os ficheiros do modelo não correspondem aos resumos fixados; nada foi carregado.",
+        "not_enough_memory": "O servidor não tinha memória livre suficiente para separar os oradores de uma gravação tão longa. O texto está completo.",
+        "disk_full": "O servidor não tinha espaço livre suficiente no disco para separar os oradores. O texto está completo.",
         "error": "Consulte os registos do servidor para saber a causa."
       },
       "failedTurns": "Intervenções não transcritas: {count}.",
@@ -5473,7 +5521,6 @@
     "failure": {
       "stopped": "O processamento parou sem resultado. Execute novamente.",
       "diskFull": "Não há espaço livre suficiente no disco. Liberte espaço e execute novamente.",
-      "tooLong": "A gravação é demasiado longa para descodificar (no máximo cerca de 37 horas). Divida-a em partes mais curtas e carregue-as.",
       "decodingStalled": "A descodificação do ficheiro deixou de avançar. Verifique se o ficheiro é reproduzido e execute novamente.",
       "modelStalled": "O carregamento do modelo de voz deixou de avançar. Verifique a rede e execute novamente.",
       "engineHung": "O motor de voz não responde. Peça a um administrador que o reinicie e execute novamente.",

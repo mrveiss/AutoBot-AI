@@ -709,23 +709,6 @@ reads both files and fails when the two defaults differ or when either site stop
 
 ---
 
-## Files Tab Tree — Styling the Kit `BaseButton` Label Span
-
-**File:** `autobot-frontend/src/components/file-browser/FileTreeView.vue` (`.tree-node :deep(.tree-node-content [data-slot="button-label"])`)
-**Diverges from:** styling the kit only through its props and tokens
-**Issue:** #22349 (introduced), #22362 (removal)
-
-**Reason:** The kit `BaseButton` wraps its slot in a `[data-slot="button-label"]` span and offers no
-label layout or truncate prop. The tree row needs that span as a shrinkable flex row so the file name
-truncates with an ellipsis. The selector uses the kit's stable `data-slot` attribute, not the internal
-`.aui-btn__label` class; no edit to `libs/autobot-ui` was in scope for the batch.
-
-**Removal condition:** the kit `BaseButton` gains a label layout/truncate prop (#22362); the rule is then deleted.
-
-**Grep check:** `git grep -n 'button-label' -- 'autobot-frontend/src/**/*.vue'` returns only this rule.
-
----
-
 ## SQL Column Default for the SSH Port (`DEFAULT 22`)
 
 **File:** `autobot-slm-backend/database/schemas/infrastructure_management_schema.sql` (line 40, `ssh_port INTEGER DEFAULT 22`)
@@ -821,3 +804,37 @@ cross-database fencing; the three primitives then move onto it and this entry is
 
 **Grep check:** `repo_tests/one_claim_registry_16653_test.py` pins the file at exactly 3 primitives, so a 4th
 fails as unreviewed and a removed one fails as a stale entry.
+
+---
+
+## Direct Redis Clients — the Recorded Exceptions
+
+**Mirrors:** `autobot_shared/redis_client.py`
+**Issue:** #18553
+
+The per-file site counts are pinned in `repo_tests/redis_direct_constructor_baseline_18553.py`. The Windows
+NPU worker, also listed there, has its own entry above.
+
+| File | Why it builds its own client |
+|------|------------------------------|
+| `autobot-slm-backend/ansible/inventory/dynamic/generate_inventory.py` | The Ansible dynamic inventory runs under Ansible's interpreter without `autobot_shared` (#1086) |
+| `autobot-slm-backend/ansible/deploy-hybrid.sh` | Python embedded in a deploy script (`python3 -c`) that cannot import app code (#1086) |
+| `autobot-slm-backend/ansible/deploy-native.sh` | The same as `deploy-hybrid.sh` |
+| `autobot-infrastructure/shared/scripts/security/mtls-migrate.py` | Probes the plain and the TLS port during the mTLS migration; the canonical client takes no port or certificate |
+| `autobot-infrastructure/shared/scripts/validate-native-deployment.py` | Validates a deployment from outside the app and must stay independent of the code under test; it connects to the host and port being checked, which the canonical client does not take |
+
+**Libraries that build their own client from a URL.** The lint does not see these. Its docstring names
+LangGraph's checkpointer and Celery broker URLs; the vector stores are the same case but are not named there.
+
+- LangGraph's `AsyncRedisSaver` takes a URL, not a client (`autobot-backend/chat_workflow/checkpointer_connection.py`,
+  #18953).
+- Celery takes broker and result-backend URLs (`autobot-backend/celery_app.py`).
+- The LlamaIndex and LangChain Redis vector stores are given a URL in the analysis scripts
+  `redis_final_analysis.py` and `test_redis_comparison.py`. These analysis scripts do not support TLS client
+  certificates.
+
+**Sync cadence:** a change to how `autobot_shared/redis_client.py` authenticates or uses TLS must be checked
+against each client above.
+
+**Grep check:** `repo_tests/redis_direct_constructor_18553_test.py` fails on a new or a removed direct
+construction.

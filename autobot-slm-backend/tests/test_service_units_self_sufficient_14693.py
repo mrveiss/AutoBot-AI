@@ -22,6 +22,10 @@ attribute for a TaskInclude" -- which aborted the whole self-update play and
 broke code-sync on the live host. The guard had demanded something invalid, so
 the tests here now check both directions: every task that can escalate does, no
 include pretends to, and the files they include are read rather than trusted.
+
+#14730 and #17185 extend the first rule from this one file to the whole
+`slm_manager` role and to every shared task file: what a task may do is written
+on the task, and not left to whoever includes it.
 """
 
 from __future__ import annotations
@@ -38,6 +42,20 @@ _ANSIBLE = Path(__file__).resolve().parents[1] / "ansible"
 _SERVICE_UNITS = _ANSIBLE / "roles" / "slm_manager" / "tasks" / "service_units.yml"
 _PLAYBOOK = _ANSIBLE / "playbooks" / "update-all-nodes.yml"
 _HANDLERS = _ANSIBLE / "roles" / "slm_manager" / "handlers" / "main.yml"
+
+
+_WHOLE = ("roles/slm_manager/tasks", "_shared/tasks", "roles/_shared/tasks")
+
+#: Modules that decide or report on the controller and touch nothing on the node.
+_CONTROL = {
+    *("add_host", "assert", "debug", "fail", "import_role", "import_tasks", "include_role", "include_tasks"),
+    *("include_vars", "meta", "pause", "set_fact", "setup", "uri", "wait_for", "wait_for_connection"),
+}
+#: Tasks that run on the node and rightly say nothing about privilege: part of the name, and why.
+_NEEDS_NO_ROOT = {
+    "Frontend: allocate a build id": "prints the time",
+    "Detect NVIDIA GPU": "asks the driver, which answers any user",
+}
 
 
 def _load(path: Path):
@@ -197,3 +215,43 @@ def test_play_one_still_includes_the_shared_task_file() -> None:
         )
     ]
     assert includes, "no play includes service_units.yml — the self-update path renders no unit again"
+
+
+def _silent_about_privilege(tasks: list, inherited: bool = False) -> list[str]:
+    """Names of the tasks that act on a node and neither set `become` nor sit in a block that does.
+
+    `become: false` is an answer. A task delegated to localhost runs in the code tree as the account that
+    started the run, which owns it.
+    """
+    silent = []
+    for task in tasks:
+        declared = inherited or "become" in task
+        parts = [task[key] for key in ("block", "rescue", "always") if task.get(key)]
+        for part in parts:
+            silent += _silent_about_privilege(part, declared)
+        control = {str(key).rsplit(".", 1)[-1] for key in task} & _CONTROL
+        if not (parts or declared or control or task.get("delegate_to") == "localhost"):
+            silent.append(task.get("name", "<unnamed>"))
+    return silent
+
+
+def _silent_in(folder: str) -> list[str]:
+    files = sorted((_ANSIBLE / folder).glob("*.yml"))
+    assert len(files) >= 10, f"{folder}: the walk found only {len(files)} task files"
+    return [f"{path.name}: {name}" for path in files for name in _silent_about_privilege(_load(path) or [])]
+
+
+def test_every_task_that_others_include_says_whether_it_needs_root() -> None:
+    silent = [name for folder in _WHOLE for name in _silent_in(folder)]
+    unused = [part for part in _NEEDS_NO_ROOT if not any(part in name for name in silent)]
+    assert not unused, f"these exemptions match no task any more; remove them: {unused}"
+    missing = [name for name in silent if not any(part in name for part in _NEEDS_NO_ROOT)]
+    assert not missing, f"add `become: true` (or `false`) to each of these tasks: {missing}"
+
+
+def test_that_check_sees_a_task_whose_become_was_taken_out() -> None:
+    for folder, name in zip(_WHOLE, ("main.yml", "stat_tls_certs.yml", "clean_legacy_dir.yml")):
+        text = (_ANSIBLE / folder / name).read_text(encoding="utf-8")
+        assert _silent_about_privilege(yaml.safe_load(text)) == []
+        without = text.replace("  become: true\n", "", 1)
+        assert len(_silent_about_privilege(yaml.safe_load(without))) == 1, f"{folder}/{name}"

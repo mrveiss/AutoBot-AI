@@ -219,7 +219,7 @@ function getNodeHostname(nodeId: string): string {
               <button
                 v-if="backup.status !== 'in_progress'"
                 @click="handleDeleteBackup(backup.backup_id)"
-                class="text-autobot-error hover:text-autobot-pill-bad-fg font-medium"
+                class="text-autobot-error hover:underline font-medium"
               >
                 {{ $t('backupsView.delete') }}
               </button>

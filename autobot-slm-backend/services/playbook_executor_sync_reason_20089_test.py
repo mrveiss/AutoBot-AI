@@ -86,11 +86,11 @@ async def test_a_transient_fetch_failure_is_retried_and_the_sync_succeeds(tmp_pa
     executor = _executor(tmp_path)
     calls = _scripted_git(executor, monkeypatch, [_LOCK])
     assert await executor._update_code_source() is None
-    assert calls == ["checkout", "fetch", "fetch", "reset"]
+    assert calls == ["checkout", "fetch", "fetch", "checkout"]
 
 
 @pytest.mark.asyncio
-async def test_a_fetch_that_fails_twice_returns_the_last_reason_and_does_not_reset(tmp_path, monkeypatch) -> None:
+async def test_a_fetch_that_fails_twice_returns_the_last_reason_and_moves_nothing(tmp_path, monkeypatch) -> None:
     executor = _executor(tmp_path)
     calls = _scripted_git(executor, monkeypatch, [_LOCK, _HANGUP])
     assert await executor._update_code_source() == _HANGUP

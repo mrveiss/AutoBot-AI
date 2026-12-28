@@ -77,6 +77,10 @@ export type { ModalSize, ModalRole } from './src/components/BaseModal.vue'
 
 export { default as BaseDrawer } from './src/components/BaseDrawer.vue'
 
+// One choice out of a few, all in view (#22021).
+export { default as BaseSegmented } from './src/components/BaseSegmented.vue'
+export type { SegmentedOption } from './src/types/segmented'
+
 export { default as BaseSwitch } from './src/components/BaseSwitch.vue'
 export type { SwitchSize } from './src/components/BaseSwitch.vue'
 
@@ -120,6 +124,13 @@ export {
   applyThemeToDocument, readStoredTheme, writeStoredTheme,
 } from './src/composables/themeScheme'
 export type { EffectiveTheme, Theme } from './src/composables/themeScheme'
+
+// Layout density names, storage and `data-layout-density` shared by both apps (#22008).
+export {
+  DEFAULT_LAYOUT_DENSITY, LAYOUT_DENSITIES, PREFERENCES_STORAGE_KEY,
+  applyLayoutDensity, normaliseLayoutDensity, readStoredLayoutDensity, writeStoredLayoutDensity,
+} from './src/composables/layoutDensity'
+export type { LayoutDensity } from './src/composables/layoutDensity'
 
 // Dialog-a11y composables — the focus-trap / scroll-lock / focus-restore /
 // initial-focus primitives shared by every dialog and modal consumer.
@@ -213,6 +224,8 @@ export { redactUrlForLogging, redactErrorForLogging } from './src/utils/redactUr
 // Managed polling with scoped disposal and a consecutive-error stop (#19482).
 export { usePollingJob } from './src/composables/usePollingJob'
 export type { UsePollingJobOptions, UsePollingJobReturn } from './src/composables/usePollingJob'
+// Latest-request ownership: only the newest request of a kind writes shared state (#21159, #14778).
+export { useLatestRequest } from './src/composables/useLatestRequest'
 // The one "updates have stopped" notice for a poller paused on errors (#19482).
 export { default as PollingPausedAlert } from './src/components/PollingPausedAlert.vue'
 

@@ -26,17 +26,22 @@
 # Caller must set:
 #   pre_migration_env_file  — absolute path to the backend .env to read the
 #                             database URL / Postgres connection vars from.
+#   migration_user          — owns the backup folder and runs the remote dump, so
+#                             both callers can write there whoever connects (#17185).
 
 - name: "Pre-migration backup | Check for local PostgreSQL data directory (#10026, #10045)"
   ansible.builtin.stat:
     path: /var/lib/postgresql
+  become: true
   register: pre_migration_pg_dir
 
 - name: "Pre-migration backup | Ensure backup directory exists (#10045)"
   ansible.builtin.file:
     path: "{{ autobot.base_dir }}/backups/pre-migration"
     state: directory
+    owner: "{{ migration_user }}"
     mode: "0750"
+  become: true
 
 # Local fast path — full cluster dump from the on-node Postgres.
 # Runs as root so `su - postgres` needs no password (#10636 — the connection
@@ -44,6 +49,8 @@
 - name: "Pre-migration backup | Local pg_dumpall (#10026, #10045)"
   ansible.builtin.shell: |
     set -o pipefail
+    umask 077  # the dump holds every role's password hash
+    set -C     # the folder is not root's: never write through a file or link that is already there
     su - postgres -c "pg_dumpall --clean --if-exists" \
       | gzip > {{ autobot.base_dir }}/backups/pre-migration/backend-$(date +%s).sql.gz
   args:
@@ -57,6 +64,7 @@
 - name: "Pre-migration backup | Remote pg_dump over network (#10045)"
   ansible.builtin.shell: |
     set -euo pipefail
+    umask 077
     set -a
     [ -f "{{ pre_migration_env_file }}" ] && . "{{ pre_migration_env_file }}"
     set +a
@@ -79,4 +87,6 @@
       --file="{{ autobot.base_dir }}/backups/pre-migration/backend-$(date +%s).dump"
   args:
     executable: /bin/bash
+  become: true
+  become_user: "{{ migration_user }}"
   when: not pre_migration_pg_dir.stat.exists

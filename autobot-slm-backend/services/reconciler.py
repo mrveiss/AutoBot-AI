@@ -68,6 +68,7 @@ from services.remediation_pass import (
 from services.self_model_store import apply_heartbeat_extra_data
 from services.service_extra_data import engine_degraded_fields, is_managed_autobot_service
 from services.service_remediation_tracker import (
+    attempts_after_failure,
     clear_service_remediation,
     log_restart_result,
     read_service_remediation,
@@ -79,17 +80,6 @@ from services.service_upsert import load_node_services, remove_stale_services, u
 from services.unit_names import discovered_unit_name_ok
 
 logger = logging.getLogger(__name__)
-
-# Role to systemd service mapping
-ROLE_SERVICE_MAP: Dict[str, list] = {
-    "slm-agent": ["slm-agent"],
-    "redis": ["redis-stack-server", "redis-server", "redis"],  # canonical 1st (#16060)
-    "backend": ["autobot-backend", "autobot"],
-    "frontend": ["autobot-frontend"],
-    "npu-worker": ["autobot-npu-worker"],
-    "browser-automation": ["playwright-server", "browser-automation"],
-    "monitoring": ["prometheus", "grafana-server", "node_exporter"],
-}
 
 # Maximum remediation attempts before requiring human intervention
 MAX_REMEDIATION_ATTEMPTS = 3
@@ -153,11 +143,10 @@ REMEDIATION_PLAYBOOK_TIMEOUT_S = env_int_clamped("AUTOBOT_REMEDIATION_PLAYBOOK_T
 # found the decoupling unsafe for reasons independent of timing: (a)
 # `_restart_service_via_ansible` goes through the SINGLETON
 # `get_playbook_executor()`, and `execute_playbook` always runs
-# `_update_code_source()` first -- a `git checkout`/`fetch`/`reset --hard` in
-# the ONE shared `code_source` working tree, with nothing to serialise a
-# concurrent node-pass call against a concurrent sweep call; worst case one
-# run rewrites roles/templates under a live `ansible-playbook` whose `cwd` is
-# that same tree. (b) `AUTOBOT_SERVICE_PATTERNS` includes `^slm-`, so the
+# `_update_code_source()` first -- a `git checkout`/`fetch`/`checkout -B` in
+# the ONE shared `code_source` working tree, and nothing serialised a
+# node-pass call against a sweep call, so one could change it under the other
+# (solved: #14570, `services/code_tree_lock.py`). (b) `AUTOBOT_SERVICE_PATTERNS` includes `^slm-`, so the
 # sweep (which skips only OFFLINE nodes) can restart the SAME `slm-agent`
 # unit `_remediate_node` is independently restarting on a DEGRADED node --
 # `_heartbeat_returned` cannot attribute a resulting heartbeat to either
@@ -171,8 +160,8 @@ REMEDIATION_PLAYBOOK_TIMEOUT_S = env_int_clamped("AUTOBOT_REMEDIATION_PLAYBOOK_T
 # is capped at the SAME 180s as `REMEDIATION_PLAYBOOK_TIMEOUT_S` above. A
 # legitimate multi-minute backup/rotation restart is then killed early and
 # escalates for human review: the lesser of the two known bad outcomes. The
-# real fix (a lock on the executor, or a per-unit budget from the unit's own
-# `TimeoutStartSec`) is a design decision: #14570.
+# real fix (a per-unit budget from the unit's own `TimeoutStartSec`, or a sweep
+# that leaves `slm-agent` to the node pass) is a design decision: #14570.
 SERVICE_RESTART_PLAYBOOK_TIMEOUT_S = env_int_clamped(
     "AUTOBOT_SERVICE_RESTART_PLAYBOOK_TIMEOUT_S", REMEDIATION_PLAYBOOK_TIMEOUT_S, min_v=1
 )
@@ -260,7 +249,7 @@ def _effective_tracker_expiry_s() -> int:
     worst case, and to run the service-restart sweep off the node pass
     entirely, was reverted (review round 3 re-review): the sweep change
     introduced two Criticals of its own -- a singleton `PlaybookExecutor`
-    left with two concurrent callers racing `git reset --hard` in the one
+    left with two concurrent callers racing a forced checkout in the one
     shared `code_source` tree, and a sweep that can restart the SAME
     `slm-agent` unit `_remediate_node` is independently restarting (`^slm-`
     is itself one of `AUTOBOT_SERVICE_PATTERNS`), letting the sweep's
@@ -1097,10 +1086,9 @@ class ReconcilerService:
             message=f"Attempting to restart SLM agent on {node.hostname}",
         )
 
-        # Try to restart the SLM agent via Ansible (#1814: prefer ansible_name)
-        ansible_target = node.ansible_target
-        restarted, _cause = await self._restart_service_via_ansible(
-            ansible_target,
+        # Restart the SLM agent via Ansible. The run's inventory lists nodes by ID (#23972).
+        restarted, cause = await self._restart_service_via_ansible(
+            node.node_id,
             "slm-agent",
             timeout_s=REMEDIATION_PLAYBOOK_TIMEOUT_S,
         )
@@ -1115,7 +1103,7 @@ class ReconcilerService:
 
         # Update tracker (reset on success, increment on failure)
         self._remediation_tracker[node_id] = {
-            "count": tracker["count"] + 1 if not success else 0,
+            "count": 0 if success else attempts_after_failure(tracker["count"], cause),
             "last_attempt": now,
         }
 
@@ -1415,11 +1403,10 @@ class ReconcilerService:
             message=f"Attempting to restart {service.service_name} on {node.hostname}",
         )
 
-        # Try to restart via Ansible (#1814: prefer ansible_name). This can be ANY
+        # Restart via Ansible, by the node's ID (#23972). This can be ANY
         # ServiceCategory.AUTOBOT unit, so it has its own timeout setting.
-        ansible_target = node.ansible_target
         success, cause = await self._restart_service_via_ansible(
-            ansible_target,
+            node.node_id,
             service.service_name,
             timeout_s=SERVICE_RESTART_PLAYBOOK_TIMEOUT_S,
         )
@@ -2134,7 +2121,7 @@ class ReconcilerService:
             threshold = loader.get_tls_rotate_days_before(role_name)
             if days_left <= threshold:
                 logger.warning(
-                    "TLS cert for %s expires in %d day(s) (threshold: %d). " "Run rotate-certs.yml to renew.",
+                    "TLS cert for %s expires in %d day(s) (threshold: %d). Update the node to renew it.",
                     role_name,
                     days_left,
                     threshold,

@@ -35,22 +35,22 @@ from llc.models.budget import LLCAgentBudget
 from llc.models.enums import BudgetMode
 from llc.tests import _e2e_harness as harness
 
-COST_DASHBOARD = (
-    Path(__file__).resolve().parents[3] / "autobot-frontend" / "src" / "views" / "llc" / "CostDashboard.vue"
+COST_EVENT_SOURCE = (
+    Path(__file__).resolve().parents[3] / "autobot-frontend" / "src" / "composables" / "llc" / "useCostDashboardData.ts"
 )
 
 
 def _client_cost_event_fields() -> set[str]:
-    """Field names declared by ``interface CostEvent`` in the dashboard.
+    """Field names declared by ``interface CostEvent`` in the dashboard's data composable.
 
     Raises rather than skipping when the file cannot be found or parsed: a
     contract test that quietly disappears when a path changes provides exactly
     the false assurance it exists to remove.
     """
-    assert COST_DASHBOARD.is_file(), f"client contract source not found at {COST_DASHBOARD}"
-    source = COST_DASHBOARD.read_text(encoding="utf-8")
+    assert COST_EVENT_SOURCE.is_file(), f"client contract source not found at {COST_EVENT_SOURCE}"
+    source = COST_EVENT_SOURCE.read_text(encoding="utf-8")
     match = re.search(r"interface CostEvent \{(.*?)\n\}", source, re.DOTALL)
-    assert match, "interface CostEvent not found in CostDashboard.vue"
+    assert match, f"interface CostEvent not found in {COST_EVENT_SOURCE.name}"
     fields = set(re.findall(r"^\s*(\w+)\??\s*:", match.group(1), re.MULTILINE))
     assert fields, "parsed no fields out of interface CostEvent"
     return fields

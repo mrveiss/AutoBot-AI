@@ -196,9 +196,11 @@ register_env_var(
         type=int,
         default=200,
         description=(
-            "Fact hashes read per round trip while get_all_facts streams the fact keyspace (knowledge/fact_stream.py)."
+            "Facts per round trip while get_all_facts streams the fact keyspace (knowledge/fact_stream.py), and "
+            "while a start checks which facts have a durable row (knowledge/fact_projection.py)."
         ),
         component="knowledge",
+        range=(1, 10_000),
     )
 )
 

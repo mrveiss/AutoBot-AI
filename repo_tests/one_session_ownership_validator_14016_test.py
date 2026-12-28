@@ -180,7 +180,7 @@ _STRICT_CALL = "validate_session_ownership(s, r, posture=SessionPosture.STRICT)"
         ("strict", f"{_STRICT_CALL}\n", []),
         ("strict through a module", "m.validate_session_ownership(s, r, posture=SessionPosture.STRICT)\n", []),
         ("default", "validate_session_ownership(s, r)\n", [1]),
-        ("another posture", "validate_session_ownership(s, r, posture=SessionPosture.DEFAULT)\n", [1]),
+        ("another posture", "validate_session_ownership(s, r, posture=SessionPosture.FLAG_AWARE)\n", [1]),
         ("a Depends form", "def f(o=Depends(validate_session_ownership)):\n    pass\n", [1]),
         ("an attribute call", "m.validate_session_ownership(s, r)\n", [1]),
         ("a bare mention", "x = validate_session_ownership\n", [1]),

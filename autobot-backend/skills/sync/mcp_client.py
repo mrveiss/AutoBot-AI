@@ -28,10 +28,12 @@ from autobot_shared.ssot_config import config
 from security.content_firewall import (
     ContentSource,
     ContentWithheld,
+    TextMode,
     apply_verdict,
     get_content_firewall,
     result_text,
 )
+from security.withheld_notices import UNCHECKED, WITHHELD_STATUS, note_withheld
 from services.mcp_isolation_config import BridgePolicy
 from skills.sync.mcp_transport import MCPTransport, create_transport
 from type_defs.mcp import (
@@ -418,15 +420,22 @@ async def _screened(result: Any, *, label: str, what: str) -> Any:
     """*result* as the content firewall lets it travel on (#10552, #23706); raises when it is withheld."""
     try:
         verdict = await get_content_firewall().inspect(
-            result_text(result), source=ContentSource.MCP, context_label=label
+            result_text(result),
+            source=ContentSource.MCP,
+            context_label=label,
+            mode=TextMode.READ,
+            structured=not isinstance(result, str),
         )
         if not (verdict.blocked or verdict.escalated):
-            return apply_verdict(verdict, result)
-        reason = f"risk={verdict.risk.value}"
+            safe = apply_verdict(verdict, result)
+            if not verdict.unclean:  # withheld is raised: a replaced mapping would count as a successful call
+                return safe
+        detail = ""
     except Exception as exc:  # noqa: BLE001 -- any failure must withhold, and its message may quote the result
         logger.warning("MCPClient: inspection of %s failed: %s", label, type(exc).__name__)
-        reason = "inspection failed"
-    raise MCPContentWithheld(code=-32603, message=f"MCP {what} withheld by content firewall ({reason})")
+        note_withheld(ContentSource.MCP.value, UNCHECKED)
+        detail = " (inspection failed)"
+    raise MCPContentWithheld(code=-32603, message=f"MCP {what}: {WITHHELD_STATUS}{detail}")
 
 
 class MCPError(Exception):

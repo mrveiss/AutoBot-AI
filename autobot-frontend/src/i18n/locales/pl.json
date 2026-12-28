@@ -2,7 +2,7 @@
   "common": {
     "submit": "Złóż",
     "cancel": "Anulować",
-    "save": "Ratować",
+    "save": "Zapisz",
     "delete": "Usuwać",
     "edit": "Redagować",
     "close": "Zamknąć",
@@ -309,6 +309,8 @@
       "riskLevel": "Poziom ryzyka",
       "purpose": "Zamiar",
       "reasons": "Powody",
+      "calls": "Wywołania",
+      "unnamedTool": "(narzędzie bez nazwy)",
       "interactiveCommand": "Interaktywne polecenie",
       "interactiveInfo": "To polecenie może wymagać wprowadzenia danych przez użytkownika podczas wykonywania. Będzie działać w interaktywnej sesji terminalowej.",
       "inputRequired": "Dane wejściowe wymagane dla",
@@ -629,6 +631,20 @@
       "browser": "Przeglądarka",
       "novnc": "Pulpit zdalny",
       "ariaLabel": "Sekcje czatu"
+    },
+    "contentNotice": {
+      "flagged": "Treść została wstrzymana (źródło: {source}), ponieważ kontrola bezpieczeństwa oceniła ją jako możliwą próbę wydania poleceń asystentowi lub uruchomienia szkodliwej komendy.",
+      "unchecked": "Treść została wstrzymana (źródło: {source}), ponieważ nie udało się przeprowadzić dla niej kontroli bezpieczeństwa.",
+      "source": {
+        "mcp": "podłączone narzędzie",
+        "web": "strona internetowa",
+        "web_title": "tytuł strony internetowej",
+        "rag": "baza wiedzy",
+        "history": "wcześniejsze rozmowy",
+        "file": "plik",
+        "stdout": "wynik działania narzędzia",
+        "unknown": "źródło zewnętrzne"
+      }
     },
     "attachmentNotice": {
       "unavailable": "Nie znaleziono załączonego pliku w tej rozmowie, więc nie został użyty.",
@@ -1348,6 +1364,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "Brak treści",
+      "readFailed": "Nie udało się wczytać zawartości zasobu."
+    },
     "title": "Baza wiedzy",
     "upload": {
       "tagsPlaceholder": "Wprowadź tagi oddzielone przecinkami...",
@@ -3849,7 +3869,8 @@
       "stepRollupEmpty": "Nie zmapowano jeszcze żadnych kroków procesu, więc nie ma czego sumować.",
       "stepRollupUnavailable": "Nie udało się wczytać sum.",
       "stepRollupToolNote": "Krok liczy się do każdego narzędzia swojej roli, więc sumy narzędzi nie składają się na sumy ról.",
-      "perMonth": "miesięcznie"
+      "perMonth": "miesięcznie",
+      "loadFailed": "Nie udało się wczytać części kosztów, dlatego poniższe sumy są niepełne"
     },
     "heartbeat": {
       "skipReasonLabel": "Pominięto:",
@@ -3861,7 +3882,9 @@
     },
     "gantt": {
       "scopedTo": "Zawężono do {name}",
-      "showAll": "Pokaż całą firmę"
+      "showAll": "Pokaż całą firmę",
+      "loadFailed": "Nie udało się wczytać osi czasu",
+      "scopeLoadFailed": "Nie udało się wczytać filtra tablicy, dlatego nie jest stosowany"
     },
     "backlog": {
       "allProjects": "Wszystkie projekty",
@@ -4304,6 +4327,52 @@
         "convertFailed": "Nie udało się utworzyć przepływów pracy.",
         "retryFailed": "Nie udało się ponowić propozycji linii AI."
       }
+    },
+    "boards": {
+      "loadFailed": "Nie udało się wczytać tablic",
+      "empty": "Nie ma jeszcze tablic",
+      "emptyHint": "Utwórz tablicę, aby zobaczyć, jak elementy pracy projektu przechodzą od zaległości do ukończenia.",
+      "count": "Tablice: {count}",
+      "kinds": "Kanban dla projektu, tablica sprintu dla sprintu",
+      "newSprint": "Nowa tablica sprintu",
+      "createSprintTitle": "Utwórz tablicę sprintu",
+      "selectSprint": "Wybierz sprint…",
+      "loadingSprints": "Wczytywanie sprintów…",
+      "noSprints": "Ten projekt nie ma otwartego sprintu — najpierw go utwórz.",
+      "sprintsFailed": "Nie udało się wczytać sprintów",
+      "projectsFailed": "Nie udało się wczytać projektów",
+      "createFailed": "Nie udało się utworzyć tablicy",
+      "renameFailed": "Nie udało się zmienić nazwy tablicy",
+      "rename": "Zmień nazwę tablicy",
+      "nameLabel": "Nazwa tablicy",
+      "actionsFor": "Więcej działań: {name}",
+      "typeKanbanHint": "Kanban: ciągły przepływ z limitami WIP, bez sprintów",
+      "typeSprintHint": "Sprint: tablica o stałym czasie dla elementów przyjętych do jednego sprintu",
+      "loading": "Wczytywanie tablic…",
+      "created": "Utworzono {date}",
+      "newKanban": "Nowa tablica Kanban",
+      "createTitle": "Utwórz tablicę Kanban",
+      "project": "Projekt",
+      "selectProject": "Wybierz projekt…",
+      "loadingProjects": "Wczytywanie projektów…",
+      "noProjects": "Nie ma jeszcze projektów — najpierw utwórz projekt.",
+      "creating": "Tworzenie…",
+      "create": "Utwórz tablicę",
+      "title": "Tablice"
+    },
+    "approvals": {
+      "noPending": "Brak oczekujących zatwierdzeń",
+      "noPendingHint": "Gdy agent będzie potrzebować Twojej zgody przed chronionym działaniem, prośba pojawi się tutaj.",
+      "seeActivity": "Zobacz ostatnią aktywność",
+      "noMatch": "Żadne zatwierdzenia nie pasują do tych filtrów",
+      "loadFailed": "Nie udało się wczytać zatwierdzeń"
+    },
+    "goals": {
+      "empty": "Nie ma jeszcze celów",
+      "emptyHint": "Zacznij od wizji, a potem podziel ją na misje, cele i kluczowe wyniki."
+    },
+    "reviewInbox": {
+      "loadFailed": "Nie udało się wczytać recenzji"
     }
   },
   "videoCell": {
@@ -4880,6 +4949,8 @@
         "token_unreadable": "HF_TOKEN jest zapisany, ale nie można go odczytać. Sprawdź stronę sekretów.",
         "licence_not_accepted": "Licencja modelu nie została zaakceptowana dla tego tokenu. Zaakceptuj ją na huggingface.co.",
         "model_integrity": "Pliki modelu nie zgadzają się z przypiętymi sumami; nic nie załadowano.",
+        "not_enough_memory": "Serwer nie miał dość wolnej pamięci, aby rozdzielić mówców w tak długim nagraniu. Tekst jest kompletny.",
+        "disk_full": "Serwer nie miał dość wolnego miejsca na dysku, aby rozdzielić mówców. Tekst jest kompletny.",
         "error": "Przyczynę sprawdź w dziennikach serwera."
       },
       "failedTurns": "Nieprzepisane wypowiedzi: {count}.",
@@ -5083,7 +5154,6 @@
     "failure": {
       "stopped": "Przetwarzanie zatrzymało się bez wyniku. Uruchom ponownie.",
       "diskFull": "Za mało wolnego miejsca na dysku. Zwolnij miejsce i uruchom ponownie.",
-      "tooLong": "Nagranie jest zbyt długie, aby je zdekodować (maksymalnie około 37 godzin). Podziel je na krótsze części i prześlij.",
       "decodingStalled": "Dekodowanie pliku przestało postępować. Sprawdź, czy plik się odtwarza, i uruchom ponownie.",
       "modelStalled": "Ładowanie modelu mowy przestało postępować. Sprawdź sieć i uruchom ponownie.",
       "engineHung": "Silnik mowy nie odpowiada. Poproś administratora o jego ponowne uruchomienie i uruchom ponownie.",

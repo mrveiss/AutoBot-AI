@@ -316,7 +316,7 @@ function categoryIcon(category: string): string {
     <template v-if="activeTab === 'active'">
     <div
       v-if="error"
-      class="mb-4 p-3 bg-autobot-error/30 border border-autobot-error/30 rounded-sm text-autobot-error text-sm"
+      class="mb-4 p-3 bg-autobot-error-bg border border-autobot-error/30 rounded-sm text-autobot-error text-sm"
     >
       {{ error }}
     </div>
@@ -404,12 +404,12 @@ function categoryIcon(category: string): string {
             @click.stop="handleToggle(skill)"
             :class="[
               'relative inline-flex h-6 w-11 items-center rounded-full transition-colors',
-              skill.enabled ? 'bg-autobot-success-hover' : 'bg-autobot-bg-active'
+              skill.enabled ? 'bg-autobot-success-hover' : 'bg-autobot-border-strong'
             ]"
           >
             <span
               :class="[
-                'inline-block h-4 w-4 transform rounded-full bg-white transition-transform',
+                'inline-block h-4 w-4 transform rounded-full bg-autobot-bg-secondary transition-transform',
                 skill.enabled ? 'translate-x-6' : 'translate-x-1'
               ]"
             />
@@ -566,12 +566,12 @@ function categoryIcon(category: string): string {
                 @click="configEditing[key] = !configEditing[key]"
                 :class="[
                   'relative inline-flex h-6 w-11 items-center rounded-full transition-colors',
-                  configEditing[key] ? 'bg-autobot-success-hover' : 'bg-autobot-bg-active'
+                  configEditing[key] ? 'bg-autobot-success-hover' : 'bg-autobot-border-strong'
                 ]"
               >
                 <span
                   :class="[
-                    'inline-block h-4 w-4 transform rounded-full bg-white transition-transform',
+                    'inline-block h-4 w-4 transform rounded-full bg-autobot-bg-secondary transition-transform',
                     configEditing[key] ? 'translate-x-6' : 'translate-x-1'
                   ]"
                 />

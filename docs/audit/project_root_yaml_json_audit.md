@@ -1,5 +1,7 @@
 # #13149 Task 5 — `${AUTOBOT_PROJECT_ROOT:-…}` in YAML/JSON, audited per consumer
 
+> **Historical record:** the state at the time of the audit. Some of the playbooks below are gone, `fix-slm-agent-node-id.yml` among them.
+
 The issue asks for these to be "confirmed per consumer rather than bulk-edited",
 on the theory that some consumers legitimately expand environment variables.
 That theory holds for exactly one group. The rest are the same defect as Class A.

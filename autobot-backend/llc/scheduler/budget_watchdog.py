@@ -28,6 +28,7 @@ from autobot_shared.monitoring.metrics.websocket import (
     DROP_REASON_NOTIFICATION_REDIS_UNAVAILABLE,
     record_message_dropped,
 )
+from autobot_shared.poll_loop_scheduler import PollLoopScheduler
 from autobot_shared.redis_client import get_async_redis_client
 from models.agent_org import AgentOrgNode
 from user_management.database import get_async_session_factory
@@ -35,7 +36,6 @@ from user_management.models.organization import Organization
 
 from ..models.budget import BUDGET_SOFT_WARNING_RATIO, LLCAgentBudget, token_limit_blocks
 from ..services.accessors import get_budget_service
-from .base import PollLoopScheduler
 
 logger = get_logger(__name__)
 

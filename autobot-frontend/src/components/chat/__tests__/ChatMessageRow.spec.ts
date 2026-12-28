@@ -44,6 +44,16 @@ describe('ChatMessageRow', () => {
     expect(labels(render(msg()))).toEqual(['Copy message', 'Save as document', 'Delete message'])
   })
 
+  it('shows a held-back notice as a system row with no reply actions (#17820)', () => {
+    for (const type of ['content_notice', 'attachment_notice']) {
+      const w = render(msg({ type, metadata: { model: 'some-model' } }))
+      expect(w.get('.message-wrapper').classes()).toContain('system-message')
+      expect(w.get('.message-wrapper').classes()).not.toContain('assistant-message')
+      expect(w.findAll('.message-actions button').map((b) => b.attributes('aria-label'))).toEqual(['Delete message'])
+      expect(w.find('.model-name').exists()).toBe(false)
+    }
+  })
+
   it('emits the message for edit, copy and delete', async () => {
     const message = msg({ sender: 'user' })
     const w = render(message)

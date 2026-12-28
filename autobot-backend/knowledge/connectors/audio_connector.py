@@ -16,7 +16,7 @@ Issue #3243: Ingests audio/video content into the knowledge base by:
 
 Supported source types
   - Local files: mp3, wav, m4a, ogg, flac, mp4, mkv, webm
-  - YouTube URLs: https://www.youtube.com/watch?v=...  or  https://youtu.be/...
+  - YouTube URLs: the full watch address or the short youtu.be form
   - Direct audio URLs: any http/https link with an audio/video extension
 
 Configuration keys (all under ConnectorConfig.config):
