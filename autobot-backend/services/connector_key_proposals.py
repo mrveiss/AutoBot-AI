@@ -24,7 +24,7 @@ from autobot_shared.key_material import is_key_material
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_url_credentials
 from knowledge.ownership import VisibilityLevel
-from knowledge.provenance import CONNECTOR, came_from_connector, connector_kind, document_origin
+from knowledge.provenance import CONNECTOR, came_from_connector, connector_kind, is_from_connector
 from knowledge_sync_replacement import record_fact_removal
 from services.approval_execution import register_post_approval_action, verified_decider
 from services.audit.taxonomy import AuditAction
@@ -170,7 +170,7 @@ async def _remove_one(kb: Any, fact_id: str, approval: "Approval", decider: uuid
     fact = await load_fact(fact_id)
     if fact is None:
         return None
-    if document_origin(fact["metadata"]).leg != CONNECTOR:
+    if not is_from_connector(fact["metadata"]):
         return "no longer from a connector, kept"
     if not await asyncio.to_thread(is_key_material, fact["content"].encode("utf-8")):
         return "holds no private key any more, kept"

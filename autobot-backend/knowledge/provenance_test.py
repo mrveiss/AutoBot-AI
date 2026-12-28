@@ -35,6 +35,7 @@ from knowledge.provenance import (
     connector_kind,
     document_origin,
     document_origins,
+    is_from_connector,
 )
 from models.knowledge_fact import KnowledgeFact
 
@@ -112,10 +113,25 @@ def test_the_connector_leg_writes_no_source_key_at_all():
     assert document_origin(CONNECTOR_META).known
 
 
-def test_the_query_for_connector_facts_asks_what_document_origin_asks():
+@pytest.mark.parametrize(
+    "metadata, found",
+    [
+        (CONNECTOR_META, True),
+        ({"source_type": "connector"}, True),
+        ({"source_connector_id": "c-7"}, True),  # its source_type was taken from it when it was stored
+        (TRANSCRIPT_META, False),
+        (MANUAL_META, False),
+    ],
+)
+def test_a_connector_fact_is_known_by_its_type_or_by_its_connector(metadata, found):
+    assert is_from_connector(metadata) is found
+
+
+def test_the_query_for_connector_facts_asks_both_halves_of_the_same_rule():
     clause = came_from_connector(KnowledgeFact.metadata_json).compile(dialect=postgresql.dialect())
 
-    assert set(clause.params.values()) == {"source_type", CONNECTOR_META["source_type"]}
+    assert set(clause.params.values()) == {"source_type", CONNECTOR_META["source_type"], "source_connector_id"}
+    assert " OR " in str(clause) and str(clause).endswith("IS NOT NULL")
 
 
 @pytest.mark.parametrize(

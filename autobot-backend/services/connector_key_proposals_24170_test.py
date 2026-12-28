@@ -140,7 +140,7 @@ async def test_only_what_came_from_a_connector_is_looked_at(world) -> None:
 
     (clause,) = world.where
     compiled = clause.compile(dialect=postgresql.dialect())
-    assert set(compiled.params.values()) == {"source_type", "connector"}
+    assert set(compiled.params.values()) == {"source_type", "connector", "source_connector_id"}
 
 
 async def test_without_a_stored_key_nothing_is_proposed(world) -> None:
@@ -205,11 +205,22 @@ async def test_an_approved_request_removes_exactly_the_named_entries(world) -> N
     assert await connector_key_proposals.propose_key_removal() is None
 
 
+async def test_an_entry_that_kept_only_its_connectors_id_is_removed_too(world) -> None:
+    world.facts["f-page"]["metadata"].pop("source_type")
+    await connector_key_proposals.propose_key_removal()
+    (approval,) = _approvals(world.session)
+
+    await _approve(world, approval)
+
+    assert set(world.facts) == {"f-plain"}
+
+
 async def test_what_changed_since_the_request_stays(world) -> None:
     await connector_key_proposals.propose_key_removal()
     (approval,) = _approvals(world.session)
     world.facts["f-file"]["content"] = "the key is gone from this file"
-    world.facts["f-page"]["metadata"].pop("source_type")
+    for key in ("source_type", "source_connector_id"):
+        world.facts["f-page"]["metadata"].pop(key)
 
     await _approve(world, approval)
 

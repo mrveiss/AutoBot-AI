@@ -38,6 +38,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from sqlalchemy import or_
+
 #: The leg names this module recognises. A metadata dict matching none of them
 #: yields ``leg=None``, which is a different answer from "no provenance".
 TRANSCRIPT = "transcript"
@@ -84,9 +86,20 @@ def connector_kind(metadata: Mapping[str, Any]) -> str | None:
     return _text(metadata, "connector_type") or _text(metadata, "source_connector_id")
 
 
+def is_from_connector(metadata: Mapping[str, Any]) -> bool:
+    """Whether a connector wrote the fact, also one that kept only the connector's id.
+
+    From September to December 2026 a page crawled for an ordinary user was stored without its ``source_type``.
+    :func:`document_origin` does not know such a fact's leg; a search that must not miss one asks here.
+    """
+    return _text(metadata, "source_type") == CONNECTOR or metadata.get("source_connector_id") is not None
+
+
 def came_from_connector(metadata_column: Any) -> Any:
-    """The SQL condition for :func:`document_origin` answering ``CONNECTOR``, on a JSONB metadata column."""
-    return metadata_column["source_type"].astext == CONNECTOR
+    """:func:`is_from_connector` as a SQL condition on a JSONB metadata column."""
+    return or_(
+        metadata_column["source_type"].astext == CONNECTOR, metadata_column["source_connector_id"].astext.isnot(None)
+    )
 
 
 def _connector_origin(metadata: Mapping[str, Any]) -> DocumentOrigin:
