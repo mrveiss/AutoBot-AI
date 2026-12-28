@@ -133,8 +133,8 @@ async def test_the_memory_proxy_names_a_missing_key_as_config(monkeypatch) -> No
     _install(monkeypatch, None, key="")
     monkeypatch.setattr(memory_lifecycle_proxy, "backend_url", lambda: "https://backend")
     body = await memory_lifecycle_proxy.get_memory_lifecycle(limit=5, _user=None)
-    assert body["degraded"] is True
-    assert body["nodes"][0]["error"] == backend.node_proxy.REASON_KEY_NOT_CONFIGURED
+    assert body.degraded is True
+    assert body.nodes[0].error.value == backend.node_proxy.REASON_KEY_NOT_CONFIGURED
 
 
 @pytest.mark.asyncio
