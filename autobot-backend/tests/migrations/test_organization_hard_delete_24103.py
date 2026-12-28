@@ -16,7 +16,7 @@ import uuid
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from autobot_shared.db_session import async_session_scope
@@ -55,6 +55,7 @@ async def test_a_permanent_delete_by_a_member_commits_and_leaves_its_audit_row(
     async with maker() as session, session.begin():
         org = (await CompanyService(session).create(CompanyCreate(name="Example", slug="example"))).id
         await ContactService().create(session, org, "Grace Hopper")
+        await session.execute(update(AgentOrgNode).values(heartbeat_enabled=True))  # its default CEO wakes by itself
         session.add(User(id=ada, org_id=org, email="ada@example.test", username="ada"))
 
     async with async_session_scope(maker) as session:
