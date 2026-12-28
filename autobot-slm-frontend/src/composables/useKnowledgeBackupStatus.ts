@@ -18,7 +18,7 @@ const logger = createLogger('KnowledgeBackupStatus')
 export interface KnowledgeBackupStatus {
   /** `running` or `stopped`; `unavailable` when the backend has not started it (yet), and then nothing below is sent. */
   status: string
-  /** The last run since the backend started, and how it ended. */
+  /** The last run that the backend knows of, and how it ended. */
   last_backup_at?: string | null
   last_backup_result?: { status?: string } | null
   next_run_at?: string

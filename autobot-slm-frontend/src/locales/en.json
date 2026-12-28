@@ -232,7 +232,7 @@
       "lastRun": "Last run",
       "loading": "Reading the state of the backup...",
       "nextRun": "Next run",
-      "noRunYet": "None since the backend started",
+      "noRunYet": "No run recorded yet",
       "notStarted": "Not started",
       "notStartedHint": "The daily knowledge backup is not started. Right after a restart of the backend that is normal. If it stays so, the backend log says why.",
       "retry": "Try again",
