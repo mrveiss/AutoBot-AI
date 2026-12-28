@@ -312,7 +312,7 @@ async function copyId() {
 
 .priority-critical {
   background-color: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
 }
 
 .section-title {

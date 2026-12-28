@@ -71,13 +71,13 @@ def test_upload_stores_the_file_on_disk_and_in_the_db_with_a_valid_response(real
         "notes.txt",
         "notes.txt",
         len(_BODY),
-        "alice",
+        "u-alice",
     )
     assert info["session_id"] == _SESSION and "file_path" not in info
     on_disk = [p for p in (real.tmp / "storage").rglob("*") if p.is_file()]
     assert [p.read_bytes() for p in on_disk] == [_BODY]
     assert _rows(real, "SELECT file_id, uploaded_by, file_size FROM conversation_files") == [
-        (info["file_id"], "alice", len(_BODY))
+        (info["file_id"], "u-alice", len(_BODY))
     ]
 
 
@@ -279,3 +279,31 @@ def test_only_the_owner_reads_the_transferred_fact_through_the_real_search_filte
     assert asyncio.run(visible_to(user_dict)) == results
     assert asyncio.run(visible_to({"username": "mallory", "role": "user"})) == []
     assert asyncio.run(visible_to({"username": "mallory", "role": "user", "user_id": "uid-9"})) == []
+
+
+@pytest.mark.parametrize("copy", [True, False])
+def test_a_kb_transfer_names_the_principal_id_not_the_username(destinations, copy):
+    """#22338: the fact's ``uploaded_by``, and a move's delete entry, name who transferred."""
+    file_id = _seed(destinations)
+    assert _transfer(destinations, file_id, "kb", copy=copy).json()["total_transferred"] == 1
+    assert destinations.kb.add_document.await_args.args[1]["uploaded_by"] == "u-root"
+    deleted_by = _rows(destinations, "SELECT accessed_by FROM file_access_log WHERE access_type = 'delete'")
+    assert deleted_by == ([] if copy else [("u-root",)])
+
+
+def test_the_delete_route_logs_who_deleted(real):
+    file_id = _seed(real)
+    assert _as_admin(real).client.delete(f"/api/conversation/{_SESSION}/files/{file_id}").status_code == 200
+    assert _rows(real, "SELECT accessed_by FROM file_access_log WHERE access_type = 'delete'") == [("u-root",)]
+
+
+def test_the_copy_route_names_who_copied_and_who_pays(real, monkeypatch):
+    """#22338: the same bytes dedupe onto the source row, so the access entry is what records the copier."""
+    file_id = _seed(real)
+    add_file = AsyncMock(wraps=real.real.add_file)
+    monkeypatch.setattr(real.real, "add_file", add_file)
+    response = _as_admin(real).client.post(f"/api/conversation/{_SESSION}/files/{file_id}/copy", json={})
+    assert response.status_code == 200, response.text
+    kwargs = add_file.await_args.kwargs
+    assert (kwargs["uploaded_by"], kwargs["quota_owner"]) == ("u-root", "root")
+    assert _rows(real, "SELECT accessed_by FROM file_access_log WHERE access_type = 'reference'") == [("u-root",)]
