@@ -329,6 +329,7 @@ function _startRecording(): void {
   _recording = recordUtterance({
     started: () => {
       state.value = 'listening'
+      errorMessage.value = '' // what an earlier turn said is over
       currentTranscript.value = ''
     },
     limitReached: () => {
