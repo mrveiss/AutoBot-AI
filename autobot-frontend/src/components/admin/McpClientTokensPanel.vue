@@ -52,7 +52,7 @@
         <BaseAlert v-if="copyFailed" variant="error" :message="t(`${NS}.copyFailed`)" data-testid="mcp-token-copy-failed" />
       </div>
       <form v-else id="mcp-token-form" class="flex flex-col gap-4" @submit.prevent="submit">
-        <BaseInput ref="nameField" v-model="label" required :label="t(`${NS}.label`)" :helper-text="t(`${NS}.labelHint`)" />
+        <BaseInput ref="nameField" v-model="label" required :disabled="saving" :label="t(`${NS}.label`)" :helper-text="t(`${NS}.labelHint`)" />
         <fieldset class="m-0 border-0 p-0">
           <legend class="mb-1 text-sm font-medium text-autobot-text-secondary">{{ t(`${NS}.scopes`) }}</legend>
           <BaseCheckbox
@@ -60,6 +60,7 @@
             :key="scope"
             class="w-full"
             :name="scope"
+            :disabled="saving"
             :model-value="scopes.includes(scope)"
             @update:model-value="toggle(scope, $event)"
           >
@@ -146,7 +147,9 @@ function close(): void {
 }
 
 async function copyToken(token: string): Promise<void> {
-  copyFailed.value = !(await copy(token))
+  const done = await copy(token)
+  if (created.value?.token === token) copyFailed.value = !done
+  else resetCopied() // its dialog was closed meanwhile: neither the result nor the text stays for the next one
 }
 
 async function submit(): Promise<void> {

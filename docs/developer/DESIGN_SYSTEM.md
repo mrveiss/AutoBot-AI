@@ -182,6 +182,9 @@ A token redefined inside a component's `<style>` is not on this list on purpose:
 it and found zero (the component-local custom properties are aliases assigned *from* tokens, the
 pattern the system is for).
 
+`--text-on-primary` is for text on a filled button. `ds-button-text-on-surface` refuses it in a rule that paints a
+surface of the theme behind it (#24096); it doesn't see a surface that another rule paints.
+
 Each ratchet freezes the measured population in a baseline module and fails only on growth, with
 a message that names the token to use. Baselines move one way: when a count falls, lower its
 entry. The SLM control plane is the exception: its raw-palette count reached zero (#17566) and

@@ -10,10 +10,10 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
 
-const { get, post, copy } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), copy: vi.fn() }))
+const { get, post, copy, resetCopied } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), copy: vi.fn(), resetCopied: vi.fn() }))
 vi.mock('@/utils/ApiClient', () => ({ default: { get, post } }))
 vi.mock('@/composables/useClipboard', () => ({
-  useClipboard: () => ({ copy, copied: false, error: null, resetCopied: () => {} }),
+  useClipboard: () => ({ copy, copied: false, error: null, resetCopied }),
 }))
 vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }),
@@ -131,6 +131,8 @@ describe('McpClientTokensPanel.vue', () => {
     post.mockReturnValue(new Promise(() => {}))
     await wrapper.get('form').trigger('submit')
     expect(submitButton().attributes('disabled')).toBeDefined()
+    // what the token gets was sent already, so it can't be changed any more
+    expect(wrapper.findAll('form input').every((input) => input.attributes('disabled') !== undefined)).toBe(true)
     await wrapper.get('form').trigger('submit')
     expect(post).toHaveBeenCalledTimes(1)
   })
@@ -156,6 +158,25 @@ describe('McpClientTokensPanel.vue', () => {
     await makeOne()
     expect(at('mcp-token-created').exists()).toBe(true)
     expect(at('mcp-token-copy-failed').exists()).toBe(false)
+  })
+
+  it('a copy that ends after its dialog was closed says nothing in the dialog of the next token', async () => {
+    let endFirstCopy: (done: boolean) => void = () => {}
+    copy.mockReturnValueOnce(new Promise((resolve) => { endFirstCopy = resolve }))
+    await open()
+    await makeOne()
+    await at('mcp-token-copy').trigger('click')
+    await at('mcp-token-done').trigger('click')
+    await fillIn()
+    post.mockResolvedValue({ ...MADE, token: 'next-text:kb' })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    resetCopied.mockClear()
+
+    endFirstCopy(false)
+    await flushPromises()
+    expect(at('mcp-token-copy-failed').exists()).toBe(false)
+    expect(resetCopied).toHaveBeenCalledTimes(1)
   })
 
   it('an older answer does not replace a newer list', async () => {
