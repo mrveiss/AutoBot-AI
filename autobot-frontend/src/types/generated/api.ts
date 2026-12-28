@@ -70164,7 +70164,7 @@ export interface components {
             /** Tool Calls */
             tool_calls: number;
             /** Estimated Cost Usd */
-            estimated_cost_usd: number;
+            estimated_cost_usd: number | null;
             /** Disconnect Reason */
             disconnect_reason: string;
         } & {
@@ -71034,6 +71034,12 @@ export interface components {
              * @default 0
              */
             cached_input_tokens: number;
+            /** Audio Input Tokens */
+            audio_input_tokens?: number | null;
+            /** Audio Output Tokens */
+            audio_output_tokens?: number | null;
+            /** Cached Audio Tokens */
+            cached_audio_tokens?: number | null;
             /**
              * Audio In S
              * @default 0

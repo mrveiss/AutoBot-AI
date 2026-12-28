@@ -55,11 +55,12 @@ vi.mock('@/composables/useVoiceProfiles', () => ({
 vi.mock('@/composables/useRealtimeVoice', () => {
   const connectionState = ref('idle')
   const errorMessage = ref('')
+  const disconnectReason = ref<string | null>(null)
   return {
     useRealtimeVoice: () => ({
       connectionState,
       errorMessage,
-      disconnectReason: ref(''),
+      disconnectReason,
       connect: vi.fn(),
       disconnect: vi.fn(),
     }),
@@ -317,6 +318,16 @@ describe('_getMicContextError — translated per locale (#23383)', () => {
 })
 
 describe('useVoiceConversation — realtime handshake failures (#23697)', () => {
+  it('shows why the server ended a realtime session (#16326)', () => {
+    const conversation = useVoiceConversation()
+    const realtime = useRealtimeVoice()
+
+    realtime.disconnectReason.value = 'cost unknown'
+
+    expect(conversation.errorMessage.value).toBe('cost unknown')
+    realtime.disconnectReason.value = null
+  })
+
   it('shows a failed realtime connection in the voice error state', () => {
     const conversation = useVoiceConversation()
     const realtime = useRealtimeVoice()

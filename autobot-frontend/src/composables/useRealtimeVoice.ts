@@ -22,6 +22,7 @@ import {
   realtimeProviderLookup,
   shownRealtimeProvider,
 } from '@/composables/useRealtimeProvider'
+import { realtimePriceNotice } from '@/composables/realtimePriceNotice'
 
 const logger = createLogger('useRealtimeVoice')
 
@@ -38,6 +39,18 @@ export type RealtimeConnectionState =
   | 'connecting'
   | 'connected'
   | 'failed'
+
+// The usage the provider reports on `response.done`, text, audio and cached counts apart (#16326)
+interface OaiUsage {
+  input_tokens?: number
+  output_tokens?: number
+  input_token_details?: {
+    audio_tokens?: number
+    cached_tokens?: number
+    cached_tokens_details?: { audio_tokens?: number }
+  }
+  output_token_details?: { audio_tokens?: number }
+}
 
 interface OaiToolCall {
   call_id: string
@@ -234,6 +247,21 @@ async function _dispatchToolCall(call: OaiToolCall): Promise<void> {
   }
 }
 
+// The counts as the server takes them. A split the provider did not send goes as null, never as zero.
+function _usageBody(usage: OaiUsage) {
+  const cached = usage.input_token_details?.cached_tokens ?? 0
+  return {
+    input_tokens: usage.input_tokens ?? 0,
+    output_tokens: usage.output_tokens ?? 0,
+    cached_input_tokens: cached,
+    audio_input_tokens: usage.input_token_details?.audio_tokens ?? null,
+    audio_output_tokens: usage.output_token_details?.audio_tokens ?? null,
+    cached_audio_tokens: cached === 0 ? 0 : usage.input_token_details?.cached_tokens_details?.audio_tokens ?? null,
+    audio_in_s: 0,
+    audio_out_s: 0,
+  }
+}
+
 // ─── oai-events handler ──────────────────────────────────
 
 function _handleDataChannelMessage(raw: string): void {
@@ -265,33 +293,21 @@ function _handleDataChannelMessage(raw: string): void {
     case 'response.done': {
       _finishToolTurn((event as { response?: { id?: string; status?: string } }).response)
       if (_sessionId) {
-        const usage = (event as {
-          response?: {
-            usage?: {
-              input_tokens?: number
-              output_tokens?: number
-              input_token_details?: { cached_tokens?: number }
-            }
-          }
-        }).response?.usage
+        const usage = (event as { response?: { usage?: OaiUsage } }).response?.usage
         if (usage) {
           const sid = _sessionId
           void apiClient.callRaw('post', '/api/voice/realtime/session/{session_id}/response_done', {
             path: { session_id: sid },
-            body: {
-              input_tokens: usage.input_tokens ?? 0,
-              output_tokens: usage.output_tokens ?? 0,
-              cached_input_tokens: usage.input_token_details?.cached_tokens ?? 0,
-              audio_in_s: 0,
-              audio_out_s: 0,
-            },
+            body: _usageBody(usage),
           }).then(async (res) => {
             if (res.ok) {
               const data = await res.json() as { status?: string; reason?: string; message?: string }
               // A late answer about an earlier call must not end the current one.
               if (data.status === 'cap_breach' && sid === _sessionId) {
                 // Backend has ended the session — surface reason to user
-                disconnectReason.value = i18n.global.t('chat.voice.session.sessionLimit')
+                disconnectReason.value = data.reason === 'cost_unknown'
+                  ? i18n.global.t('chat.voice.session.costUnknown')
+                  : i18n.global.t('chat.voice.session.sessionLimit')
                 _cleanup(data.reason ?? 'cap_breach')
                 connectionState.value = 'disconnected'
               }
@@ -338,6 +354,19 @@ async function _refuseNaming(key: string): Promise<never> {
   throw new HandshakeNotice(i18n.global.t('chat.voice.realtimeNotShown'))
 }
 
+// #16326: the server opens no call for a model whose price it does not know
+function _refusePrice(): never {
+  realtimePriceNotice.value = i18n.global.t('chat.voice.realtimePriceUnknown')
+  throw new HandshakeNotice(realtimePriceNotice.value)
+}
+
+// A 503 with this code: the price list itself could not be read, so trying again may work
+async function _refuseWithoutPriceList(res: Response): Promise<void> {
+  const body = (await res.json().catch(() => null)) as { detail?: { code?: string } } | null
+  if (body?.detail?.code !== 'price_list_unavailable') return
+  throw new HandshakeNotice(i18n.global.t('chat.voice.realtimePriceListUnavailable'))
+}
+
 // Offer and answer through the backend proxy: form fields out, the provider's SDP text back.
 // `stale` is asked after every await; a stale attempt neither posts nor touches the current call.
 async function _negotiate(peer: RTCPeerConnection, stale: () => boolean): Promise<void> {
@@ -360,6 +389,8 @@ async function _negotiate(peer: RTCPeerConnection, stale: () => boolean): Promis
     return
   }
   if (!res.ok) {
+    if (res.status === 424) _refusePrice()
+    if (res.status === 503) await _refuseWithoutPriceList(res)
     if (res.status === 409) await _refuseNaming('chat.voice.realtimeProviderChanged')
     throw new Error(`SDP proxy returned ${res.status}`)
   }
@@ -391,6 +422,7 @@ export function useRealtimeVoice() {
 
     connectionState.value = 'connecting'
     errorMessage.value = ''
+    disconnectReason.value = null
     const attempt = ++_attempt
     const stale = (): boolean => attempt !== _attempt
 

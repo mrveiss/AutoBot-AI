@@ -137,7 +137,10 @@
           <div class="stat-card">
             <div class="stat-label">Estimated Cost</div>
             <div class="stat-value">${{ realtimeTotalCost.toFixed(4) }}</div>
-            <div class="stat-sub">Audio + token charges</div>
+            <div v-if="realtimeUnknownCosts" class="stat-sub">
+              {{ $t('voice.costUnknownSessions', { count: realtimeUnknownCosts }) }}
+            </div>
+            <div v-else class="stat-sub">Audio + token charges</div>
           </div>
         </div>
 
@@ -168,7 +171,8 @@
                 <td>{{ s.input_tokens.toLocaleString() }}</td>
                 <td>{{ s.output_tokens.toLocaleString() }}</td>
                 <td>{{ s.tool_calls }}</td>
-                <td>${{ s.estimated_cost_usd.toFixed(4) }}</td>
+                <td v-if="s.estimated_cost_usd === null">{{ $t('voice.costUnknown') }}</td>
+                <td v-else>${{ s.estimated_cost_usd.toFixed(4) }}</td>
                 <td :class="{ 'text-warning': s.disconnect_reason !== 'normal' }">
                   {{ s.disconnect_reason }}
                 </td>
@@ -301,7 +305,7 @@ interface RealtimeSession {
   input_tokens: number
   output_tokens: number
   tool_calls: number
-  estimated_cost_usd: number
+  estimated_cost_usd: number | null
   disconnect_reason: string
 }
 
@@ -320,7 +324,9 @@ const realtimeSessions = ref<RealtimeSession[]>([])
 const realtimeLoading = ref(false)
 const limit = 20
 const realtimeTotalDuration = computed(() => realtimeSessions.value.reduce((s, r) => s + r.duration_s, 0))
-const realtimeTotalCost = computed(() => realtimeSessions.value.reduce((s, r) => s + r.estimated_cost_usd, 0))
+const realtimeTotalCost = computed(() =>
+  realtimeSessions.value.reduce((s, r) => s + (r.estimated_cost_usd ?? 0), 0))
+const realtimeUnknownCosts = computed(() => realtimeSessions.value.filter((r) => r.estimated_cost_usd === null).length)
 
 async function load() {
   loading.value = true

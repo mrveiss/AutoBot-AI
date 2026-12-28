@@ -13,7 +13,7 @@ Issue #9035 — Respects telemetry opt-out configuration
 - Audio seconds accounting (input + output)
 - Token counts from response.done events
 - Tool-call count + per-tool latency
-- Cost estimation (per-second audio + per-token)
+- Cost estimation per kind of token; unknown when a kind has no price (#16326)
 - Soft-cap enforcement with auto-disconnect signal
 - Prometheus metrics via VoiceRealtimeMetricsRecorder
 - Redis persistence (analytics database)
@@ -34,34 +34,13 @@ from autobot_shared.store_authority import system_of_record
 from autobot_shared.time_utils import now_utc
 from services.telemetry_settings import get_telemetry_settings
 from services.voice_realtime_access import newest_sessions
+from services.voice_realtime_cost import PriceListUnavailable, cost_for_cap, estimate_cost
 from services.voice_realtime_usage import EndedSession, EndStep, SessionLocks, UsageDelta, update_in_redis, usage_view
 
 logger = get_logger(__name__)
 
 # With telemetry on and Redis reachable, Redis holds the session; the local map is only the fallback (#21678).
 SYSTEM_OF_RECORD = system_of_record("voice_realtime_session")
-
-# ── Realtime audio pricing (USD per second, gpt-4o-realtime-preview) ────────
-# Source: OpenAI pricing page – audio input $0.10/min, output $0.20/min
-# #16230: not sourced from llm_shared.pricing.sync_cache -- LiteLLM/OpenRouter
-# price LLM API calls per token, not Realtime WebRTC audio seconds, so this
-# axis has no live-catalogue equivalent to read. Update by hand when OpenAI's
-# published Realtime pricing changes.
-_AUDIO_COST_PER_SEC: dict[str, float] = {
-    "input": 0.10 / 60,  # ~$0.001667/s
-    "output": 0.20 / 60,  # ~$0.003333/s
-}
-
-# Token pricing for gpt-4o-realtime-preview (USD per 1M tokens)
-# #16230: kept alongside _AUDIO_COST_PER_SEC rather than split onto the live
-# catalogue -- one session's estimated_cost_usd below sums both axes for one
-# fixed model, and sourcing only this half live while audio stays hardcoded
-# would mix a live number with a frozen one in the same total for no benefit.
-_TOKEN_COST_PER_1M: dict[str, float] = {
-    "input": 5.00,
-    "output": 20.00,
-    "cached_input": 2.50,
-}
 
 # Redis key prefix + TTL
 _KEY_PREFIX = "voice_realtime_session"
@@ -79,6 +58,7 @@ class DisconnectReason(str, Enum):
     NORMAL = "normal"
     DURATION_CAP = "duration_cap"
     COST_CAP = "cost_cap"
+    COST_UNKNOWN = "cost_unknown"  # the cost cap cannot be checked, so the session ends (#16326)
     ERROR = "error"
 
 
@@ -98,10 +78,14 @@ class RealtimeSessionRecord:
     output_tokens: int = 0
     cached_input_tokens: int = 0
     tool_calls: int = 0
-    estimated_cost_usd: float = 0.0
+    estimated_cost_usd: float | None = 0.0  # None: unknown (#16326)
     disconnect_reason: str = DisconnectReason.NORMAL
     metadata: dict[str, Any] = field(default_factory=dict)
     end_token: str | None = None  # the session_end attempt that stamped the end (a retry recognises itself)
+    audio_input_tokens: int = 0
+    audio_output_tokens: int = 0
+    cached_audio_tokens: int = 0
+    unsplit_tokens: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -198,7 +182,7 @@ class VoiceRealtimeTelemetry(AsyncRedisClientMixin):
             return None
         self._emit_session_end_metrics(record, reason)
         logger.info(
-            "voice_realtime session_end session_id=%s duration_s=%.1f cost_usd=%.4f reason=%s",
+            "voice_realtime session_end session_id=%s duration_s=%.1f cost_usd=%s reason=%s",
             session_id,
             record.duration_s,
             record.estimated_cost_usd,
@@ -213,8 +197,9 @@ class VoiceRealtimeTelemetry(AsyncRedisClientMixin):
         m.session_duration.labels(model=record.model, disconnect_reason=record.disconnect_reason).observe(
             record.duration_s
         )
-        m.estimated_cost_usd.labels(model=record.model).inc(record.estimated_cost_usd)
-        if reason in (DisconnectReason.DURATION_CAP, DisconnectReason.COST_CAP):
+        if record.estimated_cost_usd is not None:
+            m.estimated_cost_usd.labels(model=record.model).inc(record.estimated_cost_usd)
+        if reason in (DisconnectReason.DURATION_CAP, DisconnectReason.COST_CAP, DisconnectReason.COST_UNKNOWN):
             m.cap_breaches_total.labels(reason=reason.value).inc()
 
     async def record_audio(
@@ -237,9 +222,10 @@ class VoiceRealtimeTelemetry(AsyncRedisClientMixin):
         cached_input_tokens: int = 0,
         audio_in_s: float = 0.0,
         audio_out_s: float = 0.0,
+        **token_kinds: int,
     ) -> None:
-        """Handle a response.done event — update token counts and audio."""
-        delta = UsageDelta(input_tokens, output_tokens, cached_input_tokens, audio_in_s, audio_out_s)
+        """Handle a response.done event — update token counts, their split (``UsageDelta`` fields) and audio."""
+        delta = UsageDelta(input_tokens, output_tokens, cached_input_tokens, audio_in_s, audio_out_s, **token_kinds)
         if await self._apply_update(session_id, delta) is None:
             return
 
@@ -271,7 +257,9 @@ class VoiceRealtimeTelemetry(AsyncRedisClientMixin):
             m.tool_call_duration.labels(tool=tool).observe(latency_s)
 
     async def check_caps(self, session_id: str) -> None:
-        """Check soft-caps and raise CapBreachError if exceeded.
+        """Check soft-caps and raise CapBreachError if exceeded, or if the cost is unknown.
+
+        While the price list cannot be read the cost cap waits for the next report; the duration cap does not.
 
         Callers (e.g. the SDP proxy or heartbeat task) should catch
         CapBreachError, close the WebRTC session, and surface the reason
@@ -287,7 +275,12 @@ class VoiceRealtimeTelemetry(AsyncRedisClientMixin):
             msg = f"session ended: {self._max_seconds // 60} minute limit reached"
             raise CapBreachError(DisconnectReason.DURATION_CAP, msg)
 
-        cost = _estimate_cost(record)
+        try:
+            cost = await cost_for_cap(record)
+        except PriceListUnavailable:  # the price was known when the session started
+            return
+        if cost is None:  # an unknown cost is not one under the cap (#16326)
+            raise CapBreachError(DisconnectReason.COST_UNKNOWN, "session ended: cost cannot be calculated")
         if cost >= self._max_cost_usd:
             msg = f"session ended: ${self._max_cost_usd:.2f} cost limit reached"
             raise CapBreachError(DisconnectReason.COST_CAP, msg)
@@ -540,7 +533,7 @@ def _parse_record(raw: str | bytes | None, session_id: str) -> RealtimeSessionRe
 
 
 def _refresh_cost(record: RealtimeSessionRecord) -> None:
-    record.estimated_cost_usd = _estimate_cost(record)
+    record.estimated_cost_usd = estimate_cost(record)
 
 
 def _end_step(reason: DisconnectReason) -> EndStep:
@@ -566,18 +559,7 @@ def _apply_end(record: RealtimeSessionRecord, reason: DisconnectReason) -> None:
     record.ended_at = end_time.isoformat()
     record.duration_s = max(0.0, (end_time - _parse_iso(record.started_at)).total_seconds())
     record.disconnect_reason = reason.value if isinstance(reason, DisconnectReason) else reason
-    record.estimated_cost_usd = _estimate_cost(record)
-
-
-def _estimate_cost(record: RealtimeSessionRecord) -> float:
-    """Compute estimated USD cost from the session record."""
-    audio_cost = record.audio_in_s * _AUDIO_COST_PER_SEC["input"] + record.audio_out_s * _AUDIO_COST_PER_SEC["output"]
-    token_cost = (
-        record.input_tokens * _TOKEN_COST_PER_1M["input"] / 1_000_000
-        + record.output_tokens * _TOKEN_COST_PER_1M["output"] / 1_000_000
-        + record.cached_input_tokens * _TOKEN_COST_PER_1M["cached_input"] / 1_000_000
-    )
-    return audio_cost + token_cost
+    record.estimated_cost_usd = estimate_cost(record)
 
 
 def _elapsed_seconds(record: RealtimeSessionRecord) -> float:

@@ -107,7 +107,8 @@ register_env_var(
             "serves traffic (#16230). Without it the scheduler's first tick raced incoming "
             "requests, and budget.py refuses a cost event against a cold cache rather than "
             "recording zero. Exceeding the bound is non-fatal: the cache begins cold, which every "
-            "caller already handles, and the next scheduled tick fills it."
+            "caller already handles, and the next scheduled tick fills it. The same bound applies to the one "
+            "read a realtime voice call waits for when the list is cold or stale (#16326)."
         ),
         component="pricing",
     )

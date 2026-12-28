@@ -48,6 +48,7 @@ vi.stubGlobal('RTCSessionDescription', function (init: RTCSessionDescriptionInit
 vi.stubGlobal('window', { isSecureContext: true })
 
 import { useRealtimeVoice } from '../useRealtimeVoice'
+import { realtimePriceNotice } from '../realtimePriceNotice'
 
 const TOOLS = [{ name: 'search', description: 'Search KB', parameters: { type: 'object', properties: {} } }]
 
@@ -101,5 +102,55 @@ describe('realtime session settings are the server\'s', () => {
     await vi.waitFor(() => expect(mockCallRaw.mock.calls.map(([url]) => url)).toContain('/api/voice/realtime/tools'))
 
     expect(mockShowToast).toHaveBeenCalledExactlyOnceWith('llc.orgChart.canvasToolsUnavailable', 'warning')
+  })
+
+  it('reports audio, text and cached tokens apart, and a split it was not given as null (#16326)', async () => {
+    await rtv.connect()
+    const usage = {
+      input_tokens: 40, output_tokens: 20,
+      input_token_details: { audio_tokens: 30, cached_tokens: 8, cached_tokens_details: { audio_tokens: 6 } },
+      output_token_details: { audio_tokens: 15 },
+    }
+    receive({ type: 'response.done', response: { usage } })
+    receive({ type: 'response.done', response: { usage: { input_tokens: 5 } } })
+
+    const bodies = mockCallRaw.mock.calls
+      .filter(([url]) => String(url).endsWith('/response_done'))
+      .map(([, init]) => (init as { body: unknown }).body)
+    expect(bodies[0]).toMatchObject({
+      audio_input_tokens: 30, audio_output_tokens: 15, cached_input_tokens: 8, cached_audio_tokens: 6,
+    })
+    expect(bodies[1]).toMatchObject({ audio_input_tokens: null, audio_output_tokens: null, cached_audio_tokens: 0 })
+  })
+
+  it('says that the session ended because its cost cannot be calculated (#16326)', async () => {
+    mockCallRaw.mockImplementation(async (url: string) => {
+      if (url.endsWith('/response_done')) {
+        return new Response(JSON.stringify({ status: 'cap_breach', reason: 'cost_unknown' }))
+      }
+      return url.endsWith('/voice/realtime/session') ? answer() : new Response('{}')
+    })
+    await rtv.connect()
+    receive({ type: 'response.done', response: { usage: {} } })
+
+    await vi.waitFor(() => expect(rtv.disconnectReason.value).toBe('chat.voice.session.costUnknown'))
+  })
+
+  it('says that the price of the model is not known when the server refuses for that (#16326)', async () => {
+    mockCallRaw.mockImplementation(async () => new Response('{}', { status: 424 }))
+    await rtv.connect()
+
+    expect(rtv.errorMessage.value).toBe('chat.voice.realtimePriceUnknown')
+    expect(realtimePriceNotice.value).toBe('chat.voice.realtimePriceUnknown')
+  })
+
+  it('asks to try again, with no pricing page, when the price list cannot be read (#16326)', async () => {
+    const detail = { code: 'price_list_unavailable' }
+    mockCallRaw.mockImplementation(async () => new Response(JSON.stringify({ detail }), { status: 503 }))
+    realtimePriceNotice.value = ''
+    await rtv.connect()
+
+    expect(rtv.errorMessage.value).toBe('chat.voice.realtimePriceListUnavailable')
+    expect(realtimePriceNotice.value).toBe('')
   })
 })

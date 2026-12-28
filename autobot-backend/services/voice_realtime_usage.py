@@ -22,7 +22,7 @@ from redis.exceptions import WatchError
 
 @dataclass
 class UsageDelta:
-    """Usage to ADD to a session record: tokens, audio seconds and tool calls (cost derives from these)."""
+    """Usage to ADD to a session record: tokens by kind, audio seconds and tool calls (cost derives from these)."""
 
     input_tokens: int = 0
     output_tokens: int = 0
@@ -30,6 +30,11 @@ class UsageDelta:
     audio_in_s: float = 0.0
     audio_out_s: float = 0.0
     tool_calls: int = 0
+    # The provider's split of the token totals above (#16326); unsplit: tokens that came without one
+    audio_input_tokens: int = 0
+    audio_output_tokens: int = 0
+    cached_audio_tokens: int = 0
+    unsplit_tokens: int = 0
 
     def merged(self, other: "UsageDelta") -> "UsageDelta":
         """A new delta holding both."""

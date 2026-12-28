@@ -884,6 +884,10 @@
       "realtimeUnavailable": "Realtime voice is unavailable. For a normal voice conversation, choose another voice mode; it uses the speech engine configured for it.",
       "realtimeNotConfigured": "{label} · not configured; an administrator sets AUTOBOT_VOICE_REALTIME_PROVIDER",
       "realtimeProviderOff": "{label} · {name} · not available",
+      "realtimePriceUnknown": "The price of the realtime voice model is not known, so the call was not started.",
+      "realtimePriceSet": "Set it on the model pricing page; a new price applies within a few minutes.",
+      "realtimePriceAsk": "Ask an administrator to set it.",
+      "realtimePriceListUnavailable": "The price list is not available right now. Try again shortly.",
       "realtimeConnected": "Realtime — speak anytime",
       "micRequired": "Mic access required for {mode} mode.",
       "micUnavailable": "Mic access unavailable for {mode} mode. Your browser requires a trusted HTTPS certificate. Fix: install the AutoBot CA cert as a trusted root, or in Chrome/Edge open chrome://flags/#unsafely-treat-insecure-origin-as-secure and add {origin}.",
@@ -905,7 +909,8 @@
         "speakingInterrupt": "Speaking — interrupt anytime",
         "speaking": "AutoBot is speaking...",
         "serverError": "The voice service reported an error. Try again.",
-        "sessionLimit": "The voice session reached its limit and was ended."
+        "sessionLimit": "The voice session reached its limit and was ended.",
+        "costUnknown": "The voice session was ended because its cost cannot be calculated, so the cost limit could not be checked."
       }
     },
     "typing": {
@@ -1336,6 +1341,8 @@
       "label": "Use the browser's speech recognition",
       "hint": "Off: AutoBot recognises your speech itself and the recording stays within AutoBot. On: walkie-talkie, full-duplex and dictation use the browser's recognition, which may send your speech to the browser maker's servers on the internet."
     },
+    "costUnknown": "Unknown",
+    "costUnknownSessions": "Not counted: {count} of unknown cost",
     "tryOut": {
       "label": "Text to try",
       "button": "Try this voice",

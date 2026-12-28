@@ -30,6 +30,7 @@ _BROWSER_SESSION = '{"model": "browser-choice", "tools": [{"name": "shell"}], "t
 def _chosen_provider_and_bundles(monkeypatch):
     monkeypatch.setattr("voice_processing.realtime.registry._config_selected", lambda: "openai")
     saved_switch_in_memory(monkeypatch)
+    monkeypatch.setattr("api.realtime_session.has_complete_price", AsyncMock(return_value=True))
 
     async def bundle_for(user_id, role="user"):
         return _BUNDLE_OF_USER[user_id], "user_override"

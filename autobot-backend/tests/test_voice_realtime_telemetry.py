@@ -7,7 +7,7 @@ Pytest suite for VoiceRealtimeTelemetry.
 
 Issue #7421 — covers:
 - Metric counter increments on session start/end
-- Cost calculation (audio + token rates)
+- Cost calculation (each kind of token at its own rate, unknown when one has none; #16326)
 - Cap-breach disconnect path (duration and cost)
 - Redis persistence shape (keys and field presence)
 """
@@ -24,6 +24,7 @@ import pytest
 from tests.helpers._voice_realtime_fakes import FakeRedis as _FakeRedis
 from tests.helpers._voice_realtime_fakes import bare_telemetry as _bare_telemetry
 from tests.helpers._voice_realtime_fakes import make_record as _make_record
+from tests.helpers._voice_realtime_fakes import priced_realtime_model as _priced
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -53,44 +54,69 @@ def _fake_prom():
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
 
+@pytest.fixture(autouse=True)
+def _known_prices(monkeypatch):
+    _priced(monkeypatch)
+
+
 class TestCostCalculation:
-    """Unit tests for _estimate_cost — pure function, no I/O."""
+    """Unit tests for estimate_cost over a session record (#16326)."""
 
-    def test_audio_only_cost(self):
-        from services.voice_realtime_telemetry import _AUDIO_COST_PER_SEC, _estimate_cost
+    @staticmethod
+    def _cost(**usage):
+        from services.voice_realtime_cost import estimate_cost
 
-        rec = _make_record(audio_in_s=60.0, audio_out_s=30.0)
-        expected = 60.0 * _AUDIO_COST_PER_SEC["input"] + 30.0 * _AUDIO_COST_PER_SEC["output"]
-        assert abs(_estimate_cost(rec) - expected) < 1e-9
+        return estimate_cost(_make_record(**usage))
 
-    def test_token_only_cost(self):
-        from services.voice_realtime_telemetry import _TOKEN_COST_PER_1M, _estimate_cost
-
-        rec = _make_record(input_tokens=1_000_000, output_tokens=500_000, cached_input_tokens=200_000)
-        expected = (
-            1_000_000 * _TOKEN_COST_PER_1M["input"] / 1_000_000
-            + 500_000 * _TOKEN_COST_PER_1M["output"] / 1_000_000
-            + 200_000 * _TOKEN_COST_PER_1M["cached_input"] / 1_000_000
+    def test_audio_tokens_are_priced_at_the_audio_rate_not_as_text(self):
+        cost = self._cost(
+            input_tokens=1_000_000,
+            output_tokens=1_000_000,
+            audio_input_tokens=1_000_000,
+            audio_output_tokens=1_000_000,
         )
-        assert abs(_estimate_cost(rec) - expected) < 1e-9
+        assert cost == pytest.approx(32.0 + 64.0)
 
-    def test_combined_cost(self):
-        from services.voice_realtime_telemetry import _estimate_cost
-
-        rec = _make_record(
-            audio_in_s=10.0,
-            audio_out_s=20.0,
-            input_tokens=100,
-            output_tokens=200,
+    def test_each_kind_is_priced_at_its_own_rate(self):
+        cost = self._cost(
+            input_tokens=1_000_000,
+            audio_input_tokens=600_000,
+            cached_input_tokens=300_000,
+            cached_audio_tokens=100_000,
+            output_tokens=500_000,
+            audio_output_tokens=200_000,
         )
-        cost = _estimate_cost(rec)
-        assert cost > 0.0
+        # text in 200k, cached text 200k, fresh audio in 500k, cached audio 100k, text out 300k, audio out 200k
+        assert cost == pytest.approx(0.2 * 4 + 0.2 * 0.4 + 0.5 * 32 + 0.1 * 0.4 + 0.3 * 16 + 0.2 * 64)
+
+    def test_audio_without_an_audio_rate_is_unknown_not_the_text_rate(self, monkeypatch):
+        _priced(monkeypatch, audio_input_per_1m=None)
+        assert self._cost(input_tokens=10, audio_input_tokens=10) is None
+        assert self._cost(input_tokens=10) == pytest.approx(40 / 1_000_000)  # no audio used: still known
+
+    def test_cached_audio_without_its_own_rate_is_priced_at_the_full_audio_rate(self, monkeypatch):
+        _priced(monkeypatch, audio_cache_read_per_1m=None)
+        cost = self._cost(input_tokens=10, audio_input_tokens=10, cached_input_tokens=10, cached_audio_tokens=10)
+        assert cost == pytest.approx(10 * 32 / 1_000_000)
+
+    @pytest.mark.parametrize(
+        "usage",
+        [{"unsplit_tokens": 5, "input_tokens": 5}, {"audio_out_s": 3.0}, {"input_tokens": 1, "audio_input_tokens": 2}],
+        ids=["no-split", "seconds-only", "does-not-add-up"],
+    )
+    def test_usage_that_cannot_be_split_is_unknown(self, usage):
+        assert self._cost(**usage) is None
+
+    def test_a_model_with_no_price_is_unknown_and_a_cold_store_too(self, monkeypatch):
+        from llm_shared.pricing.sync_cache import PricingCacheCold
+
+        monkeypatch.setattr("services.voice_realtime_cost.get_cached_price", lambda _model: None)
+        assert self._cost(input_tokens=1) is None
+        monkeypatch.setattr("services.voice_realtime_cost.get_cached_price", MagicMock(side_effect=PricingCacheCold))
+        assert self._cost(input_tokens=1) is None
 
     def test_zero_cost_for_empty_record(self):
-        from services.voice_realtime_telemetry import _estimate_cost
-
-        rec = _make_record()
-        assert _estimate_cost(rec) == 0.0
+        assert self._cost() == 0.0
 
 
 class TestRedisShape:
@@ -254,8 +280,9 @@ class TestCapBreachDisconnect:
 
         record = _make_record(
             session_id="cap2",
-            # 90 min of output audio at $0.004/s ≈ $21.6 — well over $5 cap
-            audio_out_s=5400.0,
+            # 100k audio tokens out at $64/1M = $6.40, over the $5 cap
+            output_tokens=100_000,
+            audio_output_tokens=100_000,
         )
         t = self._make_telemetry_with_record(record, max_cost=5.0)
 
@@ -272,12 +299,64 @@ class TestCapBreachDisconnect:
         record = _make_record(
             session_id="cap3",
             started_at=(datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat(),
-            audio_out_s=10.0,
+            output_tokens=100,
+            audio_output_tokens=100,
         )
         t = self._make_telemetry_with_record(record, max_seconds=1800, max_cost=5.0)
 
         # Should not raise
         await t.check_caps("cap3")
+
+    @pytest.mark.asyncio
+    async def test_a_session_whose_cost_is_unknown_is_ended(self):
+        from services.voice_realtime_telemetry import CapBreachError, DisconnectReason
+
+        record = _make_record(session_id="cap4", input_tokens=5, unsplit_tokens=5, estimated_cost_usd=None)
+        t = self._make_telemetry_with_record(record)
+
+        with pytest.raises(CapBreachError) as exc_info:
+            await t.check_caps("cap4")
+
+        assert exc_info.value.reason == DisconnectReason.COST_UNKNOWN
+
+    @staticmethod
+    def _cold_price_list(monkeypatch, **read):
+        """The real lookup over a list this process has not read yet; *read* configures the read."""
+        from llm_shared.pricing import sync_cache
+
+        monkeypatch.setattr(sync_cache, "_snapshot", None)
+        monkeypatch.setattr("services.voice_realtime_cost.get_cached_price", sync_cache.get_cached_price)
+        reader = AsyncMock(**read)
+        monkeypatch.setattr("llm_shared.pricing.redis_store.PricingRedisStore.get_all_by_model", reader)
+        return reader
+
+    @pytest.mark.asyncio
+    async def test_while_the_price_list_cannot_be_read_the_session_goes_on_until_the_duration_cap(self, monkeypatch):
+        from services.voice_realtime_telemetry import CapBreachError, DisconnectReason
+
+        reader = self._cold_price_list(monkeypatch, side_effect=ConnectionError("down"))
+        usage = {"output_tokens": 100_000, "audio_output_tokens": 100_000}
+        t = self._make_telemetry_with_record(_make_record(session_id="cap5", **usage))
+        await t.check_caps("cap5")
+        reader.assert_awaited_once()
+
+        long_ago = (datetime.now(timezone.utc) - timedelta(seconds=1810)).isoformat()
+        t = self._make_telemetry_with_record(_make_record(session_id="cap6", started_at=long_ago, **usage))
+        with pytest.raises(CapBreachError) as exc_info:
+            await t.check_caps("cap6")
+        assert exc_info.value.reason == DisconnectReason.DURATION_CAP
+
+    @pytest.mark.asyncio
+    async def test_a_list_read_without_the_price_ends_the_session_as_cost_unknown(self, monkeypatch):
+        from services.voice_realtime_telemetry import CapBreachError, DisconnectReason
+
+        reader = self._cold_price_list(monkeypatch, return_value={})
+        t = self._make_telemetry_with_record(_make_record(session_id="cap7", output_tokens=5, audio_output_tokens=5))
+        with pytest.raises(CapBreachError) as exc_info:
+            await t.check_caps("cap7")
+
+        assert exc_info.value.reason == DisconnectReason.COST_UNKNOWN
+        reader.assert_awaited_once()
 
 
 class TestSessionTTL:

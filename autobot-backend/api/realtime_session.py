@@ -40,6 +40,7 @@ from autobot_shared.realtime_headers import (
 from autobot_shared.ssot_config import get_config
 from autobot_shared.ssot_value import declared_default
 from services.voice_realtime_access import may_write_session
+from services.voice_realtime_cost import PriceListUnavailable, has_complete_price
 from voice_processing.realtime.base import RealtimeProviderError
 from voice_processing.realtime.registry import (
     get_active_provider_id,
@@ -62,11 +63,18 @@ _MAX_SESSION_LIST_LIMIT = 100
 _NEGOTIATION_FAILURES = {503: "Voice service is not available"}
 _NEGOTIATION_FAILED = "Could not reach the voice service"
 _PROVIDER_CHANGED = "The voice provider changed; reload and try again"
+_PRICE_UNKNOWN = "The price of the realtime voice model is not known"
+_PRICE_LIST_UNAVAILABLE = "The price list is not available right now; try again shortly"
 
 #: What the client is told when a usage cap ends a session, by reason; the exact limit is only logged.
 _CAP_BREACH_ANSWERS = {
     "duration_cap": {"status": "cap_breach", "reason": "duration_cap", "message": "session ended: time limit reached"},
     "cost_cap": {"status": "cap_breach", "reason": "cost_cap", "message": "session ended: cost limit reached"},
+    "cost_unknown": {
+        "status": "cap_breach",
+        "reason": "cost_unknown",
+        "message": "session ended: cost cannot be calculated",
+    },
 }
 
 
@@ -78,11 +86,15 @@ class SessionEndRequest(BaseModel):
 
 
 class ResponseDoneRequest(BaseModel):
-    input_tokens: int = 0
-    output_tokens: int = 0
-    cached_input_tokens: int = 0
-    audio_in_s: float = 0.0
-    audio_out_s: float = 0.0
+    input_tokens: int = Field(0, ge=0)
+    output_tokens: int = Field(0, ge=0)
+    cached_input_tokens: int = Field(0, ge=0)
+    # The provider's split of the counts above (#16326); None: not sent, so the usage cannot be priced
+    audio_input_tokens: int | None = Field(None, ge=0)
+    audio_output_tokens: int | None = Field(None, ge=0)
+    cached_audio_tokens: int | None = Field(None, ge=0)
+    audio_in_s: float = Field(0.0, ge=0)
+    audio_out_s: float = Field(0.0, ge=0)
 
 
 class ToolCallRequest(BaseModel):
@@ -143,6 +155,19 @@ def _require_shown_provider(provider: Any, shown: str) -> None:
     if provider.provider_id != shown:
         logger.warning("Realtime voice refused: the chosen provider is not the one the client showed")
         raise HTTPException(status_code=409, detail={"success": False, "message": _PROVIDER_CHANGED})
+
+
+async def _require_known_price(model: str) -> None:
+    """Refused before anything is sent: 503 ``price_list_unavailable``, 424 ``price_unknown`` (#16326)."""
+    try:
+        complete = await has_complete_price(model)
+    except PriceListUnavailable:
+        detail = {"success": False, "code": "price_list_unavailable", "message": _PRICE_LIST_UNAVAILABLE}
+        raise HTTPException(status_code=503, detail=detail)
+    if not complete:
+        logger.warning("Realtime voice refused: model %r has no complete price", model)
+        detail = {"success": False, "code": "price_unknown", "message": _PRICE_UNKNOWN}
+        raise HTTPException(status_code=424, detail=detail)
 
 
 async def _allowed_tools(current_user: dict) -> tuple[Any, list]:
@@ -209,13 +234,13 @@ async def create_realtime_session(
 
     Returns the provider's negotiation answer. For WebRTC providers this is the
     SDP answer with Content-Type: application/sdp. Provider errors map to 503
-    (not configured) or 502 (upstream failure); 409 when the chosen provider is
-    not the one named to the user, before anything is sent to it.
+    (not configured) or 502 (upstream failure). Refused before anything is sent:
+    409 for another provider, 424 for a model with no price, 503 without a price list.
     """
     session_id = str(uuid.uuid4())
     chosen = await _select_provider()
     _require_shown_provider(chosen, provider)
-
+    await _require_known_price(_get_model())
     tools = await _session_tools(chosen, current_user)
     negotiation, dropped = await _negotiate(chosen, sdp, tools or [], session_id)
     await _start_telemetry(session_id, voice_bundle_user_id(current_user))
@@ -290,6 +315,18 @@ async def _telemetry_call(what: str, session_id: str, call) -> None:
         logger.warning("voice_realtime telemetry %s failed session_id=%s: %s", what, session_id, exc)
 
 
+def _token_kinds(body: ResponseDoneRequest) -> dict[str, int]:
+    """The split of one response's tokens, or all of them marked unsplit when it was not sent whole (#16326)."""
+    split = {
+        "audio_input_tokens": body.audio_input_tokens,
+        "audio_output_tokens": body.audio_output_tokens,
+        "cached_audio_tokens": body.cached_audio_tokens,
+    }
+    if None in split.values():
+        return {"unsplit_tokens": body.input_tokens + body.output_tokens}
+    return split
+
+
 async def _record_usage(telemetry: Any, session_id: str, body: ResponseDoneRequest) -> None:
     """Write one response.done's usage; a failed write is logged, not raised."""
     await _telemetry_call(
@@ -302,6 +339,7 @@ async def _record_usage(telemetry: Any, session_id: str, body: ResponseDoneReque
             cached_input_tokens=body.cached_input_tokens,
             audio_in_s=body.audio_in_s,
             audio_out_s=body.audio_out_s,
+            **_token_kinds(body),
         ),
     )
 
