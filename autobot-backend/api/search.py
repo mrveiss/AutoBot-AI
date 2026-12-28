@@ -31,6 +31,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.embedding_model import EmbeddingUnavailableError, raise_if_embedding_refused
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_llm_logger
+from knowledge.search_filters import caller_principal, caller_reader
 
 # Import NPU semantic search components
 from npu_semantic_search import get_npu_search_engine
@@ -106,7 +107,7 @@ def _convert_metrics_to_api_format(metrics) -> dict:
     operation="semantic_search",
     error_code_prefix="ENHANCED_SEARCH",
 )
-async def semantic_search(request: NPUSearchRequest):
+async def semantic_search(request: NPUSearchRequest, current_user: dict = Depends(get_current_user)):
     """
     Perform NPU-enhanced semantic search.
 
@@ -117,8 +118,11 @@ async def semantic_search(request: NPUSearchRequest):
     - GPU acceleration for heavy compute tasks
     - CPU fallback for reliability
     - Intelligent device selection based on workload
+
+    An explicit read API: an admin reads any fact, audited; everyone else what they may read (#16654).
     """
     start_time = time.time()
+    reader = caller_reader(current_user)
 
     try:
         search_engine = await get_npu_search_engine()
@@ -130,6 +134,7 @@ async def semantic_search(request: NPUSearchRequest):
             filters=request.filters,
             enable_npu_acceleration=request.enable_npu_acceleration,
             force_device=force_device,
+            principal=reader,
         )
 
         if getattr(metrics, "error", None):  # embedding refused: a failed search, never "no results" (#18185)
@@ -198,18 +203,19 @@ async def get_hardware_status():
     operation="benchmark_search_performance",
     error_code_prefix="ENHANCED_SEARCH",
 )
-async def benchmark_search_performance(request: BenchmarkRequest):
+async def benchmark_search_performance(request: BenchmarkRequest, current_user: dict = Depends(get_current_user)):
     """
     Benchmark search performance across different hardware configurations.
 
     Tests search performance on NPU, GPU, and CPU to provide optimization insights.
     """
+    principal = caller_principal(current_user)  # result counts cover what the caller may read (#16654)
     try:
         search_engine = await get_npu_search_engine()
 
         # Run benchmark
         benchmark_results = await search_engine.benchmark_search_performance(
-            test_queries=request.test_queries, iterations=request.iterations
+            test_queries=request.test_queries, iterations=request.iterations, principal=principal
         )
 
         return {
@@ -305,12 +311,13 @@ async def get_performance_analytics():
     operation="test_npu_connectivity",
     error_code_prefix="ENHANCED_SEARCH",
 )
-async def test_npu_connectivity():
+async def test_npu_connectivity(current_user: dict = Depends(get_current_user)):
     """
     Test NPU Worker connectivity and capabilities.
 
     Verifies that the NPU Worker is accessible and NPU hardware is available.
     """
+    principal = caller_principal(current_user)
     try:
         search_engine = await get_npu_search_engine()
 
@@ -319,7 +326,7 @@ async def test_npu_connectivity():
 
         # Test search functionality with a simple query
         test_results, test_metrics = await search_engine.search(
-            query="test connectivity", similarity_top_k=3, enable_npu_acceleration=True
+            query="test connectivity", similarity_top_k=3, enable_npu_acceleration=True, principal=principal
         )
 
         raise_if_embedding_refused(test_metrics)  # reported as a failed connectivity test (#18185)

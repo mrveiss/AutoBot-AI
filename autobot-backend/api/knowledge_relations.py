@@ -24,11 +24,13 @@ from api.schemas_knowledge import (
     KnowledgeRelationTypesResponse,
     TraverseRequest,
 )
-from auth_middleware import check_admin_permission
+from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.relations import KB_RELATION_TYPES
+from knowledge.search_filters import filter_for_caller, parse_fact_metadata
+from knowledge.serving import is_servable_unquarantined, servable
 from knowledge_factory import get_or_create_knowledge_base
 
 logger = get_logger(__name__)
@@ -207,7 +209,7 @@ async def traverse_relations(req: Request, body: TraverseRequest):
     operation="hybrid_search",
     error_code_prefix="KNOWLEDGE_REL",
 )
-async def hybrid_search(req: Request, body: HybridSearchRequest):
+async def hybrid_search(req: Request, body: HybridSearchRequest, current_user: dict = Depends(get_current_user)):
     """
     Perform hybrid search combining vector similarity and graph relations.
 
@@ -236,7 +238,25 @@ async def hybrid_search(req: Request, body: HybridSearchRequest):
             detail=result.get("message", "Hybrid search failed"),
         )
 
-    return result
+    matched, expanded = result.get("vector_results") or [], _graph_candidates(result)
+    kept = {id(hit) for hit in await filter_for_caller([*matched, *expanded], kb, current_user)}  # #16654
+    return {
+        **result,
+        "vector_results": [hit for hit in matched if id(hit) in kept],
+        "graph_expanded": [wrapped["node"] for wrapped in expanded if id(wrapped) in kept],
+    }
+
+
+def _graph_candidates(result: dict) -> list:
+    """The servable graph-expanded facts in the shape the read filter takes; each keeps its node.
+
+    The matched facts were gated by the search; an expanded one is read from its hash, so it is gated here.
+    """
+    candidates = [
+        {"id": node.get("id"), "metadata": parse_fact_metadata(node.get("id"), node.get("metadata")), "node": node}
+        for node in result.get("graph_expanded") or []
+    ]
+    return servable(candidates, is_servable_unquarantined)
 
 
 @router.get("/stats", response_model=KnowledgeRelationResultResponse)
