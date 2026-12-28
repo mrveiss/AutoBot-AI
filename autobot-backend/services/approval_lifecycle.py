@@ -58,11 +58,21 @@ def record_approval_transition(
     """Append the history of one status change; *actor* is the verified caller, never a request value.
 
     Authored by ``system``, so it never reads as something a person wrote. The approval-gates reads
-    return it with a platform approval. No route returns the comments of a company approval, so
-    there it is stored history only.
+    return it with a platform approval, and the company decide answer with a company one.
     """
     body = f"{TRANSITION_NOTE_PREFIX}{old} -> {new} by {actor}.{note}"
     session.add(ApprovalComment(approval_id=approval_id, author="system", author_type="system", body=body))
+
+
+def add_decision_comment(
+    session: AsyncSession, approval_id: uuid.UUID, author: str, author_type: str, body: str | None
+) -> None:
+    """Store what the decider wrote, in the decision's own transaction; nothing for an empty *body*.
+
+    *author* and *author_type* are the verified caller's, never a request value (#17056).
+    """
+    if body:
+        session.add(ApprovalComment(approval_id=approval_id, author=author, author_type=author_type, body=body))
 
 
 class ApprovalTransitionRefused(ValueError):

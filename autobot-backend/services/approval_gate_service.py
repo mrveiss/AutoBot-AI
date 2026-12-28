@@ -31,6 +31,7 @@ from services.approval_execution import (
 )
 from services.approval_lifecycle import (
     APPROVAL_TRANSITIONS,
+    add_decision_comment,
     add_pending_approval,
     approval_unexpired_clause,
     claim_approval_transition,
@@ -514,11 +515,7 @@ class ApprovalGateService:
             await self.session.rollback()
             require_same_content(await self._get_or_raise(approval_id, fresh=True), seen.version)
             raise ValueError(f"Cannot transition from {prior_status} to {new_status.value}")
-        if comment:
-            # author_type is the verified caller's, never a literal (#17056).
-            self.session.add(
-                ApprovalComment(approval_id=approval_id, author=decided_by, author_type=author_type, body=comment)
-            )
+        add_decision_comment(self.session, approval_id, decided_by, author_type, comment)
         await self.session.commit()
         approval = await self._reload(approval_id)
         await self._notify(f"approval_{new_status.value}", approval)

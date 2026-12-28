@@ -15,6 +15,9 @@ from pydantic import BaseModel, Field
 from autobot_shared.risk_tier import RiskTier
 from models.approval import ApprovalSource, ApprovalType
 
+#: The longest comment a person can put on an approval, on the platform and the company routes alike.
+APPROVAL_COMMENT_MAX_CHARS = 4000
+
 
 class AuthorTypeEnum(str, Enum):
     """Valid author types for approval comments."""
@@ -40,7 +43,7 @@ class CreateApprovalRequest(BaseModel):
 class ApprovalTransitionRequest(BaseModel):
     """Request body for approve / reject / request-revision."""
 
-    comment: str | None = None
+    comment: str | None = Field(None, max_length=APPROVAL_COMMENT_MAX_CHARS)
     # What was read (``ApprovalGateResponse.content_version``); needed for destructive types and actions (#23882).
     content_version: str | None = None
 
@@ -55,7 +58,7 @@ class ApprovalResubmitRequest(BaseModel):
 class ApprovalAddCommentRequest(BaseModel):
     """Comment on an approval gate. author_type is ignored (#17056) -- kept only to log an old client sending it."""
 
-    body: str
+    body: str = Field(max_length=APPROVAL_COMMENT_MAX_CHARS)
     author_type: AuthorTypeEnum | None = None
 
 

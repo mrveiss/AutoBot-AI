@@ -23,8 +23,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from api import approval_gates
 from api.approval_decision_refusals import VERSION_REQUIRED, require_named_version
+from api.schemas_approvals import APPROVAL_COMMENT_MAX_CHARS
 from api.user_management.dependencies import get_db_session
 from llc.models.enums import ApprovalType
+from llc.services.approval import ApprovalHookError
 from llc.tests.approval_enforcement_support_test import _edges  # noqa: F401 -- autouse fixture
 from llc.tests.approval_enforcement_support_test import activity  # noqa: F401 -- fixture
 from llc.tests.approval_enforcement_support_test import session_factory  # noqa: F401 -- fixture
@@ -271,3 +273,81 @@ def test_an_odd_action_or_context_needs_the_version(context) -> None:
 @pytest.mark.parametrize("context", [None, {}, {"n": 1}, {"action": None}])
 def test_an_ordinary_gate_is_still_decided_without_a_version(context) -> None:
     require_named_version(Approval(approval_type="workflow_gate", context=context), None)
+
+
+# The note typed with a decision is the decider's comment, written with the decision or not at all.
+
+
+async def _people_comments(maker) -> list[tuple[str, str, str]]:
+    rows = await _rows(maker, ApprovalComment)
+    return [(r.author, r.author_type, r.body) for r in rows if r.author_type != "system"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision", ["approved", "rejected"])
+async def test_a_company_decision_stores_the_note_and_answers_with_it(session_factory, decision) -> None:
+    approval_id = await _company_approval(session_factory, ApprovalType.STRATEGY)
+    app = _board_app(session_factory, user_id=_BOARD)
+
+    response = await _post(app, _decide_url(approval_id), {"decision": decision, "note": "because"})
+
+    assert response.status_code == 200, response.text
+    assert await _people_comments(session_factory) == [(str(_BOARD), "human", "because")]
+    assert [c["body"] for c in response.json()["comments"] if c["author_type"] == "human"] == ["because"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["approve", "reject", "request-revision"])
+async def test_a_platform_decision_stores_the_comment_with_its_author(factory, action) -> None:
+    approval_id = await _stored(factory)
+
+    response = await _call(factory, "POST", f"{approval_id}/{action}", {"comment": "because"})
+
+    assert response.status_code == 200, response.text
+    assert await _people_comments(factory) == [("ann", "human", "because")]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_company_decision_stores_no_note(session_factory) -> None:
+    approval_id = await _company_approval(session_factory, ApprovalType.STRATEGY)
+    app = _board_app(session_factory, user_id=_BOARD)
+    url = _decide_url(approval_id)
+
+    outdated = await _post(app, url, {"decision": "rejected", "note": "x", "content_version": "0" * 64})
+    assert outdated.status_code == 409, outdated.text
+    # A company approval has no revision round: neither spelling decides it.
+    assert (await _post(app, url, {"decision": "changes_requested", "note": "x"})).status_code == 422
+    assert (await _post(app, url, {"decision": "revision_requested", "note": "x"})).status_code == 409
+    assert await _people_comments(session_factory) == []
+
+    assert (await _post(app, url, {"decision": "approved"})).status_code == 200
+    assert (await _post(app, url, {"decision": "rejected", "note": "late"})).status_code == 409
+    assert await _people_comments(session_factory) == []
+
+
+@pytest.mark.asyncio
+async def test_a_decision_whose_action_fails_stores_no_note(session_factory) -> None:
+    approval_id = await _company_approval(session_factory, ApprovalType.STRATEGY)
+    app = _board_app(session_factory, user_id=_BOARD)
+    failing = AsyncMock(side_effect=ApprovalHookError("cannot be applied"))
+
+    with patch("llc.services.approval.run_post_decision_hook", failing):
+        response = await _post(app, _decide_url(approval_id), {"decision": "approved", "note": "x"})
+
+    assert failing.await_count == 1 and response.status_code != 200, response.text
+    assert await _people_comments(session_factory) == []
+
+
+@pytest.mark.asyncio
+async def test_an_over_long_note_or_comment_is_refused(session_factory, factory) -> None:
+    text = "x" * (APPROVAL_COMMENT_MAX_CHARS + 1)
+    company_id = await _company_approval(session_factory, ApprovalType.STRATEGY)
+    app = _board_app(session_factory, user_id=_BOARD)
+    platform_id = await _stored(factory)
+
+    company = await _post(app, _decide_url(company_id), {"decision": "rejected", "note": text})
+    platform = await _call(factory, "POST", f"{platform_id}/reject", {"comment": text})
+
+    assert (company.status_code, platform.status_code) == (422, 422)
+    assert await _people_comments(session_factory) == []
+    await _untouched(factory, platform_id)

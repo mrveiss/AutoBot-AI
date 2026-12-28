@@ -41690,6 +41690,8 @@ export interface components {
             decided_by_agent_id?: string | null;
             /** Content Version */
             content_version?: string | null;
+            /** Note */
+            note?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -41831,6 +41833,8 @@ export interface components {
             updated_at: string;
             /** Content Version */
             content_version?: string | null;
+            /** Comments */
+            comments?: components["schemas"]["ApprovalCommentResponse"][];
         } & {
             [key: string]: unknown;
         };
