@@ -572,9 +572,7 @@ class BlueGreenService:
         await db.commit()
 
         green_node = await self._get_node(db, deployment.green_node_id)
-        success = await self._deploy_roles_to_node(green_node, deployment.blue_roles)
-
-        if not success:
+        if not await self._deploy_roles_to_node(green_node, deployment.blue_roles):
             raise RuntimeError("Failed to deploy roles to green node")
 
         deployment.borrowed_roles = deployment.blue_roles
