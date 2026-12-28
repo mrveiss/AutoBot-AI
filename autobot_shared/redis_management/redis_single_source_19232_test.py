@@ -318,6 +318,27 @@ def test_every_reader_refuses_a_declared_number_redis_does_not_have(value, tmp_p
     assert _shell_declared(path, "main").stdout.strip() == "0"
 
 
+def test_the_shell_refuses_a_declared_number_with_a_leading_zero(tmp_path):
+    """YAML reads 010 as 8 and the shell read it as 10: two readers, two databases."""
+    refused = _shell_declared(_yaml_declaring(tmp_path, "010"), "knowledge")
+    assert refused.returncode != 0 and refused.stdout == ""
+    assert "010" in refused.stderr
+
+
+def test_one_refused_database_leaves_the_settings_of_the_others(tmp_path, monkeypatch):
+    """The tuning loader used to answer {} for the whole file when one name was not a known database."""
+    from autobot_shared.redis_management import config as loader
+
+    path = tmp_path / "redis-databases.yaml"
+    path.write_text(
+        "redis_databases:\n  main:\n    db: 0\n    max_connections: 7\n  knowledge:\n    db: 16\n", encoding="utf-8"
+    )
+    monkeypatch.delitem(_types.DATABASE_MAPPING, "knowledge")
+    endpoint = {"host": "redis.example", "port": 6379, "password": None, "username": None}
+    configs = loader.RedisConfigLoader.load_from_yaml(str(path), endpoint=endpoint)
+    assert {name: entry.max_connections for name, entry in configs.items()} == {"main": 7}
+
+
 def test_every_reader_takes_the_highest_declared_number(tmp_path, monkeypatch):
     """The contrast: 15 is a database, so the refusals above are about the number and not the file."""
     path = _yaml_declaring(tmp_path, "15")

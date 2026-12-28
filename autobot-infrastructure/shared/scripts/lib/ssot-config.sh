@@ -204,8 +204,9 @@ autobot_redis_db() {
     local -A yaml=() accepted=() source=() final=()
     local name number entry other parsed changed=1
     # A declared number obeys the override rule too (database_overrides.declared_number, #19751).
+    # 010 is refused: YAML reads it as 8, this shell as 10, and each would open another database.
     while read -r name number; do
-        if parsed="$(_autobot_redis_number "${number}")"; then
+        if [[ "${number}" != 0[0-9]* ]] && parsed="$(_autobot_redis_number "${number}")"; then
             yaml[$name]=$parsed
         elif [ "$name" = "$1" ]; then
             echo "ssot-config.sh: redis-databases.yaml: '$1' declares db '${number}', which is not a Redis database number (0-${_AUTOBOT_REDIS_MAX_DB})" >&2
