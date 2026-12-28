@@ -144,7 +144,8 @@ def test_concurrent_writers_cannot_overshoot_the_quota(real, monkeypatch, tmp_pa
 
     async def race():
         jobs = [
-            m.add_file(_SESSION, bytes([65 + i]) * 10, f"f{i}.txt", uploaded_by="erin") for i, m in enumerate(managers)
+            m.add_file(f"{_SESSION}-{i}", bytes([65 + i]) * 10, f"f{i}.txt", uploaded_by="erin")  # own chat: no queue
+            for i, m in enumerate(managers)
         ]
         return await asyncio.gather(*jobs, return_exceptions=True)
 

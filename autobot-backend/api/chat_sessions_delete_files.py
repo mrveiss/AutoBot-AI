@@ -78,13 +78,14 @@ async def _transfer(request: Request, files, session_id: str, destination: str, 
 def _still_in_chat(result: dict, live: dict) -> dict:
     """Names apart: ``files`` were not moved, ``originals_kept`` are at the destination with the original left.
 
-    A live file the transfer never saw (added while it ran) is one that was not moved.
+    *live*, read after the transfer, decides: a transferred file that is in it kept its original, and one that is
+    not was moved, whatever was recorded. A live file the transfer never saw (added while it ran) was not moved.
     """
     failed, sent = result["failed_files"], result["transferred_files"]
     seen = {entry["file_id"] for entry in (*failed, *sent)}
     not_moved = [entry["filename"] for entry in failed]
     not_moved += [name for file_id, name in live.items() if file_id not in seen]
-    return {"files": not_moved, "originals_kept": [e["filename"] for e in sent if "source_delete_error" in e]}
+    return {"files": not_moved, "originals_kept": [e["filename"] for e in sent if e["file_id"] in live]}
 
 
 async def _transfer_before_delete(
