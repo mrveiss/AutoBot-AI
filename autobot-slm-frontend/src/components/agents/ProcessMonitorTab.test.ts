@@ -77,6 +77,7 @@ type Vm = {
   agentId: string
   statusFilter: string
   fullLog: string | null
+  isStreaming: boolean
   error: string | null
   fetchProcesses: () => Promise<void>
   fetchFullLog: (id: string) => Promise<void>
@@ -192,6 +193,29 @@ describe('ProcessMonitorTab transport (#13079)', () => {
     expect(socket.url).not.toContain('test-token')
     expect(socket.url).not.toContain('?')
     expect(socket.protocols).toEqual(['bearer', 'test-token'])
+  })
+
+  it('shows output that is JSON, and only the end message ends the stream (#24129)', async () => {
+    FakeWebSocket.instances.length = 0
+    const { vm } = mountTab()
+    vm.agentId = 'orchestrator'
+    vm.streamLogs('p1')
+    const receive = (data: string) =>
+      FakeWebSocket.instances[0].onmessage?.({ data } as MessageEvent)
+    const output = ['42\n', 'true\n', 'null\n', '{"progress": 50}\n', '{"done": true}\n', '{"error": "disk"}\n']
+
+    output.forEach(receive)
+
+    expect(vm.fullLog).toBe(output.join(''))
+    expect(vm.isStreaming).toBe(true)
+    expect(backendClient.get).not.toHaveBeenCalled()
+
+    receive('{"done":true,"status":"completed"}')
+    await flushPromises()
+
+    expect(vm.fullLog).toBe(output.join(''))
+    expect(vm.isStreaming).toBe(false)
+    expect(backendClient.get).toHaveBeenCalledTimes(1)
   })
 })
 

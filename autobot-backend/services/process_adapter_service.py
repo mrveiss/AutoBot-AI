@@ -180,8 +180,9 @@ class ProcessAdapterService:
 
     async def _run_process(self, run_id: uuid.UUID, agent_id: str) -> None:
         """Execute subprocess and persist outcome (#1406)."""
-        log_path = _log_path(run_id)
+        log_path = None
         try:
+            log_path = _log_path(run_id)
             with await asyncio.to_thread(_create_log, log_path) as log:
                 command, args, timeout = await self._mark_running(run_id, log_path)
                 proc = await _spawn_subprocess(command, args)
@@ -256,9 +257,12 @@ class ProcessAdapterService:
             await session.commit()
         logger.info("Process %s finalised: status=%s exit=%s", run_id, status, exit_code)
 
-    async def _mark_ended(self, run_id: uuid.UUID, status: ProcessRunStatus, reason: str, log_path: Path) -> None:
-        """Set *status* with a short reason in log_excerpt and at the end of the log (#1406, #24129)."""
-        await asyncio.to_thread(_append_line, log_path, reason)
+    async def _mark_ended(
+        self, run_id: uuid.UUID, status: ProcessRunStatus, reason: str, log_path: Path | None
+    ) -> None:
+        """Set *status* with a short reason in log_excerpt and at the end of a log that exists (#1406, #24129)."""
+        if log_path is not None:
+            await asyncio.to_thread(_append_line, log_path, reason)
         async with self._session_factory() as session:
             row = await session.get(ProcessRun, run_id)
             if row:

@@ -236,6 +236,16 @@ async def test_a_process_that_cannot_start_says_so_in_its_log(run) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_run_without_a_place_for_its_log_fails_and_gives_its_slot_back(run, monkeypatch) -> None:
+    service, row = run
+    monkeypatch.setattr(process_adapter_service, "resolve_logs_dir", MagicMock(side_effect=RuntimeError("no home")))
+    service._running_counts["agent"] = 1
+    await service._run_process(uuid.uuid4(), "agent")
+    assert (row.status, row.log_excerpt) == (ProcessRunStatus.FAILED.value, "Internal process runner error")
+    assert service._running_counts["agent"] == 0
+
+
+@pytest.mark.asyncio
 async def test_a_failing_process_keeps_its_exit_code_and_output(run) -> None:
     service, row = run
     row.args = ["-c", "echo why >&2; exit 3"]

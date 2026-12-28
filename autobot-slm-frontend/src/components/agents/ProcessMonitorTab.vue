@@ -108,6 +108,19 @@ function buildWsUrl(path: string): string {
 }
 
 /**
+ * #24129: whether a stream message is the backend's `{done: true, status}` and
+ * not output. A process may print JSON too, and all of that belongs in the log.
+ */
+function saysRunEnded(message: string): boolean {
+  try {
+    const data = JSON.parse(message)
+    return data?.done === true && typeof data.status === 'string'
+  } catch {
+    return false
+  }
+}
+
+/**
  * #16374: a native `new WebSocket()` handshake cannot set an `Authorization`
  * header, so the SLM session token rides in the `Sec-WebSocket-Protocol`
  * subprotocol list instead of the URL — JWT characters (base64url plus the
@@ -128,15 +141,12 @@ function streamLogs(processId: string) {
     : new WebSocket(buildWsUrl(`/processes/${processId}/stream`))
   streamSocket.value = ws
   ws.onmessage = (event) => {
-    try {
-      const data = JSON.parse(event.data)
-      if (data.done) {
-        isStreaming.value = false
-        fetchProcesses()
-      }
-    } catch {
-      fullLog.value = (fullLog.value || '') + event.data
+    if (saysRunEnded(event.data)) {
+      isStreaming.value = false
+      fetchProcesses()
+      return
     }
+    fullLog.value = (fullLog.value || '') + event.data
   }
   ws.onclose = () => {
     isStreaming.value = false
