@@ -37,6 +37,15 @@ explicitly to a fixed message, because the exception text can carry whatever
 the approver touched: a connection string, a hostname, a credential path.
 Never widen a caller-facing payload back to ``reason``.
 
+Alerts are never gated by approval (#14537)
+-------------------------------------------
+The notification channels pass ``require_approval=False``. They carry
+``APPROVAL_NEEDED``, which would wait for the approval it asks for, and the
+outage alerts, which must not fall silent. So their sends are always recorded
+and still obey a denial for another reason, but no setting makes them wait for
+an approver. That holds for the whole family, not per event: each channel sends
+all events, and an operator who wants fewer of them chooses the events per channel.
+
 Channel-identity rule (#14540)
 -------------------------------
 ``channel_id`` becomes part of the audit ``resource`` field and of any denial
@@ -46,17 +55,13 @@ it:
 
 * A value that is directly usable **outside** this system on its own — a
   dialable phone number, a URL whose path embeds a bearer token, an email
-  address — is reduced before it reaches :meth:`EgressGovernor.evaluate`
-  (``whatsapp_integration._mask_phone``,
-  ``notification_service._send_webhook``'s ``urlparse(url).hostname``,
-  ``egress_governor.mask_email``,
-  ``integration_communication.send_webhook_message``'s
-  ``urlparse(webhook_url).hostname`` for Teams). Recording it whole would
-  hand PII or a credential to anyone who can read the audit trail or the
-  logs. #14573: an *absent* identifier is the same failure in miniature — a
-  caller must never pass ``""`` as a stand-in for "no reduction needed"; if a
-  call site genuinely has no channel identifier available, that is a
-  documented decision at the call site, not a silent default.
+  address — is reduced, because recording it whole would hand PII or a
+  credential to anyone who can read the audit trail or the logs. A send seam
+  does not reduce it itself (#14901): it names the :class:`RecipientKind` and
+  :meth:`EgressGovernor.gate` applies :func:`reduced_recipient` to the audit
+  record and the log line alike. The kind has no default, so a new seam cannot
+  leave the question open. #14573: an *absent* identifier is recorded as
+  ``<none>``, never as an empty one.
 * A value that is an **opaque identifier scoped to this system's own
   platform credential** — a Telegram ``chat_id``, a Slack/Discord
   ``channel_id`` — is recorded as-is. It resolves to a person only through
@@ -83,10 +88,13 @@ from __future__ import annotations
 
 import os
 from email.utils import getaddresses
+from enum import Enum
 from typing import Awaitable, Callable, Dict
+from urllib.parse import urlparse
 
 from autobot_shared.env_utils import truthy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.secret_redaction import LOG_MASK
 from services.audit_logger import get_audit_logger
 from services.gateway.types import GovernanceVerdict
 
@@ -103,12 +111,51 @@ EGRESS_PLATFORM_GMAIL = "gmail"
 EGRESS_DENIED_ERROR = "egress_denied"
 
 
+#: Stands in the record and the log for a recipient that the send did not name.
+NO_RECIPIENT = "<none>"
+
+
+class RecipientKind(Enum):
+    """What the recipient of a send IS, which decides how much of it may be recorded (#14540, #14901)."""
+
+    #: Means nothing without this system's own platform credential: a chat or channel id. Recorded whole.
+    OPAQUE = "opaque"
+    PHONE = "phone"
+    #: One address or a comma-separated list of them.
+    EMAIL = "email"
+    #: Recorded as its host: the path can hold a token.
+    URL = "url"
+
+
+def mask_phone(phone: object) -> str:
+    """Mask a phone number: keep the last 4 digits, redact the rest.
+
+    Recipient numbers are PII; logging them in clear text trips CodeQL's
+    clear-text-logging-of-sensitive-data query (GH#9725). Routing every logged
+    number through this helper keeps logs debuggable (last 4) without the full number.
+    """
+    if not phone:
+        return NO_RECIPIENT
+    digits = "".join(ch for ch in str(phone) if ch.isdigit())
+    if len(digits) <= 4:
+        return LOG_MASK
+    return f"{LOG_MASK}{digits[-4:]}"
+
+
+def webhook_host(url: str) -> str:
+    """The host of *url*, or "unknown": the one part of a webhook address that is no credential."""
+    try:
+        return urlparse(url).hostname or "unknown"
+    except ValueError:
+        return "unknown"
+
+
 def mask_email(email: str) -> str:
     """Mask a recipient address for the egress audit record and log line.
 
     An email address is directly usable outside this system on its own — more
-    identifying than the phone number the WhatsApp seam already masks via
-    ``whatsapp_integration._mask_phone`` (channel-identity rule, #14540). The
+    identifying than the phone number :func:`mask_phone` masks
+    (channel-identity rule, #14540). The
     local part is redacted; the domain is kept, since "which mailbox" plus "which
     domain" is enough for an operator to locate the blocked send without a
     plaintext address sitting in every audit row (#14573).
@@ -120,10 +167,23 @@ def mask_email(email: str) -> str:
     # pinned 3.14 interpreter, so the masked output does not depend on the strict-parsing patch level.
     addresses = [addr for _, addr in getaddresses([email or ""], strict=False) if "@" in addr]
     if not addresses:
-        return "<none>"
+        return NO_RECIPIENT
     local, _, domain = addresses[0].rpartition("@")
     masked = f"{local[0]}***@{domain}" if local else f"***@{domain}"
     return f"{masked}+{len(addresses) - 1}" if len(addresses) > 1 else masked
+
+
+_REDUCERS: Dict[RecipientKind, Callable[[str], str]] = {
+    RecipientKind.OPAQUE: lambda recipient: recipient or NO_RECIPIENT,
+    RecipientKind.PHONE: mask_phone,
+    RecipientKind.EMAIL: mask_email,
+    RecipientKind.URL: webhook_host,
+}
+
+
+def reduced_recipient(recipient: str, kind: RecipientKind) -> str:
+    """As much of *recipient* as the audit record and the log may hold (channel-identity rule, #14540)."""
+    return _REDUCERS[kind](recipient)
 
 
 def _resolve_require_approval() -> bool:
@@ -223,26 +283,30 @@ class EgressGovernor:
         self,
         *,
         platform: str,
-        channel_id: str,
-        subject: str,
+        recipient: str,
+        kind: RecipientKind,
+        what: str,
+        surface: str = "",
         message_id: str = "",
         require_approval: bool | None = None,
     ) -> EgressVerdict:
         """Evaluate one send and log the denial: the decision every send seam shares (#14901).
 
-        Four seams hand-wrote this evaluate-then-warn pair before it was extracted; a copy
-        is the guard the next seam omits. Response shaping stays at the call site, because
-        a transport returns a payload, a route raises 403 and a notifier returns quietly.
-        ``subject`` is the log phrase naming the send ("Telegram send to chat 42"); the
-        caller applies the channel-identity rule (#14540) to ``channel_id`` and ``subject``.
-        The warning carries ``verdict.reason`` (audit-facing); a response must carry
-        ``denial_payload``'s ``safe_reason`` instead (#14539).
+        The seam hands over the raw *recipient* and its *kind*; only the reduced form gets any
+        further, so no seam decides that for itself. *what* names the send in the log ("Telegram
+        send"), *surface* the part of a platform that has several ("teams"). The answer to the
+        caller stays the seam's: a transport returns ``denial_payload``, a route raises 403, a
+        notifier returns quietly. The log carries ``verdict.reason``, an answer never does (#14539).
         """
+        shown = reduced_recipient(recipient, kind)
         verdict = await self.evaluate(
-            platform=platform, channel_id=channel_id, message_id=message_id, require_approval=require_approval
+            platform=platform,
+            channel_id=f"{surface}:{shown}" if surface else shown,
+            message_id=message_id,
+            require_approval=require_approval,
         )
         if not verdict.allowed:
-            logger.warning("%s blocked by egress governance (%s): %s", subject, verdict.rule, verdict.reason)
+            logger.warning("%s to %s blocked by egress governance (%s): %s", what, shown, verdict.rule, verdict.reason)
         return verdict
 
     @staticmethod

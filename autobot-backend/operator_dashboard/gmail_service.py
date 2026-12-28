@@ -27,8 +27,8 @@ from autobot_shared.paths import project_root
 from services.gateway.egress_governor import (
     EGRESS_DENIED_ERROR,
     EGRESS_PLATFORM_GMAIL,
+    RecipientKind,
     egress_governor,
-    mask_email,
 )
 
 logger = get_logger(__name__)
@@ -123,11 +123,8 @@ class GmailService:
         Returns ``None`` when the send may proceed, else the denial payload; nothing is sent
         and the caller returns it, so a held email is visible rather than silently dropped.
         """
-        masked_to = mask_email(to)
         verdict = await egress_governor.gate(
-            platform=EGRESS_PLATFORM_GMAIL,
-            channel_id=masked_to,
-            subject=f"Gmail send to {masked_to}",
+            platform=EGRESS_PLATFORM_GMAIL, recipient=to, kind=RecipientKind.EMAIL, what="Gmail send"
         )
         if verdict.allowed:
             return None
