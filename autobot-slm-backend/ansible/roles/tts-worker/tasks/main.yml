@@ -342,6 +342,15 @@
       tags: [tts, deploy]
   tags: ['tts', 'deploy']
 
+# The restart handler reads what this leaves, so it is asked under any tag choice: a run with `--skip-tags deploy`
+# leaves code_only.yml out and may still change the packages.
+- name: "TTS Worker | See that the worker can start, whatever this run's tags"
+  ansible.builtin.include_tasks:
+    file: can_start.yml
+    apply:
+      tags: [always]
+  tags: [always]
+
 # ============================================================
 # Firewall
 # ============================================================

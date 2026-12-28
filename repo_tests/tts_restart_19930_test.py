@@ -72,6 +72,19 @@ def test_only_a_venv_seen_to_import_is_restarted_onto(tmp_path: Path, venv: str,
     assert _restarts(tmp_path, venv) == [restarts, restarts]
 
 
+def test_a_role_run_asks_whether_the_worker_can_start_under_any_tag_choice() -> None:
+    """`--skip-tags deploy` leaves code_only.yml out, and the handler restarts only on an answer."""
+    tasks = yaml.safe_load((_ROLE / "tasks/main.yml").read_text(encoding="utf-8"))
+    names = [t["name"] for t in tasks]
+    asked = names.index("TTS Worker | See that the worker can start, whatever this run's tags")
+    step = tasks[asked]
+    packages = names.index("TTS Worker | Install the Python packages")
+
+    assert step["ansible.builtin.include_tasks"]["file"] == "can_start.yml"
+    assert step["tags"] == ["always"] and step["ansible.builtin.include_tasks"]["apply"]["tags"] == ["always"]
+    assert "when" not in step and asked > packages
+
+
 def test_a_venv_nobody_asked_is_not_restarted_onto(tmp_path: Path) -> None:
     """An undefined answer is not a yes."""
     assert _restarts(tmp_path, "imports", check=False) == [False, False]

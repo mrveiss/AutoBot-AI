@@ -102,5 +102,5 @@
   ansible.builtin.include_tasks:
     file: can_start.yml
     apply:
-      tags: [always]
+      tags: [tts, deploy, always]  # #20782: an include hands its own tags on
   tags: ['tts', 'deploy']
