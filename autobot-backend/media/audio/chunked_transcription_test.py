@@ -312,6 +312,12 @@ def test_no_piece_is_longer_than_what_may_be_decoded_whole(monkeypatch, windows)
     assert [first for first, _ in pieces] == [0] + [last for _, last in pieces[:-1]] and pieces[-1][1] == windows
 
 
+def test_a_decode_limit_without_end_leaves_the_piece_length(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_AUDIO_DECODE_MAX_SECONDS", "inf")
+    pieces = plan_pieces(AudioEnergy(np.full(35, 0.5), _WINDOW, 35 * _WINDOW))
+    assert len(pieces) > 1 and pieces[-1][1] == 35
+
+
 def test_a_short_tail_stays_apart_when_joining_it_would_pass_the_limit(monkeypatch):
     monkeypatch.setenv("AUTOBOT_AUDIO_DECODE_MAX_SECONDS", "1")  # as long as a piece: no room for a tail
     monkeypatch.setenv("AUTOBOT_KB_AUDIO_CUT_SEARCH_SECONDS", "0")

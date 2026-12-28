@@ -16,6 +16,8 @@ import numpy as np
 from llm_shared.torch_loader import lazy_torch
 from media.audio import cpu_fallback
 
+_MODEL_ID = "facebook/wav2vec2-base-960h"
+
 
 class _Placed:
     """What :mod:`media.audio.cpu_fallback` moves between devices: a ``model`` and the ``device`` it is on."""
@@ -27,14 +29,14 @@ class _Placed:
 class VoiceEmbedder:
     """One verified wav2vec2 model and its input processor."""
 
-    def __init__(self, model_id: str, processor_class: Any, model_class: Any, *, card: bool) -> None:
+    def __init__(self, processor_class: Any, model_class: Any, *, card: bool) -> None:
         from autobot_shared.pinned_model_registry import load_verified
 
         self._model_class, self._card, self._lock = model_class, card, threading.Lock()
         self.processor, self._placed = load_verified(  # #17124: nothing is kept unless it verifies
-            model_id,
-            lambda revision: processor_class.from_pretrained(model_id, revision=revision, use_fast=True),
-            partial(self._build, model_id),
+            _MODEL_ID,
+            lambda revision: processor_class.from_pretrained(_MODEL_ID, revision=revision, use_fast=True),
+            self._build,
         )
 
     @property
@@ -44,17 +46,18 @@ class VoiceEmbedder:
     def _device_kwargs(self) -> dict:
         return {"device": "cuda"} if self._card else {}
 
-    def _build(self, model_id: str, revision: str) -> Any:
+    def _build(self, revision: str) -> Any:
         def build() -> _Placed:
             torch = lazy_torch()
             on_card = cpu_fallback.load_kwargs(self._device_kwargs)["device"] == "cuda"
             device = "cuda" if on_card else "cpu"
             dtype = torch.float16 if on_card else torch.float32
-            model = self._model_class.from_pretrained(model_id, revision=revision, torch_dtype=dtype).to(device)
+            model = self._model_class.from_pretrained(_MODEL_ID, revision=revision, torch_dtype=dtype).to(device)
             model.eval()
             return _Placed(model, torch.device(device))
 
-        return cpu_fallback.build_with_fallback(build, partial(cpu_fallback.load_again, model_id, self._build))
+        again = partial(cpu_fallback.load_again, _MODEL_ID, lambda _model_id, pinned: self._build(pinned))
+        return cpu_fallback.build_with_fallback(build, again)
 
     def _run(self, inputs: Any, placed: _Placed) -> np.ndarray:
         torch = lazy_torch()

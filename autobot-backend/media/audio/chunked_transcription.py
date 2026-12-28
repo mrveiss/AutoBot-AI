@@ -12,6 +12,7 @@ and the lock is released in between. Stretches that yield no text are reported, 
 
 import asyncio
 import os
+import sys
 import threading
 import wave
 from dataclasses import dataclass
@@ -72,7 +73,7 @@ def piece_seconds() -> float:
 
 def _windows(seconds: float, window_seconds: float) -> int:
     """Whole windows that fit in *seconds*, at least one."""
-    return max(1, int(seconds / window_seconds + 1e-9))
+    return max(1, int(min(seconds / window_seconds + 1e-9, sys.maxsize)))  # a limit may be set to "inf"
 
 
 def plan_pieces(energy: AudioEnergy) -> list[tuple[int, int]]:

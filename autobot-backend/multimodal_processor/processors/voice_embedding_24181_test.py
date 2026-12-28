@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The voice embedding runs off the event loop, survives a failing card, and never costs the text (#24181)."""
 
+import asyncio
 import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -58,7 +59,7 @@ def _embedder(*model_loads) -> voice_embedding.VoiceEmbedder:
         patch("autobot_shared.pinned_model_registry.get_pinned_revision", return_value="4" * 40),
         patch("autobot_shared.pinned_model_registry.verify_cached_model"),
     ):
-        return voice_embedding.VoiceEmbedder("org/model", processor_class, model_class, card=True)
+        return voice_embedding.VoiceEmbedder(processor_class, model_class, card=True)
 
 
 def _loaded(*, fails: BaseException | None = None) -> MagicMock:
@@ -105,6 +106,15 @@ async def test_the_text_is_returned_when_the_embedding_fails(processor) -> None:
     result = await _heard(processor)
     assert (result["transcribed_text"], result["audio_embedding_missing"]) == ("open the door", True)
     assert "audio_embedding" not in result and "error" not in result
+
+
+@pytest.mark.asyncio
+async def test_no_embedding_is_started_when_no_time_is_left(processor) -> None:
+    embed = MagicMock(return_value=np.ones((1, 4)))
+    processor._embedder = SimpleNamespace(embed=embed, model=None)
+    passed = asyncio.get_running_loop().time() - 1
+    assert await processor._embedding_or_none(_CLIP, 16_000, passed) is None
+    embed.assert_not_called()
 
 
 def test_a_model_that_did_not_load_does_not_stop_transcription(processor) -> None:

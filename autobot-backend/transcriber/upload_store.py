@@ -88,8 +88,9 @@ async def _keep(
 
 
 def _retrieve(task: asyncio.Task) -> None:
-    """A cancelled request no longer awaits the task; its failure has been cleaned up after already."""
-    if not task.cancelled() and (failure := task.exception()):
+    """Read the task's failure, which a cancelled request no longer does; an answer such as 415 is no failure."""
+    failure = None if task.cancelled() else task.exception()
+    if failure and not isinstance(failure, HTTPException):
         logger.warning("An upload was not completed: %s", type(failure).__name__)
 
 

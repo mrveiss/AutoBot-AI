@@ -128,7 +128,6 @@ class VoiceProcessor(BaseModalProcessor):
         try:
             self.logger.info("Loading Wav2Vec2 model...")
             embedder = VoiceEmbedder(
-                "facebook/wav2vec2-base-960h",
                 Wav2Vec2Processor,
                 Wav2Vec2ForCTC,
                 card=str(self.device).startswith("cuda"),
@@ -351,6 +350,9 @@ class VoiceProcessor(BaseModalProcessor):
         The text is recognised by then, so nothing that goes wrong here may lose it.
         """
         wait = deadline - asyncio.get_running_loop().time()
+        if wait <= 0:  # a thread started now would use the card for a result nobody waits for
+            self.logger.warning("No voice embedding for this clip: no time left")
+            return None
         work = asyncio.to_thread(self._process_wav2vec_embeddings, audio_array, sampling_rate, wait)
         try:
             return await asyncio.wait_for(work, wait)
