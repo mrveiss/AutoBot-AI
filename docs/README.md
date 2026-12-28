@@ -128,7 +128,7 @@ core → SLM → modules picture.
 | Development | [[development/_index\|Development]] | Development documentation |
 | Tasks | [[tasks/_index\|Tasks]] | Task tracking documentation |
 | Releases | [[releases/_index\|Releases]] | Release notes |
-| Changelog | [[changelog/_index\|Changelog]] | Per-version changelog |
+| Changelog | [Changelog](../changelog/_index.md) | Per-version changelog |
 
 ---
 

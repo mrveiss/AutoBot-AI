@@ -305,8 +305,6 @@ EXEMPT: dict[str, str] = {
 BASELINE: dict[str, int] = {
     "CHANGELOG.md": 11,
     "autobot-backend/README.md": 1,
-    "autobot-backend/resources/prompts/chat/installation_help.md": 1,
-    "autobot-backend/resources/prompts/chat/troubleshooting.md": 3,
     "autobot-backend/skills/builtin/bugfix/SKILL.md": 3,
     "autobot-backend/tests/test_prompt_manager.py": 1,
     "autobot-browser-worker/README.md": 1,

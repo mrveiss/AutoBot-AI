@@ -132,7 +132,7 @@ frontend, NPU worker, database, AI stack, browser) — however many machines tha
 **Tests Performed**:
 1. SSH config existence and validity
 2. No StrictHostKeyChecking=no in config
-3. known_hosts populated with >= 6 hosts
+3. known_hosts exists and has entries
 4. SSH connections work with host key verification
 5. No vulnerable scripts remain
 6. Host key fingerprints display
