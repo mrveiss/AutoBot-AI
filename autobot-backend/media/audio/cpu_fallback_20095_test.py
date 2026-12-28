@@ -192,6 +192,17 @@ def test_the_speech_pipeline_is_built_through_the_fallback(monkeypatch, cool_dow
     assert asked == ["cuda", "cpu"]
 
 
+def test_a_pipeline_built_again_stays_off_the_card_although_the_rest_is_over(monkeypatch):
+    _a_card(monkeypatch)
+    asked = []
+    monkeypatch.setattr(pipeline, "hf_pipeline", lambda *_a, **kw: asked.append(kw["device"]) or MagicMock())
+    monkeypatch.setattr(cpu_fallback, "load_again", lambda model_id, build: build(model_id, "a" * 40))
+    first = pipeline.build_speech_pipeline("some/model", "a" * 40)
+    again = getattr(first, cpu_fallback._REBUILD)()
+    assert asked == ["cuda", "cpu"] and not cpu_fallback.resting()
+    assert cpu_fallback._RETURN in vars(again), "and it is tried on the card again later"
+
+
 def test_moving_the_model_has_a_time_budget_of_its_own(monkeypatch):
     now, left = [1000.0], []
     clock = SimpleNamespace(monotonic=lambda: now[0])

@@ -274,7 +274,8 @@ class FFmpegService:
             DiskReserveError: If decoding would use up the reserved disk space
         """
         _require_extractable(input_path)
-        if output_path is None:
+        own_output = output_path is None
+        if own_output:
             temp_fd, output_path = tempfile.mkstemp(suffix=".wav", prefix="audio_")
             os.close(temp_fd)
 
@@ -283,8 +284,14 @@ class FFmpegService:
             cmd = await asyncio.to_thread(
                 self._extract_command, input_path, output_path, sample_rate, channels, max_duration
             )
-            logger.info("Extracting audio: %s → %s", input_path, output_path)
-            logger.debug("FFmpeg command: %s", " ".join(cmd))
+        except BaseException:
+            if own_output:  # a file the caller named is not touched before ffmpeg starts
+                _remove_output(output_path)
+            raise
+        logger.info("Extracting audio: %s → %s", input_path, output_path)
+        logger.debug("FFmpeg command: %s", " ".join(cmd))
+
+        try:
             require_disk_reserve(os.path.dirname(output_path) or ".")
             pipe = asyncio.subprocess.PIPE
             async with limited_process(cmd, input_path, stdout=pipe, stderr=pipe) as process:

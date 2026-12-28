@@ -189,6 +189,18 @@ describe('uploadInChunks', () => {
     expect(sessionStorage.getItem(resumeKey(file))).toBeNull()
   })
 
+  it('makes no new session for a file cancelled while the old one is given up', async () => {
+    sessionStorage.setItem(resumeKey(file), 'old')
+    const upload = useChunkedUpload()
+    chunkReply.mockImplementationOnce(async () => {
+      await upload.cancelUpload(file)
+      return { ok: true, status: 200 }
+    })
+    await expect(upload.uploadInChunks(file, { target: 'transcript' })).rejects.toThrow()
+    expect(rawRequest.mock.calls.some(([, options]) => options.method === 'POST')).toBe(false)
+    expect(sessionStorage.getItem(resumeKey(file))).toBeNull()
+  })
+
   it('sends a chunk again when it arrived changed', async () => {
     chunkReply
       .mockResolvedValueOnce({ ok: false, status: 422, json: async () => ({ detail: { code: 'upload.chunk_checksum' } }) })

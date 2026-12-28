@@ -138,7 +138,7 @@ def _replace(pipe: Any, failure: Exception) -> Any:
     rebuild, fresh = getattr(pipe, "__dict__", {}).get(_REBUILD), None
     logger.error("%s could not be moved to the processor (%s)", _name(pipe), type(failure).__name__)
     try:
-        fresh = rebuild() if rebuild else None  # on the processor while the card rests, else with a retry there
+        fresh = rebuild() if rebuild else None  # stays off the card, also when the rest is over by now
     finally:
         for replace in _replacers:
             replace(pipe, fresh)  # no cache keeps the unusable one
@@ -176,14 +176,17 @@ def _return_to_card(pipe: Any) -> Any:
     return pipe
 
 
-def build_with_fallback(build: Callable[[bool], Any], rebuild: Callable[[], Any] | None = None) -> Any:
+def build_with_fallback(
+    build: Callable[[bool], Any], rebuild: Callable[[], Any] | None = None, on_cpu: bool = False
+) -> Any:
     """*build*, told whether to stay off the card; once more on the processor if the card fails.
 
     The device is decided once per attempt, so a rest that starts or ends during a load changes nothing for it.
 
     *rebuild*: how to load the same pipeline again, should it later fail to move off the card.
+    *on_cpu*: stay off the card even if it is not resting.
     """
-    on_cpu = resting()
+    on_cpu = on_cpu or resting()
     try:
         pipe = build(on_cpu)
     except Exception as exc:

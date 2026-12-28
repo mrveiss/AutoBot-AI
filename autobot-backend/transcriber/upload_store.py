@@ -119,7 +119,9 @@ async def store_upload(
                     raise HTTPException(413, f"File exceeds maximum upload size of {max_bytes // (1024 * 1024)}MB")
                 await out.write(chunk)
             await out.flush()
+            held = os.dup(out.fileno())  # the lock lasts as long as the task, also when the request ends before it
             keeping = asyncio.ensure_future(_keep(part, dest, insert, start, named, check))
+            keeping.add_done_callback(lambda _task: os.close(held))
             _keeping_tasks.add(keeping)
             keeping.add_done_callback(_keeping_tasks.discard)
             keeping.add_done_callback(_retrieve)

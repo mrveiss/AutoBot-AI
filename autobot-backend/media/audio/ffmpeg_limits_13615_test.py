@@ -208,10 +208,14 @@ async def test_a_length_probe_ended_at_a_limit_says_so(short_wav, monkeypatch, p
 
 
 @pytest.mark.asyncio
-async def test_a_request_cancelled_before_the_decoder_starts_leaves_no_output(tmp_path, short_wav, monkeypatch):
-    output = tmp_path / "out.wav"
-    output.touch()  # as the temporary file made for a caller that names none
+@pytest.mark.parametrize("named", [False, True])
+async def test_a_request_cancelled_before_the_decoder_starts_removes_only_its_own_file(
+    tmp_path, short_wav, monkeypatch, named
+):
+    monkeypatch.setattr(ffmpeg_service.tempfile, "tempdir", str(tmp_path))
+    kept = tmp_path / "earlier.wav"
+    kept.touch()
     monkeypatch.setattr(ffmpeg_service.asyncio, "to_thread", AsyncMock(side_effect=asyncio.CancelledError))
     with pytest.raises(asyncio.CancelledError):
-        await FFmpegService().extract_audio(short_wav, str(output))
-    assert not output.exists()
+        await FFmpegService().extract_audio(short_wav, str(kept) if named else None)
+    assert {path.name for path in tmp_path.iterdir()} == {"a.wav", "earlier.wav"}
