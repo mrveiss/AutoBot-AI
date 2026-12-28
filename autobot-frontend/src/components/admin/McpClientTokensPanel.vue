@@ -52,7 +52,7 @@
         <BaseAlert v-if="copyFailed" variant="error" :message="t(`${NS}.copyFailed`)" data-testid="mcp-token-copy-failed" />
       </div>
       <form v-else id="mcp-token-form" class="flex flex-col gap-4" @submit.prevent="submit">
-        <BaseInput v-model="label" required :label="t(`${NS}.label`)" :helper-text="t(`${NS}.labelHint`)" />
+        <BaseInput ref="nameField" v-model="label" required :label="t(`${NS}.label`)" :helper-text="t(`${NS}.labelHint`)" />
         <fieldset class="m-0 border-0 p-0">
           <legend class="mb-1 text-sm font-medium text-autobot-text-secondary">{{ t(`${NS}.scopes`) }}</legend>
           <BaseCheckbox
@@ -115,6 +115,7 @@ const isOpen = ref(false)
 const saving = ref(false)
 const createFailed = ref(false)
 const copyFailed = ref(false)
+const nameField = ref<InstanceType<typeof BaseInput> | null>(null)
 const tokenField = ref<InstanceType<typeof BaseInput> | null>(null)
 const label = ref('')
 const scopes = ref<McpTokenScope[]>([])
@@ -162,7 +163,8 @@ async function submit(): Promise<void> {
   }
   void load() // also after a failure: the token may exist although its answer was lost
   await nextTick()
-  tokenField.value?.focus() // the button that had the focus is gone
+  const field = created.value ? tokenField : nameField
+  field.value?.focus() // the button that had the focus is gone, or lost it while it was disabled
 }
 
 onMounted(load)

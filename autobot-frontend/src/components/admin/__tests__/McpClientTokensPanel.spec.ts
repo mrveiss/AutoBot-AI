@@ -73,6 +73,16 @@ describe('McpClientTokensPanel.vue', () => {
     expect(wrapper.text()).not.toContain(L.empty)
   })
 
+  it('a refresh that fails takes away the notice that there are none', async () => {
+    get.mockResolvedValue(listed())
+    await open()
+    get.mockRejectedValue(new Error('down'))
+    await wrapper.findAll('button').find((button) => button.text() === en.common.refresh)?.trigger('click')
+    await flushPromises()
+    expect(at('mcp-tokens-failed').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain(L.empty)
+  })
+
   it('makes no token without a name and a scope', async () => {
     await open()
     await at('mcp-token-new').trigger('click')
@@ -108,7 +118,9 @@ describe('McpClientTokensPanel.vue', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(at('mcp-token-create-failed').text()).toContain(L.createFailed)
-    expect(wrapper.get<HTMLInputElement>('form input[type="text"]').element.value).toBe(' New one ')
+    const name = wrapper.get<HTMLInputElement>('form input[type="text"]').element
+    expect(name.value).toBe(' New one ')
+    expect(document.activeElement).toBe(name)
     expect(submitButton().attributes('disabled')).toBeUndefined()
     expect(get).toHaveBeenCalledTimes(2) // the token may exist although its answer was lost
   })
