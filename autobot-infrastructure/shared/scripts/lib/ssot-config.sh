@@ -110,6 +110,22 @@ fi
 #    exported by .env above (or by the calling script/environment) always wins.
 # ---------------------------------------------------------------------------
 
+# A value no port can be is dropped with a message, so the default below applies, as in
+# PortNumberSettings (#15576). 0 is the browser guard's "no external proxy".
+_autobot_drop_impossible_ports() {
+    local _ssot_name
+    for _ssot_name in "${!AUTOBOT_@}"; do
+        case "${_ssot_name}" in AUTOBOT_BROWSER_GUARD_*) continue ;; *_PORT) ;; *) continue ;; esac
+        [ -n "${!_ssot_name}" ] || continue
+        if [[ "${!_ssot_name}" =~ ^[[:space:]]*0*([1-9][0-9]{0,4})[[:space:]]*$ ]] && (( BASH_REMATCH[1] <= 65535 )); then
+            continue
+        fi
+        echo "ssot-config.sh: ${_ssot_name} is not a port (1-65535); using the default" >&2
+        unset "${_ssot_name}"
+    done
+}
+_autobot_drop_impossible_ports
+
 # The Ollama pair is exported only when the caller or .env set it (#18357): a child process would
 # read an exported default as a chosen host, above OLLAMA_URL and OLLAMA_HOST. A blank is not set.
 [ -n "${AUTOBOT_OLLAMA_HOST:-}" ] || unset AUTOBOT_OLLAMA_HOST
@@ -160,13 +176,17 @@ if [ ! -f "${_AUTOBOT_REDIS_DATABASES_YAML}" ]; then
     _AUTOBOT_REDIS_DATABASES_YAML="${PROJECT_ROOT}/autobot-infrastructure/shared/config/redis-databases.yaml"
 fi
 
-# _autobot_redis_yaml_table -- "name number" for every database redis-databases.yaml declares.
+# _autobot_redis_yaml_table -- "name number" for every database redis-databases.yaml declares; the whole
+# value, not its first word: "0 invalid" must be refused, 0 is the main data (#19751).
 _autobot_redis_yaml_table() {
     awk '
         /^redis_databases:/ { inside = 1; next }
         inside && /^[^ #]/ { exit }
         inside && /^  [a-z_]+:/ { name = $1; sub(":", "", name); next }
-        inside && name != "" && /^    db:/ { print name, $2; name = "" }
+        inside && name != "" && /^    db:/ {
+            value = $0; sub(/^    db:[ \t]*/, "", value); sub(/[ \t]+#.*$/, "", value)
+            print name, value; name = ""
+        }
     ' "${_AUTOBOT_REDIS_DATABASES_YAML}" 2>/dev/null
 }
 

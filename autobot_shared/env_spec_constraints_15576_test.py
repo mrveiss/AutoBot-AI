@@ -7,12 +7,16 @@
 from __future__ import annotations
 
 import dataclasses
+import shutil
+import subprocess  # nosec B404  # fixed argv, no shell string from input
 
 import pytest
 
 from autobot_shared.env_registry import REGISTRY, EnvVarSpec, env
+from autobot_shared.paths import project_root
 from autobot_shared.ssot_checked_values import PORT_RANGE
 from autobot_shared.ssot_config import PortConfig
+from autobot_shared.ssot_tls import TLSConfig
 
 _NAME = "AUTOBOT_TEST_CONSTRAINT_15576"
 #: A spec field is enforced, with a test here or in ``env_range_enforcement_20722_test.py``, or it only describes.
@@ -55,9 +59,30 @@ def test_every_port_is_an_integer_with_the_range_of_a_port() -> None:
     }
 
 
-@pytest.mark.parametrize("field", [name for name, info in PortConfig.model_fields.items() if info.annotation is int])
-def test_the_settings_refuse_what_no_port_can_be(monkeypatch, field) -> None:
-    info = PortConfig.model_fields[field]
-    for raw, expected in (("70000", info.default), ("0", info.default), ("-1", info.default), ("4242", 4242)):
+_PORT_FIELDS = [(PortConfig, name) for name, info in PortConfig.model_fields.items() if info.annotation is int]
+_PORT_FIELDS += [(TLSConfig, name) for name in TLSConfig.model_fields if name.endswith("_port")]
+
+
+def test_the_ports_of_the_tls_settings_are_among_them() -> None:
+    assert {"backend_tls_port", "ssh_port"} <= {name for _model, name in _PORT_FIELDS}
+
+
+@pytest.mark.parametrize(("model", "field"), _PORT_FIELDS)
+def test_the_settings_refuse_what_no_port_can_be(monkeypatch, model, field) -> None:
+    info = model.model_fields[field]
+    for raw in ("70000", "0", "-1", "1.9", "abc"):
         monkeypatch.setenv(info.alias, raw)
-        assert getattr(PortConfig(_env_file=None), field) == expected
+        assert getattr(model(_env_file=None), field) == info.default, raw
+    monkeypatch.setenv(info.alias, "4242")
+    assert getattr(model(_env_file=None), field) == 4242
+
+
+@pytest.mark.parametrize(("raw", "expected"), [("70000", "8001"), ("abc", "8001"), ("4242", "4242")])
+def test_the_shell_refuses_them_too(raw, expected) -> None:
+    root = project_root()
+    lib = root / "autobot-infrastructure/shared/scripts/lib/ssot-config.sh"
+    argv = [shutil.which("bash") or "bash", "-c", 'source "$1"; echo "$AUTOBOT_BACKEND_PORT"', "bash", str(lib)]
+    env = {"PATH": "/usr/bin:/bin", "PROJECT_ROOT": str(root), "AUTOBOT_BACKEND_PORT": raw}
+    done = subprocess.run(argv, env=env, capture_output=True, text=True, check=True)  # nosec B603  # fixed argv
+    assert done.stdout.strip() == expected
+    assert ("AUTOBOT_BACKEND_PORT is not a port" in done.stderr) == (raw != expected)

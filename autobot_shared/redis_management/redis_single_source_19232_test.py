@@ -297,7 +297,7 @@ def _shell_declared(path, database: str):
     return subprocess.run(argv, env=env, capture_output=True, text=True)  # nosec B603
 
 
-@pytest.mark.parametrize("value", ["1.9", "-1", "16"])
+@pytest.mark.parametrize("value", ["1.9", "-1", "16", "0 invalid"])
 def test_every_reader_refuses_a_declared_number_redis_does_not_have(value, tmp_path, monkeypatch, caplog):
     """#19751: ``int()`` read 1.9 as database 1. Each reader refuses it and names the database."""
     path = _yaml_declaring(tmp_path, value)
@@ -323,6 +323,19 @@ def test_the_shell_refuses_a_declared_number_with_a_leading_zero(tmp_path):
     refused = _shell_declared(_yaml_declaring(tmp_path, "010"), "knowledge")
     assert refused.returncode != 0 and refused.stdout == ""
     assert "010" in refused.stderr
+
+
+def test_the_shell_reads_a_number_with_a_comment_behind_it(tmp_path):
+    assert _shell_declared(_yaml_declaring(tmp_path, "3  # facts"), "knowledge").stdout.strip() == "3"
+
+
+def test_an_empty_entry_does_not_bring_back_the_built_in_table(tmp_path, monkeypatch, caplog):
+    path = tmp_path / "redis-databases.yaml"
+    path.write_text("redis_databases:\n  cache:\n    db: 12\n  knowledge:\n", encoding="utf-8")
+    monkeypatch.setattr(_types, "_yaml_candidates", lambda: [str(path)])
+    with caplog.at_level("ERROR", logger=_types.logger.name):
+        assert _types.load_database_mapping_from_yaml() == {"cache": 12}
+    assert "'knowledge'" in caplog.text
 
 
 def test_one_refused_database_leaves_the_settings_of_the_others(tmp_path, monkeypatch):

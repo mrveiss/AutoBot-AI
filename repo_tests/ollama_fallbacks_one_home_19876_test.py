@@ -12,6 +12,8 @@ of the template includes that file first.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 import yaml
 from repo_tests._paths import repo_root
@@ -32,20 +34,22 @@ _READERS = (
 )
 
 
+#: A setting with a literal of its own behind ``default(``: quoted, or a number.
+_LITERAL_FALLBACK = re.compile(
+    r"(?:ollama_host|ollama_port|embedding_model) *\| *default\( *(?:['\"][A-Za-z0-9]|[0-9])"
+)
+
+
 def _load(rel: str):
     return yaml.safe_load((repo_root() / rel).read_text(encoding="utf-8"))
 
 
 def respelled(text: str) -> list[str]:
-    """Code lines that state a fallback themselves: the port, the embedding model, or a literal host."""
+    """Code lines that state a fallback themselves: today's port or model, or any literal beside one of the settings."""
     home = _load(_HOME)
     values = (str(home["ollama_default_port"]), home["ollama_default_embedding_model"].partition(":")[0])
     lines = (strip_trailing_comment(line, ("#", "{#")) for line in text.splitlines())
-    return [
-        line.strip()
-        for line in lines
-        if any(value in line for value in values) or "ollama_host | default('" in line.replace('"', "'")
-    ]
+    return [line.strip() for line in lines if any(value in line for value in values) or _LITERAL_FALLBACK.search(line)]
 
 
 @pytest.mark.parametrize("rel", _READERS)
@@ -60,6 +64,8 @@ def test_no_reader_states_a_fallback_itself(rel: str) -> None:
         "AUTOBOT_OLLAMA_HOST={{ backend_ollama_host | default('127.0.0.1') }}",
         "url: \"{{ backend_ollama_host | default('node') }}\"",
         "AUTOBOT_OLLAMA_PORT={{ backend_ollama_port | default(11434) }}",
+        "AUTOBOT_OLLAMA_PORT={{ backend_ollama_port | default(12000) }}",
+        "AUTOBOT_EMBEDDING_MODEL={{ backend_embedding_model | default('other-embed:latest', true) }}",
         "AUTOBOT_EMBEDDING_MODEL={{ backend_embedding_model | default('nomic-embed-text:latest', true) }}",
     ],
 )

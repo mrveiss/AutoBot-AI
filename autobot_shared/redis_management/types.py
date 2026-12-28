@@ -106,6 +106,9 @@ def _usable_numbers(databases: Dict[str, dict]) -> Dict[str, int]:
     left out, so ``database_number()`` refuses it by name; the others keep their numbers (#19751)."""
     numbers: Dict[str, int] = {}
     for name, cfg in databases.items():
+        if not isinstance(cfg, dict):
+            logger.error("redis-databases.yaml: %r declares no settings; this database is not available", name)
+            continue
         if "db" not in cfg:
             continue
         try:
