@@ -22,7 +22,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from tests.helpers._voice_realtime_fakes import saved_switch_in_memory
+from tests.helpers._voice_realtime_fakes import realtime_price, saved_switch_in_memory
 
 # ---------------------------------------------------------------------------
 # Minimal test app — avoids importing the full AutoBot stack
@@ -65,7 +65,7 @@ def _operator_chose_openai(monkeypatch):
     """There is no default provider (#17736): these tests run as a deployment that chose OpenAI."""
     monkeypatch.setattr("voice_processing.realtime.registry._config_selected", lambda: "openai")
     saved_switch_in_memory(monkeypatch)
-    monkeypatch.setattr("api.realtime_session.has_complete_price", AsyncMock(return_value=True))
+    monkeypatch.setattr("api.realtime_session.complete_price", AsyncMock(return_value=realtime_price()))
     monkeypatch.setattr("api.realtime_session._session_tools", AsyncMock(return_value=[]))  # #23707 has its own tests
 
 

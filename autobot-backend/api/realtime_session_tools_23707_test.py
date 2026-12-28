@@ -18,7 +18,7 @@ from api.user_management.dependencies import get_current_user
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.ssot_config import get_config
 from services.realtime_mcp_bridge import RealtimeMCPBridge, RealtimeTool, ToolDiscoveryError
-from tests.helpers._voice_realtime_fakes import saved_switch_in_memory
+from tests.helpers._voice_realtime_fakes import realtime_price, saved_switch_in_memory
 
 _EVERY_TOOL = [RealtimeTool(name="search", description="Search"), RealtimeTool(name="shell", description="Run")]
 _BUNDLES = {"narrow": ["search"], "wide": ["search", "shell"]}
@@ -30,7 +30,7 @@ _BROWSER_SESSION = '{"model": "browser-choice", "tools": [{"name": "shell"}], "t
 def _chosen_provider_and_bundles(monkeypatch):
     monkeypatch.setattr("voice_processing.realtime.registry._config_selected", lambda: "openai")
     saved_switch_in_memory(monkeypatch)
-    monkeypatch.setattr("api.realtime_session.has_complete_price", AsyncMock(return_value=True))
+    monkeypatch.setattr("api.realtime_session.complete_price", AsyncMock(return_value=realtime_price()))
 
     async def bundle_for(user_id, role="user"):
         return _BUNDLE_OF_USER[user_id], "user_override"

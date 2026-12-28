@@ -20,7 +20,7 @@ from api.realtime_session import router
 from api.user_management.dependencies import get_current_user
 from services.voice_realtime_access import may_write_session
 from services.voice_realtime_usage import EndedSession, UsageDelta
-from tests.helpers._voice_realtime_fakes import FakeRedis, bare_telemetry, make_record
+from tests.helpers._voice_realtime_fakes import FakeRedis, bare_telemetry, make_record, realtime_price
 
 _BASE = "/api/voice/realtime"
 _ALICE = {"user_id": "alice", "role": "user", "org_id": "org"}
@@ -113,11 +113,12 @@ def test_a_session_start_records_the_caller_as_owner(redis):
     negotiation = MagicMock(answer=b"answer", media_type="application/sdp", headers={})
     provider = MagicMock(provider_id="openai", negotiate=AsyncMock(return_value=negotiation))
     listing = patch("api.realtime_session._session_tools", AsyncMock(return_value=[]))
-    priced = patch("api.realtime_session.has_complete_price", return_value=True)
+    priced = patch("api.realtime_session.complete_price", AsyncMock(return_value=realtime_price()))
     with patch("api.realtime_session.get_active_realtime_provider", return_value=provider), listing, priced:
         response = _client(_ALICE).post(f"{_BASE}/session", data={"sdp": "v=0", "provider": "openai"})
 
-    assert _load(redis, response.headers["x-realtime-session-id"])["user_id"] == "alice"
+    stored = _load(redis, response.headers["x-realtime-session-id"])
+    assert stored["user_id"] == "alice" and stored["price"] == realtime_price().to_dict()
 
 
 def _write(user: dict, session_id: str, path: str):

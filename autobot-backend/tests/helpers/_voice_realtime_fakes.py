@@ -88,12 +88,17 @@ def saved_switch_in_memory(monkeypatch) -> dict[str, str]:
     return saved
 
 
-def priced_realtime_model(monkeypatch, **rates):
-    """A price for the realtime model, so a cost can be worked out; *rates* replace or remove (None) one."""
+def realtime_price(**rates):
+    """A whole price for the realtime model; *rates* replace or remove (None) one."""
     from llm_shared.pricing.sources import ModelPricing
 
     values = {"input_per_1m": 4.0, "output_per_1m": 16.0, "cache_read_per_1m": 0.4}
     values |= {"audio_input_per_1m": 32.0, "audio_output_per_1m": 64.0, "audio_cache_read_per_1m": 0.4}
-    price = ModelPricing(provider="openai", model_id="gpt-realtime-2", **(values | rates))
+    return ModelPricing(provider="openai", model_id="gpt-realtime-2", **(values | rates))
+
+
+def priced_realtime_model(monkeypatch, **rates):
+    """A price for the realtime model in this process, so a cost can be worked out."""
+    price = realtime_price(**rates)
     monkeypatch.setattr("services.voice_realtime_cost.get_cached_price", lambda _model: price)
     return price

@@ -23,7 +23,7 @@ from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from api.schemas_realtime_session import RealtimeSessionSummary
 from api.user_management.dependencies import get_current_user
@@ -40,7 +40,8 @@ from autobot_shared.realtime_headers import (
 from autobot_shared.ssot_config import get_config
 from autobot_shared.ssot_value import declared_default
 from services.voice_realtime_access import may_write_session
-from services.voice_realtime_cost import PriceListUnavailable, has_complete_price, listed_price
+from services.voice_realtime_cost import PriceListUnavailable, complete_price
+from services.voice_realtime_usage import UsageNotSaved
 from voice_processing.realtime.base import RealtimeProviderError
 from voice_processing.realtime.registry import (
     get_active_provider_id,
@@ -99,6 +100,21 @@ class ResponseDoneRequest(BaseModel):
     audio_in_s: float = Field(0.0, ge=0)
     audio_out_s: float = Field(0.0, ge=0)
     status: str | None = None  # how the reply ended; None or an unrecognised one is read as completed
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _unreadable_usage_is_no_usage(cls, data: Any, handler: Any) -> Any:
+        """A report with a count that cannot be read (null, negative, not a number) is taken as one that states
+        no usage, so it is still recorded. A body that is not an object is refused.
+        """
+        try:
+            return handler(data)
+        except ValidationError:
+            if not isinstance(data, dict):
+                raise
+            logger.warning("voice_realtime: a usage report could not be read; taken as one without usage")
+            status = data.get("status")
+            return handler({"status": status if isinstance(status, str) else None})
 
 
 class ToolCallRequest(BaseModel):
@@ -169,15 +185,15 @@ async def _require_known_price(model: str) -> Any:
     Refused before anything is sent: 503 ``price_list_unavailable``, 424 ``price_unknown`` (#16326).
     """
     try:
-        complete = await has_complete_price(model)
+        price = await complete_price(model)
     except PriceListUnavailable:
         detail = {"success": False, "code": "price_list_unavailable", "message": _PRICE_LIST_UNAVAILABLE}
         raise HTTPException(status_code=503, detail=detail)
-    if not complete:
+    if price is None:
         logger.warning("Realtime voice refused: model %r has no complete price", model)
         detail = {"success": False, "code": "price_unknown", "message": _PRICE_UNKNOWN}
         raise HTTPException(status_code=424, detail=detail)
-    return listed_price(model)  # nothing awaited since the check: the list that passed it
+    return price
 
 
 async def _allowed_tools(current_user: dict) -> tuple[Any, list]:
@@ -352,6 +368,8 @@ def _adds_up(body: ResponseDoneRequest) -> bool:
     """
     if not {"input_tokens", "output_tokens"} <= body.model_fields_set:
         return False
+    if (body.audio_in_s and not body.audio_input_tokens) or (body.audio_out_s and not body.audio_output_tokens):
+        return False  # audio was heard or spoken, and no tokens are stated for it
     cached_text = body.cached_input_tokens - body.cached_audio_tokens
     return (
         body.audio_output_tokens <= body.output_tokens
@@ -360,18 +378,22 @@ def _adds_up(body: ResponseDoneRequest) -> bool:
     )
 
 
-async def _record_usage(telemetry: Any, session_id: str, body: ResponseDoneRequest) -> None:
-    """Write one response.done's usage; a failed write is logged, not raised."""
+async def _record_usage(telemetry: Any, session_id: str, body: ResponseDoneRequest) -> bool:
+    """Write one response.done's usage; a failed write is logged, not raised. False when the usage is lost:
+    it could not be saved and there is nothing here to keep it on.
+    """
     kinds = _token_kinds(body)
     counted = {}  # a reply that is not measured adds no counts: without their split they would be priced as text
     if "unmeasured_replies" not in kinds:
         names = ("input_tokens", "output_tokens", "cached_input_tokens", "audio_in_s", "audio_out_s")
         counted = {name: getattr(body, name) for name in names}
-    await _telemetry_call(
-        "response_done",
-        session_id,
-        telemetry.record_response_done(session_id=session_id, **counted, **kinds),
-    )
+    try:
+        await telemetry.record_response_done(session_id=session_id, **counted, **kinds)
+    except UsageNotSaved:
+        return False
+    except Exception as exc:
+        logger.warning("voice_realtime telemetry response_done failed session_id=%s: %s", session_id, exc)
+    return True
 
 
 @router.post("/session/{session_id}/response_done")
@@ -379,13 +401,15 @@ async def ingest_response_done(
     session_id: str, body: ResponseDoneRequest, current_user: dict = Depends(get_current_user)
 ) -> dict:
     """Ingest a response.done payload and enforce soft-caps, even when the usage write fails."""
-    from services.voice_realtime_telemetry import CapBreachError, get_voice_realtime_telemetry
+    from services.voice_realtime_telemetry import CapBreachError, DisconnectReason, get_voice_realtime_telemetry
 
     if not await may_write_session(session_id, voice_bundle_user_id(current_user)):
         return {"status": "ok"}  # the answer an unknown session gets, so it says nothing about this one
     telemetry = get_voice_realtime_telemetry()
-    await _record_usage(telemetry, session_id, body)
+    saved = await _record_usage(telemetry, session_id, body)
     try:
+        if not saved:  # usage that is lost makes the cost unknown
+            raise CapBreachError(DisconnectReason.COST_UNKNOWN, "session ended: usage could not be saved")
         await telemetry.check_caps(session_id)
     except CapBreachError as exc:
         await _telemetry_call(

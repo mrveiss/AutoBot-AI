@@ -34,8 +34,16 @@ from autobot_shared.store_authority import system_of_record
 from autobot_shared.time_utils import now_utc
 from services.telemetry_settings import get_telemetry_settings
 from services.voice_realtime_access import newest_sessions
-from services.voice_realtime_cost import estimate_cost
-from services.voice_realtime_usage import EndedSession, EndStep, SessionLocks, UsageDelta, update_in_redis, usage_view
+from services.voice_realtime_cost import estimate_cost, refresh_cost
+from services.voice_realtime_usage import (
+    EndedSession,
+    EndStep,
+    SessionLocks,
+    UsageDelta,
+    UsageNotSaved,
+    update_in_redis,
+    usage_view,
+)
 
 logger = get_logger(__name__)
 
@@ -417,12 +425,17 @@ class VoiceRealtimeTelemetry(AsyncRedisClientMixin):
         finish: Callable[[RealtimeSessionRecord], None] | None,
         base: RealtimeSessionRecord | None = None,
     ) -> RealtimeSessionRecord | None:
-        """The committed record, or None when Redis is off, the session unknown, or the commit failed (logged)."""
+        """The committed record, or None when Redis is off, the session unknown, or the commit failed (logged).
+
+        Raises UsageNotSaved when it failed and there is no *base* either, so nothing can keep the usage.
+        """
+        base = base or self._in_memory_sessions.get(session_id)
         try:
             redis = await self._authoritative_redis()
             if redis is None:
+                if base is None:
+                    raise ConnectionError("no Redis client")
                 return None
-            base = base or self._in_memory_sessions.get(session_id)
             return await update_in_redis(
                 redis,
                 key=_session_key(session_id),
@@ -437,7 +450,9 @@ class VoiceRealtimeTelemetry(AsyncRedisClientMixin):
             # An EXEC that raised after sending may have applied: a usage delta is still counted pending, i.e. it may
             # be counted twice (over-counting toward a cap is the safe side; under-counting would disable it). An end
             # is idempotent: a retried end finds ended_at already set in Redis and adds nothing.
-            logger.warning("voice_realtime: redis commit failed session_id=%s, usage kept pending: %s", session_id, exc)
+            logger.warning("voice_realtime: redis commit failed session_id=%s: %s", session_id, exc)
+            if base is None:
+                raise UsageNotSaved(session_id) from exc
             return None
 
     async def _flush_ended_sessions(self) -> None:
@@ -533,13 +548,9 @@ def _parse_record(raw: str | bytes | None, session_id: str) -> RealtimeSessionRe
         return None
 
 
-def _refresh_cost(record: RealtimeSessionRecord) -> None:
-    record.estimated_cost_usd = None if record.unmeasured_replies else estimate_cost(record)
-
-
 def _end_step(reason: DisconnectReason) -> EndStep:
     """A fresh end attempt (own token): stamps the end and cost computed from the freshest usage."""
-    return EndStep(uuid.uuid4().hex, lambda r: _apply_end(r, reason), _refresh_cost)
+    return EndStep(uuid.uuid4().hex, lambda r: _apply_end(r, reason), refresh_cost)
 
 
 def _end_stamp(ended: RealtimeSessionRecord) -> EndStep:
@@ -549,9 +560,9 @@ def _end_stamp(ended: RealtimeSessionRecord) -> EndStep:
         record.ended_at = ended.ended_at
         record.duration_s = ended.duration_s
         record.disconnect_reason = ended.disconnect_reason
-        _refresh_cost(record)
+        refresh_cost(record)
 
-    return EndStep(ended.end_token or uuid.uuid4().hex, stamp, _refresh_cost)
+    return EndStep(ended.end_token or uuid.uuid4().hex, stamp, refresh_cost)
 
 
 def _apply_end(record: RealtimeSessionRecord, reason: DisconnectReason) -> None:
@@ -560,7 +571,7 @@ def _apply_end(record: RealtimeSessionRecord, reason: DisconnectReason) -> None:
     record.ended_at = end_time.isoformat()
     record.duration_s = max(0.0, (end_time - _parse_iso(record.started_at)).total_seconds())
     record.disconnect_reason = reason.value if isinstance(reason, DisconnectReason) else reason
-    _refresh_cost(record)
+    refresh_cost(record)
 
 
 def _elapsed_seconds(record: RealtimeSessionRecord) -> float:

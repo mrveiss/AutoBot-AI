@@ -60,8 +60,9 @@ async def _read_price_list(model: str) -> ModelPricing | None:
         raise PriceListUnavailable() from exc
 
 
-async def has_complete_price(model: str) -> bool:
-    """Whether a session on *model* can be costed: text, cached-text and audio rates are all known.
+async def complete_price(model: str) -> ModelPricing | None:
+    """The price a session on *model* can be costed at: text, cached-text and audio rates are all known.
+    None when one of them is not.
 
     A cached-audio rate is not needed: without one, cached audio is priced at the full audio input rate.
     Raises PriceListUnavailable when the list cannot be read.
@@ -71,8 +72,14 @@ async def has_complete_price(model: str) -> bool:
     except PricingCacheCold:  # cold or stale: read it now
         price = await _read_price_list(model)
     if price is None:
-        return False
-    return None not in (price.cache_read_per_1m, price.audio_input_per_1m, price.audio_output_per_1m)
+        return None
+    needed = (price.cache_read_per_1m, price.audio_input_per_1m, price.audio_output_per_1m)
+    return None if None in needed else price
+
+
+def refresh_cost(record: Any) -> None:
+    """Write the cost of the usage now on *record*; unknown while a reply in it was not measured."""
+    record.estimated_cost_usd = None if record.unmeasured_replies else estimate_cost(record)
 
 
 def _lacks_a_split(record: Any) -> bool:

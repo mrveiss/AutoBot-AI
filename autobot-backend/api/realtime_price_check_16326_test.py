@@ -18,7 +18,7 @@ from api.realtime_session import router
 from api.user_management.dependencies import get_current_user
 from llm_shared.pricing import sync_cache
 from llm_shared.pricing.sources import ModelPricing
-from services.voice_realtime_cost import PriceListUnavailable, has_complete_price
+from services.voice_realtime_cost import PriceListUnavailable, complete_price
 from tests.helpers._voice_realtime_fakes import priced_realtime_model
 
 _MODEL = "gpt-realtime-2"
@@ -102,13 +102,13 @@ async def test_a_stale_list_is_read_again(price_list):
     long_ago = time.monotonic() - sync_cache.MAX_SNAPSHOT_AGE_S - 1
     sync_cache._snapshot = sync_cache._Snapshot(prices={}, fetched_at=long_ago)
 
-    assert await has_complete_price(_MODEL) is True
+    assert await complete_price(_MODEL) == _PRICE
     price_list.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 async def test_requests_that_arrive_together_share_one_read(price_list):
-    assert await asyncio.gather(*[has_complete_price(_MODEL) for _ in range(3)]) == [True, True, True]
+    assert await asyncio.gather(*[complete_price(_MODEL) for _ in range(3)]) == [_PRICE] * 3
     price_list.assert_awaited_once()
 
 
@@ -117,7 +117,7 @@ async def test_a_failed_read_is_not_an_unknown_price(price_list):
     price_list.side_effect = ConnectionError("down")
 
     with pytest.raises(PriceListUnavailable):
-        await has_complete_price(_MODEL)
+        await complete_price(_MODEL)
 
 
 def test_an_empty_provider_in_the_form_opens_nothing(price_list):
@@ -132,11 +132,11 @@ def test_an_empty_provider_in_the_form_opens_nothing(price_list):
 async def test_a_price_without_one_of_these_rates_is_not_complete(monkeypatch, missing):
     priced_realtime_model(monkeypatch, **{missing: None})
 
-    assert await has_complete_price(_MODEL) is False
+    assert await complete_price(_MODEL) is None
 
 
 @pytest.mark.asyncio
 async def test_a_price_without_a_cached_audio_rate_is_complete(monkeypatch):
-    priced_realtime_model(monkeypatch, audio_cache_read_per_1m=None)
+    price = priced_realtime_model(monkeypatch, audio_cache_read_per_1m=None)
 
-    assert await has_complete_price(_MODEL) is True
+    assert await complete_price(_MODEL) == price

@@ -19,6 +19,12 @@ from typing import Any, Callable
 
 from redis.exceptions import WatchError
 
+from services.voice_realtime_cost import refresh_cost
+
+
+class UsageNotSaved(Exception):
+    """A usage delta could not be committed, and there is no record here to keep it on."""
+
 
 @dataclass
 class UsageDelta:
@@ -158,6 +164,8 @@ async def _attempt(pipe: Any, key: str, ttl: int, parse: Any, total: UsageDelta,
             return current
         finish = getattr(finish, "refresh", None)  # another worker ended it: keep its stamp, add our usage
     record = usage_view(current, total, finish)
+    if finish is None and current.ended_at:  # a late report: the stored cost no longer matches the usage
+        refresh_cost(record)
     pipe.multi()
     pipe.set(key, json.dumps(record.to_dict()), ex=ttl)
     await pipe.execute()

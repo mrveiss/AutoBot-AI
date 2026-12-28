@@ -6,11 +6,16 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
+import json
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
-from api.realtime_session import ResponseDoneRequest, _record_usage, _token_kinds
+from api.realtime_session import ResponseDoneRequest, _record_usage, _token_kinds, router
+from api.user_management.dependencies import get_current_user
+from tests.helpers._voice_realtime_fakes import FakeRedis, bare_telemetry, make_record, realtime_price
 
 _SPLIT = {"audio_input_tokens": 30, "audio_output_tokens": 15, "cached_audio_tokens": 0}
 
@@ -26,10 +31,29 @@ def test_a_split_with_a_count_missing_marks_every_token_unsplit(missing):
     assert _token_kinds(body) == {"unsplit_tokens": 60}
 
 
-@pytest.mark.parametrize("field", ["input_tokens", "audio_output_tokens", "audio_in_s"])
-def test_a_negative_count_is_refused(field):
-    with pytest.raises(ValueError):
-        ResponseDoneRequest(**{field: -1})
+_UNREADABLE = [
+    {"input_tokens": None},
+    {"output_tokens": -1},
+    {"cached_input_tokens": None},
+    {"audio_output_tokens": -1},
+    {"audio_in_s": None},
+    {"input_tokens": "many"},
+]
+
+
+@pytest.mark.parametrize("bad", _UNREADABLE, ids=[json.dumps(b) for b in _UNREADABLE])
+def test_a_report_with_a_count_that_cannot_be_read_is_taken_as_one_without_usage(bad):
+    report = {"input_tokens": 40, "output_tokens": 20, **_SPLIT, **bad}
+
+    assert _token_kinds(ResponseDoneRequest(**report, status="completed")) == {"unsplit_tokens": 1}
+    assert _token_kinds(ResponseDoneRequest(**report, status="cancelled")) == {"unmeasured_replies": 1}
+
+
+@pytest.mark.parametrize("seconds", ["audio_in_s", "audio_out_s"])
+def test_audio_seconds_with_no_audio_tokens_cannot_be_priced(seconds):
+    report = {"input_tokens": 40, "output_tokens": 20, **dict.fromkeys(_SPLIT, 0), seconds: 2.0}
+
+    assert _token_kinds(ResponseDoneRequest(**report)) == {"unsplit_tokens": 60}
 
 
 @pytest.mark.parametrize(
@@ -98,3 +122,77 @@ async def test_a_reply_that_is_not_measured_adds_no_counts_to_the_session():
     await _record_usage(telemetry, "s1", body)
 
     telemetry.record_response_done.assert_awaited_once_with(session_id="s1", unmeasured_replies=1)
+
+
+@pytest.fixture
+def call(monkeypatch):
+    """A priced session in a shared store, and the endpoint that takes its usage reports."""
+    monkeypatch.setattr("services.voice_realtime_telemetry.get_telemetry_settings", lambda: {"enabled": True})
+    server = FakeRedis()
+    telemetry = bare_telemetry(server)
+    telemetry._prom = MagicMock()
+    record = make_record(session_id="s1", user_id="alice", price=realtime_price().to_dict())
+    server.stored["voice_realtime_session:s1"] = json.dumps(record.to_dict())
+    monkeypatch.setattr("services.voice_realtime_telemetry.get_voice_realtime_telemetry", lambda: telemetry)
+    app = FastAPI()
+    app.include_router(router, prefix="/api/voice/realtime")
+    app.dependency_overrides[get_current_user] = lambda: {"user_id": "alice", "role": "user"}
+    client = TestClient(app)
+
+    def report(body):
+        return client.post("/api/voice/realtime/session/s1/response_done", json=body)
+
+    return report, telemetry, lambda: json.loads(server.stored["voice_realtime_session:s1"])
+
+
+def test_an_unfinished_reply_with_no_usage_lets_the_call_go_on(call):
+    report, _, stored = call
+
+    assert report({"status": "cancelled"}).json() == {"status": "ok"}
+    assert stored()["ended_at"] is None and stored()["unmeasured_replies"] == 1
+
+
+def test_an_unfinished_reply_whose_usage_reaches_the_cap_still_ends_the_call(call):
+    report, _, stored = call
+    spent = {"input_tokens": 0, "output_tokens": 100_000, **dict.fromkeys(_SPLIT, 0), "audio_output_tokens": 100_000}
+
+    assert report({**spent, "status": "cancelled"}).json()["reason"] == "cost_cap"
+    assert stored()["ended_at"]
+
+
+def test_a_report_that_cannot_be_read_is_recorded_not_refused(call):
+    report, _, stored = call
+
+    response = report({"input_tokens": None, "output_tokens": -1, "status": "completed"})
+
+    assert response.json()["reason"] == "cost_unknown"
+    assert stored()["unsplit_tokens"] == 1
+
+
+@pytest.mark.parametrize("body", [[], "usage", 5])
+def test_a_body_that_is_not_a_report_is_refused(call, body):
+    report, _, stored = call
+
+    assert report(body).status_code == 422
+    assert stored()["ended_at"] is None
+
+
+def test_a_report_that_cannot_be_saved_ends_the_call_as_cost_unknown(call, monkeypatch):
+    report, _, _ = call
+    failing = AsyncMock(side_effect=ConnectionError("down"))
+    monkeypatch.setattr("services.voice_realtime_telemetry.update_in_redis", failing)
+
+    assert report({"status": "completed"}).json()["reason"] == "cost_unknown"
+
+
+@pytest.mark.asyncio
+async def test_a_late_report_for_a_finished_session_updates_its_cost(call):
+    _, telemetry, stored = call
+    await telemetry.session_end("s1")
+    assert stored()["estimated_cost_usd"] == 0.0
+
+    await telemetry.record_response_done("s1", output_tokens=1_000, audio_output_tokens=1_000)
+    assert stored()["estimated_cost_usd"] > 0
+
+    await telemetry.record_response_done("s1", unmeasured_replies=1)
+    assert stored()["estimated_cost_usd"] is None

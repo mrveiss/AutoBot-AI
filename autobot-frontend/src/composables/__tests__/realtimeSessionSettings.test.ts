@@ -139,6 +139,15 @@ describe('realtime session settings are the server\'s', () => {
     },
   )
 
+  it('reports how an unfinished reply ended together with the usage it stated (#16326)', async () => {
+    await rtv.connect()
+    const usage = { input_tokens: 5, output_tokens: 2 }
+    receive({ type: 'response.done', response: { status: 'cancelled', usage } })
+
+    const sent = mockCallRaw.mock.calls.find(([url]) => String(url).endsWith('/response_done'))
+    expect((sent![1] as { body: unknown }).body).toMatchObject({ status: 'cancelled', ...usage })
+  })
+
   it('says that the session ended because its cost cannot be calculated (#16326)', async () => {
     mockCallRaw.mockImplementation(async (url: string) => {
       if (url.endsWith('/response_done')) {
