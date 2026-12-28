@@ -161,6 +161,36 @@ class _TwoRounds:
         return await search_fn("refined"), [{"query": "refined"}]
 
 
+async def _keep_all(found):
+    return found
+
+
+@pytest.mark.asyncio
+async def test_the_refiner_sees_only_what_the_caller_may_read(monkeypatch):
+    seen = []
+
+    class _Recording(_TwoRounds):
+        async def adaptive_refine(self, query, search_fn):
+            seen.extend(r.content for r in await search_fn(query))
+            return await super().adaptive_refine(query, search_fn)
+
+    async def _keep_own(found):
+        return [r for r in found if r.metadata["owner"] == "me"]
+
+    monkeypatch.setattr("rlm.rag_refiner.AdaptiveRAGRefiner", _Recording)
+    scores = {"semantic_score": 0.9, "keyword_score": 0.0, "hybrid_score": 0.6}
+    found = [
+        RankedResult(content=owner, metadata={"owner": owner}, relevance_rank=1, source_path="", **scores)
+        for owner in ("me", "other")
+    ]
+    optimizer = AdvancedRAGOptimizer()
+    optimizer.advanced_search = AsyncMock(return_value=(found, RAGMetrics()))
+
+    await optimizer.advanced_search_with_refinement("q", keep=_keep_own)
+
+    assert seen == ["me"]
+
+
 @pytest.mark.asyncio
 async def test_a_failed_refinement_round_keeps_the_earlier_results(monkeypatch):
     monkeypatch.setattr("rlm.rag_refiner.AdaptiveRAGRefiner", _TwoRounds)
@@ -170,7 +200,7 @@ async def test_a_failed_refinement_round_keeps_the_earlier_results(monkeypatch):
     optimizer = AdvancedRAGOptimizer()
     optimizer.advanced_search = AsyncMock(side_effect=[([first], RAGMetrics()), failure, failure])
 
-    results, metrics, _ = await optimizer.advanced_search_with_refinement("q")
+    results, metrics, _ = await optimizer.advanced_search_with_refinement("q", keep=_keep_all)
 
     assert [r.content for r in results] == ["found first"] and metrics.degraded is True
     assert results[0].metadata[DEGRADED_KEY] is True and first.metadata == {}
