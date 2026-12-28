@@ -19,6 +19,9 @@ Config keys (all optional with sensible defaults):
   - ``location``              — Region, e.g. ``us-central1`` (falls back to ``VERTEX_AI_LOCATION``)
   - ``default_model``         — Model used when request carries none
 
+Every request goes out through a client that holds its own project, location and credentials (#23875):
+``vertexai.init`` and ``vertexai.generative_models`` are not used, because they keep these for the whole process.
+
 Streaming: fully supported for both Gemini and Claude on Vertex.
 Cost tracking: uses the ``vertexai`` pricing source (GH#9009).
 """
@@ -27,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import threading
 import time
 from typing import Any, AsyncIterator, Dict, List
@@ -62,7 +66,15 @@ _CLOUD_SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
 _NOT_CONFIGURED_MSG = "Vertex AI: vault value %s is not a service-account JSON object; not configured"
 _DEFAULT_MODEL = hosted_default_model("vertexai")  # #15501
 
-# Models routed through AnthropicVertex instead of the vertexai SDK.
+_API_HOST = "aiplatform.googleapis.com"
+_MULTI_REGIONS = frozenset({"us", "eu"})  # served on their own hosts, not on "<region>-aiplatform..."
+_RESOURCE_LOCATION = re.compile(r"projects/[^/]+/locations/([A-Za-z0-9-]+)/")
+
+# Candidate.FinishReason values of the SDK that end an answer normally (the SDK is imported on use only).
+_FINISH_STOP = 1
+_FINISH_MAX_TOKENS = 2
+
+# Models routed through AnthropicVertex instead of the Google SDK.
 _CLAUDE_MODEL_PREFIXES = ("claude-",)
 
 _VERTEX_GEMINI_MODELS = [
@@ -82,13 +94,60 @@ def _is_claude_model(model: str) -> bool:
     return any(model.startswith(p) for p in _CLAUDE_MODEL_PREFIXES)
 
 
+def _gemini_endpoint(model_path: str) -> str:
+    """The host that serves *model_path*, a full ``projects/.../locations/...`` resource name."""
+    match = _RESOURCE_LOCATION.match(model_path)
+    if match is None:  # the location becomes part of a host name that gets the credentials
+        raise ValueError("Vertex AI: the model or location does not form a valid resource name")
+    location = match.group(1).lower()
+    if location == "global":
+        return _API_HOST
+    if location in _MULTI_REGIONS:
+        return f"aiplatform.{location}.rep.googleapis.com"
+    return f"{location}-{_API_HOST}"
+
+
+def _enum_name(value: Any) -> str:
+    """The name of an SDK enum value; its number when the installed SDK does not know it, "none" when absent."""
+    return "none" if value is None else str(getattr(value, "name", value))
+
+
+def _block_reason(response: Any) -> Any:
+    """Why the prompt was refused; falsy when it was not."""
+    return getattr(response.prompt_feedback, "block_reason", None)
+
+
+def _gemini_text(response: Any) -> str:
+    """The text of a Gemini answer or stream chunk; ValueError naming the reasons when it holds none."""
+    candidates = response.candidates
+    parts = candidates[0].content.parts if len(candidates) == 1 else []
+    if len(parts) == 1 and "text" in parts[0]:
+        return parts[0].text
+    finish = _enum_name(candidates[0].finish_reason if candidates else None)
+    raise ValueError(
+        f"Vertex AI: the response has no single text part "
+        f"(finish_reason={finish}, block_reason={_enum_name(_block_reason(response))})"
+    )
+
+
+def _gemini_chunk_text(chunk: Any) -> str:
+    """Like ``_gemini_text``, but "" for a chunk that only reports usage or closes the stream normally."""
+    candidates = chunk.candidates
+    if not candidates and not _block_reason(chunk):
+        return ""
+    if len(candidates) == 1 and not candidates[0].content.parts:
+        if candidates[0].finish_reason in (_FINISH_STOP, _FINISH_MAX_TOKENS):
+            return ""
+    return _gemini_text(chunk)
+
+
 class VertexAIProvider(BaseProvider):
     """
     Google Cloud Vertex AI provider.
 
-    Routes Gemini models through the ``google-cloud-aiplatform`` (``vertexai``)
-    SDK and Claude models through the ``anthropic`` SDK's ``AnthropicVertex``
-    client.  Both clients are lazily initialized on first use.
+    Routes Gemini models through the ``google-cloud-aiplatform`` SDK's
+    ``PredictionServiceAsyncClient`` and Claude models through the ``anthropic``
+    SDK's ``AnthropicVertex`` client.  Both SDKs are imported on first use.
 
     Requires:
       - ``pip install google-cloud-aiplatform`` (for Gemini)
@@ -103,11 +162,10 @@ class VertexAIProvider(BaseProvider):
         self._project: str | None = None
         self._location: str | None = None
         self._credentials = None  # google.auth credentials object
-        self._vertexai_initialized = False
+        self._default_credentials = None  # ADC, loaded for this object when the vault holds no value
         self._anthropic_vertex_client = None
-        self._sdk_holds_credentials = False  # the SDK initializer keeps the last credentials it was given
         self._credentials_source = ""  # the vaulted JSON the credentials were built from; "" is ADC
-        self._lock = threading.Lock()  # guards credentials, their source and the two SDK clients (#23464)
+        self._lock = threading.Lock()  # guards credentials, their source and the Claude client (#23464)
 
     # ------------------------------------------------------------------
     # Config resolution
@@ -143,8 +201,8 @@ class VertexAIProvider(BaseProvider):
             return
         credentials = self._build_credentials(sa_json)
         self._credentials, self._credentials_source = credentials, sa_json
-        self._vertexai_initialized = False  # the SDK and the Claude client hold the old credentials
-        self._anthropic_vertex_client = None
+        self._default_credentials = None
+        self._anthropic_vertex_client = None  # it holds the old credentials
 
     def _refuse_a_run_built_provider(self) -> None:
         """A run's settings carry no Google credentials, and the server's are not lent to it (#22652)."""
@@ -182,40 +240,31 @@ class VertexAIProvider(BaseProvider):
     # Client initialization
     # ------------------------------------------------------------------
 
-    def _ensure_vertexai(self) -> None:
-        """Initialize the vertexai SDK; re-initialize when the vaulted credentials changed (thread-safe)."""
-        try:
-            import vertexai  # type: ignore[import]
-        except ImportError as exc:
-            raise ImportError(
-                "google-cloud-aiplatform not installed. Run: pip install google-cloud-aiplatform"
-            ) from exc
+    def _require_project(self) -> str:
+        project = self._resolve_project()
+        if not project:
+            raise ValueError(
+                "Vertex AI needs a Google Cloud project. "
+                "Set project in the provider settings or the VERTEX_AI_PROJECT env var."
+            )
+        return project
 
+    def _gemini_credentials(self) -> Any:
+        """This object's current credentials for a Gemini call (thread-safe; blocks, so call it off the loop).
+
+        Read for every request, so a changed vault value applies to the next one. Without a vaulted value it is ADC,
+        loaded once per object and again after a vaulted value was removed.
+        """
         with self._lock:
             self._sync_credentials()
             self._require_configured()
-            if self._vertexai_initialized:
-                return
-            kwargs = self._vertexai_init_kwargs()
-            vertexai.init(**kwargs)
-            self._sdk_holds_credentials = "credentials" in kwargs
-            self._vertexai_initialized = True
-            logger.debug(
-                "Vertex AI SDK initialized (project=%s, location=%s)", kwargs.get("project"), kwargs.get("location")
-            )
+            if self._credentials is not None:
+                return self._credentials
+            if self._default_credentials is None:
+                import google.auth  # type: ignore[import]
 
-    def _vertexai_init_kwargs(self) -> Dict[str, Any]:
-        """The ``vertexai.init`` arguments for the current credentials; call with ``self._lock`` held."""
-        pairs = (("project", self._resolve_project()), ("location", self._resolve_location()))
-        kwargs: Dict[str, Any] = {k: v for k, v in pairs if v}
-        if self._credentials is not None:
-            kwargs["credentials"] = self._credentials
-        elif self._sdk_holds_credentials:
-            # The SDK keeps its previous credentials when none are passed: replace them with fresh ADC.
-            import google.auth  # type: ignore[import]
-
-            kwargs["credentials"] = google.auth.default(scopes=_CLOUD_SCOPES)[0]
-        return kwargs
+                self._default_credentials = google.auth.default(scopes=_CLOUD_SCOPES)[0]
+            return self._default_credentials
 
     def _ensure_anthropic_vertex_client(self):
         """The AnthropicVertex client for Claude calls, rebuilt when the vaulted credentials changed."""
@@ -229,14 +278,8 @@ class VertexAIProvider(BaseProvider):
             self._require_configured()
             if self._anthropic_vertex_client is not None:
                 return self._anthropic_vertex_client
-            project = self._resolve_project()
-            if not project:
-                raise ValueError(
-                    "VERTEX_AI_PROJECT must be set to use Claude on Vertex AI. "
-                    "Set vertex_ai_project in provider settings or VERTEX_AI_PROJECT env var."
-                )
             self._anthropic_vertex_client = AsyncAnthropicVertex(
-                project_id=project, region=self._resolve_location(), credentials=self._credentials
+                project_id=self._require_project(), region=self._resolve_location(), credentials=self._credentials
             )
             return self._anthropic_vertex_client
 
@@ -244,12 +287,11 @@ class VertexAIProvider(BaseProvider):
     # Gemini completion helpers
     # ------------------------------------------------------------------
 
-    def _build_gemini_contents(self, messages: list) -> tuple[str, list]:
+    @staticmethod
+    def _build_gemini_contents(messages: list) -> tuple[str, list]:
         """Split messages into system instruction + Gemini contents list."""
-        from vertexai.generative_models import Content, Part  # type: ignore[import]
-
         system_parts: list[str] = []
-        contents: list[Content] = []
+        contents: list[Dict[str, Any]] = []
 
         for msg in messages:
             role = msg.get("role", "user")
@@ -258,47 +300,67 @@ class VertexAIProvider(BaseProvider):
                 system_parts.append(text)
             else:
                 gemini_role = "model" if role == "assistant" else "user"
-                contents.append(Content(role=gemini_role, parts=[Part.from_text(text)]))
+                contents.append({"role": gemini_role, "parts": [{"text": text}]})
 
         return "\n".join(system_parts), contents
 
     @staticmethod
-    def _gemini_sdk() -> tuple[Any, Any]:
-        """The lazily imported ``(GenerationConfig, GenerativeModel)``; raises ImportError without the SDK."""
-        from vertexai.generative_models import GenerationConfig, GenerativeModel  # type: ignore[import]
+    def _gemini_sdk() -> Any:
+        """The lazily imported Gemini client class; a clean ImportError without the SDK."""
+        try:
+            from google.cloud.aiplatform_v1 import PredictionServiceAsyncClient  # type: ignore[import]
+        except ImportError as exc:
+            raise ImportError(
+                "google-cloud-aiplatform not installed. Run: pip install google-cloud-aiplatform"
+            ) from exc
+        return PredictionServiceAsyncClient
 
-        return GenerationConfig, GenerativeModel
+    def _gemini_model_path(self, model_name: str) -> str:
+        """The full resource name of *model_name* in this object's project and location."""
+        if model_name.startswith("projects/"):
+            return model_name
+        if "/" not in model_name:
+            model_name = f"publishers/google/models/{model_name}"
+        elif model_name.startswith("models/"):
+            model_name = f"publishers/google/{model_name}"
+        return f"projects/{self._require_project()}/locations/{self._resolve_location()}/{model_name}"
 
-    async def _prepare_gemini_call(self, sdk: tuple[Any, Any], request: LLMRequest, model_name: str) -> tuple:
-        """The ``(model, contents, generation_config)`` of one Gemini call, streaming or not."""
-        generation_config_cls, model_cls = sdk
-        await asyncio.to_thread(self._ensure_vertexai)
+    def _gemini_request(self, request: LLMRequest, model_name: str) -> Dict[str, Any]:
+        """The one Gemini request body, streaming or not."""
         system_instruction, contents = self._build_gemini_contents(request.messages)
-
-        gen_config = generation_config_cls(
-            max_output_tokens=request.max_tokens or 8192,
-            temperature=request.temperature,
-        )
-
-        model_kwargs: Dict[str, Any] = {}
+        body: Dict[str, Any] = {
+            "model": self._gemini_model_path(model_name),
+            "contents": contents,
+            "generation_config": {
+                "max_output_tokens": request.max_tokens or 8192,
+                "temperature": request.temperature,
+            },
+        }
         if system_instruction:
-            model_kwargs["system_instruction"] = system_instruction
+            body["system_instruction"] = {"parts": [{"text": system_instruction}]}
+        return body
 
-        return model_cls(model_name, **model_kwargs), contents, gen_config
+    async def _prepare_gemini_call(self, client_cls: Any, request: LLMRequest, model_name: str) -> tuple:
+        """The ``(client, body)`` of one Gemini call; the client is that call's own, so the caller closes it.
+
+        The client is built here and not in the thread: its channel belongs to the running event loop.
+        """
+        credentials = await asyncio.to_thread(self._gemini_credentials)
+        body = self._gemini_request(request, model_name)
+        options = {"api_endpoint": _gemini_endpoint(body["model"])}
+        return client_cls(credentials=credentials, client_options=options), body
 
     async def _gemini_chat_completion(self, request: LLMRequest) -> LLMResponse:
-        """Non-streaming Gemini completion via vertexai SDK."""
+        """Non-streaming Gemini completion."""
         model_name = request.model_name or self._get_setting("default_model", _DEFAULT_MODEL)
-        sdk = self._gemini_sdk()  # outside the try: a missing SDK raises
+        client_cls = self._gemini_sdk()  # outside the try: a missing SDK raises
         start = time.time()
         try:
-            model, contents, gen_config = await self._prepare_gemini_call(sdk, request, model_name)
-            response = await model.generate_content_async(
-                contents,
-                generation_config=gen_config,
-            )
+            client, body = await self._prepare_gemini_call(client_cls, request, model_name)
+            async with client:
+                response = await client.generate_content(request=body)
 
-            content = response.text
+            content = _gemini_text(response)
             usage_meta = response.usage_metadata
             prompt_tokens = getattr(usage_meta, "prompt_token_count", 0) or 0
             output_tokens = getattr(usage_meta, "candidates_token_count", 0) or 0
@@ -334,16 +396,18 @@ class VertexAIProvider(BaseProvider):
             )
 
     async def _gemini_stream_completion(self, request: LLMRequest) -> AsyncIterator[str]:
-        """Streaming Gemini completion via vertexai SDK."""
+        """Streaming Gemini completion."""
         model_name = request.model_name or self._get_setting("default_model", _DEFAULT_MODEL)
-        model, contents, gen_config = await self._prepare_gemini_call(self._gemini_sdk(), request, model_name)
-        async for chunk in await model.generate_content_async(
-            contents,
-            generation_config=gen_config,
-            stream=True,
-        ):
-            if chunk.text:
-                yield chunk.text
+        client, body = await self._prepare_gemini_call(self._gemini_sdk(), request, model_name)
+        answered = False
+        async with client:
+            async for chunk in await client.stream_generate_content(request=body):
+                text = _gemini_chunk_text(chunk)
+                if text:
+                    answered = True
+                    yield text
+        if not answered:
+            raise ValueError("Vertex AI: the stream ended without any text")
 
     # ------------------------------------------------------------------
     # Claude-on-Vertex completion helpers
@@ -467,9 +531,9 @@ class VertexAIProvider(BaseProvider):
             raise
 
     async def is_available(self) -> bool:
-        """Return True when the vertexai SDK can be imported and a project is configured."""
+        """Return True when the Google SDK can be imported and a project is configured."""
         try:
-            import vertexai  # type: ignore[import]  # noqa: F401
+            self._gemini_sdk()
         except ImportError:
             return False
         project = self._resolve_project()

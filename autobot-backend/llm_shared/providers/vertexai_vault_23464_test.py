@@ -113,35 +113,30 @@ def test_rejected_rotation_is_not_configured_never_the_old_key(vault, caplog):
     assert _NAME in caplog.text and "marker-in-library-text" not in caplog.text
 
 
-def test_ensure_vertexai_reinitializes_with_the_rotated_credentials(vault):
+def test_gemini_calls_get_the_rotated_credentials(vault):
     provider = VertexAIProvider()
     first, second = object(), object()
-    fake_sdk = types.SimpleNamespace(init=MagicMock())
     vault(_sa("one"))
-    with patch.dict("sys.modules", {"vertexai": fake_sdk}):
-        with patch(_FROM_INFO, return_value=first):
-            provider._ensure_vertexai()
-            provider._ensure_vertexai()  # unchanged: no second init
-        assert fake_sdk.init.call_count == 1
-        vault(_sa("two"))
-        with patch(_FROM_INFO, return_value=second):
-            provider._ensure_vertexai()
-    assert fake_sdk.init.call_count == 2
-    assert fake_sdk.init.call_args_list[0].kwargs["credentials"] is first
-    assert fake_sdk.init.call_args_list[1].kwargs["credentials"] is second
+    with patch(_FROM_INFO, return_value=first) as from_info:
+        assert provider._gemini_credentials() is first
+        assert provider._gemini_credentials() is first
+    assert from_info.call_count == 1  # unchanged: not built again
+    vault(_sa("two"))
+    with patch(_FROM_INFO, return_value=second):
+        assert provider._gemini_credentials() is second
 
 
-def test_concurrent_first_use_builds_and_inits_once(vault):
+def test_concurrent_first_use_builds_once(vault):
     provider = VertexAIProvider()
     creds = object()
-    fake_sdk = types.SimpleNamespace(init=MagicMock())
+    got: list = []
     vault(_sa("one"))
-    with patch.dict("sys.modules", {"vertexai": fake_sdk}), patch(_FROM_INFO, return_value=creds) as from_info:
+    with patch(_FROM_INFO, return_value=creds) as from_info:
         barrier = threading.Barrier(_THREADS, timeout=_BARRIER_TIMEOUT_S)
 
         def _call() -> None:
             barrier.wait()  # every thread enters together: real contention on the lock
-            provider._ensure_vertexai()
+            got.append(provider._gemini_credentials())
 
         threads = [threading.Thread(target=_call) for _ in range(_THREADS)]
         for thread in threads:
@@ -149,8 +144,7 @@ def test_concurrent_first_use_builds_and_inits_once(vault):
         for thread in threads:
             thread.join()
     assert from_info.call_count == 1
-    assert fake_sdk.init.call_count == 1
-    assert fake_sdk.init.call_args.kwargs["credentials"] is creds
+    assert got == [creds] * _THREADS
 
 
 def test_claude_client_gets_the_vaulted_credentials_and_is_rebuilt_on_rotation(vault):
@@ -174,31 +168,15 @@ def test_no_config_read_remains():
     assert "vertex_ai_service_account_json" not in inspect.getsource(vmod)
 
 
-class _StatefulInit:
-    """Like the SDK initializer: credentials passed to ``init`` stay in force until replaced."""
-
-    def __init__(self):
-        self.credentials = None
-
-    def init(self, **kwargs):
-        if "credentials" in kwargs:
-            self.credentials = kwargs["credentials"]
-
-
 def test_a_key_rotated_to_invalid_stops_working_and_is_not_configured(vault):
     provider = VertexAIProvider()
     good = object()
-    sdk = _StatefulInit()
-    fake_sdk = types.SimpleNamespace(init=sdk.init)
     vault(_sa("good"))
-    with patch.dict("sys.modules", {"vertexai": fake_sdk}):
-        with patch(_FROM_INFO, return_value=good):
-            provider._ensure_vertexai()
-        assert sdk.credentials is good
-        vault("/some/key/file.json")
-        with pytest.raises(ValueError, match="not configured"):
-            provider._ensure_vertexai()
-    assert sdk.credentials is good  # init was not called again: nothing is served from the provider
+    with patch(_FROM_INFO, return_value=good):
+        assert provider._gemini_credentials() is good
+    vault("/some/key/file.json")
+    with pytest.raises(ValueError, match="not configured"):
+        provider._gemini_credentials()
     fake_anthropic = types.SimpleNamespace(AsyncAnthropicVertex=MagicMock())
     with patch.dict("sys.modules", {"anthropic": fake_anthropic}):
         with pytest.raises(ValueError, match="not configured"):
@@ -206,20 +184,18 @@ def test_a_key_rotated_to_invalid_stops_working_and_is_not_configured(vault):
     fake_anthropic.AsyncAnthropicVertex.assert_not_called()
 
 
-def test_a_key_removed_is_replaced_by_fresh_adc_not_left_in_the_sdk(vault):
+def test_a_key_removed_is_replaced_by_fresh_adc(vault):
     provider = VertexAIProvider()
     good, adc = object(), object()
-    sdk = _StatefulInit()
-    fake_sdk = types.SimpleNamespace(init=sdk.init)
     vault(_sa("good"))
-    with patch.dict("sys.modules", {"vertexai": fake_sdk}):
-        with patch(_FROM_INFO, return_value=good):
-            provider._ensure_vertexai()
-        vault("")
-        fake_auth = types.SimpleNamespace(default=MagicMock(return_value=(adc, "p")))
-        with patch.dict("sys.modules", {"google.auth": fake_auth}), patch("google.auth", fake_auth, create=True):
-            provider._ensure_vertexai()
-    assert sdk.credentials is adc
+    with patch(_FROM_INFO, return_value=good):
+        assert provider._gemini_credentials() is good
+    vault("")
+    fake_auth = types.SimpleNamespace(default=MagicMock(return_value=(adc, "p")))
+    with patch.dict("sys.modules", {"google.auth": fake_auth}), patch("google.auth", fake_auth, create=True):
+        assert provider._gemini_credentials() is adc
+        assert provider._gemini_credentials() is adc
+    assert fake_auth.default.call_count == 1
 
 
 def test_the_endpoint_identity_follows_the_location_and_project():
