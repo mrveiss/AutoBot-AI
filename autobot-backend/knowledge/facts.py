@@ -1150,26 +1150,26 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 e,
             )
 
-    async def get_facts_by_session(self, session_id: str) -> List[str]:
-        """
-        Get all fact IDs created during a specific session.
+    async def get_facts_by_session(self, session_id: str, raise_on_error: bool = False) -> List[str]:
+        """Get all fact IDs created during a specific session.
 
         Issue #547: Used for orphan cleanup when session is deleted.
 
         Args:
             session_id: Chat session ID
+            raise_on_error: Raise when the list cannot be read, for a caller that must tell that from an empty one
 
         Returns:
             List of fact IDs created in this session
         """
         try:
             fact_ids = await asyncio.to_thread(self.redis_client.smembers, "session:facts:%s" % session_id)
-
-            # Decode bytes to strings
             return [decode_redis_value(fid) for fid in (fact_ids or [])]
 
         except Exception as e:
             logger.error("Failed to get facts by session %s: %s", session_id, e)
+            if raise_on_error:  # #24142
+                raise
             return []
 
     async def get_session_for_fact(self, fact_id: str) -> str | None:
