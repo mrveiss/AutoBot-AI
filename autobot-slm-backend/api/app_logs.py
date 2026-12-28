@@ -39,13 +39,22 @@ router = APIRouter(prefix="/app-logs")
 
 # Where the units append their logs on a node, the roles' ``*_log_dir`` values. Read in this order: a service
 # (the SLM backend) or an install that keeps its log below the install root has no file in the first one.
-APP_LOG_DIRS = tuple(
-    entry.rstrip("/")
-    for entry in (env_raw("SLM_APP_LOG_DIRS") or f"/var/log/autobot:{FLEET_INSTALL_ROOT}/logs").split(":")
-    if entry.startswith("/")
-)
-# ``tail``'s own exit code for a file it could not open; any other failure is the connection's or the timeout's.
+_DEFAULT_LOG_DIRS = ("/var/log/autobot", f"{FLEET_INSTALL_ROOT}/logs")
+
+
+def _log_dirs(raw: str | None) -> tuple[str, ...]:
+    """The directories in *raw* (separated by ``:``); the default ones when it names no absolute path."""
+    entries = [entry for entry in (raw or "").split(":") if entry]
+    absolute = tuple(entry.rstrip("/") for entry in entries if entry.startswith("/"))
+    if len(absolute) < len(entries):
+        logger.warning("SLM_APP_LOG_DIRS: %d entries are no absolute path, ignored", len(entries) - len(absolute))
+    return absolute or _DEFAULT_LOG_DIRS
+
+
+APP_LOG_DIRS = _log_dirs(env_raw("SLM_APP_LOG_DIRS"))
+# ``tail``'s own exit code for a file it could not open, and the execute helpers' for a command that took too long.
 _TAIL_FILE_UNREADABLE = 1
+_TIMED_OUT = 124
 
 # Lines read through ``tail``: the whole file is never loaded.
 APP_LOG_TAIL_LINES = env_int_clamped("SLM_APP_LOG_TAIL_LINES", 2000, min_v=1, max_v=50_000)
@@ -163,7 +172,8 @@ async def _run_on_node(node: Node, tokens: List[str]) -> tuple[int, str, str]:
 async def _tail_app_log_file(node: Node, filename: str) -> List[str] | None:
     """The last APP_LOG_TAIL_LINES lines of *filename* in the first log directory that has it, else None.
 
-    A missing file (or any other non-zero exit from tail) is no 500: the caller says there is no log to read.
+    None means that ``tail`` ran and could not open the file. A node that did not run it at all is a 502 or a 504:
+    nothing is known about its log then.
     """
     for directory in APP_LOG_DIRS:
         exit_code, stdout, stderr = await _run_on_node(
@@ -179,8 +189,10 @@ async def _tail_app_log_file(node: Node, filename: str) -> List[str] | None:
             exit_code,
             stderr.strip(),
         )
+        if exit_code == _TIMED_OUT:
+            raise HTTPException(status.HTTP_504_GATEWAY_TIMEOUT, detail="The node did not answer in time")
         if exit_code != _TAIL_FILE_UNREADABLE:
-            break
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail="The log could not be read on the node")
     return None
 
 

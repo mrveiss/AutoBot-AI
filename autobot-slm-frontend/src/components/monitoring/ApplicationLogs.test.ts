@@ -100,15 +100,22 @@ describe('the services of a node', () => {
     expect(shows('app-log-no-services')).toBe(false)
   })
 
-  it('an answer for the last node changes nothing after another was chosen', async () => {
-    let release!: (response: Response) => void
-    answerLog = (query) => (query.get('node_id') === 'n-core' ? new Promise((resolve) => { release = resolve }) : logOf(query))
+  it.each(['services', 'log'])('a late answer with the %s of the last node changes nothing', async (late) => {
+    const release: Array<() => void> = []
+    const slowly = (answer: Answer): Answer => (query) => {
+      if (query.get('node_id') !== 'n-core') return answer(query)
+      return new Promise((resolve) => { release.push(() => resolve(answer(query) as Response)) })
+    }
+    if (late === 'services') answerServices = slowly(answerServices)
+    else answerLog = slowly(answerLog)
     await choose(L.node, 'n-core')
-    await choose(L.node, 'n-bare')
-    release(logOf(asked[0]))
+    await choose(L.node, 'n-ai')
+    expect(release).toHaveLength(1)
+    release[0]()
     await flushPromises()
-    expect(shows('app-log-no-services')).toBe(true)
-    expect(wrapper.text()).not.toContain('line of')
+    expect(offered()).toEqual(SERVICES['n-ai'])
+    expect(wrapper.text()).toContain('line of ai-stack on n-ai')
+    expect(wrapper.text()).not.toContain('n-core')
   })
 
   it('a refresh asks for them again and keeps the one in use', async () => {
@@ -123,6 +130,37 @@ describe('the services of a node', () => {
 })
 
 describe('the log of a service', () => {
+  it('leaves the screen while another is read, and a late answer for it changes nothing', async () => {
+    await choose(L.node, 'n-core')
+    const release: Array<() => void> = []
+    answerLog = (query) => new Promise((resolve) => { release.push(() => resolve(logOf(query))) })
+    await choose(L.severity, 'ERROR')
+    expect(wrapper.text()).not.toContain('line of')
+    expect(wrapper.text()).toContain(L.loadingLogs)
+    await choose(L.service, 'celery')
+    release[1]()
+    await flushPromises()
+    release[0]()
+    await flushPromises()
+    expect(wrapper.text()).toContain('line of celery on n-core')
+    expect(wrapper.text()).not.toContain('line of backend')
+  })
+
+  it('that became shorter than the page asked for shows its last page', async () => {
+    answerLog = (query) => logOf(query, { total: 250 })
+    await choose(L.node, 'n-core')
+    for (let i = 0; i < 2; i++) {
+      await button(L.next).trigger('click')
+      await flushPromises()
+    }
+    expect(last().get('page')).toBe('3')
+    answerLog = (query) => logOf(query, { total: 150 })
+    await button(L.refresh).trigger('click')
+    await flushPromises()
+    expect(last().get('page')).toBe('2')
+    expect(wrapper.text()).toContain('Page 2 of 2')
+  })
+
   it('without a file to read says that, not that nothing was logged', async () => {
     answerLog = (query) => logOf(query, { entries: [], total: 0, log_available: false })
     await choose(L.node, 'n-core')

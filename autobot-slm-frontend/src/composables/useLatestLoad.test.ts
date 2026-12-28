@@ -48,12 +48,13 @@ describe('useLatestLoad (#14778)', () => {
   it('a cancelled request changes nothing when it ends, and leaves no error or loading state', async () => {
     const { load, cancel, error, loading } = useLatestLoad()
     await load(() => Promise.reject(new Error('x')), () => {}, () => 'failed')
+    cancel()
+    expect(error.value).toBeNull()
     const pending = deferred()
     const applied: string[] = []
     const request = load(() => pending.promise, (v) => { applied.push(v) }, () => 'failed')
     cancel()
     expect(loading.value).toBe(false)
-    expect(error.value).toBeNull()
     pending.resolve('late')
     await request
     expect(applied).toEqual([])

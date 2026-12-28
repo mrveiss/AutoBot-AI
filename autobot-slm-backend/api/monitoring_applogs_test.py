@@ -132,6 +132,7 @@ def _registry(*units: str):
     """A database session whose service registry holds *units* for every node."""
     db = MagicMock()
     db.execute = AsyncMock()
+    db.execute.return_value.scalar_one_or_none = MagicMock(return_value="node-1")
     db.execute.return_value.scalars = MagicMock(return_value=MagicMock(all=MagicMock(return_value=list(units))))
     return db
 
@@ -366,12 +367,22 @@ class TestTailAppLogFile:
         ]
 
     @pytest.mark.asyncio
-    async def test_a_node_that_does_not_answer_is_asked_once(self, monkeypatch):
-        ssh = AsyncMock(return_value=(255, "", "ssh: connect: timed out"))
+    @pytest.mark.parametrize("exit_code, answer", [(255, 502), (124, 504)])
+    async def test_a_node_that_does_not_answer_is_no_missing_file(self, monkeypatch, exit_code, answer):
+        ssh = AsyncMock(return_value=(exit_code, "", "ssh: connect to host"))
         monkeypatch.setattr(_mod, "_is_local_ip", lambda ip: False)
         monkeypatch.setattr(_mod, "_run_via_ssh", ssh)
-        assert await _tail_app_log_file(_make_node(), "backend-error.log") is None
+        with pytest.raises(HTTPException) as failed:
+            await _tail_app_log_file(_make_node(), "backend-error.log")
+        assert failed.value.status_code == answer
+        assert "ssh" not in failed.value.detail
         ssh.assert_awaited_once()
+
+    def test_the_directories_are_absolute_or_the_default_ones(self):
+        assert _mod._log_dirs("/srv/logs/:/var/log/autobot") == ("/srv/logs", "/var/log/autobot")
+        assert _mod._log_dirs("/srv/logs:relative") == ("/srv/logs",)
+        for raw in (None, "", "relative"):
+            assert _mod._log_dirs(raw) == _mod._DEFAULT_LOG_DIRS
 
     @pytest.mark.asyncio
     async def test_remote_node_uses_ssh_helper(self, monkeypatch):

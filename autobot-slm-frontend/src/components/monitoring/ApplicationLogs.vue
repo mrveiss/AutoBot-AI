@@ -67,6 +67,14 @@ const columns = computed<BaseTableColumn[]>(() => [
 ])
 const severityOf = (value: unknown) => SEVERITIES.find((known) => known.value === value)
 
+/** The log may have become shorter than the page asked for: then its last page is read. */
+function showLog(found: AppLogsResponse): void {
+  log.value = found
+  if (page.value <= totalPages.value) return
+  page.value = totalPages.value
+  if (found.total > 0) void readLog()
+}
+
 /** Reads the chosen page of the chosen service's log. */
 function readLog(): Promise<void> {
   const asked = {
@@ -78,7 +86,7 @@ function readLog(): Promise<void> {
     page: page.value,
     per_page: PER_PAGE,
   }
-  return loadLog(() => getAppLogs(asked), (found) => { log.value = found }, (err) => {
+  return loadLog(() => getAppLogs(asked), showLog, (err) => {
     logger.error('Failed to fetch application logs:', err)
     log.value = null
     return errorText(err)
@@ -151,7 +159,7 @@ onMounted(() => { void fleetStore.fetchNodes() })
       </BaseFormField>
       <BaseInput v-model="hours" class="mb-4 w-32" type="number" min="1" :max="MAX_HOURS" :label="t(`${NS}.hours`)" @change="applyFilters" />
       <BaseInput v-model="query" class="mb-4 flex-1 min-w-[200px]" type="search" :label="t(`${NS}.searchLabel`)" :placeholder="t(`${NS}.search`)" @change="applyFilters" />
-      <BaseButton class="mb-4" variant="secondary" :disabled="!nodeId" :loading="loading" @click="refresh">{{ t(`${NS}.refresh`) }}</BaseButton>
+      <BaseButton class="mb-4" variant="secondary" :disabled="!nodeId" @click="refresh">{{ t(`${NS}.refresh`) }}</BaseButton>
     </div>
 
     <BaseAlert v-if="servicesError" variant="error" :message="t(`${NS}.servicesError`, { error: servicesError })" data-testid="app-log-services-error" />
@@ -163,14 +171,15 @@ onMounted(() => { void fleetStore.fetchNodes() })
       :title="t(`${NS}.noServicesTitle`)" :description="t(`${NS}.noServicesBody`)" data-testid="app-log-no-services"
     />
     <BaseAlert
-      v-else-if="log && !log.log_available" variant="warning" data-testid="app-log-unavailable"
+      v-else-if="log && !log.log_available && !loading" variant="warning" data-testid="app-log-unavailable"
       :title="t(`${NS}.unavailableTitle`, { service: log.service })" :message="t(`${NS}.unavailableBody`)"
     />
+    <!-- Rows of another service, filter or page never stand in for the ones being read; the pager keeps its focus. -->
     <BaseTable
       v-else-if="log || loading"
       :columns="columns" :rows="rows" row-key="line_number" size="compact" data-testid="app-log-entries"
       :aria-label="t(`${NS}.applicationLogs`)"
-      :loading="loading && rows.length === 0" :loading-label="t(`${NS}.loadingLogs`)" :empty-title="t(`${NS}.noLogsFound`)"
+      :loading="loading" :loading-label="t(`${NS}.loadingLogs`)" :empty-title="t(`${NS}.noLogsFound`)"
     >
       <template #cell-severity="{ value }">
         <BaseBadge v-if="severityOf(value)" size="sm" :rounded="false" :variant="severityOf(value)?.variant">{{ t(`${NS}.${severityOf(value)?.label}`) }}</BaseBadge>
@@ -180,7 +189,7 @@ onMounted(() => { void fleetStore.fetchNodes() })
           :page="page" :total-pages="totalPages" :label="t(`${NS}.pagesLabel`)"
           :labels="{ previous: t(`${NS}.previous`), next: t(`${NS}.next`) }" @update:page="goToPage"
         >
-          <template #summary>
+          <template v-if="!loading" #summary>
             {{ t(`${NS}.showingCountOfTotalEntries`, { count: rows.length, total }) }} · {{ t(`${NS}.pageOfTotal`, { page, totalPages }) }}
           </template>
         </BasePagination>
