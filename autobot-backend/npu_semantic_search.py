@@ -26,7 +26,11 @@ from ai_hardware_accelerator import (
     accelerated_embedding_generation,
     get_ai_accelerator,
 )
-from autobot_shared.embedding_model import EmbeddingUnavailableError, raise_if_embedding_refused
+from autobot_shared.embedding_model import (
+    EmbeddingUnavailableError,
+    TransientEmbeddingError,
+    raise_if_embedding_refused,
+)
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.redis_client import get_async_redis_client
@@ -148,11 +152,6 @@ def _convert_chroma_results(
     search_results: Dict[str, Any], modality: str, threshold: float
 ) -> List[MultiModalSearchResult]:
     """Convert ChromaDB search results to MultiModalSearchResult objects (Issue #315).
-
-    Args:
-        search_results: Raw ChromaDB query results
-        modality: Target modality name
-        threshold: Minimum similarity threshold
 
     Returns:
         List of MultiModalSearchResult objects above threshold
@@ -472,9 +471,9 @@ class NPUSemanticSearch:
 
         try:
             return await self._execute_search_pipeline(query, similarity_top_k, filters, start_time, cache_key)
-        except EmbeddingUnavailableError as e:
-            return [], self._failed_metrics(str(e), start_time)
         except Exception as e:
+            if isinstance(e, EmbeddingUnavailableError) and not isinstance(e, TransientEmbeddingError):
+                return [], self._failed_metrics(str(e), start_time)  # a transient one gets the retry (#22373)
             return await self._handle_search_error(e, query, similarity_top_k, filters, start_time)
 
     def _failed_metrics(self, reason: str, start_time: float) -> SearchMetrics:

@@ -263,7 +263,7 @@ onMounted(() => {
                   {{ prompt.content.substring(0, 100) }}{{ prompt.content.length > 100 ? '...' : '' }}
                 </p>
                 <div class="flex items-center gap-2 mt-2">
-                  <span class="px-2 py-0.5 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm text-xs">
+                  <span class="px-2 py-0.5 bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm text-xs">
                     {{ prompt.category }}
                   </span>
                   <span v-if="prompt.is_default" class="px-2 py-0.5 bg-autobot-illus-1-tint text-autobot-text-primary rounded-sm text-xs">

@@ -278,7 +278,7 @@ const selectMode = (mode: EnforcementMode) => {
 }
 
 .detail-item.error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .option-radio {

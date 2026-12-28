@@ -261,7 +261,7 @@ def _inspect_via_config(model_name: str) -> ModelArchitectureInfo | None:
         # Hoisted off the load line deliberately: a nested call there makes bandit warn
         # "nosec encountered, but no failed test" for the inner node, which reads as a dead suppression.
         pin = pinned_revision_kwargs(model_name)
-        cfg = transformers.AutoConfig.from_pretrained(model_name, **pin)  # nosec B615
+        cfg = transformers.AutoConfig.from_pretrained(model_name, **pin)  # nosec B615  # pinned above
         param_count = _count_params_via_skeleton(cfg, transformers, accelerate)
         if param_count is None:
             logger.debug("model_inspector: using formula fallback for %s", model_name)

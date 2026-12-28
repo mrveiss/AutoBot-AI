@@ -39,6 +39,7 @@ from api.schemas_knowledge import FileAssociationType, KnowledgeDecision
 from api.system_health import ComponentHealth, register_health_probe
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.partial_search import PartialSearch
 from chat_history import ChatHistoryManager
 from chat_history.context_overflow import ConversationSummarizer
 from chat_history.message_schema import NOTICE_MESSAGE_TYPES, message_type
@@ -46,7 +47,7 @@ from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from knowledge.ownership_index import drop_ownership_unless_admin
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.search_filters import filter_for_user_id
-from knowledge_factory import get_knowledge_base_async
+from knowledge_factory import resolve_knowledge_base_async
 from services.llm_service import get_llm_service
 from type_defs.common import Metadata
 
@@ -173,10 +174,7 @@ class ChatKnowledgeManager:
 
     async def _resolve_kb(self):
         """Return the canonical KnowledgeBase (an injected one wins); raise while it is unavailable."""
-        kb = self.knowledge_base or await get_knowledge_base_async()
-        if kb is None:
-            raise RuntimeError("Knowledge base unavailable (init failed or cooling down)")
-        return kb
+        return await resolve_knowledge_base_async(self.knowledge_base)
 
     async def _file_fact(self, content: str, metadata: dict) -> str:
         """The id of the stored fact, or of the one it duplicates; raises when nothing was stored (#19160)."""
@@ -457,8 +455,9 @@ class ChatKnowledgeManager:
         # Issue #13024: canonical search() has no n_results kwarg -- use top_k.
         # Issue #13009: exclude quarantined research facts (#12622).
         kb = await self._resolve_kb()
-        kb_results = await kb.search(query, top_k=QueryDefaults.DEFAULT_TOP_K, filters=RESEARCH_QUARANTINE_FILTER)
-        kb_results = await filter_for_user_id(kb_results, kb, user_id)  # #16665
+        partial = PartialSearch()  # #22373: temporary knowledge is searched even when this leg fails
+        search = kb.search(query, top_k=QueryDefaults.DEFAULT_TOP_K, filters=RESEARCH_QUARANTINE_FILTER)
+        kb_results = await filter_for_user_id(await partial.leg(search), kb, user_id)  # #16665
 
         for result in kb_results:
             # Filter by chat if specified
@@ -495,7 +494,7 @@ class ChatKnowledgeManager:
         # Sort by score
         results.sort(key=lambda x: x.get("score", 0), reverse=True)
 
-        return results[:20]  # Limit to top 20 results
+        return partial.settle(results[:20])  # Limit to top 20 results
 
 
 @register_health_probe("chat_knowledge")

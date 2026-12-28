@@ -188,22 +188,22 @@ async function handleCancelJob(jobId: string): Promise<void> {
 
 function getStatusBadge(status: string): string {
   const map: Record<string, string> = {
-    pending: 'bg-autobot-bg-tertiary text-autobot-text-secondary',
+    pending: 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg',
     running: 'bg-autobot-pill-info-bg text-autobot-text-primary',
     completed: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg',
     failed: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
     cancelled: 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg',
   }
-  return map[status] || 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+  return map[status] || 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
 }
 
 function getSeverityBadge(severity: string): string {
   const map: Record<string, string> = {
     security: 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg',
     critical: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
-    standard: 'bg-autobot-bg-tertiary text-autobot-text-secondary',
+    standard: 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg',
   }
-  return map[severity] || 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+  return map[severity] || 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
 }
 
 // Watch for running jobs to start polling

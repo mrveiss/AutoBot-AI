@@ -246,7 +246,7 @@ onMounted(() => {
   background-color: rgba(239, 68, 68, 0.1);
   border: 1px solid rgba(239, 68, 68, 0.3);
   border-radius: var(--radius-md);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .error-banner svg {

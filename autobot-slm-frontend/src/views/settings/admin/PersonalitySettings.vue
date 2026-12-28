@@ -275,7 +275,7 @@ onMounted(async () => {
           >{{ $t('settings.admin.personalitySettings.active') }}</span>
           <span
             v-if="p.is_system"
-            class="px-1.5 py-0.5 rounded-sm text-xs bg-autobot-bg-tertiary text-autobot-text-tertiary"
+            class="px-1.5 py-0.5 rounded-sm text-xs bg-autobot-pill-idle-bg text-autobot-pill-idle-fg"
           >{{ $t('settings.admin.personalitySettings.system') }}</span>
         </li>
       </ul>

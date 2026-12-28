@@ -29,7 +29,7 @@ predicate itself is never forked per shape.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Awaitable, Iterable, Mapping
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Callable, List
@@ -303,4 +303,39 @@ def servable_response(response: Any, keep: Callable[[Any], bool] = is_servable_u
     _reduced(out, "unclustered_count", dropped)
     if isinstance(out.get("clusters"), list):
         out["clusters"] = [_servable_cluster(c, keep) for c in out["clusters"]]
+    return out
+
+
+def _list_of(holder: Any, key: str) -> list:
+    """The list *holder* carries under *key*, or an empty one."""
+    found = holder.get(key) if isinstance(holder, dict) else None
+    return found if isinstance(found, list) else []
+
+
+def _counted_group(cluster: dict) -> dict:
+    """*cluster* with its count and average score taken from the hits it still holds."""
+    hits = cluster["results"]
+    out = {**cluster, "result_count": len(hits)}
+    if "avg_score" in cluster:
+        out["avg_score"] = sum(hit.get("score") or 0 for hit in hits) / len(hits)
+    return out
+
+
+async def readable_answer(answer: dict, read: Callable[[list], Awaitable[list]]) -> dict:
+    """A KB search answer holding only the hits *read* returns: grouped ones follow the plain list (#16654).
+
+    *read* is asked once, for every hit of the answer. Counts and averages are taken from the hits that are
+    left, so ``total_count`` counts this answer's hits; a group left empty is removed.
+    """
+    groups = [c for c in _list_of(answer, "clusters") if _list_of(c, "results")]
+    hits = [*_list_of(answer, "results"), *(hit for c in groups for hit in c["results"])]
+    kept = {id(hit) for hit in await read(hits)}
+    out = servable_response({**answer, "results": _list_of(answer, "results")}, lambda hit: id(hit) in kept)
+    if "clusters" in answer:
+        out["clusters"] = [_counted_group(c) for c in _list_of(out, "clusters") if _list_of(c, "results")]
+    if "unclustered_count" in answer:
+        out["unclustered_count"] = len(out["results"])
+    if "total_count" in answer:
+        out["total_count"] = len(out["results"]) + sum(len(c["results"]) for c in _list_of(out, "clusters"))
+    out["total_results"] = len(out["results"])
     return out

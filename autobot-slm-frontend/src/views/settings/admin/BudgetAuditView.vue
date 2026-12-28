@@ -170,7 +170,7 @@ onMounted(() => {
             </td>
             <td class="px-4 py-3">
               <span
-                class="px-2 py-0.5 rounded-full text-xs font-medium bg-autobot-bg-tertiary text-autobot-text-secondary"
+                class="px-2 py-0.5 rounded-full text-xs font-medium bg-autobot-pill-idle-bg text-autobot-pill-idle-fg"
               >
                 {{ policy.scope }}
               </span>
@@ -192,7 +192,7 @@ onMounted(() => {
             <td class="px-4 py-3">
               <span
                 v-if="!policy.enabled"
-                class="px-2 py-0.5 rounded-full text-xs font-medium bg-autobot-bg-tertiary text-autobot-text-tertiary"
+                class="px-2 py-0.5 rounded-full text-xs font-medium bg-autobot-pill-idle-bg text-autobot-pill-idle-fg"
               >
                 {{ $t('budgetAudit.disabled') }}
               </span>

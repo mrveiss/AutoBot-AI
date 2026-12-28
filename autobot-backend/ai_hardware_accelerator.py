@@ -25,6 +25,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError, load_verified
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.ssot_constants import QueryDefaults
 from config import config_manager as cfg
@@ -35,7 +36,7 @@ from constants.threshold_constants import (
     TimingConstants,
 )
 from knowledge.search import map_kb_result_to_dict  # Issue #10740 shared mapper
-from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available
+from llm_shared.torch_loader import LazyAttr, build_or_none, cuda_available, lazy_torch, modules_available
 from services.npu_worker_routing import npu_worker_urls, post_inference_with_failover
 
 if TYPE_CHECKING:
@@ -313,11 +314,11 @@ class AIHardwareAccelerator:
 
     async def _check_gpu_availability(self):
         """Check GPU availability (Issue #315 - refactored to reduce nesting)."""
-        torch = _get_torch()
+        torch = await asyncio.to_thread(build_or_none, _get_torch)  # #15742: the first import takes seconds
 
         self.device_status[HardwareDevice.GPU]["last_check"] = datetime.now(tz=timezone.utc)
 
-        if not torch.cuda.is_available() or torch.cuda.device_count() == 0:
+        if torch is None or not await asyncio.to_thread(cuda_available):
             self.device_status[HardwareDevice.GPU]["available"] = False
             return
 
@@ -608,8 +609,8 @@ class AIHardwareAccelerator:
             lambda revision: CLIPModel.from_pretrained(
                 "openai/clip-vit-base-patch32",
                 revision=revision,
-                torch_dtype=(torch.float16 if torch.cuda.is_available() else torch.float32),
-            ).to(device),
+                torch_dtype=torch.float32,  # halved after loading: this sets the default of the whole process
+            ).to(device, torch.float16 if torch.cuda.is_available() else torch.float32),
         )
         clip_model.eval()
         self.clip_processor = clip_processor
@@ -625,8 +626,8 @@ class AIHardwareAccelerator:
             lambda revision: Wav2Vec2Model.from_pretrained(
                 "facebook/wav2vec2-base-960h",
                 revision=revision,
-                torch_dtype=(torch.float16 if torch.cuda.is_available() else torch.float32),
-            ).to(device),
+                torch_dtype=torch.float32,  # halved after loading: this sets the default of the whole process
+            ).to(device, torch.float16 if torch.cuda.is_available() else torch.float32),
         )
         wav2vec_model.eval()
         self.wav2vec_processor = wav2vec_processor
@@ -648,7 +649,7 @@ class AIHardwareAccelerator:
         )
 
     async def _initialize_multimodal_models(self):
-        """Initialize multi-modal models for embeddings."""
+        """Load the multi-modal models in a thread: on the loop, every query waiting meanwhile timed out (#15742)."""
         torch = _get_torch()
 
         if not MULTIMODAL_MODELS_AVAILABLE:
@@ -659,9 +660,9 @@ class AIHardwareAccelerator:
         logger.info("Initializing multi-modal models on %s", device)
 
         try:
-            self._initialize_clip_model(device)
-            self._initialize_wav2vec_model(device)
-            self._initialize_projection_matrices(device)
+            await asyncio.to_thread(self._initialize_clip_model, device)
+            await asyncio.to_thread(self._initialize_wav2vec_model, device)
+            await asyncio.to_thread(self._initialize_projection_matrices, device)
             logger.info("Multi-modal models initialized successfully")
         except ModelIntegrityError as e:
             # #17124: a tampered cached model -- load_verified() never returned, so the
@@ -830,7 +831,7 @@ class AIHardwareAccelerator:
             }
         except Exception as exc:
             logger.error("GPU semantic search failed: %s", exc)
-            return _EMPTY
+            return {**_EMPTY, "error": "Knowledge search failed"}
 
     async def _process_on_cpu(self, task: ProcessingTask) -> Dict[str, Any]:
         """Process task on CPU (fallback)."""
@@ -914,23 +915,22 @@ class AIHardwareAccelerator:
         return recommendations
 
 
-# Global instance (thread-safe)
-import asyncio as _asyncio_lock
-
+# Global instance, built once: a caller that is cancelled leaves the build running for the next one (#15742).
 _ai_accelerator = None
-_ai_accelerator_lock = _asyncio_lock.Lock()
+_ai_accelerator_build: SingleFlight[str, AIHardwareAccelerator] = SingleFlight()
+
+
+async def _build_ai_accelerator() -> AIHardwareAccelerator:
+    global _ai_accelerator
+    accelerator = AIHardwareAccelerator()
+    await accelerator.initialize()
+    _ai_accelerator = accelerator  # only now: a caller meanwhile waits, it never gets half the models
+    return accelerator
 
 
 async def get_ai_accelerator() -> AIHardwareAccelerator:
-    """Get the global AI hardware accelerator instance (thread-safe)."""
-    global _ai_accelerator
-    if _ai_accelerator is None:
-        async with _ai_accelerator_lock:
-            # Double-check after acquiring lock
-            if _ai_accelerator is None:
-                _ai_accelerator = AIHardwareAccelerator()
-                await _ai_accelerator.initialize()
-    return _ai_accelerator
+    """Get the global AI hardware accelerator instance; a failed build is tried again by the next caller."""
+    return _ai_accelerator or await _ai_accelerator_build.run("accelerator", _build_ai_accelerator)
 
 
 # Convenience functions for common tasks

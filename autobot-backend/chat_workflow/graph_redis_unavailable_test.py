@@ -27,7 +27,6 @@ _STUBS: dict = {
     "langchain_core": types.ModuleType("langchain_core"),
     "langchain_core.messages": types.ModuleType("langchain_core.messages"),
     "langchain_core.runnables": types.ModuleType("langchain_core.runnables"),
-    "xxhash": types.ModuleType("xxhash"),
     "redis": types.ModuleType("redis"),
     "redis.asyncio": types.ModuleType("redis.asyncio"),
     "langgraph": types.ModuleType("langgraph"),

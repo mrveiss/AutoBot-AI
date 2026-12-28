@@ -244,7 +244,7 @@ function getStatusColor(status: string): string {
     case 'running':
       return 'text-autobot-text-link bg-autobot-pill-info-bg'
     case 'cancelled':
-      return 'text-autobot-text-secondary bg-autobot-bg-tertiary'
+      return 'text-autobot-pill-idle-fg bg-autobot-pill-idle-bg'
     default:
       return 'text-autobot-warning bg-autobot-pill-warn-bg'
   }
@@ -334,7 +334,7 @@ function getStatusColor(status: string): string {
                       <span
                         v-for="host in playbook.target_hosts"
                         :key="host"
-                        class="px-2 py-0.5 text-xs bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm"
+                        class="px-2 py-0.5 text-xs bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm"
                       >
                         {{ host }}
                       </span>

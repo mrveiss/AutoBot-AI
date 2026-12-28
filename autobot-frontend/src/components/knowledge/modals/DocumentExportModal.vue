@@ -291,7 +291,7 @@ watch(() => props.modelValue, (isOpen) => {
 
 .alert-error {
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   border: 1px solid var(--color-error-border);
 }
 

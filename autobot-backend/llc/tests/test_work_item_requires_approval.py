@@ -62,9 +62,7 @@ class TestUpdate:
         item = MagicMock()
         with patch.object(service, "get", new=AsyncMock(return_value=item)):
             result = await service.update(
-                mock_session,
-                str(uuid.uuid4()),
-                requires_approval_before=["publishing"],
+                mock_session, str(uuid.uuid4()), requires_approval_before=["publishing"], company_id=str(uuid.uuid4())
             )
         assert result is item
         assert item.requires_approval_before == ["publishing"]
@@ -122,13 +120,16 @@ class TestApprovalCategoryValidation:
                     mock_session,
                     str(uuid.uuid4()),
                     requires_approval_before=["not_a_category"],
+                    company_id=str(uuid.uuid4()),
                 )
 
     async def test_update_accepts_valid_categories(self, service, mock_session):
         item = MagicMock()
         item.requires_approval_before = []
         with patch.object(service, "get", new=AsyncMock(return_value=item)):
-            await service.update(mock_session, str(uuid.uuid4()), requires_approval_before=["publishing"])
+            await service.update(
+                mock_session, str(uuid.uuid4()), requires_approval_before=["publishing"], company_id=str(uuid.uuid4())
+            )
         assert item.requires_approval_before == ["publishing"]
 
     async def test_update_exempts_preexisting_legacy_value(self, service, mock_session):
@@ -141,6 +142,7 @@ class TestApprovalCategoryValidation:
                 mock_session,
                 str(uuid.uuid4()),
                 requires_approval_before=["legacy_freetext", "pushing commits"],
+                company_id=str(uuid.uuid4()),
             )
             assert item.requires_approval_before == ["legacy_freetext", "pushing commits"]
             with pytest.raises(ValueError):
@@ -148,4 +150,5 @@ class TestApprovalCategoryValidation:
                     mock_session,
                     str(uuid.uuid4()),
                     requires_approval_before=["legacy_freetext", "brand_new_typo"],
+                    company_id=str(uuid.uuid4()),
                 )

@@ -6,6 +6,7 @@ repo = "AutoBot-AI"
 header = """
 # Changelog\n
 All notable changes to this project will be documented in this file.\n
+Generated from the commit history at each release: do not edit it. Release notes are written as fragments in `changelog/unreleased/`.\n
 """
 body = """
 {%- macro remote_url() -%}

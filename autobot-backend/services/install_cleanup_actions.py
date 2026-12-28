@@ -26,8 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from autobot_shared.ssot_config import config
-from models.approval import ApprovalComment
-from services.approval_execution import register_post_approval_action
+from services.approval_execution import add_system_comment, register_post_approval_action
 from services.approval_four_eyes import is_self_approval  # the one four-eyes rule (#19997, #20030)
 from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
 from services.audit.taxonomy import AuditAction
@@ -189,18 +188,13 @@ async def _audit(
     )
 
 
-async def _record(approval: "Approval", session: "AsyncSession", body: str) -> None:
-    session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
-    await session.commit()
-
-
 _AUDIT = AuditAction.CLEANUP_ENV_COPIES
 
 
 async def _stop_without_removal(approval: "Approval", session: "AsyncSession", reason: str, own: bool) -> None:
     """A refused run removes nothing: record why, then raise so the approval shows the failure."""
     await _audit(approval, _AUDIT, "denied", reason=reason, self_approval=own)
-    await _record(approval, session, f"Nothing removed: {reason}.")
+    await add_system_comment(approval, session, f"Nothing removed: {reason}.")
     raise ValueError(reason)
 
 
@@ -214,7 +208,7 @@ async def _record_intent(approval: "Approval", session: "AsyncSession", names: l
     )
     if attempt is not None:
         return attempt
-    await _record(approval, session, "Nothing removed: the audit entry could not be written.")
+    await add_system_comment(approval, session, "Nothing removed: the audit entry could not be written.")
     raise ValueError("the audit entry could not be written, so nothing was removed")
 
 
@@ -237,9 +231,13 @@ async def _finish_removal(
     names = attempt.metadata["details"]["paths"]
     suffix = " (self-approved by the only admin)." if attempt.metadata["details"]["self_approval"] else "."
     already = f" {len(gone)} were already gone: {', '.join(gone)}." if gone else ""
-    await _record(approval, session, f"Removed {removed} .env.*~ copies: {', '.join(names)}{suffix}{already}")
+    await add_system_comment(
+        approval, session, f"Removed {removed} .env.*~ copies: {', '.join(names)}{suffix}{already}"
+    )
     if not written:
-        await _record(approval, session, "The removal happened but its completion audit entry could not be written.")
+        await add_system_comment(
+            approval, session, "The removal happened but its completion audit entry could not be written."
+        )
         raise ValueError("the completion audit entry could not be written, though the copies were removed")
 
 
@@ -254,7 +252,7 @@ async def execute_env_copies_cleanup(approval: "Approval", session: "AsyncSessio
         await _stop_without_removal(approval, session, plan.refused, own)
     if not plan.targets:
         await _audit(approval, _AUDIT, "success", removed=0, self_approval=own)
-        await _record(approval, session, "Nothing to remove: no .env.*~ copies found.")
+        await add_system_comment(approval, session, "Nothing to remove: no .env.*~ copies found.")
         return
     names = [str(p.relative_to(root)) for p in plan.targets]
     attempt = await _record_intent(approval, session, names, own)

@@ -369,7 +369,7 @@ def _inner_run(tmp_path, body, *extra_args):
     make_repo(tree.parent)
     (tree.parent / "conftest.py").write_text(_INNER_CONFTEST, encoding="utf-8")
     (tree.parent / "test_inner.py").write_text(body, encoding="utf-8")
-    return subprocess.run(  # nosec B603 -- fixed argv, throwaway project in tmp_path
+    return subprocess.run(  # nosec B603  # fixed argv, throwaway project in tmp_path
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", str(tree.parent), *extra_args],
         cwd=tree.parent, env=env, capture_output=True, text=True, timeout=120, check=False,
     )  # fmt: skip

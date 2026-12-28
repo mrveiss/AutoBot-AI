@@ -779,7 +779,7 @@ onMounted(loadAll)
 
 .modal-error {
   font-size: 0.825rem;
-  color: var(--color-error);
+  color: var(--alert-text);
   padding: 0.5rem 0.75rem;
   background: var(--color-error-bg);
   border-radius: 0.375rem;

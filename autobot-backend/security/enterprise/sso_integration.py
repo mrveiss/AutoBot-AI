@@ -21,14 +21,12 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.hazmat.primitives.serialization import (
-    load_pem_private_key,
-    load_pem_public_key,
-)
+from cryptography.hazmat.primitives.serialization import load_pem_private_key, load_pem_public_key
 
 from autobot_shared.config_file_loading import load_config_file
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure, oauth_error_code
 from autobot_shared.time_utils import now_utc, parse_utc_iso, utc_timestamp
 from constants.path_constants import PATH
 
@@ -468,7 +466,7 @@ class SSOIntegrationFramework:
             }
 
         except Exception as e:
-            logger.error("SAML auth initiation failed: %s", e)
+            logger.error("SAML auth initiation failed: %s", describe_failure(e))
             return {"error": "Failed to initiate SAML authentication"}
 
     async def _initiate_oauth_auth(self, provider: SSOProviderConfig, redirect_uri: str, state: str | None) -> Dict:
@@ -504,7 +502,7 @@ class SSOIntegrationFramework:
             return {"auth_url": auth_url, "state": auth_state, "method": "redirect"}
 
         except Exception as e:
-            logger.error("OAuth auth initiation failed: %s", e)
+            logger.error("OAuth auth initiation failed: %s", describe_failure(e))
             return {"error": "Failed to initiate OAuth authentication"}
 
     async def handle_sso_callback(self, provider_id: str, callback_data: Dict) -> Dict:
@@ -594,7 +592,7 @@ class SSOIntegrationFramework:
                 return {"error": "Failed to get user information"}
 
         except Exception as e:
-            logger.error("OAuth callback failed: %s", e)
+            logger.error("OAuth callback failed: %s", describe_failure(e))
             return {"error": "OAuth authentication failed"}
 
     async def _exchange_oauth_code(self, provider: SSOProviderConfig, code: str, redirect_uri: str) -> Dict:
@@ -619,12 +617,12 @@ class SSOIntegrationFramework:
                 if response.status == 200:
                     return await response.json()
                 else:
-                    error_text = await response.text()
-                    logger.error("Token exchange failed: %s - %s", response.status, error_text)
+                    answer = await response.text()  # not for the log: it may quote what was sent
+                    logger.error("Token exchange failed: %s %s", response.status, oauth_error_code(answer))
                     return {"error": "Token exchange failed"}
 
         except Exception as e:
-            logger.error("OAuth code exchange failed: %s", e)
+            logger.error("OAuth code exchange failed: %s", describe_failure(e))
             return {"error": "Token exchange failed"}
 
     async def _get_oauth_user_info(self, provider: SSOProviderConfig, access_token: str) -> Dict | None:
@@ -641,7 +639,7 @@ class SSOIntegrationFramework:
                     return None
 
         except Exception as e:
-            logger.error("OAuth user info failed: %s", e)
+            logger.error("OAuth user info failed: %s", describe_failure(e))
             return None
 
     def _parse_saml_assertion(self, saml_response: str, provider: SSOProviderConfig) -> Dict | None:
@@ -818,7 +816,7 @@ class SSOIntegrationFramework:
                 return {"error": "Invalid credentials"}
 
         except Exception as e:
-            logger.error("LDAP authentication failed: %s", e)
+            logger.error("LDAP authentication failed: %s", describe_failure(e))
             return {"error": "LDAP authentication failed"}
 
     def list_providers(self, enabled_only: bool = False) -> List[SSOProviderConfig]:

@@ -27,8 +27,13 @@ from typing import TYPE_CHECKING
 
 from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.logging_manager import get_logger
-from models.approval import ApprovalComment, ApprovalStatus
-from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
+from models.approval import ApprovalStatus
+from services.approval_execution import (
+    ActionRefused,
+    add_system_comment,
+    register_post_approval_action,
+    verified_decider,
+)
 from services.approval_four_eyes import is_self_approval
 from services.audit.outcome import (
     FAILED,
@@ -83,11 +88,6 @@ def _details(report: PurgeReport, approval_id: str, approver: str, self_approval
         "swept": report.swept,
         "rotation": "manual, not performed",
     }
-
-
-async def _comment(session: "AsyncSession", approval: "Approval", body: str) -> None:
-    session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
-    await session.commit()
 
 
 def _require_approved(approval: "Approval") -> str:
@@ -169,7 +169,7 @@ async def execute_log_env_override_purge(approval: "Approval", session: "AsyncSe
     ok = not report.failed
     outcome, failure = (SUCCESS, None) if ok else (FAILED, "partial")
     await _record_outcome(attempt, outcome, failure, _details(report, approval_id, approver, self_approval))
-    await _comment(session, approval, _summary(report, self_approval))
+    await add_system_comment(approval, session, _summary(report, self_approval))
     if not ok:
         raise RuntimeError("some log files could not be purged; see the approval comment")
 
