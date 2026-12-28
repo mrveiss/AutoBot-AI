@@ -41,7 +41,36 @@ def _load(name: str, path: Path):
 
 
 _auth_mod = _load("_redis_cli_auth_23853", _SLM / "services" / "redis_cli_auth.py")
-_mod = _load("_nodes_redis_cli_23853", _SLM / "api" / "nodes_redis_cli.py")
+
+
+def _load_route():
+    """The route module, built while stand-ins hold the names of the modules it takes its helpers from.
+
+    Importing them for real builds every route of ``api/services.py`` too, and at collection another test's mock may
+    stand in for ``models.schemas``: no route can be built from that. The entries are put back as they were, and no
+    others, so a shared module that is first imported here stays the one copy.
+    """
+    stand_ins = {
+        "api.nodes_execution": {"_audit_execute_event": AsyncMock()},
+        "api.services": {"_get_node_or_404": AsyncMock()},
+        "models.database": {"EventSeverity": MagicMock(name="EventSeverity"), "Node": SimpleNamespace},
+        "services.auth": {"require_permission": lambda _permission: lambda: None},
+        "services.database": {"get_db": lambda: None},
+        "services.redis_cli_auth": {"redis_cli_auth": _auth_mod.redis_cli_auth},
+    }
+    before = {name: sys.modules.get(name) for name in stand_ins}
+    try:
+        sys.modules.update({name: SimpleNamespace(**names) for name, names in stand_ins.items()})
+        return _load("_nodes_redis_cli_23853", _SLM / "api" / "nodes_redis_cli.py")
+    finally:
+        for name, module in before.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+
+
+_mod = _load_route()
 
 
 @pytest.fixture
