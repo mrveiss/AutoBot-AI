@@ -18,6 +18,7 @@ import pytest
 
 from autobot_shared import leader_lease
 from autobot_shared.eventually import eventually
+from autobot_shared.logging_once import reset_log_once
 from backup import daily_run
 
 _DONE = {"status": "success", "facts_count": 3}
@@ -243,11 +244,17 @@ async def test_a_record_that_names_no_moment_does_not_stop_the_backup(redis, rec
 
 @pytest.mark.parametrize("record", _UNREADABLE)
 async def test_an_unreadable_record_counts_as_none_and_is_reported_once(redis, monkeypatch, record) -> None:
-    warned = MagicMock()
-    monkeypatch.setattr(daily_run, "logger", warned)
-    monkeypatch.setattr(daily_run, "_unreadable_reported", False)
+    logged = MagicMock()
+    monkeypatch.setattr(daily_run.logger, "log", logged)
+    reset_log_once(daily_run.logger)
     await redis.set(daily_run.LAST_RUN_KEY, record)
 
     assert [await daily_run.read_last_run() for _ in range(3)] == [{}, {}, {}]
 
-    warned.warning.assert_called_once()
+    logged.assert_called_once()
+
+    await redis.delete(daily_run.LAST_RUN_KEY)
+    await daily_run.read_last_run()
+    await redis.set(daily_run.LAST_RUN_KEY, record)
+    await daily_run.read_last_run()
+    assert logged.call_count == 2, "a record that was readable in between is reported again"

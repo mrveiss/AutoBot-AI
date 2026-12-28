@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict
 
 from autobot_shared.leader_lease import LeaderLease
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once, rearm_once
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 
@@ -26,6 +28,7 @@ logger = get_logger(__name__)
 LEASE_KEY = "knowledge:backup:leader"
 LAST_RUN_KEY = "knowledge:backup:last_run"
 _DATABASE = "knowledge"
+_UNREADABLE = "last-run-unreadable"
 
 Backup = Callable[[], Awaitable[Dict[str, Any]]]
 
@@ -37,25 +40,22 @@ async def _redis() -> Any:
     return redis
 
 
-_unreadable_reported = False
-
-
 async def read_last_run() -> Dict[str, Any]:
     """``due``, ``at`` and ``result`` of the last daily backup of any worker; empty before the first one.
 
     A record that cannot be read counts as none, so that the next nightly backup replaces it.
     """
-    global _unreadable_reported
     raw = await (await _redis()).get(LAST_RUN_KEY)
     try:
         record = json.loads(decode_redis_value(raw)) if raw else {}
     except ValueError:
         record = None
-    unreadable = not isinstance(record, dict)
-    if unreadable and not _unreadable_reported:  # once, not each time a waiting worker looks
-        logger.warning("The record of the last knowledge backup cannot be read, so it counts as none")
-    _unreadable_reported = unreadable
-    return {} if unreadable else record
+    if not isinstance(record, dict):  # reported once, not each time a waiting worker looks
+        message = "The record of the last knowledge backup cannot be read, so it counts as none"
+        log_once(logger, logging.WARNING, _UNREADABLE, message)
+        return {}
+    rearm_once(logger.name, _UNREADABLE)
+    return record
 
 
 def _covers(last_run: Dict[str, Any], due: datetime) -> bool:
