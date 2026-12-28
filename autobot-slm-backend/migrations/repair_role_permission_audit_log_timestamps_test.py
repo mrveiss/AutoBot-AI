@@ -29,7 +29,7 @@ class _UserDatabase:
         self.changes: list[str] = []
         self._rows: list[tuple] = []
 
-    def execute(self, sql: str, params: tuple = ()) -> None:
+    def answer(self, sql: str, params: tuple = ()) -> None:
         if "information_schema.tables" in sql:
             self._rows = [(params[0] in self.tables,)]
         elif "information_schema.columns" in sql:
@@ -39,11 +39,8 @@ class _UserDatabase:
             table, column = re.match(r"ALTER TABLE (\w+) ADD COLUMN (\w+) ", sql).groups()
             self.tables[table].add(column)
 
-    def fetchone(self) -> tuple:
-        return self._rows[0]
-
-    def fetchall(self) -> list[tuple]:
-        return self._rows
+    def cursor(self) -> MagicMock:
+        return MagicMock(execute=self.answer, fetchone=lambda: self._rows[0], fetchall=lambda: self._rows)
 
 
 @pytest.fixture
@@ -58,7 +55,7 @@ def run(monkeypatch):
         monkeypatch.setattr(runner, "mark_migration_applied", lambda _conn, name: applied.append(name))
         monkeypatch.setattr(runner, "get_user_management_db_url", lambda: "the user database")
         monkeypatch.setattr(
-            timestamps, "get_connection", lambda url: opened.append(url) or MagicMock(cursor=lambda: database)
+            timestamps, "get_connection", lambda url: opened.append(url) or MagicMock(cursor=database.cursor)
         )
         before = len(applied)
         assert all(success for _name, success, _message in runner.run_all_migrations("the main database"))

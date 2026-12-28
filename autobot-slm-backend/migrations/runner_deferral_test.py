@@ -246,12 +246,14 @@ def test_a_mid_run_exception_is_always_recorded():
 # A migration that looks for its table by hand says so too (#14654).
 # --------------------------------------------------------------------------
 
-#: ``(migration, table)`` whose absence means the work is done, each with the reason.
-_NOTHING_LEFT_TO_DO = {
+#: ``(migration, table)`` whose absence is recorded as applied on purpose, each with the reason.
+_NOT_TRIED_AGAIN = {
     (
         "consolidate_slm_users_to_uuid",
         "slm_users",
     ): "the table it empties and removes; without it there is no row to move",
+    ("consolidate_slm_users_to_uuid", "users"): "a later start would bring back old accounts with their passwords and "
+    "drop the old table; a person decides that (#17038, #14654)",
 }
 
 
@@ -263,7 +265,11 @@ def _calls(node) -> set[str]:
 
 
 def _gives_up(name: str, source: str) -> list[tuple[str, bool]]:
-    """``(table, defers)`` for each place where *source* finds a table missing and returns."""
+    """``(table, defers)`` for each place where *source* finds a table missing and returns.
+
+    It reads the form that the migrations here use, ``if not table_exists(...):``. ``is False`` is not seen, nor is a
+    loop that goes on with the next table.
+    """
     import ast
 
     found = []
@@ -274,8 +280,8 @@ def _gives_up(name: str, source: str) -> list[tuple[str, bool]]:
         if not (isinstance(branch.test.op, ast.Not) and _calls(branch.test) & {"table_exists", "_table_exists"}):
             continue
         tables = [n.value for n in ast.walk(branch.test) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
-        if any(isinstance(node, ast.Return) for node in branch.body) and (name, tables[0]) not in _NOTHING_LEFT_TO_DO:
-            found.append((", ".join(tables), "defer" in _calls(branch)))
+        if any(isinstance(node, ast.Return) for node in branch.body) and (name, tables[0]) not in _NOT_TRIED_AGAIN:
+            found.append((", ".join(tables), any("defer" in _calls(node) for node in branch.body)))
     return found
 
 
@@ -301,3 +307,5 @@ def test_control_the_search_tells_the_two_kinds_apart():
     source = "def migrate(url):\n    if not table_exists(cur, 'nodes'):\n        {}log()\n        return\n"
     assert _gives_up("x", source.format("")) == [("nodes", False)]
     assert _gives_up("x", source.format("defer('nodes'); ")) == [("nodes", True)]
+    elsewhere = source.format("") + "    else:\n        defer('nodes')\n"
+    assert _gives_up("x", elsewhere) == [("nodes", False)]
