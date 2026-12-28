@@ -15,6 +15,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from llc.tests._own_item_get import own_item_get
+
 _FIXED_USER_ID = uuid.UUID("55555555-5555-5555-5555-555555555555")
 
 
@@ -61,7 +63,7 @@ def _make_app(session_item=None, suggester_result=None, caller_org_id=None):
     app.dependency_overrides[require_org_context] = _fake_tenant
 
     # Patch WorkItemService.get
-    svc_get = AsyncMock(return_value=session_item)
+    svc_get = own_item_get(session_item)
     patch("llc.services.work_item_service.WorkItemService.get", new=svc_get).start()
 
     # Patch AcSuggester.suggest

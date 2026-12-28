@@ -559,8 +559,8 @@ install_middleware(app, cors_origins=settings.cors_origins)  # the whole stack, 
 # file keeps that inventory. The same check now also covers routes added
 # directly with `@app.<verb>(...)` or `app.add_api_route(...)` instead of a
 # router (#14363), and resolves a simple module-level alias of `app` before
-# deciding what a mount's receiver is (#14366) — both used to slip past
-# entirely because the check only ever looked for `app.include_router(...)`.
+# deciding what a mount's receiver is (#14366). A sub-application (`app.mount`)
+# is never gated from here, so it always needs a line of its own (#14415).
 
 # Service-management gate (#10198, epic #10193): all other routers require
 # Permission.SERVICE_MANAGEMENT.  #20631: the SLM is admin only, so the operator role, which

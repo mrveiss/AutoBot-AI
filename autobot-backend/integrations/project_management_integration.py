@@ -22,6 +22,7 @@ import aiohttp
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from integrations.base import (
     BaseIntegration,
     IntegrationAction,
@@ -481,8 +482,7 @@ class TrelloIntegration(BaseIntegration):
         data: Dict[str, Any] | None = None,
     ) -> Dict[str, Any]:
         """Make authenticated request to Trello API."""
-        base_url = self.config.base_url or "https://api.trello.com/1"
-        url = f"{base_url}{endpoint}"
+        url = (self.config.base_url or "https://api.trello.com/1") + endpoint
 
         params = {
             "key": self.config.api_key,
@@ -505,8 +505,8 @@ class TrelloIntegration(BaseIntegration):
                 body = await resp.json()
                 return {"status_code": resp.status, "body": body}
         except aiohttp.ClientError as exc:
-            self.logger.warning("Trello request to %s failed: %s", url, exc)
-            return {"status_code": 0, "error": str(exc)}
+            self.logger.warning("Trello request to %s failed: %s", url, describe_failure(exc))  # never its text
+            return {"status_code": 0, "error": type(exc).__name__}
 
 
 # =============================================================================

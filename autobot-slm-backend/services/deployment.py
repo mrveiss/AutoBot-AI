@@ -23,13 +23,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.async_compat import retain_until_done
+from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.security.redaction import redact_content, redact_text
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from config import settings
 from models.database import Deployment, DeploymentStatus, Node, NodeStatus
 from models.schemas import DeploymentCreate, DeploymentResponse
 from services.ansible_utils import _find_ansible_playbook as _resolve_ansible_playbook
-from services.ansible_utils import ansible_config_env, ansible_run_failure, bare_inventory_args
+from services.ansible_utils import ansible_config_env, bare_inventory_args, failure_log_text, require_run_success
 from services.code_tree_lock import reader_argv
 from services.encryption import decrypt_data
 from services.node_ssh_password import propose_password_deletion
@@ -245,9 +247,7 @@ class DeploymentService:
                         ssh_password = decrypt_data(encrypted_password)
                     except Exception as e:
                         logger.error(
-                            "Failed to decrypt SSH password for node %s: %s",
-                            node.node_id,
-                            e,
+                            "Failed to decrypt SSH password for node %s: %s", node.node_id, describe_failure(e)
                         )
                         raise RuntimeError("Failed to decrypt stored credentials")
                 else:
@@ -310,10 +310,10 @@ class DeploymentService:
 
             except Exception as e:
                 deployment.status = DeploymentStatus.FAILED.value
-                deployment.error = str(e)
+                deployment.error = redact_text(redact_content(str(e)))
                 deployment.completed_at = datetime.now(timezone.utc)
                 await db.commit()
-                logger.error("Deployment failed: %s - %s", deployment_id, e)
+                logger.error("Deployment failed: %s - %s", deployment_id, failure_log_text(e))
 
     def _find_ansible_playbook(self) -> str:
         """Find the ansible-playbook executable with system PATH.
@@ -438,7 +438,7 @@ class DeploymentService:
             try:
                 return decrypt_data(encrypted_password)
             except Exception as e:
-                logger.error("Failed to decrypt SSH password for node %s: %s", node.node_id, e)
+                logger.error("Failed to decrypt SSH password for node %s: %s", node.node_id, describe_failure(e))
                 raise RuntimeError("Failed to decrypt stored credentials")
         else:
             # Legacy plaintext password (migration path)
@@ -521,7 +521,7 @@ class DeploymentService:
             return True, f"Agent deployed successfully. Output:\n{output}"
 
         except Exception as e:
-            logger.error("Enrollment failed for node %s: %s", node_id, e)
+            logger.error("Enrollment failed for node %s: %s", node_id, failure_log_text(e))
             node.status = NodeStatus.ERROR.value
             await db.commit()
             return False, "Node enrollment failed"
@@ -599,8 +599,7 @@ class DeploymentService:
             env=self._get_ansible_environment(),
         )
         output = (await process.communicate())[0].decode("utf-8", errors="replace")
-        if problem := ansible_run_failure(output, host, process.returncode):
-            raise RuntimeError(f"{failure}:\n{problem}")
+        require_run_success(output, host, process.returncode, failure)
         return output
 
     async def _execute_enrollment_playbook(

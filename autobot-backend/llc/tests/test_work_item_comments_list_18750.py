@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.dialects import postgresql
 
+from llc.tests._own_item_get import own_item_get
 from user_management.services import TenantContext
 
 _USER_ID = uuid.UUID("33333333-3333-3333-3333-333333333333")
@@ -73,7 +74,7 @@ class TestListComments:
         org, item_id = str(uuid.uuid4()), str(uuid.uuid4())
         rows = [_comment(org, item_id, "first", 0), _comment(org, item_id, "second", 5)]
         client, session, item = _make_app(org, org, rows)
-        with patch("llc.services.work_item_service.WorkItemService.get", AsyncMock(return_value=item)):
+        with patch("llc.services.work_item_service.WorkItemService.get", own_item_get(item)):
             resp = client.get(f"/work-items/{item_id}/comments")
         assert resp.status_code == 200
         body = resp.json()
@@ -90,7 +91,7 @@ class TestListComments:
     def test_other_companys_item_is_404_and_never_queries_comments(self):
         caller, other = str(uuid.uuid4()), str(uuid.uuid4())
         client, session, item = _make_app(caller, other)
-        with patch("llc.services.work_item_service.WorkItemService.get", AsyncMock(return_value=item)):
+        with patch("llc.services.work_item_service.WorkItemService.get", own_item_get(item)):
             resp = client.get(f"/work-items/{uuid.uuid4()}/comments")
         assert resp.status_code == 404
         session.execute.assert_not_called()
@@ -106,7 +107,7 @@ class TestListComments:
 
         org = str(uuid.uuid4())
         client, _, item = _make_app(org, org)
-        with patch("llc.services.work_item_service.WorkItemService.get", AsyncMock(return_value=item)):
+        with patch("llc.services.work_item_service.WorkItemService.get", own_item_get(item)):
             url = f"/work-items/{uuid.uuid4()}/comments"
             assert client.get(url, params={"limit": COMMENTS_PAGE_MAX + 1}).status_code == 422
             assert client.get(url, params={"limit": 0}).status_code == 422
@@ -117,7 +118,7 @@ class TestPaging:
         org, item_id = str(uuid.uuid4()), str(uuid.uuid4())
         rows = [_comment(org, item_id, f"c{i}", i) for i in range(3)]
         client, session, item = _make_app(org, org, rows)
-        with patch("llc.services.work_item_service.WorkItemService.get", AsyncMock(return_value=item)):
+        with patch("llc.services.work_item_service.WorkItemService.get", own_item_get(item)):
             body = client.get(f"/work-items/{item_id}/comments", params={"limit": 2}).json()
         assert [c["body"] for c in body["comments"]] == ["c0", "c1"]
         assert body["has_more"] is True
@@ -127,7 +128,7 @@ class TestPaging:
         org, item_id = str(uuid.uuid4()), str(uuid.uuid4())
         rows = [_comment(org, item_id, f"c{i}", i) for i in range(2)]
         client, _, item = _make_app(org, org, rows)
-        with patch("llc.services.work_item_service.WorkItemService.get", AsyncMock(return_value=item)):
+        with patch("llc.services.work_item_service.WorkItemService.get", own_item_get(item)):
             body = client.get(f"/work-items/{item_id}/comments", params={"limit": 2, "offset": 4}).json()
         assert len(body["comments"]) == 2 and body["has_more"] is False and body["offset"] == 4
 
@@ -154,7 +155,7 @@ class TestPostSiblingStillWorks:
         client, _, item = _make_app(org, org)
         created = _comment(org, item_id, "hello", 0)
         with (
-            patch("llc.services.work_item_service.WorkItemService.get", AsyncMock(return_value=item)),
+            patch("llc.services.work_item_service.WorkItemService.get", own_item_get(item)),
             patch("llc.services.work_item_service.WorkItemService.add_comment", AsyncMock(return_value=created)),
         ):
             resp = client.post(f"/work-items/{item_id}/comments", json={"company_id": org, "body": "hello"})

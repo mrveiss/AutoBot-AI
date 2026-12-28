@@ -45,6 +45,7 @@ from fastapi import HTTPException, status
 from autobot_shared.auth.jwt_core import JWTDecodeError, JWTExpiredError, _peek_alg, decode_jwt
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.auth.revocation_unavailable import revocation_unavailable_error
+from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.user_management.password_epoch import MalformedTokenClaims, is_token_revoked_by_password_change
 
 try:  # redis-py exceptions do NOT inherit builtin ConnectionError/OSError
@@ -347,7 +348,7 @@ async def verify_authority_token(token: str) -> Optional[Dict[str, Any]]:
         logger.warning("Authority RS256 token expired (kid=%r)", token_kid)
         return None
     except JWTDecodeError as exc:
-        logger.warning("Authority RS256 token invalid (kid=%r): %s", token_kid, exc)
+        logger.warning("Authority RS256 token invalid (kid=%r): %s", token_kid, safe_log_text(exc))
         return None
 
     # #10278: check cross-service RS256 jti denylist; fail CLOSED on Redis

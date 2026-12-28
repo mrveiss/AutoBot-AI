@@ -108,11 +108,20 @@ async def _adopt_then_backfill(kb) -> None:
     In that order because the backfill walks the durable rows: a fact still only in
     Redis would be missed. The builtin updater restarts the backend after an update, so
     this is how the backfill ships; a later start retries only the updates that failed.
+    One step that fails does not cancel the rest (#15742): what it left undone is done at the next start.
     """
-    await kb.adopt_legacy_facts()
-    await kb.backfill_document_visibility()
-    await rebuild_category_quarantine_index(kb.redis())  # #21957: once; marker-guarded
-    await propose_stale_category_ids_logged(kb.redis())  # #22223: proposes only; removal waits for a human
+    steps = {
+        "adopting Redis-only facts": kb.adopt_legacy_facts,
+        "backfilling document visibility": kb.backfill_document_visibility,
+        "rebuilding the category quarantine index": lambda: rebuild_category_quarantine_index(kb.redis()),  # #21957
+        # #22223: proposes only; removal waits for a human
+        "proposing stale category ids": lambda: propose_stale_category_ids_logged(kb.redis()),
+    }
+    for what, step in steps.items():
+        try:
+            await step()
+        except Exception:  # noqa: BLE001 - logged; every step is repeated at the next start
+            logger.exception("Knowledge base start: %s failed; the other steps still run", what)
 
 
 def _publish_knowledge_base(kb, app: "FastAPI | None" = None) -> None:

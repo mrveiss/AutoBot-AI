@@ -26,6 +26,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from autobot_shared.fake_credentials import openai_api_key
+from autobot_shared.status_enums import SecretType
 from services import provider_key_vault as vault
 from services.envelope_secrets_service import EnvelopeSecretsService
 from services.provider_key_vault import VAULT_RESOLVED_CREDENTIAL_NAMES, mirror_provider_key_best_effort
@@ -266,3 +267,17 @@ async def test_create_only_never_rotates_a_held_name_and_still_creates_an_absent
 
     assert wrote is (not held)
     assert (rotate.await_count, create.await_count) == (rotates, creates)
+
+
+@pytest.mark.asyncio
+async def test_a_new_key_is_stored_under_the_taxonomys_own_kind(monkeypatch) -> None:
+    """#15009: the kind was a bare string, which a rename or a sweep of ``SecretType`` would have missed."""
+    create = AsyncMock()
+    monkeypatch.setattr(EnvelopeSecretsService, "create", create)
+    monkeypatch.setattr(vault, "_find_system_secret_id", AsyncMock(return_value=None))
+
+    name = sorted(VAULT_RESOLVED_CREDENTIAL_NAMES)[0]
+    assert await vault.capture_provider_key(
+        FakeAsyncSession(), name=name, plaintext=_SECRET, created_by=uuid.uuid4(), root_key=b"0" * 32
+    )
+    assert create.await_args.kwargs["secret_type"] == SecretType.API_KEY.value

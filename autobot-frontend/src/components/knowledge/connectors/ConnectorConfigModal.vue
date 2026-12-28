@@ -16,7 +16,7 @@ import type {
   ConnectorType
 } from '@/types/knowledgeBase'
 import { knowledgeRepository } from '@/models/repositories/KnowledgeRepository'
-import { BaseModal, BaseButton } from '@autobot/ui'
+import { BaseModal, BaseButton, BaseSegmented, type SegmentedOption } from '@autobot/ui'
 import ConnectorOAuthButton from '@/components/knowledge/connectors/ConnectorOAuthButton.vue'
 import { createLogger } from '@/utils/debugUtils'
 import { useI18n } from 'vue-i18n'
@@ -49,6 +49,10 @@ const saveError = ref<string | null>(null)
 const connectorType = ref<ConnectorType>('file_server')
 const connectorName = ref('')
 const verificationMode = ref<'autonomous' | 'collaborative'>('autonomous')
+const verificationModes = computed<SegmentedOption<'autonomous' | 'collaborative'>[]>(() => [
+  { value: 'autonomous', label: t('knowledge.connectors.config.autonomous') },
+  { value: 'collaborative', label: t('knowledge.connectors.config.collaborative') },
+])
 const scheduleCron = ref<string | null>(null)
 const scheduleOption = ref('manual')
 const enabled = ref(true)
@@ -73,6 +77,10 @@ const dbTimestampColumn = ref('')
 
 // Google Drive config (Issue #9003)
 const gdSourceType = ref<'mydrive' | 'shared'>('mydrive')
+const gdSourceTypes = computed<SegmentedOption<'mydrive' | 'shared'>[]>(() => [
+  { value: 'mydrive', label: t('knowledge.connectors.config.gdriveMyDrive') },
+  { value: 'shared', label: t('knowledge.connectors.config.gdriveShared') },
+])
 const gdDriveId = ref('')
 const gdFolderId = ref('')
 const gdSyncSubfolders = ref(true)
@@ -85,6 +93,10 @@ const GDRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.readonly']
 
 // OneDrive / SharePoint config (Issue #9004)
 const odSourceType = ref<'onedrive' | 'sharepoint'>('onedrive')
+const odSourceTypes = computed<SegmentedOption<'onedrive' | 'sharepoint'>[]>(() => [
+  { value: 'onedrive', label: t('knowledge.connectors.config.onedriveOneDrive') },
+  { value: 'sharepoint', label: t('knowledge.connectors.config.onedriveSharePoint') },
+])
 const odSiteId = ref('')
 const odDriveId = ref('')
 const odFolderPath = ref('')
@@ -853,25 +865,8 @@ function closeModal() {
           </span>
         </div>
         <div class="form-group">
-          <label class="form-label">{{ $t('knowledge.connectors.config.gdriveSourceType') }}</label>
-          <div class="mode-toggle">
-            <button
-              class="mode-btn"
-              :class="{ active: gdSourceType === 'mydrive' }"
-              type="button"
-              @click="gdSourceType = 'mydrive'"
-            >
-              {{ $t('knowledge.connectors.config.gdriveMyDrive') }}
-            </button>
-            <button
-              class="mode-btn"
-              :class="{ active: gdSourceType === 'shared' }"
-              type="button"
-              @click="gdSourceType = 'shared'"
-            >
-              {{ $t('knowledge.connectors.config.gdriveShared') }}
-            </button>
-          </div>
+          <span id="gd-source-type" class="form-label">{{ $t('knowledge.connectors.config.gdriveSourceType') }}</span>
+          <BaseSegmented v-model="gdSourceType" :options="gdSourceTypes" aria-labelledby="gd-source-type" />
         </div>
         <div v-if="gdSourceType === 'shared'" class="form-group">
           <label class="form-label" for="gd-drive-id">
@@ -946,25 +941,8 @@ function closeModal() {
           </span>
         </div>
         <div class="form-group">
-          <label class="form-label">{{ $t('knowledge.connectors.config.onedriveSourceType') }}</label>
-          <div class="mode-toggle">
-            <button
-              class="mode-btn"
-              :class="{ active: odSourceType === 'onedrive' }"
-              type="button"
-              @click="odSourceType = 'onedrive'"
-            >
-              {{ $t('knowledge.connectors.config.onedriveOneDrive') }}
-            </button>
-            <button
-              class="mode-btn"
-              :class="{ active: odSourceType === 'sharepoint' }"
-              type="button"
-              @click="odSourceType = 'sharepoint'"
-            >
-              {{ $t('knowledge.connectors.config.onedriveSharePoint') }}
-            </button>
-          </div>
+          <span id="od-source-type" class="form-label">{{ $t('knowledge.connectors.config.onedriveSourceType') }}</span>
+          <BaseSegmented v-model="odSourceType" :options="odSourceTypes" aria-labelledby="od-source-type" />
         </div>
         <div v-if="odSourceType === 'sharepoint'" class="form-group">
           <label class="form-label" for="od-site-id">
@@ -1184,25 +1162,8 @@ function closeModal() {
       </div>
 
       <div class="form-group">
-        <label class="form-label">{{ $t('knowledge.connectors.config.verificationMode') }}</label>
-        <div class="mode-toggle">
-          <button
-            class="mode-btn"
-            :class="{ active: verificationMode === 'autonomous' }"
-            @click="verificationMode = 'autonomous'"
-            type="button"
-          >
-            {{ $t('knowledge.connectors.config.autonomous') }}
-          </button>
-          <button
-            class="mode-btn"
-            :class="{ active: verificationMode === 'collaborative' }"
-            @click="verificationMode = 'collaborative'"
-            type="button"
-          >
-            {{ $t('knowledge.connectors.config.collaborative') }}
-          </button>
-        </div>
+        <span id="connector-verification-mode" class="form-label">{{ $t('knowledge.connectors.config.verificationMode') }}</span>
+        <BaseSegmented v-model="verificationMode" :options="verificationModes" aria-labelledby="connector-verification-mode" />
         <span class="form-hint">
           {{ $t('knowledge.connectors.config.verificationHint') }}
         </span>
@@ -1508,37 +1469,6 @@ function closeModal() {
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
   border: 0;
-}
-
-/* Mode Toggle */
-.mode-toggle {
-  display: flex;
-  gap: var(--spacing-2);
-  margin-bottom: var(--spacing-1);
-}
-
-.mode-btn {
-  padding: var(--spacing-2) var(--spacing-3);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-xs);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  font-family: var(--font-sans);
-  cursor: pointer;
-  transition: all var(--duration-150) var(--ease-out);
-}
-
-.mode-btn:hover {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-}
-
-.mode-btn.active {
-  background: var(--color-info-bg);
-  color: var(--color-info);
-  border-color: var(--color-info);
 }
 
 /* Toggle Row */

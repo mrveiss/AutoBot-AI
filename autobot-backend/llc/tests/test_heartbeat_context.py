@@ -290,8 +290,8 @@ def scoped_builder() -> HeartbeatContextBuilder:
 
     owned = _make_work_item(company_id="co1", goal_id=uuid.uuid4())
 
-    async def _scoped_get(_session, _work_item_id, *, company_id=None):
-        if company_id is not None and str(company_id) != owned.company_id:
+    async def _scoped_get(_session, _work_item_id, *, company_id):
+        if str(company_id) != owned.company_id:
             return None
         return owned
 

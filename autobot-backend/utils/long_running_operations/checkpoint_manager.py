@@ -231,8 +231,11 @@ class OperationCheckpointManager:
         Returns:
             OperationCheckpoint object
         """
+        checkpoint_id = checkpoint_data["checkpoint_id"]
+        if not isinstance(checkpoint_id, str):  # the listing keys a set by it, so a list would end the whole listing
+            raise TypeError(f"checkpoint_id is a {type(checkpoint_id).__name__}, not text")
         return OperationCheckpoint(
-            checkpoint_id=checkpoint_data["checkpoint_id"],
+            checkpoint_id=checkpoint_id,
             operation_id=checkpoint_data["operation_id"],
             checkpoint_time=parse_utc_iso(checkpoint_data["checkpoint_time"]),
             progress_percent=checkpoint_data["progress_percent"],
@@ -264,13 +267,13 @@ class OperationCheckpointManager:
             pipe = self.redis_client.pipeline()
             for key in keys:
                 pipe.hget(key, "data")
-            results = await pipe.execute()
+            results = await pipe.execute(raise_on_error=False)  # a key that is no hash answers with its error
         except Exception as e:
             logger.warning("Failed to list checkpoints from Redis: %s", e)
             return checkpoints
 
         # Issue #14187: one pre-migration (pickle) entry -- or any other
-        # single malformed entry -- no longer aborts the whole batch (the
+        # single malformed or mistyped entry -- no longer aborts the whole batch (the
         # original loop lived entirely inside one try/except, so the first
         # bad entry lost every later one it hadn't reached yet). Each entry
         # is now handled individually and always recovered via the
@@ -289,6 +292,9 @@ class OperationCheckpointManager:
                     await self.redis_client.delete(key)
                 except Exception as e:
                     logger.warning("Failed to delete stale checkpoint cache entry %s: %s", key, e)
+                continue
+            except TypeError:  # #14438: Redis's error for that key; no legacy entry, so a person can look at it
+                logger.warning("Checkpoint cache entry %s could not be read (%s); skipped", key, type(data).__name__)
                 continue
             try:
                 checkpoints.append(self._parse_checkpoint_data(checkpoint_data))
