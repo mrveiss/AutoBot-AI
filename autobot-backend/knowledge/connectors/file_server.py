@@ -13,11 +13,13 @@ PDF and DOCX are logged as warnings and skipped (future extension point).
 import asyncio
 import fnmatch
 import hashlib
+import io
 import mimetypes
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
+from autobot_shared.key_material import is_key_material
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_file_names import is_secret_file_name
 from knowledge.connectors.base import AbstractConnector
@@ -26,6 +28,7 @@ from knowledge.connectors.models import (
     ConnectorConfig,
     ContentResult,
     SourceInfo,
+    SourceLeftOut,
 )
 from knowledge.connectors.registry import ConnectorRegistry
 from utils.file_categorization import SKIP_DIRS
@@ -61,6 +64,18 @@ def _effective_patterns(config: ConnectorConfig, key: str) -> Optional[List[str]
 
 # Extensions we recognise but skip with an explicit warning
 _SKIP_EXTENSIONS = {".pdf", ".docx", ".doc", ".xls", ".xlsx", ".pptx"}
+
+
+def _text_of(file_path: Path) -> Optional[str]:
+    """The text of a file; None when it cannot be read. A private key is left out, whatever its name is (#24146)."""
+    try:
+        data = file_path.read_bytes()
+    except Exception as exc:
+        logger.error("Failed to read %s: %s", file_path, exc)
+        return None
+    if is_key_material(data):
+        raise SourceLeftOut(f"{file_path} holds a private key or a keystore")
+    return io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", errors="replace").read()
 
 
 @ConnectorRegistry.register("file_server")
@@ -268,12 +283,9 @@ class FileServerConnector(AbstractConnector):
             logger.warning("Unsupported extension '%s' for %s", ext, file_path)
             return None
 
-        try:
-            text = file_path.read_text(encoding="utf-8", errors="replace")
-        except Exception as exc:
-            logger.error("Failed to read %s: %s", file_path, exc)
+        text = _text_of(file_path)
+        if text is None:
             return None
-
         chunks = chunk_text(text, max_chars=2000)
 
         return ContentResult(

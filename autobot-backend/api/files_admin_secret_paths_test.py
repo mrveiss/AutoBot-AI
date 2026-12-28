@@ -14,7 +14,8 @@ from cryptography.hazmat.primitives.serialization import pkcs12
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api import files, files_admin_key_material, files_admin_paths, files_admin_raw
+from api import files, files_admin_paths, files_admin_raw
+from autobot_shared import key_material
 from autobot_shared.ssot_config import PathConfig
 
 _SECRETS = (
@@ -211,7 +212,7 @@ def _key_files():
         "pem-after-other-text": b"# the certificate chain comes first\n" * 100 + pem,
         "pem-in-json": b'{"key": "' + pem.replace(b"\n", b"\\n") + b'"}',
         "pem-in-json-with-escaped-slashes": f"-----BEGIN {'PRIVATE'} KEY-----\\nMIG\\/A{'b' * 60}".encode(),
-        "pem-cut-off-by-the-bound": b"#" * (files_admin_key_material.HEAD_BYTES - 33) + b"\n" + pem,
+        "pem-cut-off-by-the-bound": b"#" * (key_material.HEAD_BYTES - 33) + b"\n" + pem,
         "openssh": ed25519.Ed25519PrivateKey.generate().private_bytes(_PEM, openssh, _PLAIN),
         "der-pkcs8": key.private_bytes(_DER, _PKCS8, _PLAIN),
         "der-sec1": key.private_bytes(_DER, serialization.PrivateFormat.TraditionalOpenSSL, _PLAIN),
@@ -276,7 +277,7 @@ def test_a_pipe_is_never_opened_for_the_check(client, root, monkeypatch):
     os.mkfifo(root / "pipe")
     opened = []
     real = os.open
-    monkeypatch.setattr(files_admin_key_material.os, "open", lambda p, *a, **k: opened.append(p) or real(p, *a, **k))
+    monkeypatch.setattr(key_material.os, "open", lambda p, *a, **k: opened.append(p) or real(p, *a, **k))
     assert _listed(client, root) == ["pipe"]
     assert root / "pipe" not in opened
 
@@ -290,7 +291,7 @@ def test_a_file_that_cannot_be_read_for_the_check_is_refused(client, root, monke
             raise PermissionError(path)
         return real(path, *args, **kwargs)
 
-    monkeypatch.setattr(files_admin_key_material.os, "open", deny)
+    monkeypatch.setattr(key_material.os, "open", deny)
     for route in _ROUTES:
         assert client.get(route, params={"path": str(target)}).status_code == 400
     assert _listed(client, root) == []
@@ -298,10 +299,10 @@ def test_a_file_that_cannot_be_read_for_the_check_is_refused(client, root, monke
 
 def test_the_check_reads_no_more_than_its_bound(root, monkeypatch):
     seen = []
-    monkeypatch.setattr(files_admin_key_material, "is_key_material", lambda head: seen.append(len(head)) or False)
-    (root / "big.bin").write_bytes(b"a" * (files_admin_key_material.HEAD_BYTES * 3))
-    assert not files_admin_key_material.holds_key_material(root / "big.bin")
-    assert seen == [files_admin_key_material.HEAD_BYTES]
+    monkeypatch.setattr(key_material, "is_key_material", lambda head: seen.append(len(head)) or False)
+    (root / "big.bin").write_bytes(b"a" * (key_material.HEAD_BYTES * 3))
+    assert not key_material.holds_key_material(root / "big.bin")
+    assert seen == [key_material.HEAD_BYTES]
 
 
 @pytest.mark.parametrize("target", [".kube", "../root/.kube", "{root}/.kube"])

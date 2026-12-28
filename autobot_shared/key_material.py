@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Whether a file holds a private key, judged by its content (#23684).
+"""Whether a file holds a private key, judged by its content (#23684, #24146).
 
-The names of ``autobot_shared/secret_file_names.py`` cannot tell that ``backup.dat`` is a key. This reads the
-start of the file. Not seen: a key that begins after :data:`HEAD_BYTES`, one in an archive or a compressed
-file, one in UTF-16 text, and a bare secret without a format of its own, such as a password.
+The names of ``autobot_shared/secret_file_names.py`` cannot tell that ``backup.dat`` is a key.
+:func:`is_key_material` judges what it is given; :func:`holds_key_material` reads the start of a file, so it does
+not see a key that begins after :data:`HEAD_BYTES`. Not seen by either: a key in an archive or a compressed file,
+one in UTF-16 text, and a bare secret without a format of its own, such as a password.
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ _KEYSTORES = (b"\xfe\xed\xfe\xed\x00\x00\x00", b"\xce\xce\xce\xce\x00\x00\x00", 
 
 
 def is_key_material(head: bytes) -> bool:
-    """Whether *head*, the start of a file, is or holds a private key or a keystore."""
+    """Whether *head*, the start of a file or all of it, is or holds a private key or a keystore."""
     if head.startswith(_KEYSTORES) or _DER.match(head) or _PGP_PACKET.match(head):
         return True
     return bool(_OTHER_TEXT.match(head) or _ARMOUR.search(head))
