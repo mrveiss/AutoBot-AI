@@ -156,8 +156,40 @@ async def test_scan_failure_returns_empty_summary(monkeypatch):
     kb = _KB([])
     kb.get_all_facts = AsyncMock(side_effect=RuntimeError("redis down"))
     summary = await kb.consolidate_facts(dry_run=False, now=NOW)
-    assert summary == {"scanned": 0, "candidates": 0, "pruned": 0, "remaining": 0, "dry_run": False}
+    assert summary == {
+        "scanned": 0,
+        "candidates": 0,
+        "pruned": 0,
+        "remaining": 0,
+        "dry_run": False,
+        "scan_failed": True,
+    }
     kb.delete_fact.assert_not_awaited()
+
+
+@pytest.mark.parametrize("scan_failed", [True, False])
+def test_only_a_run_that_read_the_facts_counts_as_the_last_run(monkeypatch, scan_failed):
+    from workers import consolidate_tasks as tasks
+
+    async def _run():
+        return {"scanned": 0, **({"scan_failed": True} if scan_failed else {})}
+
+    client = MagicMock()
+    monkeypatch.setattr(tasks, "_run_facts_consolidation", _run)
+    monkeypatch.setattr(tasks, "_get_redis", lambda: client)
+    result = tasks.consolidate_facts.run()
+    assert result["status"] == ("failed" if scan_failed else "success")
+    assert client.set.called is not scan_failed
+
+
+def test_a_fact_whose_metadata_cannot_be_read_is_kept():
+    """Its owner, its pin and its quality are unknown then, not absent."""
+    stored = {b"content": b"c", b"timestamp": OLD.encode()}
+    kb = _KB([])
+    cutoff = NOW - timedelta(days=180)
+    readable = kb._process_fact_data("fact:readable", {**stored, b"metadata": b'{"quality_score": 0.0}'})
+    broken = kb._process_fact_data("fact:broken", {**stored, b"metadata": b'{"pinned": tr'})
+    assert kb._collect_prune_candidates([readable, broken], 0.1, cutoff, EPOCH_DT) == ["readable"]
 
 
 def test_unparseable_usage_metadata_keeps_the_fact():
@@ -167,7 +199,7 @@ def test_unparseable_usage_metadata_keeps_the_fact():
     as "never accessed, no quality" would make the least-understood facts the
     first to be deleted.
 
-    Only TRUTHY garbage reaches that branch: the predicate reads
+    For ``access_count`` only TRUTHY garbage reaches that branch: the predicate reads
     ``int(meta.get("access_count", 0) or 0)``, so a falsy-but-wrong value —
     ``[]``, ``""``, ``None`` — is normalised to 0 by the ``or`` and never raises.
     That distinction is the subject of a separate finding; here the branch that

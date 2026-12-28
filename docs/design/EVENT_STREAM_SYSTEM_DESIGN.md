@@ -589,8 +589,7 @@ async def stream_events(websocket: WebSocket, task_id: str | None = None):
 ```bash
 # Event Stream Configuration
 AUTOBOT_EVENT_STREAM_MAX_LENGTH=10000
-AUTOBOT_EVENT_STREAM_TASK_TTL=86400
-AUTOBOT_EVENT_STREAM_REDIS_DB=main
+AUTOBOT_EVENT_STREAM_TASK_TTL_SECONDS=86400
 ```
 
 ### 7.2 SSOT Config Integration
