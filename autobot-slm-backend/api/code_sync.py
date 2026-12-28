@@ -74,6 +74,7 @@ from autobot_shared.cron_expression import INVALID_CRON_ERROR_CODE, validate_cro
 from autobot_shared.db_url import assemble_postgres_url
 from autobot_shared.env_utils import env_float, env_int, env_int_clamped
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
+from autobot_shared.job_liveness import JOB_HANDED_OVER_WAIT_SECONDS, JOB_SILENCE_LIMIT_SECONDS, shows_no_sign_of_life
 from autobot_shared.release_info import read_release
 from autobot_shared.secret_redaction import redact_mapping
 from autobot_shared.ssot_config import config
@@ -713,14 +714,16 @@ _STALE_SCAN_TIMEOUT_SECONDS = env_int("SLM_STALE_COMPONENTS_SCAN_TIMEOUT_SECONDS
 # #14683: how long update-all waits for a fired self-update play to report
 # completion -- generous, the play covers every deployed role on the box. The
 # min_v=1 poll floor stops a misconfigured interval busy-looping.
-_SELF_UPDATE_WATCH_TIMEOUT_SECONDS = env_int_clamped("SLM_SELF_UPDATE_WATCH_TIMEOUT_SECONDS", 3600, min_v=1)
+_SELF_UPDATE_WATCH_TIMEOUT_SECONDS = env_int_clamped(
+    "SLM_SELF_UPDATE_WATCH_TIMEOUT_SECONDS", JOB_HANDED_OVER_WAIT_SECONDS, min_v=1
+)
 _SELF_UPDATE_WATCH_POLL_SECONDS = env_int_clamped("SLM_SELF_UPDATE_WATCH_POLL_SECONDS", 15, min_v=1)
 
 # #14703: how long an update-all job may make no progress before a new one may
 # supersede it. Generous on purpose -- every stage transition and every fleet
 # node stamps progress, so this bounds the gap between two signs of life, not
 # the job's total duration.
-_UPDATE_ALL_STALE_SECONDS = env_int_clamped("SLM_UPDATE_ALL_STALE_SECONDS", 1800, min_v=60)
+_UPDATE_ALL_STALE_SECONDS = env_int_clamped("SLM_UPDATE_ALL_STALE_SECONDS", JOB_SILENCE_LIMIT_SECONDS, min_v=60)
 # #20250: one scan at a time; concurrent /status polls hashing with the GIL starved the event loop.
 _stale_components_cache = SingleFlightCache(_STALE_COMPONENTS_TTL_SECONDS, _STALE_SCAN_TIMEOUT_SECONDS)
 _stale_scan_executor = ThreadPoolExecutor(
@@ -3636,7 +3639,7 @@ async def sync_fleet(
     """
     # Lock covers check-through-persist to prevent TOCTOU race (#1937)
     async with fleet_sync_lock:
-        await assert_no_running_sync(db)
+        await assert_no_running_sync(db, _running_tasks)
 
         # Get target nodes
         if request.node_ids:
@@ -4075,7 +4078,7 @@ def _create_fleet_sync_job(nodes: List[Node], schedule: UpdateSchedule) -> Fleet
 async def queue_schedule_job(db: AsyncSession, schedule: UpdateSchedule, nodes: List[Node]) -> FleetSyncJobState:
     """Guard, build and persist a schedule's job: run-now and the schedule executor share it (#1979, #19352)."""
     async with fleet_sync_lock:
-        await assert_no_running_sync(db)
+        await assert_no_running_sync(db, _running_tasks)
         job = _create_fleet_sync_job(nodes, schedule)
         await _persist_fleet_sync_job(job)
     return job
@@ -4352,20 +4355,10 @@ def _job_is_stale(job: "UpdateAllJob") -> bool:
     until the process restarts -- an out-of-band action to recover from a stuck
     update, which is exactly what should not be needed.
 
-    Falls back to `created_at` for a job that never stamped progress. An
-    unparseable or absent timestamp is NOT treated as stale: a job that is
-    genuinely running must never be reaped on a bad reading.
+    Falls back to `created_at` for a job that never stamped progress. The rule
+    is `autobot_shared.job_liveness`, the same for every job store (#14863).
     """
-    marker = job.last_progress_at or job.created_at
-    if not marker:
-        return False
-    try:
-        seen = datetime.fromisoformat(marker)
-    except (ValueError, TypeError):
-        return False
-    if seen.tzinfo is None:
-        seen = seen.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - seen).total_seconds() > _UPDATE_ALL_STALE_SECONDS
+    return shows_no_sign_of_life(job.last_progress_at or job.created_at, _UPDATE_ALL_STALE_SECONDS)
 
 
 def _short_sha(sha: Optional[str]) -> Optional[str]:
