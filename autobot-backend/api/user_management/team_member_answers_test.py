@@ -89,6 +89,13 @@ async def test_a_new_team_counts_its_owner(client) -> None:
     assert (owner["username"], owner["role"]) == ("ada", "owner")
 
 
+async def test_an_admin_whose_account_is_in_another_organization_can_make_a_team(client, monkeypatch) -> None:
+    monkeypatch.setitem(_CALLER, "user_id", str(_STRANGER))
+    team = await _new_team(client)
+    (owner,) = (await client.get(f"/teams/{team['id']}/members")).json()
+    assert (owner["username"], owner["role"]) == ("eve", "owner")
+
+
 async def test_a_person_sees_the_teams_they_are_in(client) -> None:
     team = await _new_team(client)
     answer = await client.get("/teams/my-teams")

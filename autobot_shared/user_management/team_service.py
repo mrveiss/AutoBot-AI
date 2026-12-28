@@ -154,7 +154,9 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
 
         effective_owner = owner_id or self.context.user_id
         if effective_owner:
-            await self.add_member(team.id, effective_owner, role=self.ROLE_OWNER)
+            # The route let its caller into this organization, wherever their account is (#24089).
+            is_caller = effective_owner == self.context.user_id
+            await self.add_member(team.id, effective_owner, role=self.ROLE_OWNER, person_checked=is_caller)
         await self.session.refresh(team, ["memberships"])  # read before the owner's was added (#24086)
 
         await self._log_team_creation(team, name, is_default, effective_owner)
