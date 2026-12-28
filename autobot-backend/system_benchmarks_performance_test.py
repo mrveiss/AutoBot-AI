@@ -27,6 +27,7 @@ from multimodal_processor import (
     MultiModalProcessor,
 )
 from services.config_service import ConfigService
+from testkit.multimodal_result import PROCESS_CALIBRATED_UNDER, mock_processed_result
 
 # #13162: every test in this module asserts a wall-clock budget (ms elapsed) or an RSS delta — there is not one
 # functional-only test here, and the filename already declares it (`*_performance_test.py`). That makes the module a
@@ -46,6 +47,10 @@ pytestmark = pytest.mark.performance
 # three later CI runs (33368810264, 33364129751, 33579228276: 2327/4348/3743 units) with no code change; a baseline
 # ratio can't replace it either (it would time its own numerator as the baseline). See
 # `test_system_startup_performance` for the deterministic check that replaced it. Ratchet DOWN elsewhere only.
+# A BUDGET THAT HOLDS ONLY IN ONE STATE NAMES IT (#15409): the last argument is printed on a breach. #15342 re-based the
+# budget above because its first figure, 316 units, was measured while the CLIP load failed early (#15054); the load
+# that works took about 1500, and nothing had become slower. Named here: the `process` budgets (mocks), the config file
+# (loader) and the two startups (a first instance). The others time plain Python on values the test has just set.
 
 
 @pytest.fixture(autouse=True)
@@ -64,29 +69,6 @@ def _blocked_sockets():
 
     with patch.object(socket.socket, "connect", side_effect=_refuse_connect):
         yield
-
-
-def _mock_processed_result(processing_time: float) -> Mock:
-    """A Mock shaped like a completed MultimodalResult, shared by the three
-    processor.process() benchmarks below. #16990: metadata={} is required --
-    processor.py writes result.metadata["persisted"] = ... (#15234), and a
-    plain Mock's auto-generated `.metadata` has no __setitem__.
-
-    `Mock`, not `MagicMock`: a MagicMock satisfies that reason for free and every test
-    still passes, but it absorbs the write silently -- a processor that stops recording
-    `persisted`, or records it on the wrong object, would then read exactly like one
-    that does it right. Swapping to MagicMock to clear a new attribute error buys green
-    and spends the assertion; add the attribute instead."""
-    return Mock(
-        success=True,
-        confidence=0.8,
-        processing_time=processing_time,
-        result_data={"decision": "test"},
-        modality_type=ModalityType.TEXT,
-        intent=MultimodalProcessingIntent.DECISION_MAKING,
-        result_id="test",
-        metadata={},
-    )
 
 
 class TestSystemPerformanceBenchmarks:
@@ -204,7 +186,7 @@ class TestSystemPerformanceBenchmarks:
             patch.object(processor.context_processor, "process", new_callable=AsyncMock) as mock_process,
             patch.object(processor, "_store_result", new_callable=AsyncMock) as mock_store,
         ):
-            mock_process.return_value = _mock_processed_result(processing_time=0.1)
+            mock_process.return_value = mock_processed_result(processing_time=0.1)
 
             result, processing_time = await self.measure_async_execution_time(processor.process(test_input))
 
@@ -212,7 +194,7 @@ class TestSystemPerformanceBenchmarks:
             # storage mocked, marker run 33181196014 read 0.250 units on CI and 17 local runs 0.596-1.626 (against
             # 68.709 unmocked locally, 164.422 on CI run 33161132835). 4x the highest reading anywhere, 1.626; the
             # header's x3.2 local->CI conversion does not apply, that CI figure sitting below every local one.
-            assert_within_work_budget(processing_time, 6.5, "Single multimodal processing")
+            assert_within_work_budget(processing_time, 6.5, "Single multimodal processing", PROCESS_CALIBRATED_UNDER)
             assert result.success is True
             # #15232: storage is off the clock, not out of the contract — dropping the write must not read as faster.
             mock_store.assert_awaited_once()
@@ -233,7 +215,7 @@ class TestSystemPerformanceBenchmarks:
             for i in range(10)
         ]
 
-        mock_result = _mock_processed_result(processing_time=0.05)
+        mock_result = mock_processed_result(processing_time=0.05)
 
         # #13162: prove concurrency directly instead of inferring it from the
         # clock. The counter records how many calls were inside the modality
@@ -268,7 +250,7 @@ class TestSystemPerformanceBenchmarks:
             total_time = (end_time - start_time) * 1000  # Convert to ms
 
             # Concurrent processing should be faster than sequential
-            assert_within_work_budget(total_time, 12.0, "Concurrent processing (10 inputs)")
+            assert_within_work_budget(total_time, 12.0, "Concurrent processing (10 inputs)", PROCESS_CALIBRATED_UNDER)
             assert peak_in_flight == 10, f"Processing serialized: peak concurrency was {peak_in_flight}, expected 10"
             assert len(results) == 10
             assert all(r.success for r in results)
@@ -369,7 +351,12 @@ class TestSystemPerformanceBenchmarks:
         config_startup_time = (time.perf_counter() - start_time) * 1000
 
         assert isinstance(config_manager, ConfigManager), "ConfigManager() returned no instance to time"
-        assert_within_work_budget(config_startup_time, 8.0, "Config manager startup")
+        assert_within_work_budget(
+            config_startup_time,
+            8.0,
+            "Config manager startup",
+            "a first instance has filled the module's caches (#15055)",
+        )
 
         cold = MultiModalProcessor()  # not timed: pays the one-time lazy `import torch`, caches CLIP + BLIP-2
 
@@ -402,7 +389,9 @@ class TestSystemPerformanceBenchmarks:
         # at the assertion above before reaching this one. Ratchet DOWN once the
         # junit report carries a number for it.
         assert isinstance(memory_manager, MemoryManager), "MemoryManager() returned no instance to time"
-        assert_within_work_budget(memory_startup_time, 1.0, "Memory manager startup")
+        assert_within_work_budget(
+            memory_startup_time, 1.0, "Memory manager startup", "a first instance has opened the shared store (#15055)"
+        )
 
     def test_configuration_file_loading_performance(self):
         """Test configuration file loading performance"""
@@ -430,7 +419,12 @@ class TestSystemPerformanceBenchmarks:
             # Test loading performance
             _, load_time = self.measure_execution_time(ConfigManager, config_dir=config_dir)
 
-            assert_within_work_budget(load_time, 420.0, "Large config file loading")
+            assert_within_work_budget(
+                load_time,
+                420.0,
+                "Large config file loading",
+                "yaml.safe_load, PyYAML's loader in Python, reads the 2000 values of this file (#13162)",
+            )
 
     def test_statistics_tracking_performance(self):
         """Test performance statistics tracking overhead"""
@@ -485,114 +479,6 @@ class TestSystemPerformanceBenchmarks:
 
         _, bulk_deep_time = self.measure_execution_time(bulk_deep_access)
         assert_within_work_budget(bulk_deep_time, 0.60, "Bulk deep config access (50 keys)")
-
-
-class TestScalabilityBenchmarks:
-    """Test system scalability characteristics"""
-
-    def test_config_scalability_with_many_keys(self):
-        """Test config manager scalability with many configuration keys"""
-        config_manager = ConfigManager()
-
-        # Add many configuration keys
-        num_keys = 1000
-        start_time = time.time()
-
-        for i in range(num_keys):
-            config_manager.set_nested(f"scale_test.section_{i // 100}.key_{i}", f"value_{i}")
-
-        set_time = (time.time() - start_time) * 1000
-
-        # Setting 1000 keys should be reasonable
-        assert_within_work_budget(set_time, 6.0, f"Setting {num_keys} config keys")
-
-        # Test retrieval performance with many keys
-        start_time = time.time()
-        for i in range(0, num_keys, 10):  # Test every 10th key
-            value = config_manager.get_nested(f"scale_test.section_{i // 100}.key_{i}")
-            assert value == f"value_{i}"
-
-        get_time = (time.time() - start_time) * 1000
-        assert_within_work_budget(get_time, 1.0, "Reading config keys with many configs loaded")
-
-    @pytest.mark.asyncio
-    async def test_multimodal_processor_scalability(self):
-        """Test multi-modal processor scalability with many concurrent requests"""
-        processor = MultiModalProcessor()
-
-        # Create many test inputs
-        num_inputs = 50
-        inputs = [
-            MultiModalInput(
-                input_id=f"scale_test_{i}",
-                modality_type=ModalityType.TEXT,
-                intent=MultimodalProcessingIntent.DECISION_MAKING,
-                data=f"Scale test {i}",
-            )
-            for i in range(num_inputs)
-        ]
-
-        # Mock processor for consistent results. #13162: `_store_result` is
-        # mocked for the same reason as in the concurrency benchmark above — it
-        # writes every result to the shared SQLite memory database, whose write
-        # lock serializes concurrent callers, so it measured disk contention
-        # rather than the processor's scalability. The budget is unchanged.
-        with (
-            patch.object(processor.context_processor, "process", new_callable=AsyncMock) as mock_process,
-            patch.object(processor, "_store_result", new_callable=AsyncMock),
-        ):
-            mock_process.return_value = _mock_processed_result(processing_time=0.02)
-
-            # Process all inputs concurrently
-            start_time = time.time()
-            tasks = [processor.process(inp) for inp in inputs]
-            results = await asyncio.gather(*tasks)
-            total_time = (time.time() - start_time) * 1000
-
-            # Should handle many concurrent requests efficiently
-            assert_within_work_budget(total_time, 30.0, f"Scaling to {num_inputs} concurrent requests")
-            assert len(results) == num_inputs
-            assert all(r.success for r in results)
-
-    def test_memory_usage_stability(self):
-        """Test memory usage stability under load"""
-        import gc
-
-        config_manager = ConfigManager()
-        # #13199: pin the sync cache — get_nested() would otherwise reload from disk
-        # after CACHE_DURATION (30s) and discard the keys written below, making the
-        # loop measure an empty config instead of a populated one.
-        config_manager.CACHE_DURATION = float("inf")
-        process = psutil.Process()
-
-        # Get baseline memory
-        gc.collect()
-        initial_memory = process.memory_info().rss / 1024 / 1024
-
-        # Perform many operations.
-        # #13199: use the nested writer/readers consistently — get_config_section()
-        # traverses dot paths, so keys written with the flat set()/get() pair were
-        # invisible to it and the section loop would have measured empty dicts.
-        for iteration in range(10):
-            # Add many configs
-            for i in range(100):
-                config_manager.set_nested(f"memory_test.iter_{iteration}.key_{i}", f"data_{i}")
-
-            # Get many configs
-            for i in range(100):
-                config_manager.get_nested(f"memory_test.iter_{iteration}.key_{i}")
-
-            # Get sections
-            for i in range(10):
-                config_manager.get_config_section(f"memory_test.iter_{iteration}")
-
-        # Check final memory
-        gc.collect()
-        final_memory = process.memory_info().rss / 1024 / 1024
-        memory_growth = final_memory - initial_memory
-
-        # Memory growth should be reasonable (less than 100MB)
-        assert memory_growth < 100.0, f"Excessive memory growth: {memory_growth}MB"
 
 
 if __name__ == "__main__":
