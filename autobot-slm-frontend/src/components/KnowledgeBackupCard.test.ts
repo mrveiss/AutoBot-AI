@@ -57,11 +57,19 @@ describe('KnowledgeBackupCard (#22665)', () => {
 
   it.each([
     ['the last run failed', { ...RUNNING, last_backup_result: { status: 'error', message: 'disk' } }, L.failedHint],
+    ['the last run ended in a way nobody knows', { ...RUNNING, last_backup_result: { status: 'partial' } }, L.failedHint],
+    ['a run failed that has no time', { ...RUNNING, last_backup_at: null, last_backup_result: { status: 'error' } }, L.failedHint],
     ['it is stopped', { ...RUNNING, status: 'stopped' }, L.stoppedHint],
-    ['the backend could not start it', { status: 'unavailable', message: 'x', timestamp: RUNNING.timestamp }, L.unavailableHint],
   ])('tells the administrator when %s', async (_case, body, hint) => {
     await open(() => json(body))
     expect(wrapper.get('[data-testid="knowledge-backup-problem"]').text()).toContain(hint)
+  })
+
+  it('tells a backup that is not started from one that stopped', async () => {
+    await open(() => json({ status: 'unavailable', message: 'x', timestamp: RUNNING.timestamp }))
+    expect(wrapper.get('[data-testid="knowledge-backup-problem"]').text()).toContain(L.notStartedHint)
+    expect(wrapper.text()).toContain(L.notStarted)
+    expect(wrapper.text()).not.toContain(L.stopped)
   })
 
   it('a state that cannot be read is an error with a retry, not a stopped backup', async () => {

@@ -20,13 +20,13 @@
       <dl class="grid gap-4 sm:grid-cols-3 text-sm">
         <div>
           <dt class="text-autobot-text-tertiary">{{ t(`${NS}.schedule`) }}</dt>
-          <dd class="mt-1"><BaseBadge :variant="isRunning ? 'success' : 'error'" size="sm">{{ t(`${NS}.${isRunning ? 'running' : 'stopped'}`) }}</BaseBadge></dd>
+          <dd class="mt-1"><BaseBadge :variant="isRunning ? 'success' : 'error'" size="sm">{{ t(`${NS}.${schedule}`) }}</BaseBadge></dd>
         </div>
         <div>
           <dt class="text-autobot-text-tertiary">{{ t(`${NS}.lastRun`) }}</dt>
           <dd class="mt-1 flex flex-wrap items-center gap-2 text-autobot-text-primary">
             {{ formatFleetDateTime(backup.last_backup_at, t(`${NS}.noRunYet`)) }}
-            <BaseBadge v-if="backup.last_backup_at" :variant="hasFailed ? 'error' : 'success'" size="sm">{{ t(`${NS}.${hasFailed ? 'failed' : 'succeeded'}`) }}</BaseBadge>
+            <BaseBadge v-if="backup.last_backup_result" :variant="hasFailed ? 'error' : 'success'" size="sm">{{ t(`${NS}.${hasFailed ? 'failed' : 'succeeded'}`) }}</BaseBadge>
           </dd>
         </div>
         <div v-if="isRunning">
@@ -50,12 +50,20 @@ const { t } = useI18n()
 const { backup, error, load } = useKnowledgeBackupStatus()
 
 const isRunning = computed(() => backup.value?.status === 'running')
+/** Not started is no stop: the backend answers it too while it is still starting up. */
+const schedule = computed(() => {
+  if (backup.value?.status === 'unavailable') return 'notStarted'
+  return isRunning.value ? 'running' : 'stopped'
+})
 /** Anything but a success is a failure: an answer nobody knows must not look like a good backup. */
-const hasFailed = computed(() => !!backup.value?.last_backup_at && backup.value.last_backup_result?.status !== 'success')
+const hasFailed = computed(() => {
+  const result = backup.value?.last_backup_result
+  return !!result && result.status !== 'success'
+})
 
 /** What an administrator has to act on, in words. */
 const problem = computed(() => {
-  if (backup.value?.status === 'unavailable') return t(`${NS}.unavailableHint`)
+  if (schedule.value === 'notStarted') return t(`${NS}.notStartedHint`)
   if (!isRunning.value) return t(`${NS}.stoppedHint`)
   return hasFailed.value ? t(`${NS}.failedHint`) : ''
 })

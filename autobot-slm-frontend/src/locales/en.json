@@ -233,6 +233,8 @@
       "loading": "Reading the state of the backup...",
       "nextRun": "Next run",
       "noRunYet": "None since the backend started",
+      "notStarted": "Not started",
+      "notStartedHint": "The daily knowledge backup is not started. Right after a restart of the backend that is normal. If it stays so, the backend log says why.",
       "retry": "Try again",
       "running": "Running",
       "schedule": "Daily schedule",
@@ -241,7 +243,6 @@
       "subtitle": "The backend saves all knowledge once a day.",
       "succeeded": "Succeeded",
       "title": "Knowledge backup",
-      "unavailableHint": "The daily knowledge backup could not be started. The backend log says why.",
       "unreadable": "The state of the knowledge backup could not be read"
     },
     "location": "Location",

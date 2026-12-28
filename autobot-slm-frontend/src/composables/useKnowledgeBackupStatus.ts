@@ -16,7 +16,7 @@ import { errorText } from '@/utils/errorText'
 const logger = createLogger('KnowledgeBackupStatus')
 
 export interface KnowledgeBackupStatus {
-  /** `running` or `stopped`; `unavailable` when the backend could not start it, and then nothing below is sent. */
+  /** `running` or `stopped`; `unavailable` when the backend has not started it (yet), and then nothing below is sent. */
   status: string
   /** The last run since the backend started, and how it ended. */
   last_backup_at?: string | null
