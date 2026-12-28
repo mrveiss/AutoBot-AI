@@ -1,6 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""Both services that run ``deploy.yml`` themselves give it a real inventory (#15348).
+"""The services that run ``deploy.yml`` or the enrollment themselves give it a real inventory (#15348, #24074).
 
 A bare ``-i "<host>,"`` gives Ansible no directory to find ``group_vars/`` in, so ``deploy.yml`` had to
 load ``inventory/group_vars/all.yml`` by name, which outranks every role default. The services run here
@@ -100,6 +100,34 @@ def _blue_green_deploy(modules, node=None, roles=("redis",)):
     service = modules["blue_green"].BlueGreenService()
     service.ansible_dir = _ANSIBLE
     return service._deploy_roles_to_node(node or _node(), list(roles))
+
+
+def _enrollment(modules):
+    service = modules["deployment"].DeploymentService()
+    service.ansible_dir = _ANSIBLE
+    service._find_ansible_playbook = lambda: "ansible-playbook"
+    service._get_slm_public_key = AsyncMock(return_value="")
+    return service._execute_enrollment_playbook(_HOST, "n1", "autobot", 22)
+
+
+def test_the_enrollment_starts_with_the_one_host_and_the_real_group_vars(modules, scratch, monkeypatch) -> None:
+    seen = _record_start(monkeypatch)
+    assert asyncio.run(_enrollment(modules))
+    assert any(arg.endswith("/enroll-slm-agent.yml") for arg in seen["argv"])
+    assert seen["hosts"] == [_HOST]
+    assert seen["group_vars"] == (_ANSIBLE / "inventory" / "group_vars").resolve()
+    assert list(scratch.iterdir()) == [], "the inventory directory was left behind"
+
+
+@pytest.mark.parametrize("name", ["enroll-node", "enroll-slm-agent", "enroll-local"])
+def test_an_enroll_play_does_not_outrank_the_inventory(name) -> None:
+    """``vars_files`` outranks a value that is set for one host or group, without a message (#24074)."""
+    (play,) = yaml.safe_load((_ANSIBLE / "playbooks" / f"{name}.yml").read_text(encoding="utf-8"))
+    assert "vars_files" not in play
+    first = play["pre_tasks"][0]
+    assert first["ansible.builtin.include_vars"]["file"].endswith("/inventory/group_vars/all.yml")
+    assert first["when"] == "autobot is not defined"
+    assert first["tags"] == ["always"]
 
 
 @pytest.mark.parametrize("deploy", [_role_deploy, _blue_green_deploy])

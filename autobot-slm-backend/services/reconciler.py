@@ -1610,6 +1610,8 @@ class ReconcilerService:
         Returns True if successful, False otherwise.
         """
         try:
+            await change_declared_roles(db, node.node_id, remove=deployment.roles)
+
             # Mark deployment as rolled back
             deployment.status = DeploymentStatus.ROLLED_BACK.value
             deployment.extra_data = {
@@ -1618,8 +1620,6 @@ class ReconcilerService:
                 "auto_rollback_reason": f"Node status: {node.status}",
                 "auto_rollback_time": utc_timestamp(),
             }
-
-            await change_declared_roles(db, node.node_id, remove=deployment.roles)
 
             await db.commit()
 

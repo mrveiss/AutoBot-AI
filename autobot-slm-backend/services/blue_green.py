@@ -306,24 +306,8 @@ class BlueGreenService:
 
         logger.info("Purging roles %s from node %s", roles, node_id)
 
-        # Stop services first
-        stopped_services = []
-        for role in roles:
-            services = self._get_role_services(role, node, roles)
-            for service in services:
-                if not _validate_service_name(service):
-                    logger.warning("Invalid service name skipped: %s", service)
-                    continue
-                success = await self._stop_service_via_ssh(
-                    node.ip_address,
-                    effective_ssh_user(node.ssh_user),
-                    effective_ssh_port(node.ssh_port),
-                    service,
-                )
-                if success:
-                    stopped_services.append(service)
-
         async with node_turn(db, node):
+            stopped_services = await self._stop_role_services(node, roles)
             success = await self._execute_purge_playbook(
                 node.ip_address,
                 effective_ssh_user(node.ssh_user),
@@ -567,14 +551,14 @@ class BlueGreenService:
 
         green_node = await self._get_node(db, deployment.green_node_id)
         async with node_turn(db, green_node):
-            deployed = await self._deploy_roles_to_node(green_node, deployment.blue_roles)
-        if not deployed:
-            raise RuntimeError("Failed to deploy roles to green node")
-
-        # What green had before stays its own: a rollback stops and purges only the borrowed roles.
-        deployment.borrowed_roles = sorted(set(deployment.blue_roles) - set(deployment.green_original_roles or ()))
-        deployment.progress_percent = 50
-        await db.commit()
+            # What green has already stays its own: a rollback stops and purges only the borrowed roles.
+            borrowed = {*deployment.blue_roles} - {*(green_node.roles or ())} | {*(deployment.borrowed_roles or ())}
+            if not await self._deploy_roles_to_node(green_node, deployment.blue_roles):
+                raise RuntimeError("Failed to deploy roles to green node")
+            deployment.borrowed_roles = sorted(borrowed)
+            deployment.progress_percent = 50
+            await change_declared_roles(db, green_node.node_id, add=borrowed)  # the next run there must know them
+            await db.commit()
 
     async def _phase_verify_health(self, db: AsyncSession, deployment: BlueGreenDeployment) -> bool:
         """Phase 3: Verify green node health. Returns True if healthy."""
@@ -623,15 +607,13 @@ class BlueGreenService:
         deployment.current_step = "Switching traffic to green node"
         await db.commit()
 
-        # Stop services on blue node
         blue_node = await self._get_node(db, deployment.blue_node_id)
-        await self._stop_role_services(blue_node, deployment.blue_roles)
-
-        # Update node roles
-        blue, green, moved = deployment.blue_node_id, deployment.green_node_id, deployment.blue_roles
-        await move_declared_roles(db, source=blue, leaving=moved, target=green, joining=moved)
-        deployment.switched_at = datetime.now(timezone.utc)
-        await db.commit()
+        async with node_turn(db, blue_node):
+            await self._stop_role_services(blue_node, deployment.blue_roles)
+            blue, green, moved = deployment.blue_node_id, deployment.green_node_id, deployment.blue_roles
+            await move_declared_roles(db, source=blue, leaving=moved, target=green, joining=moved)
+            deployment.switched_at = datetime.now(timezone.utc)
+            await db.commit()
 
     async def _phase_activate_and_monitor(
         self,
@@ -695,9 +677,9 @@ class BlueGreenService:
         bg_deployment_id: str,
     ) -> None:
         """Complete deployment after all phases."""
-        # Optional: Purge roles from blue node
         if deployment.purge_on_complete:
             deployment.current_step = "Purging roles from blue node"
+            await db.commit()
             await self.purge_roles(db, deployment.blue_node_id, deployment.blue_roles)
 
         deployment.status = BlueGreenStatus.COMPLETED.value
@@ -768,7 +750,8 @@ class BlueGreenService:
 
         # Stop services on green node
         green_node = await self._get_node(db, deployment.green_node_id)
-        await self._stop_role_services(green_node, deployment.borrowed_roles)
+        async with node_turn(db, green_node):
+            await self._stop_role_services(green_node, deployment.borrowed_roles)
 
         # Restore services on blue node
         blue_node = await self._get_node(db, deployment.blue_node_id)
@@ -1073,20 +1056,23 @@ class BlueGreenService:
             logger.error("Deployment error: %s", e)
             return False
 
-    async def _stop_role_services(self, node: Node, roles: List[str]) -> None:
-        """Stop all services associated with roles on a node."""
+    async def _stop_role_services(self, node: Node, roles: List[str]) -> List[str]:
+        """Stop all services associated with roles on a node; the names of those that stopped."""
+        stopped = []
         for role in roles:
             services = self._get_role_services(role, node, roles)
             for service in services:
                 if not _validate_service_name(service):
                     logger.warning("Invalid service name skipped: %s", service)
                     continue
-                await self._stop_service_via_ssh(
+                if await self._stop_service_via_ssh(
                     node.ip_address,
                     effective_ssh_user(node.ssh_user),
                     effective_ssh_port(node.ssh_port),
                     service,
-                )
+                ):
+                    stopped.append(service)
+        return stopped
 
     async def _stop_service_via_ssh(self, ip_address: str, ssh_user: str, ssh_port: int, service: str) -> bool:
         """Stop a systemd service via SSH."""

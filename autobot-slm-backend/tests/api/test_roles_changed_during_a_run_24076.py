@@ -157,9 +157,23 @@ async def test_the_automatic_rollback_keeps_a_role_that_was_assigned_meanwhile(f
     assert await fleet.roles("one") == ["backend", "npu-worker"]
 
 
-async def test_a_node_that_is_gone_is_not_an_error(fleet) -> None:
+async def test_no_role_moves_to_a_node_that_is_gone(fleet) -> None:
+    await fleet.add(_node_row("blue", "frontend"))
     async with fleet.session() as db:
-        await _node_run.change_declared_roles(db, "gone", add=["frontend"])
+        with pytest.raises(RuntimeError, match="green is gone"):
+            await _node_run.move_declared_roles(
+                db, source="blue", leaving=["frontend"], target="green", joining=["frontend"]
+            )
+        await db.commit()  # as the error path of a run does
+    assert await fleet.roles("blue") == ["frontend"]
+
+
+async def test_a_move_within_one_node_changes_nothing(fleet) -> None:
+    await fleet.add(_node_row("one", "backend", "frontend"))
+    async with fleet.session() as db:
+        await _node_run.move_declared_roles(db, source="one", leaving=["frontend"], target="one", joining=["frontend"])
+        await db.commit()
+    assert await fleet.roles("one") == ["backend", "frontend"]
 
 
 # --- blue and green ----------------------------------------------------------------------------
@@ -183,9 +197,10 @@ async def _blue_green_run(fleet: _Fleet):
 async def test_the_switch_keeps_what_was_assigned_to_either_node_meanwhile(fleet) -> None:
     await fleet.add(_node_row("blue", "backend", "frontend"), _node_row("green", "redis"), _blue_green_row())
 
-    async def stop(*_args) -> None:
+    async def stop(*_args) -> list[str]:
         await fleet.set_roles("blue", "backend", "frontend", "npu-worker")
         await fleet.set_roles("green", "redis", "ai-stack")
+        return []
 
     async with _blue_green_run(fleet) as (service, db, deployment):
         service._stop_role_services = stop
@@ -228,9 +243,12 @@ async def test_a_purge_keeps_a_role_that_was_assigned_meanwhile(fleet) -> None:
     assert await fleet.roles("blue") == ["backend", "npu-worker"]
 
 
-async def test_a_role_that_green_had_before_is_not_borrowed(fleet) -> None:
-    """A rollback stops and purges the borrowed roles, so one of green's own must not be among them."""
-    row = _blue_green_row(blue_roles=["frontend", "redis"], borrowed_roles=[])
+async def test_a_role_that_green_has_already_is_not_borrowed(fleet) -> None:
+    """A rollback stops and purges the borrowed roles, so one of green's own must not be among them.
+
+    Green got it after the blue-green deployment was requested, so ``green_original_roles`` does not name it.
+    """
+    row = _blue_green_row(blue_roles=["frontend", "redis"], borrowed_roles=[], green_original_roles=[])
     await fleet.add(_node_row("blue", "frontend", "redis"), _node_row("green", "redis"), row)
 
     async with _blue_green_run(fleet) as (service, db, deployment):
@@ -239,30 +257,60 @@ async def test_a_role_that_green_had_before_is_not_borrowed(fleet) -> None:
         await service._phase_deploy_to_green(db, deployment, "bg")
         assert deployment.borrowed_roles == ["frontend"]
 
+    assert await fleet.roles("green") == ["frontend", "redis"], "the next run on green must know the borrowed role"
+
+
+async def test_a_blue_green_run_touches_no_service_before_its_turn(fleet) -> None:
+    await fleet.add(_node_row("blue", "frontend"), _node_row("green", "redis", "frontend"), _blue_green_row())
+    stopped: list[str] = []
+
+    async def stop(node, _roles) -> list[str]:
+        stopped.append(node.node_id)
+        return []
+
+    for name, node_id in (("switch", "blue"), ("rollback", "green"), ("purge", "blue")):
+        async with _blue_green_run(fleet) as (service, db, deployment), fleet.session() as other:
+            service._stop_role_services = stop
+            service._deploy_roles_to_node = service._execute_purge_playbook = AsyncMock(return_value=True)
+            runs = {
+                "switch": lambda: service._phase_switch_traffic(db, deployment, "bg"),
+                "rollback": lambda: service._rollback_restore_blue(db, deployment),
+                "purge": lambda: service.purge_roles(db, "blue", ["frontend"]),
+            }
+            async with _node_run.node_turn(other, await _node(other, node_id)):
+                task = asyncio.create_task(runs[name]())
+                done, _waiting = await asyncio.wait({task}, timeout=0.3)
+                assert not done and stopped == [], name
+            async with asyncio.timeout(10):
+                await task
+        assert stopped == [node_id], name
+        stopped.clear()
+
 
 # --- two runs on one node ----------------------------------------------------------------------
 
 
-async def test_two_deployments_to_one_node_run_one_after_the_other(fleet) -> None:
+async def test_two_deployments_to_one_node_run_one_after_the_other(fleet, monkeypatch) -> None:
     await fleet.add(_node_row("one", "backend"), _deployment_row("d1", "frontend"), _deployment_row("d2", "redis"))
     service = _deployment.DeploymentService()
     both_are_there, seen, arrived = asyncio.Event(), [], []
 
-    def credentials(node) -> tuple:  # the last step before the turn
+    def turn(db, node):
         arrived.append(node.node_id)
         if len(arrived) == 2:
             both_are_there.set()
-        return "autobot", 22, None
+        return _node_run.node_turn(db, node)
 
     async def playbook(node, roles, **_kwargs) -> str:
         seen.append(("start", *roles, sorted(node.roles)))
-        await both_are_there.wait()
+        async with asyncio.timeout(10):
+            await both_are_there.wait()
         for _turn_of_the_loop in range(20):  # without the turn, the other one starts here
             await asyncio.sleep(0)
         seen.append(("end", *roles))
         return "ok"
 
-    service._get_ssh_credentials = credentials
+    monkeypatch.setattr(_deployment, "node_turn", turn)
     service._execute_ansible_playbook = playbook
     await asyncio.gather(service._run_deployment("d1"), service._run_deployment("d2"))
 
