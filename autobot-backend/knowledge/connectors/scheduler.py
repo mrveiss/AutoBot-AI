@@ -329,12 +329,13 @@ class ConnectorScheduler:
             async with connector_sync_lease(connector_id):
                 result = await connector.sync(incremental=True)
             logger.info(
-                "Scheduled sync complete: connector=%s status=%s added=%d updated=%d deleted=%d errors=%d",
+                "Scheduled sync complete: connector=%s status=%s added=%d updated=%d deleted=%d left_out=%d errors=%d",
                 connector_id,
                 result.status,
                 result.added,
                 result.updated,
                 result.deleted,
+                result.sources_left_out,
                 len(result.errors),
             )
         except ConnectorSyncBusy:

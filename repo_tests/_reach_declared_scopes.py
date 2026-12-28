@@ -581,6 +581,7 @@ _HERE_DECLARED_SCOPES = {
         "autobot-npu-worker/",
         "autobot-infrastructure/",
     ),
+    "routes-on-own-router-22134": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
 }
 
 DECLARED_SCOPES = _merged_scopes(_HERE_DECLARED_SCOPES, MORE_DECLARED_SCOPES)
