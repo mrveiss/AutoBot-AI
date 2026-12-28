@@ -70,7 +70,9 @@ async def visible_by_source(
     *withhold_quarantined_source* also drops items whose source fact is research-quarantined, for an admin too.
     """
     resolved = await resolve_sources(items, kb, document_id_of, withhold_quarantined_source=withhold_quarantined_source)
-    candidates = [{"id": item.get("id", ""), "metadata": meta, "item": item} for item, meta in resolved]
+    candidates = [  # "id" is the source fact's: the access check and the admin audit are about that fact
+        {"id": str(document_id_of(item)), "metadata": meta, "item": item} for item, meta in resolved
+    ]
     kept = await filter_for_user_id(candidates, kb, reader)
     return [c["item"] for c in kept]
 
@@ -91,6 +93,10 @@ async def visible_events(events: List[dict], kb, reader: KbReader) -> List[dict]
     return await visible_by_source(
         events, kb, reader, lambda e: e.get("source_document_id"), withhold_quarantined_source=True
     )
+
+
+#: Graph entities derive from a source document as events do (#16654): one rule, under both names.
+visible_entities = visible_events
 
 
 async def document_is_visible(document_id: str, kb, reader: KbReader) -> bool:

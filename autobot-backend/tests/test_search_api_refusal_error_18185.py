@@ -40,7 +40,7 @@ async def _call_semantic(metrics):
 
     engine = SimpleNamespace(search=AsyncMock(return_value=([], metrics)))
     with patch.object(mod, "get_npu_search_engine", AsyncMock(return_value=engine)):
-        return await mod.semantic_search(NPUSearchRequest(query="q"))
+        return await mod.semantic_search(NPUSearchRequest(query="q"), {"user_id": "u1"})
 
 
 @pytest.mark.asyncio

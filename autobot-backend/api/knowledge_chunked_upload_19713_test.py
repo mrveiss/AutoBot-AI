@@ -21,7 +21,7 @@ from middleware.validation_middleware import ValidationMiddleware
 from services import chunked_upload as uploads
 
 _URL = "/api/knowledge_base/uploads"
-_VIDEO = bytes(range(256)) * 12_000  # about 3 MB, past the guard's 1 MiB in one chunk
+_VIDEO = b"\x00\x00\x00\x20ftypisom" + bytes(range(256)) * 12_000  # about 3 MB, past the guard's 1 MiB in one chunk
 
 
 @pytest.fixture
