@@ -197,6 +197,7 @@ class TestTheGateDecidesWhatIsRecorded:
             (RecipientKind.EMAIL, "", "<none>"),
             (RecipientKind.URL, "https://hooks.example.invalid/secret-token", "hooks.example.invalid"),
             (RecipientKind.URL, "https://[broken/secret-token", "unknown"),
+            (RecipientKind.URL, "", "<none>"),
         ],
     )
     def test_each_kind_is_reduced_its_own_way(self, kind, recipient, shown):
@@ -231,6 +232,20 @@ class TestTheGateDecidesWhatIsRecorded:
         assert [c.kwargs["result"] for c in audit.log.await_args_list] == ["denied", "success"]
         assert {c.kwargs["resource"] for c in audit.log.await_args_list} == {"sms:***4567"}
         assert "SMS send to ***4567 blocked" in caplog.text and "5551234567" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_a_recipient_cannot_start_a_log_line_of_its_own(self, governor, caplog):
+        """A channel id is recorded whole and comes from the caller's request."""
+        with caplog.at_level(logging.WARNING):
+            with patch("services.gateway.egress_governor.get_audit_logger", return_value=AsyncMock()):
+                await governor.gate(
+                    platform="slack",
+                    recipient="C1\nWARNING made up",
+                    kind=RecipientKind.OPAQUE,
+                    what="slack send",
+                    require_approval=True,
+                )
+        assert "slack send to C1" in caplog.text and "C1\n" not in caplog.text
 
     @pytest.mark.asyncio
     async def test_a_seam_that_does_not_name_the_kind_cannot_send(self, governor):

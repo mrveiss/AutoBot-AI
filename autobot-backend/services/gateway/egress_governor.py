@@ -42,8 +42,8 @@ Alerts are never gated by approval (#14537)
 The notification channels pass ``require_approval=False``. They carry
 ``APPROVAL_NEEDED``, which would wait for the approval it asks for, and the
 outage alerts, which must not fall silent. So their sends are always recorded
-and still obey a denial for another reason, but no setting makes them wait for
-an approver. That holds for the whole family, not per event: each channel sends
+and no setting makes them wait for an approver; approval is the only thing that can
+refuse a send today, so nothing refuses an alert. That holds for the whole family, not per event: each channel sends
 all events, and an operator who wants fewer of them chooses the events per channel.
 
 Channel-identity rule (#14540)
@@ -95,6 +95,7 @@ from urllib.parse import urlparse
 from autobot_shared.env_utils import truthy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import LOG_MASK
+from autobot_shared.security.redaction import sanitize_log_value
 from services.audit_logger import get_audit_logger
 from services.gateway.types import GovernanceVerdict
 
@@ -177,7 +178,7 @@ _REDUCERS: Dict[RecipientKind, Callable[[str], str]] = {
     RecipientKind.OPAQUE: lambda recipient: recipient or NO_RECIPIENT,
     RecipientKind.PHONE: mask_phone,
     RecipientKind.EMAIL: mask_email,
-    RecipientKind.URL: webhook_host,
+    RecipientKind.URL: lambda url: webhook_host(url) if url else NO_RECIPIENT,
 }
 
 
@@ -306,7 +307,8 @@ class EgressGovernor:
             require_approval=require_approval,
         )
         if not verdict.allowed:
-            logger.warning("%s to %s blocked by egress governance (%s): %s", what, shown, verdict.rule, verdict.reason)
+            target = sanitize_log_value(shown)  # an opaque id comes from the caller: no line break of its own
+            logger.warning("%s to %s blocked by egress governance (%s): %s", what, target, verdict.rule, verdict.reason)
         return verdict
 
     @staticmethod

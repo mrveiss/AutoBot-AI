@@ -129,11 +129,9 @@ class TelegramBotService:
         """The egress gate every live Telegram send passes through (#14270).
 
         One helper rather than the check inlined per method: this class has three
-        senders that each reach the Bot API, and the first version of #14270
-        gated only ``send_message``. Review found ``send_photo`` and
-        ``send_document`` still posting ungoverned — both reachable from the
-        agent-response dispatcher this control exists to protect. A copied guard
-        is a guard the next sender silently omits.
+        senders that each reach the Bot API, and the first version of #14270 gated
+        only ``send_message``, not ``send_photo`` and ``send_document``. A copied
+        guard is a guard the next sender silently omits.
 
         Returns the denial response to hand straight back, or ``None`` to proceed.
 

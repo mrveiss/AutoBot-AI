@@ -181,8 +181,7 @@ async def send_message(
     config = _create_config(provider_lower, token)
 
     # Built OUTSIDE the try so an unknown provider's HTTPException(400)
-    # reaches FastAPI directly instead of being re-wrapped as a 500
-    # (#11524 review blocker) — same pattern as _get_integration elsewhere.
+    # reaches FastAPI directly instead of being re-wrapped as a 500 (#11524).
     adapter = _build_messaging_adapter(provider_lower, config)
 
     # Egress governance (#14270), applied before the branch so it covers BOTH
