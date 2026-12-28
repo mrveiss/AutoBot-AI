@@ -36,7 +36,7 @@ class SemanticChunker(BaseExtractor):
 
         Args:
             max_tokens: Maximum tokens per chunk (default: 512)
-            overlap: Overlap tokens between chunks (default: 50)
+            overlap: How many whole segments (paragraphs or sentences, not tokens) a chunk repeats (default: 50)
         """
         self.max_tokens = kwargs.get("max_tokens", 512)
         self.overlap = kwargs.get("overlap", 50)
