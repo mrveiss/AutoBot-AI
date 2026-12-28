@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
@@ -166,29 +166,32 @@ async def _keep_all(found):
 
 
 @pytest.mark.asyncio
-async def test_the_refiner_sees_only_what_the_caller_may_read(monkeypatch):
-    seen = []
+async def test_the_refiner_and_its_log_see_only_what_the_caller_may_read(monkeypatch):
+    prompts, log = [], MagicMock()
 
-    class _Recording(_TwoRounds):
-        async def adaptive_refine(self, query, search_fn):
-            seen.extend(r.content for r in await search_fn(query))
-            return await super().adaptive_refine(query, search_fn)
+    async def _answer(_refiner, prompt):
+        prompts.append(prompt)
+        return "RELEVANT: no\nSCORE: 0.1\nREFINED_QUERY: reworded question\nREASON: too little"
 
     async def _keep_own(found):
         return [r for r in found if r.metadata["owner"] == "me"]
 
-    monkeypatch.setattr("rlm.rag_refiner.AdaptiveRAGRefiner", _Recording)
+    monkeypatch.setattr("rlm.rag_refiner.AdaptiveRAGRefiner._call_llm", _answer)
+    monkeypatch.setattr("rlm.rag_refiner.logger", log)
     scores = {"semantic_score": 0.9, "keyword_score": 0.0, "hybrid_score": 0.6}
     found = [
-        RankedResult(content=owner, metadata={"owner": owner}, relevance_rank=1, source_path="", **scores)
-        for owner in ("me", "other")
+        RankedResult(content=text, metadata={"owner": owner}, relevance_rank=1, source_path="", **scores)
+        for owner, text in (("me", "my entry"), ("other", "hidden entry"))
     ]
     optimizer = AdvancedRAGOptimizer()
     optimizer.advanced_search = AsyncMock(return_value=(found, RAGMetrics()))
 
-    await optimizer.advanced_search_with_refinement("q", keep=_keep_own)
+    await optimizer.advanced_search_with_refinement("first question", keep=_keep_own)
 
-    assert seen == ["me"]
+    assert prompts and all("my entry" in p and "hidden entry" not in p for p in prompts)
+    logged = str(log.mock_calls)
+    assert "RAG refine round" in logged
+    assert not any(text in logged for text in ("hidden entry", "first question", "reworded question"))
 
 
 @pytest.mark.asyncio
