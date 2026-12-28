@@ -16,6 +16,7 @@ import { createLogger, httpErrorFrom } from '@autobot/ui'
 import { getGrafanaUrl } from '@/config/ssot-config'
 import { GRAFANA_DASHBOARD_TAG, GRAFANA_FIRST_DASHBOARD_UID, GRAFANA_TIMEOUT_MS } from '@/constants/monitoring'
 import { useLatestLoad } from '@/composables/useLatestLoad'
+import { readMonitoringService } from '@/utils/monitoringServices'
 
 const logger = createLogger('GrafanaDashboards')
 
@@ -46,10 +47,7 @@ function toDashboard(item: unknown): GrafanaDashboardInfo | null {
 
 async function readDashboards(): Promise<GrafanaDashboardInfo[]> {
   const query = new URLSearchParams({ type: 'dash-db', tag: GRAFANA_DASHBOARD_TAG })
-  // Grafana is a separate service behind the console's own nginx: no SLM bearer token applies, so
-  // neither canonical client can address it.
-  // eslint-disable-next-line no-restricted-syntax
-  const response = await fetch(`${getGrafanaUrl()}/api/search?${query}`, {
+  const response = await readMonitoringService(`${getGrafanaUrl()}/api/search?${query}`, {
     signal: AbortSignal.timeout(GRAFANA_TIMEOUT_MS),
   })
   if (!response.ok) throw await httpErrorFrom(response)

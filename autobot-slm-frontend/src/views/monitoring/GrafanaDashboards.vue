@@ -10,7 +10,7 @@
  * and one click away in Grafana itself.
  */
 
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { BaseButton } from '@autobot/ui'
 import GrafanaDashboard from '@/components/monitoring/GrafanaDashboard.vue'
 import GrafanaListState from '@/components/monitoring/GrafanaListState.vue'
@@ -29,6 +29,11 @@ const filteredDashboards = computed(() =>
     ? dashboards.value
     : dashboards.value.filter((dashboard) => dashboard.tags.includes(selectedTag.value)),
 )
+
+// The open dashboard is always one of those listed, so the list marks it.
+watch(filteredDashboards, (shown) => {
+  if (shown.length > 0 && !shown.some((dashboard) => dashboard.uid === selected.value?.uid)) selectedUid.value = shown[0].uid
+})
 
 function toggleFullscreen() {
   isFullscreen.value = !isFullscreen.value

@@ -102,6 +102,16 @@ describe('the list comes from Grafana', () => {
     await wrapper!.get('select').setValue('redis')
     expect(rows().map((row) => row.text())).toEqual([expect.stringContaining('AutoBot Redis Performance')])
   })
+
+  it('a category without the open dashboard opens its first one, so what is open is always marked', async () => {
+    await open()
+    await wrapper!.get('select').setValue('redis')
+    expect(rows().map((row) => row.attributes('aria-pressed'))).toEqual(['true'])
+    expect(embedded().pathname).toBe('/grafana/d/autobot-redis')
+    expect(linked()).toBe('/grafana/d/autobot-redis')
+    await wrapper!.get('select').setValue('')
+    expect(linked()).toBe('/grafana/d/autobot-redis') // still listed, so it stays
+  })
 })
 
 describe('both addresses use the uid', () => {
@@ -114,6 +124,13 @@ describe('both addresses use the uid', () => {
       expect(linked()).toBe(`/grafana/d/${uid}`)
       expect(wrapper!.html()).not.toContain('undefined')
     }
+  })
+
+  it('and no organisation: the list came from the one of the session, so its dashboards are opened there', async () => {
+    await open()
+    expect(String(fetchMock.mock.calls[0][0])).not.toContain('orgId')
+    expect(embedded().searchParams.has('orgId')).toBe(false)
+    expect(linked()).not.toContain('orgId')
   })
 
   it('opens the configured dashboard first', async () => {
@@ -173,6 +190,32 @@ describe('the embedded dashboard', () => {
     await wrapper!.get('iframe').trigger('load')
     await vi.advanceTimersByTimeAsync(GRAFANA_TIMEOUT_MS)
     expect(wrapper!.text()).not.toContain(E.tooSlow)
+  })
+
+  it('shows a page that comes after the timeout, without reporting the failed attempt as loaded too', async () => {
+    vi.useFakeTimers()
+    wrapper = mount(GrafanaDashboard, { props: { uid: 'autobot-redis', title: 'Redis' }, global: { plugins: [i18n] } })
+    await vi.advanceTimersByTimeAsync(GRAFANA_TIMEOUT_MS)
+    await wrapper!.get('iframe').trigger('load')
+    expect(wrapper!.text()).not.toContain(E.tooSlow)
+    expect(wrapper!.get('iframe').attributes('style')).not.toContain('display: none')
+    expect(wrapper!.emitted('error')).toEqual([[E.tooSlow]])
+    expect(wrapper!.emitted('load')).toBeUndefined()
+  })
+
+  it('a configured range or rate outside the usual ones can be chosen again', async () => {
+    wrapper = mount(GrafanaDashboard, {
+      props: { uid: 'autobot-redis', title: 'Redis', timeRange: 'now-3h', refresh: '45s' }, global: { plugins: [i18n] },
+    })
+    for (const [label, configured, other, key] of [
+      [E.timeRange, 'now-3h', 'now-7d', 'from'], [E.refreshRate, '45s', '1m', 'refresh'],
+    ]) {
+      const choice = wrapper!.get(`[aria-label="${label}"]`)
+      await choice.setValue(other)
+      expect(embedded().searchParams.get(key)).toBe(other)
+      await choice.setValue(configured)
+      expect(embedded().searchParams.get(key)).toBe(configured)
+    }
   })
 
   it('keeps its controls while it loads, so a choice does not lose the focus', async () => {

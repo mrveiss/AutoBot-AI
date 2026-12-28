@@ -57,29 +57,29 @@ let loadTimer: ReturnType<typeof setTimeout> | undefined
 
 interface Choice { value: string; label: string }
 
-/** The choices, with the one in use added when the configuration names another. */
-function withCurrent(choices: Choice[], current: string): Choice[] {
-  return choices.some((choice) => choice.value === current) ? choices : [{ value: current, label: current }, ...choices]
+/** The choices, with the configured one among them: it stays there after another is picked. */
+function withConfigured(choices: Choice[], configured: string): Choice[] {
+  if (choices.some((choice) => choice.value === configured)) return choices
+  return [{ value: configured, label: configured }, ...choices]
 }
 
-const timeRanges = computed(() => withCurrent([
+const timeRanges = computed(() => withConfigured([
   { value: 'now-15m', label: t(`${NS}.last15Minutes`) },
   { value: 'now-1h', label: t(`${NS}.last1Hour`) },
   { value: 'now-6h', label: t(`${NS}.last6Hours`) },
   { value: 'now-1d', label: t(`${NS}.last24Hours`) },
   { value: 'now-7d', label: t(`${NS}.last7Days`) },
-], selectedTimeRange.value))
+], props.timeRange))
 
-const refreshRates = computed(() => withCurrent([
+const refreshRates = computed(() => withConfigured([
   { value: '5s', label: t(`${NS}.refresh5s`) },
   { value: '10s', label: t(`${NS}.refresh10s`) },
   { value: '30s', label: t(`${NS}.refresh30s`) },
   { value: '1m', label: t(`${NS}.refresh1m`) },
   { value: 'off', label: t(`${NS}.refreshOff`) },
-], selectedRefresh.value))
+], props.refresh))
 
 const dashboardUrl = computed(() => grafanaDashboardUrl(props.uid, {
-  orgId: '1',
   theme: colorSchemeFor(theme.value),
   kiosk: 'tv',
   from: selectedTimeRange.value,
@@ -109,9 +109,11 @@ function fail(message: string) {
   emit('error', message)
 }
 
+/** A page that comes after all is shown, but its attempt was already reported as failed. */
 function onIframeLoad() {
+  const late = error.value !== null
   settle(null)
-  emit('load')
+  if (!late) emit('load')
 }
 
 /** A dashboard starts to load: show that, and say so when Grafana takes too long. */
