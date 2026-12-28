@@ -32,6 +32,7 @@ from media.audio.pipeline import (
     whisper_device,
     whisper_loadable,
 )
+from media.audio.speech_input import samples_from_file
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 
 from ..base import BaseModalProcessor
@@ -58,7 +59,6 @@ def _get_torch():
 
 
 # Audio models, resolved on first use: importing transformers here pulled torch in at module import time (#22946).
-librosa = LazyAttr("librosa")
 Wav2Vec2ForCTC = LazyAttr("transformers", "Wav2Vec2ForCTC")
 Wav2Vec2Processor = LazyAttr("transformers", "Wav2Vec2Processor")
 AUDIO_MODELS_AVAILABLE = modules_available("transformers", "librosa")
@@ -329,8 +329,6 @@ class VoiceProcessor(BaseModalProcessor):
             # #17778: these are a FILE's bytes (WAV/webm from the upload route),
             # not raw samples; reinterpreting them as float32 transcribed noise.
             audio_array = decode_audio_bytes(input_data.data)
-        elif isinstance(input_data.data, str):
-            audio_array, sampling_rate = librosa.load(input_data.data, sr=STT_SAMPLE_RATE)
         elif isinstance(input_data.data, np.ndarray):
             audio_array = input_data.data
         else:
@@ -387,7 +385,9 @@ class VoiceProcessor(BaseModalProcessor):
 
         try:
             # Prepare audio data (Issue #315 - extracted method)
-            audio_array, sampling_rate = self._prepare_audio_data(input_data)
+            if isinstance(input_data.data, str):  # read on the loop: a timeout then stops the decoder as well
+                input_data = dataclasses.replace(input_data, data=await samples_from_file(input_data.data))
+            audio_array, sampling_rate = await asyncio.to_thread(self._prepare_audio_data, input_data)
 
             # Process with Whisper for transcription (Issue #315 - extracted method)
             transcribed_text = await run_inference(self._transcribe_with_whisper, audio_array, sampling_rate)
@@ -415,6 +415,8 @@ class VoiceProcessor(BaseModalProcessor):
                 audio_embedding,
             )
 
+        except MediaLimitError:
+            raise  # process() answers it in its own words
         except Exception as e:
             self.logger.error("Error during GPU-accelerated audio processing: %s", e)
             # Clear GPU cache on error
@@ -452,6 +454,11 @@ class VoiceProcessor(BaseModalProcessor):
     def whisper_available(self) -> bool:
         """True when the one pinned Whisper pipeline is loaded or loadable; never loads it (#17778)."""
         return whisper_loadable()
+
+    def wav2vec_device(self) -> str | None:
+        """The device the loaded wav2vec2 model is on, for the status; None when it is not loaded."""
+        model = getattr(self, "wav2vec_model", None)
+        return None if model is None else str(getattr(model, "device", self.device))
 
     def _validate_audio_models_available(self) -> None:
         """Validate that audio models are loaded and available. Issue #620."""

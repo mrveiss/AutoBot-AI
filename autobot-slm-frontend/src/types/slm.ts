@@ -56,8 +56,6 @@ export type NodeHealthStatus = 'healthy' | 'degraded' | 'unhealthy' | 'unknown'
 
 export type AuthMethod = 'password' | 'key' | 'pki'
 
-export type EventSeverity = 'info' | 'warning' | 'error' | 'critical'
-
 export type EventType =
   | 'state_change'
   | 'health_check'
@@ -178,7 +176,7 @@ export interface NodeEvent {
   id: string
   node_id: string
   type: EventType
-  severity: EventSeverity
+  severity: 'info' | 'warning' | 'error' | 'critical'
   message: string
   timestamp: string
   details: Record<string, unknown>
@@ -315,7 +313,7 @@ export interface ApplyUpdatesRequest {
  */
 export interface NodeEventFilters {
   type?: EventType
-  severity?: EventSeverity
+  severity?: NodeEvent['severity']
   limit?: number
   offset?: number
 }

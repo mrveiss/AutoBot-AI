@@ -79,7 +79,7 @@ async def test_search_code_stats_reflect_actual_device_npu():
     expected_result = [_make_code_result()]
 
     # Simulate _execute_search_by_type setting stats via _search_code_embeddings
-    async def _fake_execute(query, search_type, language, max_results, source_id):
+    async def _fake_execute(query, search_type, language, max_results, source_id, principal):
         agent.stats.npu_acceleration_used = True  # set by real embedding path
         return expected_result
 
@@ -110,7 +110,7 @@ async def test_search_code_stats_reflect_actual_device_cpu_fallback():
     """When embedding search fails and word-matching runs, npu_acceleration_used=False."""
     agent = _make_agent(npu_available=True)
 
-    async def _fake_execute(query, search_type, language, max_results, source_id):
+    async def _fake_execute(query, search_type, language, max_results, source_id, principal):
         # Simulate the fallback path having run (sets False)
         agent.stats.npu_acceleration_used = False
         return []
@@ -432,7 +432,9 @@ def test_cache_keys_do_not_run_fields_together_across_sources():
 async def test_a_cached_search_of_one_source_is_never_served_to_another():
     agent = _make_agent()
     agent.redis_client = _FakeRedis()
-    agent._execute_search_by_type = AsyncMock(side_effect=lambda q, t, lang, n, sid: [_make_code_result(f"{sid}.py")])
+    agent._execute_search_by_type = AsyncMock(
+        side_effect=lambda q, t, lang, n, sid, who: [_make_code_result(f"{sid}.py")]
+    )
     await agent.search_code("q", "exact", "java", source_id="scriptsrc")
     served = await agent.search_code("q", "exact", "javascript", source_id="src")
     assert [r.file_path for r in served] == ["src.py"]
@@ -444,7 +446,7 @@ async def test_index_status_reports_only_its_own_sources_cache_and_device():
     agent.redis_client = _FakeRedis()
     agent.redis_async_client = _AsyncView(agent.redis_client)
 
-    async def run(q, t, lang, n, sid):
+    async def run(q, t, lang, n, sid, who):
         agent.stats.npu_acceleration_used = sid == "src-a"
         return []
 
@@ -461,7 +463,7 @@ async def test_index_status_reports_only_its_own_sources_cache_and_device():
 def _knowledge_base_engine(documents):
     """A search engine that honours the ``source_id`` where-filter and returns everything when given none."""
 
-    async def search(query, similarity_top_k, filters, enable_npu_acceleration):
+    async def search(query, similarity_top_k, filters, enable_npu_acceleration, principal):
         conditions = (filters or {}).get("$and", [filters or {}])
         wanted = next((c["source_id"] for c in conditions if "source_id" in c), None)
         hits = [path for source, path in documents if wanted is None or source == wanted]

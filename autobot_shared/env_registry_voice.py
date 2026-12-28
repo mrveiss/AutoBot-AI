@@ -153,3 +153,83 @@ register_env_var(
         range=(0, 3600),
     )
 )
+
+#: Limits of one ffmpeg or ffprobe process over an uploaded file (#13615). 0 leaves a limit off.
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_CPU_SECONDS_BASE",
+        type=int,
+        default=600,
+        description="CPU seconds allowed for any file, before the per-MiB share.",
+        component="voice",
+        range=(0, 2**50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_CPU_SECONDS_PER_MB",
+        type=int,
+        default=60,
+        description="CPU seconds added for each MiB of input, so length is not capped.",
+        component="voice",
+        range=(0, 2**50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_MEMORY_MB",
+        type=int,
+        default=4096,
+        description="Address space the process may map, in MiB.",
+        component="voice",
+        range=(0, 2**50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_OUTPUT_BYTES_BASE",
+        type=int,
+        default=4 * 2**30,
+        description="Bytes a written file may reach, before the per-input share.",
+        component="voice",
+        range=(0, 2**50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_OUTPUT_PER_INPUT_BYTE",
+        type=int,
+        default=1000,
+        description="Bytes of output added for each byte of input.",
+        component="voice",
+        range=(0, 2**50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_NETWORK_ISOLATION",
+        type=bool,
+        default=True,
+        description=(
+            "Run ffmpeg in a network namespace of its own, where the host lets an unprivileged process make one "
+            "(#13615). Elsewhere it keeps the network and only its protocol list restricts it."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WHISPER_GPU_COOL_DOWN_SECONDS",
+        type=int,
+        default=300,
+        description="Seconds speech recognition stays off a graphics card that failed, before trying again (#20095).",
+        component="voice",
+        range=(1, 86400),
+    )
+)

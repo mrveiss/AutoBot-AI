@@ -27,8 +27,9 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.network_utils import is_local_ip
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
+from autobot_shared.status_enums import Severity
 from autobot_shared.subprocess_reap import communicate_or_kill
-from models.database import EventSeverity, Node
+from models.database import Node
 from services.auth import require_permission
 from services.database import get_db
 from services.redis_cli_auth import mask_redis_password, redis_cli_auth
@@ -172,7 +173,7 @@ async def run_node_redis_command(
     try:
         exit_code, stdout, stderr = await _run_redis_command(node, words)
     finally:
-        severity = EventSeverity.INFO if exit_code == 0 else EventSeverity.WARNING
+        severity = Severity.INFO if exit_code == 0 else Severity.WARNING
         spent_ms = int((time.monotonic() - started) * 1000)
         job, user = str(uuid.uuid4())[:16], current_user.get("sub", "unknown")
         await _audit_execute_event(
