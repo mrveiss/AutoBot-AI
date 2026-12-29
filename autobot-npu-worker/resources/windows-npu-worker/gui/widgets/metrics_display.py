@@ -7,6 +7,7 @@ Metrics Display - Performance Metrics Visualization
 from collections import deque
 from datetime import datetime
 
+from gui.utils.figures import figure_text
 from PySide6.QtCore import Slot
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
@@ -68,7 +69,9 @@ class MetricsDisplay(QWidget):
 
         self.model_table = QTableWidget()
         self.model_table.setColumnCount(5)
-        self.model_table.setHorizontalHeaderLabels(["Model Name", "Device", "Size (MB)", "Precision", "Last Used"])
+        self.model_table.setHorizontalHeaderLabels(
+            ["Model Name", "Device", "Estimated size (MB)", "Precision", "Last Used"]
+        )
         self.model_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.model_table.setAlternatingRowColors(True)
         model_layout.addWidget(self.model_table)
@@ -119,20 +122,20 @@ class MetricsDisplay(QWidget):
         for row, (model_name, model_info) in enumerate(loaded_models.items()):
             self.model_table.setItem(row, 0, QTableWidgetItem(model_name))
             self.model_table.setItem(row, 1, QTableWidgetItem(model_info.get("device", "Unknown")))
-            self.model_table.setItem(row, 2, QTableWidgetItem(str(model_info.get("size_mb", 0))))
+            self.model_table.setItem(row, 2, QTableWidgetItem(str(model_info.get("estimated_size_mb", 0))))
             self.model_table.setItem(row, 3, QTableWidgetItem(model_info.get("precision", "Unknown")))
             self.model_table.setItem(row, 4, QTableWidgetItem(model_info.get("last_used", "Never")))
 
         # Add to metrics history
-        npu_metrics = metrics.get("npu_metrics", {})
+        measured = metrics.get("measured", {})
         stats = metrics.get("stats", {})
 
         self.metrics_history.append(
             {
                 "time": datetime.now(),
-                "npu_utilization": npu_metrics.get("utilization_percent", 0),
-                "temperature": npu_metrics.get("temperature_c", 0),
-                "power": npu_metrics.get("power_usage_w", 0),
+                "npu_utilization": measured.get("utilization_percent"),
+                "temperature": measured.get("temperature_c"),
+                "power": measured.get("power_usage_w"),
                 "tasks_completed": stats.get("tasks_completed", 0),
             }
         )
@@ -150,7 +153,7 @@ class MetricsDisplay(QWidget):
         for row, metrics in enumerate(history[:20]):
             time_str = metrics["time"].strftime("%H:%M:%S")
             self.metrics_table.setItem(row, 0, QTableWidgetItem(time_str))
-            self.metrics_table.setItem(row, 1, QTableWidgetItem(f"{metrics['npu_utilization']:.1f}"))
-            self.metrics_table.setItem(row, 2, QTableWidgetItem(f"{metrics['temperature']:.1f}"))
-            self.metrics_table.setItem(row, 3, QTableWidgetItem(f"{metrics['power']:.1f}"))
+            self.metrics_table.setItem(row, 1, QTableWidgetItem(figure_text(metrics["npu_utilization"])))
+            self.metrics_table.setItem(row, 2, QTableWidgetItem(figure_text(metrics["temperature"])))
+            self.metrics_table.setItem(row, 3, QTableWidgetItem(figure_text(metrics["power"])))
             self.metrics_table.setItem(row, 4, QTableWidgetItem(str(metrics["tasks_completed"])))

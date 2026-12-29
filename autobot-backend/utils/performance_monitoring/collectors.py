@@ -36,6 +36,7 @@ from utils.performance_monitoring.metrics import (
     ServicePerformanceMetrics,
     SystemPerformanceMetrics,
 )
+from utils.performance_monitoring.npu_worker_stats import npu_metric_fields
 from utils.performance_monitoring.types import AUTOBOT_PROCESS_KEYWORDS
 
 logger = get_logger(__name__)
@@ -81,7 +82,7 @@ class NPUCollector:
 
             http_client = get_http_client()
             async with await http_client.get(
-                f"http://{npu_host}:{npu_port}/stats",
+                f"http://{npu_host}:{npu_port}/health",
                 timeout=aiohttp.ClientTimeout(total=5.0),
             ) as response:
                 if response.status == 200:
@@ -104,14 +105,7 @@ class NPUCollector:
                 hardware_detected=self.npu_available,
                 driver_available=True,
                 openvino_support=True,
-                utilization_percent=npu_stats.get("utilization_percent", 0),
-                inference_count=npu_stats.get("inference_count", 0),
-                average_inference_time_ms=npu_stats.get("avg_inference_time_ms", 0),
-                model_cache_hits=npu_stats.get("cache_hits", 0),
-                model_cache_misses=npu_stats.get("cache_misses", 0),
-                thermal_state=npu_stats.get("thermal_state", "normal"),
-                power_efficiency_rating=npu_stats.get("power_efficiency", 90.0),
-                acceleration_ratio=npu_stats.get("acceleration_ratio", 5.42),
+                **npu_metric_fields(npu_stats),
                 wsl_limitation=HardwareDetector.check_wsl_environment(),
             )
 

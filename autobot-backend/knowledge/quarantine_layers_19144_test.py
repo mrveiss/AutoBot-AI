@@ -80,19 +80,21 @@ def _hybrid(lookup: dict | Exception):
 
 
 @pytest.mark.asyncio
-async def test_gpu_enrich_drops_a_hit_it_cannot_check_under_a_filter():
+async def test_gpu_enrich_drops_a_hit_the_store_does_not_have():
     search, hits = _hybrid({"good": dict(_GOOD)})
     where = {"collection": {"$ne": config.research_quarantine_collection}}
 
     assert [r.doc_id for r in await search._enrich_from_chromadb(hits, "default", where)] == ["good"]
     search, hits = _hybrid({"good": dict(_GOOD)})
-    assert [r.doc_id for r in await search._enrich_from_chromadb(hits, "default", None)] == ["good", "unlooked"]
+    assert [r.doc_id for r in await search._enrich_from_chromadb(hits, "default", None)] == ["good"]
 
 
 @pytest.mark.asyncio
-async def test_gpu_enrich_failure_serves_nothing_under_a_filter():
+@pytest.mark.parametrize("where", [{"collection": {"$ne": "research"}}, None])
+async def test_gpu_enrich_failure_raises_with_or_without_a_filter(where):
     search, hits = _hybrid(RuntimeError("chroma down"))
-    assert await search._enrich_from_chromadb(hits, "default", {"collection": {"$ne": "research"}}) == []
+    with pytest.raises(RuntimeError, match="chroma down"):  # nothing served, and not "no matches" (#23077)
+        await search._enrich_from_chromadb(hits, "default", where)
 
 
 @pytest.mark.asyncio

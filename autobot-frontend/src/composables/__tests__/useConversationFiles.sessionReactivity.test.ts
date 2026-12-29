@@ -11,9 +11,10 @@ const get = vi.fn()
 const post = vi.fn()
 const del = vi.fn()
 const rawRequest = vi.fn()
-vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, post, delete: del, rawRequest }) }))
+vi.mock('@/plugins/api', () => ({ useApiClient: () => typedApiStub({ get, post, delete: del, rawRequest }) }))
 vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
 
+import { typedApiStub } from '@/test/utils/typedApiStub'
 import { useConversationFiles } from '../useConversationFiles'
 
 const listed = {

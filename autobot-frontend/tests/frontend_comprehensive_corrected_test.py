@@ -228,7 +228,7 @@ class TestFrontendSurface:
         broken = await _probe_endpoints(
             http_session,
             (
-                ("/api/chat/chats", "Chat interface"),
+                ("/api/chats", "Chat interface"),
                 ("/api/monitoring/services/health", "System monitor"),
                 ("/api/knowledge_base/categories", "Knowledge base browser"),
             ),
@@ -287,7 +287,7 @@ class TestFrontendSurface:
         """
         broken = await _probe_endpoints(
             http_session,
-            (("/api/chat/chats", "Chat list"), ("/api/chat/health", "Chat health")),
+            (("/api/chats", "Chat list"), ("/api/chat/health", "Chat health")),
         )
         assert not broken, "chat endpoints are unrouted or erroring: " + "; ".join(broken)
 
