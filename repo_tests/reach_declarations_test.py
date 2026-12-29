@@ -55,7 +55,6 @@ from repo_tests._reach_base import prefetch_base
 from repo_tests._reach_policy import ALLOWANCE_VERDICTS
 from repo_tests._reach_unscoped import UNSCOPED
 
-from autobot_shared.isolated_git import isolated_git_env
 from autobot_shared.paths import scrubbed_git_env
 
 _REPO_TESTS = Path(__file__).resolve().parent
@@ -128,26 +127,6 @@ def test_the_registry_was_actually_populated() -> None:
         f"only {len(REGISTRY)} reach declarations found; expected at least {MIN_DECLARATIONS}. "
         "Either adoption regressed or the import sweep above stopped reaching guard modules."
     )
-
-
-@pytest.fixture
-def empty_repo(tmp_path: Path) -> Path:
-    """An initialised git repository containing nothing.
-
-    A bare `tmp_path` is not this: a discovery that shells out to `git ls-files`
-    fails there with `CalledProcessError` *before* `Reach._require` runs, so the
-    test would accept "the sweep could not run" in place of "the floor rejected
-    an empty sweep" — proving the guard is loud without proving its floor binds.
-    An initialised repository lets the sweep succeed and return nothing, which is
-    the case the floor exists for.
-    """
-    subprocess.run(
-        ["git", "init", "--quiet", str(tmp_path)],
-        check=True,
-        capture_output=True,
-        env=isolated_git_env(),
-    )
-    return tmp_path
 
 
 @pytest.mark.parametrize("reach", _declarations(), ids=lambda r: r.name)

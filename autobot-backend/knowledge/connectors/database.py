@@ -128,6 +128,7 @@ class DatabaseConnector(AbstractConnector):
                         change_type=change_type,
                         timestamp=ts or now_utc(),
                         details={"id_column": self._id_column, "id_value": id_val},
+                        version=ts.isoformat() if ts else "",
                     )
                 )
 

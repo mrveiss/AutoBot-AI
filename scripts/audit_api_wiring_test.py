@@ -499,3 +499,15 @@ def test_extension_values_stay_opaque_while_prose_is_stripped():
     schema = {"description": "prose", "x-audit": {"description": "machine-value"}, "type": "object"}
     assert strip_prose(schema) == {"x-audit": {"description": "machine-value"}, "type": "object"}
     assert strip_prose({"x-audit": {"description": "machine-value"}}) == {"x-audit": {"description": "machine-value"}}
+
+
+def test_joining_normalized_parts_equals_normalizing_the_whole_path_13580():
+    routes = ["", "/", "status", "/{item_id}", "/{item_id}/files/{path:path}", "/x/:id", "/a?full=1", "/a/"]
+    prefixes = {"", "/api", "/api/teams/{team_id}"}  # the scan hands them over without a trailing slash
+    whole = {
+        audit.norm_path(pre + (route if route.startswith("/") else "/" + route if route else ""))
+        for pre in prefixes
+        for route in routes
+    }
+    alone = {audit.norm_path(route) for route in routes if route}
+    assert audit._combine_prefixed_paths({"m.py": routes}, {}, prefixes) == whole | alone
