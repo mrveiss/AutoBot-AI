@@ -36,7 +36,7 @@ def test_a_differing_pin_across_an_include_is_reported(guard, tmp_path, monkeypa
         subprocess,
         "run",
         lambda *a, **k: type(
-            "R", (), {"returncode": 0, "stdout": "sub/requirements.txt\nrequirements.txt\n", "stderr": ""}
+            "R", (), {"returncode": 0, "stdout": "sub/requirements.txt\0requirements.txt\0", "stderr": ""}
         )(),
     )
 
@@ -53,7 +53,7 @@ def test_an_identical_pin_is_not_reported(guard, tmp_path, monkeypatch):
         subprocess,
         "run",
         lambda *a, **k: type(
-            "R", (), {"returncode": 0, "stdout": "sub/requirements.txt\nrequirements.txt\n", "stderr": ""}
+            "R", (), {"returncode": 0, "stdout": "sub/requirements.txt\0requirements.txt\0", "stderr": ""}
         )(),
     )
 
@@ -77,7 +77,7 @@ def test_all_conflicts_are_reported_not_just_the_first(guard, tmp_path, monkeypa
         subprocess,
         "run",
         lambda *a, **k: type(
-            "R", (), {"returncode": 0, "stdout": "sub/requirements.txt\nrequirements.txt\n", "stderr": ""}
+            "R", (), {"returncode": 0, "stdout": "sub/requirements.txt\0requirements.txt\0", "stderr": ""}
         )(),
     )
 
@@ -92,7 +92,7 @@ def test_underscore_and_hyphen_are_the_same_distribution(guard, tmp_path, monkey
         subprocess,
         "run",
         lambda *a, **k: type(
-            "R", (), {"returncode": 0, "stdout": "sub/requirements.txt\nrequirements.txt\n", "stderr": ""}
+            "R", (), {"returncode": 0, "stdout": "sub/requirements.txt\0requirements.txt\0", "stderr": ""}
         )(),
     )
 
@@ -136,7 +136,7 @@ def _stub_listing(guard, monkeypatch, tmp_path, relatives):
     monkeypatch.setattr(
         subprocess,
         "run",
-        lambda *a, **k: type("R", (), {"returncode": 0, "stdout": "\n".join(relatives), "stderr": ""})(),
+        lambda *a, **k: type("R", (), {"returncode": 0, "stdout": "\0".join(relatives), "stderr": ""})(),
     )
 
 
