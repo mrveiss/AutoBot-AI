@@ -124,6 +124,8 @@ def _files_lock(repo_id: str) -> Iterator[bool]:
             mine = True
         except BlockingIOError:
             mine = False
+        except OSError:  # a file system without locks: fetch as if there were none
+            mine = True
         yield mine
     finally:
         os.close(descriptor)

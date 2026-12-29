@@ -515,3 +515,15 @@ def test_the_prefetch_leaves_a_model_to_the_download_that_holds_it(monkeypatch, 
 
     assert mine and lines[0].startswith("SKIPPED ")
     fetched.assert_not_called()
+
+
+def test_the_prefetch_fetches_on_a_file_system_without_locks(monkeypatch, tmp_path):
+    fetched = MagicMock()
+    monkeypatch.setattr(model_prefetch, "_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(model_prefetch, "_fetch_and_verify", fetched)
+    monkeypatch.setattr(model_prefetch.fcntl, "flock", MagicMock(side_effect=OSError("no locks available")))
+
+    lines = model_prefetch.run([SPEECH_TO_TEXT_MODEL], check_only=False, retries=0, delay=0)
+
+    assert lines[0].startswith("OK ")
+    fetched.assert_called_once()
