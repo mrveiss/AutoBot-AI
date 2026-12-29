@@ -15,10 +15,9 @@ on:
   push:
     branches: [release]
     # The workflow's own "chore(release): changelog…" commit touches ONLY these
-    # paths. Ignoring pushes limited to them stops release.yml from re-triggering
-    # on its own changelog PR merge — otherwise git-cliff patch-bumps off the
-    # release range and mints a spurious release every time (infinite loop once
-    # the changelog PR can actually merge, #11855). A real promotion always
+    # paths. It lands on main (#22757) and reaches release with the next
+    # promotion. A push to release limited to these paths must not release: it
+    # would mint a spurious patch version (#11855). A real promotion always
     # touches other files too, so it still triggers exactly one release.
     paths-ignore:
       - CHANGELOG.md
@@ -26,10 +25,10 @@ on:
 
 permissions:
   contents: write
-  # The final "Open changelog PR to release" step calls `gh pr create`, which
+  # The final "Open changelog PR to main" step calls `gh pr create`, which
   # needs pull-requests:write — without it GITHUB_TOKEN fails with
   # "Resource not accessible by integration (createPullRequest)" and the
-  # changelog history never lands on release (#11853).
+  # changelog history never lands (#11853).
   pull-requests: write
 
 concurrency:
@@ -148,12 +147,11 @@ jobs:
           # or collides. Never release a version <= any existing tag: fall back
           # to patch-bump of the highest existing tag instead.
           HIGHEST_TAG="$(git tag --list 'v[0-9]*' | sort -V | tail -1)"
-          # When the guard rewrites the version, the notes step's `--latest`
-          # range is computed from git-cliff's OWN version view and no longer
-          # matches the guard-overridden tag. Pin the notes range to
-          # <highest_tag>..HEAD so the published notes cover exactly what the
-          # new tag ships (#11861). Empty when the guard is inert -> `--latest`.
-          NOTES_RANGE=""
+          # #24340: the notes step is always told its range. The new tag does not
+          # exist yet, so git-cliff's `--latest` is the PREVIOUS release. When the
+          # guard below fires, the range starts at the highest tag instead (#11861).
+          # Empty only when there is no tag at all: then all history is new.
+          NOTES_RANGE="${CURRENT_TAG:+${CURRENT_TAG}..HEAD}"
           if [[ -n "$HIGHEST_TAG" ]] && \
              [[ "$(printf '%s\n%s\n' "$NEXT_VERSION" "$HIGHEST_TAG" | sort -V | tail -1)" == "$HIGHEST_TAG" ]]; then
             IFS=. read -r MAJ MIN PAT <<<"${HIGHEST_TAG#v}"
@@ -174,9 +172,8 @@ jobs:
         uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff  # v4
         with:
           config: cliff.toml
-          # Guard-fire pins an explicit <highest_tag>..HEAD range so notes match
-          # the published version; inert guard keeps git-cliff's --latest (#11861).
-          args: ${{ steps.check.outputs.notes_range != '' && format('{0} --strip header', steps.check.outputs.notes_range) || '--latest --strip header' }}
+          # The commits since the previous tag, under the new version's heading (#24340, #11861).
+          args: ${{ steps.check.outputs.notes_range }} --tag ${{ steps.check.outputs.version }} --strip header
         env:
           OUTPUT: RELEASE_NOTES.md
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -186,12 +183,19 @@ jobs:
         if: steps.check.outputs.release_needed == 'true'
         env:
           VERSION: ${{ steps.check.outputs.version }}  # via env, never interpolated into the script
+          # The asset "Create GitHub Release" attaches below.
+          FULL_NOTES_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ steps.check.outputs.version }}/CHANGELOG-${{ steps.check.outputs.version }}.md
         run: |
+          # #18538: GitHub cuts a long page text, so the script writes a bounded one (breaking
+          # changes and Security first) that links to the full file, published as an asset:
+          # the tag is made on the commit BEFORE the changelog, so no file at the tag has it.
           python3 scripts/compile_changelog.py \
             --version "${VERSION}" \
-            --cliff-notes RELEASE_NOTES.md
-          # Use the compiled per-version file as the GitHub Release body
-          cp "changelog/${VERSION}.md" RELEASE_NOTES.md
+            --cliff-notes RELEASE_NOTES.md \
+            --release-body RELEASE_NOTES.md \
+            --full-notes-url "${FULL_NOTES_URL}"
+          mkdir -p dist
+          cp "changelog/${VERSION}.md" "dist/CHANGELOG-${VERSION}.md"
 
       # #18958: orhun/git-cliff-action always exports the generated changelog as the step
       # output `content`; for the FULL history that exceeds the Actions object-size limit
@@ -275,16 +279,15 @@ jobs:
             echo "has_changelog=true" >> "$GITHUB_OUTPUT"
           fi
           # Tag the commit that was pushed to release (GITHUB_SHA) — NOT the
-          # changelog commit made above. That commit only reaches release via a
-          # squash-merged PR (different SHA), so tagging it strands every
-          # release tag off the release history: git-cliff then bumps from a
-          # stale ancestor tag and release notes cover the wrong range (#11826).
+          # changelog commit made above. That commit reaches release only later,
+          # through main (#22757); a tag on a commit outside the release history
+          # makes git-cliff bump from a stale ancestor tag, and the release notes
+          # then cover the wrong range (#11826).
           git tag -a "${VERSION}" -m "Release ${VERSION}" "${GITHUB_SHA}"
           # Push the tag first and on its own. Tags are not branch-protected, so
           # this always lands and guarantees the "Create GitHub Release" step
           # below has a ref to release from (#10608). The changelog commit lands
-          # on release via a PR (see "Open changelog PR to release" below, #10845) —
-          # a direct bot push is rejected by release's required status checks.
+          # on main via a PR (see "Open changelog PR to main" below, #22757).
           git push origin "refs/tags/${VERSION}"
 
       # #18666: the documented one-liner ran an unpinned `main` install.sh as root with no
@@ -358,6 +361,7 @@ jobs:
           # #18666: the pinned installer, its checksum and its signature.
           # The signature exists only when the key is real (signkey); list it only then.
           files: |
+            dist/CHANGELOG-${{ steps.check.outputs.version }}.md
             dist/install.sh
             dist/install.sh.sha256
             ${{ steps.signkey.outputs.real == 'true' && 'dist/install.sh.sig' || '' }}
@@ -365,11 +369,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # #10845: a direct bot push of the changelog commit to protected release is
-      # rejected by release's required status checks. Land it via a PR instead so
-      # CHANGELOG.md history on release includes released versions. The tag + Release
-      # are already published above, so this step is non-fatal to the release.
-      - name: Open changelog PR to release
+      # #10845: the changelog commit lands by pull request, never by a bot push.
+      # #22757: the pull request targets main. release only receives promoted main
+      # commits; a commit landed straight on it makes the next sync refuse (#18958).
+      # It is landed with a merge commit by whoever lands pull requests on main, so
+      # no auto-merge is enabled here. The tag + Release are already published
+      # above, so this step is non-fatal to the release.
+      - name: Open changelog PR to main
         if: steps.check.outputs.release_needed == 'true' && steps.commit.outputs.has_changelog == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -383,7 +389,7 @@ jobs:
           BRANCH="changelog-${VERSION}"
           source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
           # HEAD holds the changelog commit (made in the commit step). Push it to
-          # a dedicated branch and open/refresh a PR to release.
+          # a dedicated branch and open/refresh a PR to main.
           git push origin "HEAD:refs/heads/${BRANCH}" --force
 
           # #15167: whether this workflow may open the PR is a REPOSITORY setting
@@ -397,15 +403,15 @@ jobs:
           # classify what comes back, rather than probing a setting this token can
           # never see. The branch above is pushed first, so the changelog is never
           # lost and the run never fails at this step.
-          MANUAL="Open it by hand: gh pr create --base release --head ${BRANCH} --title \"chore(release): changelog for ${VERSION}\""
+          MANUAL="Open it by hand: gh pr create --base main --head ${BRANCH} --title \"chore(release): changelog for ${VERSION}\""
           # A repeat of `pr create` after a 502 cannot duplicate the PR (GitHub refuses a second open PR for one head
           # and base), but it fails with "already exists"; retry_gh_pr_create reads that as success and returns the PR.
           if grep -q OPEN <<<"$(retry_gh pr view "${BRANCH}" --json state --jq '.state')"; then
             echo "Changelog PR for ${BRANCH} already open."
           else
-            if ! CREATE_ERR="$(retry_gh_pr_create "${BRANCH}" --base release \
+            if ! CREATE_ERR="$(retry_gh_pr_create "${BRANCH}" --base main \
               --title "chore(release): changelog for ${VERSION}" \
-              --body "Automated changelog for release ${VERSION}. Merging lands the CHANGELOG.md history and per-version file on release (#10845). The tag and GitHub Release for ${VERSION} are already published." 2>&1)"; then
+              --body "Automated changelog for release ${VERSION}. Land it with a merge commit, never a squash: it lands CHANGELOG.md and the per-version file on main (#22757). The tag and GitHub Release for ${VERSION} are already published." 2>&1)"; then
               case "${CREATE_ERR}" in
                 *"not permitted to create or approve pull requests"*)
                   echo "::notice::Changelog is on branch ${BRANCH}. This repository does not allow Actions to open pull requests — the setting is \"Allow GitHub Actions to create and approve pull requests\" (#15167). ${MANUAL} Enabling it restores the automatic path with no code change."
@@ -417,7 +423,4 @@ jobs:
               exit 0
             fi
           fi
-          # Land automatically once required checks pass; non-fatal if the token
-          # cannot enable auto-merge (the PR stays open for a manual merge).
-          retry_gh pr merge "${BRANCH}" --squash --auto \
-            || echo "::notice::Auto-merge unavailable for ${BRANCH}; merge the changelog PR manually."
+          echo "::notice::Land the changelog PR for ${BRANCH} on main with a merge commit, never a squash (#22757)."

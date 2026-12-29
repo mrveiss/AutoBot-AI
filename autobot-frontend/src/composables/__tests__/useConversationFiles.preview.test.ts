@@ -36,7 +36,7 @@ describe('useConversationFiles preview (#20195)', () => {
     })
     window.URL.revokeObjectURL = vi.fn()
     rawRequest.mockReset()
-    rawRequest.mockResolvedValue({ blob: async () => new Blob(['x']) })
+    rawRequest.mockResolvedValue({ ok: true, blob: async () => new Blob(['x']) })
     get.mockReset()
   })
 
