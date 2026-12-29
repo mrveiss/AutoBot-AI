@@ -71,6 +71,7 @@ from api.source_scope import OptionalSourceIdQuery, SourceIdQuery, source_scoped
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.path_http import require_project_path
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import parse_utc_iso
 from code_intelligence.anti_pattern_detection import AntiPatternSuiteAnalyzer, Thresholds
@@ -783,16 +784,13 @@ async def quick_scan_file(
     Faster than full codebase analysis when you only need
     to check one file.
     """
-    file_exists = await asyncio.to_thread(os.path.exists, request.file_path)
-    if not file_exists:
-        raise_invalid_input("file_path", f"does not exist: {request.file_path}")
-
-    if not request.file_path.endswith(".py"):
+    file_path = await asyncio.to_thread(require_project_path, request.file_path, must_exist=True)
+    if not os.path.realpath(file_path).endswith(".py"):
         raise_invalid_input("file_path", "only Python (.py) files are supported")
 
     try:
         detector = AntiPatternDetector()
-        results = await asyncio.to_thread(detector.analyze_file, request.file_path)
+        results = await asyncio.to_thread(detector.analyze_file, file_path)
 
         return JSONResponse(
             status_code=200,
@@ -800,11 +798,11 @@ async def quick_scan_file(
                 "status": "success",
                 "timestamp": datetime.now(tz=timezone.utc).isoformat(),
                 "file_path": request.file_path,
-                "patterns": [p.to_dict() for p in results["patterns"]],
+                "patterns": results["anti_patterns"],
                 "statistics": {
                     "class_count": results["class_count"],
                     "function_count": results["function_count"],
-                    "issues_found": len(results["patterns"]),
+                    "issues_found": len(results["anti_patterns"]),
                 },
             },
         )
@@ -964,16 +962,13 @@ async def scan_redis_file(
     Faster than full codebase analysis when you only need
     to check one file's Redis usage.
     """
-    file_exists = await asyncio.to_thread(os.path.exists, request.file_path)
-    if not file_exists:
-        raise_invalid_input("file_path", f"does not exist: {request.file_path}")
-
-    if not request.file_path.endswith(".py"):
+    file_path = await asyncio.to_thread(require_project_path, request.file_path, must_exist=True)
+    if not os.path.realpath(file_path).endswith(".py"):
         raise_invalid_input("file_path", "only Python (.py) files are supported")
 
     try:
         optimizer = RedisOptimizer()
-        results = await asyncio.to_thread(optimizer.analyze_file, request.file_path)
+        results = await asyncio.to_thread(optimizer.analyze_file, file_path)
 
         return JSONResponse(
             status_code=200,
@@ -1192,16 +1187,13 @@ async def security_scan_file(
 
     Quick scan of a single Python file for security issues.
     """
-    file_exists = await asyncio.to_thread(os.path.exists, request.file_path)
-    if not file_exists:
-        raise_invalid_input("file_path", f"does not exist: {request.file_path}")
-
-    if not request.file_path.endswith(".py"):
+    file_path = await asyncio.to_thread(require_project_path, request.file_path, must_exist=True)
+    if not os.path.realpath(file_path).endswith(".py"):
         raise_invalid_input("file_path", "only Python files (.py) are supported")
 
     try:
         analyzer = SecurityAnalyzer()
-        results = await asyncio.to_thread(analyzer.analyze_file, request.file_path)
+        results = await asyncio.to_thread(analyzer.analyze_file, file_path)
 
         # Group by vulnerability type
         by_type = {}
@@ -1447,16 +1439,13 @@ async def performance_scan_file(
 
     Quick scan of a single Python file for performance bottlenecks.
     """
-    file_exists = await asyncio.to_thread(os.path.exists, request.file_path)
-    if not file_exists:
-        raise_invalid_input("file_path", f"does not exist: {request.file_path}")
-
-    if not request.file_path.endswith(".py"):
+    file_path = await asyncio.to_thread(require_project_path, request.file_path, must_exist=True)
+    if not os.path.realpath(file_path).endswith(".py"):
         raise_invalid_input("file_path", "only Python files (.py) are supported")
 
     try:
         analyzer = PerformanceAnalyzer()
-        results = await asyncio.to_thread(analyzer.analyze_file, request.file_path)
+        results = await asyncio.to_thread(analyzer.analyze_file, file_path)
 
         # Group by issue type
         by_type = {}

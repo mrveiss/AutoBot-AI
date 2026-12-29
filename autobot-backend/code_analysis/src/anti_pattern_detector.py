@@ -33,6 +33,7 @@ from autobot_shared.code_graph import import_from_targets, module_path_from_file
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.repo_path import to_repo_relative
+from autobot_shared.security.path_validator import stays_in_root
 from autobot_shared.status_enums import Severity  # #7253: consolidated onto canonical (#6689)
 from code_analysis.src.anti_pattern_cache import (
     ANTI_PATTERN_CACHE_KEY,
@@ -676,7 +677,7 @@ class AntiPatternDetector:
         Issue #510: Accepts frozenset for O(1) membership check.
         """
         path_str = "/" + self._path_for_exclusion(file_path, root).lstrip("/")
-        return any(pattern in path_str for pattern in exclude_patterns)
+        return (root is not None and not stays_in_root(file_path, root)) or any(p in path_str for p in exclude_patterns)
 
     async def _parse_file(self, file_path: str) -> ModuleInfo | None:
         """Parse a single Python file"""
@@ -2019,13 +2020,7 @@ class AntiPatternDetector:
 
         # Separate candidates (files with issue refs) from the full corpus.
         # We build a lookup: stem → set of files that import it (by stem name).
-        stem_to_importers: dict = {}
-        for f in py_files:
-            stem = f.stem
-            if stem in self._AMBIGUOUS_STEMS:
-                continue
-            if stem not in stem_to_importers:
-                stem_to_importers[stem] = set()
+        stem_to_importers: dict = {f.stem: set() for f in py_files if f.stem not in self._AMBIGUOUS_STEMS}
 
         await self._index_importers(py_files, stem_to_importers)
 
@@ -2088,7 +2083,7 @@ class AntiPatternDetector:
 
         sig_to_files: Dict[str, List[str]] = {}
         for vue_file in sorted(frontend_root.rglob("*.vue")):
-            if any(part in _COMPOSABLE_EXCL_DIRS for part in vue_file.parts):
+            if not stays_in_root(vue_file, frontend_root) or any(p in _COMPOSABLE_EXCL_DIRS for p in vue_file.parts):
                 continue
             sig = self._vue_file_signature(vue_file)
             if not sig:
@@ -2370,6 +2365,8 @@ class AntiPatternDetector:
         """
         import asyncio
 
+        counts = {"class_count": 0, "function_count": 0}
+
         async def _inner() -> List[AntiPatternInstance]:
             clear_ast_cache()
             detector = AntiPatternDetector()
@@ -2380,6 +2377,7 @@ class AntiPatternDetector:
             detector.classes = {f"{module_info.name}.{cls.name}": cls for cls in module_info.classes}
             detector.all_defined_names = {cls.name for cls in module_info.classes}
             detector.all_defined_names.update(module_info.functions)
+            counts.update(class_count=len(module_info.classes), function_count=len(module_info.functions))
 
             patterns: List[AntiPatternInstance] = []
             patterns.extend(await detector._detect_god_classes())
@@ -2408,6 +2406,7 @@ class AntiPatternDetector:
             "file_path": file_path,
             "anti_patterns": [p.to_dict() for p in patterns],
             "summary": summary,
+            **counts,
         }
 
 

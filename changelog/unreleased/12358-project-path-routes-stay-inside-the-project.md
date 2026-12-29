@@ -3,4 +3,4 @@ type: fix
 scope: backend
 issue: 12358
 ---
-Project path routes stay inside the project and out of source checkouts: the admin file browser and the merge-conflict routes refuse them. Applying a merge resolution needs a supported source file that holds conflict markers.
+Project path routes stay inside the project and out of source checkouts: the admin file browser, the merge-conflict, anti-pattern and scan-file routes refuse them. Scanning one file for anti-patterns returns its findings instead of an error. Applying a merge resolution needs a supported source file that holds conflict markers.
