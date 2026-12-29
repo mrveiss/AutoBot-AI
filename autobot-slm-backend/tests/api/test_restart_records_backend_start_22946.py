@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -72,3 +73,44 @@ async def test_another_service_is_passed_to_the_recorder_which_skips_it(calls) -
     finally:
         sync_restart._probe_and_record = sync_restart_probe
     assert probed == [], "a non-backend service must not be probed"
+
+
+async def test_a_restart_that_stops_and_starts_is_one_action(monkeypatch):
+    """#23746: it is agreed to before the stop, so a refusal cannot leave the service stopped."""
+    ran: list = []
+
+    async def act(_node, _unit, action):
+        ran.append((action, holding[-1]))
+        return True, "done"
+
+    async def at_once(*_args):
+        return None
+
+    class Refused(RuntimeError):
+        operator_message = "a copy is running"
+
+    @contextlib.contextmanager
+    def agreed(host, action, units):
+        assert (host, action, units) == ("node.example.test", "restart", ["unit-a"])
+        if refuses:
+            raise refuses
+        holding.append(True)
+        yield
+        holding.append(False)
+
+    monkeypatch.setattr(_services_api, "agreed_action", agreed)
+    monkeypatch.setattr(_services_api, "run_ansible_service_action", act)
+    monkeypatch.setattr(_services_api, "_kill_orphan_on_port", at_once)
+    monkeypatch.setattr(_services_api.asyncio, "sleep", at_once)
+    node = SimpleNamespace(ip_address="node.example.test")
+
+    refuses, holding = Refused(), [False]
+    assert await _services_api._perform_port_aware_restart(node, "unit-a", 1) == (False, "a copy is running")
+    refuses = RuntimeError("something else")
+    with pytest.raises(RuntimeError, match="something else"):
+        await _services_api._perform_port_aware_restart(node, "unit-a", 1)
+    assert ran == []
+
+    refuses = None
+    assert await _services_api._perform_port_aware_restart(node, "unit-a", 1) == (True, "done")
+    assert ran == [("stop", True), ("start", True)] and holding[-1] is False

@@ -13,13 +13,14 @@
  */
 
 import { fileURLToPath, URL } from 'node:url'
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { autobotUiResolve } from '../libs/autobot-ui/vite-resolve.ts'
+import { addressDefines, USER_APP_KEPT_ADDRESSES } from '../libs/autobot-ui/client-env.ts'
 
 const kitResolve = autobotUiResolve()
 
-export default defineConfig({
+export default defineConfig(({ mode, command }) => ({
   plugins: [vue()],
   resolve: {
     preserveSymlinks: true,
@@ -36,6 +37,8 @@ export default defineConfig({
     ],
   },
   define: {
+    // #16258: the widget is served to third-party pages; a build ships no server address.
+    ...(command === 'build' ? addressDefines(loadEnv(mode, process.cwd(), ''), USER_APP_KEPT_ADDRESSES) : {}),
     // Silence Vue feature flags in the bundle
     __VUE_OPTIONS_API__: 'false',
     __VUE_PROD_DEVTOOLS__: 'false',
@@ -63,4 +66,4 @@ export default defineConfig({
     sourcemap: false,
     target: 'es2018',
   },
-})
+}))

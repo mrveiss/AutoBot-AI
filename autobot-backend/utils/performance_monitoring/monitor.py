@@ -349,20 +349,20 @@ class PerformanceMonitor:
                 self._prometheus.record_gpu_throttling("0", "thermal")
             if getattr(gpu_metrics, "power_throttling", False):
                 self._prometheus.record_gpu_throttling("0", "power")
-        else:
-            self._prometheus.set_gpu_available(False)
+        elif self.gpu_available is not None:  # a GPU nobody measured is there all the same (#22160)
+            self._prometheus.set_gpu_available(self.gpu_available)
 
     def _push_npu_metrics_to_prometheus(self, npu_metrics) -> None:
         """Push NPU metrics to Prometheus. Issue #620."""
         if npu_metrics:
             self._prometheus.set_npu_available(getattr(npu_metrics, "hardware_detected", False))
             self._prometheus.set_npu_wsl_limitation(getattr(npu_metrics, "wsl_limitation", False))
-            self._prometheus.update_npu_metrics(
-                utilization=getattr(npu_metrics, "utilization_percent", 0),
-                acceleration_ratio=getattr(npu_metrics, "acceleration_ratio", 0),
-            )
         else:
-            self._prometheus.set_npu_available(False)
+            self._prometheus.set_npu_available(self.npu_available)
+        self._prometheus.update_npu_metrics(
+            utilization=getattr(npu_metrics, "utilization_percent", None),
+            acceleration_ratio=getattr(npu_metrics, "acceleration_ratio", None),
+        )
 
     def _push_multimodal_metrics_to_prometheus(self, multimodal_metrics) -> None:
         """Push multimodal processing metrics to Prometheus. Issue #620."""
@@ -493,9 +493,9 @@ class PerformanceMonitor:
                 gpu = metrics["gpu"]
                 summary_parts.append(f"GPU: {gpu['utilization_percent']:.0f}% util, {gpu['temperature_celsius']}°C")
 
-            if metrics.get("npu"):
-                npu = metrics["npu"]
-                summary_parts.append(f"NPU: {npu['acceleration_ratio']:.1f}x speedup")
+            ratio = (metrics.get("npu") or {}).get("acceleration_ratio")
+            if ratio is not None:
+                summary_parts.append(f"NPU: {ratio:.1f}x speedup")
 
             if metrics.get("system"):
                 system = metrics["system"]

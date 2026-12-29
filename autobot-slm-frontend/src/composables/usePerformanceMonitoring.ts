@@ -28,7 +28,8 @@ export interface PerformanceOverview {
   error_rate_percent: number
   total_traces: number
   active_slos: number
-  slo_compliance_percent: number
+  /** null: no traces to judge an enabled SLO by */
+  slo_compliance_percent: number | null
   top_slow_traces: TraceItem[]
 }
 
@@ -73,7 +74,7 @@ export interface SLODefinition {
   window_days: number
   node_id: string | null
   enabled: boolean
-  current_compliance?: number
+  current_compliance?: number | null
 }
 
 export interface AlertRule {
@@ -211,8 +212,7 @@ export function usePerformanceMonitoring(options: {
     loading.value = true
     error.value = null
     try {
-      const data = await apiRequest<{ slos: SLODefinition[] }>('/performance/slos')
-      slos.value = data.slos ?? []
+      slos.value = await apiRequest<SLODefinition[]>('/performance/slos')
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to fetch SLOs'
       logger.error('Failed to fetch SLOs:', err)
@@ -257,8 +257,7 @@ export function usePerformanceMonitoring(options: {
     loading.value = true
     error.value = null
     try {
-      const data = await apiRequest<{ rules: AlertRule[] }>('/performance/alerts/rules')
-      alertRules.value = data.rules ?? []
+      alertRules.value = await apiRequest<AlertRule[]>('/performance/alerts/rules')
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to fetch alert rules'
       logger.error('Failed to fetch alert rules:', err)

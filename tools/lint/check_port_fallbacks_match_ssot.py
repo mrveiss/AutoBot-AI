@@ -24,6 +24,9 @@ library's one default is an address of this machine, and every script that needs
 not load, so a literal is a second copy that nothing reads. A script that writes a file which runs without the
 library writes the resolved address into it (#19331).
 
+The library's own ``: "${AUTOBOT_*_HOST:=...}"`` and ``..._PORT:=...`` lines restate the SSOT because a shell cannot
+import it. Each must equal its SSOT default (#19331): that is what makes the library a copy and not a second home.
+
 A variable with no SSOT entry is reported once as unverifiable rather than
 failed: those families are tracked in #14173, and failing on them here would
 block on someone else's decision.
@@ -40,13 +43,21 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _check_harness import repo_root_or_exit  # noqa: E402
+from _comment_syntax import code_lines  # noqa: E402
 from _scan_helpers import EmptyEnumeration, GitEnumerationFailed, tracked_paths  # noqa: E402
 
 _FALLBACK = re.compile(r"\$\{(AUTOBOT_[A-Z0-9_]*PORT):-([0-9]+)\}")
 _HOST_FALLBACK = re.compile(r"\$\{(AUTOBOT_[A-Z0-9_]*HOST):-([^}$]+)\}")
 _SSOT_FIELD = re.compile(r'Field\(\s*default=(\d+|_pg\.[A-Z0-9_]+)[^)]*alias="(AUTOBOT_[A-Z0-9_]*PORT)"')
 
+_SSOT_HOST_FIELD = re.compile(r'Field\(\s*default="([^"]*)"[^)]*alias="(AUTOBOT_[A-Z0-9_]*HOST)"')
+#: One default of the library. A value built from another variable is derived, not restated, and does not match.
+_LIBRARY_DEFAULT = re.compile(r"\$\{(AUTOBOT_[A-Z0-9_]*(?:HOST|PORT)):=([^}$]*)\}")
+
 _SSOT_PATH = Path("autobot_shared/ssot_config.py")
+#: The two TLS listener ports have their fields here; ssot_config imports the class.
+_TLS_PATH = Path("autobot_shared/ssot_tls.py")
+_LIBRARY = "autobot-infrastructure/shared/scripts/lib/ssot-config.sh"
 #: #19320: Postgres defaults have one home, which ssot_config imports as ``_pg``; a ``_pg.NAME``
 #: default resolves to that module's literal ``NAME = <int>``.
 _PG_IDENTITY_PATH = Path("autobot_shared/postgres_identity.py")
@@ -112,6 +123,27 @@ def _ssot_ports(root: Path) -> dict[str, str]:
     return comparable
 
 
+def _library_ssot(root: Path) -> dict[str, str]:
+    """Every host and port default that the library restates: the ports, the hosts, and the TLS ports of TLSConfig."""
+    tls = root / _TLS_PATH
+    ports = _SSOT_FIELD.finditer(tls.read_text(encoding="utf-8")) if tls.is_file() else ()
+    hosts = _SSOT_HOST_FIELD.finditer((root / _SSOT_PATH).read_text(encoding="utf-8"))
+    return _ssot_ports(root) | {match.group(2): match.group(1) for match in (*ports, *hosts)}
+
+
+def _library_defaults(text: str, ssot: dict[str, str]) -> list[str]:
+    """The library's defaults that differ from *ssot*. One that *ssot* does not know is wrong too."""
+    wrong = []
+    for line in code_lines(text, name=_LIBRARY, strip_trailing=True, join_continuations=True):
+        for var, written in _LIBRARY_DEFAULT.findall(line.text):
+            literal = written.strip(" \"'")  # quotes inside the braces are the shell's, not the value's
+            if literal != ssot.get(var):
+                wrong.append(
+                    f"{_LIBRARY}:{line.lineno}: {var} defaults to {literal}, SSOT says {ssot.get(var, 'nothing')}"
+                )
+    return wrong
+
+
 def _shell_files(root: Path) -> list[str]:
     """Tracked shell scripts, or die rather than scan nothing."""
     try:
@@ -150,6 +182,8 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, UnicodeDecodeError):
             continue
         violations += _host_fallbacks(name, text)
+        if name == _LIBRARY:
+            violations += _library_defaults(text, _library_ssot(root))
         for lineno, line in enumerate(text.splitlines(), start=1):
             for match in _FALLBACK.finditer(line):
                 var, literal = match.group(1), match.group(2)

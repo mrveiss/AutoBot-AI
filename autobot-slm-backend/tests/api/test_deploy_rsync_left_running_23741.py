@@ -16,8 +16,8 @@ from _code_sync_import import import_code_sync  # noqa: E402
 
 import_code_sync()  # installs the models.schemas stand-ins, so it comes before anything from api.code_sync
 
-from api import _rsync_paths  # noqa: E402
-from api._rsync_paths import communicate_or_leave_running  # noqa: E402
+from api import _tree_copies  # noqa: E402
+from api._tree_copies import communicate_or_leave_running  # noqa: E402
 from api.code_sync import _rsync_component, _rsync_component_local  # noqa: E402
 
 #: conftest.py blocks the spawn while a test runs, so the real one is captured at import (as in #13851's test).
@@ -48,12 +48,12 @@ def test_the_child_runs_to_its_end_and_its_output_is_still_read(tmp_path):
 
     async def scenario() -> tuple[int, bytes]:
         proc = await _spawn_child(marker)
-        earlier = set(_rsync_paths._READING)
+        earlier = set(_tree_copies._READING)
         stdin, proc.stdin = proc.stdin, None  # communicate() would close it, and the child waits for that
         with pytest.raises(asyncio.TimeoutError):
             await communicate_or_leave_running(proc, "test", timeout=0.05)
         assert proc.returncode is None and not marker.exists()
-        (reading,) = _rsync_paths._READING - earlier
+        (reading,) = _tree_copies._READING - earlier
         stdin.close()
         stdout, _ = await asyncio.wait_for(reading, timeout=30)
         return proc.returncode, stdout
@@ -78,19 +78,19 @@ def test_a_late_failure_is_logged_with_the_end_of_its_output():
     async def scenario() -> None:
         pipe = asyncio.subprocess.PIPE
         proc = await _REAL_SUBPROCESS_EXEC(sys.executable, "-c", _FAILING_CHILD, stdin=pipe, stdout=pipe)
-        earlier = set(_rsync_paths._READING)
+        earlier = set(_tree_copies._READING)
         stdin, proc.stdin = proc.stdin, None
         with pytest.raises(asyncio.TimeoutError):
             await communicate_or_leave_running(proc, "rsync of x", timeout=0.05)
-        (reading,) = _rsync_paths._READING - earlier
+        (reading,) = _tree_copies._READING - earlier
         stdin.close()
         await asyncio.wait_for(reading, timeout=30)
 
-    with patch.object(_rsync_paths, "logger") as logger:
+    with patch.object(_tree_copies, "logger") as logger:
         _run(scenario())
     (_text, what, returncode, tail), _ = logger.error.call_args
     assert (what, returncode) == ("rsync of x", 23)
-    assert tail.strip().endswith("disk full") and len(tail) == _rsync_paths._LATE_OUTPUT_TAIL
+    assert tail.strip().endswith("disk full") and len(tail) == _tree_copies._LATE_OUTPUT_TAIL
 
 
 def test_an_end_in_the_same_step_as_the_timeout_is_logged_once():
@@ -101,7 +101,7 @@ def test_an_end_in_the_same_step_as_the_timeout_is_logged_once():
     proc = AsyncMock(returncode=12)
     proc.communicate.return_value = (b"connection lost", None)
     with (
-        patch.object(_rsync_paths, "logger") as logger,
+        patch.object(_tree_copies, "logger") as logger,
         patch("asyncio.wait_for", finish_then_time_out),
         pytest.raises(asyncio.TimeoutError),
     ):
@@ -122,7 +122,8 @@ def test_both_deploy_syncs_wait_this_way_and_say_the_copy_goes_on(sync):
     wait = AsyncMock(side_effect=asyncio.TimeoutError)
     with (
         patch("asyncio.create_subprocess_exec", AsyncMock()),
-        patch("api.code_sync.communicate_or_leave_running", wait),
+        patch("api._tree_copies.communicate_or_leave_running", wait),
+        patch("api._tree_copies._IN_USE", []),  # the stand-in never ends, so its entry must not outlive the test
     ):
         ok, message = _run(sync())
     assert wait.await_count == 1
