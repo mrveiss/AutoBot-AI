@@ -76,11 +76,12 @@ def _safe_data_path(user_segment: str) -> Path:
 
 def format_size(size_bytes: int) -> str:
     """Format bytes to human readable size."""
+    size = float(size_bytes)
     for unit in ["B", "KB", "MB", "GB", "TB"]:
-        if abs(size_bytes) < 1024.0:
-            return f"{size_bytes:.1f} {unit}"
-        size_bytes /= 1024.0
-    return f"{size_bytes:.1f} PB"
+        if abs(size) < 1024.0:
+            return f"{size:.1f} {unit}"
+        size /= 1024.0
+    return f"{size:.1f} PB"
 
 
 def get_dir_size(path: Path) -> tuple[int, int]:
