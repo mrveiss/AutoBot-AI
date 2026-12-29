@@ -85,7 +85,7 @@ async def test_mcp_search_knowledge_base_returns_real_content_and_applies_quaran
 
     assert response["success"] is True
     assert response["results"][0]["content"] == "AutoBot uses Redis"
-    mock_kb.search.assert_called_once_with(query="redis", top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
+    mock_kb.search.assert_called_once_with(query="redis", top_k=10, filters=RESEARCH_QUARANTINE_FILTER)
 
 
 @pytest.mark.asyncio
