@@ -75,12 +75,19 @@ def _base_constants(lines: list[str]) -> dict[str, list[str]]:
     return bases
 
 
+def _extended_base_res(name: str) -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """What extends the base constant *name*: ``${NAME}/x`` and ``NAME + '/x'``."""
+    tail = r"(/[A-Za-z0-9_/${}():.\-]+)"
+    return re.compile(r"\$\{" + name + r"\}" + tail), re.compile(r"\b" + name + r"\s*\+\s*[`'\"]" + tail)
+
+
 def call_paths(txt: str) -> list[str]:
     """Raw path strings the frontend calls named in one file's text (comment lines skipped)."""
     lines = [
         ln for ln in txt.splitlines() if ln.lstrip()[:2] not in ("* ", "//", "/*") and ln.strip() != "*"
     ]  # comment lines hold doc EXAMPLES (`* apiClient.get('/api/users')`), not real calls
-    bases = _base_constants(lines)
+    # Compiled once per file (#21146): over 256 constants, ``re``'s own cache is emptied again on every line.
+    bases = [(_extended_base_res(name), paths) for name, paths in _base_constants(lines).items()]
     found: list[str] = []
     for line in lines:
         # Literal '/api/...' strings and getApiBase()-composed paths (#12326): getApiBase() is '/api'.
@@ -89,8 +96,7 @@ def call_paths(txt: str) -> list[str]:
         # `${getBackendUrl()}/<path>` (host-level, so the path is the call target) and other host placeholders.
         found += BACKEND_URL_CALL_RE.findall(line)
         found += URL_BASE_API_RE.findall(line)
-        for name, paths in bases.items():
-            tails = re.findall(r"\$\{" + name + r"\}(/[A-Za-z0-9_/${}():.\-]+)", line)
-            tails += re.findall(r"\b" + name + r"\s*\+\s*[`'\"](/[A-Za-z0-9_/${}():.\-]+)", line)
+        for extended, paths in bases:
+            tails = [tail for pattern in extended for tail in pattern.findall(line)]
             found += [base + t for base in paths for t in tails]
     return found

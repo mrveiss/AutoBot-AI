@@ -148,6 +148,9 @@ def _install_hint(program: str) -> str:
 
 
 def _require_program(returncode: int | None, program: str) -> None:
+    """Raise when *program* was ended at a limit or is not installed; any other ending is the caller's to read."""
+    if failure := limit_failure(returncode):
+        raise failure
     if returncode == 127:  # the wrapper in front of it could not run it
         raise RuntimeError(_install_hint(program))
 
@@ -271,14 +274,20 @@ class FFmpegService:
             DiskReserveError: If decoding would use up the reserved disk space
         """
         _require_extractable(input_path)
-        if output_path is None:
+        own_output = output_path is None
+        if own_output:
             temp_fd, output_path = tempfile.mkstemp(suffix=".wav", prefix="audio_")
             os.close(temp_fd)
 
         output_path = os.path.abspath(output_path)  # ffmpeg runs in a directory of its own
-        cmd = await asyncio.to_thread(
-            self._extract_command, input_path, output_path, sample_rate, channels, max_duration
-        )
+        try:
+            cmd = await asyncio.to_thread(
+                self._extract_command, input_path, output_path, sample_rate, channels, max_duration
+            )
+        except BaseException:
+            if own_output:  # a file the caller named is not touched before ffmpeg starts
+                _remove_output(output_path)
+            raise
         logger.info("Extracting audio: %s → %s", input_path, output_path)
         logger.debug("FFmpeg command: %s", " ".join(cmd))
 
@@ -410,6 +419,7 @@ class FFmpegService:
             async with limited_process(cmd, file_path, stdout=pipe, stderr=pipe) as process:
                 stdout, stderr = await _communicate_bounded(process)
 
+            _require_program(process.returncode, "ffprobe")
             if process.returncode != 0:
                 error_msg = stderr.decode("utf-8", errors="replace")
                 raise RuntimeError(f"FFprobe failed: {error_msg}")

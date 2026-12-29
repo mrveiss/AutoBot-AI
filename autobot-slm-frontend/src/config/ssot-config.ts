@@ -190,7 +190,8 @@ export function getUserAppScreenUrl(screen: UserAppScreen): string {
  * than kept as a fallback: the SLM node registry is the fleet's definition,
  * and a second answer that cannot see an enrolled node is not a safety net —
  * it is the bug. Callers use the fleet store (`stores/fleet.ts`), which reads
- * `GET /api/nodes` and reports a failed read as a failed read.
+ * `GET /api/nodes` and reports a failed read as a failed read. `getKnownHosts()`,
+ * a second literal list that nothing called, went the same way (#15231).
  */
 
 /**
@@ -201,21 +202,6 @@ export function getUserAppScreenUrl(screen: UserAppScreen): string {
  */
 export function getVNCHosts(): Array<{ id: string; name: string; host: string; port: number; description: string }> {
   return []
-}
-
-/**
- * Get known hosts for log forwarding
- * Related to Issue #729 - SSOT for infrastructure hosts
- */
-export function getKnownHosts(): Array<{ hostname: string; ip: string }> {
-  return [
-    { hostname: 'autobot-main', ip: config.vm.main },
-    { hostname: 'autobot-frontend', ip: config.vm.frontend },
-    { hostname: 'autobot-npu', ip: config.vm.npu },
-    { hostname: 'autobot-redis', ip: config.vm.redis },
-    { hostname: 'autobot-ai', ip: config.vm.ai },
-    { hostname: 'autobot-browser', ip: config.vm.browser },
-  ]
 }
 
 export default config

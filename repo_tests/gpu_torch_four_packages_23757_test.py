@@ -11,13 +11,16 @@ import yaml
 from repo_tests._paths import repo_root
 from repo_tests.backend_role_tasks import provision_tasks
 
+from tools.lint._comment_syntax import code_lines
+
 _PACKAGES = ("torch", "torchvision", "torchaudio", "torchcodec")
 _TASKS = "autobot-slm-backend/ansible/roles/backend/tasks/main.yml"
 
 
 def _lines(relative: str) -> list[str]:
     text = (repo_root() / relative).read_text(encoding="utf-8")
-    return [line.split("#")[0].strip() for line in text.splitlines() if line.split("#")[0].strip()]
+    found = (line.text.strip() for line in code_lines(text, name=relative, strip_trailing=True))
+    return [line for line in found if line]
 
 
 def _tasks(tasks: list[dict]):

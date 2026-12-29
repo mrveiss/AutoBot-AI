@@ -12,7 +12,7 @@ from repo_tests._paths import repo_root
 ROLE = "autobot-slm-backend/ansible/roles/backend"
 
 
-def load(relative: str) -> list[dict]:
+def load_role_tasks(relative: str) -> list[dict]:
     return yaml.safe_load((repo_root() / relative).read_text(encoding="utf-8"))
 
 
@@ -34,7 +34,7 @@ def _followed(task: dict) -> str | None:
 
 def provision_tasks(name: str = "main.yml") -> list[dict]:
     found: list[dict] = []
-    for task in walk(load(f"{ROLE}/tasks/{name}")):
+    for task in walk(load_role_tasks(f"{ROLE}/tasks/{name}")):
         found.append(task)
         if followed := _followed(task):
             found.extend(provision_tasks(followed))

@@ -5,6 +5,7 @@
 """The SLM admin file browser never lists, reads or downloads secret material (#23641, #23684, #23693)."""
 
 import base64
+import json
 import os
 
 import pytest
@@ -14,7 +15,8 @@ from cryptography.hazmat.primitives.serialization import pkcs12
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api import files, files_admin_key_material, files_admin_paths, files_admin_raw
+from api import files, files_admin_paths, files_admin_raw
+from autobot_shared import key_material
 from autobot_shared.ssot_config import PathConfig
 
 _SECRETS = (
@@ -200,6 +202,10 @@ def _armoured(kind, body=b"\x00" * 48):
     return f"-----BEGIN PGP {kind} KEY BLOCK-----\n\n{base64.b64encode(body).decode()}\n".encode()
 
 
+def _jwk(kind: str, member: str) -> str:
+    return json.dumps({"kty": kind, "kid": "1", member: "x" * 43})
+
+
 def _key_files():
     key = ec.generate_private_key(ec.SECP256R1())
     pem = key.private_bytes(_PEM, _PKCS8, _PLAIN)
@@ -211,7 +217,7 @@ def _key_files():
         "pem-after-other-text": b"# the certificate chain comes first\n" * 100 + pem,
         "pem-in-json": b'{"key": "' + pem.replace(b"\n", b"\\n") + b'"}',
         "pem-in-json-with-escaped-slashes": f"-----BEGIN {'PRIVATE'} KEY-----\\nMIG\\/A{'b' * 60}".encode(),
-        "pem-cut-off-by-the-bound": b"#" * (files_admin_key_material.HEAD_BYTES - 33) + b"\n" + pem,
+        "pem-cut-off-by-the-bound": b"#" * (key_material.HEAD_BYTES - 33) + b"\n" + pem,
         "openssh": ed25519.Ed25519PrivateKey.generate().private_bytes(_PEM, openssh, _PLAIN),
         "der-pkcs8": key.private_bytes(_DER, _PKCS8, _PLAIN),
         "der-sec1": key.private_bytes(_DER, serialization.PrivateFormat.TraditionalOpenSSL, _PLAIN),
@@ -223,6 +229,10 @@ def _key_files():
         "java-jceks-keystore": b"\xce\xce\xce\xce\x00\x00\x00\x02\x00\x00\x00\x01",
         "keepass": b"\x03\xd9\xa2\x9a\x67\xfb\x4b\xb5\x01\x00\x04\x00",
         "putty": b"PuTTY-User-Key-File-3: ssh-ed25519\r\nEncryption: none\r\n",
+        "jwk": _jwk("EC", "d").encode(),
+        "jwk-kind-last": f'{{"d": "{"x" * 43}", "kty": "OKP"}}'.encode(),
+        "jwk-shared": _jwk("oct", "k").encode(),
+        "jwk-inside-a-json-string": json.dumps({"key": _jwk("RSA", "d")}).encode(),
         "commercial-ssh": f"---- BEGIN SSH2 ENCRYPTED {'PRIVATE'} KEY ----\nComment: key\n".encode(),
     }
 
@@ -237,6 +247,8 @@ def _public_files():
         "public-der": public.public_bytes(_DER, spki),
         "public-openssh": public.public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH),
         "public-pgp": _armoured("PUBLIC"),
+        "public-jwk": _jwk("EC", "x").encode(),
+        "public-jwk-beside-another-object": f'[{_jwk("EC", "x")}, {{"d": "{"x" * 60}"}}]'.encode(),
         "document-that-names-the-header": f"A key starts with -----BEGIN {'PRIVATE'} KEY-----, then its text.".encode(),
         "empty": b"",
     }
@@ -276,7 +288,7 @@ def test_a_pipe_is_never_opened_for_the_check(client, root, monkeypatch):
     os.mkfifo(root / "pipe")
     opened = []
     real = os.open
-    monkeypatch.setattr(files_admin_key_material.os, "open", lambda p, *a, **k: opened.append(p) or real(p, *a, **k))
+    monkeypatch.setattr(key_material.os, "open", lambda p, *a, **k: opened.append(p) or real(p, *a, **k))
     assert _listed(client, root) == ["pipe"]
     assert root / "pipe" not in opened
 
@@ -290,7 +302,7 @@ def test_a_file_that_cannot_be_read_for_the_check_is_refused(client, root, monke
             raise PermissionError(path)
         return real(path, *args, **kwargs)
 
-    monkeypatch.setattr(files_admin_key_material.os, "open", deny)
+    monkeypatch.setattr(key_material.os, "open", deny)
     for route in _ROUTES:
         assert client.get(route, params={"path": str(target)}).status_code == 400
     assert _listed(client, root) == []
@@ -298,10 +310,10 @@ def test_a_file_that_cannot_be_read_for_the_check_is_refused(client, root, monke
 
 def test_the_check_reads_no_more_than_its_bound(root, monkeypatch):
     seen = []
-    monkeypatch.setattr(files_admin_key_material, "is_key_material", lambda head: seen.append(len(head)) or False)
-    (root / "big.bin").write_bytes(b"a" * (files_admin_key_material.HEAD_BYTES * 3))
-    assert not files_admin_key_material.holds_key_material(root / "big.bin")
-    assert seen == [files_admin_key_material.HEAD_BYTES]
+    monkeypatch.setattr(key_material, "is_key_material", lambda head: seen.append(len(head)) or False)
+    (root / "big.bin").write_bytes(b"a" * (key_material.HEAD_BYTES * 3))
+    assert not key_material.holds_key_material(root / "big.bin")
+    assert seen == [key_material.HEAD_BYTES]
 
 
 @pytest.mark.parametrize("target", [".kube", "../root/.kube", "{root}/.kube"])

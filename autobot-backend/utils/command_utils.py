@@ -42,9 +42,10 @@ from autobot_shared.subprocess_reap import kill_and_reap
 from autobot_shared.time_utils import utc_timestamp as get_timestamp
 from command_run_policy import CommandRunPolicy
 from utils.bounded_subprocess import BoundedResult, run_bounded, run_shell_bounded
+from utils.command_result import CommandResult, command_error_result, command_output_result, command_timeout_result
 
 # Issue #765: Use centralized strip_ansi_codes from encoding_utils
-from utils.encoding_utils import strip_ansi_codes
+from utils.encoding_utils import strip_ansi_codes, strip_ansi_escapes
 
 logger = get_logger(__name__)
 
@@ -69,25 +70,6 @@ __all__ = [
 
 
 @dataclass
-class CommandResult:
-    """Result of a command execution."""
-
-    stdout: str
-    stderr: str
-    return_code: int
-    status: str  # "success", "error", "timeout"
-
-    def to_dict(self) -> Dict[str, Any]:
-        """Convert to dictionary for backward compatibility."""
-        return {
-            "stdout": self.stdout,
-            "stderr": self.stderr,
-            "return_code": self.return_code,
-            "status": self.status,
-        }
-
-
-@dataclass
 class CmdOutputChunk:
     """A chunk of streaming command output."""
 
@@ -98,8 +80,8 @@ class CmdOutputChunk:
 
 def _bounded_to_dict(run: BoundedResult, timeout_s: float) -> Dict[str, Any]:
     """Shape a bounded run like the unbounded result; a timeout is exit 124 (#19807)."""
-    stdout = strip_ansi_codes(run.stdout.decode("utf-8", errors="replace")).strip()
-    stderr = strip_ansi_codes(run.stderr.decode("utf-8", errors="replace")).strip()
+    stdout = strip_ansi_escapes(run.stdout.decode("utf-8", errors="replace")).strip()
+    stderr = strip_ansi_escapes(run.stderr.decode("utf-8", errors="replace")).strip()
     if run.timed_out:
         stderr = f"Command timed out after {timeout_s:g}s and was killed"
     return_code = 124 if run.timed_out else run.return_code
@@ -167,105 +149,6 @@ def _prepare_process_env(env: Dict[str, str] | None) -> Dict[str, str] | None:
     return None
 
 
-def _parse_command_output(stdout: bytes, stderr: bytes, return_code: int) -> CommandResult:
-    """
-    Parse and clean command output into a CommandResult.
-
-    Decodes bytes to strings, strips ANSI codes, and determines status.
-    Issue #620.
-
-    Args:
-        stdout: Raw stdout bytes
-        stderr: Raw stderr bytes
-        return_code: Process return code
-
-    Returns:
-        CommandResult with cleaned output
-    """
-    stdout_str = strip_ansi_codes(stdout.decode("utf-8", errors="replace")).strip()
-    stderr_str = strip_ansi_codes(stderr.decode("utf-8", errors="replace")).strip()
-    status = "success" if return_code == 0 else "error"
-
-    return CommandResult(
-        stdout=stdout_str,
-        stderr=stderr_str,
-        return_code=return_code,
-        status=status,
-    )
-
-
-def _create_timeout_result(args: List[str], timeout: float) -> CommandResult:
-    """
-    Create a CommandResult for a timed-out command.
-
-    Issue #620.
-
-    Args:
-        args: Command arguments that were executed
-        timeout: Timeout value in seconds
-
-    Returns:
-        CommandResult with timeout status
-    """
-    return CommandResult(
-        stdout="",
-        stderr=f"Command timed out after {timeout}s: {' '.join(args)}",
-        return_code=-1,
-        status="timeout",
-    )
-
-
-def _create_not_found_result(args: List[str]) -> CommandResult:
-    """
-    Create a CommandResult for a command not found error.
-
-    Issue #620.
-
-    Args:
-        args: Command arguments (first element is the command name)
-
-    Returns:
-        CommandResult with error status
-    """
-    cmd_str = args[0] if args else "unknown"
-    return CommandResult(
-        stdout="",
-        stderr=f"Command not found: {cmd_str}",
-        return_code=127,
-        status="error",
-    )
-
-
-def _create_execution_error_result(args: List[str], error: Exception) -> CommandResult:
-    """
-    Create a CommandResult for a general execution error. Issue #620.
-
-    Args:
-        args: Command arguments that were executed
-        error: The exception that occurred
-
-    Returns:
-        CommandResult with error status
-    """
-    logger.error("Error executing command %s: %s", args, error)
-    return CommandResult(
-        stdout="",
-        stderr=f"Error executing command: {error}",
-        return_code=1,
-        status="error",
-    )
-
-
-def _create_error_result(args: List[str], error: Exception) -> CommandResult:
-    """Map a launch failure to its CommandResult: 127 when not found, else a generic error.
-
-    The one place the async and sync entry points agree on what a failed launch looks like (#18180).
-    """
-    if isinstance(error, FileNotFoundError):
-        return _create_not_found_result(args)
-    return _create_execution_error_result(args, error)
-
-
 async def _communicate_with_process(
     process: asyncio.subprocess.Process,
     args: List[str],
@@ -289,9 +172,9 @@ async def _communicate_with_process(
             stdout, stderr = await process.communicate()
     except asyncio.TimeoutError:
         await kill_and_reap(process, bounded=True)
-        return _create_timeout_result(args, timeout)
+        return command_timeout_result(args, timeout)
 
-    return _parse_command_output(stdout, stderr, process.returncode)
+    return command_output_result(stdout, stderr, process.returncode)
 
 
 async def execute_command(
@@ -324,7 +207,7 @@ async def execute_command(
         return await _communicate_with_process(process, args, timeout)
 
     except Exception as e:
-        return _create_error_result(args, e)
+        return command_error_result(args, e)
 
 
 def execute_command_sync(
@@ -332,37 +215,52 @@ def execute_command_sync(
     timeout: float | None = None,
     cwd: str | None = None,
     env: Dict[str, str] | None = None,
+    *,
+    env_replace: bool = False,
+    raw_output: bool = False,
+    input_text: str | None = None,
+    redact_errors: bool = False,
+    shell: bool = False,
 ) -> CommandResult:
     """
     Synchronous twin of :func:`execute_command` (#18180).
 
-    Same arguments, same ``CommandResult``, and the same parse, timeout, not-found and
-    execution-error helpers as the async path -- only the process launch differs. Blocking:
-    call it from sync code or via ``asyncio.to_thread``, never directly on the event loop.
+    With the options left alone: same ``CommandResult`` as the async path for the same
+    command. Blocking: call it from sync code or via ``asyncio.to_thread``, never directly
+    on the event loop. Arguments are not logged.
 
     Args:
-        args: Command and arguments as a list (exec-style, never a shell)
+        args: Command and arguments as a list
         timeout: Optional timeout in seconds (falsy means none, as in the async path)
         cwd: Optional working directory
-        env: Optional environment variables (merged with current env)
+        env: Optional environment variables, merged with the current environment
+        env_replace: ``env`` is the whole environment of the child (None still inherits)
+        raw_output: decode only; no escape removal and no trim
+        input_text: text written to the child's stdin
+        redact_errors: no exception text or arguments in a timeout or launch failure
+        shell: run ``args[0]`` through the shell. Opt-in, off by default: the caller
+            answers for everything the string does.
 
     Returns:
         CommandResult with stdout, stderr, return_code, and status
     """
+    logged = "(shell)" if shell else next(iter(args), "unknown")  # arguments are not logged
     try:
-        completed = subprocess.run(  # nosec B603  # exec-style argv, shell=False; callers own argv safety
+        completed = subprocess.run(  # nosec B603  # exec-style argv unless a caller opts into shell
             args,
             capture_output=True,
             timeout=timeout or None,
             cwd=cwd,
-            env=_prepare_process_env(env),
+            env=env if env_replace else _prepare_process_env(env),
+            input=None if input_text is None else input_text.encode("utf-8"),
+            shell=shell,  # nosec B602  # opt-in, off by default
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return _create_timeout_result(args, timeout)
+        return command_timeout_result(args, timeout, redact_errors)
     except Exception as e:
-        return _create_error_result(args, e)
-    return _parse_command_output(completed.stdout, completed.stderr, completed.returncode)
+        return command_error_result(args, e, redact_errors, logged)
+    return command_output_result(completed.stdout, completed.stderr, completed.returncode, raw_output)
 
 
 def _create_stream_reader(

@@ -114,7 +114,7 @@ ARG AUTOBOT_MEDIA_WORK_DIR=/app/media-work
 COPY autobot-backend/media/audio/system-packages.txt /tmp/system-packages-speech.txt
 RUN apt-retry apt-get update && apt-retry apt-get install -y --no-install-recommends \
     curl ca-certificates \
-    $(grep -vE '^[[:space:]]*(#|$)' /tmp/system-packages-speech.txt) \
+    tesseract-ocr $(grep -vE '^[[:space:]]*(#|$)' /tmp/system-packages-speech.txt) \
     libjpeg62-turbo libwebp7 libwebpdemux2 libwebpmux3 libtiff6 libfreetype6 liblcms2-2 libopenjp2-7 \
     && install -m 0755 -d /etc/apt/keyrings \
     # gh — official GitHub signed apt repo

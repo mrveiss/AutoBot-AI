@@ -101,6 +101,17 @@ async def test_resume_reaches_the_handler_for_a_ceo_slug(session_factory, client
 
 
 @pytest.mark.asyncio
+async def test_resuming_a_terminated_agent_is_answered_409(session_factory, client):  # noqa: ANN001
+    from llc.services.controls_errors import AgentNotResumableError
+
+    company_id, slug = _slug()
+    svc = _svc()
+    svc.resume_agent.side_effect = AgentNotResumableError(slug, "terminated")
+    resp = await _post(client, company_id, slug, "resume", svc)
+    assert resp.status_code == 409, resp.text
+
+
+@pytest.mark.asyncio
 async def test_terminate_reaches_the_handler_for_a_ceo_slug(session_factory, client):  # noqa: ANN001
     company_id, slug = _slug()
     svc = _svc()

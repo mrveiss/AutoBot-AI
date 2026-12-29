@@ -17,6 +17,7 @@ from autobot_shared.secret_redaction import redact_url_credentials
 from migrations.utils import (
     add_column_if_not_exists,
     create_index_if_not_exists,
+    defer,
     get_connection,
     table_exists,
 )
@@ -31,6 +32,7 @@ def migrate(db_url: str) -> None:
 
     # Check if node_credentials table exists
     if not table_exists(cursor, "node_credentials"):
+        defer("node_credentials")  # not done: the runner tries it again (#14654)
         logger.error("node_credentials table does not exist. " "Run add_node_credentials_table.py first.")
         conn.close()
         return

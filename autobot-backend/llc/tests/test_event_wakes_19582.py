@@ -70,6 +70,7 @@ def dispatched():  # noqa: ANN201
     with (
         patch.object(LLCHeartbeatScheduler, "dispatch_run", lambda self, a, r, c=None: calls.append((a, r, c))),
         patch("llc.scheduler.dispatch_gate.get_async_redis_client", AsyncMock(return_value=redis)),
+        patch("llc.scheduler.dispatch_gate._organization_off_reason", AsyncMock(return_value=None)),
     ):
         yield calls
 

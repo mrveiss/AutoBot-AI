@@ -23,7 +23,7 @@ from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import LOG_MASK
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.security.redaction import safe_log_text
-from services.gateway.egress_governor import egress_governor
+from services.gateway.egress_governor import RecipientKind, egress_governor
 
 logger = get_logger(__name__)
 
@@ -129,11 +129,9 @@ class TelegramBotService:
         """The egress gate every live Telegram send passes through (#14270).
 
         One helper rather than the check inlined per method: this class has three
-        senders that each reach the Bot API, and the first version of #14270
-        gated only ``send_message``. Review found ``send_photo`` and
-        ``send_document`` still posting ungoverned — both reachable from the
-        agent-response dispatcher this control exists to protect. A copied guard
-        is a guard the next sender silently omits.
+        senders that each reach the Bot API, and the first version of #14270 gated
+        only ``send_message``, not ``send_photo`` and ``send_document``. A copied
+        guard is a guard the next sender silently omits.
 
         Returns the denial response to hand straight back, or ``None`` to proceed.
 
@@ -151,9 +149,10 @@ class TelegramBotService:
         """
         verdict = await egress_governor.gate(
             platform="telegram",
-            channel_id=str(chat_id),
+            recipient=str(chat_id),
+            kind=RecipientKind.OPAQUE,
+            what="Telegram send",
             message_id=str(reply_to_message_id or ""),
-            subject=f"Telegram send to chat {chat_id}",
             require_approval=require_approval,
         )
         if verdict.allowed:

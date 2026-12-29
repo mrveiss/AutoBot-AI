@@ -481,7 +481,7 @@ async def approve_workflow_step(
             "approved": approval.approved,
             "user_input": approval.user_input,
         },
-        persist=PersistStrategy.NONE,
+        persist=PersistStrategy.BOTH,
     )
 
     return {
@@ -580,7 +580,7 @@ async def _wait_for_step_approval(workflow_id: str, workflow: dict, step: dict) 
                 "action": step["action"],
             },
         },
-        persist=PersistStrategy.NONE,
+        persist=PersistStrategy.BOTH,
     )
 
     try:
@@ -615,7 +615,7 @@ async def _publish_step_started(workflow_id: str, step: Metadata, step_index: in
             "step_index": step_index,
             "total_steps": total_steps,
         },
-        persist=PersistStrategy.NONE,
+        persist=PersistStrategy.BOTH,
     )
 
 
@@ -638,7 +638,7 @@ async def _publish_step_completed(workflow_id: str, step: Metadata) -> None:
             "description": step["description"],
             "result": step.get("result", "Step completed successfully"),
         },
-        persist=PersistStrategy.NONE,
+        persist=PersistStrategy.BOTH,
     )
 
 
@@ -765,7 +765,7 @@ async def _finalize_workflow_completed(workflow_id: str, workflow: Metadata, ste
             "total_steps": len(steps),
             "execution_time": "calculated_time_here",
         },
-        persist=PersistStrategy.NONE,
+        persist=PersistStrategy.BOTH,
     )
 
 
@@ -792,7 +792,7 @@ async def _finalize_workflow_failed(workflow_id: str, workflow: Metadata, error:
             "error": str(error),
             "current_step": workflow.get("current_step", 0),
         },
-        persist=PersistStrategy.NONE,
+        persist=PersistStrategy.BOTH,
     )
 
 
@@ -906,7 +906,7 @@ async def cancel_workflow(workflow_id: str, admin_check: bool = Depends(check_ad
         f"workflow:{workflow_id}",
         "workflow_cancelled",
         {"workflow_id": workflow_id, "user_message": user_message},
-        persist=PersistStrategy.NONE,
+        persist=PersistStrategy.BOTH,
     )
 
     return {"success": True, "message": "Workflow cancelled successfully"}
