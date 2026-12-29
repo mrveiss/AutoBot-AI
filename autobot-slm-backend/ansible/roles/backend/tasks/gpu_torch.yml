@@ -69,6 +69,29 @@
           {{ _gpu_torch_before.stdout is not search('(; torch(vision|audio)? does not import|: torch not installed)') }}
       when: _gpu_torch_before.stdout | default('') | length > 0
 
+    # That check asks nothing on a node without a GPU, where the dependency steps can have repaired the venv.
+    - name: "Backend | Ask a venv that did not import once more when the check gave no answer (#23757)"
+      ansible.builtin.command:
+        argv:
+          - "{{ backend_code_dir }}/venv/bin/python"
+          - -c
+          - "import importlib.util as u, torch; [__import__(n) for n in ('torchvision', 'torchaudio') if u.find_spec(n)]"
+      register: _gpu_torch_again
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      become: true
+      become_user: "{{ backend_user }}"
+      when:
+        - not backend_venv_imports | bool
+        - _gpu_torch_before.stdout | default('') | length == 0
+
+    - name: "Backend | Let the backend start on a venv that imports again (#23757)"
+      ansible.builtin.set_fact:
+        backend_venv_imports: true
+        gpu_torch_report: "{{ inventory_hostname }}: the venv put back imports torch again"
+      when: _gpu_torch_again.rc | default(1) == 0
+
     # vLLM pins another torch (#19682), installed by a provision after this step: an update must not move it off.
     - name: "Backend | Decide whether the CUDA torch install is needed (#23757)"
       ansible.builtin.set_fact:

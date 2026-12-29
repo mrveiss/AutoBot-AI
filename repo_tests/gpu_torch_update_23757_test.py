@@ -320,6 +320,28 @@ def test_the_venv_counts_as_importing_by_the_last_answer_there_is(
     assert f"IMPORTS={imports}" in _play(tmp_path, tasks, facts)
 
 
+@_needs_ansible
+@pytest.mark.parametrize(("body", "imports"), [("exit 0", True), ("exit 1", False)], ids=["repaired", "still-broken"])
+def test_a_repaired_venv_starts_the_backend_on_a_node_without_a_gpu(tmp_path: Path, body: str, imports: bool) -> None:
+    """The dependency steps after the recovery can install torch, and the GPU check asks nothing there."""
+    steps = list(walk(load_role_tasks(f"{ROLE}/tasks/gpu_torch.yml")))
+    again = next(i for i, task in enumerate(steps) if task.get("register") == "_gpu_torch_again")
+    python = tmp_path / "venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    python.chmod(0o755)
+    tasks = [
+        {"ansible.builtin.set_fact": {"backend_venv_imports": False}},
+        *steps[again : again + 2],
+        {"ansible.builtin.debug": {"msg": "IMPORTS={{ backend_venv_imports | bool }}"}},
+    ]
+    facts = {"backend_code_dir": str(tmp_path), "backend_user": "nobody", "ansible_become": False}
+    question = next(t for t in steps if t.get("register") == "_gpu_torch_still")["ansible.builtin.command"]
+
+    assert steps[again]["ansible.builtin.command"] == question
+    assert f"IMPORTS={imports}" in _play(tmp_path, tasks, facts | {"_gpu_torch_before": {"skipped": True}})
+
+
 def test_vllm_in_the_venv_is_said_so_that_an_update_leaves_torch(tmp_path: Path) -> None:
     """The update may not know the ``backend_vllm_enabled`` switch; the venv does."""
     line = _answer(tmp_path, {**_built("cu130"), "vllm": "0.9.0"})

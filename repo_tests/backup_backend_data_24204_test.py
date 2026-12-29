@@ -403,6 +403,34 @@ def test_a_setting_that_names_a_place_left_out_fails_the_backup(tmp_path: Path) 
     assert "AUTOBOT_UPLOAD_DIR is" in result.stdout and "not copied with the data" in result.stdout
 
 
+@pytest.mark.parametrize(
+    ("keys", "setting", "status"),
+    [
+        ("state/vault", "", 0),
+        ("disk/keys", "AUTOBOT_UPLOAD_DIR=disk/keys", 1),
+        ("disk/keys", "AUTOBOT_UPLOAD_DIR=disk", 0),
+    ],
+    ids=["in the data folder", "named by a setting", "in a folder a setting names"],
+)
+def test_what_is_left_out_by_a_link_is_left_out_where_it_really_is(
+    tmp_path: Path, keys: str, setting: str, status: int
+) -> None:
+    data, out = tmp_path / "state", tmp_path / "backup"
+    for folder in (data, tmp_path / keys):
+        folder.mkdir(parents=True)
+        (folder / "kept.txt").write_text("a", encoding="utf-8")
+    (tmp_path / keys / "a.pem").write_text("not a real one", encoding="utf-8")
+    (data / "service-keys").symlink_to(tmp_path / keys)
+    name, _, place = setting.partition("=")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", *([f"{name}={tmp_path / place}"] if name else []))
+
+    result = _run(tmp_path, "backup_backend_data", out)
+
+    assert result.returncode == status, result.stdout + result.stderr
+    assert (out / "backend" / "kept.txt").is_file() and not list(out.rglob("a.pem"))
+    assert (f"{name} is" in result.stdout) is bool(status)
+
+
 @pytest.mark.parametrize("aiml", ["same", "other"])
 def test_the_models_are_left_to_their_own_step_only_on_one_machine(tmp_path: Path, aiml: str) -> None:
     data, out = tmp_path / "state", tmp_path / "backup"

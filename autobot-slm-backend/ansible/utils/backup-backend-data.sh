@@ -16,6 +16,8 @@ _BACKEND_DATA_DIR="$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys
 
 # The folders that hold keys, wherever they lie; backup_backend_data sets them from the settings.
 _BACKEND_DATA_FOLDERS=("$_BACKEND_DATA_DIR" "$_BACKEND_CODE_DATA_DIR")
+# Where an entry that is left out is a link: the place it leads to, which is left out too. Set in the same way.
+_BACKEND_LINKED_OUT=()
 
 # Decided in #24204: no key is copied. A backup that held secrets.db together with its key would hand every stored
 # secret to whoever gets the backup. The sign-in key is made again; secrets.key must be kept somewhere else.
@@ -217,10 +219,27 @@ _entries_in() {
 
 # Prints what a copy of the folder $1 leaves out, as paths relative to it.
 _left_out_of() {
+    local place
     _entries_in "$1" "${_BACKEND_KEYS[@]}" "${_BACKEND_RECREATED[@]}" || return 1
+    for place in "${_BACKEND_LINKED_OUT[@]}"; do
+        [[ "$place" != "$1"/* ]] || echo "${place#"$1"/}"
+    done
     ! _lies_in "$_BACKEND_ENV_FILE" "$1" || echo "${_BACKEND_ENV_FILE#"$1"/}"
     # On one machine the models are in the default folder too, and backup_models copies them from there.
     [[ "$BACKEND_HOST" != "$AIML_HOST" || "$1" != "$_BACKEND_DATA_DIR" ]] || echo models
+}
+
+# Prints the places on the backend that the left-out entries of the data folders lead to by a link, one per line.
+_places_linked_out() {
+    local folder listed name arguments
+    printf -v arguments ' %q' "$_BACKEND_ENV_FILE"
+    for folder in "${_BACKEND_DATA_FOLDERS[@]}"; do
+        listed=$(_left_out_of "$folder") || return 1
+        while IFS= read -r name; do
+            printf -v arguments '%s %q' "$arguments" "$folder/$name"
+        done <<<"$listed"
+    done
+    ssh "autobot@$BACKEND_HOST" "for place in$arguments; do real=\$(realpath -m -- \"\$place\") || exit 1; [ \"\$real\" = \"\$place\" ] || printf '%s\\n' \"\$real\"; done"
 }
 
 # Copies the backend's data folder $1 into the local folder $2. $3 holds the databases the settings name, one per line:
@@ -294,7 +313,8 @@ _names_a_place_left_out() {
             return 0
         done <<<"$left_out"
     done
-    return 1
+    _lies_in "$path" "${_BACKEND_LINKED_OUT[@]}" || return 1
+    log "ERROR" "❌ $setting is $path, where a link in a data folder leads that is not copied with the data"
 }
 
 # Fails when a setting in $1 names a place inside the folders $2... that their copy leaves out.
@@ -322,6 +342,7 @@ _say_when_missing() {
 # the settings name, one per line.
 _backup_backend_places_outside() {
     local out="$1" settings="$2" databases="$3" place path folder failed=0
+    local -a excludes
     shift 3
     for place in "${_BACKEND_PLACES[@]}"; do
         path=$(_backend_setting "$settings" "${place%%:*}")
@@ -343,7 +364,11 @@ _backup_backend_places_outside() {
             _backup_backend_folder "$path" "$out/backend-transcriber" "$databases" || failed=1
             set -- "$@" "$path"
         else
-            _copy_backend_files "$path" "$out/backend-${place##*:}" || failed=1
+            excludes=()
+            for folder in "${_BACKEND_LINKED_OUT[@]}"; do
+                [[ "$folder" != "$path"/* ]] || excludes+=("--exclude=$(_rsync_pattern "${folder#"$path"}")")
+            done
+            _copy_backend_files "$path" "$out/backend-${place##*:}" "${excludes[@]}" || failed=1
         fi
     done
     for place in "${_BACKEND_DATABASES[@]}"; do
@@ -382,9 +407,14 @@ backup_backend_data() {
         log "ERROR" "❌ AUTOBOT_DATA_DIR is $data_dir, which is not a data folder; nothing is copied"
         return 1
     fi
-    ! _names_a_place_left_out AUTOBOT_DATA_DIR "$data_dir" "$_BACKEND_DATA_DIR" "$_BACKEND_CODE_DATA_DIR" || return 1
     # The default folder too: it can lie inside the one that is set, and what is left out is left out at every place.
     _BACKEND_DATA_FOLDERS=("$data_dir" "$_BACKEND_CODE_DATA_DIR" "$_BACKEND_DATA_DIR")
+    if ! place=$(_places_linked_out); then
+        log "ERROR" "❌ Could not see where the links among the backend's keys lead; nothing is copied"
+        return 1
+    fi
+    [[ -z "$place" ]] || mapfile -t _BACKEND_LINKED_OUT <<<"$place"
+    ! _names_a_place_left_out AUTOBOT_DATA_DIR "$data_dir" "$_BACKEND_DATA_DIR" "$_BACKEND_CODE_DATA_DIR" || return 1
     databases=$(for place in "${_BACKEND_DATABASES[@]}"; do _backend_setting "$settings" "${place%%:*}"; done)
     _backup_backend_folder "$data_dir" "$out/backend" "$databases" || failed=1
     if ! _lies_in "$_BACKEND_CODE_DATA_DIR" "$data_dir"; then
