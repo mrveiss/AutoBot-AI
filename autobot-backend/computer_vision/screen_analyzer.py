@@ -24,6 +24,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import ComputerVisionThresholds
 from autobot_shared.subprocess_reap import kill_and_reap
 from desktop_streaming_manager import get_desktop_streaming
+from knowledge.search_filters import SYSTEM_SCOPE
 from memory import TaskPriority
 from memory.storage.general_storage import SYSTEM_OWNER
 from multimodal_processor import (
@@ -586,15 +587,14 @@ class ScreenAnalyzer:
             from npu_semantic_search import get_npu_search_engine  # the initialized shared engine
 
             search_engine = await get_npu_search_engine()
-            # Use cross-modal search to find UI elements matching voice description
             search_results = await search_engine.cross_modal_search(
                 query=voice_description,
                 query_modality="text",
                 target_modalities=["image"],
                 limit=10,
                 similarity_threshold=ComputerVisionThresholds.SIMILARITY_THRESHOLD,
+                principal=SYSTEM_SCOPE,  # no user reaches this: non-private entries only (#16654)
             )
-
             # Map search results back to UI elements on current screen
             matched_elements = await self._map_search_to_ui_elements(search_results, screenshot)
 

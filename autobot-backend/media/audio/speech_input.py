@@ -36,6 +36,7 @@ from media.audio.work_dir import decode_work_dir
 
 #: A WAV holding more bytes a second than 48 kHz stereo is reduced by the decoder before it is read into memory.
 _MAX_OWN_BYTES_PER_SECOND = 192_000
+_TOO_LONG = "The recording is too long to be taken whole here."
 
 
 def read_wav(path: str) -> np.ndarray:
@@ -65,28 +66,56 @@ def _own_wav(path: str) -> np.ndarray | None:
         return None
 
 
+def _read_directly(path: str) -> np.ndarray | None:
+    """The samples of a file that needs no decoder, or None; refuses what is no audio by content or name."""
+    samples = _own_wav(path)
+    if samples is None and identify_file(path, path) is None and not claimed_extension(path):
+        raise UndecodableAudioError(UNDECODABLE_MESSAGE)  # a stored file keeps its name
+    return samples
+
+
+async def _decoded_wav(path: str, work_dir: str) -> str:
+    """The WAV in *work_dir* that the limited decoder makes of *path*; cancelling this stops the decoder."""
+    source = os.path.abspath(await asyncio.to_thread(_with_matching_suffix, path, work_dir))
+    wav_path = os.path.join(work_dir, "speech.wav")
+    await get_ffmpeg_service().extract_audio(source, wav_path, sample_rate=STT_SAMPLE_RATE, channels=STT_CHANNELS)
+    return wav_path
+
+
+def _whole(wav_path: str) -> np.ndarray | None:
+    """The samples of a decoded WAV; None when it is too long to be taken whole."""
+    seconds = wav_seconds(wav_path)
+    if seconds is None:  # of unknown length, so never taken whole
+        raise UndecodableAudioError(UNDECODABLE_MESSAGE)
+    return read_wav(wav_path) if seconds <= _whole_seconds() else None
+
+
+async def samples_from_file(path: str) -> np.ndarray:
+    """:func:`pcm_for_model` for a caller on the event loop: cancelling it stops the decoder too."""
+    samples = await asyncio.to_thread(_read_directly, path)
+    if samples is not None:
+        return samples
+    with decode_work_dir() as work_dir:
+        samples = await asyncio.to_thread(_whole, await _decoded_wav(path, work_dir))
+    if samples is None:
+        raise DecodingLimitError(_TOO_LONG)
+    return samples
+
+
 def pcm_for_model(path: str, long: Callable[[str], Any] | None = None) -> Any:
     """Mono float32 samples at the model's rate from the audio file at *path*. BLOCKING: call from a worker thread.
 
     Audio too long to take whole is not returned: *long* is given the decoded WAV on disk and its answer is
     returned instead; without *long* such a file is refused with :class:`DecodingLimitError`.
     """
-    samples = _own_wav(path)
+    samples = _read_directly(path)
     if samples is not None:
         return samples
-    if identify_file(path, path) is None and not claimed_extension(path):  # a stored file keeps its name
-        raise UndecodableAudioError(UNDECODABLE_MESSAGE)
     with decode_work_dir() as work_dir:
-        source = os.path.abspath(_with_matching_suffix(path, work_dir))
-        wav_path = os.path.join(work_dir, "speech.wav")
-        asyncio.run(
-            get_ffmpeg_service().extract_audio(source, wav_path, sample_rate=STT_SAMPLE_RATE, channels=STT_CHANNELS)
-        )
-        seconds = wav_seconds(wav_path)
-        if seconds is None:  # of unknown length, so never taken whole
-            raise UndecodableAudioError(UNDECODABLE_MESSAGE)
-        if seconds <= _whole_seconds():
-            return read_wav(wav_path)
+        wav_path = asyncio.run(_decoded_wav(path, work_dir))
+        samples = _whole(wav_path)
+        if samples is not None:
+            return samples
         if long is None:
-            raise DecodingLimitError("The recording is too long to be taken whole here.")
+            raise DecodingLimitError(_TOO_LONG)
         return long(wav_path)

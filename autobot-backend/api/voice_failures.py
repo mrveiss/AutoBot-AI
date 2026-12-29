@@ -69,17 +69,18 @@ def speech_failures() -> Iterator[None]:
 
 
 async def with_first_chunk(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
-    """*chunks* again, with the first one already pulled.
+    """*chunks* again, with the first one already pulled; a stream that holds none raises ``TTSStreamFailed``.
 
-    A streamed response commits its status before its body, so a service that is down has to fail here to be
-    answered with a status at all (#19866).
+    A streamed response commits its status before its body, so a service that is down, or one that answers with no
+    audio, has to fail here to be answered with a status at all (#19866).
     """
     first = await anext(chunks, None)
+    if first is None:
+        raise TTSStreamFailed("TTS stream held no audio")
 
     async def _replayed() -> AsyncIterator[bytes]:
         async with aclosing(chunks):
-            if first is not None:
-                yield first
+            yield first
             async for chunk in chunks:
                 yield chunk
 

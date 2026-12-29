@@ -383,7 +383,7 @@ const getRiskVariant = (riskLevel: string): 'success' | 'warning' | 'info' | 'pr
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   font-size: var(--text-sm);
 }
 

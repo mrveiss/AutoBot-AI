@@ -60,8 +60,8 @@ live once split out of a conftest, which is exactly what
 ``testkit/auth_middleware_stub.py`` is -- #14982 moved the block there so
 fixing this file did not grow ``autobot-backend/conftest.py`` past its
 grandfathered line-count ceiling). A scan of ``conftest.py`` alone would have
-gone vacuous the moment that move landed; the floor pins that both halves stay
-reachable (test_the_scan_reaches_conftest_and_testkit_files below), the same
+gone vacuous the moment that move landed; both halves must stay reachable
+(test_the_scan_reaches_conftest_and_testkit_files below), the same
 lesson ``with_error_handling_single_definition_test.py`` (#15202) recorded for
 a scan narrowed back to one tree.
 """
@@ -69,42 +69,45 @@ a scan narrowed back to one tree.
 from __future__ import annotations
 
 import ast
-import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import pytest
 from repo_tests._paths import repo_root
+from repo_tests._reach import declare
 
-from autobot_shared.paths import scrubbed_git_env
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _REPO = repo_root()
-
-#: Population floor for the REACH below. Measured at 30 (29 conftest.py files
-#: git already tracks, plus this fix's own testkit/auth_middleware_stub.py).
-#: RATCHET: raise it when a new conftest.py or testkit/ file genuinely lands;
-#: lower it only with a stated reason (a directory deletion, not a filter bug).
-_REACH_FLOOR = 80  # 81 conftest.py/testkit files on main, 84 with #23044 (56 at T92; 37 at #18811)
-
-#: How far the population may outgrow the floor before the floor is stale.
-#: Same 1.5x discipline as with_error_handling_single_definition_test.py.
-_MAX_FLOOR_SLACK = 1.5
 
 _MOCK_CTOR_NAMES = frozenset({"MagicMock", "Mock", "AsyncMock"})
 
 
-def _tracked_reach_paths() -> List[Path]:
-    """Every tracked ``conftest.py`` plus every tracked file under ``testkit/``."""
-    listing = subprocess.run(
-        ["git", "ls-files", "-z", "--", "*conftest.py", "*testkit/*.py"],
-        cwd=_REPO,
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    ).stdout
-    return [_REPO / relative for relative in listing.split("\0") if relative]
+def _tracked_reach_paths(root: Path) -> List[str]:
+    """Every tracked ``conftest.py`` plus every tracked file under ``testkit/``; empty on an empty tree."""
+    try:
+        return tracked_paths(root, "*conftest.py", "*testkit/*.py")
+    except EmptyEnumeration:
+        return []
+
+
+def _reference(root: Path) -> int:
+    """The same population counted a second way: every tracked ``.py``, filtered here instead of by git."""
+    try:
+        return sum(1 for rel in tracked_paths(root, "*.py") if rel.endswith("conftest.py") or "testkit/" in rel)
+    except EmptyEnumeration:
+        return 0
+
+
+#: A share of a second count, not a constant: a recorded floor went stale with every new testkit file.
+REACH = declare(
+    "conftest-testkit-stubs-14982",
+    discover=_tracked_reach_paths,
+    reference=_reference,
+    min_fraction=1.0,  # both count the same files, so any gap is a filter that lost some
+    what="conftest.py and testkit files",
+)
 
 
 def _is_mock_ctor_call(node: Optional[ast.expr]) -> bool:
@@ -234,31 +237,12 @@ def _scan_for_violations(paths: List[Path]) -> Tuple[List[str], List[Tuple[Path,
 
 @pytest.fixture(scope="module")
 def reach_paths() -> List[Path]:
-    return _tracked_reach_paths()
+    return [_REPO / rel for rel in REACH.examined(_REPO)]
 
 
 @pytest.fixture(scope="module")
 def scan_result(reach_paths) -> Tuple[List[str], List[Tuple[Path, str]]]:
     return _scan_for_violations(reach_paths)
-
-
-def test_the_scan_sees_something(reach_paths):
-    """A guard whose file filter matched nothing would report clean, not report
-    a skip -- split out so the two failures read differently."""
-    assert len(reach_paths) >= _REACH_FLOOR, (
-        f"only {len(reach_paths)} conftest.py/testkit files survived the git filter, "
-        f"below the recorded floor of {_REACH_FLOOR} -- the filter is eating the tree, "
-        "so the check below is vacuous"
-    )
-
-
-def test_the_floor_has_not_decayed_into_slack(reach_paths):
-    ceiling = int(_REACH_FLOOR * _MAX_FLOOR_SLACK)
-    assert len(reach_paths) <= ceiling, (
-        f"the tree has grown to {len(reach_paths)} conftest.py/testkit files against a "
-        f"floor of {_REACH_FLOOR} -- raise _REACH_FLOOR to just under the new population. "
-        "This is not a defect in the codebase; it is the floor going stale."
-    )
 
 
 def test_the_scan_reaches_conftest_and_testkit_files(reach_paths):

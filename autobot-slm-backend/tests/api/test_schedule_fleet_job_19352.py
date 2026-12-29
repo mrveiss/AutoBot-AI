@@ -46,7 +46,8 @@ def test_schedule_job_restart_follows_the_schedule(restart_after_sync, strategy,
 async def test_queue_schedule_job_guards_then_persists(monkeypatch):
     calls = []
 
-    async def _guard(db):
+    async def _guard(db, tasks):
+        assert tasks is code_sync._running_tasks, "the guard judges by the live tasks of this process"
         calls.append("guard")
 
     async def _persist(job):

@@ -1,0 +1,138 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# The CUDA torch install itself, run by gpu_torch.yml inside venv_install_with_rollback.yml.
+
+# pip's temporary folder beside the venv: a CUDA wheel does not fit a small /tmp.
+- name: "Backend | Create pip's temporary folder for CUDA torch"
+  ansible.builtin.file:
+    path: "{{ backend_code_dir }}/.pip-tmp"
+    state: directory
+    owner: "{{ backend_user }}"
+    mode: "0700"
+  become: true
+
+- name: "Backend | Install, and remove pip's temporary folder after"
+  block:
+    # #20082: a large download can drop or run out of disk. Retry it, and name the room left if it fails.
+    # timeout(1) on the node, so that no pip is left writing into the venv while it is put back.
+    - name: "Backend | Name the exact CUDA torch builds wanted (#23757)"
+      ansible.builtin.set_fact:
+        _gpu_torch_pins: >-
+          {{ dict(lookup('ansible.builtin.file', code_source_dir ~ '/constraints/shared.txt')
+             | regex_findall('(?m)^(torch(?:vision|audio|codec)?)==([0-9][0-9.]*)')) }}
+        _gpu_torch_label: >-
+          {{ backend_torch_cuda_index_url | regex_findall('(cu[0-9]+)/*$') | map('regex_replace', '^', '+') | join }}
+
+    # pip takes some installs as done that are not: an installed version under an index that labels nothing, and a
+    # build of the pinned version that does not import. Those four are reinstalled first, forced and without
+    # dependencies, so here alone torch is replaced before what a new build depends on is on disk.
+    - name: "Backend | Reinstall the four where their label cannot select them (#23757)"
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - -k
+          - "30"
+          - "1800"
+          - "{{ backend_code_dir }}/venv/bin/pip"
+          - install
+          - --upgrade
+          - --force-reinstall
+          - --no-deps
+          - --index-url
+          - "{{ backend_torch_cuda_index_url }}"
+          - -r
+          - "{{ backend_code_dir }}/filtered-requirements-gpu-torch.txt"
+      become: true
+      become_user: "{{ backend_user }}"
+      environment:
+        PIP_DEFAULT_TIMEOUT: "120"
+        TMPDIR: "{{ backend_code_dir }}/.pip-tmp"
+      register: _gpu_torch_forced
+      until: _gpu_torch_forced is succeeded
+      retries: "{{ backend_torch_install_retries }}"
+      delay: "{{ backend_torch_install_retry_delay }}"
+      changed_when: true
+      ignore_errors: true
+      when: >-
+        backend_torch_cuda_index_url is not search('cu[0-9]+/*$')
+        or _gpu_torch_before.stdout is search('; torch(vision|audio)? does not import')
+
+    # One command for the builds and what they depend on: pip has everything on disk before it replaces the first
+    # package, so a refused or unreachable index leaves the old ones. The label is named, or pip keeps an installed
+    # `+cu132` for `==2.14.1` when the index offers `+cu130`.
+    - name: "Backend | Install CUDA torch requirements (requirements-gpu-torch.txt) (#15162)"
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - -k
+          - "30"
+          - "1800"
+          - "{{ backend_code_dir }}/venv/bin/pip"
+          - install
+          # #19805: `==2.14.1` also matches an installed +cpu build, so without --upgrade pip keeps it.
+          - --upgrade
+          - --index-url
+          - "{{ backend_torch_cuda_index_url }}"
+          - "torch=={{ _gpu_torch_pins.torch }}{{ _gpu_torch_label }}"
+          - "torchvision=={{ _gpu_torch_pins.torchvision }}{{ _gpu_torch_label }}"
+          - "torchaudio=={{ _gpu_torch_pins.torchaudio }}{{ _gpu_torch_label }}"
+          - "torchcodec=={{ _gpu_torch_pins.torchcodec }}{{ _gpu_torch_label }}"
+          - -r
+          - "{{ backend_code_dir }}/filtered-requirements-gpu-torch.txt"
+      become: true
+      become_user: "{{ backend_user }}"
+      environment:
+        PIP_DEFAULT_TIMEOUT: "120"
+        TMPDIR: "{{ backend_code_dir }}/.pip-tmp"
+      register: _gpu_torch_install
+      until: _gpu_torch_install is succeeded
+      retries: "{{ backend_torch_install_retries }}"
+      delay: "{{ backend_torch_install_retry_delay }}"
+      changed_when: true
+      ignore_errors: true
+      when: _gpu_torch_forced is not failed
+
+    - name: "Backend | Read the free disk space for a failed CUDA torch install"
+      ansible.builtin.command:
+        cmd: "df -h --output=avail {{ backend_code_dir }}"
+      register: _gpu_torch_disk
+      changed_when: false
+      failed_when: false
+      when: _gpu_torch_forced is failed or _gpu_torch_install is failed
+
+    - name: "Backend | Name the failed CUDA torch install"
+      ansible.builtin.fail:
+        msg: >-
+          Installing CUDA torch failed after {{ backend_torch_install_retries }} retries.
+          Free space for {{ backend_code_dir }}: {{ _gpu_torch_disk.stdout_lines | default([]) | last | default('unknown') }}.
+      when: _gpu_torch_forced is failed or _gpu_torch_install is failed
+
+    - name: "Backend | Import torch, torchvision and torchaudio from the new builds"
+      ansible.builtin.command:
+        argv: ["{{ backend_code_dir }}/venv/bin/python", -c, "import torch, torchvision, torchaudio"]
+      changed_when: false
+      become: true
+      become_user: "{{ backend_user }}"
+
+    # Only worse is refused: where it did not import before, or was not there, a system library is likelier than
+    # the build, and no reinstall brings one.
+    - name: "Backend | Import torchcodec from the new build (needs the system's FFmpeg libraries)"
+      ansible.builtin.command:
+        argv: ["{{ backend_code_dir }}/venv/bin/python", -c, "import torchcodec"]
+      register: _gpu_torch_codec
+      changed_when: false
+      failed_when:
+        - _gpu_torch_codec.rc != 0
+        - "'torchcodec not installed' not in _gpu_torch_before.stdout"
+        - "'torchcodec does not import' not in _gpu_torch_before.stdout"
+      become: true
+      become_user: "{{ backend_user }}"
+  always:
+    - name: "Backend | Remove pip's temporary folder for CUDA torch"
+      ansible.builtin.file:
+        path: "{{ backend_code_dir }}/.pip-tmp"
+        state: absent
+      become: true

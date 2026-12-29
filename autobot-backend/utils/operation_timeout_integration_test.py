@@ -8,6 +8,7 @@ import inspect
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import APIRouter
 
 from utils.long_running_operations_framework import (
     OperationPriority,
@@ -18,7 +19,6 @@ from utils.operation_timeout_integration import (
     CreateOperationRequest,
     OperationIntegrationManager,
     OperationMigrator,
-    ProgressUpdateRequest,
     long_running_operation,
 )
 
@@ -50,16 +50,6 @@ class TestPydanticModels:
         assert req.estimated_items == 1000
         assert req.execute_immediately is True
 
-    def test_progress_update_request(self):
-        req = ProgressUpdateRequest(
-            operation_id="op-123",
-            current_step="Processing",
-            processed_items=50,
-            total_items=100,
-        )
-        assert req.operation_id == "op-123"
-        assert req.processed_items == 50
-
 
 class TestOperationIntegrationManager:
     """Tests for OperationIntegrationManager class."""
@@ -69,12 +59,11 @@ class TestOperationIntegrationManager:
         assert manager.redis_client is None
         assert manager.operation_manager is None
         assert manager.websocket_connections == {}
-        assert manager.router is not None
 
-    def test_router_has_routes(self):
-        manager = OperationIntegrationManager()
-        routes = [r.path for r in manager.router.routes]
-        assert "/create" in routes or any("/create" in str(r) for r in routes)
+    def test_the_manager_holds_no_router(self):
+        """#24122: the operation routes are written once, in api/long_running_operations.py."""
+        held = vars(OperationIntegrationManager()).values()
+        assert [value for value in held if isinstance(value, APIRouter)] == []
 
     @pytest.mark.asyncio
     async def test_initialize_without_redis(self):
@@ -123,27 +112,6 @@ class TestOperationIntegrationManager:
         manager.operation_manager = None
         result = await manager.list_operation_checkpoints("op-123")
         assert result == []
-
-    def test_calculate_operation_stats(self):
-        manager = OperationIntegrationManager()
-        manager.operation_manager = MagicMock()
-
-        mock_ops = []
-        for status in [
-            OperationStatus.RUNNING,
-            OperationStatus.COMPLETED,
-            OperationStatus.FAILED,
-        ]:
-            op = MagicMock()
-            op.status = status
-            mock_ops.append(op)
-
-        manager.operation_manager.operations = {f"op{i}": op for i, op in enumerate(mock_ops)}
-        total, active, completed, failed = manager._calculate_operation_stats()
-        assert total == 3
-        assert active == 1
-        assert completed == 1
-        assert failed == 1
 
 
 class TestOperationWrappers:
@@ -195,35 +163,6 @@ class TestOperationWrappers:
         ]
         rate = manager._calculate_test_success_rate(results)
         assert abs(rate - 66.67) < 1
-
-
-class TestBroadcastProgress:
-    """Tests for WebSocket broadcast functionality."""
-
-    @pytest.mark.asyncio
-    async def test_broadcast_no_connections(self):
-        manager = OperationIntegrationManager()
-        await manager._broadcast_progress_update({"operation_id": "op-123"})
-
-    @pytest.mark.asyncio
-    async def test_broadcast_with_connections(self):
-        manager = OperationIntegrationManager()
-        mock_ws = AsyncMock()
-        mock_ws.send_json = AsyncMock()
-        manager.websocket_connections["op-123"] = [mock_ws]
-
-        await manager._broadcast_progress_update({"operation_id": "op-123", "progress": 50})
-        mock_ws.send_json.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_broadcast_removes_disconnected(self):
-        manager = OperationIntegrationManager()
-        mock_ws = AsyncMock()
-        mock_ws.send_json = AsyncMock(side_effect=Exception("Disconnected"))
-        manager.websocket_connections["op-123"] = [mock_ws]
-
-        await manager._broadcast_progress_update({"operation_id": "op-123"})
-        assert mock_ws not in manager.websocket_connections.get("op-123", [])
 
 
 class TestOperationMigrator:
@@ -282,7 +221,7 @@ class TestTerminalStatuses:
         assert OperationStatus.TIMEOUT in FAILED_OPERATION_STATUSES
 
     def test_terminal_statuses(self):
-        from utils.operation_timeout_integration import TERMINAL_OPERATION_STATUSES
+        from utils.long_running_operations.types import TERMINAL_OPERATION_STATUSES
 
         assert OperationStatus.COMPLETED in TERMINAL_OPERATION_STATUSES
         assert OperationStatus.FAILED in TERMINAL_OPERATION_STATUSES

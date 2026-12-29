@@ -35,7 +35,8 @@ from sqlalchemy import select
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
-from models.database import Node, SecurityEventSeverity, SlmSecurityEvent
+from autobot_shared.status_enums import Severity
+from models.database import Node, SlmSecurityEvent
 
 logger = get_logger(__name__)
 
@@ -108,7 +109,7 @@ def _open_event(node_id: str, port: int) -> SlmSecurityEvent:
     return SlmSecurityEvent(
         event_id=str(uuid.uuid4())[:16],
         event_type=EVENT_TYPE,
-        severity=SecurityEventSeverity.CRITICAL.value,
+        severity=Severity.CRITICAL.value,
         category="network_exposure",
         source_node_id=node_id,
         target_node_id=node_id,

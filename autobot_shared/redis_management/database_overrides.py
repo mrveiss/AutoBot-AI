@@ -40,6 +40,7 @@ __all__ = [
     "ENV_PREFIX",
     "LEGACY_ENV_NAMES",
     "apply_overrides",
+    "declared_number",
     "env_var_name",
     "override_problems",
     "override_source",
@@ -112,6 +113,21 @@ def _parse(raw: str) -> int | None:
         return None
     number = int(text)
     return number if number <= MAX_DATABASE_INDEX else None
+
+
+def declared_number(database: str, value: object) -> int:
+    """*value* as the number redis-databases.yaml declares for *database*; ``ValueError`` naming it otherwise.
+
+    The same range as an override (#19751). A YAML number must be an integer already: ``int()`` would
+    turn 1.9 into database 1, and a bool is an ``int`` to Python.
+    """
+    number = _parse(str(value)) if isinstance(value, int) and not isinstance(value, bool) else None
+    if number is None:
+        raise ValueError(
+            f"redis-databases.yaml: {database!r} declares db {value!r}, "
+            f"which is not a Redis database number (0-{MAX_DATABASE_INDEX})"
+        )
+    return number
 
 
 def _parsed(base: Mapping[str, int], source: Mapping[str, str]) -> tuple[Dict[str, int], list[str]]:

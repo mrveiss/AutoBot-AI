@@ -175,8 +175,7 @@ def _declared_packages(base: pathlib.Path) -> set[str]:
     path = base / _DECLARED_PACKAGE_LIST
     if not path.is_file():
         return set()
-    lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
-    return {line for line in lines if line and not line.startswith("#")}
+    return set(code_text(path.read_text(encoding="utf-8"), name=path.name).split())
 
 
 def ansible_feature_packages(root: pathlib.Path | None = None) -> set[str]:
