@@ -518,7 +518,7 @@ onMounted(async () => {
 }
 
 .step-item.done .step-label {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .step-connector {

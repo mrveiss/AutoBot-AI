@@ -167,7 +167,7 @@ async function handleToggle() {
   gap: var(--spacing-2);
   padding: var(--spacing-3) var(--spacing-4);
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   border: 1px solid var(--color-warning);
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
@@ -282,10 +282,10 @@ async function handleToggle() {
 }
 
 .status-icon.ok {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-icon.info {
-  color: var(--color-info, var(--color-primary));
+  color: var(--info-fg);
 }
 </style>

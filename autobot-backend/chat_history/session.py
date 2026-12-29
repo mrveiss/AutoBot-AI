@@ -52,23 +52,7 @@ class SessionMixin(SessionLockMixin):
     """
     Mixin providing session CRUD operations for chat history.
 
-    Requires base class to have:
-    - self.redis_client: Redis client or None
-    - self.max_messages: int
-    - self.max_session_files: int
-    - self._counter_lock: threading.Lock
-    - self._session_save_counter: int
-    - self.memory_graph: MemoryGraph or None
-    - self.memory_graph_enabled: bool
-    - self._get_chats_directory(): method
-    - self._encrypt_data(): method
-    - self._decrypt_data(): method
-    - self._dedupe_streaming_messages(): method
-    - self._async_cache_session(): method
-    - self._atomic_write(): method
-    - self._cleanup_old_session_files(): method
-    - self._init_memory_graph(): method
-    - self._extract_conversation_metadata(): method
+    What it uses from the other parts is declared in ``ChatManagerInterface``.
     """
 
     @staticmethod

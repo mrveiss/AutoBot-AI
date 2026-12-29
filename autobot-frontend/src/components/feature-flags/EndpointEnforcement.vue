@@ -417,12 +417,12 @@ const closeModal = () => {
 
 .mode-badge.log_only {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .mode-badge.enforced {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .vs-global {
@@ -561,12 +561,12 @@ const closeModal = () => {
 
 .mode-selector .option-icon.log_only {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .mode-selector .option-icon.enforced {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .mode-selector .option-content {
@@ -599,7 +599,7 @@ const closeModal = () => {
   margin: 0 auto 16px;
   border-radius: 50%;
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   display: flex;
   align-items: center;
   justify-content: center;
