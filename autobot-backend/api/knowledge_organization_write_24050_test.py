@@ -117,8 +117,9 @@ async def _edit_fact(kb, user, organization):
 
 
 async def _set_permissions(kb, user, organization, visibility="group"):
-    request = SimpleNamespace(visibility=visibility, organization_id=organization, group_ids=["g1"])
+    request = SimpleNamespace(visibility=visibility, organization_id=organization, group_ids=[])
     mod, stored = knowledge_collaboration, {"owner_id": user["user_id"]}
+    kb.ownership_manager.drop_lists_not_in_force = AsyncMock()
     with (
         patch.object(mod, "get_or_create_knowledge_base", AsyncMock(return_value=kb)),
         patch.object(mod, "_fetch_and_verify_owner", AsyncMock(return_value=stored)),

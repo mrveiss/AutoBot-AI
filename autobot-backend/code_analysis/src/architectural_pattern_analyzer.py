@@ -14,8 +14,8 @@ Refactoring History:
   ComplexityCalculator, PatternDetector, IssueDetector
 """
 
+import asyncio
 import json
-import os
 import time
 from functools import partial
 from pathlib import Path
@@ -39,6 +39,7 @@ from architectural_analysis import (
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.release_info import describe_analyzed_tree
 from autobot_shared.ssot_constants import TTL_1_HOUR
 
 logger = get_logger(__name__)
@@ -147,7 +148,7 @@ class ArchitecturalPatternAnalyzer:
             recommendations,
             metrics,
             analysis_time,
-            os.path.abspath(root_path),
+            await asyncio.to_thread(describe_analyzed_tree, Path(root_path)),
         )
 
         # Cache results
@@ -164,15 +165,16 @@ class ArchitecturalPatternAnalyzer:
         recommendations: List[Any],
         metrics: ArchitecturalMetrics,
         analysis_time: float,
-        analyzed_root: str,
+        analyzed_tree: Dict[str, Any],
     ) -> Dict[str, Any]:
         """Build the architecture analysis results dictionary.
 
         Issue #1183: Extracted from analyze_architecture() to reduce function length.
         """
         return {
-            # #17583: a deployed copy can differ from the repository, so the report names the tree it read.
-            "analyzed_root": analyzed_root,
+            # #17583: a deployed copy can differ from the repository, so the report names the tree it read, by kind
+            # and commit and without a path.
+            "analyzed_tree": analyzed_tree,
             "total_components": len(components),
             # #15908: was also "architectural_issues", shadowed by the list
             # below. Last-wins meant this count never reached a caller, and
@@ -237,7 +239,8 @@ async def main():
 
     # Print summary
     print("\n=== Architectural Pattern Analysis Results ===")  # noqa: print
-    print(f"Analyzed tree: {results['analyzed_root']}")  # noqa: print
+    tree = results["analyzed_tree"]
+    print(f"Analyzed tree: {tree['kind']}, commit {tree['commit'] or 'unknown'}")  # noqa: print
     print(f"Total components: {results['total_components']}")  # noqa: print
     print(f"Architectural issues: {results['architectural_issues_count']}")  # noqa: print
     print(f"Design patterns found: {results['design_patterns_found']}")  # noqa: print

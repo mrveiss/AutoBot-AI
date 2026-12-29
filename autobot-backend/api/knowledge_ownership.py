@@ -149,7 +149,8 @@ async def update_fact_visibility(
             detail="Only the owner can change visibility",
         )
 
-    # Update visibility in metadata
+    # Update visibility in metadata, without the lists the previous one did not put in force (#24137)
+    await kb.ownership_manager.drop_lists_not_in_force(fact_id, metadata)
     metadata["visibility"] = request_body.visibility
 
     # Save updated metadata; update_fact also moves the fact between the ownership indexes (#16663)

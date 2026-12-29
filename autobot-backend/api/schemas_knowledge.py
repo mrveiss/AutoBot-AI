@@ -15,7 +15,7 @@ from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 from api.schemas_knowledge_audio import AudioIngestRequest  # noqa: F401 -- re-export (#23678)
 from api.schemas_knowledge_graph import GraphRequest, GraphStats  # noqa: F401  (GraphRequest re-export)
-from api.schemas_knowledge_share import ShareKnowledgeRequest  # noqa: F401 -- re-export (#18795)
+from api.schemas_knowledge_share import MAX_SHARE_IDS, ShareKnowledgeRequest, TeamId  # noqa: F401 -- re-export (#18795)
 from autobot_memory_graph.core import (
     ENTITY_TYPES,
     RELATION_TYPE_ALIASES,
@@ -4413,7 +4413,7 @@ class UpdatePermissionsRequest(BaseModel):
 
     visibility: VisibilityLevel = Field(description="New visibility level")
     organization_id: str | None = Field(default=None, description="Organization ID for org-level knowledge")
-    group_ids: List[str] | None = Field(default=None, description="Group IDs for group-level knowledge")
+    group_ids: List[TeamId] | None = Field(default=None, max_length=MAX_SHARE_IDS, description="Teams that may read it")
 
 
 class KnowledgeAccessResponse(BaseModel):

@@ -234,6 +234,9 @@ export { sanitizeChatHtml, sanitizeKnowledgeHtml, sanitizeHtml, escapeHtml } fro
 export type { SanitizePreset } from './src/utils/sanitize'
 export type { LogLevel } from './src/utils/logger'
 
+// A lookup in a plain table by a key from outside: `constructor` gives the fallback (#24005).
+export { ownValue } from './src/utils/ownValue'
+
 // The one exponential-backoff formula for reconnects and retries (#15402).
 export { backoffDelay, RETRY_BACKOFF } from './src/utils/backoff'
 export type { BackoffOptions } from './src/utils/backoff'

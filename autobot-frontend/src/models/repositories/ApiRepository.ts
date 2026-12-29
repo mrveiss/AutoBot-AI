@@ -6,6 +6,7 @@ import { silenceLimit } from '@/utils/silenceLimit'
 import { describeFailedResponse, extractErrorMessage, isRequestTimeout } from '@/utils/errorExtract'
 import { getApiBase, getBackendUrl } from '@/config/ssot-config'
 import i18n from '@/i18n'
+import { ownValue } from '@autobot/ui'
 
 // Note: Window.rum type is defined in @/utils/RumAgent.ts
 
@@ -79,7 +80,7 @@ export class ApiRepository {
   }
 
   private setCachedData(cacheKey: string, data: unknown, endpoint: string): void {
-    const ttl = this.cacheConfig.endpoints[endpoint] || this.cacheConfig.defaultTTL
+    const ttl = ownValue(this.cacheConfig.endpoints, endpoint, this.cacheConfig.defaultTTL)
     const expires = Date.now() + ttl
 
     // Manage cache size - fix TypeScript error with proper key handling
