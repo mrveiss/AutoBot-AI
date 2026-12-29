@@ -12,51 +12,82 @@ satisfied on one side and not the other is a failure naming both.
 
 import re
 from dataclasses import dataclass
-from typing import Dict, List, Tuple
+from functools import lru_cache
+from typing import Dict, FrozenSet, List, Set, Tuple
 
 import pytest
 from repo_tests.slm_frontend_publish_contract import (
     CLAUSES,
     IMPLEMENTATIONS,
     LEGACY_DIST_CLAUSES,
-    MIN_IMPLEMENTATIONS,
     PUBLISH_LOCK_CLAUSES,
     REPO_ROOT,
 )
 
-from tools.lint._comment_syntax import code_text
+from autobot_shared.testfile_names import is_test_filename
+from tools.lint._comment_syntax import code_text, markers_for, strip_trailing_comment
 from tools.lint._scan_helpers import tracked_paths
 
 #: What makes a file a *publisher* is that it flips the served pointer, not that
-#: it builds. `npm run build:slm` alone is a builder: `role_registry.py` and
-#: `role.json.j2` both run it, and neither publishes -- vite's default `outDir`
-#: is `dist`, a sibling of the served `current` symlink, so they produce a
+#: it builds. `npm run build:slm` alone is a builder: vite's default `outDir`
+#: is `dist`, a sibling of the served `current` symlink, so it produces a
 #: bundle nothing serves (#15889). Keying the search on the build command
-#: reported those as unregistered publishers, which they are not.
+#: reported plain builders as unregistered publishers, which they are not.
 #:
 #: The search runs over the tree rather than over the registry, or it could only
 #: ever find what it already knew about.
 _PUBLISHER_HINTS = (
-    re.compile(r"mv -T \.current\.next current"),
+    # Any staged name, not just the one in use: a copy that stages under another name still flips `current`.
+    re.compile(r"\bmv\s+(?:-\w+\s+)*-\w*T\w*\s+(?:-\w+\s+)*\S+\s+\S*\bcurrent\b"),
     # The Python spelling. Without it this search could only find publishers
     # written in a shell dialect -- which is how `services/slm_frontend_build.py`
     # sat unregistered while the guard reported a complete registry. A detector
     # that recognises one language cannot find a third-language implementation,
     # which is the exact case #15724 asks it to catch.
-    re.compile(r"os\.replace\(staged, root / link_name\)"),
+    re.compile(r"\bos\.(?:replace|rename)\(\s*\w+\s*,\s*root / link_name\)"),
 )
 
-#: Files that legitimately mention the idiom without being publishers: the
-#: contract itself, the guards, and documentation. Listed by path with the
-#: reason, rather than inferred from context.
-#: Only files that actually contain the flip idiom need to be here. Each entry
-#: was checked: the two guards that merely mention publishing were removed
-#: again, because an allowlist entry that is not load-bearing is a standing
-#: exemption for whatever later takes that path.
-_NOT_PUBLISHERS = {
-    "repo_tests/slm_frontend_publish_contract.py",
-    "repo_tests/slm_frontend_publish_contract_test.py",
-    "repo_tests/slm_frontend_atomic_publish_15610_test.py",
+#: The contract module states the flip idiom and the shell publisher's path; it neither publishes nor delegates.
+_CONTRACT = "repo_tests/slm_frontend_publish_contract.py"
+
+_INCLUDE_TASKS_RE = re.compile(r"include_tasks:\s*\S*build_publish_slm_frontend\.yml(?![\w.])")
+
+#: How code hands the publish to an implementation: the Ansible task, the shell script by its path or by the function
+#: that builds its command line, the Python module.
+_DELEGATION = (
+    _INCLUDE_TASKS_RE,
+    re.compile(r"autobot-slm-frontend/templates/build-publish-slm-frontend\.sh"),
+    re.compile(r"\bstaged_frontend_publish\("),
+    re.compile(r"\bimport services\.slm_frontend_build\b"),
+    re.compile(
+        r"from services\.slm_frontend_build import|from services import (?:\([^)]*|[^\n(]*)\bslm_frontend_build\b"
+    ),
+)
+
+#: Files that hand the publish to an implementation instead of doing it (#15904). One line per file, on purpose: a new
+#: caller costs its author this line, and the test below finds the caller in the tree, by its code, not by a comment.
+_DELEGATORS = {
+    "autobot-infrastructure/autobot-slm-backend/scripts/bootstrap-slm.sh",
+    "autobot-slm-backend/ansible/enable-tls.yml",
+    "autobot-slm-backend/ansible/playbooks/deploy-native-services.yml",
+    "autobot-slm-backend/ansible/playbooks/provision-fleet-roles.yml",
+    "autobot-slm-backend/ansible/playbooks/update-all-nodes.yml",
+    "autobot-slm-backend/ansible/playbooks/update-node.yml",
+    "autobot-slm-backend/ansible/roles/frontend/tasks/main.yml",
+    "autobot-slm-backend/ansible/roles/slm_manager/tasks/main.yml",
+    "autobot-slm-backend/api/code_sync.py",
+    "autobot-slm-backend/services/deploy_artifacts.py",
+    "autobot-slm-backend/services/role_registry.py",
+    "sync-frontend.sh",
+}
+
+_BUILD_RE = re.compile(r"npm run build:slm")
+
+#: Files that name the build command but publish nothing, each with the reason.
+_BUILD_ONLY = {
+    ".github/workflows/_gate-slm-frontend.yml": "CI builds the bundle to prove that it builds; nothing serves it",
+    "autobot-slm-backend/ansible/roles/slm_manager/templates/role.json.j2": "text that describes the role's build",
+    "autobot-slm-backend/services/slm_locale_inputs.py": "its docstring says which command generates the locales",
 }
 
 
@@ -92,14 +123,9 @@ def clause_violations(sources: Dict[str, str]) -> List[Tuple[str, str, List[str]
     return out
 
 
-def test_the_sweep_reached_both_implementations() -> None:
-    """Runs first: an empty registry passes every assertion below vacuously.
-
-    Bound to implementations discovered, never to violations found.
-    """
-    assert (
-        len(IMPLEMENTATIONS) >= MIN_IMPLEMENTATIONS
-    ), f"only {len(IMPLEMENTATIONS)} publishers registered, floor is {MIN_IMPLEMENTATIONS}"
+def test_every_registered_implementation_exists() -> None:
+    """The registry's own entries; `test_the_tree_holds_no_other_publisher` says whether it is complete."""
+    assert IMPLEMENTATIONS, "no publisher is registered, so every assertion below passes over nothing"
     for name, path in IMPLEMENTATIONS.items():
         assert path.is_file(), f"the {name} publisher is missing or moved: {path}"
         assert path.stat().st_size > 0, f"the {name} publisher is empty"
@@ -128,61 +154,127 @@ def test_each_clause_is_stated_for_every_implementation(clause) -> None:
 
 
 #: Below this the enumeration collapsed rather than the tree being clean. Bound
-#: to files enumerated, never to publishers found.
+#: to files read, never to publishers found.
 _MIN_CANDIDATES = 400
 
 
+@dataclass(frozen=True)
+class _Sweep:
+    """What the search over the tracked files read and found (#15904)."""
+
+    read: int
+    unreadable: Tuple[str, ...]
+    publishers: FrozenSet[str]
+    delegators: FrozenSet[str]
+    build_only: FrozenSet[str]
+
+    def __str__(self) -> str:
+        return (
+            f"{self.read} files read, {len(self.unreadable)} unreadable: {len(self.publishers)} publishers, "
+            f"{len(self.delegators)} delegators, {len(self.build_only)} that only name the build"
+        )
+
+
+def _kinds(text: str, rel: str) -> Set[str]:
+    """What the code of *text* does with the SLM frontend's publish. Comments are left out: they do nothing."""
+    patterns = (
+        ("publisher", _PUBLISHER_HINTS),
+        ("delegator", _DELEGATION),
+        ("build", (_BUILD_RE,)),
+    )
+    if not any(pattern.search(text) for _kind, group in patterns for pattern in group):
+        return set()  # the cheap answer for nearly every file; leaving comments out can only remove matches
+    code = code_text(text, name=rel, strip_trailing=True)
+    return {kind for kind, group in patterns if any(pattern.search(code) for pattern in group)}
+
+
 def _tracked_candidates() -> List[str]:
-    """Tracked files a publisher could live in, from ``git`` not a walk (#15955)."""
-    return sorted(tracked_paths(REPO_ROOT, "*.sh", "*.yml", "*.yaml", "*.j2", "*.py"))
+    """Tracked files a publisher could live in, from ``git`` not a walk (#15955). Tests quote the idiom, so not them."""
+    names = tracked_paths(REPO_ROOT, "*.sh", "*.yml", "*.yaml", "*.j2", "*.py")
+    return sorted(n for n in names if n != _CONTRACT and "/tests/" not in n and not is_test_filename(n))
+
+
+@lru_cache(maxsize=1)
+def _sweep() -> _Sweep:
+    kinds: Dict[str, Set[str]] = {}
+    unreadable = []
+    for rel in _tracked_candidates():
+        try:
+            kinds[rel] = _kinds((REPO_ROOT / rel).read_text(encoding="utf-8"), rel)
+        except (OSError, UnicodeDecodeError):
+            unreadable.append(rel)
+    publishers = frozenset(rel for rel, found in kinds.items() if "publisher" in found)
+    delegators = frozenset(rel for rel, found in kinds.items() if "delegator" in found) - publishers
+    build = frozenset(rel for rel, found in kinds.items() if "build" in found)
+    return _Sweep(len(kinds), tuple(unreadable), publishers, delegators, build - publishers - delegators)
 
 
 def test_the_candidate_sweep_reached_the_tree() -> None:
     """Runs first: an empty enumeration finds no unlisted publisher either."""
-    found = _tracked_candidates()
-    assert len(found) >= _MIN_CANDIDATES, (
-        f"enumerated only {len(found)} candidate file(s) (floor {_MIN_CANDIDATES}) — "
-        "the enumeration broke, so a clean result below asserts nothing."
-    )
+    sweep = _sweep()
+    assert (
+        sweep.read >= _MIN_CANDIDATES
+    ), f"{sweep} (floor {_MIN_CANDIDATES} read) — the enumeration broke, so a clean result below asserts nothing."
+    assert not sweep.unreadable, f"{sweep}; nothing is known about: {', '.join(sweep.unreadable)}"
 
 
-def test_no_unlisted_publisher_exists() -> None:
-    """A third implementation in a third language is caught, not accommodated."""
+def test_the_tree_holds_no_other_publisher() -> None:
+    """The registry against the publishers the tree holds, both ways: neither a new one nor one that stopped."""
     registered = {str(p.relative_to(REPO_ROOT)) for p in IMPLEMENTATIONS.values()}
-    unlisted: List[str] = []
-
-    # #15955: was `REPO_ROOT.rglob("*")` with a hand-written prefix prune. Two
-    # defects, both mine, both invisible in CI:
-    #
-    # 1. The prune listed `.worktrees/` and not `.claude/worktrees/`, where this
-    #    repository also keeps checkouts. 5,307 files from another checkout were
-    #    scanned on every developer run. No false positive TODAY only because
-    #    that worktree sits on a revision predating the publisher work -- one
-    #    merge into it and this guard names paths its author has never seen.
-    #
-    # 2. `rglob("*")` DESCENDS into `node_modules` and filters afterwards, so the
-    #    prune never protected the walk. A root-owned `node_modules` made the
-    #    whole sweep die on PermissionError, red with no explanation.
-    #
-    # `git ls-files` fixes both by never entering either directory, so the prune
-    # is deleted rather than extended.
-    for rel in _tracked_candidates():
-        path = REPO_ROOT / rel
-        if rel in registered or rel in _NOT_PUBLISHERS:
-            continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        if any(h.search(text) for h in _PUBLISHER_HINTS):
-            unlisted.append(rel)
-
+    sweep = _sweep()
+    unlisted, silent = sorted(sweep.publishers - registered), sorted(registered - sweep.publishers)
     assert not unlisted, (
-        "these look like SLM frontend publishers but are not registered in "
-        "IMPLEMENTATIONS, so no clause is checked against them:\n  "
-        + "\n  ".join(sorted(unlisted))
-        + "\n\nRegister them, or add them to _NOT_PUBLISHERS with the reason."
+        f"these publish the SLM frontend but are not registered in IMPLEMENTATIONS, so no clause is checked "
+        f"against them ({sweep}):\n  " + "\n  ".join(unlisted) + "\n\nCall one of the implementations instead."
     )
+    assert not silent, f"registered, but no code in them flips the served pointer ({sweep}): {silent}"
+
+
+def test_every_delegator_is_named_and_still_delegates() -> None:
+    """A caller costs one line in `_DELEGATORS`; a line whose file stopped calling an implementation has to go."""
+    sweep = _sweep()
+    unnamed, stale = sorted(sweep.delegators - _DELEGATORS), sorted(_DELEGATORS - sweep.delegators)
+    assert not unnamed, f"these call a publisher; add each to _DELEGATORS ({sweep}): {unnamed}"
+    assert not stale, f"listed in _DELEGATORS, but their code calls no publisher ({sweep}): {stale}"
+
+
+def test_a_file_that_builds_without_publishing_says_why() -> None:
+    sweep = _sweep()
+    unnamed, stale = sorted(sweep.build_only - set(_BUILD_ONLY)), sorted(set(_BUILD_ONLY) - sweep.build_only)
+    assert not unnamed, (
+        f"these run the SLM frontend's build but neither publish it nor call a publisher ({sweep}): {unnamed}. "
+        "Call one of the implementations, or add the file to _BUILD_ONLY with the reason."
+    )
+    assert not stale, f"listed in _BUILD_ONLY, but they no longer name the build ({sweep}): {stale}"
+
+
+@pytest.mark.parametrize(
+    ("rel", "line", "kind"),
+    [
+        ("new.sh", "mv -T .staged /srv/ui/current", "publisher"),
+        ("new.sh", "mv -fT .current.next current", "publisher"),
+        ("new.sh", "mv -f -T .current.next current", "publisher"),
+        ("new.py", "os.replace(link, root / link_name)", "publisher"),
+        ("new.yml", "    include_tasks: ../tasks/build_publish_slm_frontend.yml", "delegator"),
+        (
+            "new.sh",
+            "bash autobot-infrastructure/autobot-slm-frontend/templates/build-publish-slm-frontend.sh",
+            "delegator",
+        ),
+        ("new.yml", '    include_tasks: "../tasks/build_publish_slm_frontend.yml"  # why', "delegator"),
+        ("new.py", "from services.slm_frontend_build import build_slm_frontend", "delegator"),
+        ("new.py", "import services.slm_frontend_build as publisher", "delegator"),
+        ("new.py", "from services import slm_frontend_build", "delegator"),
+        ("new.py", "from services import (  # why\n    other,\n    slm_frontend_build,\n)", "delegator"),
+        ("new.py", 'cmd = staged_frontend_publish(base, "autobot-slm-frontend")', "delegator"),
+        ("new.sh", "npm run build:slm", "build"),
+    ],
+)
+def test_the_sweep_reads_code_and_not_comments(rel: str, line: str, kind: str) -> None:
+    """Planted: each spelling is found as code, and the same words in a comment prove nothing."""
+    assert _kinds(f"{line}\n", rel) == {kind}
+    for comment in ("# {}", "true  # {}"):
+        assert _kinds("".join(f"{comment.format(part)}\n" for part in line.split("\n")), rel) == set()
 
 
 #: The one override value the user-frontend path uses (#15603). Anything
@@ -190,7 +282,6 @@ def test_no_unlisted_publisher_exists() -> None:
 #: changing which vite mode an actual deploy runs.
 _KNOWN_BUILD_SCRIPT_OVERRIDE = "build"
 
-_INCLUDE_TASKS_RE = re.compile(r"include_tasks:\s*\S*build_publish_slm_frontend\.yml\s*$")
 _BUILD_SCRIPT_OVERRIDE_RE = re.compile(r'slm_frontend_publish_build_script:\s*"([^"]*)"')
 _PUBLISH_DIR_RE = re.compile(r"slm_frontend_publish_dir:\s*(\S.*?)\s*$")
 _PUBLISH_LABEL_RE = re.compile(r'slm_frontend_publish_label:\s*"([^"]*)"')
@@ -219,7 +310,7 @@ def _call_sites() -> List[_CallSite]:
     for path in sorted((REPO_ROOT / "autobot-slm-backend" / "ansible").rglob("*.yml")):
         lines = path.read_text(encoding="utf-8").splitlines()
         for i, line in enumerate(lines):
-            if not _INCLUDE_TASKS_RE.search(line):
+            if not _INCLUDE_TASKS_RE.search(strip_trailing_comment(line, markers_for(path))):
                 continue
             indent = len(line) - len(line.lstrip(" "))
             # vars:/when:/tags: are SIBLING keys of include_tasks: (both

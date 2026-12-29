@@ -102,7 +102,7 @@ def test_control_a_populated_tree_does_read_the_floor(walks: list[list[str]]) ->
 
 
 def test_a_real_declaration_refuses_an_empty_tree_without_a_base_walk(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    empty_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Isolated from any count an earlier test cached: with one cached, ``.floor`` would never reach
     # ``_measure_at_base`` and the test would pass without proving anything.
@@ -111,7 +111,7 @@ def test_a_real_declaration_refuses_an_empty_tree_without_a_base_walk(
     monkeypatch.setattr(_reach, "_MEASURED", {})
     monkeypatch.setattr(_reach_base, "_measure_at_base", lambda _r: pytest.fail("the empty-tree proof walked the base"))
     with pytest.raises(ReachFloorError):
-        REAL.examined(tmp_path)
+        REAL.examined(empty_repo)
 
 
 def test_control_a_real_declaration_with_a_count_does_reach_the_base_walk(

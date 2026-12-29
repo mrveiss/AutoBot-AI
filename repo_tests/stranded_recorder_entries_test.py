@@ -71,7 +71,6 @@ from __future__ import annotations
 import ast
 import json
 import re
-import subprocess  # nosec B404  # fixed argv, no shell, no caller input
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -79,9 +78,9 @@ from typing import Callable, Dict, Iterable, List, Sequence, Set, Tuple
 
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._comment_syntax import code_lines
+from tools.lint._scan_helpers import tracked_paths
 
 REPO_ROOT = repo_root()
 
@@ -307,16 +306,7 @@ class Census:
 
 
 def _tracked_paths() -> Tuple[str, ...]:
-    listed = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
-        ["git", "ls-files"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-        env=scrubbed_git_env(),
-    )
-    paths = [line.replace("\\", "/") for line in listed.stdout.splitlines() if line.strip()]
+    paths = tracked_paths(REPO_ROOT)
     return tuple(p for p in paths if not any(part in EXCLUDED_DIR_NAMES for part in Path(p).parts))
 
 
