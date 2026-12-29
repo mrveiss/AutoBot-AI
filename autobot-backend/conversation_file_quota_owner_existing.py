@@ -35,6 +35,10 @@ _PER_CONVERSATION_SQL = (
     f"SUM(file_size) AS size FROM conversation_files WHERE {_AGENT_FILE_WITHOUT_OWNER} "
     "GROUP BY session_id ORDER BY session_id"
 )
+_OWN_NAME_SQL = (
+    "SELECT COALESCE(SUM(file_size), 0) FROM conversation_files "  # nosec B608
+    f"WHERE session_id = ? AND uploaded_by = ? AND {_AGENT_FILE_WITHOUT_OWNER}"
+)
 _CHARGE_SQL = (
     f"UPDATE conversation_files SET quota_owner = ? WHERE session_id = ? AND {_AGENT_FILE_WITHOUT_OWNER}"  # nosec B608
 )
@@ -81,8 +85,20 @@ async def stored_session_owner(chats, session_id: str) -> str | None:
     return owner if owner and isinstance(owner, str) else None
 
 
-async def _over_quota(connection, sizes: Counter[str]) -> frozenset[str]:
-    return frozenset([owner for owner, size in sizes.items() if await remaining_bytes(connection, owner) < size])
+async def _charged_already(connection, item: AgentFiles) -> int:
+    """Bytes of these files the owner pays for now: those of an agent that has the owner's name."""
+    if item.owner not in item.writers.split(","):
+        return 0
+    async with connection.execute(_OWN_NAME_SQL, (item.session_id, item.owner)) as cursor:
+        (size,) = await cursor.fetchone()
+    return size
+
+
+async def _over_quota(connection, plan: QuotaOwnerPlan) -> frozenset[str]:
+    added = plan.size_by_owner
+    for item in plan.conversations:
+        added[item.owner] -= await _charged_already(connection, item)
+    return frozenset([owner for owner, size in added.items() if await remaining_bytes(connection, owner) < size])
 
 
 async def agent_files_without_owner(manager) -> list:
@@ -106,7 +122,7 @@ async def plan_quota_owners(manager, rows: list, chats) -> QuotaOwnerPlan:
     plan = QuotaOwnerPlan(tuple(owned), files_left)
     connection = await manager._get_async_db_connection()
     try:
-        return replace(plan, over_quota=await _over_quota(connection, plan.size_by_owner))
+        return replace(plan, over_quota=await _over_quota(connection, plan))
     finally:
         await connection.close()
 

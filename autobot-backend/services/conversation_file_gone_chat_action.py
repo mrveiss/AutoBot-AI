@@ -11,6 +11,7 @@ and the removal with its outcome each leave a durable audit entry.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -69,7 +70,7 @@ def _description(files: list[dict[str, Any]], waiting: int, found: GoneChatFiles
         f"who uploaded them. Files are stored for {found.chats} chats, and {found.chats_found} of those chats were "
         "found. If chats are missing that should be there, refuse this and look at the chat folder first.\n"
         "Approving removes exactly these files with their content, at once and for good, except one whose chat is "
-        f"found by then.\n\n{lines}{more}"
+        f"found by then or whose content was changed.\n\n{lines}{more}"
     )
 
 
@@ -90,7 +91,11 @@ async def _raise_request(db: "AsyncSession", fresh: list[dict[str, Any]], found:
         _SERVICE_USER,
         title=f"Remove {len(files)} files without a chat ({size})",
         description=_description(files, len(fresh) - len(files), found),
-        context={"action": ACTION, "files": {item["file_id"]: _line(item) for item in files}},
+        context={
+            "action": ACTION,
+            "files": {item["file_id"]: _line(item) for item in files},
+            "hashes": {item["file_id"]: item["hash"] for item in files},
+        },
         approval_id=approval_id,
     )
     return str((await ApprovalGateService(db).create_approval(**proposal)).id)
@@ -117,12 +122,12 @@ async def propose_gone_chat_files_logged(manager) -> None:
     await propose_logged(propose_gone_chat_files(manager), "the removal of files without a chat", "files")
 
 
-async def _remove_each(file_ids: list[str], removed: list[str], kept: dict[str, str]) -> None:
+async def _remove_each(hashes: dict[str, str | None], removed: list[str], kept: dict[str, str]) -> None:
     from conversation_file_manager import get_conversation_file_manager
 
-    manager, chats = await get_conversation_file_manager(), ChatHistoryManager()
-    for file_id in file_ids:
-        if reason := await mark_gone_chat_file(manager, chats, file_id):
+    manager, chats = await get_conversation_file_manager(), await asyncio.to_thread(ChatHistoryManager)
+    for file_id, approved_hash in hashes.items():
+        if reason := await mark_gone_chat_file(manager, chats, file_id, approved_hash):
             kept[file_id] = reason
             continue
         kept[file_id] = _CONTENT_LEFT
@@ -134,13 +139,13 @@ async def _remove_each(file_ids: list[str], removed: list[str], kept: dict[str, 
             kept[file_id] = f"{_CONTENT_LEFT}: {result['reason']}"
 
 
-async def _remove_audited(approval: "Approval", file_ids: list[str]) -> tuple[list[str], dict[str, str]]:
+async def _remove_audited(approval: "Approval", hashes: dict[str, str | None]) -> tuple[list[str], dict[str, str]]:
     """The ``attempted`` row, the removals, then the outcome with every file; no committed row, no removal (#22130)."""
     attempt = await record_control_attempt(
         AuditAction.CONVERSATION_FILE_GONE_CHAT_CLEANUP.value,
         user_id=approval.decided_by_user,
         resource=_RESOURCE,
-        details={"approval_id": str(approval.id), "files": len(file_ids)},
+        details={"approval_id": str(approval.id), "files": len(hashes)},
     )
     if attempt is None:
         raise RuntimeError(f"the audit entry for approval {approval.id} could not be written; nothing was removed")
@@ -148,7 +153,7 @@ async def _remove_audited(approval: "Approval", file_ids: list[str]) -> tuple[li
     kept: dict[str, str] = {}
     done = {"removed": removed, "kept": kept}
     try:
-        await _remove_each(file_ids, removed, kept)
+        await _remove_each(hashes, removed, kept)
     except BaseException as exc:  # a removal that stopped halfway is an outcome too, with what went before it
         await record_control_outcome(attempt, FAILED, type(exc).__name__, done)
         raise
@@ -157,10 +162,10 @@ async def _remove_audited(approval: "Approval", file_ids: list[str]) -> tuple[li
 
 
 async def execute_gone_chat_cleanup(approval: "Approval", session: "AsyncSession") -> None:
-    """Remove the files an approved request named, except those a chat uses, and say so on the request."""
+    """Remove the files an approved request named, except those a chat uses or that changed, and say so on it."""
     require_approved(approval, ACTION, "removing files without a chat")
-    (files,) = require_context(approval, "files")
-    removed, kept = await _remove_audited(approval, list(files))
+    files, hashes = require_context(approval, "files", "hashes")
+    removed, kept = await _remove_audited(approval, {file_id: hashes[file_id] for file_id in files})
     body = f"{len(removed)} of {len(files)} files are removed."
     if kept:
         reasons = [f"- {files[file_id]}: {reason}" for file_id, reason in list(kept.items())[:_MAX_REASONS]]

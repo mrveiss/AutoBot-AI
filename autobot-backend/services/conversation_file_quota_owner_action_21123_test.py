@@ -164,6 +164,16 @@ async def test_an_owner_who_would_be_over_the_limit_is_pointed_out(world, monkey
     ]
 
 
+async def test_files_the_owner_pays_for_already_are_not_counted_twice(world, monkeypatch):
+    """An agent with the name of the owner: its files count against that name before and after."""
+    world.owners["s-a"] = "scribe"
+    await world.manager.create_file("s-a", "f.txt", "x" * 20, created_by="scribe", metadata={"agent_name": "scribe"})
+    await _sql(world.manager, "UPDATE conversation_files SET quota_owner = NULL")
+    monkeypatch.setattr(quota, "USER_QUOTA_BYTES", 30)
+    await action.propose_quota_owners(world.manager)
+    assert "over the limit" not in world.session.approval.description
+
+
 async def test_every_owner_over_the_limit_is_listed_before_the_others(world, monkeypatch):
     for number in range(14):
         world.owners[f"s-{number}"] = f"user-{number}"

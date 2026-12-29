@@ -12,6 +12,7 @@ each leave a durable audit entry.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import TYPE_CHECKING
 
@@ -128,7 +129,7 @@ async def propose_quota_owners(manager) -> str | None:
     async with sessions() as db:
         if await _asked_already(db):
             return None
-    plan = await plan_quota_owners(manager, rows, ChatHistoryManager())
+    plan = await plan_quota_owners(manager, rows, await asyncio.to_thread(ChatHistoryManager))
     if not plan.conversations:
         return None
     logger.info("Quota owners: %d agent files have an owner, %d have none", plan.files, plan.files_left)
@@ -171,7 +172,7 @@ async def execute_quota_owner_assign(approval: "Approval", session: "AsyncSessio
     """Charge the files of the approved conversations, except where the owner is not the approved one any more."""
     require_approved(approval, ACTION, "charging files to an owner")
     owners, files = require_context(approval, "owners", "files")
-    chats = ChatHistoryManager()
+    chats = await asyncio.to_thread(ChatHistoryManager)
     current = {
         session_id: owner
         for session_id, owner in owners.items()

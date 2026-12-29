@@ -166,6 +166,7 @@ async def test_the_request_names_the_files_and_removes_nothing(world):
             files["a.txt"]["file_id"]: "a.txt (5 B, chat s-gone)",
             files["bb.txt"]["file_id"]: "bb.txt (6 B, chat s-gone-2)",
         },
+        "hashes": {files[name]["file_id"]: files[name]["file_hash"] for name in ("a.txt", "bb.txt")},
     }
     assert request.title == "Remove 2 files without a chat (11 B)"
     assert "- a.txt (5 B, chat s-gone)" in request.description
@@ -234,6 +235,8 @@ async def test_a_yes_removes_the_named_files_and_no_others(world):
 
     assert await _live(world) == {"kept.txt"}
     assert _bytes_of(world) == {b"kept.txt"}
+    dropped = {call.args[0] for call in world.manager._invalidate_session_cache.await_args_list}
+    assert {"s-gone", "s-gone-2"} <= dropped, "a cached list would still offer the files"
     assert [entry[:2] for entry in world.audit] == [(_CLEANUP, "attempted"), (_CLEANUP, "success")]
     assert world.audit[0][2]["user_id"] == "root"
     gone = {files["a.txt"]["file_id"], files["bb.txt"]["file_id"]}
@@ -252,6 +255,45 @@ async def test_a_file_that_a_chat_uses_by_then_stays(world):
     assert world.audit[-1][2]["kept"] == {files["a.txt"]["file_id"]: "a chat uses it"}
     comments = [o.body for o in world.session.added if isinstance(o, ApprovalComment)]
     assert any("- a.txt (5 B, chat s-gone): a chat uses it" in body for body in comments)
+
+
+async def test_a_file_changed_or_linked_after_the_request_stays(world):
+    files = await _left_behind(world)
+    await action.propose_gone_chat_files(world.manager)
+    first, second = files["a.txt"]["file_id"], files["bb.txt"]["file_id"]
+    await _sql(world.manager, "UPDATE conversation_files SET file_hash = 'other' WHERE file_id = ?", (first,))
+    link = "INSERT INTO session_file_associations (session_id, file_id) VALUES ('s-not-written-yet', ?)"
+    await _sql(world.manager, link, (second,))
+    await _decide(world, "approve")
+    assert await _live(world) == {"a.txt", "bb.txt", "kept.txt"}
+    assert world.audit[-1][2]["kept"] == {
+        first: "its content was changed after the request",
+        second: "a chat was given it a short time ago",
+    }
+
+
+async def test_a_chat_file_that_cannot_be_looked_at_is_there(world, monkeypatch):
+    """A failed ``stat`` reads as "no such file" in the lookups; the name in the folder does not."""
+    await _left_behind(world)
+    world.chats.write("s-gone")
+    world.chats.write("s-gone-2")
+    monkeypatch.setattr(world.chats, "session_exists", AsyncMock(return_value=False))
+    assert await action.propose_gone_chat_files(world.manager) is None
+
+
+async def test_a_folder_that_cannot_be_read_removes_nothing(world, monkeypatch):
+    await _left_behind(world)
+    await action.propose_gone_chat_files(world.manager)
+
+    def unreadable(_directory):
+        raise PermissionError("folder")
+
+    monkeypatch.setattr(gone_chat, "_names", unreadable)
+    with pytest.raises(PermissionError):
+        await gone_chat.gone_chat_files(world.manager, lambda: world.chats)
+    await _decide(world, "approve")
+    assert len(await _live(world)) == 3
+    assert set(world.audit[-1][2]["kept"].values()) == {"the chats cannot be looked up at the moment"}
 
 
 async def test_a_yes_while_the_chat_folder_is_missing_removes_nothing(world):

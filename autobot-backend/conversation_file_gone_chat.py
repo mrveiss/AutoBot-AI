@@ -9,8 +9,9 @@ removal of deleted files (``conversation_file_cleanup``) never comes to them. :f
 :func:`mark_gone_chat_file` runs for an approved request only (``services.conversation_file_gone_chat_action``,
 #17038); it looks at the chats again and refuses a file that one of them uses.
 
-A chat counts as gone when it has neither a chat file nor a legacy transcript. That it was deleted is likely, not
-known, so the request says what was looked for and how many chats were found. When not one chat file is found, the
+A chat counts as gone when both folders can be read and hold neither a chat file nor a legacy transcript of it: a
+file that cannot be looked at is not a missing one, so an error keeps the attachments. That it was deleted is likely,
+not known, so the request says what was looked for and how many chats were found. When not one chat file is found, the
 folder is more likely missing than every chat deleted, so nothing is reported then.
 """
 
@@ -18,33 +19,37 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
+import os
 from typing import Any, Callable, Dict, List, NamedTuple
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.store_authority import legacy_conversation_transcripts_dir
 from chat_history.legacy_transcripts import legacy_transcript_file
 
 logger = get_logger(__name__)
 
-# Every chat that has the file: the one it was uploaded to, and those it is linked to.
+# Every chat that has the file: the one it was uploaded to, and those it is linked to; and whether a link is so new
+# that its chat may not be written yet.
 _USED_BY = """
-    SELECT cf.file_id, cf.original_filename AS name, cf.file_size AS size, cf.is_deleted, cf.session_id,
+    SELECT cf.file_id, cf.original_filename AS name, cf.file_size AS size, cf.file_hash AS hash, cf.is_deleted,
+           cf.session_id,
            (SELECT json_group_array(sfa.session_id) FROM session_file_associations sfa
-            WHERE sfa.file_id = cf.file_id) AS linked
+            WHERE sfa.file_id = cf.file_id) AS linked,
+           EXISTS (SELECT 1 FROM session_file_associations fresh
+            WHERE fresh.file_id = cf.file_id AND datetime(fresh.associated_at) > datetime('now', :age)) AS newly_linked
     FROM conversation_files cf
 """
 _IN_USE_SQL = f"""{_USED_BY}
-    WHERE cf.is_deleted = 0 AND datetime(cf.uploaded_at) <= datetime('now', :age) AND NOT EXISTS (
-        SELECT 1 FROM session_file_associations fresh
-        WHERE fresh.file_id = cf.file_id AND datetime(fresh.associated_at) > datetime('now', :age))
+    WHERE cf.is_deleted = 0 AND datetime(cf.uploaded_at) <= datetime('now', :age) AND NOT newly_linked
     ORDER BY cf.uploaded_at, cf.file_id
 """  # nosec B608  # constants only, the age is bound
-_ONE_SQL = f"{_USED_BY} WHERE cf.file_id = ?"  # nosec B608  # constants only, the id is bound
+_ONE_SQL = f"{_USED_BY} WHERE cf.file_id = :file_id"  # nosec B608  # constants only, the values are bound
 
 
 class GoneChatFiles(NamedTuple):
-    """The files in use without a chat (``file_id``, ``name``, ``size``, ``session_id``), and what was looked at."""
+    """The files in use without a chat (``file_id``, ``name``, ``size``, ``hash``, ``session_id``), and what was
+    looked at."""
 
     files: List[Dict[str, Any]]
     chats: int = 0  # chats that files name
@@ -56,23 +61,50 @@ def min_age_seconds() -> int:
     return max(0, int(env("AUTOBOT_CONVERSATION_FILE_GONE_CHAT_MIN_AGE_SECONDS")))
 
 
+def _age() -> str:
+    return f"-{min_age_seconds()} seconds"
+
+
 def _chats_of(row) -> set[str]:
     return {row["session_id"], *json.loads(row["linked"])}
 
 
-async def _chat_exists(chats, session_id: str) -> bool:
+class _Folders(NamedTuple):
+    """The file names in the two folders a chat can be in."""
+
+    chats: frozenset[str]
+    transcripts: frozenset[str]
+
+
+def _names(directory: str) -> frozenset[str]:
+    """What the folder holds, nothing when there is no such folder. Every other error is raised."""
+    try:
+        return frozenset(os.listdir(directory))
+    except FileNotFoundError:
+        return frozenset()
+
+
+def _read_folders(directory: str) -> _Folders | None:
+    """Both folders, or None when there is not one chat file. Raises ``OSError`` for a folder that cannot be read."""
+    chats = _names(directory)
+    if not any(name.endswith("_chat.json") for name in chats):
+        return None
+    return _Folders(chats, _names(str(legacy_conversation_transcripts_dir())))
+
+
+async def _chat_exists(chats, folders: _Folders, session_id: str) -> bool:
     """Whether the chat has a chat file or a transcript; also True for an id that cannot be looked up."""
     try:
         if await chats.session_exists(session_id):
             return True
-        return await asyncio.to_thread(legacy_transcript_file, session_id) is not None
+        if await asyncio.to_thread(legacy_transcript_file, session_id) is not None:
+            return True
     except ValueError:
         logger.warning("The id %r of a chat with attachments cannot be looked up; its files stay", session_id)
         return True
-
-
-def _any_chat_file(directory: str) -> bool:
-    return next(Path(directory).glob("*_chat.json"), None) is not None
+    # Both lookups also say no for a file they cannot look at. Its name in the folder says that it is there.
+    chat_files = {f"{session_id}_chat.json", f"chat_{session_id}.json"}
+    return bool(folders.chats & chat_files) or f"{session_id}.json" in folders.transcripts
 
 
 async def gone_chat_files(manager, open_chats: Callable[[], Any]) -> GoneChatFiles:
@@ -82,53 +114,66 @@ async def gone_chat_files(manager, open_chats: Callable[[], Any]) -> GoneChatFil
     """
     connection = await manager._get_async_db_connection()
     try:
-        async with connection.execute(_IN_USE_SQL, {"age": f"-{min_age_seconds()} seconds"}) as cursor:
+        async with connection.execute(_IN_USE_SQL, {"age": _age()}) as cursor:
             rows = await cursor.fetchall()
     finally:
         await connection.close()
     if not rows:
         return GoneChatFiles([])
-    chats = open_chats()
-    if not await asyncio.to_thread(_any_chat_file, chats.chats_directory()):
+    chats = await asyncio.to_thread(open_chats)
+    folders = await asyncio.to_thread(_read_folders, chats.chats_directory())
+    if folders is None:
         logger.warning("No chat file was found, so no attachment is reported as left behind")
         return GoneChatFiles([])
     used = {session_id for row in rows for session_id in _chats_of(row)}
-    there = {session_id for session_id in used if await _chat_exists(chats, session_id)}
+    there = {session_id for session_id in used if await _chat_exists(chats, folders, session_id)}
     gone = [row for row in rows if not _chats_of(row) & there]
-    files = [{key: row[key] for key in ("file_id", "name", "size", "session_id")} for row in gone]
+    files = [{key: row[key] for key in ("file_id", "name", "size", "hash", "session_id")} for row in gone]
     return GoneChatFiles(files, len(used), len(there))
 
 
-async def _reason_to_keep(chats, row) -> str | None:
+async def _reason_to_keep(chats, row, approved_hash: str | None) -> str | None:
     """Why an approved file must stay after all, or ``None``."""
     if row is None:
         return "no such file record"
     if row["is_deleted"]:
         return "deleted since the request; its removal is asked for separately"
-    if not await asyncio.to_thread(_any_chat_file, chats.chats_directory()):
+    if row["hash"] != approved_hash:
+        return "its content was changed after the request"
+    if row["newly_linked"]:
+        return "a chat was given it a short time ago"
+    try:
+        folders = await asyncio.to_thread(_read_folders, chats.chats_directory())
+    except OSError as exc:
+        logger.warning("The chats cannot be looked up, so no attachment is removed: %s", type(exc).__name__)
+        return "the chats cannot be looked up at the moment"
+    if folders is None:
         return "no chat file can be found at the moment"
     for session_id in sorted(_chats_of(row)):
-        if await _chat_exists(chats, session_id):
+        if await _chat_exists(chats, folders, session_id):
             return "a chat uses it"
     return None
 
 
-async def mark_gone_chat_file(manager, chats, file_id: str) -> str | None:
+async def mark_gone_chat_file(manager, chats, file_id: str, approved_hash: str | None) -> str | None:
     """Mark one approved file as deleted; ``None`` when that is done, else why it stays.
 
-    The write lock is taken before the chats are looked at, so no other process can link the file to one meanwhile.
+    *approved_hash* is that of the content the request was about. The write lock is taken before the chats are looked
+    at, so no other process can link the file to one meanwhile.
     """
     async with manager._lock:
         connection = await manager._get_async_db_connection()
         try:
             await connection.execute("BEGIN IMMEDIATE")
-            async with connection.execute(_ONE_SQL, (file_id,)) as cursor:
+            async with connection.execute(_ONE_SQL, {"file_id": file_id, "age": _age()}) as cursor:
                 row = await cursor.fetchone()
-            if reason := await _reason_to_keep(chats, row):
+            if reason := await _reason_to_keep(chats, row, approved_hash):
                 await connection.rollback()
                 return reason
             await manager._soft_delete_file(connection, file_id)
             await connection.commit()
         finally:
             await connection.close()
+    for session_id in sorted(_chats_of(row)):  # a cached list would still offer it
+        await manager._invalidate_session_cache(session_id)
     return None
