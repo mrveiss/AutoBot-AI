@@ -64,13 +64,31 @@ def _app(manager: SimpleNamespace | None) -> FastAPI:
 
 
 class _StubChatHistoryManager:
-    """Reports a fixed set of chat_ids as the only ones that "exist"."""
+    """A fixed set of chats that "exist"; its listing answers nothing, as a failed one does."""
+
+    directory = ""
 
     def __init__(self, existing_ids):
         self._existing_ids = existing_ids
 
+    def _get_chats_directory(self):
+        return self.directory
+
+    async def session_exists(self, chat_id):
+        return chat_id in self._existing_ids
+
     async def list_sessions_fast(self):
-        return [{"id": chat_id} for chat_id in self._existing_ids]
+        return []
+
+
+@pytest.fixture(autouse=True)
+def chats_directory(tmp_path, monkeypatch):
+    """A readable chats directory holding one chat file."""
+    directory = tmp_path / "chats"
+    directory.mkdir()
+    (directory / "other_chat.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(_StubChatHistoryManager, "directory", str(directory))
+    return directory
 
 
 class TestDeleteContextOwnership:
@@ -201,6 +219,29 @@ class TestOrphanSweep:
         assert data["orphaned_count"] == 1
         assert data["orphaned_chat_ids"] == ["orphan"]
         assert "kept" in manager.chat_contexts, "listing must never delete anything"
+
+    @pytest.mark.parametrize("how", ["empty", "missing"])
+    def test_nothing_is_deleted_when_the_chats_cannot_be_read(self, chats_directory, how):
+        (chats_directory / "other_chat.json").unlink()
+        if how == "missing":
+            chats_directory.rmdir()
+        manager = _manager(chat_contexts={"kept": object()})
+        client = TestClient(self._app_as_admin(manager, existing_ids=[]))
+
+        listed = client.get(f"{API_PREFIX}/context-orphans")
+        deleted = client.delete(f"{API_PREFIX}/context-orphans", params={"dry_run": "false"})
+
+        assert (listed.status_code, deleted.status_code) == (503, 503)
+        assert "kept" in manager.chat_contexts
+
+    def test_a_context_whose_chat_exists_stays_when_the_listing_answers_nothing(self):
+        manager = _manager(chat_contexts={"kept": object(), "orphan": object()})
+        client = TestClient(self._app_as_admin(manager, existing_ids=["kept"]))
+
+        response = client.delete(f"{API_PREFIX}/context-orphans", params={"dry_run": "false"})
+
+        assert response.json()["data"]["deleted_count"] == 1, response.text
+        assert list(manager.chat_contexts) == ["kept"]
 
     def test_cleanup_dry_run_reports_without_deleting(self):
         manager = _manager(chat_contexts={"orphan": object()})

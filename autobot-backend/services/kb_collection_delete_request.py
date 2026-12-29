@@ -58,7 +58,7 @@ class KnowledgeSelectedFactsDeleteProposal(BaseModel):
     message: str
 
 
-def _human_admin_requester(current_user: dict) -> str:
+def require_human_admin_requester(current_user: dict) -> str:
     """The requesting human admin; 403 for a non-admin or a service key (no proposal is filed for either)."""
     if not is_admin_role(current_user.get("role")):
         raise HTTPException(403, "Requesting a knowledge deletion needs the admin role")
@@ -73,11 +73,11 @@ async def _propose(
     cid: str,
     delete_facts: bool,
 ) -> dict:
-    requester = _human_admin_requester(current_user)
+    requester = require_human_admin_requester(current_user)
     plan = await plan_collection_delete(op, kb, cid, delete_facts)
     if plan is None:
         raise HTTPException(404, f"Collection not found: {cid}")
-    approval = await propose(session, op, requester, plan)
+    approval = await propose(session, op, requester, plan, owner=current_user.get("username") or requester)
     return {
         "status": "pending_approval",
         "collection_id": cid,
@@ -108,13 +108,14 @@ def _selected_ids(fact_ids: list[str]) -> list[str]:
 
 async def request_selected_facts_delete(kb, current_user: dict, session: "AsyncSession", fact_ids: list[str]) -> dict:
     """Propose deleting exactly the selected facts, from every collection they are in. Deletes nothing (#21886)."""
-    requester = _human_admin_requester(current_user)
+    requester = require_human_admin_requester(current_user)
     plan = await plan_selected_facts_delete(kb, _selected_ids(fact_ids))
     if plan["facts"] == 0:
         raise HTTPException(
             409, {"code": "selected_facts_gone", "message": "None of the selected facts exist any more"}
         )
-    approval = await propose(session, DOCUMENTS_DELETE, requester, plan)
+    owner = current_user.get("username") or requester
+    approval = await propose(session, DOCUMENTS_DELETE, requester, plan, owner=owner)
     return {
         "status": "pending_approval",
         "facts_selected": plan["facts"],

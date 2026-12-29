@@ -42,8 +42,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.risk_tier import RiskTier
 from knowledge.collection_bulk import NOT_FOUND
-from models.approval import Approval, ApprovalComment, ApprovalType
+from models.approval import Approval, ApprovalComment, ApprovalSource, ApprovalType
 from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import AuditResult, audit_log
@@ -212,7 +213,9 @@ async def _pending_proposal(session: "AsyncSession", op: CollectionOp, selector:
     return await pending_approval(session, op.action, lambda ctx: (ctx.get("plan") or {}).get("selector") == selector)
 
 
-async def propose(session: "AsyncSession", op: CollectionOp, requested_by: str, plan: dict) -> "Approval":
+async def propose(
+    session: "AsyncSession", op: CollectionOp, requested_by: str, plan: dict, *, owner: str
+) -> "Approval":
     """Raise (or reuse, plan refreshed) the one pending #17038 proposal for this selector. Deletes nothing."""
     from services.approval_gate_service import ApprovalGateService
 
@@ -237,6 +240,9 @@ async def propose(session: "AsyncSession", op: CollectionOp, requested_by: str, 
         description=_description(op, plan),
         requested_by_agent=f"kb-collection-delete:{requested_by}",
         context=context,
+        source=ApprovalSource.KNOWLEDGE_DELETE.value,
+        risk_tier=RiskTier.HIGH.value,
+        owner_user=owner,
     )
 
 

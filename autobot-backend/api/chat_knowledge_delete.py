@@ -52,6 +52,7 @@ from api.schemas_common import DataResponse
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from chat_history.gone_chats import chat_is_gone, judging_chat_manager
 from utils.chat_utils import get_chat_history_manager
 
 logger = get_logger(__name__)
@@ -116,23 +117,19 @@ async def delete_chat_knowledge_context(manager, chat_id: str) -> int | None:
     return len(associations)
 
 
-async def _existing_chat_ids(request: Request) -> set:
-    """Every chat_id chat history currently has a session for (#16490).
-
-    Same ``list_sessions_fast`` read ``api/knowledge_maintenance.py``'s
-    ``find_session_orphan_facts`` uses, so "orphan" means the same thing in
-    both places.
-    """
+async def _orphaned_context_ids(request: Request, manager) -> list:
+    """chat_ids in *manager*'s contexts whose chat is gone (#16490); 503 when that cannot be judged (#21383)."""
+    if not manager.chat_contexts:
+        return []
     chat_history_manager = get_chat_history_manager(request)
     if chat_history_manager is None:
         raise HTTPException(status_code=503, detail="Chat history service not available")
-    sessions = await chat_history_manager.list_sessions_fast()
-    return {s["id"] for s in sessions}
-
-
-def _find_orphaned_context_ids(manager, existing_chat_ids: set) -> list:
-    """chat_ids in *manager*'s contexts with no matching chat session."""
-    return [chat_id for chat_id in manager.chat_contexts if chat_id not in existing_chat_ids]
+    try:
+        chats = await judging_chat_manager(chat_history_manager)
+    except RuntimeError as exc:
+        logger.warning("No chat-knowledge context was judged: %s", exc)
+        raise HTTPException(status_code=503, detail="Chats cannot be read; no context was judged") from exc
+    return [chat_id for chat_id in list(manager.chat_contexts) if await chat_is_gone(chats, chat_id)]
 
 
 @router.delete("/context/{chat_id}", response_model=DataResponse[Dict[str, Any]])
@@ -184,7 +181,7 @@ async def find_orphaned_chat_contexts(
     if manager is None:
         return {"success": True, "data": {"orphaned_count": 0, "orphaned_chat_ids": []}}
 
-    orphan_ids = _find_orphaned_context_ids(manager, await _existing_chat_ids(request))
+    orphan_ids = await _orphaned_context_ids(request, manager)
     return {
         "success": True,
         "data": {"orphaned_count": len(orphan_ids), "orphaned_chat_ids": orphan_ids},
@@ -215,7 +212,7 @@ async def cleanup_orphaned_chat_contexts(
             },
         }
 
-    orphan_ids = _find_orphaned_context_ids(manager, await _existing_chat_ids(request))
+    orphan_ids = await _orphaned_context_ids(request, manager)
 
     deleted_count = 0
     if not dry_run:

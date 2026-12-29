@@ -21,6 +21,8 @@ from services.approval_execution import (
     ActionRefused,
     set_verified_decider,
 )
+from services.approval_record_fields import payload_hash_of
+from services.kb_wipe_action import refresh_pending_plan
 from tests.helpers._audit_double import audit_log_shim
 
 ADMIN = {"id": str(uuid.uuid4()), "role": "admin"}
@@ -282,6 +284,35 @@ def _selected(ids, facts=None, **approval_kwargs):
     return _approval(
         action.DOCUMENTS_DELETE, selector, len(ids) if facts is None else facts, created_at=None, **approval_kwargs
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("what", ["collection", "selected"])
+async def test_a_delete_proposal_is_visible_to_admins_and_its_requester_only(world, what):
+    user = {**ADMIN, "username": "operator"}
+    if what == "collection":
+        await routes.delete_collection("c1", True, _req(), user, _session())
+    else:
+        await request.request_selected_facts_delete(world.kb, user, _session(), ["loose"])
+    filed = world.created
+    assert (filed["source"], filed["risk_tier"], filed["owner_user"]) == ("knowledge_delete", "high", "operator")
+
+
+@pytest.mark.asyncio
+async def test_a_refreshed_sourced_proposal_hashes_what_it_shows_now(world, monkeypatch):
+    monkeypatch.setattr("services.kb_wipe_action.audit_log", world.audit)
+    old = {"action": "kb_collection_delete", "plan": {"facts": 1}}
+    pending = types.SimpleNamespace(id=uuid.uuid4(), source="knowledge_delete", context=old, payload_hash="old")
+    await refresh_pending_plan(
+        _session(),
+        pending,
+        "second",
+        {"facts": 2},
+        what="the deletion",
+        audit_action=action.DELETE.refresh_audit,
+        count_labels={"facts": "facts"},
+    )
+    assert pending.payload_hash == payload_hash_of(pending.context)
 
 
 @pytest.mark.asyncio

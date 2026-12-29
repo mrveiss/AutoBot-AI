@@ -4,7 +4,8 @@
 # Author: mrveiss
 """The detectors behind ``kb_destructive_paths_guard_21383_test.py`` (#21383, #17038).
 
-Three ways a source file deletes knowledge-base data, each reported as one kind:
+Three ways a source file deletes knowledge-base data, each reported as one kind (``kinds_in``), and the
+functions that delete a fact or vector rows, reported by name (``fact_delete_sites``):
 
 * ``index-or-flush``: the text names ``FT.DROPINDEX``, ``dropindex``, ``flushdb`` or ``flushall`` (a regex, so it
   reads ``.sh`` files too);
@@ -12,6 +13,11 @@ Three ways a source file deletes knowledge-base data, each reported as one kind:
   attribute, called or handed on (``asyncio.to_thread(client.delete_collection, ...)``); a definition is not a use;
 * ``key-delete``: Python that opens the knowledge database (``"knowledge"`` as the database argument or
   ``RedisDatabase.KNOWLEDGE``) and also unlinks keys or deletes them in bulk (``delete(*keys)``).
+
+A fact-delete site is a function that names one of the knowledge base's delete methods (``delete_fact``,
+``bulk_delete``, ...), deletes through a knowledge-base handle (``kb.redis_client.delete``), deletes a key named
+``fact:...`` or ``fact_key``, or deletes vector rows (``delete(ids=...)`` / ``delete(where=...)``). Each is
+reported whether it is called or handed on (``asyncio.to_thread(kb.redis_client.delete, key)``).
 """
 
 from __future__ import annotations
@@ -90,3 +96,70 @@ def kinds_in(source: str, filename: str) -> set[str]:
         except SyntaxError:
             pass
     return kinds
+
+
+_FACT_VERBS = frozenset(
+    {"delete_fact", "bulk_delete", "delete_selected_facts", "delete_facts_by_session", "_durable_delete"}
+)
+_DELETE_ATTRS = frozenset({"delete", "unlink"})
+_KB_NAMES = frozenset({"kb", "_kb", "kb_instance", "knowledge_base", "_knowledge_base"})
+
+
+def _is_delete_attr(node: ast.AST) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr in _DELETE_ATTRS
+
+
+def _through_kb(node: ast.AST) -> bool:
+    """Whether the receiver of ``a.b().delete`` passes through a knowledge-base handle."""
+    while isinstance(node, (ast.Attribute, ast.Call, ast.Subscript)):
+        if isinstance(node, ast.Attribute) and node.attr in _KB_NAMES:
+            return True
+        node = node.func if isinstance(node, ast.Call) else node.value
+    return isinstance(node, ast.Name) and node.id in _KB_NAMES
+
+
+def _names_fact_key(node: ast.AST) -> bool:
+    for part in ast.walk(node):
+        if isinstance(part, ast.Constant) and isinstance(part.value, str) and part.value.startswith("fact:"):
+            return True
+        name = getattr(part, "id", None) or getattr(part, "attr", None)
+        if isinstance(name, str) and "fact_key" in name:
+            return True
+    return False
+
+
+def _deletes_named_rows(node: ast.AST) -> bool:
+    """A delete call (or hand-off) that names a fact key or vector rows."""
+    if not isinstance(node, ast.Call):
+        return False
+    if not (_is_delete_attr(node.func) or any(_is_delete_attr(a) for a in node.args)):
+        return False
+    if any(k.arg in ("ids", "where") for k in node.keywords):
+        return True
+    return any(_names_fact_key(a) for a in node.args if not _is_delete_attr(a))
+
+
+def _is_fact_delete(node: ast.AST) -> bool:
+    if isinstance(node, ast.Attribute):
+        return node.attr in _FACT_VERBS or (node.attr in _DELETE_ATTRS and _through_kb(node.value))
+    return _deletes_named_rows(node)
+
+
+def fact_delete_sites(source: str, filename: str) -> set[str]:
+    """The dotted names of the functions in a ``.py`` source that delete a fact or vector rows."""
+    if not filename.endswith(".py"):
+        return set()
+    try:
+        tree = parse(source, filename)
+    except SyntaxError:
+        return set()
+    found: set[str] = set()
+    pending = [(tree, ())]
+    while pending:
+        node, scope = pending.pop()
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            scope = (*scope, node.name)
+        if _is_fact_delete(node):
+            found.add(".".join(scope) or "<module>")
+        pending.extend((child, scope) for child in ast.iter_child_nodes(node))
+    return found

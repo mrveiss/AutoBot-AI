@@ -11,29 +11,35 @@ a database, deletes a knowledge collection or its facts (``delete_collection``, 
 unlinks keys on the knowledge database, and is not in ``kb_destructive_paths_allowlist_21383.ALLOWLIST``; and when an
 allowlist entry no longer matches. The detectors live in ``_kb_destructive_detect.py``.
 
+It also fails when a function that deletes a fact or vector rows is not listed by name in
+``kb_fact_delete_sites_allowlist_21383.FACT_DELETE_SITES``, and when a listed one no longer does.
+
 BLIND SPOTS (what a green run does not prove)
     * ``repo_tests/``, ``docs/`` and ``tools/`` are not swept (the population and ``roots=`` say so);
-    * a single-key delete (``delete("fact:1")``) is not a hit: only collection verbs, ``unlink`` and a starred
-      ``delete(*keys)`` are;
-    * a delete through a pipeline (``pipe.delete(...)``) or through ``getattr(obj, "delete_collection")`` is not seen
-      unless the file also matches another kind;
+    * a single-key delete is seen only when it names ``fact:`` or ``fact_key`` or goes through a knowledge-base
+      handle (``kb``, ``knowledge_base``); ``self.redis_client.delete(key)`` inside the knowledge base is not;
+    * a delete through a pipeline, through ``getattr(obj, "delete_fact")``, of vector rows passed by position, or
+      through ``kb.cleanup(...)`` is not seen unless it also matches another kind;
     * ``key-delete`` is a FILE-level heuristic: a file that opens the knowledge database anywhere and unlinks or
       bulk-deletes anywhere is a hit, whether or not the two touch the same client;
-    * an allowlisted file is classified as a whole: a NEW caller of an allowlisted function, such as
+    * a file in ``ALLOWLIST`` is classified as a whole: a NEW caller of an allowlisted function, such as
       ``knowledge/index.py::rebuild_chromadb_index`` (no caller today), is not detected.
 """
 
 from pathlib import Path
 
+import pytest
 from repo_tests._kb_destructive_detect import (
     COLLECTION_DELETE,
     INDEX_OR_FLUSH,
     KEY_DELETE,
+    fact_delete_sites,
     kinds_in,
 )
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 from repo_tests.kb_destructive_paths_allowlist_21383 import ALLOWLIST
+from repo_tests.kb_fact_delete_sites_allowlist_21383 import FACT_DELETE_SITES
 
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
@@ -118,6 +124,56 @@ def _kinds_by_file() -> dict[str, set[str]]:
 
 def _destructive_files() -> set[str]:
     return set(_kinds_by_file())
+
+
+def _fact_sites() -> set[str]:
+    root = Path(repo_root())
+    found: set[str] = set()
+    for rel in _candidates():
+        try:
+            source = (root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        found |= {f"{rel}::{name}" for name in fact_delete_sites(source, rel)}
+    return found
+
+
+def test_every_fact_delete_site_is_classified():
+    found = _fact_sites()
+    assert "autobot-backend/services/kb_maintenance_delete_action.py::_apply" in found, "the sweep saw nothing"
+    unclassified = sorted(found - set(FACT_DELETE_SITES))
+    assert not unclassified, (
+        f"{unclassified} delete facts or vector rows. A knowledge delete is proposed for approval "
+        "(services.kb_maintenance_delete_request, services.kb_collection_delete_request; #17038); classify anything "
+        "else by name in repo_tests/kb_fact_delete_sites_allowlist_21383.py"
+    )
+
+
+def test_no_stale_fact_delete_site():
+    stale = sorted(set(FACT_DELETE_SITES) - _fact_sites())
+    assert not stale, f"{stale} no longer delete; remove them (the mapping only shrinks)"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "await kb.delete_fact(fact_id)",
+        "await asyncio.to_thread(kb.redis_client.delete, *batch)",
+        "await kb.redis().delete(key)",
+        "r.delete(f'fact:{fact_id}')",
+        "r.delete(fact_key)",
+        "collection.delete(ids=[fact_id])",
+        "await asyncio.to_thread(collection.delete, where={'a': 1})",
+        "await self.bulk_delete(ids)",
+    ],
+)
+def test_a_planted_fact_delete_is_reported_by_function_name(body):
+    assert fact_delete_sites(f"async def cleanup_route():\n    {body}\n", "planted.py") == {"cleanup_route"}
+
+
+@pytest.mark.parametrize("body", ["r.delete('job:1')", "session.delete(row)", "path.unlink()", "kb.delete_tag(t)"])
+def test_fact_delete_detector_controls_do_not_fire(body):
+    assert fact_delete_sites(f"def f():\n    {body}\n", "planted.py") == set()
 
 
 def test_the_sweep_is_not_vacuous():

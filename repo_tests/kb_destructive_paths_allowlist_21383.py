@@ -14,7 +14,6 @@ otherwise.
 
 from __future__ import annotations
 
-_GAP = "TRACKED_GAP #21383: drops or deletes knowledge-base data with no #17038 proposal and no dry run"
 _CACHE = "NOT_KNOWLEDGE: flushes cache/session databases, never the knowledge database"
 
 _ADAPTER = "ADAPTER: the vector-store backend's own delete_collection; callers are classified in this mapping"
@@ -55,6 +54,13 @@ ALLOWLIST: dict[str, str] = {
         "llc/api/work_items.py, sprints.py, companies.py, llc/services/project_disposal.py; entity lifecycle, needs a "
         "decision); the archive path in the same file is ARCHIVE (copies, then removes the original)"
     ),
-    "autobot-backend/services/knowledge/doc_index_orphans.py": _GAP,
-    "autobot-backend/services/knowledge/doc_indexer.py": _GAP,
+    "autobot-backend/services/knowledge/doc_index_orphans.py": (
+        "TRACKED_GAP #21383: drop_collection deletes the docs collection with no proposal (used by "
+        "DocIndexerService.rebuild_from_scratch, which has no caller today); the collection is rebuilt from the "
+        "documentation files but has no store_authority entry saying so"
+    ),
+    "autobot-backend/services/knowledge/doc_indexer.py": (
+        "TRACKED_GAP #21383: an operator's env flag lets a dimension mismatch delete and re-index the docs "
+        "collection; it runs in a worker thread during start-up, where no approval can be waited for"
+    ),
 }

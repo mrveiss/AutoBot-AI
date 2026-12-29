@@ -22,7 +22,18 @@ from pydantic import BaseModel, ConfigDict
 # ===== DEDUPLICATION =====
 
 
-class DeduplicateFactsResponse(BaseModel):
+class _ProposalFields(BaseModel):
+    """What a route answers when it filed a removal proposal instead of deleting (#21383)."""
+
+    approval_id: str | None = None
+    approval_status: str | None = None
+    action: str | None = None
+    proposed_count: int | None = None
+    remaining_count: int | None = None
+    differing_count: int | None = None
+
+
+class DeduplicateFactsResponse(_ProposalFields):
     """Shape of ``POST /deduplicate``."""
 
     model_config = ConfigDict(extra="allow")
@@ -33,8 +44,10 @@ class DeduplicateFactsResponse(BaseModel):
     unique_combinations: int = 0
     duplicate_groups_found: int = 0
     total_duplicates: int = 0
+    differing_content_count: int = 0
     deleted_count: int = 0
     duplicates: List[Any] = []
+    message: str | None = None
 
 
 class FindDuplicatesResponse(BaseModel):
@@ -103,9 +116,10 @@ class FindOrphanedFactsResponse(BaseModel):
     total_facts_checked: int = 0
     orphaned_count: int = 0
     orphaned_facts: List[Any] = []
+    not_checked_count: int = 0
 
 
-class CleanupOrphanedFactsResponse(BaseModel):
+class CleanupOrphanedFactsResponse(_ProposalFields):
     """Shape of ``DELETE /orphans``."""
 
     model_config = ConfigDict(extra="allow")
@@ -116,6 +130,9 @@ class CleanupOrphanedFactsResponse(BaseModel):
     orphaned_count: int | None = None
     deleted_count: int = 0
     orphaned_facts: List[Any] | None = None
+    not_checked_count: int = 0
+    preserved_count: int = 0
+    preserved_facts: List[Any] | None = None
 
 
 # ===== SESSION ORPHANS =====
@@ -135,7 +152,7 @@ class FindSessionOrphansResponse(BaseModel):
     orphaned_facts: List[Any] = []
 
 
-class CleanupSessionOrphansResponse(BaseModel):
+class CleanupSessionOrphansResponse(_ProposalFields):
     """Shape of ``DELETE /session-orphans``."""
 
     model_config = ConfigDict(extra="allow")
@@ -221,7 +238,7 @@ class DeleteFactResponse(BaseModel):
 # ===== BULK OPERATIONS =====
 
 
-class BulkDeleteResponse(BaseModel):
+class BulkDeleteResponse(_ProposalFields):
     """Shape of ``DELETE /bulk``."""
 
     model_config = ConfigDict(extra="allow")
@@ -230,6 +247,9 @@ class BulkDeleteResponse(BaseModel):
     deleted: int | None = None
     not_found: int | None = None
     errors: List[Any] | None = None
+    facts_selected: int | None = None
+    confirm_required: bool = False
+    message: str | None = None
 
 
 class BulkCategoryUpdateResponse(BaseModel):
@@ -243,7 +263,7 @@ class BulkCategoryUpdateResponse(BaseModel):
     errors: List[Any] | None = None
 
 
-class CleanupKnowledgeBaseResponse(BaseModel):
+class CleanupKnowledgeBaseResponse(_ProposalFields):
     """Shape of ``POST /cleanup``."""
 
     model_config = ConfigDict(extra="allow")
@@ -253,6 +273,7 @@ class CleanupKnowledgeBaseResponse(BaseModel):
     issues_found: Dict[str, Any] | None = None
     issues_details: Dict[str, Any] | None = None
     fixes_applied: Dict[str, Any] | None = None
+    message: str | None = None
 
 
 # ===== BACKUP / RESTORE =====

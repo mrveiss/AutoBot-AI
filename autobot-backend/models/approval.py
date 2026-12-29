@@ -73,6 +73,7 @@ class ApprovalSource(str, Enum):
     COMPANY = "company"
     MCP_TOOL_SCHEMA = "mcp_tool_schema"
     WORKFLOW_STEP = "workflow_step"  # a step of an automated workflow waiting for its owner (#20917)
+    KNOWLEDGE_DELETE = "knowledge_delete"  # a knowledge-base removal proposal (#21383)
 
 
 class Approval(Base):

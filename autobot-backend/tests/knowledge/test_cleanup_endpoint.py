@@ -16,7 +16,8 @@ Verifies:
 from __future__ import annotations
 
 import json
-from unittest.mock import MagicMock
+import types
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -60,13 +61,7 @@ class _FakeKB(BulkOperationsMixin):
         self._updated: list[tuple[str, dict]] = []
         self._tags_deleted: list[str] = []
 
-    # ---- abstract stubs implemented for the test ----
-
-    async def _scan_redis_keys_async(self, pattern: str) -> list[str]:
-        return [f["key"] for f in self._facts]
-
-    async def list_all_tags(self) -> dict:
-        return {"status": "success", "tags": list(self._tags)}
+    # ---- what the composed class would provide ----
 
     async def delete_tag_globally(self, tag: str) -> dict:
         self._tags_deleted.append(tag)
@@ -76,30 +71,53 @@ class _FakeKB(BulkOperationsMixin):
 
     async def bulk_delete(self, fact_ids: list[str]) -> dict:
         self._deleted.extend(fact_ids)
-        return {"status": "success", "deleted": len(fact_ids), "errors": 0, "total": len(fact_ids)}
+        return {"status": "success", "deleted_ids": list(fact_ids), "not_found_ids": [], "failed_ids": []}
 
-    async def update_fact(self, fact_id: str, **kwargs) -> dict:
-        self._updated.append((fact_id, kwargs))
-        return {"status": "success", "fact_id": fact_id}
+    async def serve_what_is_stored(self, fact_id: str) -> None:
+        self._updated.append(fact_id)
+
+    def redis(self):
+        return types.SimpleNamespace(hget=AsyncMock(return_value=None))
 
     def _schedule_bm25_refresh(self) -> None:
         pass
 
-    # ---- pipeline mock wired to self._facts ----
+    # ---- Redis mock wired to self._facts ----
 
-    def _setup_pipeline(self) -> None:
-        """Wire redis_client.pipeline() to return pairs from self._facts."""
-        results = []
-        for f in self._facts:
-            content = f.get("content", "").encode("utf-8")
-            raw_meta = f.get("metadata_raw", "")
-            meta = raw_meta.encode("utf-8") if raw_meta else b""
-            results.append([content, meta])
+    def _setup_redis(self) -> None:
+        """Wire the key scan and the pipelines to the facts and tags given."""
+        pairs = {f["key"]: [f.get("content", "").encode(), f.get("metadata_raw", "").encode()] for f in self._facts}
+        counts = {f"tag:{t['tag']}": t["fact_count"] for t in self._tags}
+        self.redis_client.scan_iter.side_effect = lambda match, count: list(pairs if match == "fact:*" else counts)
 
-        pipe_mock = MagicMock()
-        pipe_mock.hmget.return_value = None
-        pipe_mock.execute.return_value = results
-        self.redis_client.pipeline.return_value = pipe_mock
+        def _pipeline():
+            replies: list = []
+            pipe = MagicMock()
+            pipe.hmget.side_effect = lambda key, *names: replies.append(pairs[key])
+            pipe.scard.side_effect = lambda key: replies.append(counts[key])
+            pipe.execute.side_effect = lambda: replies
+            return pipe
+
+        self.redis_client.pipeline.side_effect = _pipeline
+        self.redis_client.hget.return_value = "{}"
+
+
+@pytest.fixture(autouse=True)
+def durable_rows(monkeypatch):
+    """Every fact has a durable row with no text of its own, so Redis alone decides what is empty."""
+
+    async def _load(fact_id):
+        return {"content": "", "metadata": {}}
+
+    async def _recorded(fact_ids):
+        return set(fact_ids)
+
+    monkeypatch.setattr("knowledge.fact_store.load_fact", _load)
+    monkeypatch.setattr("knowledge.fact_store.existing_fact_ids", _recorded)
+
+
+#: Everything the fake knowledge bases below can offer, so each apply test sees its own entry approved.
+_APPROVED = {"empty_facts": ["empty1"], "malformed_metadata": ["bad-meta"], "orphaned_tags": ["dead-tag"]}
 
 
 # ---------------------------------------------------------------------------
@@ -109,7 +127,7 @@ class _FakeKB(BulkOperationsMixin):
 
 def _make_kb(facts=None, tags=None) -> _FakeKB:
     kb = _FakeKB(facts or [], tags or [])
-    kb._setup_pipeline()
+    kb._setup_redis()
     return kb
 
 
@@ -189,7 +207,7 @@ class TestCleanupApplyFixes:
     @pytest.mark.asyncio
     async def test_removes_empty_facts(self):
         kb = _make_kb(facts=[{"key": "fact:empty1", "content": "", "metadata_raw": "{}"}])
-        result = await kb.cleanup(remove_empty=True, dry_run=False)
+        result = await kb.cleanup(remove_empty=True, dry_run=False, approved=_APPROVED)
 
         assert "empty1" in kb._deleted
         assert result["fixes_applied"]["empty_facts_removed"] == 1
@@ -198,7 +216,7 @@ class TestCleanupApplyFixes:
     @pytest.mark.asyncio
     async def test_removes_orphaned_tags(self):
         kb = _make_kb(tags=[{"tag": "dead-tag", "fact_count": 0}])
-        result = await kb.cleanup(remove_orphaned_tags=True, dry_run=False)
+        result = await kb.cleanup(remove_orphaned_tags=True, dry_run=False, approved=_APPROVED)
 
         assert "dead-tag" in kb._tags_deleted
         assert result["fixes_applied"]["orphaned_tags_removed"] == 1
@@ -206,15 +224,45 @@ class TestCleanupApplyFixes:
     @pytest.mark.asyncio
     async def test_fixes_malformed_metadata(self):
         kb = _make_kb(facts=[{"key": "fact:bad-meta", "content": "some content", "metadata_raw": "{bad json"}])
-        result = await kb.cleanup(fix_metadata=True, dry_run=False)
+        result = await kb.cleanup(fix_metadata=True, dry_run=False, approved=_APPROVED)
 
-        assert any(fid == "bad-meta" for fid, _ in kb._updated)
+        assert "bad-meta" in kb._updated
         assert result["fixes_applied"]["metadata_fixed"] == 1
 
     @pytest.mark.asyncio
     async def test_valid_metadata_not_touched(self):
         kb = _make_kb(facts=[{"key": "fact:ok", "content": "content", "metadata_raw": json.dumps({"k": "v"})}])
-        result = await kb.cleanup(fix_metadata=True, dry_run=False)
+        result = await kb.cleanup(fix_metadata=True, dry_run=False, approved=_APPROVED)
 
         assert kb._updated == []
         assert result["fixes_applied"]["metadata_fixed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_applying_without_an_approved_list_changes_nothing():
+    kb = _make_kb(
+        facts=[{"key": "fact:empty1", "content": "", "metadata_raw": "{bad"}], tags=[{"tag": "t", "fact_count": 0}]
+    )
+
+    result = await kb.cleanup(dry_run=False)
+
+    assert result["status"] == "error"
+    assert (kb._deleted, kb._updated, kb._tags_deleted) == ([], [], [])
+
+
+@pytest.mark.asyncio
+async def test_applying_touches_only_the_approved_entries():
+    kb = _make_kb(facts=[{"key": f"fact:{i}", "content": "", "metadata_raw": "{}"} for i in ("seen", "new")])
+
+    result = await kb.cleanup(dry_run=False, approved={"empty_facts": ["seen", "gone"]})
+
+    assert kb._deleted == ["seen"]
+    assert result["fixes_applied"]["empty_facts_removed"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_is_an_error_not_an_empty_answer():
+    kb = _make_kb()
+    kb.redis_client.scan_iter.side_effect = ConnectionError("down")
+
+    assert (await kb.cleanup(dry_run=True))["status"] == "error"

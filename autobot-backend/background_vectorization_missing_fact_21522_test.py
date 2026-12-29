@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from api import knowledge_maintenance
 from api.knowledge_organization import _delete_expired_facts
 from background_vectorization import PENDING_SET_KEY, BackgroundVectorizer
 from knowledge.fact_delete import FactDeleteMixin
@@ -111,14 +110,3 @@ async def test_the_retention_cleanup_removes_the_id_of_a_fact_it_deletes() -> No
     assert await _delete_expired_facts(kb, ["f1"], datetime(2001, 1, 1, tzinfo=timezone.utc)) == 1
 
     kb.redis().srem.assert_awaited_once_with(PENDING_SET_KEY, "f1")
-
-
-async def test_the_orphan_cleanup_removes_the_ids_of_the_facts_it_deletes(monkeypatch) -> None:
-    kb = MagicMock()
-    orphans = {"orphaned_facts": [{"fact_key": "fact:f1"}, {"fact_key": "fact:ext:feed:2"}]}
-    monkeypatch.setattr(knowledge_maintenance, "find_orphaned_facts", AsyncMock(return_value=orphans))
-    monkeypatch.setattr(knowledge_maintenance, "get_or_create_knowledge_base", AsyncMock(return_value=kb))
-
-    await knowledge_maintenance.cleanup_orphaned_facts(admin_check=True, req=MagicMock(), dry_run=False)
-
-    kb.redis_client.srem.assert_called_once_with(PENDING_SET_KEY, "f1", "ext:feed:2")

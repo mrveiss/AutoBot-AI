@@ -40,6 +40,7 @@ from autobot_shared.logging_manager import get_logger
 from models.approval import Approval, ApprovalComment, ApprovalType
 from services.approval_execution import context_change_violation, register_post_approval_action, verified_decider
 from services.approval_four_eyes import REFRESHED_BY_KEY, is_self_approval, proposer_ids
+from services.approval_record_fields import payload_hash_of
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 from services.kb_approved_delete import (
@@ -170,6 +171,8 @@ async def refresh_pending_plan(
     ):
         raise RuntimeError(f"the audit entry for refreshing approval {pending.id} could not be written; plan unchanged")
     pending.context = new
+    if getattr(pending, "source", None):  # a sourced record carries the hash of what is shown
+        pending.payload_hash = payload_hash_of(new)
     shown = ", ".join(f"{label} {counts[field]}" for field, label in count_labels.items())
     body = f"Plan refreshed by {requested_by}: {shown} (before, after)."
     session.add(ApprovalComment(approval_id=pending.id, author="system", author_type="system", body=body))

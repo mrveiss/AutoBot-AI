@@ -41811,7 +41811,7 @@ export interface components {
          * ApprovalSource
          * @enum {string}
          */
-        ApprovalSource: "terminal_command" | "agent_tool" | "workflow_plan" | "plugin_capability" | "autoresearch" | "skill_governance" | "company" | "mcp_tool_schema" | "workflow_step";
+        ApprovalSource: "terminal_command" | "agent_tool" | "workflow_plan" | "plugin_capability" | "autoresearch" | "skill_governance" | "company" | "mcp_tool_schema" | "workflow_step" | "knowledge_delete";
         /**
          * ApprovalStatus
          * @enum {string}
@@ -44411,6 +44411,18 @@ export interface components {
         };
         /** BulkDeleteResponse */
         BulkDeleteResponse: {
+            /** Approval Id */
+            approval_id?: string | null;
+            /** Approval Status */
+            approval_status?: string | null;
+            /** Action */
+            action?: string | null;
+            /** Proposed Count */
+            proposed_count?: number | null;
+            /** Remaining Count */
+            remaining_count?: number | null;
+            /** Differing Count */
+            differing_count?: number | null;
             /** Status */
             status?: string | null;
             /** Deleted */
@@ -44419,6 +44431,15 @@ export interface components {
             not_found?: number | null;
             /** Errors */
             errors?: unknown[] | null;
+            /** Facts Selected */
+            facts_selected?: number | null;
+            /**
+             * Confirm Required
+             * @default false
+             */
+            confirm_required: boolean;
+            /** Message */
+            message?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -45790,6 +45811,18 @@ export interface components {
         };
         /** CleanupKnowledgeBaseResponse */
         CleanupKnowledgeBaseResponse: {
+            /** Approval Id */
+            approval_id?: string | null;
+            /** Approval Status */
+            approval_status?: string | null;
+            /** Action */
+            action?: string | null;
+            /** Proposed Count */
+            proposed_count?: number | null;
+            /** Remaining Count */
+            remaining_count?: number | null;
+            /** Differing Count */
+            differing_count?: number | null;
             /** Status */
             status?: string | null;
             /** Dry Run */
@@ -45806,11 +45839,25 @@ export interface components {
             fixes_applied?: {
                 [key: string]: unknown;
             } | null;
+            /** Message */
+            message?: string | null;
         } & {
             [key: string]: unknown;
         };
         /** CleanupOrphanedFactsResponse */
         CleanupOrphanedFactsResponse: {
+            /** Approval Id */
+            approval_id?: string | null;
+            /** Approval Status */
+            approval_status?: string | null;
+            /** Action */
+            action?: string | null;
+            /** Proposed Count */
+            proposed_count?: number | null;
+            /** Remaining Count */
+            remaining_count?: number | null;
+            /** Differing Count */
+            differing_count?: number | null;
             /**
              * Status
              * @default success
@@ -45829,6 +45876,18 @@ export interface components {
             deleted_count: number;
             /** Orphaned Facts */
             orphaned_facts?: unknown[] | null;
+            /**
+             * Not Checked Count
+             * @default 0
+             */
+            not_checked_count: number;
+            /**
+             * Preserved Count
+             * @default 0
+             */
+            preserved_count: number;
+            /** Preserved Facts */
+            preserved_facts?: unknown[] | null;
         } & {
             [key: string]: unknown;
         };
@@ -45890,6 +45949,18 @@ export interface components {
         };
         /** CleanupSessionOrphansResponse */
         CleanupSessionOrphansResponse: {
+            /** Approval Id */
+            approval_id?: string | null;
+            /** Approval Status */
+            approval_status?: string | null;
+            /** Action */
+            action?: string | null;
+            /** Proposed Count */
+            proposed_count?: number | null;
+            /** Remaining Count */
+            remaining_count?: number | null;
+            /** Differing Count */
+            differing_count?: number | null;
             /**
              * Status
              * @default success
@@ -53354,6 +53425,18 @@ export interface components {
         };
         /** DeduplicateFactsResponse */
         DeduplicateFactsResponse: {
+            /** Approval Id */
+            approval_id?: string | null;
+            /** Approval Status */
+            approval_status?: string | null;
+            /** Action */
+            action?: string | null;
+            /** Proposed Count */
+            proposed_count?: number | null;
+            /** Remaining Count */
+            remaining_count?: number | null;
+            /** Differing Count */
+            differing_count?: number | null;
             /**
              * Status
              * @default success
@@ -53385,6 +53468,11 @@ export interface components {
              */
             total_duplicates: number;
             /**
+             * Differing Content Count
+             * @default 0
+             */
+            differing_content_count: number;
+            /**
              * Deleted Count
              * @default 0
              */
@@ -53394,6 +53482,8 @@ export interface components {
              * @default []
              */
             duplicates: unknown[];
+            /** Message */
+            message?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -57009,6 +57099,11 @@ export interface components {
              * @default []
              */
             orphaned_facts: unknown[];
+            /**
+             * Not Checked Count
+             * @default 0
+             */
+            not_checked_count: number;
         } & {
             [key: string]: unknown;
         };

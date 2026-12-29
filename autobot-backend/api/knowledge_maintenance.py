@@ -17,10 +17,12 @@ Includes:
 """
 
 import asyncio
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path as PathLib
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.knowledge_error_mapping import raise_fact_error
 from api.knowledge_lint_chunks import _fetch_all_chunks  # noqa: F401 -- stays importable from here (#16707)
@@ -38,13 +40,12 @@ from api.schemas_knowledge import (
     ScanHostChangesRequest,
     UpdateFactRequest,
 )
-from auth_middleware import check_admin_permission, get_auth_middleware
+from api.user_management.dependencies import get_db_session
+from auth_middleware import check_admin_permission, get_auth_middleware, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_utils import decode_redis_value
-from constants.threshold_constants import CategoryDefaults, QueryDefaults
+from constants.threshold_constants import QueryDefaults
 from knowledge.fact_delete import FACT_NOT_FOUND
-from knowledge.fact_stream import scan_fact_keys
 from knowledge.ingestion_visibility import INGESTED_DOCUMENT_VISIBILITY
 from knowledge.organization_write import organization_checked_writes, require_writable_ownership
 
@@ -75,10 +76,28 @@ from knowledge.schemas import (
     SynthesisLogResponse,
     UpdateFactResponse,
 )
-from knowledge.search_filters import parse_fact_metadata
 from knowledge.write_scope import RESERVED_CATEGORY
 from knowledge_factory import get_or_create_knowledge_base
+from services.kb_collection_delete_action import selected_facts_count
+from services.kb_collection_delete_request import request_selected_facts_delete
+from services.kb_maintenance_candidates import (
+    CLEANUP,
+    DUPLICATES,
+    ORPHANS,
+    SESSION_ORPHANS,
+    find_session_orphans,
+    maintenance_selector,
+    session_entries,
+    split_important,
+)
+from services.kb_maintenance_delete_request import request_maintenance_delete
 from services.knowledge.contradiction_detector import ContradictionDetector, generate_job_id, load_report, store_report
+from services.knowledge.maintenance_scans import (
+    count_differing_copies,
+    find_duplicates_in_groups,
+    scan_all_facts,
+    scan_redis_for_orphans,
+)
 from services.knowledge.stats_service import fetch_kb_core_stats  # Issue #11554 canonical stats
 from services.knowledge.synthesis_provenance import SynthesisProvenanceLog
 
@@ -88,125 +107,7 @@ logger = get_logger(__name__)
 router = APIRouter(tags=["knowledge_maintenance"])
 
 
-def _process_fact_metadata(metadata_str, fact_key, created_at) -> dict | None:
-    """Process fact metadata and extract grouping info (Issue #315: extracted).
-
-    Returns:
-        Dict with fact info if valid, None if invalid
-    """
-    # Decode key if it's bytes
-    fact_key = decode_redis_value(fact_key)
-
-    if not metadata_str:
-        return None
-
-    metadata = parse_fact_metadata(fact_key, metadata_str, strict=True)  # #18220: a bad fact is skipped
-    if metadata is None:
-        return None
-    return {
-        "fact_id": metadata.get("fact_id", fact_key.split(":")[1]),
-        "fact_key": fact_key,
-        "created_at": created_at or "1970-01-01T00:00:00",
-        "category": metadata.get("category", CategoryDefaults.UNKNOWN),
-        "title": metadata.get("title", "unknown"),
-    }
-
-
-def _group_fact_by_category_title(fact_info: dict, fact_groups: dict) -> None:
-    """Add fact to appropriate group by category:title (Issue #315: extracted)."""
-    group_key = f"{fact_info['category']}:{fact_info['title']}"
-    if group_key not in fact_groups:
-        fact_groups[group_key] = []
-    fact_groups[group_key].append(fact_info)
-
-
 # ===== DEDUPLICATION ENDPOINTS =====
-
-
-async def _scan_all_facts(kb) -> tuple[dict, int]:
-    """Scan all facts and group by category+title (Issue #398: extracted).
-
-    Returns:
-        Tuple of (fact_groups dict, total_facts count)
-    """
-    fact_groups = {}
-    cursor = 0
-    total_facts = 0
-
-    while True:
-
-        def _scan_and_fetch():
-            cur, scanned_keys = scan_fact_keys(kb.redis_client, cursor, 100)
-            if not scanned_keys:
-                return cur, [], []
-            pipe = kb.redis_client.pipeline()
-            for key in scanned_keys:
-                pipe.hget(key, "metadata")
-                pipe.hget(key, "created_at")
-            pipe_results = pipe.execute()
-            return cur, scanned_keys, pipe_results
-
-        cursor, keys, results = await asyncio.to_thread(_scan_and_fetch)
-
-        if keys:
-            for i in range(0, len(results), 2):
-                fact_info = _process_fact_metadata(results[i], keys[i // 2], results[i + 1])
-                if fact_info:
-                    _group_fact_by_category_title(fact_info, fact_groups)
-                    total_facts += 1
-
-        if cursor == 0:
-            break
-
-    return fact_groups, total_facts
-
-
-def _find_duplicates_in_groups(fact_groups: dict) -> tuple[list, list]:
-    """Find duplicates in fact groups, keep oldest (Issue #398: extracted).
-
-    Returns:
-        Tuple of (duplicates_found list, facts_to_delete list)
-    """
-    duplicates_found = []
-    facts_to_delete = []
-
-    for group_key, facts in fact_groups.items():
-        if len(facts) <= 1:
-            continue
-
-        facts.sort(key=lambda x: x["created_at"])
-        kept_fact = facts[0]
-        duplicate_facts = facts[1:]
-
-        duplicates_found.append(
-            {
-                "category": kept_fact["category"],
-                "title": kept_fact["title"],
-                "total_copies": len(facts),
-                "kept_fact_id": kept_fact["fact_id"],
-                "kept_created_at": kept_fact["created_at"],
-                "removed_count": len(duplicate_facts),
-                "removed_fact_ids": [f["fact_id"] for f in duplicate_facts],
-            }
-        )
-
-        facts_to_delete.extend([f["fact_key"] for f in duplicate_facts])
-
-    return duplicates_found, facts_to_delete
-
-
-async def _delete_facts_in_batches(kb, facts_to_delete: list, batch_size: int = 100) -> int:
-    """Delete facts in batches (Issue #398: extracted).
-
-    Returns:
-        Number of facts deleted
-    """
-    deleted_count = 0
-    for i in range(0, len(facts_to_delete), batch_size):
-        batch = facts_to_delete[i : i + batch_size]
-        await asyncio.to_thread(kb.redis_client.delete, *batch)
-        deleted_count += len(batch)
-    return deleted_count
 
 
 @router.post("/deduplicate", response_model=DeduplicateFactsResponse)
@@ -219,6 +120,8 @@ async def deduplicate_facts(
     admin_check: bool = Depends(check_admin_permission),
     req: Request = None,
     dry_run: bool = True,
+    current_user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
 ):
     """
     Remove duplicate facts based on category + title (Issue #398: refactored).
@@ -227,10 +130,11 @@ async def deduplicate_facts(
     Issue #744: Requires admin authentication.
 
     Args:
-        dry_run: If True, only report duplicates without deleting (default: True)
+        dry_run: If True, only report duplicates (default: True). If False, propose removing them: nothing is
+            deleted until a person approves it (#21383)
 
     Returns:
-        Report of duplicates found and removed
+        Report of duplicates found, with the pending approval when one was filed
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb is None:
@@ -239,18 +143,15 @@ async def deduplicate_facts(
     logger.info("Starting deduplication scan (dry_run=%s)...", dry_run)
 
     # Scan and group facts
-    fact_groups, total_facts = await _scan_all_facts(kb)
+    fact_groups, total_facts = await scan_all_facts(kb)
     logger.info(f"Scanned {total_facts} facts, found {len(fact_groups)} unique combinations")
 
     # Find duplicates
-    duplicates_found, facts_to_delete = _find_duplicates_in_groups(fact_groups)
+    duplicates_found, facts_to_delete = await asyncio.to_thread(find_duplicates_in_groups, fact_groups)
 
-    # Delete duplicates if not dry run
-    deleted_count = 0
+    proposal = {}
     if not dry_run and facts_to_delete:
-        logger.info("Deleting %s duplicate facts...", len(facts_to_delete))
-        deleted_count = await _delete_facts_in_batches(kb, facts_to_delete)
-        logger.info("Deleted %s duplicate facts", deleted_count)
+        proposal = await request_maintenance_delete(kb, current_user, session, maintenance_selector(DUPLICATES))
 
     return {
         "status": "success",
@@ -259,8 +160,10 @@ async def deduplicate_facts(
         "unique_combinations": len(fact_groups),
         "duplicate_groups_found": len(duplicates_found),
         "total_duplicates": len(facts_to_delete),
-        "deleted_count": deleted_count,
+        "differing_content_count": count_differing_copies(fact_groups),
+        "deleted_count": 0,
         "duplicates": duplicates_found[:50],
+        **proposal,
     }
 
 
@@ -682,112 +585,14 @@ async def scan_host_changes(
 # ===== ORPHANED FACTS MANAGEMENT =====
 
 
-def _check_orphaned_fact(key: str, metadata_str) -> tuple:
-    """
-    Check if a fact is orphaned (source file doesn't exist).
-
-    Returns:
-        Tuple of (is_file_based: bool, is_orphaned: bool, orphan_info: dict or None)
-    """
-    if not metadata_str:
-        return False, False, None
-
-    metadata = parse_fact_metadata(decode_redis_value(key), metadata_str, strict=True)  # #18220
-    if metadata is None:
-        return False, False, None
-
-    file_path = metadata.get("file_path")
-    if not file_path:
-        return False, False, None
-
-    try:
-        # This is a file-based fact
-        if PathLib(file_path).exists():
-            return True, False, None
-    except (OSError, ValueError) as e:
-        # Invalid path or permission error — treat as orphan
-        logger.warning("Error checking path for %s: %s", key, e)
-
-    # File doesn't exist or path check failed - this is an orphan
-    return (
-        True,
-        True,
-        {
-            "fact_id": metadata.get("fact_id"),
-            "fact_key": key,
-            "title": metadata.get("title", "Unknown"),
-            "category": metadata.get("category", "Unknown"),
-            "file_path": file_path,
-            "source": metadata.get("source", "Unknown"),
-        },
-    )
-
-
-def _process_orphan_batch(keys: list, results: list) -> tuple:
-    """
-    Process a batch of facts and identify orphans.
-
-    Returns:
-        Tuple of (file_based_count, orphaned_facts_list)
-    """
-    file_based_count = 0
-    orphaned_facts = []
-
-    for key, metadata_str in zip(keys, results):
-        key = decode_redis_value(key)
-        is_file_based, is_orphan, orphan_info = _check_orphaned_fact(key, metadata_str)
-
-        if is_file_based:
-            file_based_count += 1
-        if is_orphan and orphan_info:
-            orphaned_facts.append(orphan_info)
-
-    return file_based_count, orphaned_facts
-
-
-def _scan_redis_for_orphans(redis_client) -> tuple:
-    """
-    Scan Redis for orphaned facts (file-based facts with missing source files). Issue #620.
-
-    Args:
-        redis_client: Redis client instance
-
-    Returns:
-        Tuple of (total_checked, orphaned_facts_list)
-    """
-    orphaned_facts = []
-    cursor = 0
-    total_checked = 0
-
-    while True:
-        cursor, keys = scan_fact_keys(redis_client, cursor, 100)
-        if not keys:
-            if cursor == 0:
-                break
-            continue
-
-        pipe = redis_client.pipeline()
-        for key in keys:
-            pipe.hget(key, "metadata")
-        results = pipe.execute()
-
-        batch_checked, batch_orphans = _process_orphan_batch(keys, results)
-        total_checked += batch_checked
-        orphaned_facts.extend(batch_orphans)
-
-        if cursor == 0:
-            break
-
-    return total_checked, orphaned_facts
-
-
-def _build_orphan_response(total_checked: int, orphaned_facts: list) -> dict:
+def _build_orphan_response(total_checked: int, orphaned_facts: list, not_checked: int) -> dict:
     """
     Build the response dict for orphan finding operations. Issue #620.
 
     Args:
         total_checked: Number of facts checked
         orphaned_facts: List of orphaned facts
+        not_checked: Facts whose source file could not be checked
 
     Returns:
         Response dict with status and orphan info
@@ -797,6 +602,7 @@ def _build_orphan_response(total_checked: int, orphaned_facts: list) -> dict:
         "total_facts_checked": total_checked,
         "orphaned_count": len(orphaned_facts),
         "orphaned_facts": orphaned_facts,
+        "not_checked_count": not_checked,
     }
 
 
@@ -825,7 +631,7 @@ async def find_orphaned_facts(
 
     logger.info("Scanning for orphaned facts...")
 
-    total_checked, orphaned_facts = await asyncio.to_thread(_scan_redis_for_orphans, kb.redis_client)
+    total_checked, orphaned_facts, unchecked = await asyncio.to_thread(scan_redis_for_orphans, kb.redis_client)
 
     logger.info(
         "Checked %d facts with file paths, found %d orphans",
@@ -833,7 +639,7 @@ async def find_orphaned_facts(
         len(orphaned_facts),
     )
 
-    return _build_orphan_response(total_checked, orphaned_facts)
+    return _build_orphan_response(total_checked, orphaned_facts, len(unchecked))
 
 
 @router.delete("/orphans", response_model=CleanupOrphanedFactsResponse)
@@ -846,148 +652,45 @@ async def cleanup_orphaned_facts(
     admin_check: bool = Depends(check_admin_permission),
     req: Request = None,
     dry_run: bool = True,
+    current_user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
 ):
     """
-    Remove facts whose source files no longer exist.
+    Propose removing facts whose source files no longer exist.
 
     Issue #744: Requires admin authentication.
 
     Args:
-        dry_run: If True, only report orphans without deleting (default: True)
+        dry_run: If True, only report orphans (default: True). If False, propose removing them: nothing is
+            deleted until a person approves it (#21383)
 
     Returns:
-        Report of orphans found and removed
+        Report of orphans found, with the pending approval when one was filed
     """
-    orphans_response = await find_orphaned_facts(req)
+    orphans_response = await find_orphaned_facts(req=req)
     orphaned_facts = orphans_response.get("orphaned_facts", [])
+    unchecked = {"not_checked_count": orphans_response.get("not_checked_count", 0)}
 
-    if not orphaned_facts:
-        return {
-            "status": "success",
-            "message": "No orphaned facts found",
-            "deleted_count": 0,
-        }
+    if not orphaned_facts and dry_run:
+        return {"status": "success", "message": "No orphaned facts found", "deleted_count": 0, **unchecked}
 
-    kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
-    deleted_count = 0
+    proposal = {}
     if not dry_run:
-        logger.info("Deleting %s orphaned facts...", len(orphaned_facts))
-
-        fact_keys = [f["fact_key"] for f in orphaned_facts]
-
-        # Issue #361 - avoid blocking - delete orphans in thread pool
-        def _delete_orphan_batches():
-            from background_vectorization import PENDING_SET_KEY  # local, as in facts.py: it imports the KB stack
-
-            count = 0
-            batch_size = 100
-            for i in range(0, len(fact_keys), batch_size):
-                batch = fact_keys[i : i + batch_size]
-                kb.redis_client.delete(*batch)
-                kb.redis_client.srem(PENDING_SET_KEY, *[key.removeprefix("fact:") for key in batch])  # #21522
-                count += len(batch)
-            return count
-
-        deleted_count = await asyncio.to_thread(_delete_orphan_batches)
-
-        logger.info("Deleted %s orphaned facts", deleted_count)
+        kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
+        proposal = await request_maintenance_delete(kb, current_user, session, maintenance_selector(ORPHANS))
 
     return {
         "status": "success",
         "dry_run": dry_run,
         "orphaned_count": len(orphaned_facts),
-        "deleted_count": deleted_count,
+        "deleted_count": 0,
         "orphaned_facts": orphaned_facts[:20],  # Return first 20 for preview
+        **unchecked,
+        **proposal,
     }
 
 
 # ===== SESSION-ORPHAN MANAGEMENT (Issue #547) =====
-
-
-def _parse_fact_metadata(fact_data: dict, fact_key) -> dict | None:
-    """Parse metadata from fact data, handling bytes/str and JSON parsing."""
-    metadata_str = fact_data.get(b"metadata") or fact_data.get("metadata")
-    if not metadata_str:
-        return None
-
-    return parse_fact_metadata(decode_redis_value(fact_key), metadata_str, strict=True)  # #18220
-
-
-def _build_orphan_fact_info(key, fact_data: dict, metadata: dict, source_session_id: str) -> dict:
-    """Build orphan fact information dictionary."""
-    fact_key = decode_redis_value(key)
-    fact_id = fact_key.replace("fact:", "")
-
-    content = fact_data.get(b"content") or fact_data.get("content", b"")
-    if isinstance(content, bytes):
-        content = content.decode("utf-8", errors="replace")
-
-    return {
-        "fact_id": fact_id,
-        "fact_key": fact_key,
-        "session_id": source_session_id,
-        "content_preview": content[:200] + ("..." if len(content) > 200 else ""),
-        "category": metadata.get("category", CategoryDefaults.UNKNOWN),
-        "created_at": metadata.get("created_at"),
-        "important": metadata.get("important", False),
-        "preserve": metadata.get("preserve", False),
-    }
-
-
-def _scan_redis_for_session_orphans(redis_client, existing_session_ids: set) -> tuple:
-    """
-    Scan Redis for session-orphan facts.
-
-    Args:
-        redis_client: Redis client for scanning
-        existing_session_ids: Set of valid session IDs
-
-    Returns:
-        Tuple of (total_checked, total_with_session, orphaned_facts, session_stats)
-    """
-    orphaned_facts = []
-    session_stats = {}  # session_id -> count
-    cursor = 0
-    total_checked = 0
-    total_with_session = 0
-
-    while True:
-        cursor, keys = scan_fact_keys(redis_client, cursor, 100)
-        if not keys:
-            if cursor == 0:
-                break
-            continue
-
-        # Use pipeline for batch metadata fetch
-        pipe = redis_client.pipeline()
-        for key in keys:
-            pipe.hgetall(key)
-        results = pipe.execute()
-
-        for key, fact_data in zip(keys, results):
-            if not fact_data:
-                continue
-
-            total_checked += 1
-            metadata = _parse_fact_metadata(fact_data, key)
-            if not metadata:
-                continue
-
-            source_session_id = metadata.get("source_session_id")
-            if not source_session_id:
-                continue
-
-            total_with_session += 1
-
-            # Check if this session still exists
-            if source_session_id not in existing_session_ids:
-                orphaned_facts.append(_build_orphan_fact_info(key, fact_data, metadata, source_session_id))
-                session_stats[source_session_id] = session_stats.get(source_session_id, 0) + 1
-
-        if cursor == 0:
-            break
-
-    return total_checked, total_with_session, orphaned_facts, session_stats
 
 
 @router.get("/session-orphans", response_model=FindSessionOrphansResponse)
@@ -1016,26 +719,8 @@ async def find_session_orphan_facts(
     if kb is None:
         raise HTTPException(status_code=500, detail="Knowledge base not initialized")
 
-    from utils.chat_utils import get_chat_history_manager
-
-    chat_manager = get_chat_history_manager(req)
-    if chat_manager is None:
-        raise HTTPException(status_code=500, detail="Chat history manager not available")
-
-    existing_sessions = await chat_manager.list_sessions_fast()
-    existing_session_ids = {s["id"] for s in existing_sessions}
-
-    logger.info(
-        "Scanning for session-orphan facts (existing sessions: %d)",
-        len(existing_session_ids),
-    )
-
-    (
-        total_checked,
-        total_with_session,
-        orphaned_facts,
-        session_stats,
-    ) = await asyncio.to_thread(_scan_redis_for_session_orphans, kb.redis_client, existing_session_ids)
+    total_checked, total_with_session, orphaned_facts = await find_session_orphans(kb)
+    session_stats = dict(Counter(f["session_id"] for f in orphaned_facts))
 
     logger.info(
         "Session-orphan scan: checked %d facts, %d with session tracking, %d orphans found",
@@ -1055,39 +740,6 @@ async def find_session_orphan_facts(
     }
 
 
-async def _delete_orphan_facts(kb, orphaned_facts: list, preserve_important: bool) -> tuple:
-    """
-    Delete orphan facts with optional preservation (Issue #665: extracted helper).
-
-    Returns:
-        Tuple of (deleted_count, preserved_count, preserved_facts_list)
-    """
-    deleted_count = 0
-    preserved_count = 0
-    preserved_facts = []
-
-    for fact in orphaned_facts:
-        if preserve_important and (fact.get("important") or fact.get("preserve")):
-            preserved_count += 1
-            preserved_facts.append({"fact_id": fact["fact_id"], "reason": "marked as important/preserve"})
-            continue
-
-        try:
-            result = await kb.delete_fact(fact["fact_id"])
-            if result.get("status") == "success":
-                deleted_count += 1
-            else:
-                logger.warning(
-                    "Failed to delete fact %s: %s",
-                    fact["fact_id"],
-                    result.get("message"),
-                )
-        except Exception as e:
-            logger.error("Error deleting fact %s: %s", fact["fact_id"], e)
-
-    return deleted_count, preserved_count, preserved_facts
-
-
 @router.delete("/session-orphans", response_model=CleanupSessionOrphansResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -1097,24 +749,28 @@ async def _delete_orphan_facts(kb, orphaned_facts: list, preserve_important: boo
 async def cleanup_session_orphan_facts(
     admin_check: bool = Depends(check_admin_permission),
     req: Request = None,
-    dry_run: bool = Query(True, description="If True, only report without deleting"),
+    dry_run: bool = Query(True, description="If True, only report; if False, propose the removal"),
     preserve_important: bool = Query(True, description="Keep facts marked as important"),
+    current_user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
 ):
     """
-    Remove facts from deleted chat sessions.
+    Propose removing facts from deleted chat sessions.
 
     Issue #547: Cleans up orphaned KB data from deleted conversations.
-    Issue #665: Refactored to use extracted helper.
     Issue #744: Requires admin authentication.
 
     Args:
-        dry_run: If True, only report orphans without deleting (default: True)
+        dry_run: If True, only report orphans (default: True). If False, propose removing them: nothing is
+            deleted until a person approves it (#21383)
         preserve_important: If True, keep facts marked as important/preserve (default: True)
     """
-    orphans_response = await find_session_orphan_facts(req)
-    orphaned_facts = orphans_response.get("orphaned_facts", [])
+    kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
+    if kb is None:
+        raise HTTPException(status_code=500, detail="Knowledge base not initialized")
+    _, _, orphans = await find_session_orphans(kb)
 
-    if not orphaned_facts:
+    if not orphans and dry_run:
         return {
             "status": "success",
             "message": "No session-orphaned facts found",
@@ -1122,34 +778,22 @@ async def cleanup_session_orphan_facts(
             "preserved_count": 0,
         }
 
-    deleted_count = 0
-    preserved_count = 0
-    preserved_facts = []
-
+    proposal = {}
     if not dry_run:
-        logger.info(
-            "Cleaning up %d session-orphan facts (preserve_important=%s)",
-            len(orphaned_facts),
-            preserve_important,
-        )
-        kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
-        deleted_count, preserved_count, preserved_facts = await _delete_orphan_facts(
-            kb, orphaned_facts, preserve_important
-        )
-        logger.info(
-            "Session-orphan cleanup: deleted=%d, preserved=%d",
-            deleted_count,
-            preserved_count,
-        )
+        selector = maintenance_selector(SESSION_ORPHANS, preserve_important=preserve_important)
+        found = await session_entries(kb, orphans, preserve_important)
+        proposal = await request_maintenance_delete(kb, current_user, session, selector, found=found)
 
+    _, preserved = split_important(orphans, preserve_important)
     return {
         "status": "success",
         "dry_run": dry_run,
-        "orphaned_count": orphans_response.get("orphaned_count", 0),
-        "deleted_count": deleted_count,
-        "preserved_count": preserved_count,
-        "preserved_facts": preserved_facts[:20] if preserved_facts else None,
-        "session_breakdown": orphans_response.get("session_breakdown", {}),
+        "orphaned_count": len(orphans),
+        "deleted_count": 0,
+        "preserved_count": len(preserved),
+        "preserved_facts": preserved[:20] or None,
+        "session_breakdown": dict(Counter(f["session_id"] for f in orphans)),
+        **proposal,
     }
 
 
@@ -1516,22 +1160,20 @@ async def bulk_delete_facts(
     admin_check: bool = Depends(check_admin_permission),
     request: BulkDeleteRequest = None,
     req: Request = None,
+    current_user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
 ):
     """
-    Delete multiple facts at once.
+    Propose deleting multiple facts. Without ``confirm`` only count them; it never deletes (#21383).
 
     Issue #79: Bulk Operations - Bulk delete
     Issue #744: Requires admin authentication.
 
     Request body:
     - fact_ids: List of fact IDs to delete (max 500)
-    - confirm: Must be True to actually delete (default: False)
+    - confirm: True to file the proposal (default: False, a read-only preview)
 
-    Returns:
-    - success: Boolean status
-    - deleted: Number of facts deleted
-    - not_found: Number of facts not found
-    - errors: Any deletion errors
+    The same proposal as ``POST /facts/delete-selected``: a person approves it before anything is deleted.
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb is None:
@@ -1546,12 +1188,16 @@ async def bulk_delete_facts(
         request.confirm,
     )
 
-    result = await kb.bulk_delete(
-        fact_ids=request.fact_ids,
-        confirm=request.confirm,
-    )
+    if request.confirm:
+        return await request_selected_facts_delete(kb, current_user, session, request.fact_ids)
 
-    return result
+    return {
+        "status": "preview",
+        "deleted": 0,
+        "facts_selected": await selected_facts_count(kb, request.fact_ids),
+        "confirm_required": True,
+        "message": "Set confirm=true to propose the deletion; nothing is deleted until a human approves it",
+    }
 
 
 @router.post("/bulk/category", response_model=BulkCategoryUpdateResponse)
@@ -1607,6 +1253,8 @@ async def cleanup_knowledge_base(
     admin_check: bool = Depends(check_admin_permission),
     request: CleanupRequest = None,
     req: Request = None,
+    current_user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
 ):
     """
     Clean up the knowledge base.
@@ -1618,14 +1266,15 @@ async def cleanup_knowledge_base(
     - remove_empty: Remove facts with empty content (default: True)
     - remove_orphaned_tags: Remove tags with no facts (default: True)
     - fix_metadata: Fix malformed metadata JSON (default: True)
-    - dry_run: Only report issues without fixing (default: True)
+    - dry_run: Only report issues (default: True). False proposes the fixes: nothing changes until a person
+      approves it (#21383)
 
     Returns:
-    - success: Boolean status
+    - status: success, or pending_approval when a proposal was filed
     - dry_run: Whether this was a dry run
     - issues_found: Count of issues by type
     - issues_details: Details of issues (only in dry_run mode)
-    - fixes_applied: Count of fixes applied (only when not dry_run)
+    - approval_id: The pending approval (only when one was filed)
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb is None:
@@ -1639,14 +1288,17 @@ async def cleanup_knowledge_base(
         f"remove_empty={request.remove_empty}, remove_orphaned_tags={request.remove_orphaned_tags}"
     )
 
-    result = await kb.cleanup(
-        remove_empty=request.remove_empty,
-        remove_orphaned_tags=request.remove_orphaned_tags,
-        fix_metadata=request.fix_metadata,
-        dry_run=request.dry_run,
-    )
+    options = {
+        "remove_empty": request.remove_empty,
+        "remove_orphaned_tags": request.remove_orphaned_tags,
+        "fix_metadata": request.fix_metadata,
+    }
+    result = await kb.cleanup(**options, dry_run=True)
+    if request.dry_run or result.get("status") != "success":
+        return result
 
-    return result
+    proposal = await request_maintenance_delete(kb, current_user, session, maintenance_selector(CLEANUP, **options))
+    return {**result, "dry_run": False, "issues_details": None, **proposal}
 
 
 # ===== BACKUP AND RESTORE ENDPOINTS (Issue #419) =====
