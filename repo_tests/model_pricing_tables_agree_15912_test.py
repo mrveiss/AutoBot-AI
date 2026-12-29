@@ -43,13 +43,12 @@ has no way to discover, and inventing one would make it wrong in a quieter way.
 from __future__ import annotations
 
 import ast
-import subprocess
 from typing import Dict, List, Tuple
 
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import tracked_paths
 
 REPO_ROOT = repo_root()
 
@@ -103,15 +102,7 @@ Price = Tuple[float, float]
 
 
 def _tracked_python_files() -> List[str]:
-    completed = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
-        ["git", "ls-files", "*.py"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    )
-    return [n for n in completed.stdout.split("\n") if n and not n.startswith(".worktrees/")]
+    return tracked_paths(REPO_ROOT, "*.py", exclude=[".worktrees"])
 
 
 def _divisor(name: str) -> float:

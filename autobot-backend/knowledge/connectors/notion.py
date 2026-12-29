@@ -28,7 +28,6 @@ from autobot_shared.content_digest import content_digest
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.notion_utils import extract_title as _extract_title
-from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 from knowledge.connectors.base import VENDOR_API_EGRESS, AbstractConnector
 from knowledge.connectors.models import (
@@ -108,9 +107,10 @@ class NotionConnector(AbstractConnector):
 
         page_body = page_result.get("body", {})
         blocks_result = await self._notion_request("GET", "/blocks/%s/children?page_size=100" % source_id)
-        blocks = []
-        if blocks_result.get("status_code") == 200:
-            blocks = blocks_result.get("body", {}).get("results", [])
+        if blocks_result.get("status_code") != 200:  # the title alone would replace the page's text (#24189)
+            self.logger.error("Failed to read Notion page %s: HTTP %s", source_id, blocks_result.get("status_code"))
+            return None
+        blocks = blocks_result.get("body", {}).get("results", [])
 
         text = _blocks_to_text(blocks)
         title = _extract_title(page_body)
@@ -122,6 +122,9 @@ class NotionConnector(AbstractConnector):
             content_hash = content_digest(text)
             await self._store_hash(source_id, content_hash)
 
+        if last_edited := page_body.get("last_edited_time", ""):
+            await self._store_ts(source_id, last_edited)
+
         return ContentResult(
             source_id=source_id,
             content=text,
@@ -130,7 +133,7 @@ class NotionConnector(AbstractConnector):
                 "notion_page_id": source_id,
                 "notion_page_url": page_body.get("url", ""),
                 "notion_title": title,
-                "last_edited_time": page_body.get("last_edited_time", ""),
+                "last_edited_time": last_edited,
                 "connector_id": self.config.connector_id,
             },
         )
@@ -197,47 +200,20 @@ class NotionConnector(AbstractConnector):
                 change_type="added",
                 timestamp=now_utc(),
                 details={"last_edited_time": last_edited},
+                version=last_edited,
             )
 
-        stored_ts = await self._load_timestamp(page_id)
+        stored_ts = await self._load_ts(page_id)
         if stored_ts is None or last_edited > stored_ts:
             change_type = "added" if stored_ts is None else "modified"
-            await self._store_timestamp(page_id, last_edited)
             return ChangeInfo(
                 source_id=page_id,
                 change_type=change_type,
                 timestamp=now_utc(),
                 details={"last_edited_time": last_edited},
+                version=last_edited,
             )
         return None
-
-    async def _load_timestamp(self, page_id: str) -> str | None:
-        """Load last-known edited timestamp from Redis."""
-        try:
-            from autobot_shared.redis_client import get_redis_client
-
-            redis = get_redis_client(database="knowledge")
-            key = "%sts:%s" % (_REDIS_HASH_KEY_PREFIX, page_id)
-            value = redis.get(key)
-            if hasattr(value, "__await__"):
-                value = await value
-            return decode_redis_value(value)
-        except Exception as exc:
-            self.logger.warning("Redis load_timestamp failed for %s: %s", page_id, exc)
-            return None
-
-    async def _store_timestamp(self, page_id: str, timestamp: str) -> None:
-        """Persist last-edited timestamp for *page_id* in Redis."""
-        try:
-            from autobot_shared.redis_client import get_redis_client
-
-            redis = get_redis_client(database="knowledge")
-            key = "%sts:%s" % (_REDIS_HASH_KEY_PREFIX, page_id)
-            result = redis.set(key, timestamp)
-            if hasattr(result, "__await__"):
-                await result
-        except Exception as exc:
-            self.logger.warning("Redis store_timestamp failed for %s: %s", page_id, exc)
 
     async def _store_hash(self, page_id: str, content_hash: str) -> None:
         """Persist content hash for *page_id* in Redis."""

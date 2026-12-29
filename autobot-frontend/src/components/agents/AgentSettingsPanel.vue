@@ -196,7 +196,7 @@ onMounted(() => {
       <!-- Settings Grid -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <!-- Concurrency Section -->
-        <div class="bg-card border border-default rounded-lg p-5">
+        <div class="bg-autobot-bg-elevated border border-autobot-border rounded-lg p-5">
           <h3 class="text-sm font-semibold text-primary flex items-center gap-2 mb-4">
             <svg class="w-4 h-4 text-secondary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
@@ -212,7 +212,7 @@ onMounted(() => {
               type="number"
               min="1"
               max="20"
-              class="w-full rounded border border-default bg-card px-3 py-2 text-sm text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
+              class="w-full rounded border border-autobot-border bg-autobot-bg-input px-3 py-2 text-sm text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
               @input="markChanged"
             />
             <p class="text-xs text-autobot-text-tertiary mt-1">{{ t('agent.settings.concurrency.maxAgentsHint') }}</p>
@@ -220,7 +220,7 @@ onMounted(() => {
         </div>
 
         <!-- Timeouts Section -->
-        <div class="bg-card border border-default rounded-lg p-5">
+        <div class="bg-autobot-bg-elevated border border-autobot-border rounded-lg p-5">
           <h3 class="text-sm font-semibold text-primary flex items-center gap-2 mb-4">
             <svg class="w-4 h-4 text-secondary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -238,7 +238,7 @@ onMounted(() => {
                 min="30"
                 max="3600"
                 step="30"
-                class="flex-1 rounded border border-default bg-card px-3 py-2 text-sm text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
+                class="flex-1 rounded border border-autobot-border bg-autobot-bg-input px-3 py-2 text-sm text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
                 @input="markChanged"
               />
               <span class="text-xs text-autobot-text-tertiary shrink-0">{{ t('agent.settings.timeouts.seconds') }}</span>
@@ -248,7 +248,7 @@ onMounted(() => {
         </div>
 
         <!-- Memory Section -->
-        <div class="bg-card border border-default rounded-lg p-5">
+        <div class="bg-autobot-bg-elevated border border-autobot-border rounded-lg p-5">
           <h3 class="text-sm font-semibold text-primary flex items-center gap-2 mb-4">
             <svg class="w-4 h-4 text-secondary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" />
@@ -265,7 +265,7 @@ onMounted(() => {
         </div>
 
         <!-- Logging Section -->
-        <div class="bg-card border border-default rounded-lg p-5">
+        <div class="bg-autobot-bg-elevated border border-autobot-border rounded-lg p-5">
           <h3 class="text-sm font-semibold text-primary flex items-center gap-2 mb-4">
             <svg class="w-4 h-4 text-secondary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -278,7 +278,7 @@ onMounted(() => {
             </label>
             <select
               v-model="settings.logging.level"
-              class="w-full rounded border border-default bg-card px-3 py-2 text-sm text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
+              class="w-full rounded border border-autobot-border bg-autobot-bg-input px-3 py-2 text-sm text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
               @change="markChanged"
             >
               <option v-for="level in logLevels" :key="level.value" :value="level.value">
@@ -290,7 +290,7 @@ onMounted(() => {
         </div>
 
         <!-- Retry Section -->
-        <div class="bg-card border border-default rounded-lg p-5">
+        <div class="bg-autobot-bg-elevated border border-autobot-border rounded-lg p-5">
           <h3 class="text-sm font-semibold text-primary flex items-center gap-2 mb-4">
             <svg class="w-4 h-4 text-secondary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -307,7 +307,7 @@ onMounted(() => {
                 type="number"
                 min="0"
                 max="10"
-                class="w-full rounded border border-default bg-card px-3 py-2 text-sm text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
+                class="w-full rounded border border-autobot-border bg-autobot-bg-input px-3 py-2 text-sm text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
                 @input="markChanged"
               />
               <p class="text-xs text-autobot-text-tertiary mt-1">{{ t('agent.settings.retry.attemptsHint') }}</p>
@@ -323,7 +323,7 @@ onMounted(() => {
                   min="100"
                   max="30000"
                   step="100"
-                  class="flex-1 rounded border border-default bg-card px-3 py-2 text-sm text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
+                  class="flex-1 rounded border border-autobot-border bg-autobot-bg-input px-3 py-2 text-sm text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
                   @input="markChanged"
                 />
                 <span class="text-xs text-autobot-text-tertiary shrink-0">ms</span>
@@ -334,7 +334,7 @@ onMounted(() => {
         </div>
 
         <!-- Execution Section -->
-        <div class="bg-card border border-default rounded-lg p-5">
+        <div class="bg-autobot-bg-elevated border border-autobot-border rounded-lg p-5">
           <h3 class="text-sm font-semibold text-primary flex items-center gap-2 mb-4">
             <svg class="w-4 h-4 text-secondary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
@@ -361,10 +361,10 @@ onMounted(() => {
       </div>
 
       <!-- Actions Bar -->
-      <div class="flex items-center justify-between pt-4 border-t border-default">
+      <div class="flex items-center justify-between pt-4 border-t border-autobot-border">
         <button
           type="button"
-          class="px-4 py-2 text-sm font-medium text-secondary border border-default rounded hover:bg-autobot-bg-hover transition-colors"
+          class="px-4 py-2 text-sm font-medium text-secondary border border-autobot-border rounded hover:bg-autobot-bg-hover transition-colors"
           @click="resetToDefaults"
         >
           {{ t('agent.settings.resetDefaults') }}
