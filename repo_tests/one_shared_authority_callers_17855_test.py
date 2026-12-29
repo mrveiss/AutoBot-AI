@@ -303,12 +303,11 @@ _CONFIG_ROOTS = ("config.", "ssot_config.")
 _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 #: file -> comparisons left in place. Shrink-only: convert one, then lower its number. The first three stay
-#: (docs/developer/ARCHITECTURE_EXCEPTIONS.md); the last four wait for the open branches that change them.
+#: (docs/developer/ARCHITECTURE_EXCEPTIONS.md); the last three wait for the open branches that change them.
 _INLINE_FLAG_PARSERS: dict[str, int] = {
     "autobot-slm-backend/venv_provenance.py": 1,
     "autobot_shared/chat_model_context.py": 1,
     "autobot_shared/paths.py": 1,
-    "autobot-backend/config/validation.py": 2,
     "autobot-backend/content_reach/_url_guard.py": 1,
     "autobot-backend/services/mcp_bridge_workers/worker_entrypoint.py": 1,
     "autobot-backend/services/run_jwt.py": 2,

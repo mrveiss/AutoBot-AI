@@ -17,7 +17,9 @@ from fastapi.testclient import TestClient
 
 import config
 from agents.web_researcher import WebResearcher
+from api.schemas_web_research import WebResearchSettings
 from api.web_research_settings import SAVED_NOT_APPLIED, router
+from auth_middleware import check_admin_permission, get_current_user
 from services import web_research_config
 from services.config_service import ConfigService
 from services.web_research_config_test import FakeConfigManager
@@ -119,3 +121,35 @@ def test_enable_saved_but_not_applied_live_says_so(manager):
     assert response.json()["status"] == SAVED_NOT_APPLIED
     assert response.json()["enabled"] is False
     assert manager.data["web_research"]["enabled"] is True
+
+
+def _other_value(value):
+    """A valid value that is not *value*, by its type, so a new schema field is covered."""
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, int):
+        return value + 1
+    if isinstance(value, float):
+        return round(value + 0.1, 2)
+    return "advanced" if value != "advanced" else "api_based"
+
+
+@pytest.mark.parametrize("field", sorted(WebResearchSettings.model_fields))
+def test_every_exposed_setting_round_trips_into_the_researchers_config(manager, field):
+    client = _client(researcher=None)
+    changed = _other_value(client.get("/api/web-research/settings").json()["settings"][field])
+    assert client.put("/api/web-research/settings", json={field: changed}).status_code == 200
+    assert client.get("/api/web-research/settings").json()["settings"][field] == changed
+    stored_key = web_research_config._config_key(field)
+    assert web_research_config.researcher_config(manager)[stored_key] == changed
+
+
+def test_the_test_route_runs_a_connection_test():
+    research = AsyncMock(return_value={"status": "success"})
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    app.state.web_researcher = MagicMock(conduct_research=research)
+    app.dependency_overrides[check_admin_permission] = lambda: True
+    app.dependency_overrides[get_current_user] = lambda: {"user_id": "u-1", "role": "admin"}
+    assert TestClient(app).post("/api/web-research/test").status_code == 200
+    assert research.await_args.kwargs["connection_test"] is True

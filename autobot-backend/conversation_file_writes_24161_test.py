@@ -17,6 +17,7 @@ import pytest_asyncio
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 import conversation_file_manager
+import conversation_file_quota
 import conversation_file_route_api as route_api
 import conversation_file_transfer
 from autobot_shared.generated_file_output import fit_filename, write_atomically
@@ -242,6 +243,21 @@ async def test_a_second_cancel_does_not_interrupt_the_clean_up(manager, tmp_path
     with pytest.raises(asyncio.CancelledError):
         await work
     assert _stored(tmp_path) == held
+
+
+@pytest.mark.asyncio
+async def test_a_clean_up_that_runs_out_of_time_keeps_the_first_error(tmp_path, monkeypatch):
+    class _Stuck:
+        async def rollback(self):
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(conversation_file_quota.TimingConstants, "SHORT_TIMEOUT", 0.01)
+    with pytest.raises(conversation_file_quota.UploadRefused):
+        try:
+            raise conversation_file_quota.UploadRefused("full", "full")
+        except conversation_file_quota.UploadRefused:
+            await conversation_file_quota.abandon(_Stuck(), tmp_path / "gone.txt")
+            raise
 
 
 @pytest.mark.asyncio

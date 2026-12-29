@@ -64,7 +64,7 @@ function getApproval(experimentId: string) {
       </div>
 
       <p class="mb-2 text-sm text-autobot-text-secondary">
-        {{ exp.hypothesis || 'No hypothesis' }}
+        {{ exp.hypothesis || $t('autoResearch.noHypothesis') }}
       </p>
 
       <div v-if="exp.result" class="flex gap-4 text-xs text-autobot-text-muted">

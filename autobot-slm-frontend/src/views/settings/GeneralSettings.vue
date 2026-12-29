@@ -500,7 +500,7 @@ onMounted(() => {
               : 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'"
             class="px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap"
           >
-            {{ wizardStatus.completed ? $t('settings.generalSettings.completed') : `In Progress: ${wizardStatus.current_step}` }}
+            {{ wizardStatus.completed ? $t('settings.generalSettings.completed') : $t('settings.generalSettings.inProgress', { step: wizardStatus.current_step }) }}
           </span>
         </div>
 

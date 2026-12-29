@@ -124,6 +124,7 @@ REACH_ROOTS = {
     ),
     "repo_tests/concept_forks_17856_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "repo_tests/config_manager_dotted_get_23767_test.py": ("autobot-backend",),
+    "repo_tests/config_writers_gate_23908_test.py": ("autobot-backend",),
     "repo_tests/conftest_stubset_primitives_13596_test.py": (
         "autobot-backend",
         "autobot-infrastructure",

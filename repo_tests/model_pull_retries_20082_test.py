@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import yaml
 from repo_tests._paths import repo_root
+from repo_tests.backend_role_tasks import provision_tasks
 
 _ANSIBLE = repo_root() / "autobot-slm-backend" / "ansible"
 _ROLE = _ANSIBLE / "roles" / "llm"
@@ -52,10 +53,6 @@ def test_contrast_a_pull_without_retries_is_seen() -> None:
     assert not _retries({"ansible.builtin.command": {"cmd": "ollama pull x"}})
 
 
-def _backend_tasks() -> list[dict]:
-    return list(_walk(yaml.safe_load((_BACKEND / "tasks" / "main.yml").read_text(encoding="utf-8"))))
-
-
 def _walk(tasks: list | None):
     for task in tasks or []:
         yield task
@@ -64,7 +61,7 @@ def _walk(tasks: list | None):
 
 
 def test_the_gpu_torch_install_retries_then_stops_its_host_with_the_reason() -> None:
-    tasks = _backend_tasks()
+    tasks = provision_tasks()
     install = next(t for t in tasks if t.get("register") == "_gpu_torch_install")
     assert _retries(install) and install["ignore_errors"] is True, "the reason is given by the task that stops the host"
     defaults = yaml.safe_load((_BACKEND / "defaults" / "main.yml").read_text(encoding="utf-8"))
@@ -73,7 +70,9 @@ def test_the_gpu_torch_install_retries_then_stops_its_host_with_the_reason() -> 
     assert "df -h" in str(disk) and disk["failed_when"] is False
     message = stop["ansible.builtin.fail"]["msg"]
     assert "CUDA torch" in message and "_gpu_torch_disk" in message
-    assert disk["when"] == stop["when"] == "_gpu_torch_install is failed"
+    assert disk["when"] == stop["when"] == "_gpu_torch_forced is failed or _gpu_torch_install is failed"
+    forced = next(t for t in tasks if t.get("register") == "_gpu_torch_forced")
+    assert _retries(forced) and forced["ignore_errors"] is True
 
 
 def _runs_whole_backend_role(play: dict) -> bool:

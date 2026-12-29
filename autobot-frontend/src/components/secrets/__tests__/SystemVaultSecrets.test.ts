@@ -51,6 +51,23 @@ describe('SystemVaultSecrets (#17099)', () => {
     expect(wrapper.find('input').exists()).toBe(false)
   })
 
+  it('takes focus once when a link opened it, and not again on a reload (#21909)', async () => {
+    const wrapper = mount(SystemVaultSecrets, {
+      props: { vault: null as { available: boolean; secrets: (typeof entry)[] } | null, focused: true },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await wrapper.setProps({ vault: { available: true, secrets: [entry] } })
+    await flushPromises()
+    const card = wrapper.find('[data-testid="system-vault"]').element as HTMLElement
+    expect(document.activeElement).toBe(card)
+    card.blur()
+    await wrapper.setProps({ vault: { available: true, secrets: [] } })
+    await flushPromises()
+    expect(document.activeElement).not.toBe(card)
+    wrapper.unmount()
+  })
+
   it('says so when the vault is unavailable instead of omitting the section', () => {
     const wrapper = mountList({ available: false, secrets: [] })
     expect(wrapper.text()).toContain('system vault is unavailable')

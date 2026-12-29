@@ -437,12 +437,12 @@ onMounted(async () => {
 
 .health-status-badge.healthy {
   background: var(--color-success-bg);
-  color: var(--color-success-dark);
+  color: var(--ok-fg);
 }
 
 .health-status-badge.warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
 }
 
 .health-status-badge.degraded {
@@ -652,7 +652,7 @@ onMounted(async () => {
 }
 
 .issue-count.warning {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 /* Recommendations (expandable details) */
@@ -667,7 +667,7 @@ onMounted(async () => {
 .recommendations > summary {
   font-size: var(--text-sm);
   font-weight: 600;
-  color: var(--color-info-dark);
+  color: var(--info-fg);
   cursor: pointer;
   list-style: none;
 }
@@ -694,7 +694,7 @@ onMounted(async () => {
   align-items: flex-start;
   gap: var(--spacing-2);
   font-size: var(--text-sm);
-  color: var(--color-info-dark);
+  color: var(--info-fg);
 }
 
 .recommendation-list li .icon {
@@ -723,7 +723,7 @@ onMounted(async () => {
 }
 
 .notice-icon {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-size: var(--text-xl);
   flex-shrink: 0;
 }
@@ -731,13 +731,13 @@ onMounted(async () => {
 .notice-content h4 {
   font-size: var(--text-sm);
   font-weight: 600;
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
   margin: var(--spacing-0) var(--spacing-0) var(--spacing-2) var(--spacing-0);
 }
 
 .notice-content p {
   font-size: var(--text-sm);
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
   margin: var(--spacing-0) var(--spacing-0) var(--spacing-2) var(--spacing-0);
 }
 
@@ -746,7 +746,7 @@ onMounted(async () => {
   align-items: center;
   gap: var(--spacing-2);
   font-size: var(--text-xs);
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
 }
 
 /* RAG Badges */
@@ -768,7 +768,7 @@ onMounted(async () => {
 
 .rag-badge.available {
   background: var(--color-success-bg);
-  color: var(--color-success-dark);
+  color: var(--ok-fg);
 }
 
 .rag-badge.unavailable {

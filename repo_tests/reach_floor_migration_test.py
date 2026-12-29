@@ -206,7 +206,7 @@ def test_the_detector_catches_a_planted_floor() -> None:
     """The planted positive #15928 asks this guard to prove.
 
     Assembled at runtime so this file does not trip its own sweep -- the exact
-    trap `enum_union_guard_test.py`'s `_banned_shape` helper exists to avoid.
+    trap `severity_vocabulary_guard_test.py`'s `_banned_shape` helper exists to avoid.
     """
     name = "_MIN_" + "PLANTED_FLOOR"
     planted = f'{name} = 500\n\ndef _scan():\n    return tracked_paths(".", "*.py")\n'
