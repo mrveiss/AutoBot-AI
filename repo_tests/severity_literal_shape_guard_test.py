@@ -52,16 +52,14 @@ import ast
 import collections
 import functools
 import re
-import subprocess  # nosec B404  # fixed argv, no shell, no caller input
 from pathlib import Path
 
 import pytest
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
 from autobot_shared.status_enums import Severity
 from tools.lint import _parse_cache as parse_cache
-from tools.lint._scan_helpers import TRACKED_PY_FLOOR
+from tools.lint._scan_helpers import TRACKED_PY_FLOOR, tracked_paths
 
 REPO_ROOT = repo_root()
 
@@ -115,15 +113,7 @@ def _tracked_python_files() -> tuple[str, ...]:
     The environment is scrubbed because an inherited ``GIT_DIR`` makes
     ``ls-files`` answer for a different checkout entirely (#15490).
     """
-    out = subprocess.run(  # nosec B603  # fixed argv, no shell
-        ["git", "ls-files", "*.py"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    )
-    return tuple(line for line in out.stdout.splitlines() if line and not line.startswith(".worktrees/"))
+    return tuple(tracked_paths(REPO_ROOT, "*.py", exclude=[".worktrees"]))
 
 
 @functools.lru_cache(maxsize=1)
