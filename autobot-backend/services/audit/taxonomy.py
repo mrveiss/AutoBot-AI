@@ -85,6 +85,8 @@ class AuditAction(str, Enum):
     KNOWLEDGE_COLLECTION_BULK_DELETE = "knowledge.collection.bulk_delete"  # #21383: a collection's facts deleted
     KNOWLEDGE_COLLECTION_BULK_DELETE_REFRESH = "knowledge.collection.bulk_delete.refresh"  # #21383: plan re-proposed
     KNOWLEDGE_CATEGORY_STALE_IDS_DROP = "knowledge.category_stale_ids.drop"  # #22223: stale category ids dropped
+    KNOWLEDGE_STORED_KEY_REMOVAL_PROPOSED = "knowledge.key_removal_proposed"  # #24170: removal of stored private keys
+    KNOWLEDGE_STORED_KEY_REMOVAL = "knowledge.key_removal"  # #24170: what a person decided, and its outcome
     API_KEY_CREATE = "api_key.create"  # pragma: allowlist secret -- an action name, not a key
     API_KEY_REVOKE = "api_key.revoke"  # pragma: allowlist secret -- an action name, not a key
     USER_CREATE = "user.create"

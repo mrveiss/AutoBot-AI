@@ -138,7 +138,6 @@ pipeline-scripts/security_scan_gate_test.py: import subprocess  # nosec B404
 pipeline-scripts/security_scan_gate_test.py: subprocess.run(  # nosec B603
 pipeline-scripts/security_scan_gate_test.py: subprocess.run(  # nosec B603
 repo_tests/ansible_keeps_redis_address_in_use_24030_test.py: done = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=180, check=False)  # nosec B603
-repo_tests/audio_extension_allowlist_test.py: result = subprocess.run(  # nosec B603 B607
 repo_tests/autobot_shared_symlink_relative_13539_test.py: env = jinja2.Environment()  # nosec B701
 repo_tests/backend_bind_vs_advertised_host_test.py: @pytest.mark.parametrize("inventory_host", ["0.0.0.0", "::", "[::]", " ", ""])  # nosec B104
 repo_tests/backend_bind_vs_advertised_host_test.py: _BIND_ALL_SPELLINGS = [  # nosec B104
@@ -167,9 +166,6 @@ repo_tests/hook_pinned_node_22937_test.py: done = subprocess.run(["bash", "-c", 
 repo_tests/hook_pinned_node_22937_test.py: return subprocess.run(  # nosec B603 B607
 repo_tests/hook_pinned_node_22937_test.py: waiting = subprocess.Popen(  # nosec B603 B607
 repo_tests/hook_pinned_python_22937_test.py: return subprocess.run(  # nosec B603 B607
-repo_tests/infra_libs_test_wiring_guard_15051_test.py: listed = subprocess.run(  # nosec B603
-repo_tests/marker_suite_root_coverage_test.py: import subprocess  # nosec B404
-repo_tests/marker_suite_root_coverage_test.py: listed = subprocess.run(  # nosec B603
 repo_tests/one_git_enumeration_15926_test.py: subprocess.run(["git", "-C", str(other), "add", "decoy.py"], check=True, env=env)  # nosec B603 B607
 repo_tests/one_git_enumeration_15926_test.py: subprocess.run(["git", "-C", str(other), "init", "-q"], check=True, env=env)  # nosec B603 B607
 repo_tests/one_git_enumeration_15926_test.py: subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=env)  # nosec B603 B607
@@ -178,7 +174,6 @@ repo_tests/prepush_wiring_18808_test.py: import subprocess  # noqa: PLC0415  # n
 repo_tests/prepush_wiring_18808_test.py: subprocess.run(  # nosec B603
 repo_tests/release_promotion_base_19466_test.py: proc = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)  # nosec B603
 repo_tests/remove_role_rejects_hostile_dir_22030_test.py: proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=180, check=False)  # nosec B603
-repo_tests/store_authority_test.py: result = subprocess.run(  # nosec B603 B607
 repo_tests/tooling_root_and_exclusions_18954_test.py: subprocess.run(["git", *argv], cwd=root, check=True, env=isolated_git_env())  # nosec B603 B607
 repo_tests/trailer_gate_range_22001_test.py: return subprocess.run(["bash", str(SCRIPT)], cwd=clone, env=full, capture_output=True, text=True)  # nosec B603 B607
 repo_tests/uncollected_class_model_test.py: result = subprocess.run(  # nosec B603
