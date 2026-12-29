@@ -62,7 +62,6 @@ autobot-backend/llc/scheduler/replay_recording.py: output_dir: str = cfg.get("ou
 autobot-backend/llm_shared/tests/test_provider_token_refresh.py: client_secret_setting="AUTOBOT_LLM_OAUTH_OPENAI_CLIENT_SECRET",  # nosec B106  # pragma: allowlist secret
 autobot-backend/media/audio/worker_watermark_23316_test.py: env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)  # nosec B701
 autobot-backend/memory/storage/general_storage.py: f"DEFAULT '{LEGACY_UNSCOPED_OWNER}'"  # nosec B608
-autobot-backend/migrations/versions/20261225_139_approvals_pending_secret_duplicate_and_category_unique.py: f"SELECT count(*), max(created_at) FROM (SELECT created_at, row_number() "  # nosec B608
 autobot-backend/security/prompt_injection_detector_strict_mode_test.py: result = subprocess.run(  # nosec B603 B607
 autobot-backend/services/autoresearch/archive.py: return random.choice(candidates)  # nosec B311
 autobot-backend/services/autoresearch/archive.py: return random.choices(candidates, weights=weights, k=1)[0]  # nosec B311

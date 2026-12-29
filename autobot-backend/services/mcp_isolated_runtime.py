@@ -41,7 +41,6 @@ _CALL_CONTEXT_TIMEOUT_S = env_float_clamped("AUTOBOT_MCP_CALL_CONTEXT_TIMEOUT_S"
 # Faults further apart than this do not add up, and a bridge turned off for too many of them is tried again.
 _FAULT_WINDOW_S = env_float_clamped("AUTOBOT_MCP_ISOLATED_FAULT_WINDOW_S", 600.0, min_v=1.0, max_v=86400.0)
 _WORKER_SCRIPT = str(Path(__file__).parent / "mcp_bridge_workers" / "worker_entrypoint.py")
-_BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 _WORKER_ENV_ALLOW = frozenset(
     {
@@ -98,16 +97,14 @@ class _OutOfStep(ValueError):
 
 def _resolved_paths_env(inherited_pythonpath: str) -> Dict[str, str]:
     """The roots this process resolved, so a worker excludes and imports what this process does (#22474)."""
-    root = ssot_project_root()
+    root = ssot_project_root()  # project_root(), with the shared fallback
     return {
         "AUTOBOT_PROJECT_ROOT": str(root),
         "AUTOBOT_BASE_DIR": str(config.base_dir),
         "AUTOBOT_DATA_DIR": str(config.path.data_path),
         "AUTOBOT_WORKSPACES_DIR": config.path.workspaces_dir,  # where the worker may write; empty stays empty
         "TMPDIR": tempfile.gettempdir(),  # this process may have found it another way than by TMPDIR
-        "PYTHONPATH": os.pathsep.join(
-            filter(None, [str(_BACKEND_ROOT), str(_BACKEND_ROOT.parent), inherited_pythonpath])
-        ),
+        "PYTHONPATH": os.pathsep.join(filter(None, [str(root / "autobot-backend"), str(root), inherited_pythonpath])),
     }
 
 
@@ -281,6 +278,8 @@ class IsolatedBridgeClient:
         resp = json.loads(raw.decode("utf-8"))
         if not isinstance(resp, dict) or resp.get("id") != req_id:
             raise _OutOfStep("bridge " + self._bridge + " answered another request")
+        if "result" not in resp and "error" not in resp:
+            raise _OutOfStep("bridge " + self._bridge + " answered with neither a result nor an error")
         return resp
 
     async def _drain_and_read(self) -> bytes:

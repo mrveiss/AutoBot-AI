@@ -23,6 +23,7 @@ import pathlib
 import re
 
 from autobot_shared.paths import project_root
+from autobot_shared.testfile_names import is_test_filename
 
 
 def bridge_dir() -> pathlib.Path:
@@ -102,7 +103,7 @@ def all_declared_tools(base: pathlib.Path | None = None) -> dict[str, set[str]]:
 def external_server_tools(base: pathlib.Path | None = None) -> set[str]:
     """Tool names the external MCP server (``mcp_server/``) offers, across all its modules."""
     directory = base or project_root() / "autobot-backend" / "mcp_server"
-    sources = (p for p in directory.glob("*.py") if not p.stem.endswith("_test"))
+    sources = (p for p in directory.glob("*.py") if not is_test_filename(p.name))
     return {name for p in sources for name in _SERVER_TOOL.findall(p.read_text(encoding="utf-8"))}
 
 

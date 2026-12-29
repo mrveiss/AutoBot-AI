@@ -151,8 +151,20 @@ async def replace_file(path: str, content: str) -> None:
     await run_in_file_executor(_replace_file, path, content)
 
 
+def _decoded(path: str, raw: bytes) -> dict:
+    """What the batch answers for the bytes read from *path*, and how many they were."""
+    try:
+        content = io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8").read()  # newlines as a text read gives them
+    except UnicodeDecodeError:
+        return {"error": {"path": path, "error": "Not a UTF-8 text file"}, "read": len(raw)}
+    return {"result": {"path": path, "content": content, "size_bytes": len(raw)}, "read": len(raw)}
+
+
 async def _read_one(path: str, validate: Callable[[str], str], max_bytes: int, left: int) -> dict:
-    """One file of a batch: ``{"result": ...}`` or ``{"error": ...}``; *left* is what the batch may still read."""
+    """One file of a batch: ``{"result": ...}`` or ``{"error": ...}``, with ``read`` when bytes were read.
+
+    *left* is what the batch may still read.
+    """
     try:
         safe_path = validate(path)
     except HTTPException:
@@ -171,10 +183,7 @@ async def _read_one(path: str, validate: Callable[[str], str], max_bytes: int, l
             return over
         async with aiofiles.open(safe_path, "rb") as f:
             raw = await f.read(left + 1)  # no more than is left, and one byte to see that the file has grown
-        if len(raw) > left:
-            return over
-        content = io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8").read()  # newlines as a text read gives them
-        return {"result": {"path": path, "content": content, "size_bytes": len(raw)}}
+        return {**over, "read": len(raw)} if len(raw) > left else _decoded(path, raw)
     except OSError:
         return {"error": {"path": path, "error": "Failed to read file"}}
     except Exception:
@@ -188,8 +197,8 @@ async def read_batch(paths: List[str], validate: Callable[[str], str], max_bytes
     left = max_bytes
     for path in paths:
         item = await _read_one(path, validate, max_bytes, left)
+        left = max(0, left - item.get("read", 0))  # a file that was read counts, whatever came of it
         if "result" in item:
-            left -= item["result"]["size_bytes"]
             results.append(item["result"])
         else:
             errors.append(item["error"])

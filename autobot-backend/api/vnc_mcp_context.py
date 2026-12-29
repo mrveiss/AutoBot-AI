@@ -60,10 +60,10 @@ async def playwright_state() -> Dict[str, Any]:
             if response.status != 200:
                 return {}
             data = await response.json()
+        return {"healthy": data.get("status") == "healthy", "browser_connected": data.get("browser_connected", False)}
     except Exception as exc:  # noqa: BLE001 - reported in the answer, never left out
         logger.warning("Failed to get Playwright state: %s", describe_failure(exc))
         return {"error": f"browser state {_UNREAD}"}
-    return {"healthy": data.get("status") == "healthy", "browser_connected": data.get("browser_connected", False)}
 
 
 async def browser_vnc_state() -> Dict[str, Any]:

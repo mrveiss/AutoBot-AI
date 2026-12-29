@@ -12,6 +12,7 @@ the one bridge tool it was minted for.
 from __future__ import annotations
 
 import asyncio
+import json
 from json import JSONDecodeError
 from typing import Any, Awaitable, Callable, Dict, Optional
 
@@ -29,6 +30,7 @@ from services.mcp_tool_routes import (
     ADMIN_GATED_BRIDGES,
     WRITE_REFUSAL,
     closed_to_chat,
+    invalid_arguments_text,
     run_agent_id,
     run_task_id,
     tool_endpoint,
@@ -153,10 +155,24 @@ def bridge_call_failure(bridge: str, exc: BaseException) -> dict:
     return {**failed, "result": f"{message}; the call may have run", "may_have_run": True}
 
 
+def _refused_arguments(tool: str, body: str) -> str:
+    """The fields a 422 *body* names, as a worker words them; empty when the body cannot be read."""
+    try:
+        locations = [error["loc"][1:] for error in json.loads(body)["detail"]]  # the first part says "body"
+    except (ValueError, KeyError, TypeError):
+        return ""
+    return f": {invalid_arguments_text(tool, locations)}" if locations else ""
+
+
 def bridge_refusal(bridge: str, tool: str, status_code: int, body: str) -> dict:
-    """The dispatch result of a bridge that answered with an error: its status; the body is only logged."""
+    """The dispatch result of a bridge that answered with an error: its status, and for a 422 the refused fields.
+
+    The body is only logged.
+    """
     logger.error("MCPDispatcher: bridge %s returned %s for tool %s: %s", bridge, status_code, tool, body[:200])
     fixed = f": {WRITE_REFUSAL}" if WRITE_REFUSAL in body else ""  # the one fixed text passed on
+    if status_code == status.HTTP_422_UNPROCESSABLE_CONTENT:
+        fixed = _refused_arguments(tool, body) or fixed
     return {"success": False, "result": f"Bridge {bridge} returned {status_code}{fixed}", "bridge": bridge}
 
 

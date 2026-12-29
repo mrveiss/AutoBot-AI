@@ -13,28 +13,8 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from api import browser_mcp as browser
+from autobot_shared.tool_catalogue import BROWSER_RATE_LIMITED_TOOLS
 from services.worker_call_context import RATE_SLOT_KEY, declare_call_context
-
-#: Every tool whose handler takes a slot.
-RATE_LIMITED_TOOLS = (
-    "browser_state",
-    "click",
-    "click_index",
-    "evaluate",
-    "fill",
-    "fill_index",
-    "get_attribute",
-    "get_text",
-    "hover",
-    "hover_index",
-    "intercept_api",
-    "navigate",
-    "page_snapshot",
-    "screenshot",
-    "select",
-    "select_index",
-    "wait_for_selector",
-)
 
 
 async def _take_slot(_arguments: Dict[str, Any]) -> Dict[str, Any]:
@@ -42,5 +22,5 @@ async def _take_slot(_arguments: Dict[str, Any]) -> Dict[str, Any]:
     return {RATE_SLOT_KEY: await browser._rate_limiter.acquire_window(browser._RATE_LIMIT_KEY, limit, window)}
 
 
-for _tool in RATE_LIMITED_TOOLS:
+for _tool in BROWSER_RATE_LIMITED_TOOLS:
     declare_call_context("browser_mcp", _tool, _take_slot)

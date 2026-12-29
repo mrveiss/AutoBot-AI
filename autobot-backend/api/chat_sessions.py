@@ -825,6 +825,9 @@ def _validate_delete_session_params(session_id: str, file_action: str, file_opti
         except json.JSONDecodeError:
             ValidationError = get_exceptions_lazy()[3]
             raise ValidationError("Invalid file_options JSON format")
+        if not isinstance(parsed_file_options, dict):
+            ValidationError = get_exceptions_lazy()[3]
+            raise ValidationError("Invalid file_options JSON format")
 
     return parsed_file_options
 
