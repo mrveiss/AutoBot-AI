@@ -823,13 +823,11 @@ class OwnershipAnalyzer(AsyncRedisAttributeMixin):
                 return True
         file_name = file_path.name
 
-        for skip_dir in _SKIP_DIRECTORIES:
-            if f"/{skip_dir}/" in f"/{path_str}":
-                return True
+        if any(f"/{skip_dir}/" in f"/{path_str}" for skip_dir in _SKIP_DIRECTORIES):
+            return True
 
-        for pattern in _SKIP_FILE_PATTERNS:
-            if pattern in file_name:
-                return True
+        if any(pattern in file_name for pattern in _SKIP_FILE_PATTERNS):
+            return True
 
         # A `..` in a glob pattern or a link can lead out of the scan root (#12358).
         return root is not None and not stays_in_root(file_path, root)

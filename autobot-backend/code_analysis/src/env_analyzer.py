@@ -517,12 +517,8 @@ class EnvironmentAnalyzer(AsyncRedisAttributeMixin):
             if pattern in file_name.lower():
                 return True
 
-        # Skip compiled Python files
-        if file_name.endswith(".pyc"):
-            return True
-
-        # Issue #632: Skip markdown documentation files
-        if file_name.endswith(".md"):
+        # Issue #632: Skip compiled Python and markdown documentation files
+        if file_name.endswith((".pyc", ".md")):
             return True
 
         # A `..` in a glob pattern or a link can lead out of the scan root (#12358).
