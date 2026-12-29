@@ -17,7 +17,7 @@
           <option v-if="!listed" :value="companyId" :disabled="!companyId">{{ companyId || t('llc.secrets.chooseCompany') }}</option>
           <option v-for="company in companyStore.companies" :key="company.id" :value="company.id">{{ company.name }}</option>
         </select>
-        <BaseButton v-if="companyId && !loadError && (isLoading || secrets.length)" variant="primary" data-testid="new-secret" @click="openCreate">
+        <BaseButton v-if="companyId && !loadError && (isLoading || secrets.length)" variant="primary" :disabled="!secrets.length" data-testid="new-secret" @click="openCreate">
           <Icon name="plus" size="sm" />
           {{ t('llc.secrets.newSecret') }}
         </BaseButton>
@@ -48,7 +48,7 @@
         </template>
         <template #actions="{ row }">
           <div class="flex justify-end gap-2">
-            <BaseButton variant="outline" size="sm" :aria-label="t('llc.secrets.rotateTitle', { name: row.name })" data-testid="rotate-secret" @click="openRotate(String(row.name))">{{ t('llc.secrets.rotate') }}</BaseButton>
+            <BaseButton variant="outline" size="sm" :disabled="revoking.has(String(row.name))" :aria-label="t('llc.secrets.rotateTitle', { name: row.name })" data-testid="rotate-secret" @click="openRotate(String(row.name))">{{ t('llc.secrets.rotate') }}</BaseButton>
             <BaseButton v-if="!row.revoked" variant="error" size="sm" :disabled="revoking.has(String(row.name))" :aria-label="t('llc.secrets.revokeTitle', { name: row.name })" data-testid="revoke-secret" @click="revokeSecret(String(row.name))">
               {{ t('llc.secrets.revoke') }}
             </BaseButton>
@@ -160,7 +160,8 @@ const listed = computed(() => companyStore.companies.find((company) => company.i
 /** The way back into the company this section was opened from. */
 const trail = computed<BreadcrumbItem[]>(() => [
   { label: t('nav.llcCompanies'), to: { name: 'llc-company-select' } },
-  { label: listed.value?.name ?? props.companyId, to: { name: 'llc-company-dashboard', params: { companyId: props.companyId } } },
+  // A link needs a company: without one the router refuses it and the section would not show.
+  ...(props.companyId ? [{ label: listed.value?.name ?? props.companyId, to: { name: 'llc-company-dashboard', params: { companyId: props.companyId } } }] : []),
   { label: t('llc.secrets.title') },
 ])
 
@@ -233,11 +234,17 @@ function closeEditor(): void {
 
 async function submitEditor(): Promise<void> {
   if (saving.value) return
+  const name = form.value.name.trim()
+  // The server gives an existing name its next version, so creating it again would replace the value unasked.
+  if (!rotateName.value && secrets.value.some((secret) => secret.name === name)) {
+    editorError.value = t('llc.secrets.nameExists')
+    return
+  }
   const session = editorSession.begin()
   saving.value = true
   editorError.value = ''
   try {
-    await saveCompanySecret(form.value.name.trim(), form.value.value)
+    await saveCompanySecret(name, form.value.value)
     if (editorSession.isCurrent(session)) closeEditor()
     await loadSecrets()
   } catch (err) {

@@ -29,6 +29,7 @@ vi.mock('@/utils/debugUtils', () => ({
 }))
 
 import CompanySecrets from '../CompanySecrets.vue'
+import LlcBreadcrumb from '../LlcBreadcrumb.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
 const modalStub = defineComponent({ props: { modelValue: Boolean }, template: '<div v-if="modelValue"><slot /></div>' })
@@ -81,6 +82,30 @@ describe('CompanySecrets', () => {
     expect(post).toHaveBeenCalledWith('/api/llc/secrets/c1', { name: 'NEW_KEY', value: 'v' }, scope)
     expect(get).toHaveBeenCalledTimes(2)
     expect(wrapper.find('form').exists()).toBe(false)
+  })
+
+  it('does not replace a secret through the create form', async () => {
+    const wrapper = await mountSection()
+    await wrapper.find('[data-testid="new-secret"]').trigger('click')
+    const [name, value] = wrapper.findAll('form input')
+    await name.setValue('GITHUB_TOKEN ')
+    await value.setValue('v')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(post).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="secret-save-failed"]').text()).toContain('A secret with this name exists')
+  })
+
+  it('offers no rotation while the same secret is being revoked', async () => {
+    let finish!: (answer: unknown) => void
+    del.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+    const wrapper = await mountSection()
+    await wrapper.find('[data-testid="revoke-secret"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="rotate-secret"]').attributes('disabled')).toBeDefined()
+    finish({})
+    await flushPromises()
+    expect(wrapper.find('[data-testid="rotate-secret"]').attributes('disabled')).toBeUndefined()
   })
 
   it('keeps the form and says why when the server refuses the save', async () => {
@@ -136,6 +161,8 @@ describe('CompanySecrets', () => {
   it('asks for a company, and nothing of the server, when the address names none', async () => {
     const wrapper = await mountSection('')
     expect(wrapper.find('[data-testid="no-company"]').exists()).toBe(true)
+    // The router refuses a link to the dashboard of no company.
+    expect(wrapper.findComponent(LlcBreadcrumb).props('items')).toHaveLength(2)
     expect(wrapper.find('[data-testid="new-secret"]').exists()).toBe(false)
     expect(get).not.toHaveBeenCalled()
   })

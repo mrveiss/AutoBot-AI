@@ -60,7 +60,10 @@ const API_PATH = /(?:\/api(?:\/v\d+)?(?:\/llc)?|getApiBase\(\)\})\/secrets(?![\w
 const SLM_CALL = /\.(?:get|post|put|patch|delete)(?:<[^(]*>)?\(\s*['"`]\/secrets(?![\w-])/;
 const SLM_HELPER = /\b(?:upsertSecret|listSecrets|deleteSecret|getSecretValue)\b/;
 const WRITE_CALL =
-  /\b(?:create|update|delete|apply|transfer)Secrets?\b|\bupsertSecret\b|(?:\.(?:post|put|patch|delete)(?:<[^(]*>)?\(|\.call\(\s*['"](?:post|put|patch|delete)['"]).*\/secrets(?![\w-])/i;
+  /\b(?:create|update|delete|apply|transfer)\w*Secrets?\b|\bupsertSecret\b|(?:\.(?:post|put|patch|delete)(?:<[^(]*>)?\(|\.call\(\s*['"](?:post|put|patch|delete)['"]).*\/secrets(?![\w-])/i;
+
+//: `fetch('/api/secrets/', { method: 'POST' })` on one line; the default of a call without a method is a read.
+const WRITE_METHOD = /\bmethod\s*:\s*['"`](?:post|put|patch|delete)\b/i;
 
 const WAIVER = /canonical:\s*ignore\s+fe-secrets-one-home\b/;
 const COMMENT_LINE = /^\s*(?:\*|\/\/|\/\*|<!--)/;
@@ -71,7 +74,7 @@ const isHome = (rel) => HOMES.some((home) => (home.endsWith("/") ? rel.startsWit
 
 /** Whether `line`, in the file at `rel`, reaches the secrets API in a way that file may not. */
 export function reachesSecrets(line, rel) {
-  if (rel in READERS) return WRITE_MODULE.test(line) || WRITE_CALL.test(line);
+  if (rel in READERS) return WRITE_MODULE.test(line) || WRITE_CALL.test(line) || (API_PATH.test(line) && WRITE_METHOD.test(line));
   const slm = rel.startsWith("autobot-slm-frontend/") && (SLM_CALL.test(line) || SLM_HELPER.test(line));
   if (SHARE_CALL.test(line) && !SHARE_FILES.includes(rel)) return true;
   return slm || API_MODULE.test(line) || API_PATH.test(line);

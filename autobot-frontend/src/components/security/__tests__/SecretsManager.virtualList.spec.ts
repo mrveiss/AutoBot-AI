@@ -136,6 +136,23 @@ describe('SecretsManager credential list (#16513)', () => {
     expect(names(wrapper)).toEqual(['openai-key'])
   })
 
+  it('a link clears the filters set before, and a new credential starts in the vault it opened (#21909)', async () => {
+    const wrapper = await mountManager({ type: 'api_key' })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const vm = wrapper.vm as any
+    vm.showExpiredOnly = true
+    vm.searchQuery = 'nothing has this name'
+    await wrapper.setProps({ type: 'ssh_key' })
+    expect([vm.showExpiredOnly, vm.searchQuery]).toEqual([false, ''])
+
+    await wrapper.setProps({ type: undefined, vault: 'chat' })
+    await wrapper.find('.btn-create').trigger('click')
+    expect(vm.secretForm.scope).toBe('chat')
+    await wrapper.setProps({ vault: undefined })
+    await wrapper.find('.btn-create').trigger('click')
+    expect(vm.secretForm.scope).toBe('general')
+  })
+
   it('renders only the filtered credentials, in both modes', async () => {
     const wrapper = await mountManager()
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

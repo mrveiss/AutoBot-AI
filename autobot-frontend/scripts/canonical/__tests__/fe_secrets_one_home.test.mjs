@@ -70,6 +70,7 @@ describe("fe-secrets-one-home (#21909)", () => {
 
   it("a listed reader may read names but not write", () => {
     expect(rule.reachesSecrets("const r = await secretsApiClient.getSecrets({})", READER)).toBe(false);
+    expect(rule.reachesSecrets("await fetch('/api/secrets/', { method: 'GET' })", READER)).toBe(false);
     expect(rule.reachesSecrets("import { secretsApiClient } from '@/utils/SecretsApiClient'", READER)).toBe(false);
     for (const line of [
       "await secretsApiClient.createSecret(data)",
@@ -81,6 +82,8 @@ describe("fe-secrets-one-home (#21909)", () => {
       "import { useSecretWrites } from '@/composables/security/useSecretWrites'",
       "const { deleteSecret } = secretsApiClient",
       "await createSecret(data)",
+      "await secretsApiClient.deleteChatSecrets(chatId)",
+      "await fetch('/api/secrets/', { method: 'POST', body })",
     ]) {
       expect(rule.reachesSecrets(line, READER), line).toBe(true);
     }

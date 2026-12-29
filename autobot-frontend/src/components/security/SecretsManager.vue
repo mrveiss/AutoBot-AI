@@ -1269,7 +1269,7 @@ const useTemplate = (template: CredentialTemplate) => {
 };
 
 const openCreateModal = () => {
-  resetForm(selectedCategory.value === 'all' ? '' : selectedCategory.value); // the type the list is opened at
+  resetForm(selectedCategory.value === 'all' ? '' : selectedCategory.value, selectedScope.value || 'general'); // as the list is opened
   showCreateModal.value = true;
 };
 
@@ -1452,12 +1452,12 @@ const closeTransferModal = () => {
   transferringSecret.value = null;
 };
 
-const resetForm = (type = '') => {
+const resetForm = (type = '', scope = 'general') => {
   Object.assign(secretForm, {
     id: '',
     name: '',
     type,
-    scope: 'general',
+    scope,
     chat_id: '',
     value: '',
     description: '',
@@ -1554,13 +1554,12 @@ const isExpiringSoon = (secret?: Secret | null) => {
   return daysUntilExpiry <= 7;
 };
 
-onMounted(() => {
-  loadSecrets();
-  loadWorkflowUsage();
-});
+onMounted(() => Promise.all([loadSecrets(), loadWorkflowUsage()]));
 
 // #21909: a link from another page opens the list at one scope or one type; a type this user has no category for shows all.
+// What was searched or filtered before does not narrow it.
 watch(() => [props.vault, props.type], () => {
+  clearFilters();
   selectedCategory.value = credentialCategories.value.find((category) => category.type === props.type)?.type ?? 'all';
   selectedScope.value = props.vault === 'system' ? '' : (props.vault ?? '');
 }, { immediate: true });

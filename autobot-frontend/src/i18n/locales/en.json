@@ -10065,6 +10065,7 @@
       "saving": "Saving...",
       "save": "Save",
       "saveFailed": "Failed to save secret.",
+      "nameExists": "A secret with this name exists. Rotate it to give it a new value.",
       "confirmRevoke": "Revoke secret “{name}”? Active runs referencing it will be cancelled on next resolution.",
       "revokeFailed": "Failed to revoke secret."
     },
