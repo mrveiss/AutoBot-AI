@@ -175,7 +175,9 @@ class ConnectionPoints:
         package = ".".join(path.parent.relative_to(self._root).parts)
         try:
             data = dict(json.loads(path.read_text(encoding="utf-8")))
-            provided = dict(data.get("provides") or {})
+            provided = data.get("provides", {})
+            if not isinstance(provided, dict):  # null too: it says something about points, and nobody can say what
+                raise TypeError("provides is not a mapping")
         except (OSError, ValueError, TypeError):
             logger.error("Connection point declaration %s cannot be read", path, exc_info=True)
             self._unreadable = True

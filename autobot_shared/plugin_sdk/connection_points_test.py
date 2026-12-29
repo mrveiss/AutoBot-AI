@@ -205,6 +205,15 @@ def test_a_declaration_for_a_version_not_served_fills_nothing_and_says_why(
     assert wanted in points.refusals()[PACKAGE]
 
 
+@pytest.mark.parametrize("provides", [None, [], False, "", "chat.tool_prompt"])
+def test_a_provides_that_is_not_a_mapping_means_absence_is_unknown(tmp_path, provides) -> None:
+    _package(tmp_path, json.dumps({**_manifest(PACKAGE, {}), "provides": provides}))
+    points = ConnectionPoints(tmp_path)
+
+    assert points.declared("any.point")
+    assert points.provider("any.point") is None
+
+
 def test_a_manifest_that_provides_nothing_declares_nothing(tmp_path) -> None:
     _package(tmp_path, json.dumps({"name": PACKAGE}))
     points = ConnectionPoints(tmp_path)

@@ -72,6 +72,7 @@ OriginSource = Callable[[], Iterable[str]]
 
 _providers: list[OriginProvider] = []
 _sources: list[OriginSource] = []  # sync, in-memory, uncached: read on every check (#23502)
+_entry_owners: dict[Callable, str] = {}  # which package added a provider or source; the base's are not in it (#23844)
 _cache: tuple[float, frozenset[str], bool] | None = None  # (expiry, provider origins, every provider answered)
 _generation = 0  # bumped by every registration/invalidation; a refresh that straddles a bump is not cached
 _state_lock = threading.Lock()  # guards the cache publish and every mutation; invalidation can come from any thread
@@ -195,8 +196,7 @@ def _server_called_urls() -> list[str]:
 
 def _source_origins() -> frozenset[str]:
     """Origins of every registered sync source, read now; a raising source loses only its own (fails closed)."""
-    with _state_lock:
-        sources = list(_sources)
+    sources = _in_force(_sources)
     found: set[str] = set()
     for source in sources:
         try:
@@ -248,19 +248,44 @@ def internal_origin_cache_warm() -> bool:
     return (cache is not None and cache[2]) or (cache is None and not _providers)
 
 
-def _leave_with_package(entries: list, entry: Callable) -> None:
-    """Have *entry* leave *entries* when the package whose code is adding it is unloaded (#23844)."""
+def _in_force(entries: list) -> list:
+    """*entries* without those of a package that is not running: its origins count only while it is enabled (#23844).
+
+    The answers of async providers are cached, so theirs may count until ``EGRESS_INTERNAL_ORIGINS_TTL_S`` is over.
+    """
+    with _state_lock:
+        owned = [(entry, _entry_owners.get(entry)) for entry in entries]
+    if not any(owner for _entry, owner in owned):
+        return [entry for entry, _owner in owned]
+    from autobot_shared.plugin_sdk.hooks import is_package_running  # noqa: PLC0415  (only where a package added one)
+
+    return [entry for entry, owner in owned if owner is None or is_package_running(owner)]
+
+
+def _is_new_entry(entries: list, entry: Callable) -> bool:
+    """Whether *entry* is still to be added to *entries*; the caller holds ``_state_lock`` and adds it.
+
+    One a package adds leaves when the package is unloaded, and is the base's once the base adds it too.
+    """
     owner = current_plugin()
     if owner is None:
-        return
+        _entry_owners.pop(entry, None)
+    if entry in entries:
+        return False
+    if owner is None:
+        return True
+    _entry_owners[entry] = owner
 
-    def remove(_owner: str) -> None:
+    def remove(leaving: str) -> None:
         with _state_lock:
-            if entry in entries:
-                entries.remove(entry)
+            if _entry_owners.get(entry) != leaving:
+                return
+            del _entry_owners[entry]
+            entries.remove(entry)
         invalidate_internal_origin_cache()
 
     record_reversal(owner, remove)
+    return True
 
 
 def register_internal_origin_provider(provider: OriginProvider) -> None:
@@ -270,9 +295,8 @@ def register_internal_origin_provider(provider: OriginProvider) -> None:
     """
     global _cache, _generation
     with _state_lock:
-        if provider not in _providers:
+        if _is_new_entry(_providers, provider):
             _providers.append(provider)
-            _leave_with_package(_providers, provider)
         _cache = None
         _generation += 1
 
@@ -289,9 +313,8 @@ def register_internal_origin_source(source: OriginSource) -> None:
     what it needs.
     """
     with _state_lock:
-        if source not in _sources:
+        if _is_new_entry(_sources, source):
             _sources.append(source)
-            _leave_with_package(_sources, source)
 
 
 def invalidate_internal_origin_cache() -> None:
@@ -310,7 +333,7 @@ async def _provider_origins() -> frozenset[str]:
     started_at = _generation
     found: set[str] = set()
     complete = True
-    for provider in list(_providers):
+    for provider in _in_force(_providers):
         try:
             found |= _normalized(await asyncio.wait_for(provider(), EGRESS_PROVIDER_TIMEOUT_S))
         except Exception:
@@ -375,5 +398,6 @@ def reset_internal_origin_state() -> None:
     with _state_lock:
         _providers.clear()
         _sources.clear()
+        _entry_owners.clear()
         _cache = None
         _generation += 1

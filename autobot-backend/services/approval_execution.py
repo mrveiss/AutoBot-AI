@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Awaitable, Callable
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.plugin_attribution import current_plugin, record_reversal
+from autobot_shared.plugin_sdk.hooks import is_package_running, refresh_plugin_activity
 from autobot_shared.security.safe_response import safe_error_reason
 from models.approval import ApprovalComment, ApprovalStatus
 from services.audit_logger import audit_log
@@ -118,6 +119,7 @@ _ADMIN_ONLY: set[str] = set()
 #: that package's, and an approval naming it stays frozen, until the base registers the name itself.
 #: This, and the limits it stands for, last for the process: one that never loaded the package has none of them.
 _PACKAGE_OWNERS: dict[tuple[str, str], str] = {}
+_PACKAGE_NOT_ENABLED = "the package that registered it is not enabled"
 
 
 def _claim_name(kind: str, name: str, *, taken: bool) -> None:
@@ -145,6 +147,18 @@ def _remove_package_handlers(owner: str) -> None:
         if holder == owner:
             for store in (_RESUME_HANDLERS,) if kind == "resume" else (_REGISTRY, _PROPOSERS, _DECLINED_HANDLERS):
                 store.pop(name, None)
+
+
+async def _package_off(kind: str, name: str) -> bool:
+    """Whether *name* was registered by a package that is not enabled now, so its handler does not run (#23844).
+
+    Its decider check in ``_DECISION_REVIEWS`` runs all the same: that one only restricts.
+    """
+    if (kind, name) not in _PACKAGE_OWNERS:
+        return False
+    await refresh_plugin_activity()
+    owner = _PACKAGE_OWNERS.get((kind, name))
+    return owner is not None and not is_package_running(owner)
 
 
 #: Attribute carrying the VERIFIED decider's user id from the decision route to the handler. Never persisted and
@@ -350,6 +364,10 @@ async def _dispatch_action(
             reason=f"no handler registered for action {action!r} -- the module that registers it may not be loaded",
         )
         return OUTCOME_FAILED, REASON_NO_HANDLER
+    if await _package_off("action", action):
+        logger.error("Approved action %r belongs to a package that is not enabled (approval %s)", action, approval.id)
+        await _record_dispatch_failure(approval, session, action=action, reason=_PACKAGE_NOT_ENABLED)
+        return OUTCOME_FAILED, REASON_NO_HANDLER
     try:
         await handler(approval, session)
     except Exception as exc:
@@ -397,6 +415,9 @@ async def resume_decided_approval(approval: "Approval", session: "AsyncSession")
             approval, session, action=f"resume:{source}", reason=f"no resume handler registered for source {source!r}"
         )
         return
+    if await _package_off("resume", source):
+        await _record_dispatch_failure(approval, session, action=f"resume:{source}", reason=_PACKAGE_NOT_ENABLED)
+        return
     try:
         await handler(approval, session)
     except Exception as exc:
@@ -419,6 +440,10 @@ async def release_declined_action(approval: "Approval", session: "AsyncSession")
         if isinstance(action, str) and action not in _REGISTRY and ("action", action) in _PACKAGE_OWNERS:
             reason = "the package that registered it is not loaded, so anything it held back is not released"
             await _record_dispatch_failure(approval, session, action=f"declined:{action}", reason=reason)
+        return
+    if await _package_off("action", action):
+        reason = f"{_PACKAGE_NOT_ENABLED}, so anything it held back is not released"
+        await _record_dispatch_failure(approval, session, action=f"declined:{action}", reason=reason)
         return
     try:
         await handler(approval, session)
