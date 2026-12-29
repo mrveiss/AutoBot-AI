@@ -64,7 +64,7 @@ async def delete_if_value(redis: Any, key: str, expected: str) -> bool:
 
 
 #: Delete a fence while it names a holder, whether bare or tagged ``<holder>#<generation>``: the release of a
-#: holder that does not know the generation (liveness monitor, sweeps, run cancel).
+#: holder that does not know the generation (a person's work-item claim, a chat session's ownership claim).
 COMPARE_HOLDER_AND_DELETE_LUA = """
 local v = redis.call('GET', KEYS[1])
 if v and (v == ARGV[1] or string.sub(v, 1, string.len(ARGV[1]) + 1) == ARGV[1] .. '#') then
