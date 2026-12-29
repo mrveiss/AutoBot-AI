@@ -290,9 +290,7 @@ class ResearchBrowserSession:
         except EgressRefused as e:
             return e.failure()
         except Exception as e:
-            logger.error(
-                "Navigation failed for session %s: %s", self.session_id, type(e).__name__
-            )  # the text has the address
+            logger.error("Navigation failed for session %s: %s", self.session_id, type(e).__name__)
             return {"success": False, "error": "Navigation failed"}
 
     async def extract_content(self) -> Dict[str, Any]:
