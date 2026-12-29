@@ -23,6 +23,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.ext.compiler import compiles
 
+from migrations.pending_unique import pending_where
 from models import approval as models
 from models.approval import Approval, ApprovalComment, ApprovalStatus, TaskApprovalLink
 from services import (
@@ -72,7 +73,7 @@ def _indexes() -> list[tuple[str, tuple[str, ...], str]]:
         (models.PENDING_SOURCE_RUN_RECORD_INDEX, ("context ->> 'source_id'",), models.PENDING_SOURCE_RUN_RECORD_WHERE),
         (chat._INDEX, ("context ->> 'session_id'",), chat._WHERE),
         (graph._INDEX, ("context ->> 'source_id'",), graph._WHERE),
-        *((index, keys, pair._where(action)) for index, action, keys in pair._INDEXES),
+        *((index, keys, pending_where(action)) for index, action, keys in pair._INDEXES),
     ]
 
 

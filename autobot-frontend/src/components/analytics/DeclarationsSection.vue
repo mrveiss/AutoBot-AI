@@ -177,7 +177,7 @@ const formatDeclarationType = (type: string): string => {
 <style scoped>
 
 .section-loading i {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .export-badge {

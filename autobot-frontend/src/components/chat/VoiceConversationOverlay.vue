@@ -260,7 +260,7 @@ onBeforeUnmount(() => voice.cleanup())
   border: 1px dashed color-mix(in srgb, var(--aui-color-info) 30%, transparent);
   border-radius: var(--aui-radius-lg);
   background: color-mix(in srgb, var(--aui-color-info) 8%, transparent);
-  color: var(--aui-color-info);
+  color: var(--aui-color-info-text);
   font-size: var(--aui-text-sm);
   font-style: italic;
 }

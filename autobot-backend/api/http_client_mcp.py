@@ -57,7 +57,7 @@ from services.mcp_bridge_manifest import MCPBridgeManifest
 from type_defs.common import JSONObject, Metadata
 from utils.template_loader import load_mcp_tools, mcp_tools_exist
 
-from .http_client_mcp_fetch import build_body_kwargs, guarded_request, prepare_request_target
+from .http_client_mcp_fetch import build_body_kwargs, guarded_request, mark_run_caller, prepare_request_target
 from .schemas_code import HTTPClientMCPStatusResponse, HTTPRequestResultResponse
 
 MANIFEST = MCPBridgeManifest(
@@ -71,7 +71,7 @@ MANIFEST = MCPBridgeManifest(
 logger = get_logger(__name__)
 router = APIRouter(
     tags=["http_client_mcp", "mcp"],
-    dependencies=[Depends(check_admin_permission)],
+    dependencies=[Depends(check_admin_permission), Depends(mark_run_caller)],
 )
 
 # Performance optimization: O(1) lookup for allowed HTTP schemes (Issue #326)

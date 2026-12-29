@@ -54,9 +54,9 @@ const variant = computed<SemanticVariant>(() => {
 })
 
 const TEXT_CLASS: Record<string, string> = {
-  warning: 'text-[var(--aui-color-warning)]',
+  warning: 'text-[var(--aui-color-warning-text)]',
   error: 'text-[var(--aui-color-error-text)]',
-  info: 'text-[var(--aui-color-info)]',
+  info: 'text-[var(--aui-color-info-text)]',
 }
 const textClass = computed(() => TEXT_CLASS[variant.value] ?? 'text-[var(--aui-color-text-muted)]')
 

@@ -235,6 +235,17 @@ def test_the_route_no_longer_tells_an_admin_other_workers_need_a_restart():
     assert pes.plugin_decision_message(NAME, True, False) == f"Plugin {NAME} enabled; load it or restart to activate"
 
 
+def test_an_enabled_child_that_stays_off_is_not_announced_as_running(monkeypatch):
+    child, parent = _plugin(PluginStatus.DISABLED), _plugin(PluginStatus.ENABLED)
+    child.manifest = child.manifest.model_copy(update={"extends": "xparent"})
+    held = f"Plugin {NAME} enabled; it stays off here until its parent 'xparent' is loaded and enabled"
+
+    monkeypatch.setattr(PluginRegistry, "_plugins", {NAME: child})
+    assert pes.plugin_decision_message(NAME, True, True) == held
+    monkeypatch.setattr(PluginRegistry, "_plugins", {NAME: child, "xparent": parent})
+    assert "other workers apply it" in pes.plugin_decision_message(NAME, True, True)
+
+
 class _DirLoader(PluginLoader):
     def __init__(self, plugin_dir):
         super().__init__([])

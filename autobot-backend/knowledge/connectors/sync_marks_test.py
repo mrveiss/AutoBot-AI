@@ -106,6 +106,30 @@ async def test_after_a_partial_run_only_the_failed_and_the_changed_source_is_rea
     assert (result.status, second.read) == ("success", read)
 
 
+async def test_a_source_stored_while_another_one_fails_is_not_read_again(store) -> None:
+    """Two are read at once: *a* begins first, and ends after *b* failed."""
+    files = {"a": "2026-02-01", "b": "2026-02-01"}
+    store.fails = {"b": RuntimeError("store down")}
+    first = _Files(files)
+    first.config.max_concurrency = 2
+    b_is_done, process = asyncio.Event(), first._process_change
+
+    async def a_ends_after_b(change, result):
+        if change.source_id.endswith(":a"):
+            await b_is_done.wait()
+        await process(change, result)
+        b_is_done.set()
+
+    first._process_change = a_ends_after_b
+    result = await first.sync()
+    assert (result.status, result.added, result.sources_done, result.sources_failed) == ("partial", 1, 2, 1)
+
+    store.fails = {}
+    second = _Files(files)
+    assert (await second.sync()).status == "success"
+    assert second.read == ["b"]
+
+
 @pytest.mark.parametrize("a_now, read", [("2026-02-01", ["b"]), ("2026-02-02", ["a", "b"])], ids=["same", "changed"])
 async def test_after_a_run_that_stopped_before_its_end_the_changed_source_is_read(store, a_now, read) -> None:
     store.fails = {"b": asyncio.CancelledError()}

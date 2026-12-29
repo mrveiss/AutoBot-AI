@@ -5,8 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { readBaseline } from "../kit.mjs";
-import { collectTargetFiles, repoRoot, ruleAppliesTo, runRules } from "../registry.mjs";
+import { collectTargetFiles, repoRoot, ruleAppliesTo, runRules, unreachableTargets } from "../registry.mjs";
 import * as rule from "../rules/ds_status_colour_text.mjs";
 
 const root = repoRoot();
@@ -33,6 +32,11 @@ describe("ds-status-colour-text (#24016)", () => {
     ["a shade of the utility", "text-autobot-warning-hover"],
     ["an arbitrary value", "text-(--color-info)"],
     ["an arbitrary value in brackets", "text-[var(--color-success-dark)]"],
+    ["an arbitrary value with a fallback", "text-[var(--color-warning,#f59e0b)]"],
+    ["a declaration over two lines", "color:\n    var(--color-success);"],
+    ["the universal selector", "* { color: var(--color-info); }"],
+    ["a declaration after a comment", "/* saved */ color: var(--color-success);"],
+    ["an arbitrary value of the older name", "text-(--success-color)"],
     ["an arbitrary value with its type, once", "text-[color:var(--aui-color-info)]"],
   ])("TRIPS on %s", (_name, text) => {
     expect(count(text)).toBe(1);
@@ -47,6 +51,8 @@ describe("ds-status-colour-text (#24016)", () => {
     ["a border", "border-color: var(--color-warning); border: 1px solid var(--color-info)"],
     ["a background utility", "bg-autobot-success-bg border-autobot-warning"],
     ["a comment", "/* was color: var(--color-success) */"],
+    ["a comment over two lines", "/* was\n   color: var(--color-success) */"],
+    ["a comment of a script", "  // was color: var(--color-success)"],
     ["a waived line", "color: var(--color-info); /* canonical: ignore ds-status-colour-text (a drawing) */"],
   ])("PASSES on %s", (_name, text) => {
     expect(count(text)).toBe(0);
@@ -72,18 +78,12 @@ describe("ds-status-colour-text (#24016)", () => {
   });
 });
 
-describe("its baseline is frozen and tight (#24016)", () => {
-  it("the whole tree is clean against it", async () => {
+describe("the whole tree (#24016)", () => {
+  it("is clean, with no list of exceptions", async () => {
+    expect(await unreachableTargets([rule])).toEqual([]);
+    expect(existsSync(join(root, "autobot-frontend/scripts/canonical/baselines/ds_status_colour_text.txt"))).toBe(false);
     const files = await collectTargetFiles([rule]);
     expect(files.length).toBeGreaterThan(1000);
     expect(await runRules([rule], files)).toEqual([]);
-  });
-
-  it("every entry records exactly the hits still in the file", () => {
-    for (const [path, frozen] of readBaseline("ds_status_colour_text.txt")) {
-      expect(existsSync(join(root, path)), `${path} no longer exists -- delete its baseline line`).toBe(true);
-      const hits = count(readFileSync(join(root, path), "utf-8"));
-      expect(hits, `${path}: lower the baseline to ${hits}`).toBe(frozen);
-    }
   });
 });

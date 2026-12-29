@@ -1511,7 +1511,7 @@ class VncMCPTool(BaseModel):
 
 
 class VNCStatusRequest(BaseModel):
-    vnc_type: str = Field("browser", description="VNC type: 'desktop' or 'browser'")
+    vnc_type: str = Field("browser", pattern="^(browser|desktop)$", description="VNC type: 'desktop' or 'browser'")
 
 
 class VNCObservationRequest(BaseModel):

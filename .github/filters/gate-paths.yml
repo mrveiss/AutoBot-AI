@@ -123,6 +123,10 @@ migrations:
   # #21018: the last-admin race test's guard
   - 'autobot_shared/user_management/last_platform_admin.py'
   - 'autobot_shared/user_management/__init__.py'
+  # #23716: the pending-index test beside the chain imports these
+  - 'autobot-backend/services/env_secret_copies_action.py'  # #23716
+  - 'autobot-backend/services/field_reseal_action.py'  # #23716
+  - 'autobot-backend/services/kb_cleanup_proposals.py'  # #23716
   # retired #18208: '.github/workflows/migration-gate.yml'
 
 # ci.yml `migration-matrix` gate, the pure alembic/schema tests only (#22820): every test in
@@ -155,6 +159,11 @@ migrations_pure:
   - 'autobot_shared/log_flood.py'  # #23781
   - 'autobot_shared/logging_manager.py'
   - 'autobot-backend/user_management/config.py'
+  # #23716: the pending-index test beside the chain imports these
+  - 'autobot-backend/services/__init__.py'  # #23716
+  - 'autobot-backend/services/env_secret_copies_action.py'  # #23716
+  - 'autobot-backend/services/field_reseal_action.py'  # #23716
+  - 'autobot-backend/services/kb_cleanup_proposals.py'  # #23716
 
 # ci.yml `verify-generated-types` gate (autobot-frontend). Run on `!= 'false'`.
 types:

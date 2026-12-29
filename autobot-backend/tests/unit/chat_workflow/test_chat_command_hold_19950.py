@@ -35,6 +35,7 @@ from services.agent_terminal.models import AgentTerminalSession
 from services.agent_terminal.service import AgentTerminalService
 from services.ai_line_enforcement import Outcome, resolve_action_line
 from services.command_approval_manager import AgentRole
+from testkit.background_tasks import finish_background_tasks
 
 _ENF = "services.ai_line_enforcement"
 _USER = "11111111-1111-1111-1111-111111111111"
@@ -330,13 +331,14 @@ async def test_two_overlapping_commands_cannot_replace_each_others_pending_appro
 async def test_a_turn_cancelled_during_the_queue_write_does_not_strand_the_session():
     """Nothing was queued, so no pending approval may stay behind and refuse every later command."""
     service = _queueing_service()
-    entered = asyncio.Event()
+    entered, finish = asyncio.Event(), asyncio.Event()
 
     async def add_command(_command):
         entered.set()
-        await asyncio.Event().wait()
+        await finish.wait()
 
-    service.command_queue = MagicMock(add_command=add_command)
+    update_command = AsyncMock(return_value=True)
+    service.command_queue = MagicMock(add_command=add_command, update_command=update_command)
     service.redis_client = None
     service.terminal_logger = MagicMock(log_command=AsyncMock())
     session = AgentTerminalSession(session_id="s", agent_id="a", agent_role=AgentRole.CHAT_AGENT, conversation_id=None)
@@ -357,6 +359,9 @@ async def test_a_turn_cancelled_during_the_queue_write_does_not_strand_the_sessi
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, timeout=_WAIT_SECONDS)
     assert not session.has_pending_approval()
+    finish.set()  # the abandoned write lands, and only then is its row closed
+    await finish_background_tasks()
+    assert update_command.await_args.args[0].state is CommandState.CANCELLED
 
 
 def test_a_recreated_session_beats_the_stale_id_the_turn_started_with():

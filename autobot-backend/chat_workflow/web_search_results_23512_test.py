@@ -190,7 +190,9 @@ async def test_browser_vm_failure_is_logged_at_warning_naming_the_path() -> None
     ):
         await mixin._web_search_final_fallback("q", "s", 2)
     fmt, *args = log.warning.call_args.args
-    assert "path=browser-vm" in fmt % tuple(args) and "vm down" in fmt % tuple(args)
+    line = fmt % tuple(args)
+    assert "path=browser-vm" in line and "RuntimeError" in line
+    assert "vm down" not in line  # the error's own words may hold the search text (#19225)
 
 
 @pytest.mark.asyncio

@@ -312,7 +312,7 @@ def test_the_resolution_depth_is_declared_not_merely_chosen() -> None:
     the symptom; the number being VISIBLE is what stops the next reader mistaking
     "not gated within N hops" for "not gated".
     """
-    from repo_tests.router_auth_enumerator import MAX_DEPENDENCY_HOPS
+    from repo_tests.router_gate_resolution import MAX_DEPENDENCY_HOPS
 
     assert MAX_DEPENDENCY_HOPS >= 3, "the measured chain needs 2 hops; 3 leaves one spare"
     source = (repo_root() / "repo_tests" / "router_auth_enumerator.py").read_text(encoding="utf-8")

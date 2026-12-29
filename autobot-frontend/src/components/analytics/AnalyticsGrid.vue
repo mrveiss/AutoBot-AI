@@ -27,7 +27,7 @@
         <div class="metric-item">
           <div class="metric-label">{{ $t('analytics.grid.systemHealth') }}</div>
           <div class="metric-value" :class="getHealthClass(systemOverview.system_health)">
-            {{ systemOverview.system_health || 'Unknown' }}
+            {{ systemOverview.system_health || $t('common.unknown') }}
           </div>
         </div>
       </div>
