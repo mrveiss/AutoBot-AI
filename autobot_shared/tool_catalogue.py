@@ -58,13 +58,11 @@ SYSTEM_EXEC_TOOLS = ("system_exec",)
 TERMINAL_TOOLS = ("terminal",)
 CONTAINER_ORCH_TOOLS = ("docker", "kubectl", "terraform")
 DEPLOY_TOOLS = ("deploy", "ansible", "helm")
+#: The writes of the filesystem MCP bridge (#22474).
+FILESYSTEM_BRIDGE_WRITE_TOOLS = ("write_file", "edit_file", "move_file", "create_directory")
 # #18294: create_file/rename_file joined the atom (they were mutating but gated by no plane).
-FILE_WRITE_TOOLS = (
-    "write_file",
-    "edit_file",
-    "move_file",
+FILE_WRITE_TOOLS = FILESYSTEM_BRIDGE_WRITE_TOOLS + (
     "copy_file",
-    "create_directory",
     "create_file",
     "rename_file",
     "multi_edit",
@@ -101,6 +99,8 @@ BROWSER_TOOLS = BROWSER_ACTION_TOOLS + BROWSER_READ_TOOLS + BROWSER_INDEXED_TOOL
 #: BROWSER_TOOLS; the chat prompt teaches the union below.
 PAGE_READING_TOOLS = ("extract_content", "scrape_url", "extract_structured_data")
 BROWSER_PROMPT_TOOLS = BROWSER_TOOLS + PAGE_READING_TOOLS
+#: #24191: the browser MCP bridge tools that take a rate-limit slot. The last two have no declared effect.
+BROWSER_RATE_LIMITED_TOOLS = BROWSER_TOOLS + ("intercept_api", "page_snapshot")
 #: #23348: index-addressed tools carry the menu line's role, name and count, so approval binds the element.
 _BROWSER_INDEX_ARGS = '"index": N, "role": ..., "name": ..., "expected_element_count": N'
 #: tool name -> (params hint, one-line description). Prompt wording per tool; membership is BROWSER_PROMPT_TOOLS.

@@ -412,12 +412,12 @@ onUnmounted(() => {
 
 .connection-bar.connected {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .connection-bar.connecting {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .connection-bar.disconnected {
@@ -425,7 +425,7 @@ onUnmounted(() => {
   color: var(--alert-text);
 }
 
-.connected-dot { color: var(--color-success); font-size: 8px; }
+.connected-dot { color: var(--ok-fg); font-size: 8px; }
 .disconnected-dot { color: var(--alert-text); font-size: 8px; }
 
 .btn-reconnect {
@@ -475,9 +475,9 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 
-.stat-chip:nth-child(1) .icon { color: var(--color-success); }
-.stat-chip:nth-child(2) .icon { color: var(--color-warning); }
-.stat-chip:nth-child(3) .icon { color: var(--color-info); }
+.stat-chip:nth-child(1) .icon { color: var(--ok-fg); }
+.stat-chip:nth-child(2) .icon { color: var(--warn-fg); }
+.stat-chip:nth-child(3) .icon { color: var(--info-fg); }
 .stat-chip:nth-child(4) .icon { color: var(--alert-text); }
 
 .stat-value {
@@ -639,9 +639,9 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-.badge-running { background: var(--color-success-bg); color: var(--color-success); }
-.badge-paused { background: var(--color-warning-bg); color: var(--color-warning); }
-.badge-completed { background: var(--color-info-bg); color: var(--color-info); }
+.badge-running { background: var(--color-success-bg); color: var(--ok-fg); }
+.badge-paused { background: var(--color-warning-bg); color: var(--warn-fg); }
+.badge-completed { background: var(--color-info-bg); color: var(--info-fg); }
 .badge-failed { background: var(--color-error-bg); color: var(--alert-text); }
 .badge-cancelled { background: var(--bg-tertiary); color: var(--text-muted); }
 .badge-pending { background: var(--bg-tertiary); color: var(--text-tertiary); }
@@ -727,7 +727,7 @@ onUnmounted(() => {
 .timeline-dot.paused {
   background: var(--color-warning-bg);
   border-color: var(--color-warning);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .dot-number {

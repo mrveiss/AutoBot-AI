@@ -616,7 +616,7 @@ onMounted(() => {
 
 .category-header.selected {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .category-header.child {
@@ -702,7 +702,7 @@ onMounted(() => {
   justify-content: center;
   background: var(--bg-secondary);
   border-radius: var(--radius-md);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .doc-info {
@@ -778,7 +778,7 @@ onMounted(() => {
 }
 
 .preview-actions .success {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .preview-meta {

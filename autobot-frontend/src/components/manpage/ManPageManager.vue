@@ -735,7 +735,7 @@ export default {
 
 .title .icon {
   margin-right: var(--spacing-2);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .subtitle {
@@ -804,7 +804,7 @@ export default {
 
 .highlight {
   font-weight: var(--font-bold);
-  color: var(--color-success);
+  color: var(--ok-fg);
   font-size: var(--text-lg);
 }
 
@@ -824,7 +824,7 @@ export default {
 }
 
 .not-integrated .icon {
-  color: var(--color-info);
+  color: var(--info-fg);
   width: var(--text-2xl); height: var(--text-2xl);
 }
 
@@ -1188,9 +1188,9 @@ export default {
 }
 
 /* Connection status icons and text */
-.connected-icon { color: var(--color-success); }
+.connected-icon { color: var(--ok-fg); }
 .disconnected-icon { color: var(--alert-text); }
-.connected-text { color: var(--color-success-hover); }
+.connected-text { color: var(--ok-fg); }
 .disconnected-text { color: var(--alert-text); }
 
 /* Custom scrollbar styling for better UX */

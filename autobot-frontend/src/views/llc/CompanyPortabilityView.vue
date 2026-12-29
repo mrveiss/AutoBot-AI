@@ -144,7 +144,7 @@
               <label class="secret-label">{{ placeholder }}</label>
               <input
                 v-model="secretMapping[placeholder]"
-                type="text"
+                type="password" autocomplete="new-password"
                 class="secret-input"
                 :placeholder="t('llc.portability.secretValuePlaceholder', { name: placeholder })"
               />

@@ -28,10 +28,10 @@ _FILES = {
     f"{_INFRA}/shared/config/ufw-defaults.sh": 'ufw allow "${AUTOBOT_REDIS_PORT}/tcp"',
     f"{_INFRA}/shared/scripts/utilities/npu_worker.py": "config.port.redis",
     f"{_TRACKER}/connection.cjs": "AUTOBOT_REDIS_PORT",
-    f"{_TRACKER}/correlate-unfinished-tasks.cjs": "redisSocket()",
-    f"{_TRACKER}/generate-insights.cjs": "redisSocket()",
-    f"{_TRACKER}/ingest-conversation.cjs": "redisSocket()",
-    f"{_TRACKER}/validate-fixes.cjs": "redisSocket()",
+    f"{_TRACKER}/correlate-unfinished-tasks.cjs": "redisClientOptions(",
+    f"{_TRACKER}/generate-insights.cjs": "redisClientOptions(",
+    f"{_TRACKER}/ingest-conversation.cjs": "redisClientOptions(",
+    f"{_TRACKER}/validate-fixes.cjs": "redisClientOptions(",
 }
 _PORT = re.compile(rf"(?<!\d){PortConfig.model_fields['redis'].default}(?!\d)")
 _ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")

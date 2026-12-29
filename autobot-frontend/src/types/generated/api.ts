@@ -1812,6 +1812,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/env-secret-copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_env_secret_copies_api_settings_env_secret_copies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/env-secret-copies/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_env_secret_copy_removal_api_settings_env_secret_copies_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/": {
         parameters: {
             query?: never;
@@ -48606,6 +48638,17 @@ export interface components {
          * @enum {string}
          */
         ConversionStatus: "preview" | "committed";
+        /** CopyRemovalRequestResponse */
+        CopyRemovalRequestResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** CorrelationChainResponse */
         CorrelationChainResponse: {
             /** Success */
@@ -68479,6 +68522,19 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** PluginDiscoverResponse */
+        PluginDiscoverResponse: {
+            /** Discovered */
+            discovered: {
+                [key: string]: unknown;
+            }[];
+            /** Count */
+            count: number;
+            /** Refused */
+            refused: components["schemas"]["RefusedPlugin"][];
+        } & {
+            [key: string]: unknown;
+        };
         /** PluginEnvStatusEntry */
         PluginEnvStatusEntry: {
             /** Configured */
@@ -70327,7 +70383,7 @@ export interface components {
          * RedisDatabase
          * @enum {integer}
          */
-        RedisDatabase: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 13 | 14 | 15 | 8 | 0;
+        RedisDatabase: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 8 | 0;
         /** RedisFileScanRequest */
         RedisFileScanRequest: {
             /** File Path */
@@ -70515,6 +70571,15 @@ export interface components {
             message: string;
             /** Poll Url */
             poll_url: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RefusedPlugin */
+        RefusedPlugin: {
+            /** Name */
+            name: string;
+            /** Reason */
+            reason: string;
         } & {
             [key: string]: unknown;
         };
@@ -75985,6 +76050,24 @@ export interface components {
             categories: components["schemas"]["StorageCategory"][];
             /** Last Cleanup */
             last_cleanup?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** StoredCopiesResponse */
+        StoredCopiesResponse: {
+            /** Copies */
+            copies: components["schemas"]["StoredCopy"][];
+            /** Scope */
+            scope: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** StoredCopy */
+        StoredCopy: {
+            /** File */
+            file: string;
+            /** Key */
+            key: string;
         } & {
             [key: string]: unknown;
         };
@@ -85898,6 +85981,44 @@ export interface operations {
             };
         };
     };
+    list_env_secret_copies_api_settings_env_secret_copies_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoredCopiesResponse"];
+                };
+            };
+        };
+    };
+    propose_env_secret_copy_removal_api_settings_env_secret_copies_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CopyRemovalRequestResponse"];
+                };
+            };
+        };
+    };
     get_settings_api_settings__get: {
         parameters: {
             query?: never;
@@ -86033,7 +86154,9 @@ export interface operations {
     };
     save_backend_settings_api_settings_backend_post: {
         parameters: {
-            query?: never;
+            query?: {
+                remove?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -86089,7 +86212,9 @@ export interface operations {
     };
     save_full_config_api_settings_config_post: {
         parameters: {
-            query?: never;
+            query?: {
+                remove?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -106587,11 +106712,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: {
-                            [key: string]: unknown;
-                        }[];
-                    };
+                    "application/json": components["schemas"]["PluginDiscoverResponse"];
                 };
             };
         };

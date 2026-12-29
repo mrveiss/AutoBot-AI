@@ -49,7 +49,9 @@ def fit_filename(name: str, max_bytes: int = NAME_MAX_BYTES) -> str:
     return stem + suffix
 
 
-def write_atomically(file_path: Path, content: str, *, keep_owner: bool = False) -> None:
+def write_atomically(
+    file_path: Path, content: str, *, keep_owner: bool = False, new_mode: int = _NEW_FILE_MODE
+) -> None:
     """Replace ``file_path``'s contents with ``content`` via temp-then-rename.
 
     A write that fails or is interrupted partway through would otherwise
@@ -57,12 +59,12 @@ def write_atomically(file_path: Path, content: str, *, keep_owner: bool = False)
     file first and renaming it into place means ``file_path`` is only ever
     replaced once the new content is fully written -- the rename is atomic on
     the same filesystem, and a crash before it leaves any pre-existing file
-    untouched. An existing file keeps its mode; a new one gets 0o644.
+    untouched. An existing file keeps its mode; a new one gets *new_mode*.
     *keep_owner* also keeps an existing file's owner and group. They are set before the rename, so a
     process that may not set them fails with the original still in place (#21570).
     """
     original = file_path.stat() if file_path.exists() else None
-    original_mode = original.st_mode if original else _NEW_FILE_MODE
+    original_mode = original.st_mode if original else new_mode
     temp_stem = fit_filename(file_path.name, NAME_MAX_BYTES - _TEMP_NAME_EXTRA)
     fd, tmp_name = tempfile.mkstemp(dir=file_path.parent, prefix=f".{temp_stem}.", suffix=".tmp")
     try:

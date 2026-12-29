@@ -14,7 +14,7 @@ see them:
 * The #6973 pre-commit hook matches the literal token `Status`
   (`/^class[[:space:]]+[A-Za-z_]+Status[[:space:]]*\\([^)]*Enum[^)]*\\)/`); `grep -ci
   severity` on that hook returns 0.
-* `repo_tests/enum_union_guard_test.py` pins the canonical's members and the string
+* `repo_tests/severity_vocabulary_guard_test.py` pins the canonical's members and the string
   literals, and checks exactly two alias bindings by hardcoded path. None of that
   notices a rival class.
 
@@ -23,8 +23,8 @@ So this guard probes the member set, the way
 `CommandRisk`. That immediately found `OptimizationPriority`, which every name-based
 sweep had missed because its name says "priority".
 
-Separate file rather than appended to `enum_union_guard_test.py`: that file is
-grandfathered at 801 lines and a grandfathered file may not grow. Same reason
+Separate file rather than appended to `enum_union_guard_test.py`, which had no room
+for it when this was written (split since, #20820). Same reason
 `enum_union_guard_severity_literal_shapes_test.py` is its own file, and like it this one
 re-derives its scan instead of importing one.
 """

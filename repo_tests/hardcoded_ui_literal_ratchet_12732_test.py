@@ -22,11 +22,11 @@ a greedy template match that began inside a `<script>` JSDoc mention of
 guards: a plain word is prose), and attributes skipped on or inside `<pre>`/`<code>` (detector fix: only
 the content of an opaque element is opaque).
 
-**The script kind stays un-re-derived, stated rather than left ambiguous.**
-It matches JavaScript string literals after a handful of call shapes; the only
+**The script and interpolation kinds stay un-re-derived, stated rather than left ambiguous.**
+Both match JavaScript string literals by their place in an expression; the only
 independent method would be a JavaScript parser, which this suite does not
-carry, and a hand-rolled one would share the regex's blind spots. It is covered
-by its known positive and by synthetic fixtures instead.
+carry, and a hand-rolled one would share the matcher's blind spots. They are covered
+by known positives and by synthetic fixtures instead.
 """
 
 from __future__ import annotations
@@ -50,6 +50,7 @@ from repo_tests._hardcoded_ui_literal_detect import (
     scanned_files,
 )
 from repo_tests._paths import repo_root
+from repo_tests._ui_literal_interpolation import shown_literals
 from repo_tests._ui_literal_rederive import (
     explain_parser_only,
     explain_regex_only,
@@ -57,7 +58,7 @@ from repo_tests._ui_literal_rederive import (
     regex_literals,
     tracked_vue_files,
 )
-from repo_tests._ui_literal_scan import script_literals, template_hits, ts_literals
+from repo_tests._ui_literal_scan import literals_in_source, script_literals, template_hits, ts_literals
 
 _PANEL = "autobot-frontend/src/components/knowledge/connectors/ConnectorHistoryPanel.vue"
 _PANEL_LITERALS = {
@@ -361,11 +362,95 @@ class TestEachMatcherOnSyntheticSources:
         assert self._kinds("<template><p>message: 'Hello there'</p></template>", "script") == []
 
 
+class TestInterpolatedLiterals:
+    """A string literal that `{{ }}` puts on the screen (#17688)."""
+
+    def _shown(self, body: str) -> list[str]:
+        return [t for k, t in literals_in(f"<template><p>{body}</p></template>") if k == "interpolation"]
+
+    def test_the_transcriber_push_button_is_caught(self):
+        """The shape #17535 fixed by hand: putting it back is a finding in both guards."""
+        source = "<template>\n<button>\n  {{ pushing ? 'Pushing…' : 'Confirm' }}\n</button>\n</template>"
+        assert literals_in(source) == [("interpolation", "Pushing…"), ("interpolation", "Confirm")]
+        assert literals_in_source(source, "KbPushButton.vue") == [
+            "KbPushButton.vue:3 Pushing…",
+            "KbPushButton.vue:3 Confirm",
+        ]
+        fixed = "<template><button>{{ $t(pushing ? 'transcriber.kb.pushing' : 'common.confirm') }}</button></template>"
+        assert literals_in(fixed) == []
+
+    @pytest.mark.parametrize(
+        ("body", "found"),
+        [
+            ("{{ name || 'Unknown' }}", ["Unknown"]),
+            ("{{ name ?? 'Unknown' }}", ["Unknown"]),
+            ("{{ saved && 'Saved now' }}", ["Saved now"]),
+            ("{{ 'Edited by ' + name }}", ["Edited by"]),
+            ("{{ name + ' was here' }}", ["was here"]),
+            ("{{ 'Whole text' }}", ["Whole text"]),
+            ("{{ (busy ? 'Saving' : 'Saved') }}", ["Saving", "Saved"]),
+            ("{{ a ? b ? 'First one' : 'Second one' : 'Third one' }}", ["First one", "Second one", "Third one"]),
+            ("{{ 1 < n ? 'Many items' : 'One item' }}", ["Many items", "One item"]),
+            ("{{ `Edit role: ${name}` }}", ["Edit role: ${name}"]),
+            ("{{ `Retry${n > 0 ? ` (${n} times)` : ''}` }}", ["Retry${n > 0 ? ` (${n} times)` : ''}", "(${n} times)"]),
+            ("{{ $t('a.b', { name: user || 'Nobody' }) }}", ["Nobody"]),
+            ("{{ names.map((n) => 'Some name') }}", ["Some name"]),
+            ("{{ `${n} files.` }}", ["${n} files."]),
+            ("{{ f(x, { style: wide ? 'Long form' : 'Short form' }) }}", ["Long form", "Short form"]),
+            ('{{ ok ? "It\'s done" : x }}', ["It's done"]),
+        ],
+    )
+    def test_what_the_expression_can_evaluate_to_is_seen(self, body, found):
+        assert self._shown(body) == found
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "{{ $t('Some words') }}",
+            "{{ $t(busy ? 'area.saving' : 'area.save') }}",
+            "{{ $t('status.' + state) }}",
+            "{{ $t(base + '.title') }}",
+            "{{ formatDuration(s, { style: 'clock', rounding: 'floor' }) }}",
+            "{{ mode === 'Some words' ? a : b }}",
+            "{{ 'Some words' === mode ? a : b }}",
+            "{{ labels['Some words'] }}",
+            "{{ value || '—' }}",
+            "{{ ok ? 'Yes' : 'No' }}",
+            "{{ `${used}/${total}` }}",
+            "{{ kind || 'node_id' }}",
+        ],
+    )
+    def test_a_key_an_option_a_comparison_and_a_short_text_are_not(self, body):
+        assert self._shown(body) == []
+
+    def test_a_less_than_sign_does_not_turn_the_expression_into_text(self):
+        """The parser hands `a < b` over in pieces; read apart, the second piece looks like a text node."""
+        assert literals_in("<template><p>{{ 1 < n ? 'Many items' : '' }}</p></template>") == [
+            ("interpolation", "Many items")
+        ]
+
+    def test_opaque_elements_and_comments_are_not_read(self):
+        assert self._shown("<code>{{ lang || 'Plain text' }}</code><!-- {{ a || 'Hidden words' }} -->") == []
+
+    def test_the_colon_of_an_object_inside_a_branch_does_not_end_the_branch(self):
+        expression = "open ? f({ k: 'Not shown' }) : 'Shown text'"
+        assert [hit.text for hit in shown_literals(expression)] == ["Shown text"]
+
+    def test_the_text_around_a_hole_decides_whether_a_template_literal_is_prose(self):
+        [hit] = shown_literals("`${count} items of ${total}`")
+        assert (hit.text, hit.prose.split()) == ("${count} items of ${total}", ["items", "of"])
+
+    def test_the_kind_starts_at_zero(self, measured):
+        """The 58 sites found when the kind was added were moved to `t()`, not recorded."""
+        assert not [(f, t) for f, pairs in measured.items() for k, t in pairs if k == "interpolation"]
+
+
 # ---- second derivation -------------------------------------------------------
 
 
 def _detected(root: Path) -> set[tuple[str, str, str]]:
-    return {(rel, kind, text) for rel, found in scan(root).items() for kind, text in found if kind != "script"}
+    rederived_kinds = {"template-text", "attribute"}
+    return {(rel, kind, text) for rel, found in scan(root).items() for kind, text in found if kind in rederived_kinds}
 
 
 def _unexplained(root: Path) -> list[tuple[str, str, str, str]]:

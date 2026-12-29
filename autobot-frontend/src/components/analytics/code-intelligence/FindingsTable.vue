@@ -284,7 +284,7 @@ function copyPath(finding: Finding): void {
 
 .severity-badge.high {
   background: var(--color-warning-bg);
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
 }
 
 .severity-badge.medium {
@@ -294,7 +294,7 @@ function copyPath(finding: Finding): void {
 
 .severity-badge.low {
   background: var(--color-info-bg);
-  color: var(--color-info-dark);
+  color: var(--info-fg);
 }
 
 .severity-badge.info {
@@ -397,7 +397,7 @@ code {
   display: inline-block;
   padding: var(--spacing-0-5) var(--spacing-2);
   background: var(--color-info-bg);
-  color: var(--color-info-dark);
+  color: var(--info-fg);
   border-radius: var(--radius-xs);
   font-size: var(--text-xs);
   font-family: var(--font-mono);

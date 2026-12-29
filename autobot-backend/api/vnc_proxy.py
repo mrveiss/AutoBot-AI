@@ -40,11 +40,13 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY, assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
 from autobot_shared.vnc_relay import VNC_UPSTREAM_SCHEME, AiohttpUpstream, relay_authenticated, websockify_url
 from autobot_shared.vnc_rfb_auth import VncAuthError
 from autobot_shared.websocket_subprotocol import accept_websocket
 from constants.network_constants import NetworkConstants
+from services.vnc_observations import BROWSER_VNC, DESKTOP_VNC
 from type_defs.common import Metadata
 
 router = APIRouter(dependencies=[Depends(require_ws_desktop)])  # every WebSocket route, also a later one (#14963)
@@ -56,7 +58,7 @@ VNC_STATUS_PROBE_TIMEOUT_S = env_int("AUTOBOT_VNC_STATUS_PROBE_TIMEOUT_S", 5)
 # `/{vnc_type}/vnc.html`: it is AutoBot's public URL that the frontends call, and the static route guards read it.
 VNC_CLIENT_PATH = config.port.vnc_client_path
 
-REGISTRY_VNC_TYPES = frozenset({"desktop"})  # the desktop VM is the SLM's registered node (find_desktop_vm)
+REGISTRY_VNC_TYPES = frozenset({DESKTOP_VNC})  # the desktop VM is the SLM's registered node (find_desktop_vm)
 
 
 def _known_type(vnc_type: str) -> bool:
@@ -100,16 +102,12 @@ async def _authenticate_then_relay(websocket: WebSocket, vnc_ws, vnc_type: str, 
 
 # VNC endpoints
 VNC_ENDPOINTS = {
-    "browser": f"{VNC_UPSTREAM_SCHEME}://{NetworkConstants.BROWSER_VM_IP}:{NetworkConstants.VNC_PORT}",
+    BROWSER_VNC: f"{VNC_UPSTREAM_SCHEME}://{NetworkConstants.BROWSER_VM_IP}:{NetworkConstants.VNC_PORT}",
 }
 
 
 async def record_observation(vnc_type: str, observation_type: str, data: Metadata):
-    """
-    Record VNC observation to MCP bridge for agent access
-
-    This allows AutoBot's LLM agents to query VNC activity via MCP tools
-    """
+    """Record a VNC observation for the agent's MCP tools; a failure never affects the desktop connection."""
     try:
         observation = {
             "type": observation_type,
@@ -128,7 +126,7 @@ async def record_observation(vnc_type: str, observation_type: str, data: Metadat
             pass  # Just fire and forget, we don't need the response
     except Exception as e:
         # Don't fail the proxy if observation recording fails
-        logger.debug("Failed to record observation for %s: %s", vnc_type, e)
+        logger.warning("Failed to record observation for %s: %s", vnc_type, describe_failure(e))
 
 
 async def _audit_control_lock_change(action: str, session_id: str, current_user: dict) -> None:
@@ -331,6 +329,11 @@ async def get_vnc_status(vnc_type: str, current_user: dict = Depends(get_current
     Args:
         vnc_type: 'desktop' or 'browser'
     """
+    return await probe_vnc_status(vnc_type)
+
+
+async def probe_vnc_status(vnc_type: str) -> Metadata:
+    """Whether the VNC server of *vnc_type* serves its noVNC page."""
     _require_known_type(vnc_type)
 
     endpoint = await _upstream_endpoint(vnc_type)
@@ -464,12 +467,8 @@ async def websocket_proxy(websocket: WebSocket, vnc_type: str):
         user.get("username"),
     )
 
-    # Record connection event for MCP -- names the authenticated caller (#14959)
-    await record_observation(
-        vnc_type,
-        "connection",
-        {"endpoint": ws_url, "status": "connected", "user": user.get("username")},
-    )
+    # Record connection event for MCP; the caller is named in the log line above, never in the record
+    await record_observation(vnc_type, "connection", {"status": "connected"})
 
     try:
         # Pre-check only: aiohttp's ws_connect cannot refuse a redirect, so this site stays baselined (#17576).

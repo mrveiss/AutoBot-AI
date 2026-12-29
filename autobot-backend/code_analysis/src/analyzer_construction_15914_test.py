@@ -211,3 +211,24 @@ def test_every_intra_package_import_names_something_that_exists() -> None:
     """
     broken, _ = _intra_package_import_problems()
     assert not broken, "\n  ".join(["intra-package imports naming something that does not exist:"] + broken)
+
+
+@pytest.fixture
+def small_tree(tmp_path, monkeypatch):
+    (tmp_path / "one.py").write_text("class One:\n    pass\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+@pytest.mark.asyncio
+async def test_the_architecture_report_names_the_tree_it_analysed(small_tree, monkeypatch):
+    """#17583: a deployed copy can differ from the repository, so the report says which one it read."""
+    analyzer = _load("architectural_pattern_analyzer").ArchitecturalPatternAnalyzer()
+
+    async def no_store(*_args):
+        return None
+
+    monkeypatch.setattr(analyzer, "_clear_cache", no_store)
+    monkeypatch.setattr(analyzer, "_cache_results", no_store)
+    report = await analyzer.analyze_architecture(root_path=".")
+    assert report["analyzed_root"] == str(small_tree)
