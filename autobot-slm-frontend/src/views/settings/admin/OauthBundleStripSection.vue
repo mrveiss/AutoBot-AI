@@ -9,8 +9,8 @@
  * (#22219). Before #13630 every sign-in kept one; refresh credentials that a person enters on the
  * Secrets page name no provider and hold the only copy, so those always have to stay.
  *
- * Read-only: it shows what a clean-up would do, as counts per provider. It changes nothing and
- * has no button that would; a clean-up is a proposal a person approves (#17038).
+ * It shows what a clean-up would do, as counts per provider, and changes nothing. Where there are
+ * copies to remove, OauthBundleStripProposal proposes it; a person approves that (#17038, #24102).
  *
  * Counted only on request: the backend opens every stored sign-in for it, and each one records
  * that access. Opening the page must not fill their access history.
@@ -20,6 +20,7 @@ import { useI18n } from 'vue-i18n'
 import { autobotApiErrorMessage } from '@/composables/useAutobotApi'
 import { useOauthBundleStripApi, type OauthBundleStripPreview } from '@/composables/useOauthBundleStripApi'
 import { BaseAlert, BaseButton, BaseTable, type BaseTableColumn, createLogger } from '@autobot/ui'
+import OauthBundleStripProposal from './OauthBundleStripProposal.vue'
 
 const logger = createLogger('OauthBundleStripSection')
 const { getOauthBundleStripPreview } = useOauthBundleStripApi()
@@ -28,6 +29,8 @@ const { t } = useI18n()
 const preview = ref<OauthBundleStripPreview | null>(null)
 const loading = ref(false)
 const loadError = ref('')
+const approvalId = ref('') // kept here, so that a new count does not offer the same proposal again
+const proposing = ref(false)
 
 async function load(): Promise<void> {
   loading.value = true
@@ -80,6 +83,7 @@ const rows = computed(() =>
       })),
     ),
 )
+const hasRemovable = computed(() => Object.values(preview.value?.outcomes.stripped ?? {}).some((count) => count > 0))
 const unreadableIds = computed(() => preview.value?.bundle_ids.unreadable ?? [])
 
 const columns = computed<BaseTableColumn[]>(() => [
@@ -98,7 +102,7 @@ const columns = computed<BaseTableColumn[]>(() => [
         </h2>
         <p class="text-sm text-autobot-text-secondary mt-1">{{ $t('dataHygiene.oauthBundles.subtitle') }}</p>
       </div>
-      <BaseButton variant="secondary" size="sm" :disabled="loading" data-testid="oauth-bundle-check" @click="load">
+      <BaseButton variant="secondary" size="sm" :disabled="loading || proposing" data-testid="oauth-bundle-check" @click="load">
         {{ $t('dataHygiene.oauthBundles.check') }}
       </BaseButton>
     </div>
@@ -119,6 +123,12 @@ const columns = computed<BaseTableColumn[]>(() => [
         :loading-label="$t('dataHygiene.oauthBundles.loading')"
         :empty-title="$t('dataHygiene.oauthBundles.empty')"
         :aria-label="$t('dataHygiene.oauthBundles.title')"
+      />
+      <OauthBundleStripProposal
+        v-if="hasRemovable && !loading"
+        v-model:approval-id="approvalId"
+        v-model:proposing="proposing"
+        class="mt-4"
       />
     </template>
   </section>
