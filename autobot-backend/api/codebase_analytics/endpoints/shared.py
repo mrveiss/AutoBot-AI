@@ -33,7 +33,7 @@ from autobot_shared.code_graph import (
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
 from autobot_shared.security.path_http import require_contained_relative_path
-from autobot_shared.security.path_validator import validate_path
+from autobot_shared.security.path_validator import enters_code_sources, stays_in_root, validate_source_path
 from utils.file_categorization import SKIP_DIRS
 
 # Logger
@@ -82,6 +82,7 @@ async def resolve_source_root(source_id: "str | None") -> "Path | None":
     """
     if not source_id:
         return None
+    from api.codebase_analytics.source_paths import holds_foreign_clone
     from api.codebase_analytics.source_storage import RegistryUnavailable, get_source
 
     try:
@@ -96,7 +97,7 @@ async def resolve_source_root(source_id: "str | None") -> "Path | None":
         # asserted the id was unknown. Surfaced as the registry fault it is.
         logger.error("source lookup for %s failed: %s", source_id, exc, exc_info=True)
         raise RegistryUnavailable(f"source lookup for {source_id!r} failed") from exc
-    if source and source.clone_path:
+    if source and source.clone_path and not holds_foreign_clone(source):  # another source's clone is no checkout
         return Path(source.clone_path)
     return None
 
@@ -144,6 +145,16 @@ async def resolve_scan_root(source_id: "str | None") -> Path:
     raise UnresolvedSourceError(source_id)
 
 
+def source_python_files(root: Path) -> list[Path]:
+    """The ``*.py`` files of a scan root, for the live-walk panels. Blocking: call it in a thread.
+
+    Left out: a directory in ``EXCLUDED_DIRS`` below the root (the root's own ancestry does not count, #13602)
+    and a link that leads out of the root (#12358).
+    """
+    found = (f for f in root.rglob("*.py") if EXCLUDED_DIRS.isdisjoint(f.relative_to(root).parts))
+    return [f for f in found if not f.is_symlink() or stays_in_root(f, root)]
+
+
 async def scan_path_in_source(source_id: str, path: str | None) -> str:
     """The directory a ``/patterns/*`` scan reads: the source's root, or a sub-path of it (#20513).
 
@@ -154,7 +165,10 @@ async def scan_path_in_source(source_id: str, path: str | None) -> str:
     root = await resolve_scan_root(source_id)
     if not path:
         return str(root)
-    return str(require_contained_relative_path(path, root))
+    scan_path = require_contained_relative_path(path, root)
+    if enters_code_sources(scan_path, root):
+        raise UnresolvedSourceError(source_id)
+    return str(scan_path)
 
 
 async def confirm_scan_dir_in_source(source_id: str, scan_dir: str) -> str:
@@ -171,7 +185,7 @@ async def confirm_scan_dir_in_source(source_id: str, scan_dir: str) -> str:
     """
     root = (await resolve_scan_root(source_id)).resolve()
     real = Path(scan_dir).resolve()
-    if real != root and root not in real.parents:
+    if (real != root and root not in real.parents) or enters_code_sources(real, root):
         raise ValueError("The scan directory is outside the authorised source.")
     return str(real)
 
@@ -214,10 +228,11 @@ async def trigger_auto_index_if_unindexed(source_id: "str | None") -> None:
         return
     _auto_index_inflight.add(source_id)
     try:
+        from api.codebase_analytics.source_paths import holds_foreign_clone  # noqa: PLC0415
         from api.codebase_analytics.source_storage import get_source  # noqa: PLC0415
 
         source = await get_source(source_id)
-        if not source or not source.clone_path:
+        if not source or not source.clone_path or holds_foreign_clone(source):
             return
 
         await _start_auto_index(source_id, source)
@@ -263,7 +278,7 @@ def _registry_unavailable_503() -> HTTPException:
     return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Code source registry unavailable")
 
 
-async def authorize_source_access(source_id: "str | None", user: "dict | None") -> None:
+async def authorize_source_access(source_id: "str | None", user: "dict | None", *, removal: bool = False) -> None:
     """Enforce that ``user`` may access the code source ``source_id`` (#12358).
 
     The codebase-analytics router is admin-gated, but an individual source can be
@@ -276,9 +291,13 @@ async def authorize_source_access(source_id: "str | None", user: "dict | None") 
     default source or the AutoBot project root). Raises 404 (never 403) on an
     unknown or unauthorized source so cross-tenant source existence is not
     disclosed, matching the repository's cross-tenant 404 convention.
+
+    A record whose path is another source's checkout is no source to read either, since its index may hold
+    that checkout's content (#12358). Its owner may still remove it: pass ``removal=True``.
     """
     if not source_id:
         return
+    from api.codebase_analytics.source_paths import holds_foreign_clone
     from api.codebase_analytics.source_storage import RegistryUnavailable, _is_visible, get_source
 
     try:
@@ -287,7 +306,11 @@ async def authorize_source_access(source_id: "str | None", user: "dict | None") 
         # A fault is not "no such source": answering 404 here told the caller the
         # id was unknown when the registry could not be read (#17982).
         raise _registry_unavailable_503() from None
-    if source is None or not _is_visible(source, caller_owner_id(user)):
+    if (
+        source is None
+        or not _is_visible(source, caller_owner_id(user))
+        or (not removal and holds_foreign_clone(source))
+    ):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Code source not found",
@@ -315,7 +338,7 @@ async def bind_root_to_source(source_id: str, root_path: str | None) -> str:
     if not root_path:
         return base
     try:
-        return str(validate_path(os.path.join(base, root_path), allowed_roots=[base]))
+        return str(validate_source_path(os.path.join(base, root_path), base))
     except ValueError:
         logger.warning("index root outside source %s refused", source_id)
         raise refusal from None
@@ -338,7 +361,7 @@ async def require_source_access(connection: HTTPConnection) -> None:
 
     user = await get_current_user(connection)
     source_id = connection.path_params.get("source_id") or connection.query_params.get("source_id")
-    await authorize_source_access(source_id, user)
+    await authorize_source_access(source_id, user, removal=getattr(connection, "method", "") == "DELETE")
 
 
 # Project root helper
