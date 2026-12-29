@@ -50,11 +50,17 @@ the repo, including trees where ``httpx`` is not installed.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 from typing import Any, Dict, Optional
+from urllib.parse import urlsplit
 
+from autobot_shared.network_utils import is_local_host
 from autobot_shared.slm_service_key import service_key, signed_headers
 from autobot_shared.tls import tls_verify_enabled
+
+logger = logging.getLogger(__name__)
 
 #: Explicit node base URL. Overrides the caller's identity-authority default.
 NODE_URL_ENV = "AUTOBOT_BACKEND_URL"
@@ -152,6 +158,19 @@ def key_headers() -> Dict[str, str]:
     """
     key = internal_api_key()
     return {INTERNAL_KEY_HEADER: key} if key else {}
+
+
+async def key_headers_for(url: str) -> Dict[str, str]:
+    """:func:`key_headers` for a request to *url*, or ``{}`` where the key would cross the network in clear text.
+
+    The key goes over https, or to this same machine. Whether a plain-http host is this machine may need a name
+    lookup and the interface list, so that runs off the event loop (#22474).
+    """
+    headers = key_headers()
+    if not headers or urlsplit(url).scheme.lower() == "https" or await asyncio.to_thread(is_local_host, url):
+        return headers
+    logger.warning("The internal key is not sent over plain http to another host; enable TLS on that service")
+    return {}
 
 
 def internal_headers(content_type: Optional[str] = None) -> Dict[str, str]:

@@ -888,9 +888,9 @@ async def check_admin_permission(request: Request) -> bool:
     if await admit_opted_in_service(request) is not None:  # #16333: the key only where a route names it
         return True
 
-    user_data = await resolve_human_user(request)  # #12924, #16411: a pre-password-change JWT is 401
-    if not user_data:
-        warn_if_key_without_session(request)
+    from services.mcp_admin_access import admin_gate_caller  # noqa: PLC0415  (imports this module's peers)
+
+    if not (user_data := await admin_gate_caller(request, resolve_human_user)):  # #12924, #16411, #22474
         raise_auth_error("AUTH_0002")
 
     # Issue #744: Require explicit role - no guest fallback for security

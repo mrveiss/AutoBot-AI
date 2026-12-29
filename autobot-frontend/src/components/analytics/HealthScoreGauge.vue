@@ -27,7 +27,7 @@
       </svg>
       <div class="score-display">
         <span class="score-value">{{ score }}</span>
-        <span class="score-grade" :style="{ color: scoreColor }">{{ grade }}</span>
+        <span class="score-grade" :style="{ color: gradeColor }">{{ grade }}</span>
       </div>
     </div>
     <div class="gauge-label">{{ label }}</div>
@@ -51,6 +51,12 @@ const scoreColor = computed(() => {
   if (props.score >= 70) return 'var(--chart-yellow, #f59e0b)'
   if (props.score >= 50) return 'var(--chart-orange, #f97316)'
   return 'var(--chart-red, #ef4444)'
+})
+// The letter needs a colour that reads as text; the arc keeps the colours of the charts
+const gradeColor = computed(() => {
+  if (props.score >= 90) return 'var(--ok-fg)'
+  if (props.score >= 80) return 'var(--info-fg)'
+  return props.score >= 50 ? 'var(--warn-fg)' : 'var(--alert-text)'
 })
 
 // SVG arc calculations

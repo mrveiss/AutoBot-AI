@@ -52,6 +52,7 @@ from autobot_shared.redis_mixin import AsyncRedisClientMixin
 from autobot_shared.redis_utils import decode_redis_value
 from constants.ttl_constants import TTL_7_DAYS, TTL_24_HOURS
 from services.plateau_detector import plateau_reached
+from services.web_search_privacy import outbound_query
 
 from .config import AutoResearchConfig
 from .hypothesis_helpers import _extract_themes, _summarise_prior_results, _themes_to_hyperparams
@@ -455,7 +456,7 @@ async def _search_arxiv(client: httpx.AsyncClient, query: str, max_results: int)
         response.raise_for_status()
         return _parse_arxiv_atom(response.text)
     except (httpx.HTTPError, EgressBlockedError) as exc:
-        logger.warning("arXiv search failed for query %r: %s", query, exc)
+        logger.warning("arXiv search failed, query of %d characters: %s", len(query), type(exc).__name__)
         return []
 
 
@@ -513,7 +514,7 @@ async def _search_github(client: httpx.AsyncClient, query: str, max_results: int
         data = response.json()
         return _parse_github_results(data)
     except (httpx.HTTPError, ValueError) as exc:
-        logger.warning("GitHub search failed for query %r: %s", query, exc)
+        logger.warning("GitHub search failed, query of %d characters: %s", len(query), type(exc).__name__)
         return []
 
 
@@ -610,7 +611,7 @@ class AutoResearchAgent(AsyncRedisClientMixin):
         if not already_cancelled:
             self._cancel_event.clear()
 
-        logger.info("AutoResearchAgent: starting session %s for topic %r", session.id, topic)
+        logger.info("AutoResearchAgent: starting session %s, topic of %d characters", session.id, len(topic))
         await self._save_session(session)
 
         try:
@@ -714,7 +715,6 @@ class AutoResearchAgent(AsyncRedisClientMixin):
                 return
             if result.decision == CheckpointDecision.REDIRECT and result.redirect_instructions:
                 query = result.redirect_instructions
-                logger.info("_run_single_iteration: query redirected by user to: %r", query)
 
         # 1b. Web search
         search_hits = await self._web_search(
@@ -808,23 +808,18 @@ class AutoResearchAgent(AsyncRedisClientMixin):
         query: str,
         max_results_per_source: int = 3,
     ) -> List[SearchResult]:
-        """Fetch results from arXiv and GitHub in parallel.
+        """Results from arXiv and GitHub for *query* (the session topic or the user's redirect).
 
-        Args:
-            client: Shared httpx.AsyncClient.
-            query: Search query derived from the session topic.
-            max_results_per_source: Max results per individual source.
-
-        Returns:
-            Combined list of SearchResult objects.
+        A query that may not be sent raises ``QueryBlocked``, which ends the session with the reason (#19225).
         """
+        query = outbound_query(query)
         arxiv_task = _search_arxiv(client, query, max_results_per_source)
         github_task = _search_github(client, query, max_results_per_source)
         arxiv_results, github_results = await asyncio.gather(arxiv_task, github_task)
         combined = arxiv_results + github_results
         logger.info(
-            "_web_search: query=%r returned %d results (%d arxiv, %d github)",
-            query,
+            "_web_search: query of %d characters returned %d results (%d arxiv, %d github)",
+            len(query),
             len(combined),
             len(arxiv_results),
             len(github_results),

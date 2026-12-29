@@ -14,8 +14,10 @@ Two reserved rows are not plugins: ``__baseline__`` (the one-time grandfathering
 
 import asyncio
 import time
+from contextlib import nullcontext
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, List, Mapping
+from functools import partial
+from typing import Any, Awaitable, Callable, List, Mapping, Tuple
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -29,9 +31,17 @@ from autobot_shared.plugin_sdk import PluginLoader, PluginRegistry
 from autobot_shared.plugin_sdk.base import BasePlugin, PluginStatus
 from autobot_shared.plugin_sdk.hooks import set_activity_refresher
 from autobot_shared.plugin_sdk.lifecycle import enable_attributed
+from autobot_shared.plugin_sdk.package_order import (
+    follow_order,
+    parent_active,
+    switch_off,
+    switch_off_orphans,
+    switching_off,
+)
 from autobot_shared.principal import resolve_audit_actor_id
 from autobot_shared.store_authority import system_of_record
 from plugin_content_checksum import checksum_async
+from plugin_refusals import enable_claim_fault, raise_missing, refuse_enable, refuse_load
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 from user_management.database import get_async_session_factory
@@ -62,6 +72,7 @@ Row = tuple[str, bool, str, str]
 
 #: One lock per plugin name (names are validated against discovery first, so the map stays bounded).
 _decision_locks: dict[str, asyncio.Lock] = {}
+_claims_lock = asyncio.Lock()  # held over an enable's claim check and its write
 
 #: Plugins an admin disabled while this process was running. Startup admission reads the table, then imports
 #: later; a disable committed in between is recorded here (synchronously, after the write) so the import is refused.
@@ -111,27 +122,50 @@ async def sync_plugin_status(store: "PluginEnableStore", plugins: Mapping[str, B
 
     Only a plugin with a row is touched; a disabled one is switched off, and an enabled one that an admin disabled
     earlier is switched back on unless this process disabled it since. A table that cannot be read changes nothing.
+
+    Parents are followed before their children, and a child whose parent is not running and enabled is off
+    whatever its own row says (#23843). That needs no read, and no row is rewritten for it.
     """
     loaded = PluginRegistry().get_all_plugins() if plugins is None else plugins
     if not loaded:
         return
     generation, decisions = await store.cached_decisions()
-    for name, plugin in loaded.items():
+    everyone = {**PluginRegistry().get_all_plugins(), **loaded}
+    # Disables first (the sort is stable), so a package that takes over another's claim never runs beside it.
+    for name in sorted(follow_order(loaded), key=lambda n: (decisions or {}).get(n, True)):
+        plugin = loaded[name]
         lock = _decision_locks.setdefault(name, asyncio.Lock())
         if decisions is None or name not in decisions or lock.locked():  # locked: a local decision is mid-flight
             continue
         async with lock:
             if generation == _write_generation:  # a local decision since the read means the read is stale
-                await _follow_decision(name, plugin, decisions[name])
+                try:
+                    await _follow_decision(name, plugin, decisions[name], everyone)
+                except Exception:  # noqa: BLE001 -- one plugin must not stop the others from following
+                    logger.error("Plugin %s could not follow its recorded decision", name, exc_info=True)
+    await switch_off_orphans(everyone)
 
 
-async def _follow_decision(name: str, plugin: BasePlugin, enabled: bool) -> None:
+async def _follow_decision(name: str, plugin: BasePlugin, enabled: bool, plugins: Mapping[str, BasePlugin]) -> None:
     if not enabled and plugin.status == PluginStatus.ENABLED:
         logger.info("Plugin %s disabled by another worker; switching it off here", name)
-        await plugin.disable()
+        await switch_off(plugin)
     elif enabled and plugin.status == PluginStatus.DISABLED and not disabled_in_this_process(name):
-        logger.info("Plugin %s enabled by another worker; switching it on here", name)
-        await enable_attributed(plugin)
+        if parent_active(plugin.manifest, plugins):
+            logger.info("Plugin %s is enabled and may run; switching it on here", name)
+            await _enable_under_parent(plugin, plugins)
+
+
+async def _enable_under_parent(plugin: BasePlugin, plugins: Mapping[str, BasePlugin]) -> None:
+    """Enable *plugin*, then look again: its parent may have been switched off while it was enabling (#23843).
+
+    A plugin whose ``disable()`` is still running is left for the next dispatch.
+    """
+    if switching_off(plugin.manifest.name):
+        return
+    await enable_attributed(plugin)
+    if not parent_active(plugin.manifest, plugins):
+        await switch_off(plugin)
 
 
 def _upsert(session: Any, name: str, enabled: bool, source: str, actor: str, checksum: Any = _UNCHANGED) -> Any:
@@ -299,12 +333,20 @@ async def audit_decision(action: AuditAction, plugin_name: str, actor: str, **de
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "audit trail unavailable; plugin state not changed")
 
 
-async def require_enabled(plugin_name: str, store: PluginEnableStore | None = None) -> None:
-    """403 unless an admin has enabled *plugin_name*; guards the load route."""
-    if not await (store or PluginEnableStore()).is_enabled(plugin_name):
+async def require_enabled(
+    plugin_name: str, store: PluginEnableStore | None = None, loader: PluginLoader | None = None
+) -> None:
+    """403 unless an admin has enabled *plugin_name*; guards the load route.
+
+    With *loader*, also 409 with the reason when the package is refused or what it requires is not running (#23843).
+    """
+    store = store or PluginEnableStore()
+    if not await store.is_enabled(plugin_name):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, f"Plugin {plugin_name} is not enabled; an admin must enable it first"
         )
+    if loader is not None:
+        await refuse_load(loader, plugin_name, store)
 
 
 async def decide_plugin_enabled(
@@ -313,24 +355,46 @@ async def decide_plugin_enabled(
     user: dict,
     loader: PluginLoader,
     store: PluginEnableStore | None = None,
-) -> bool:
+) -> Tuple[bool, bool]:
     """Audit, persist and apply an admin's enable or disable of *plugin_name* (#17421).
 
-    Returns whether the plugin is loaded in this process. The status flip applies here at once; the decision is
-    durable and every other worker follows it within ``PLUGIN_ENABLE_CACHE_TTL_S`` (#21944). An enable also records
-    the checksum of the plugin's files (#21926).
+    Returns ``(loaded in this process, its own disable step did not fail)``. The status flip applies here at once;
+    the decision is durable and every other worker follows it within ``PLUGIN_ENABLE_CACHE_TTL_S`` (#21944).
+    An enable also records the checksum of the plugin's files (#21926).
     """
     plugin = PluginRegistry().get_plugin(plugin_name)
     known = plugin is not None or any(m.name == plugin_name for m in loader.discover_plugins())
     if plugin_name in RESERVED_ROWS or not known:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Plugin not found: {plugin_name}")
+        raise_missing(loader, plugin_name, refuse=enabled and plugin_name not in RESERVED_ROWS)
     checksum = await _enable_checksum(loader, plugin_name) if enabled else _UNCHANGED
-    async with _decision_locks.setdefault(plugin_name, asyncio.Lock()):
-        # One unit: persist and apply together, so two decisions for one plugin cannot interleave and leave this
-        # worker's status opposite to the durable record. Re-read the instance: an unload may have run meanwhile.
-        plugin = PluginRegistry().get_plugin(plugin_name)
-        await _persist_and_apply(plugin_name, enabled, user, plugin, store, checksum)
-    return plugin is not None
+    async with _claims_lock if enabled else nullcontext():  # no two enables pass the claim check at once
+        recheck = None
+        if enabled:  # #23843: a refused package is not enabled. A disable always is made.
+            state = store or PluginEnableStore()
+            manifests = await refuse_enable(loader, plugin_name, state)
+            recheck = partial(enable_claim_fault, manifests, plugin_name, state, loader.refused)
+        async with _decision_locks.setdefault(plugin_name, asyncio.Lock()):
+            # One unit: persist and apply together, so two decisions for one plugin cannot interleave and leave this
+            # worker's status opposite to the durable record. Re-read the instance: an unload may have run meanwhile.
+            plugin = PluginRegistry().get_plugin(plugin_name)
+            clean = await _persist_and_apply(plugin_name, enabled, user, plugin, store, checksum, recheck)
+    await _follow_family(plugin_name, store or PluginEnableStore())  # outside the lock: it takes the children's
+    return plugin is not None, clean
+
+
+async def _follow_family(plugin_name: str, store: PluginEnableStore) -> None:
+    """Switch the loaded children of *plugin_name* with it, at once in this process (#23843).
+
+    The decision is already recorded, so a child that fails to follow is logged and never fails the request.
+    """
+    loaded = PluginRegistry().get_all_plugins()
+    if not any(plugin.manifest.extends == plugin_name for plugin in loaded.values()):
+        return
+    try:
+        await sync_plugin_status(store, loaded)
+    except Exception:  # noqa: BLE001 -- the next dispatch follows again
+        logger.error("Plugin %s: its children could not follow the decision", plugin_name, exc_info=True)
+        await switch_off_orphans(loaded)
 
 
 async def _enable_checksum(loader: PluginLoader, plugin_name: str) -> str | None:
@@ -343,22 +407,58 @@ async def _enable_checksum(loader: PluginLoader, plugin_name: str) -> str | None
 
 
 async def _persist_and_apply(
-    plugin_name: str, enabled: bool, user: dict, plugin: Any, store: PluginEnableStore | None, checksum: Any
-) -> None:
-    """Audit, write the decision, then flip the loaded plugin's status; the caller holds the plugin's lock."""
+    plugin_name: str,
+    enabled: bool,
+    user: dict,
+    plugin: Any,
+    store: PluginEnableStore | None,
+    checksum: Any,
+    recheck: Callable[[], Awaitable[HTTPException | None]] | None = None,
+) -> bool:
+    """Audit, write the decision, then flip the loaded plugin's status; the caller holds the plugin's lock.
+
+    False when a disable was asked and the plugin's own ``disable()`` raised. *recheck* runs after the write: the
+    claim lock is one process's, so another worker may have written a rival's enable meanwhile (#23843).
+    """
     actor = resolve_audit_actor_id(user) or "unknown"
     action = AuditAction.PLUGIN_ENABLE if enabled else AuditAction.PLUGIN_DISABLE
     await audit_decision(action, plugin_name, actor, loaded=plugin is not None)
     sums = {} if checksum is _UNCHANGED else {plugin_name: checksum}
     await (store or PluginEnableStore()).put([(plugin_name, enabled, SOURCE_ADMIN, actor)], sums)
+    if recheck is not None and (fault := await recheck()) is not None:
+        await _take_back(plugin_name, actor, plugin, store or PluginEnableStore())
+        raise fault
     (_disabled_here.discard if enabled else _disabled_here.add)(plugin_name)
+    if plugin is not None and not enabled:
+        return await switch_off(plugin)  # one that raises still leaves it off, and its children still follow
+    if plugin is not None and parent_active(plugin.manifest, PluginRegistry().get_all_plugins()):
+        await _enable_under_parent(plugin, PluginRegistry().get_all_plugins())
+    return True
+
+
+async def _take_back(plugin_name: str, actor: str, plugin: Any, store: PluginEnableStore) -> None:
+    """Undo an enable just written whose claim did not hold.
+
+    Written before it is audited, unlike a decision: off is the safe side, and an audit that fails must not leave
+    two claimants enabled.
+    """
+    await store.put([(plugin_name, False, SOURCE_ADMIN, actor)])
+    _disabled_here.add(plugin_name)
     if plugin is not None:
-        await (enable_attributed(plugin) if enabled else plugin.disable())
+        await switch_off(plugin)
+    await audit_decision(AuditAction.PLUGIN_DISABLE, plugin_name, actor, taken_back="shared claim")
 
 
-def plugin_decision_message(plugin_name: str, enabled: bool, loaded: bool) -> str:
+def plugin_decision_message(plugin_name: str, enabled: bool, loaded: bool, clean: bool = True) -> str:
     """What an admin is told: the decision is durable and every worker follows it within the TTL (#21944)."""
     verb = "enabled" if enabled else "disabled"
     if enabled and not loaded:
         return f"Plugin {plugin_name} enabled; load it or restart to activate"
-    return f"Plugin {plugin_name} {verb}; other workers apply it within {PLUGIN_ENABLE_CACHE_TTL_S:g} seconds"
+    running = PluginRegistry().get_all_plugins()
+    if enabled and plugin_name in running and not parent_active(running[plugin_name].manifest, running):
+        parent = running[plugin_name].manifest.extends
+        return f"Plugin {plugin_name} enabled; it stays off here until its parent '{parent}' is loaded and enabled"
+    message = f"Plugin {plugin_name} {verb}; other workers apply it within {PLUGIN_ENABLE_CACHE_TTL_S:g} seconds"
+    if clean:
+        return message
+    return f"{message}; its own shutdown step failed; restart the backend to release what it holds"

@@ -159,7 +159,7 @@ class TestTheEffectOnAdminOnlyTools:
     Exercised against the real `MCPDispatcher` gate rather than a stand-in, since
     the bug was that this gate never saw a role other than "user".
 
-    #14523: the gate itself moved from the `_ADMIN_ONLY_TOOLS` substring
+    #14523: the gate itself moved from the substring
     blocklist to the canonical `required_permission`/role check, so the
     fixture now carries the declared permission (`mcp.manage`, admin-only in
     `ROLE_PERMISSIONS`) a real admin-only tool would have — this AC is about

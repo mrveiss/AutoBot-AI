@@ -21,6 +21,7 @@ from events.bus import PersistStrategy, publish_event
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.write_scope import internal_write_scope
 from knowledge_base import KnowledgeBase
+from web_fetch.ingest import storable_page_text
 
 from .formatters import ToolInfoFormatter
 from .parsers import InstructionParser
@@ -182,13 +183,20 @@ class KBLibrarian:
         await self._store_tool_research_results(tool_type, detailed_tools)
         return detailed_tools
 
-    async def store_tool_knowledge(self, tool_info: Dict[str, Any], ref: SystemFactRef | None = None):
+    async def store_tool_knowledge(
+        self, tool_info: Dict[str, Any], ref: SystemFactRef | None = None, *, from_web: bool = False
+    ):
         """Store comprehensive tool information and documentation in KB.
 
         Issue #665: Refactored to use _build_tool_document_content helper.
         """
         tool_name = tool_info.get("name", "unknown")
         document_content = _build_tool_document_content(tool_info, tool_name)
+        if from_web:
+            checked = await storable_page_text(document_content, "")
+            if checked is None:
+                return None
+            document_content = checked
 
         metadata = {
             "tool_name": tool_name,
@@ -236,7 +244,7 @@ class KBLibrarian:
 
         if tool_info:
             tool_dict = tool_info.to_dict() if hasattr(tool_info, "to_dict") else tool_info
-            await self.store_tool_knowledge(tool_dict)
+            await self.store_tool_knowledge(tool_dict, from_web=True)
             return {**tool_dict, "search_failed": True} if partial.degraded else tool_dict
 
         missing = SEARCH_FAILED_MESSAGE if partial.degraded else "Could not find instructions for this tool"
@@ -334,7 +342,7 @@ class KBLibrarian:
         if not tools:
             return
 
-        summary_content = _tool_research_summary(tool_type, tools)
+        summary_content = await storable_page_text(_tool_research_summary(tool_type, tools), "")
 
         metadata = {
             "type": "tool_research_summary",
@@ -343,12 +351,13 @@ class KBLibrarian:
             "timestamp": datetime.now(tz=timezone.utc).isoformat(),
         }
 
-        with internal_write_scope():
-            # near_match: an agent sums the same tools up again in slightly other words each time (#3788)
-            await self.knowledge_base.store_fact(summary_content, metadata=metadata, near_match=True)
+        if summary_content is not None:
+            with internal_write_scope():
+                # near_match: an agent sums the same tools up again in slightly other words each time (#3788)
+                await self.knowledge_base.store_fact(summary_content, metadata=metadata, near_match=True)
 
         for tool in tools:
-            await self.store_tool_knowledge(tool)
+            await self.store_tool_knowledge(tool, from_web=True)
 
     async def _get_detailed_tool_info(self, tool_name: str) -> Dict[str, Any] | None:
         """Get detailed information about a specific tool."""

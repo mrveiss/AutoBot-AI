@@ -135,6 +135,22 @@ async def test_a_stored_key_is_proposed_by_its_source_and_nothing_is_removed(wor
     world.kb.delete_fact.assert_not_awaited()
 
 
+async def test_a_key_in_the_metadata_is_found_and_not_shown(world) -> None:
+    mapped = {**_SHARED, "connector_type": "external_adapter", "source_id": "ext:notes:1"}
+    world.facts.clear()
+    world.facts["f-field"] = {"content": "notes", "metadata": {**mapped, "deploy": {"key": _KEY}}}
+    world.facts["f-named"] = {"content": "notes", "metadata": {**mapped, "path": _KEY}}
+    world.facts["f-none"] = {"content": "notes", "metadata": {**mapped, "title": "How to make a key"}}
+
+    await connector_key_proposals.propose_key_removal()
+
+    (approval,) = _approvals(world.session)
+    assert approval.context["sources"] == dict.fromkeys(("f-field", "f-named"), "external_adapter: ext:notes:1")
+    assert "PRIVATE" not in approval.description
+    await _approve(world, approval)
+    assert set(world.facts) == {"f-none"}
+
+
 async def test_only_what_came_from_a_connector_is_looked_at(world) -> None:
     await connector_key_proposals.find_connector_keys()
 

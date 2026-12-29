@@ -59,6 +59,8 @@ _EXPECTED_POSTURE = {
     ("POST", "/updates/check"): _ADMIN,
     ("GET", "/updates/status"): _ADMIN,
     ("POST", "/sync"): _ADMIN,
+    ("GET", "/env-secret-copies"): _ADMIN,
+    ("POST", "/env-secret-copies/requests"): _ADMIN,
     ("PATCH", "/hardware-priority"): _ADMIN,
     # Deliberately open. Gating it behind login caused spurious 401s
     # (#10750 A13); see get_telemetry_settings in api/settings.py.
