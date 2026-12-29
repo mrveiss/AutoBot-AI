@@ -36,6 +36,7 @@ from .shared import (
     INTERNAL_MODULE_PREFIXES,
     STDLIB_MODULES,
     resolve_scan_root,
+    source_python_files,
     trigger_auto_index_if_unindexed,
 )
 
@@ -44,20 +45,6 @@ logger = get_logger(__name__)
 router = APIRouter()
 
 _REDIS_PREFIX = "import_task:"
-
-# Issue #12330: directories excluded from both the indexed and live-walk scans.
-_EXCLUDED_SCAN_DIRS = {
-    ".git",
-    "__pycache__",
-    "node_modules",
-    ".venv",
-    "venv",
-    "env",
-    ".env",
-    "archive",
-    "dist",
-    "build",
-}
 
 
 def _register_short_names(module_to_file: Dict[str, str], module_path: str, rel_path: str) -> None:
@@ -236,9 +223,7 @@ async def _scan_import_tree_live(source_id: str) -> Tuple[Dict[str, List[Dict]],
     path, not dead code.
     """
     project_root = await resolve_scan_root(source_id)
-    # Issue #358 - avoid blocking (use lambda to defer rglob to thread)
-    python_files = await asyncio.to_thread(lambda: list(project_root.rglob("*.py")))
-    python_files = [f for f in python_files if not any(excluded in f.parts for excluded in _EXCLUDED_SCAN_DIRS)]
+    python_files = await asyncio.to_thread(source_python_files, project_root)  # Issue #358 - avoid blocking
 
     file_imports: Dict[str, List[Dict]] = {}
     file_imported_by: Dict[str, List[Dict]] = {}
