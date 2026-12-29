@@ -49,7 +49,7 @@ defineProps<{
 }
 
 .panel-header .icon {
-  color: var(--color-info-dark);
+  color: var(--info-fg);
 }
 
 .count-badge {

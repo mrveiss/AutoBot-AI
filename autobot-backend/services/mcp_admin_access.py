@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
+from dataclasses import replace
 from json import JSONDecodeError
 from typing import Any, Awaitable, Callable, Dict, Optional
 
@@ -24,7 +26,8 @@ from autobot_shared.auth.jwt_core import JWTDecodeError, JWTExpiredError
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.logging_manager import get_logger
 from middleware.audit_actor import record_principal
-from services.audit.audit import record_committed
+from services.audit import audit as audit_store
+from services.audit.outcome import record_audit_outcome
 from services.audit.taxonomy import AuditAction, AuditCategory, AuditEvent, action_name
 from services.mcp_tool_routes import (
     ADMIN_GATED_BRIDGES,
@@ -81,7 +84,7 @@ async def refusal_at_send(user_id: Optional[str], role: str, bridge: str, tool: 
     return {"success": False, "result": _ROLE_GONE, "bridge": bridge, "denied": True}
 
 
-async def record_admin_tool(
+def _admin_tool_event(
     user_id: Optional[str],
     tool: str,
     bridge: str,
@@ -89,9 +92,9 @@ async def record_admin_tool(
     *,
     session_id: Optional[str] = None,
     run_id: Optional[str] = None,
-) -> bool:
-    """One committed audit row for a call to an admin-only tool; argument values are never recorded."""
-    event = AuditEvent(
+) -> AuditEvent:
+    """The audit row of a call to an admin-only tool; argument values are never recorded."""
+    return AuditEvent(
         category=AuditCategory.SECURITY,
         action=action_name(AuditAction.MCP_ADMIN_TOOL),
         actor_id=str(user_id or "system"),
@@ -101,7 +104,11 @@ async def record_admin_tool(
         session_id=session_id,
         outcome=outcome,
     )
-    return await record_committed(event)
+
+
+async def record_admin_tool(user_id: Optional[str], tool: str, bridge: str, outcome: str, **ids: Optional[str]) -> bool:
+    """Commit one row (*ids*: ``session_id``, ``run_id``); whether it was written."""
+    return await audit_store.record_committed(_admin_tool_event(user_id, tool, bridge, outcome, **ids))
 
 
 def _succeeded(result: dict) -> bool:
@@ -122,8 +129,11 @@ async def recorded_call(
 
     A call that cannot be recorded first does not run. The outcome is recorded also when *call* raises or is
     cancelled. A call that may have run but gave no result back is ``unknown``, not ``failure`` (#22474).
+    The outcome names the ``admitted`` row by ``attempt_id``. If it cannot be written, that id and the outcome
+    are logged under ``OUTCOME_MISSING_MARKER``; the answer stays as it is, for the tool has already run.
     """
-    if not await record_admin_tool(user_id, tool, bridge, "admitted", session_id=session_id):
+    admitted = _admin_tool_event(user_id, tool, bridge, "admitted", session_id=session_id)
+    if not await audit_store.record_committed(admitted):
         return {"success": False, "result": _NOT_RECORDED, "bridge": bridge}
     outcome = "failure"
     try:
@@ -135,7 +145,7 @@ async def recorded_call(
         outcome = "cancelled"
         raise
     finally:
-        await asyncio.shield(record_admin_tool(user_id, tool, bridge, outcome, session_id=session_id))
+        await asyncio.shield(record_audit_outcome(replace(admitted, occurred_at=time.time()), outcome))
 
 
 def _lost_after_sending(exc: BaseException) -> bool:

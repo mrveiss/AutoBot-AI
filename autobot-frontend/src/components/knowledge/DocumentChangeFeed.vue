@@ -364,12 +364,12 @@ onUnmounted(() => {
 
 .badge-success {
   background: var(--color-success-bg);
-  color: var(--color-success-dark);
+  color: var(--ok-fg);
 }
 
 .badge-info {
   background: var(--color-info-bg);
-  color: var(--color-info-dark);
+  color: var(--info-fg);
 }
 
 .badge-danger {
@@ -490,7 +490,7 @@ onUnmounted(() => {
 }
 
 .stat-success {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .stat-failed {
@@ -498,7 +498,7 @@ onUnmounted(() => {
 }
 
 .stat-skipped {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .change-filters {

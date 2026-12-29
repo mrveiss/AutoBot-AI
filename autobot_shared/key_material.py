@@ -8,13 +8,16 @@ The names of ``autobot_shared/secret_file_names.py`` cannot tell that ``backup.d
 :func:`is_key_material` judges what it is given; :func:`holds_key_material` reads the start of a file, so it does
 not see a key that begins after :data:`HEAD_BYTES`. Not seen by either: a key in an archive or a compressed file,
 one in UTF-16 text, and a bare secret without a format of its own, such as a password.
+:func:`value_holds_key` asks the same of a value made of strings, lists and mappings, such as the metadata of a text.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import stat
+from collections.abc import Iterator, Mapping
 
 #: How much of a file is read. A certificate chain in front of the key fits; a listing reads this once per file.
 HEAD_BYTES = 32 * 1024
@@ -81,6 +84,25 @@ def is_key_material(head: bytes) -> bool:
     if head.startswith(_KEYSTORES) or _DER.match(head) or _PGP_PACKET.match(head):
         return True
     return bool(_OTHER_TEXT.match(head) or _ARMOUR.search(head)) or _holds_private_jwk(head)
+
+
+def _strings_in(value: object) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, Mapping):
+        for part in value.values():
+            yield from _strings_in(part)
+    elif isinstance(value, (list, tuple)):
+        yield "\n".join(part for part in value if isinstance(part, str))  # a key may be kept line by line
+        for part in value:
+            yield from _strings_in(part)
+
+
+def value_holds_key(value: object) -> bool:
+    """Whether a string in *value* is a private key, or an object in it is a JSON Web Key."""
+    texts = [*_strings_in(value), json.dumps(value, default=str)]
+    # The last line: a value is whole, so an armour with nothing after it is a mention, not a key that was cut off.
+    return any(is_key_material(f"{text}\n-".encode("utf-8", errors="replace")) for text in texts)
 
 
 def holds_key_material(path: str | os.PathLike[str]) -> bool:

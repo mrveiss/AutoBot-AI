@@ -502,7 +502,7 @@ onUnmounted(() => {
   margin: var(--spacing-0);
   font-size: var(--text-sm);
   font-weight: 600;
-  color: var(--color-success);
+  color: var(--ok-fg);
   display: flex;
   align-items: center;
   gap: var(--spacing-1-5);

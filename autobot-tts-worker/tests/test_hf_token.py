@@ -12,7 +12,9 @@ state the worker reads (``HF_TOKEN``, ``TTS_MODEL_ID``) is set on the loaded nam
 import logging
 from unittest.mock import MagicMock, patch
 
-from testkit.tts_worker_template import load_tts_worker_template
+import pytest
+
+from testkit.tts_worker_template import load_tts_worker_template, loader_with_edit
 
 
 def _is_gated_model(model_id: str) -> bool:
@@ -177,3 +179,12 @@ class TestRecordedAuthState:
     def test_contrast_no_token_for_a_public_model_stays_ok(self):
         worker = _configure_hf_token(None, "facebook/mms-tts-eng")
         assert (worker["_hf_auth_ok"], worker["_hf_auth_error"]) == (True, None)
+
+
+def test_a_changed_gated_list_makes_the_gated_model_check_fail(monkeypatch):
+    """#21363: the check above, run against an edited template, does not pass."""
+    edited = loader_with_edit('    "liquid-ai/",\n', "")
+    monkeypatch.setitem(globals(), "load_tts_worker_template", edited)
+
+    with pytest.raises(AssertionError):
+        TestIsGatedModel().test_liquid_ai_is_gated()

@@ -36,7 +36,7 @@ def _worker(tool: str, bridge: str, *, stored: bool = True, **call_tool):
         patch("services.mcp_isolated_runtime.get_isolated_registry", return_value=registry),
         patch("auth_middleware.get_auth_middleware", return_value=auth, create=True),
         patch("services.mcp_admin_access.current_role_of", AsyncMock(return_value="admin")),
-        patch("services.mcp_admin_access.record_committed", AsyncMock(return_value=stored)) as recorded,
+        patch("services.audit.audit.record_committed", AsyncMock(return_value=stored)) as recorded,
     ):
         yield dispatcher, worker, recorded
 

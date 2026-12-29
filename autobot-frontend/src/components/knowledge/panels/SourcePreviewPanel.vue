@@ -294,7 +294,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
   border-radius: var(--radius-lg);
   font-size: var(--text-lg);
   flex-shrink: 0;
@@ -360,11 +360,11 @@ onUnmounted(() => {
 }
 
 .meta-item.relevance {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .meta-item.relevance .icon {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 /* Content */
@@ -393,7 +393,7 @@ onUnmounted(() => {
 }
 
 .panel-footer .success {
-  color: var(--color-success);
+  color: var(--ok-fg);
   border-color: var(--color-success);
 }
 
