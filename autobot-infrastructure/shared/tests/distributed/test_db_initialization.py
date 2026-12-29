@@ -33,6 +33,7 @@ from typing import Any, List, Tuple
 import pytest
 
 from conversation_file_manager import ConversationFileManager
+from testkit.singleton_state import fake_session_lease  # noqa: F401 -- autouse: an upload takes the chat lease
 
 # Configure logging for tests
 logging.basicConfig(level=logging.INFO)
