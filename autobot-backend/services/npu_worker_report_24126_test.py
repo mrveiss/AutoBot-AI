@@ -17,7 +17,14 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from ai_hardware_accelerator import AIHardwareAccelerator, HardwareDevice
-from autobot_shared.npu_worker_report import FIGURES, device, measured_figures, reported_loaded_models, thermal_state
+from autobot_shared.npu_worker_report import (
+    FIGURES,
+    device,
+    has_npu,
+    measured_figures,
+    reported_loaded_models,
+    thermal_state,
+)
 from autobot_shared.paths import project_root
 from models.npu_models import WorkerStatus
 from services.npu_worker_status import status_of_an_answer
@@ -224,6 +231,23 @@ def test_the_figures_an_older_worker_made_up_are_not_taken_for_measured():
 
     assert measured_figures(older) == dict.fromkeys(FIGURES)
     assert (reported_loaded_models(older), device(older), thermal_state(older)) == ([], None, None)
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ({"npu_available": True, "device": "NPU"}, True),
+        ({"npu_available": True, "device": None, "optimal_device": "NPU"}, True),  # a container without a model yet
+        ({"npu_available": False, "device": "CPU"}, False),
+        ({"npu_available": False, "device": None, "optimal_device": "CPU"}, False),
+        ({"npu_available": True, "device": "CUDA"}, False),
+        ({"npu_available": True, "device": "GPU.1"}, None),  # may be preferred over an NPU
+        ({"npu_available": True, "device": None}, None),  # the Windows worker counts a GPU too
+        ({"device": "CPU"}, None),
+    ],
+)
+def test_only_a_worker_that_says_so_has_an_npu(answer, expected):
+    assert has_npu(answer) is expected
 
 
 def test_the_status_of_a_worker_is_read_from_the_same_names():

@@ -26,12 +26,20 @@ SLO_UNITS: dict[SLOMetric, tuple[SLOUnit, ...]] = {
     "availability": ("%",),
 }
 
+#: The longest window a request may ask for. A stored window is cut to it: older rows took any number of days.
+MAX_WINDOW_DAYS = 365
+
 
 def _slo_condition(slo: SLODefinition) -> Any:
     """Which traces count for *slo*: the compliant ones, or the errors of an error rate."""
     if slo.metric_type == "latency":
         return PerformanceTrace.duration_ms <= slo.threshold_value * (1000 if slo.threshold_unit == "s" else 1)
     return PerformanceTrace.status == ("error" if slo.metric_type == "error_rate" else "ok")
+
+
+def _window_start(slo: SLODefinition, now: datetime) -> datetime:
+    """When the window of *slo* begins; a stored number of days that no date can go back by must not raise."""
+    return now - timedelta(days=min(max(slo.window_days, 0), MAX_WINDOW_DAYS))
 
 
 def _can_be_judged(slo: SLODefinition) -> bool:
@@ -62,7 +70,7 @@ async def slo_compliance(db: AsyncSession, slo: SLODefinition) -> float | None:
     if not _can_be_judged(slo):
         return None
     now = datetime.now(timezone.utc)
-    start = now - timedelta(days=slo.window_days)
+    start = _window_start(slo, now)
     node = [PerformanceTrace.source_node_id == slo.node_id] if slo.node_id else []
     if slo.metric_type == "throughput":
         rate = await _requests_per_minute(db, node, start, now)

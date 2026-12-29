@@ -251,8 +251,10 @@ describe('useFleetMetrics GPU state and recommendations (#15226)', () => {
   const noFigures = { utilization_percent: null, acceleration_ratio: null, inference_count: null }
 
   it.each([
-    ['a detected worker', [{ detectionStatus: 'detected' }, { detectionStatus: 'failed' }], true],
-    ['no worker detected yet', [{ detectionStatus: 'pending' }], null],
+    ['a worker with an NPU', [{ capabilities: { npuAvailable: true } }, { capabilities: null }], true],
+    ['only workers without one', [{ capabilities: { npuAvailable: false } }], false],
+    ['a worker without one and one that did not tell', [{ capabilities: { npuAvailable: false } }, { capabilities: { npuAvailable: null } }], null],
+    ['no worker detected yet', [{ capabilities: null }], null],
     ['no node with an NPU worker', [], false],
   ])('reports no NPU figure the route does not give: %s', async (_case, nodes, available) => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ nodes, total: nodes.length }))

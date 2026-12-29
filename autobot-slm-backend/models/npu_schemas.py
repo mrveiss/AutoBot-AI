@@ -46,6 +46,7 @@ class NPUCapabilities(BaseModel):
     max_concurrent: int | None = Field(default=None, alias="maxConcurrent")
     memory_gb: float | None = Field(default=None, alias="memoryGB")
     device_type: str = Field(default="unknown", alias="deviceType")
+    npu_available: bool | None = Field(default=None, alias="npuAvailable")
     utilization: float | None = None
 
     model_config = {"populate_by_name": True}

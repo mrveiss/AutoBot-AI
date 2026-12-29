@@ -28,7 +28,7 @@ from config import settings
 from models.database import AlertRule, Node, PerformanceTrace, SLODefinition, TraceSpan
 from services.auth import get_current_user
 from services.database import get_db
-from services.slo_compliance import SLO_UNITS, SLOMetric, SLOUnit, measure_slos, slo_compliance
+from services.slo_compliance import MAX_WINDOW_DAYS, SLO_UNITS, SLOMetric, SLOUnit, measure_slos, slo_compliance
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/performance", tags=["performance"])
@@ -129,7 +129,7 @@ class SLOCreateRequest(BaseModel):
     metric_type: SLOMetric
     threshold_value: float
     threshold_unit: SLOUnit
-    window_days: int = Field(30, ge=1, le=365)
+    window_days: int = Field(30, ge=1, le=MAX_WINDOW_DAYS)
     node_id: str | None = None
     enabled: bool = True
 
@@ -413,6 +413,11 @@ async def _fetch_trace_duration_histograms(db: AsyncSession, cutoff: datetime) -
     return histograms
 
 
+def _label_value(text: str) -> str:
+    """*text* as a label value of the Prometheus text format; a bare quote or line feed would break the whole scrape."""
+    return text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
 def _generate_prometheus_metrics(histograms: List[_StatusHistogram], slos: List[tuple[SLODefinition, float]]) -> str:
     """Generate Prometheus text format. Helper for performance.py (Issue #752).
 
@@ -445,7 +450,7 @@ def _generate_prometheus_metrics(histograms: List[_StatusHistogram], slos: List[
     lines.append("# TYPE autobot_slo_compliance_percent gauge")
 
     for slo, percent in slos:
-        labels = f'{{slo_id="{slo.slo_id}",name="{slo.name}"}}'
+        labels = f'{{slo_id="{slo.slo_id}",name="{_label_value(slo.name)}"}}'
         lines.append(f"autobot_slo_compliance_percent{labels} {percent}")
 
     return "\n".join(lines)

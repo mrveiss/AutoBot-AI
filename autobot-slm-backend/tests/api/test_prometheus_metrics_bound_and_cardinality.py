@@ -53,6 +53,7 @@ from pathlib import Path
 
 import pytest
 from _real_orm_import import build_real_modules, real_modules_swapped
+from prometheus_client.parser import text_string_to_metric_families
 
 pytest.importorskip("fastapi")
 pytest.importorskip("aiosqlite")
@@ -441,6 +442,29 @@ async def test_only_the_traces_of_its_window_and_node_count(db):
     await db.commit()
 
     assert await performance.slo_compliance(db, slo) == 100.0
+
+
+@pytest.mark.parametrize("days", [1_000_000, 2**31 - 1])
+async def test_a_stored_window_longer_than_a_year_is_cut_to_a_year(db, days):
+    slo = _slo("slo-1", "SLO", enabled=True)
+    slo.window_days = days
+    traces = [_trace("trace-1", "ok", 5.0), _trace("trace-2", "ok", 500.0, age_seconds=400 * 86400)]
+    db.add_all([slo, *traces])
+    await db.commit()
+
+    assert await performance.slo_compliance(db, slo) == 100.0
+
+
+async def test_an_slo_name_reaches_the_scraper_as_it_was_typed(db):
+    name = 'API "fast" \\ lane\nsecond line'
+    db.add_all([_slo("slo-1", name, enabled=True), _trace("trace-1", "ok", 5.0)])
+    await db.commit()
+
+    text = await performance._get_prometheus_metrics_text(db, cache=performance._MetricsCache())
+
+    samples = [sample for family in text_string_to_metric_families(text) for sample in family.samples]
+    named = [s.labels["name"] for s in samples if s.name == "autobot_slo_compliance_percent"]
+    assert named == [name]
 
 
 async def test_a_latency_threshold_in_seconds_is_compared_in_seconds(db):

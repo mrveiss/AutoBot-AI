@@ -131,8 +131,13 @@ export interface MonitoringAlertsWire {
   alerts?: Record<string, unknown>[]
 }
 
+/** The part of a node with an NPU worker that says whether it has an NPU; null and absent mean unknown. */
+export interface NpuNodeWire {
+  capabilities?: { npuAvailable?: boolean | null } | null
+}
+
 export interface NpuNodesWire {
-  nodes?: { detectionStatus?: string }[]
+  nodes?: NpuNodeWire[]
 }
 
 /** The mean of the figures that were reported, or null when none was. */
@@ -161,15 +166,15 @@ export function summariseGpus(nodes: GPUNodeStatus[]): GPUMetrics | null {
 }
 
 /**
- * The fleet's NPU workers as one NPUMetrics. The route says which nodes were
- * detected and reports no figure, so there is none (#24111). `available` is
- * null when it is unknown: the read failed (pass null), or no node with an NPU
- * worker was detected yet.
+ * The fleet's NPU workers as one NPUMetrics. The route reports no figure, so
+ * there is none (#24111). `available` is true when a worker has an NPU, false
+ * when every worker said that it has none, and null when that is unknown: the
+ * read failed (pass null), or a worker was not detected or did not tell.
  */
-export function summariseNpus(nodes: { detectionStatus?: string }[] | null): NPUMetrics {
-  const detected = nodes?.some((node) => node.detectionStatus === 'detected')
+export function summariseNpus(nodes: NpuNodeWire[] | null): NPUMetrics {
+  const said = nodes?.map((node) => node.capabilities?.npuAvailable ?? null) ?? [null]
   return {
-    available: nodes?.length === 0 ? false : detected || null,
+    available: said.includes(true) || (said.every((has) => has === false) ? false : null),
     utilization_percent: null,
     acceleration_ratio: null,
     inference_count: null,

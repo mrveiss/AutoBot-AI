@@ -21,6 +21,13 @@ MEASURED = "measured"
 DEVICE = "device"
 #: The names of the models that are loaded now.
 LOADED_MODELS = "loaded_models"
+#: Whether the worker found hardware that is faster than the processor. The Windows worker counts a GPU too.
+ACCELERATED = "npu_available"
+#: What the container worker would load the next model on.
+OPTIMAL_DEVICE = "optimal_device"
+_NPU = "NPU"
+#: The Windows worker names these only when its runtime cannot use an NPU at all.
+_WITHOUT_NPU = ("CUDA", "DirectML")
 
 #: Every figure a worker may report. The unit is part of the name.
 FIGURES = (
@@ -75,3 +82,15 @@ def device(answer: Mapping[str, Any]) -> str | None:
     """What the worker's inference runs on, or None when it does not say."""
     name = answer.get(DEVICE)
     return name if isinstance(name, str) and name else None
+
+
+def has_npu(answer: Mapping[str, Any]) -> bool | None:
+    """Whether the worker has an NPU; None when its answer does not tell.
+
+    A worker with an NPU may be set to prefer a GPU, so a GPU in use says nothing about an NPU.
+    """
+    if _NPU in (device(answer), answer.get(OPTIMAL_DEVICE)):
+        return True
+    if answer.get(ACCELERATED) is False or device(answer) in _WITHOUT_NPU:
+        return False
+    return None

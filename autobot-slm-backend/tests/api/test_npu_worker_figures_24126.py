@@ -107,6 +107,7 @@ def test_a_detected_worker_is_stored_as_detected_with_what_it_said(fleet):
         "maxConcurrent": None,
         "memoryGB": 2.0,
         "deviceType": "intel-npu",
+        "npuAvailable": True,
         "utilization": 50.0,
     }
 

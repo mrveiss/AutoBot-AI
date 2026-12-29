@@ -11,7 +11,7 @@ an average counts only the workers that reported the figure.
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
-from autobot_shared.npu_worker_report import device, measured_figures, reported_loaded_models
+from autobot_shared.npu_worker_report import device, has_npu, measured_figures, reported_loaded_models
 from models.npu_schemas import NPUCapabilities, NPUDeviceType, NPUFleetMetricsResponse, NPUWorkerMetrics
 
 _MB_PER_GB = 1024
@@ -36,6 +36,7 @@ def detected_worker(answer: Dict[str, Any]) -> Dict[str, Any]:
         models=models,
         memory_gb=_gigabytes(figures["memory_total_mb"]),
         device_type=_DEVICE_TYPES.get(name, name) if name else NPUDeviceType.UNKNOWN.value,
+        npu_available=has_npu(answer),
         utilization=figures["utilization_percent"],
     )
     return {

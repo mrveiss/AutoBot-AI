@@ -8792,6 +8792,8 @@ export interface components {
             memoryGB?: number | null;
             /** Models */
             models?: string[];
+            /** Npuavailable */
+            npuAvailable?: boolean | null;
             /** Utilization */
             utilization?: number | null;
         } & {
