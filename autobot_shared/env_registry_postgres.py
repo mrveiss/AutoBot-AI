@@ -48,10 +48,11 @@ register_env_var(
 register_env_var(
     EnvVarSpec(
         name="AUTOBOT_POSTGRES_PORT",
-        type=str,
-        default=str(postgres_identity.DB_PORT),
+        type=int,
+        default=postgres_identity.DB_PORT,
         description="PostgreSQL server port.",
         component="postgres",
+        range=(1, 65535),
     )
 )
 

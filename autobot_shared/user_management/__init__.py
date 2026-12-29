@@ -27,7 +27,7 @@ Movers so far:
 
 - `models.user` / `models.organization` (#12647) — the two files that could
   not move wholesale: backend genuinely carries more than SLM (activity
-  relationships #871; LLC/PM-sync columns #8211/#8257/#8241/#4451). Per the
+  relationships #871; company and PM-sync columns #8211/#8257/#8241/#4451). Per the
   owner's decision these landed as **abstract cores** (`UserCore`,
   `OrganizationCore`) holding everything both backends share, with each
   backend keeping a thin concrete subclass for its own extras. No column
