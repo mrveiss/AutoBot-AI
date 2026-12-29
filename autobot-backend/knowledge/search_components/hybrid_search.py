@@ -21,7 +21,9 @@ ordering. Consuming multiplicity to alter ranking is #17208.
 import asyncio
 from typing import Any, Callable, Coroutine, Dict, List, Tuple
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.partial_search import settle_search
 
 logger = get_logger(__name__)
 
@@ -114,6 +116,7 @@ class HybridSearcher:
         ``metadata.source`` was still discarded whenever the first view supplied any
         ``metadata`` at all -- the same field-level loss this helper exists to stop,
         one level down. Scalar conflicts are unchanged: the first view still wins.
+        A nested mapping is copied before it is filled, because the first view's own result still holds it.
         """
         for key, value in incoming.items():
             if key not in existing:
@@ -121,7 +124,8 @@ class HybridSearcher:
                 continue
             current = existing[key]
             if isinstance(current, dict) and isinstance(value, dict):
-                HybridSearcher._merge_view_result(current, value)
+                existing[key] = dict(current)
+                HybridSearcher._merge_view_result(existing[key], value)
 
     def build_rrf_results(
         self,
@@ -236,7 +240,10 @@ class HybridSearcher:
             for leg, view in ((semantic_results, self.VIEW_SEMANTIC), (keyword_results, self.VIEW_KEYWORD)):
                 self.process_rrf_results(leg, rrf_scores, result_map, self.RRF_K, view, contributions)
 
-            return self.build_rrf_results(rrf_scores, result_map, limit, contributions), status
+            failed = any(view["status"] == VIEW_STATUS_FAILED for view in classified_views.values())
+            return settle_search(self.build_rrf_results(rrf_scores, result_map, limit, contributions), failed), status
+        except SearchFailedError:
+            raise  # #22373: a failed view and nothing from the others
         except Exception as e:
             logger.error("Hybrid search failed: %s", e)
             fallback = await self.semantic_search(query, top_k=limit, filters=semantic_filters, mode="vector")

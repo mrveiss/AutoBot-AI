@@ -200,8 +200,8 @@ function getStatusClass(status: string): string {
     case 'syncing': return 'bg-autobot-pill-info-bg text-autobot-pill-info-fg'
     case 'pending': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
     case 'failed': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
-    case 'stopped': return 'bg-autobot-bg-tertiary text-autobot-text-primary'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-primary'
+    case 'stopped': return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 
@@ -416,7 +416,7 @@ function getNodeHostname(nodeId: string): string {
                   <button
                     v-if="replication.status === 'active'"
                     @click="handlePromote(replication.replication_id)"
-                    class="text-autobot-success hover:text-autobot-pill-ok-fg"
+                    class="rounded-sm text-autobot-success hover:bg-autobot-pill-ok-bg"
                     :title="$t('replicationView.promoteToPrimary2')"
                   >
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">

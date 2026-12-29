@@ -144,7 +144,7 @@
               <label class="secret-label">{{ placeholder }}</label>
               <input
                 v-model="secretMapping[placeholder]"
-                type="text"
+                type="password" autocomplete="new-password"
                 class="secret-input"
                 :placeholder="t('llc.portability.secretValuePlaceholder', { name: placeholder })"
               />
@@ -501,7 +501,7 @@ async function executeImport(): Promise<void> {
   border-radius: var(--radius-md);
   padding: var(--spacing-sm) var(--spacing-md);
   margin-bottom: var(--spacing-md);
-  color: var(--color-error-text, var(--coportability-error-text));
+  color: var(--alert-text);
 }
 
 .portability-sections {
@@ -720,13 +720,13 @@ async function executeImport(): Promise<void> {
 .result-success {
   background: var(--color-success-bg);
   border: 1px solid var(--color-success-border);
-  color: var(--color-success-text, var(--coportability-success-text));
+  color: var(--ok-fg);
 }
 
 .result-error {
   background: var(--color-error-bg);
   border: 1px solid var(--color-error-border);
-  color: var(--color-error-text, var(--coportability-error-text));
+  color: var(--alert-text);
 }
 
 .result-counts {

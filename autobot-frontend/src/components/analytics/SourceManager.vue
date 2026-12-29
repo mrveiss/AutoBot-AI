@@ -452,7 +452,7 @@ defineExpose({ loadSources })
 }
 
 .panel-title .icon {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .panel-header-actions {
@@ -517,7 +517,7 @@ defineExpose({ loadSources })
 }
 
 .panel-error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .panel-empty p {
@@ -586,7 +586,7 @@ defineExpose({ loadSources })
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--color-info);
+  color: var(--info-fg);
   font-size: var(--text-lg);
 }
 
@@ -685,17 +685,17 @@ defineExpose({ loadSources })
 
 .status-badge--syncing {
   background: rgba(245, 158, 11, 0.15);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .status-badge--ready {
   background: rgba(16, 185, 129, 0.15);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-badge--error {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .access-badge--private {
@@ -705,18 +705,18 @@ defineExpose({ loadSources })
 
 .access-badge--shared {
   background: rgba(59, 130, 246, 0.12);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .access-badge--public {
   background: rgba(16, 185, 129, 0.12);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 /* Error message */
 .source-error {
   font-size: var(--text-xs);
-  color: var(--color-error);
+  color: var(--alert-text);
   display: flex;
   align-items: flex-start;
   gap: var(--spacing-1-5);
@@ -752,7 +752,7 @@ defineExpose({ loadSources })
 
 .btn-action--sync {
   background: rgba(59, 130, 246, 0.15);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .btn-action--sync:hover:not(:disabled) {
@@ -761,7 +761,7 @@ defineExpose({ loadSources })
 
 .btn-action--edit {
   background: rgba(245, 158, 11, 0.15);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .btn-action--edit:hover {
@@ -770,7 +770,7 @@ defineExpose({ loadSources })
 
 .btn-action--share {
   background: rgba(16, 185, 129, 0.15);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .btn-action--share:hover {
@@ -779,11 +779,11 @@ defineExpose({ loadSources })
 
 .btn-action--delete {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .btn-action--delete:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.3);
+  background: var(--color-error-bg-hover);
 }
 
 /* Queue Footer */
@@ -799,7 +799,7 @@ defineExpose({ loadSources })
   align-items: center;
   gap: var(--spacing-2);
   font-size: var(--text-xs);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .queue-source-id {
@@ -810,7 +810,7 @@ defineExpose({ loadSources })
 .btn-dequeue {
   margin-left: auto;
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
   border: none;
   border-radius: var(--radius-md);
   padding: var(--spacing-1) var(--spacing-2);
@@ -822,6 +822,6 @@ defineExpose({ loadSources })
 }
 
 .btn-dequeue:hover {
-  background: rgba(239, 68, 68, 0.3);
+  background: var(--color-error-bg-hover);
 }
 </style>

@@ -10,7 +10,7 @@ credential-action routes, accepts only the keys a case allows, and records every
 
 import json
 import shutil
-import subprocess  # nosec B404 -- runs ansible-playbook on a generated local playbook
+import subprocess  # nosec B404  # runs ansible-playbook on a generated local playbook
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -34,6 +34,7 @@ class _Backend:
 
     def __init__(self, status: str, accepts: set) -> None:
         self.status, self.accepts, self.calls, self.unsigned = status, accepts, [], []
+        self.claim_code = 200
         backend = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -49,7 +50,7 @@ class _Backend:
                 if self.path.endswith("/credential-proposals"):
                     return self._answer(201, {"approval_id": _ID, "status": backend.status, "created": False})
                 if self.path.endswith("/claim"):
-                    return self._answer(200, {"approval_id": _ID, "node_id": body["node_id"]})
+                    return self._answer(backend.claim_code, {"approval_id": _ID, "node_id": body["node_id"]})
                 return self._answer(204, None)
 
             def _signed(self) -> bool:
@@ -98,6 +99,8 @@ def _run(
         f"    - ansible.builtin.include_tasks: {_TASKS / 'realign_internal_api_key_claim.yml'}",
         "    - ansible.builtin.debug:",
         '        msg: "RENDER {{ internal_api_key_by_file[internal_api_key_loaded_file] }}"',
+        "    - ansible.builtin.debug:",
+        "        msg: \"SUMMARY {{ internal_api_key_realign_report | default('none') }}\"",
     ]
     if drop_signing_before_verify:
         play += [
@@ -172,14 +175,27 @@ def test_a_realign_the_backend_does_not_take_is_reported_failed_and_stops_loudly
 def test_an_approval_is_not_spent_when_this_run_cannot_apply_it(tmp_path: Path, canonical: str, restart: bool) -> None:
     """Never an empty credential, and a no-restart sync leaves the approval for the next full update."""
     backend = _Backend("approved", accepts={_BACKEND, _SLM})
-    render, ok, _out = _run(tmp_path, backend, canonical=canonical, restart=restart, verify=False)
+    render, ok, out = _run(tmp_path, backend, canonical=canonical, restart=restart, verify=False)
     assert ok and render == _BACKEND
     assert "claim" not in [step for step, _key in backend.steps()]
+    assert "applying it in this run" not in out
+
+
+def test_a_refused_claim_is_what_the_summary_says(tmp_path: Path) -> None:
+    backend = _Backend("approved", accepts={_BACKEND, _SLM})
+    backend.claim_code = 409
+    render, ok, out = _run(tmp_path, backend, verify=False)
+    summary = next(line for line in out.splitlines() if "SUMMARY" in line)
+
+    assert ok and render == _BACKEND
+    assert "refused at claim (HTTP 409)" in summary and "nothing changed" in summary
+    assert "applying it in this run" not in summary
 
 
 def test_no_key_reaches_the_output(tmp_path: Path) -> None:
     backend = _Backend("approved", accepts={_BACKEND, _SLM})
     _render, _ok, out = _run(tmp_path, backend)
+    assert "approved; applying it in this run" in out
     shown = [line for line in out.splitlines() if "RENDER" not in line]
     assert not [line for line in shown if _SLM in line or _BACKEND in line or _SIGNING in line]
     assert "X-Service-Signature" not in "".join(shown), "nor a signed header"
@@ -216,14 +232,22 @@ def test_the_updater_claims_before_it_renders_and_verifies_after_the_backend_is_
 
 
 @pytest.mark.parametrize(
-    "flags", [("--skip-tags", "restart"), ("--skip-tags", "celery")], ids=["no-restart", "no-celery"]
+    "flags",
+    [
+        ("--skip-tags", "restart"),
+        ("--skip-tags", "celery"),
+        ("-e", "backend_venv_blocked=true"),
+        ("-e", "backend_venv_imports=false"),
+    ],
+    ids=["no-restart", "no-celery", "venv-not-recovered", "venv-does-not-import"],
 )
 def test_a_run_that_wont_restart_or_verify_does_not_spend_the_approval(tmp_path: Path, flags) -> None:
     """Claim -> render -> restart -> verify -> outcome is one unit: no claim when the run skips part of it."""
     backend = _Backend("approved", accepts={_BACKEND, _SLM})
-    render, ok, _out = _run(tmp_path, backend, verify=False, flags=flags)
+    render, ok, out = _run(tmp_path, backend, verify=False, flags=flags)
     assert ok and render == _BACKEND
     assert "claim" not in [step for step, _key in backend.steps()]
+    assert "approved; left for a later run" in out and "applying it in this run" not in out
 
 
 def test_an_outcome_that_cannot_be_signed_is_said_and_does_not_stop_the_update(tmp_path: Path) -> None:

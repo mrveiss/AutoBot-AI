@@ -110,6 +110,22 @@ fi
 #    exported by .env above (or by the calling script/environment) always wins.
 # ---------------------------------------------------------------------------
 
+# A value no port can be is dropped with a message, so the default below applies, as in
+# PortNumberSettings (#15576). 0 is the browser guard's "no external proxy".
+_autobot_drop_impossible_ports() {
+    local _ssot_name
+    for _ssot_name in "${!AUTOBOT_@}"; do
+        case "${_ssot_name}" in AUTOBOT_BROWSER_GUARD_*) continue ;; *_PORT) ;; *) continue ;; esac
+        [ -n "${!_ssot_name}" ] || continue
+        if [[ "${!_ssot_name}" =~ ^[[:space:]]*0*([1-9][0-9]{0,4})[[:space:]]*$ ]] && (( BASH_REMATCH[1] <= 65535 )); then
+            continue
+        fi
+        echo "ssot-config.sh: ${_ssot_name} is not a port (1-65535); using the default" >&2
+        unset "${_ssot_name}"
+    done
+}
+_autobot_drop_impossible_ports
+
 # The Ollama pair is exported only when the caller or .env set it (#18357): a child process would
 # read an exported default as a chosen host, above OLLAMA_URL and OLLAMA_HOST. A blank is not set.
 [ -n "${AUTOBOT_OLLAMA_HOST:-}" ] || unset AUTOBOT_OLLAMA_HOST
@@ -160,13 +176,17 @@ if [ ! -f "${_AUTOBOT_REDIS_DATABASES_YAML}" ]; then
     _AUTOBOT_REDIS_DATABASES_YAML="${PROJECT_ROOT}/autobot-infrastructure/shared/config/redis-databases.yaml"
 fi
 
-# _autobot_redis_yaml_table -- "name number" for every database redis-databases.yaml declares.
+# _autobot_redis_yaml_table -- "name number" for every database redis-databases.yaml declares; the whole
+# value, not its first word: "0 invalid" must be refused, 0 is the main data (#19751).
 _autobot_redis_yaml_table() {
     awk '
         /^redis_databases:/ { inside = 1; next }
         inside && /^[^ #]/ { exit }
         inside && /^  [a-z_]+:/ { name = $1; sub(":", "", name); next }
-        inside && name != "" && /^    db:/ { print name, $2; name = "" }
+        inside && name != "" && /^    db:/ {
+            value = $0; sub(/^    db:[ \t]*/, "", value); sub(/[ \t]+#.*$/, "", value)
+            print name, value; name = ""
+        }
     ' "${_AUTOBOT_REDIS_DATABASES_YAML}" 2>/dev/null
 }
 
@@ -203,7 +223,16 @@ _autobot_redis_number() {
 autobot_redis_db() {
     local -A yaml=() accepted=() source=() final=()
     local name number entry other parsed changed=1
-    while read -r name number; do yaml[$name]=$number; done < <(_autobot_redis_yaml_table)
+    # A declared number obeys the override rule too (database_overrides.declared_number, #19751).
+    # 010 is refused: YAML reads it as 8, this shell as 10, and each would open another database.
+    while read -r name number; do
+        if [[ "${number}" != 0[0-9]* ]] && parsed="$(_autobot_redis_number "${number}")"; then
+            yaml[$name]=$parsed
+        elif [ "$name" = "$1" ]; then
+            echo "ssot-config.sh: redis-databases.yaml: '$1' declares db '${number}', which is not a Redis database number (0-${_AUTOBOT_REDIS_MAX_DB})" >&2
+            return 1
+        fi
+    done < <(_autobot_redis_yaml_table)
     if [ -z "${yaml[$1]:-}" ]; then
         echo "ssot-config.sh: no Redis database '$1' in ${_AUTOBOT_REDIS_DATABASES_YAML}" >&2
         return 1
@@ -283,6 +312,26 @@ fi
 : "${AUTOBOT_VNC_WEB_PORT:=${AUTOBOT_VNC_PORT}}"
 : "${AUTOBOT_VNC_SERVER_HOST:=${AUTOBOT_BACKEND_HOST}}"
 : "${AUTOBOT_VNC_SERVER_PORT:=5901}"
+# Login methods of a VNC server (TigerVNC -SecurityTypes); home: autobot_shared/ssot_vnc.py (#13148).
+# Spaces around the list are dropped, and only spaces count as unset, as they do there.
+# Read to the end, not to the first line: a list over two lines is refused below, not cut. `read` then ends with 1.
+IFS=$' \t\n' read -r -d '' AUTOBOT_VNC_SECURITY_TYPES <<<"${AUTOBOT_VNC_SECURITY_TYPES:-}" || true
+: "${AUTOBOT_VNC_SECURITY_TYPES:=VncAuth,TLSVnc}"
+
+# ssot_vnc_security_types -- print the list for the script that is about to start a VNC server, or fail. The same rule
+# as config.misc.vnc_login_methods: VncAuth is named, and no method that asks for no password (None, TLSNone,
+# X509None). A function, so that a wrong value stops the scripts that start a server and none of the others.
+ssot_vnc_security_types() {
+    case ",${AUTOBOT_VNC_SECURITY_TYPES}," in
+        *[Nn][Oo][Nn][Ee],* | *[!A-Za-z0-9,]* | *,,*) ;;
+        *,VncAuth,*)
+            printf '%s\n' "${AUTOBOT_VNC_SECURITY_TYPES}"
+            return 0
+            ;;
+    esac
+    echo "FATAL: AUTOBOT_VNC_SECURITY_TYPES must name VncAuth and no type without a password, got '${AUTOBOT_VNC_SECURITY_TYPES}'" >&2
+    return 1
+}
 
 # NodeSource: the base URL and the Node major each have one home (#19662). The major is
 # the repo-root .nvmrc; a checkout that does not ship it leaves NODE_MAJOR unset and the
@@ -303,7 +352,8 @@ export AUTOBOT_BACKEND_HOST AUTOBOT_FRONTEND_HOST AUTOBOT_NPU_WORKER_HOST \
     AUTOBOT_API_TIMEOUT \
     AUTOBOT_NOVNC_PATH NETWORK_SUBNET \
     AUTOBOT_SSH_KEY AUTOBOT_SSH_USER AUTOBOT_SLM_NODE_ID \
-    AUTOBOT_VNC_WEB_HOST AUTOBOT_VNC_WEB_PORT AUTOBOT_VNC_SERVER_HOST AUTOBOT_VNC_SERVER_PORT
+    AUTOBOT_VNC_WEB_HOST AUTOBOT_VNC_WEB_PORT AUTOBOT_VNC_SERVER_HOST AUTOBOT_VNC_SERVER_PORT \
+    AUTOBOT_VNC_SECURITY_TYPES
 
 # ssot_load_env_files FILE... -- load more env files after this library. .env.base ships its
 # hosts blank, to be filled per deployment: a blank AUTOBOT_*_HOST keeps the address already

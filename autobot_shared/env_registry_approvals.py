@@ -27,6 +27,21 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_CONVERSATION_FILE_CLEANUP_PROPOSAL_INTERVAL_S",
+        type=float,
+        default=3600.0,
+        range=(60, None),
+        description=(
+            "Seconds between sweeps that propose the removal of deleted conversation files whose retention time "
+            "has passed (services/conversation_file_cleanup_scheduler.py, #20487). A sweep only asks: a person "
+            "decides in the Approvals inbox, and no file is removed without that. Minimum 60."
+        ),
+        component="approvals",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_APPROVAL_DECISION_TTL_SECONDS",
         type=int,
         default=7200,

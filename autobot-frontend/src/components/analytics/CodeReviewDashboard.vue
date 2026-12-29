@@ -1140,12 +1140,12 @@ onMounted(() => {
 
 .stat.critical {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .stat.high {
   background: rgba(245, 158, 11, 0.15);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .stat.total {

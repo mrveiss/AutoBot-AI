@@ -49,7 +49,7 @@
       </button>
     </div>
 
-    <div v-else-if="analysis" class="section-content">
+    <div v-else-if="analysis">
       <div class="summary-cards">
         <div class="summary-card total">
           <div class="summary-value">{{ analysis.backend_endpoints || 0 }}</div>
@@ -292,7 +292,7 @@ function getCoverageClass(percentage: number): string {
 const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 </script>
 
-<style scoped src="@/design-system/styles/panel-api-cross-shared.css"></style>
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
 
 <style scoped>
 /* Charts Section Styles */
@@ -300,9 +300,9 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 .api-endpoints-section {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
   contain: layout style;}
 
 .api-endpoints-section h3 {
@@ -319,32 +319,11 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   color: var(--chart-blue);
 }
 
-.api-endpoints-section .loading-state,
-.api-endpoints-section .error-state {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  padding: var(--spacing-4);
-  border-radius: var(--radius-lg);
-}
-
-.api-endpoints-section .loading-state {
-  background: rgba(59, 130, 246, 0.1);
-  border: 1px solid rgba(59, 130, 246, 0.3);
-  color: var(--color-info-light);
-}
-
-.api-endpoints-section .error-state {
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  color: var(--color-error-light);
-}
-
 /* Coverage Bar */
 .coverage-bar-container {
   margin: var(--spacing-5) var(--spacing-0);
   padding: var(--spacing-4);
-  background: rgba(30, 41, 59, 0.8);
+  background: var(--bg-tertiary);
   border-radius: var(--radius-lg);
 }
 
@@ -362,17 +341,17 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   font-size: var(--text-base);
 }
 
-.coverage-value.success { color: var(--chart-green); }
+.coverage-value.success { color: var(--ok-fg); }
 
-.coverage-value.info { color: var(--chart-blue); }
+.coverage-value.info { color: var(--info-fg); }
 
-.coverage-value.warning { color: var(--color-warning); }
+.coverage-value.warning { color: var(--warn-fg); }
 
-.coverage-value.critical { color: var(--color-error); }
+.coverage-value.critical { color: var(--alert-text); }
 
 .coverage-bar {
   height: 12px;
-  background: rgba(71, 85, 105, 0.5);
+  background: var(--bar-track);
   border-radius: var(--radius-md);
   overflow: hidden;
 }
@@ -390,131 +369,4 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 .coverage-fill.warning { background: var(--color-warning); }
 
 .coverage-fill.critical { background: var(--color-error); }
-
-/* HTTP Method Badges */
-.method-badge {
-  display: inline-block;
-  padding: var(--spacing-0-5) var(--spacing-2);
-  border-radius: var(--radius-default);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  text-transform: uppercase;
-  margin-right: var(--spacing-2);
-}
-
-.method-badge.get { background: var(--chart-green)20; color: var(--chart-green); border: 1px solid var(--chart-green)40; }
-
-.method-badge.post { background: var(--chart-blue)20; color: var(--chart-blue); border: 1px solid var(--chart-blue)40; }
-
-.method-badge.put { background: var(--color-warning)20; color: var(--color-warning); border: 1px solid var(--color-warning)40; }
-
-.method-badge.patch { background: var(--chart-purple)20; color: var(--chart-purple); border: 1px solid var(--chart-purple)40; }
-
-.method-badge.delete { background: var(--color-error)20; color: var(--color-error); border: 1px solid var(--color-error)40; }
-
-.method-badge.unknown { background: var(--text-tertiary)20; color: var(--text-tertiary); border: 1px solid var(--text-tertiary)40; }
-
-/* API Path Display */
-.item-path {
-  font-family: 'JetBrains Mono', monospace;
-  color: var(--text-secondary);
-  font-size: 0.9rem;
-}
-
-/* Call Count Badge */
-.call-count-badge {
-  display: inline-block;
-  padding: var(--spacing-0-5) var(--spacing-2);
-  margin-left: auto;
-  background: rgba(59, 130, 246, 0.2);
-  color: var(--color-info-light);
-  border-radius: var(--radius-xl);
-  font-size: var(--text-xs);
-  font-weight: 500;
-}
-
-/* Item Details */
-.item-details {
-  margin-top: var(--spacing-1);
-  padding: var(--spacing-1-5) var(--spacing-2-5);
-  background: rgba(0, 0, 0, 0.2);
-  border-radius: var(--radius-default);
-  color: var(--text-muted);
-  font-size: 0.8rem;
-  font-style: italic;
-}
-
-/* Item Variants for API Endpoints */
-.list-item.item-success {
-  border-left: 3px solid var(--chart-green);
-  background: rgba(34, 197, 94, 0.05);
-}
-
-.list-item.item-warning {
-  border-left: 3px solid var(--color-warning);
-  background: rgba(245, 158, 11, 0.05);
-}
-
-.list-item.item-critical {
-  border-left: 3px solid var(--color-error);
-  background: rgba(239, 68, 68, 0.05);
-}
-
-/* Accordion Header Variants */
-.accordion-header.success {
-  border-left: 3px solid var(--chart-green);
-}
-
-.accordion-header.warning {
-  border-left: 3px solid var(--color-warning);
-}
-
-.accordion-header.critical {
-  border-left: 3px solid var(--color-error);
-}
-
-/* Severity Badge Variants for API Endpoints */
-.severity-badge.success {
-  background: rgba(34, 197, 94, 0.2);
-  color: var(--chart-green);
-}
-
-.severity-badge.warning {
-  background: rgba(245, 158, 11, 0.2);
-  color: var(--color-warning);
-}
-
-/* Summary Card Variants */
-.summary-card.success {
-  border-color: var(--chart-green);
-}
-
-.summary-card.success .summary-value {
-  color: var(--chart-green);
-}
-
-.summary-card.info {
-  border-color: var(--chart-blue);
-}
-
-.summary-card.info .summary-value {
-  color: var(--chart-blue);
-}
-
-/* Scan Timestamp */
-.scan-timestamp {
-  margin-top: var(--spacing-4);
-  padding: var(--spacing-2) var(--spacing-3);
-  background: rgba(30, 41, 59, 0.8);
-  border-radius: var(--radius-md);
-  color: var(--text-tertiary);
-  font-size: 0.8rem;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.scan-timestamp i {
-  color: var(--text-muted);
-}
 </style>

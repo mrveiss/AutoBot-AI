@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -76,6 +77,121 @@ def test_the_guard_reads_the_real_manifests_and_the_tree_is_clean(guard):
         assert guard.main() == 0
     finally:
         os.chdir(cwd)
+
+
+def test_the_population_counted_a_second_way_is_the_same_set(guard):
+    """The guard reads a name with its own pattern. ``packaging`` reads the same lines here, and the two sets of
+    packages declared in several files must be equal; a count would hide one name missed and one invented."""
+    from packaging.requirements import InvalidRequirement, Requirement
+
+    where: dict[str, set[str]] = {}
+    versioned = set()
+    for path in guard.requirement_files():
+        for raw in (_ROOT / path).read_text(encoding="utf-8").splitlines():
+            try:
+                req = Requirement(re.split(r"(?:^|\s)#", raw, maxsplit=1)[0].strip())
+            except InvalidRequirement:
+                continue  # an empty line, a comment, an option
+            name = guard._norm(req.name)
+            where.setdefault(name, set()).add(str(path))
+            if req.specifier or req.url:
+                versioned.add(name)
+    several = {name for name, files in where.items() if len(files) > 1}
+    declared = guard._declarations(guard.requirement_files())
+    assert several == {name for name, sites in declared.items() if len({f for f, *_ in sites}) > 1}
+    unhoused = (several & versioned) - guard.constrained_packages()
+    assert unhoused == set(guard.EXEMPT), "declared in several files, with a version, and in neither home nor list"
+
+
+def _raised(line: str) -> str:
+    """A line of the shared file with its floor or exact pin moved to 9999; the upper bound goes, or nothing fits."""
+    return re.sub(r"^([A-Za-z0-9][\w.-]*(?:\[[^\]]*\])?)(==|>=)[^#\s]+", r"\g<1>\g<2>9999", line)
+
+
+def test_raising_versions_in_the_shared_file_alone_leaves_the_tree_consistent(guard, tmp_path, monkeypatch):
+    """A bump is a change of one file: raise EVERY version there and nothing in the repository is left behind.
+
+    The two packages that people install outside this repository state a range of their own, because they cannot read
+    the shared file there. They are the only places that may ask to be raised with it.
+    """
+    source = (_ROOT / guard.CONSTRAINTS).read_text(encoding="utf-8").splitlines()
+    raised = tmp_path / "shared.txt"
+    raised.write_text("\n".join(map(_raised, source)) + "\n", encoding="utf-8")
+    monkeypatch.setattr(guard, "CONSTRAINTS", raised)  # absolute, so ROOT / CONSTRAINTS is this file
+    specs = guard.constraint_specs()
+    assert "9999" in specs["openvino"] and all("9999" in spec for spec in specs.values()), specs
+    pinned, files = guard.constrained_packages(), guard.requirement_files()
+    left = guard.find_violations(guard._declarations(files), pinned)
+    left += guard.unconstrained_bare_names(files, pinned)
+    left += guard.installer_violations(guard.installer_files(), pinned)
+    assert left == []
+    behind = {line.split(":", 1)[0] for line in guard.manifest_violations(guard.manifest_files(), specs)}
+    assert behind == {
+        "libs/autobot-sdk-python/pyproject.toml",
+        "autobot-infrastructure/shared/mcp/tools/knowledge-base-mcp/pyproject.toml",
+    }
+
+
+def _installs(guard, tmp_path: Path, name: str, body: str) -> list[str]:
+    path = tmp_path / name
+    path.write_text(body, encoding="utf-8")
+    return guard.installer_violations([path], {"planted-pkg"})
+
+
+@pytest.mark.parametrize(
+    ("name", "body"),
+    [
+        (
+            "gate.yml",
+            '        run: |\n          pip install -c x.txt \\\n            other "planted-pkg[extra]>=1.0"\n',
+        ),
+        ("action.yml", "          extra-packages: packaging planted_pkg==1.0\n"),
+        ("setup.sh", "pip3 install planted-pkg~=1.0\n"),
+        ("Dockerfile", "RUN python3 -m pip install --no-cache-dir 'planted-pkg<2'\n"),
+        ("setup.sh", 'sudo -u someone "$DIR/venv/bin/pip" install --quiet planted-pkg==1.0\n'),
+        ("setup.sh", '"${PIP}" install planted-pkg==1.0\n'),
+        ("setup.sh", "python -m pip --quiet --timeout=9 install planted-pkg==1.0\n"),
+        ("setup.sh", "pip3.14 install planted-pkg==1.0\n"),
+        ("setup.sh", "pip install 'planted-pkg[extra] >= 1.0; python_version >= \"3.11\"'\n"),
+        ("setup.sh", "pip install 'planted-pkg (>=1.0)'\n"),
+    ],
+    ids=[
+        "workflow-continued",
+        "action-input",
+        "shell",
+        "dockerfile",
+        "quoted-path",
+        "variable",
+        "own-options",
+        "numbered",
+        "spaces",
+        "parentheses",
+    ],
+)
+def test_an_install_command_with_its_own_version_is_named(guard, tmp_path, name, body):
+    found = _installs(guard, tmp_path, name, body)
+    assert len(found) == 1 and "with a version of its own" in found[0], found
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "pip install -c constraints/shared.txt planted-pkg >/dev/null",
+        "# pip install planted-pkg==1.0",
+        "pip install other  # was planted-pkg==1.0",
+        "pip install my-planted-pkg==1.0",
+        "echo planted-pkg==1.0",
+    ],
+    ids=["bare", "comment", "trailing-comment", "another-name", "no-install"],
+)
+def test_an_install_command_without_one_is_clean(guard, tmp_path, line):
+    assert _installs(guard, tmp_path, "setup.sh", line + "\n") == []
+
+
+def test_the_guard_reads_the_real_install_commands(guard):
+    files = {str(f) for f in guard.installer_files()}
+    assert {".github/workflows/slm-migration-gate.yml", "docker/backend/Dockerfile"} <= files
+    assert ".github/actions/setup-python-ci/action.yml" in files and any(f.endswith(".sh") for f in files)
 
 
 def _ci_site(guard, path: str, raw: str) -> list[str]:

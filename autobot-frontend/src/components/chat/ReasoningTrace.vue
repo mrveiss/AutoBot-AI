@@ -256,11 +256,11 @@ const DURATION_OPTIONS = { style: 'msSeconds1dp' } as const
 }
 
 .reasoning-trace__entry-status--ok {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .reasoning-trace__entry-status--error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Collapse transition */

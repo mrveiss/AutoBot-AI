@@ -67,6 +67,7 @@ class WorkerInferenceMixin:
                 "cache_hit": True,
             }
 
+        await self.task_stats.increment("cache_misses")
         start_time = time.time()
         embedding, mock = self._generate_embedding_with_origin(text, model_name)
         processing_time = (time.time() - start_time) * 1000
@@ -121,6 +122,7 @@ class WorkerInferenceMixin:
                         any_mock = any_mock or mock
                         await self.task_stats.increment("cache_hits")
                         continue
+                    await self.task_stats.increment("cache_misses")
 
                 embedding, mock = self._generate_embedding_with_origin(text, model_name)
                 batch_embeddings.append(embedding)
@@ -212,7 +214,7 @@ class WorkerInferenceMixin:
 
         # Use constants for embedding dimensions
         dim = EMBEDDING_DIM_NOMIC if "nomic" in model_name.lower() else EMBEDDING_DIM_DEFAULT
-        embedding = [random.uniform(-1, 1) for _ in range(dim)]  # nosec B311 -- deterministic mock, not security
+        embedding = [random.uniform(-1, 1) for _ in range(dim)]  # nosec B311  # deterministic mock, not security
 
         # Normalize
         norm = sum(x**2 for x in embedding) ** 0.5
@@ -225,7 +227,7 @@ class WorkerInferenceMixin:
         return hashlib.md5(f"{text}:{model_name}".encode(), usedforsecurity=False).hexdigest()
 
     async def _calculate_cache_hit_rate(self) -> float:
-        """Calculate cache hit rate (async for thread-safe stats access)"""
-        total = await self.task_stats.get("embedding_generations")
+        """The share of cache lookups that found an entry, in percent."""
         hits = await self.task_stats.get("cache_hits")
+        total = hits + await self.task_stats.get("cache_misses")
         return (hits / total * 100) if total > 0 else 0.0

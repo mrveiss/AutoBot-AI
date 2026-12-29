@@ -13,6 +13,7 @@ vi.mock('@/config/ssot-config', () => ({
   getBackendUrl: () => 'http://backend',
 }))
 vi.mock('@/utils/ApiClient', () => ({ default: { call: vi.fn() } }))
+vi.mock('@/config/AppConfig.js', () => ({ default: { getTimeout: vi.fn(() => 300000) } }))
 
 import { ChatRepository } from '../ChatRepository'
 

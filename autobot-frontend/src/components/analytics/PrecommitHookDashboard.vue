@@ -793,7 +793,7 @@ onMounted(() => {
   align-items: center;
   gap: var(--spacing-2);
   font-size: var(--text-xs);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 /* Config Panel */
@@ -919,17 +919,17 @@ onMounted(() => {
 
 .severity-indicator.block {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .severity-indicator.warn {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .severity-indicator.info {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 /* History Panel */
@@ -991,7 +991,7 @@ onMounted(() => {
 
 .stat.failed {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .stat.duration {

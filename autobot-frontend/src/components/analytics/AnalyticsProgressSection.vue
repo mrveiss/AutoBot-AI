@@ -478,9 +478,9 @@ function getPhaseIcon(status: string): IconName {
   border-radius: var(--radius-xs);
   background: var(--bg-tertiary);
 }
-.scan-runner-item.scan-completed { color: var(--color-success); }
-.scan-runner-item.scan-failed { color: var(--color-error); }
-.scan-runner-item.scan-running { color: var(--color-info); }
+.scan-runner-item.scan-completed { color: var(--ok-fg); }
+.scan-runner-item.scan-failed { color: var(--alert-text); }
+.scan-runner-item.scan-running { color: var(--info-fg); }
 .scan-runner-item.scan-skipped { color: var(--text-tertiary); }
 .scan-runner-item.scan-pending { color: var(--text-secondary); }
 .scan-label {
@@ -494,7 +494,7 @@ function getPhaseIcon(status: string): IconName {
   font-size: var(--text-xs);
 }
 .scan-error {
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: var(--text-xs);
   max-width: 200px;
   overflow: hidden;

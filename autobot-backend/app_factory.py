@@ -51,6 +51,7 @@ from initialization.integrity_handlers import register_integrity_handlers
 from initialization.memory_graph_handlers import register_memory_graph_handlers
 from initialization.registry_handlers import register_registry_handlers
 from initialization.router_registry.route_dependencies import dependencies_for
+from initialization.search_handlers import register_search_handlers
 from initialization.session_lease_handlers import register_session_lease_handlers
 from knowledge.upload_rejections import UploadRejection, upload_rejection_handler
 from utils.error_boundaries import register_backend_hooks
@@ -72,6 +73,7 @@ def _register_exception_handlers(app: FastAPI) -> None:
     # flattened into a 500 (#15775).
     register_integrity_handlers(app)
     register_registry_handlers(app)
+    register_search_handlers(app)  # a failed knowledge search is a 503 (#22373)
     register_config_file_handlers(app)  # a refused config write names its file (#23738)
     register_credential_handlers(app)
     register_memory_graph_handlers(app)
@@ -83,7 +85,7 @@ def _register_exception_handlers(app: FastAPI) -> None:
     register_client_disconnect_handlers(app)  # consumed in ExceptionMiddleware, not re-raised to the server (#20939)
 
     # Upload rejections carry a stable detail_code the frontend maps to i18n (#17577).
-    app.add_exception_handler(UploadRejection, upload_rejection_handler)
+    app.exception_handler(UploadRejection)(upload_rejection_handler)
 
     @app.exception_handler(Exception)
     async def _unhandled_exception_handler(request: Request, exc: Exception) -> Response | JSONResponse:

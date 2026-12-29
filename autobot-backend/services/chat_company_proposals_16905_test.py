@@ -46,7 +46,10 @@ class _Chats:
         return "/nonexistent-chats-dir"
 
     async def list_sessions(self):
-        return list(self.docs.values())
+        return [doc for doc in self.docs.values() if not doc.get("unreadable")]
+
+    async def list_session_ids(self):
+        return [{"chatId": session_id} for session_id in self.docs]
 
     async def get_session(self, session_id):
         return self.docs.get(session_id)
@@ -134,6 +137,12 @@ async def test_files_one_proposal_per_legacy_ceo_chat_and_none_for_the_rest(db, 
         ("legacy-2", CO_B),
     }
     assert {r.status for r in rows} == {"pending"}
+
+
+async def test_a_chat_that_cannot_be_read_is_counted_and_not_proposed(db, audit, chats):
+    chats.docs["broken"] = {"chatId": "broken", "unreadable": True}
+    result = await chat_company_proposals.propose_company_assignments(chats)
+    assert result["scanned"] == 5 and result["unreadable"] == 1 and len(result["proposed"]) == 2
 
 
 async def test_nothing_is_written_before_approval(db, audit, chats):

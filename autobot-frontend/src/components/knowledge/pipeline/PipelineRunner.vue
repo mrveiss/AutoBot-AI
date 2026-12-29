@@ -326,7 +326,7 @@ async function handleSubmit(): Promise<void> {
 }
 
 .field-error {
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: var(--text-xs);
   margin: var(--spacing-0);
 }
@@ -366,7 +366,7 @@ async function handleSubmit(): Promise<void> {
   background: var(--color-error-bg);
   border: 1px solid var(--color-error);
   border-radius: var(--radius-md);
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: var(--text-sm);
 }
 
@@ -377,7 +377,7 @@ async function handleSubmit(): Promise<void> {
 .dismiss-btn {
   background: none;
   border: none;
-  color: var(--color-error);
+  color: var(--alert-text);
   cursor: pointer;
   padding: var(--spacing-xs);
 }
@@ -400,7 +400,7 @@ async function handleSubmit(): Promise<void> {
 .result-header h5 {
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
-  color: var(--color-success);
+  color: var(--ok-fg);
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);

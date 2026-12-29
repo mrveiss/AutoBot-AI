@@ -263,12 +263,10 @@ async def get_ancestors(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> List[GoalResponse]:
-    await _get_authorized_goal(session, goal_id, ctx)
-    # #15930: `company_id` is DELIBERATELY not passed. `get_ancestors` derives the
-    # scope from the starting goal, which is the goal just authorised -- so for a
-    # normal caller the two agree, and for a platform admin (exempted above) the
-    # derived one is right where `ctx.org_id` would empty the chain.
-    ancestors = await _svc().get_ancestors(session, goal_id)
+    goal = await _get_authorized_goal(session, goal_id, ctx)
+    # #15930: the goal's own company, not `ctx.org_id`. For a normal caller the two agree; for a platform
+    # admin (exempted above) `ctx.org_id` would empty the chain.
+    ancestors = await _svc().get_ancestors(session, goal_id, company_id=str(goal.company_id))
     return [GoalResponse.model_validate(a) for a in ancestors]
 
 

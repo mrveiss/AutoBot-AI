@@ -60,7 +60,7 @@
 }
 
 .access-option--active i {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .access-option span {
@@ -96,7 +96,7 @@
   border: 1px solid rgba(239, 68, 68, 0.3);
   border-radius: var(--radius-lg);
   font-size: var(--text-sm);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .btn-cancel {

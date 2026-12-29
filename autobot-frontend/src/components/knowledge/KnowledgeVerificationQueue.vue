@@ -24,23 +24,15 @@
 
       <div class="header-right">
         <div class="mode-toggle">
-          <span class="mode-label">{{ $t('knowledge.verification.modeLabel') }}</span>
-          <button
-            class="mode-btn"
-            :class="{ active: store.verificationConfig.mode === 'autonomous' }"
-            @click="setMode('autonomous')"
-            :disabled="configLoading"
-          >
-            {{ $t('knowledge.verification.autonomous') }}
-          </button>
-          <button
-            class="mode-btn"
-            :class="{ active: store.verificationConfig.mode === 'collaborative' }"
-            @click="setMode('collaborative')"
-            :disabled="configLoading"
-          >
-            {{ $t('knowledge.verification.collaborative') }}
-          </button>
+          <span id="verification-mode-label" class="mode-label">{{ $t('knowledge.verification.modeLabel') }}</span>
+          <BaseSegmented
+            :model-value="configState === 'read' ? store.verificationConfig.mode : undefined"
+            :options="modes"
+            :disabled="configState === 'reading'"
+            :aria-busy="configLoading"
+            aria-labelledby="verification-mode-label"
+            @update:model-value="setMode"
+          />
         </div>
       </div>
     </div>
@@ -63,7 +55,7 @@
       </div>
       <div class="stat-item">
         <span class="stat-value">
-          {{ (store.verificationConfig?.quality_threshold ?? 0).toFixed(1) }}
+          {{ configState === 'read' ? store.verificationConfig.quality_threshold.toFixed(1) : '–' }}
         </span>
         <span class="stat-label">{{ $t('knowledge.verification.qualityThreshold') }}</span>
       </div>
@@ -246,7 +238,7 @@ import { knowledgeRepository } from '@/models/repositories/KnowledgeRepository'
 import type { VerificationConfig } from '@/types/knowledgeBase'
 import { formatDate } from '@/utils/formatHelpers'
 import { useBatchSelection } from '@/composables/useBatchSelection'
-import { BaseButton } from '@autobot/ui'
+import { BaseButton, BaseSegmented, type SegmentedOption } from '@autobot/ui'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import QualityScoreBadge from './QualityScoreBadge.vue'
 import { createLogger } from '@/utils/debugUtils'
@@ -270,6 +262,8 @@ const selection = useBatchSelection<{ fact_id: string }, string>(
 const actionLoadingId = ref<string | null>(null)
 const bulkProcessing = ref(false)
 const configLoading = ref(false)
+// Until the server has answered once, the store holds only the page's own defaults: they are neither shown nor saved
+const configState = ref<'reading' | 'failed' | 'read'>('reading')
 
 // Computed
 const totalPages = computed(() =>
@@ -301,7 +295,9 @@ async function loadVerificationConfig() {
     configLoading.value = true
     const config = await knowledgeRepository.getVerificationConfig()
     store.setVerificationConfig(config)
+    configState.value = 'read'
   } catch (error) {
+    if (configState.value === 'reading') configState.value = 'failed'
     logger.error('Failed to load verification config: %s', error)
   } finally {
     configLoading.value = false
@@ -343,7 +339,15 @@ async function rejectSource(factId: string) {
   }
 }
 
+const modes = computed<SegmentedOption<VerificationConfig['mode']>[]>(() => [
+  { value: 'autonomous', label: t('knowledge.verification.autonomous') },
+  { value: 'collaborative', label: t('knowledge.verification.collaborative') },
+])
+
 async function setMode(mode: VerificationConfig['mode']) {
+  if (configLoading.value) return // one save at a time; the switch stays enabled, or it would lose the focus
+  if (configState.value !== 'read') await loadVerificationConfig() // a save sends the threshold too
+  if (configState.value !== 'read' || store.verificationConfig.mode === mode) return
   try {
     configLoading.value = true
     const newConfig: VerificationConfig = {
@@ -479,7 +483,7 @@ onMounted(() => {
 .header-icon {
   width: 22px;
   height: 22px;
-  color: var(--color-info);
+  color: var(--info-fg);
   flex-shrink: 0;
 }
 
@@ -495,35 +499,6 @@ onMounted(() => {
   font-weight: 500;
   color: var(--text-secondary);
   font-family: var(--font-sans);
-}
-
-.mode-btn {
-  padding: var(--spacing-1-5) var(--spacing-3);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-xs);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  font-weight: 500;
-  font-family: var(--font-sans);
-  cursor: pointer;
-  transition: all var(--duration-150) var(--ease-in-out);
-}
-
-.mode-btn:hover:not(:disabled) {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-}
-
-.mode-btn.active {
-  background: var(--color-info-bg);
-  color: var(--color-info);
-  border-color: var(--color-info);
-}
-
-.mode-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 /* Stats Bar */
@@ -554,15 +529,15 @@ onMounted(() => {
 }
 
 .stat-pending {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .stat-approved {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .stat-rejected {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .stat-label {
@@ -589,7 +564,7 @@ onMounted(() => {
 .bulk-count {
   font-size: var(--text-sm);
   font-weight: 500;
-  color: var(--color-info);
+  color: var(--info-fg);
   font-family: var(--font-sans);
 }
 
@@ -724,7 +699,7 @@ onMounted(() => {
 
 .url-link {
   font-size: var(--text-xs);
-  color: var(--color-info);
+  color: var(--info-fg);
   text-decoration: none;
   font-family: var(--font-mono);
   overflow: hidden;
@@ -734,7 +709,7 @@ onMounted(() => {
 
 .url-link:hover {
   text-decoration: underline;
-  color: var(--color-info-dark);
+  color: var(--info-fg);
 }
 
 /* Card Actions */

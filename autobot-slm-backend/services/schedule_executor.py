@@ -199,7 +199,7 @@ async def execute_schedule(schedule: UpdateSchedule) -> Tuple[bool, str]:
     One deploy path: ``update-all-nodes.yml`` deploys autobot_shared before the agent and restarts
     it in the live agent dir. Awaited inline so ``last_run_status`` reports the job's real outcome.
     """
-    from api.code_sync import _run_fleet_sync_job
+    from api.code_sync import start_fleet_sync_job
 
     logger.info("Executing schedule: %s (id=%d)", schedule.name, schedule.id)
     try:
@@ -209,9 +209,11 @@ async def execute_schedule(schedule: UpdateSchedule) -> Tuple[bool, str]:
                 logger.info("Schedule %s has no outdated nodes to sync", schedule.name)
                 return True, "No outdated nodes to sync"
             job = await _queue_job(db, schedule, nodes)
-        if job is None:
-            return False, "Fleet sync already in progress"
-        await _run_fleet_sync_job(job)
+            if job is None:
+                return False, "Fleet sync already in progress"
+            # Before the session closes: until its task is registered, the guard does not see the job.
+            running = start_fleet_sync_job(job)
+        await running
         statuses = [n.status for n in job.nodes.values()]
         return _format_sync_result(statuses.count("success"), len(statuses) - statuses.count("success"))
     except Exception as e:

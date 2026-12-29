@@ -664,7 +664,7 @@ onMounted(loadAll)
   font-size: 0.8rem;
 }
 
-.text-warn { color: var(--color-warning); font-weight: 600; }
+.text-warn { color: var(--warn-fg); font-weight: 600; }
 
 .budget-amounts {
   min-width: 12rem;
@@ -779,7 +779,7 @@ onMounted(loadAll)
 
 .modal-error {
   font-size: 0.825rem;
-  color: var(--color-error);
+  color: var(--alert-text);
   padding: 0.5rem 0.75rem;
   background: var(--color-error-bg);
   border-radius: 0.375rem;

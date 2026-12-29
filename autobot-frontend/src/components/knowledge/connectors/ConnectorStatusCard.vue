@@ -341,7 +341,7 @@ defineExpose({ resetSyncing })
 .type-icon {
   width: 20px;
   height: 20px;
-  color: var(--color-info);
+  color: var(--info-fg);
   flex-shrink: 0;
   margin-top: var(--spacing-0-5);
 }
@@ -458,14 +458,14 @@ defineExpose({ resetSyncing })
 .error-icon {
   width: 14px;
   height: 14px;
-  color: var(--color-error);
+  color: var(--alert-text);
   flex-shrink: 0;
   margin-top: var(--spacing-px);
 }
 
 .error-text {
   font-size: var(--text-xs);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   font-family: var(--font-mono);
   line-height: 1.4;
   word-break: break-word;

@@ -70,6 +70,7 @@ from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_write import run_redis_write
+from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.ssot_config import config
 from services.audit.audit import AuditAction, audit_record  # GH#8290 Phase 2
 from services.run_jwt_bridge_routes import RUN_JWT_BRIDGE_ROUTES
@@ -117,6 +118,7 @@ _FALLBACK_SCOPES: list[str] = ["task:read"]
 
 _USER_CLAIM = "user_id"
 _USER_ROLE_CLAIM = "user_role"
+_WORKSPACE_CLAIM = "workspace_company"  # #22474: the company of the chat whose own workspace the call may use
 #: Where an UNBOUND run JWT is accepted by ``get_current_user`` (SEC-2 #6473). Never a user-bound one.
 _RUN_JWT_ROUTE_PREFIXES = ("/api/runs/", "/api/mcp/")
 #: A user-bound run JWT reaches only ``RUN_JWT_BRIDGE_ROUTES`` (#23347), named in ``run_jwt_bridge_routes``.
@@ -134,12 +136,16 @@ def run_jwt_principal(claims: Dict[str, Any]) -> Dict[str, Any]:
         "role": "run_jwt",
         "run_id": run_id,
         "agent_id": str(claims.get("agent_id", "")),
+        "task_id": str(claims.get("task_id", "")),
         "scope": list(claims.get("scope", [])),
         "auth_method": "run_jwt",
     }
     if claims.get(_USER_CLAIM):
         role = str(claims.get(_USER_ROLE_CLAIM) or "user")
         principal.update({"user_id": str(claims[_USER_CLAIM]), "role": role, "user_bound": True})
+        principal["chat_session_id"] = claims.get("chat_session_id")  # #22474: for the audit record
+        if claims.get(_WORKSPACE_CLAIM):
+            principal[_WORKSPACE_CLAIM] = str(claims[_WORKSPACE_CLAIM])
     return principal
 
 
@@ -219,6 +225,8 @@ def mint_run_jwt(
     scope: List[str],
     user_id: str | None = None,
     user_role: str | None = None,
+    chat_session_id: str | None = None,
+    workspace_company: str | None = None,
 ) -> str:
     """Mint a short-lived run-scoped JWT.
 
@@ -231,6 +239,8 @@ def mint_run_jwt(
         user_id: The VERIFIED chat user an in-process MCP bridge call acts for (#23347). Only the dispatcher sets
             it, from the server-verified context, never from tool arguments; ``run_jwt_principal`` reads it back.
         user_role: That user's role, carried with ``user_id`` so the bridge authorises as the user would be.
+        chat_session_id: The chat the call is made in, signed with ``user_id`` so the bridge can record it.
+        workspace_company: The chat's company, once the dispatcher confirmed *user_id* owns the chat (#22474).
 
     Returns:
         Signed JWT string.
@@ -256,6 +266,9 @@ def mint_run_jwt(
     }
     if user_id:
         payload.update({_USER_CLAIM: str(user_id), _USER_ROLE_CLAIM: str(user_role or "")})
+        payload.update({"chat_session_id": chat_session_id} if chat_session_id else {})
+        if chat_session_id and workspace_company:
+            payload[_WORKSPACE_CLAIM] = str(workspace_company)
     token = encode_jwt(payload, secret=_secret(), expires_delta=timedelta(seconds=ttl))
 
     audit_record(
@@ -381,7 +394,7 @@ def _extract_revoke_claims(token: str) -> Dict[str, object] | None:
         logger.debug("run_jwt: revoke called on already-expired token — noop")
         return None
     except JWTDecodeError as exc:
-        logger.warning("run_jwt: revoke called on invalid token: %s", exc)
+        logger.warning("run_jwt: revoke called on invalid token: %s", safe_log_text(exc))
         return None
 
 

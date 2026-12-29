@@ -220,7 +220,7 @@ onUnmounted(() => {
 }
 
 .modal-tab.active {
-  color: var(--color-info);
+  color: var(--info-fg);
   border-bottom-color: var(--color-info);
 }
 
@@ -314,7 +314,7 @@ onUnmounted(() => {
 .error-banner {
   background: var(--color-error-bg);
   border: 1px solid var(--color-error-border);
-  color: var(--color-error);
+  color: var(--alert-text);
   padding: var(--spacing-sm) var(--spacing-md);
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
@@ -323,7 +323,7 @@ onUnmounted(() => {
 .success-banner {
   background: var(--color-success-bg);
   border: 1px solid var(--color-success-border);
-  color: var(--color-success);
+  color: var(--ok-fg);
   padding: var(--spacing-sm) var(--spacing-md);
   border-radius: var(--radius-md);
   font-size: var(--text-sm);

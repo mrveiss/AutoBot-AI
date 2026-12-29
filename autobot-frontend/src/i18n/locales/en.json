@@ -55,7 +55,8 @@
       "chunkLoadError": "Application update detected. Please reload the page to get the latest version.",
       "resizeObserverError": "Display refresh needed. This error is usually harmless.",
       "component": "Component error",
-      "resizeError": "Display resize error. Please reload the page."
+      "resizeError": "Display resize error. Please reload the page.",
+      "retryAttempts": "Retry ({count}/{max})"
     },
     "permissionDenied": {
       "title": "Access Denied",
@@ -316,6 +317,9 @@
       "untitledChat": "Chat {id}...",
       "previewFailed": "Could not load the file and knowledge previews for this chat. You can still delete it.",
       "preserveFailed": "Some knowledge facts could not be preserved; they were deleted with the chat.",
+      "filesKept": "The chat was not deleted, because some files could not be moved. If trying again does not help, choose another folder or another option.",
+      "filesNotMoved": "Not moved: {files}.",
+      "filesCopiedKept": "Copied, but the original stayed: {files}.",
       "moreActions": "More actions"
     },
     "folders": {
@@ -443,6 +447,8 @@
       "moreActions": "More actions",
       "stopFailed": "Couldn't stop the reply",
       "fileTooLarge": "File \"{name}\" is too large (max {max})",
+      "recordingKept": "You will find the recording in the transcriber.",
+      "dictationCancelled": "Dictation cancelled. The recording was not transcribed.",
       "voiceUnsupported": "Voice input requires Chrome, Edge, or Safari 15+. Transcription is not available in this browser.",
       "micDenied": "Microphone access was denied. Please allow microphone access in your browser settings.",
       "uploadsInProgress": "Uploads in progress",
@@ -857,6 +863,7 @@
       "certStep1": "Install the AutoBot Internal CA cert as a trusted root in your OS/browser.",
       "certStep2Pre": "In Chrome/Edge, open",
       "certStep2Post": "add {origin}, and restart.",
+      "recordingLimit": "The recording was stopped after {minutes} min, the longest AutoBot records in one go.",
       "walkieTalkieFallback": "Walkie-talkie mode works without a trusted cert.",
       "silenceTimeout": "Silence timeout",
       "silence": "Silence",
@@ -1046,7 +1053,10 @@
       "empty": "No templates available from {bridge}",
       "parameters": "Parameters:",
       "insert": "Insert template",
-      "bridgesFailed": "Could not load prompts from: {bridges}"
+      "bridgesFailed": "Could not load prompts from: {bridges}",
+      "parameterCount": "{count} parameter | {count} parameters",
+      "applying": "Applying...",
+      "apply": "Apply Template"
     }
   },
   "settings": {
@@ -1281,6 +1291,12 @@
       "saveFailed": "Failed to save configuration",
       "saving": "Saving…",
       "save": "Save & Verify"
+    },
+    "pushNotifications": {
+      "enabling": "Enabling…",
+      "disabling": "Disabling…",
+      "on": "On",
+      "off": "Off"
     }
   },
   "voice": {
@@ -1320,6 +1336,10 @@
     "micProcessing": {
       "label": "Clean up microphone audio",
       "hint": "Echo cancellation, noise suppression and automatic gain, so the assistant's own voice from your speakers is not heard as you. Turn off for a headset or studio microphone."
+    },
+    "browserSpeech": {
+      "label": "Use the browser's speech recognition",
+      "hint": "Off: AutoBot recognises your speech itself and the recording stays within AutoBot. On: walkie-talkie, full-duplex and dictation use the browser's recognition, which may send your speech to the browser maker's servers on the internet."
     },
     "consent": {
       "title": "Speaker consent",
@@ -1677,7 +1697,9 @@
         "modelLoading": "loading…",
         "modelServerDefault": "server default",
         "use": "Use:",
-        "defaultLabel": "Default:"
+        "defaultLabel": "Default:",
+        "scanningWithAi": "Scanning with AI filtering...",
+        "scanning": "Scanning for hardcoded values..."
       },
       "ownership": {
         "title": "Code Ownership Analysis",
@@ -1920,7 +1942,8 @@
         "riskCount": "{name}: {count} file | {name}: {count} files",
         "high": "High",
         "medium": "Medium",
-        "low": "Low"
+        "low": "Low",
+        "statusUnknown": "unknown"
       },
       "runState": {
         "runningTitle": "Indexing is in progress",
@@ -2426,7 +2449,13 @@
           "description": "Health based on where code actually fails at runtime."
         }
       },
-      "codebaseRatedPrefix": "Your codebase is rated"
+      "codebaseRatedPrefix": "Your codebase is rated",
+      "unwired": {
+        "modules": "module | modules",
+        "open": "Click to view →",
+        "allWired": "All wired in",
+        "tileLabel": "Unwired trackers: {count} module with zero production callers. Click to view details. | Unwired trackers: {count} modules with zero production callers. Click to view details."
+      }
     },
     "bugPrediction": {
       "title": "Bug Prediction Dashboard",
@@ -2837,7 +2866,8 @@
         "agents": "Agent Analytics",
         "behavior": "User Behavior",
         "export": "Export & Reports"
-      }
+      },
+      "trendStable": "stable"
     },
     "codeEvolution": {
       "title": "Code Evolution Timeline",
@@ -3211,6 +3241,8 @@
         "checksum": "The file changed or was damaged on the way. Upload it again.",
         "keepsFailing": "The connection keeps failing. Try again to resume where it stopped.",
         "stillProcessing": "The file is uploaded and still being processed. It will appear in the knowledge base when it's done.",
+        "contentMismatch": "This file is named as {claimed}, but its content is {content}.",
+        "contentUnknown": "The content of this file is not a supported audio or video type.",
         "failed": "The upload couldn't be completed. Try again to resume it."
       },
       "errorImportUrl": "Failed to import URL content",
@@ -4000,7 +4032,11 @@
         "sqlQueryPlaceholder": "SELECT * FROM documents WHERE updated_at > :last_sync",
         "connectorNamePlaceholder": "My Connector"
       },
-      "jobStatusFailed": "Couldn't get this sync's progress."
+      "jobStatusFailed": "Couldn't get this sync's progress.",
+      "oauth": {
+        "connecting": "Connecting to {label}…",
+        "connect": "Connect {label}"
+      }
     },
     "modals": {
       "bulkEdit": {
@@ -4900,6 +4936,7 @@
       "ragTipOff": "Retrieval-augmented generation is off: chat answers cannot cite this knowledge yet"
     },
     "searchPanel": {
+      "alsoIn": "Also in: {titles}",
       "loadFailed": "Could not load the full document; showing the search excerpt only.",
       "label": "Search results",
       "searching": "Searching…",
@@ -5607,6 +5644,19 @@
         "message": "These settings were changed by someone else since you opened them. Reload to see the current values; your unsaved edits will be discarded.",
         "reload": "Reload settings"
       }
+    },
+    "taskDetail": {
+      "guidanceSent": "Guidance sent",
+      "sendGuidance": "Send guidance"
+    },
+    "heartbeatPanel": {
+      "saving": "Saving…",
+      "triggering": "Triggering…",
+      "runNow": "Run Now",
+      "pausing": "Pausing…",
+      "pause": "Pause",
+      "resuming": "Resuming…",
+      "resume": "Resume"
     }
   },
   "errors": {
@@ -6867,7 +6917,9 @@
     "secrets": {
       "noticeTitle": "Security Notice",
       "noticeText": "Secrets are encrypted at rest and in transit. Only authorized users can view or modify secrets. All access is logged for audit purposes.",
-      "tabsLabel": "Secrets sections"
+      "tabsLabel": "Secrets sections",
+      "sectionUnavailable": "This section is not available.",
+      "showCredentials": "Show the credentials"
     },
     "vision": {
       "title": "Vision & Multimodal AI",
@@ -7205,6 +7257,13 @@
         "builtin": "built-in"
       },
       "manageSources": "Manage Sources"
+    },
+    "onboarding": {
+      "applying": "Applying…",
+      "applyPreset": "Apply Preset"
+    },
+    "usage": {
+      "unknownUser": "(unknown)"
     }
   },
   "auth": {
@@ -7437,6 +7496,23 @@
     "inbox": {
       "waitingForYou": "Waiting for you",
       "skipStep": "Skip step"
+    },
+    "version": {
+      "changed": "This request changed after you opened it. Read it again, then decide.",
+      "read": "I have read the new version",
+      "reload": "Reload the page before you decide. This page does not have the current version of the request.",
+      "settled": "This request was already decided or withdrawn. The list has been updated.",
+      "reviewInInbox": "Review in inbox",
+      "fields": "Changed fields: {fields}"
+    },
+    "details": {
+      "show": "Show details",
+      "hide": "Hide details",
+      "openToApprove": "Open the details before you approve.",
+      "label": "Request details"
+    },
+    "requester": {
+      "named": "{id} (calls itself: {name})"
     }
   },
   "research": {
@@ -8909,7 +8985,9 @@
       "notAvailable": "Not available",
       "templates": "Scrape Templates",
       "exitRegionMode": "Exit region mode",
-      "markRegions": "Mark regions"
+      "markRegions": "Mark regions",
+      "proposing": "Proposing…",
+      "propose": "Propose"
     },
     "controlLock": {
       "title": "Desktop Control",
@@ -9472,8 +9550,6 @@
       "loading": "Loading...",
       "noPending": "No approvals waiting",
       "requestedBy": "Requested by: {id}",
-      "showPayload": "Show Payload",
-      "hidePayload": "Hide Payload",
       "approve": "Approve",
       "reject": "Reject",
       "requestChanges": "Request Changes",
@@ -10008,6 +10084,12 @@
     "secrets": {
       "title": "Secrets",
       "subtitle": "Company secrets that routines and agents reference by name. Values are write-only.",
+      "sectionTitle": "Company secrets",
+      "counts": "{active} active · {revoked} revoked",
+      "valueHidden": "Write-only: values are never shown after saving",
+      "chooseCompany": "Choose a company",
+      "noCompany": "Choose a company to see its secrets.",
+      "revokeTitle": "Revoke “{name}”",
       "newSecret": "New Secret",
       "loading": "Loading secrets...",
       "loadFailed": "Failed to load secrets.",
@@ -10032,6 +10114,7 @@
       "saving": "Saving...",
       "save": "Save",
       "saveFailed": "Failed to save secret.",
+      "nameExists": "A secret with this name exists. Rotate it to give it a new value.",
       "confirmRevoke": "Revoke secret “{name}”? Active runs referencing it will be cancelled on next resolution.",
       "revokeFailed": "Failed to revoke secret."
     },
@@ -10518,7 +10601,9 @@
     "copied": "Copied",
     "copy": "Copy",
     "copyCodeAriaLabel": "copy Code (accessible)",
-    "copyFailed": "Copy failed"
+    "copyFailed": "Copy failed",
+    "language": "code",
+    "copyLanguage": "Copy {language}"
   },
   "devices": {
     "addDevice": "Add device",
@@ -10957,7 +11042,44 @@
       "createServer": "Create Server",
       "deleteTitle": "Delete MCP Server",
       "deleteConfirm": "Are you sure you want to delete",
-      "deleteUndone": "This cannot be undone."
+      "deleteUndone": "This cannot be undone.",
+      "tabsLabel": "MCP administration",
+      "tabServers": "Servers",
+      "tabTokens": "Client tokens",
+      "tokens": {
+        "title": "Client tokens",
+        "subtitle": "Outside MCP clients use a token to reach AutoBot's own tools.",
+        "new": "New token",
+        "empty": "No client tokens yet",
+        "loadFailed": "The client tokens could not be loaded. Refresh to try again.",
+        "label": "Name",
+        "labelHint": "Name the client that will use the token.",
+        "noLabel": "No name",
+        "scopes": "Access",
+        "createdAt": "Created",
+        "lastUsed": "Last used",
+        "never": "Never",
+        "scope": {
+          "kb": "Knowledge",
+          "memory": "Memory",
+          "agents": "Agents",
+          "code": "Code"
+        },
+        "scopeHint": {
+          "kb": "Search and read the knowledge base",
+          "memory": "Look up what AutoBot remembers and how it connects",
+          "agents": "List the agents and read summaries of their work",
+          "code": "Read indexed code, only from public sources and sources without an owner"
+        },
+        "noExpiry": "The token does not expire. It works until it is revoked.",
+        "create": "Create token",
+        "createFailed": "The token could not be created. Look in the list before you try again.",
+        "createdTitle": "Token created",
+        "shownOnce": "Copy the token now and keep it in a safe place. It is not shown again.",
+        "token": "Token",
+        "copyFailed": "The token could not be copied. Select it in the field and copy it.",
+        "done": "Done"
+      }
     },
     "permissionScopes": {
       "title": "Permission Scopes",
@@ -11345,7 +11467,7 @@
       "slugHint": "Used in addresses. Leave it empty to make it from the name. It cannot be changed here later.",
       "description": "Description",
       "maxUsers": "User limit",
-      "maxUsersHint": "Leave it empty for no limit. For now the limit is only noted: AutoBot does not refuse more users.",
+      "maxUsersHint": "Leave it empty for no limit. Beyond the limit no more users can be added or activated; lowering it removes nobody.",
       "maxUsersInvalid": "Enter a whole number of 1 or more, or leave it empty.",
       "noLimit": "No limit",
       "createdAt": "Created",
@@ -11364,9 +11486,17 @@
       "editNamed": "Edit {name}",
       "deactivateNamed": "Deactivate {name}",
       "deactivateTitle": "Deactivate organization",
-      "deactivateConfirm": "Deactivate {name}? Its teams no longer give anybody access. Its users are signed out, and so are you if you belong to it, but they can sign in again. AutoBot has no page that turns an organization on again.",
+      "deactivateConfirm": "Deactivate {name}? Its teams no longer give anybody access, and its agents start no new runs. The accounts that belong to it are signed out, yours too if it is one of them, but they can sign in again. Accounts of other organizations that are members of it stay signed in. AutoBot has no page that turns an organization on again.",
       "deactivated": "{name} was deactivated.",
       "deactivateFailed": "Could not deactivate {name}.",
+      "deleteNamed": "Delete {name}",
+      "deleteTitle": "Delete organization",
+      "deleteConfirm": "Delete {name}? The accounts that belong to it are signed out, yours too if it is one of them. Accounts of other organizations that are members of it stay signed in. Its agents are stopped from starting new runs, its contacts and knowledge collections are removed, and its teams no longer give anybody access. This page cannot bring it back.",
+      "deleted": "{name} was deleted.",
+      "deleteFailed": "Could not delete {name}.",
+      "deactivateUnknown": "It is not known whether the deactivation of {name} was stored.",
+      "deleteUnknown": "It is not known whether the deletion of {name} was stored.",
+      "retryNamed": "Retry: {action}",
       "pages": "Pages of organizations"
     },
     "teams": {
@@ -11413,6 +11543,7 @@
       "person": "Person to add",
       "choosePerson": "Choose a person",
       "nobodyFound": "Nobody to add",
+      "typeName": "Type a name to search for more people",
       "newRole": "Role of the new member",
       "addMember": "Add to team",
       "added": "The person was added.",
@@ -12141,13 +12272,16 @@
     "allEntriesTitle": "All entries — {agent}",
     "loadFailed": "Failed to load entries.",
     "loading": "Loading…",
-    "noEntries": "No entries found."
+    "noEntries": "No entries found.",
+    "refreshing": "Refreshing…",
+    "recentEntries": "{count} recent entry | {count} recent entries"
   },
   "autoResearch": {
     "errors": {
       "fetchExperiments": "Failed to fetch experiments",
       "fetchExperimentStats": "Failed to fetch experiment stats",
       "fetchOptimizerStatus": "Failed to fetch optimizer status"
-    }
+    },
+    "noHypothesis": "No hypothesis"
   }
 }

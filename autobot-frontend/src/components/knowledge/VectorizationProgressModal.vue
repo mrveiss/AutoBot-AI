@@ -226,15 +226,15 @@ const allCompleted = computed(() => {
 }
 
 .stat-completed .stat-value {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .stat-pending .stat-value {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .stat-failed .stat-value {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Overall progress bar */
@@ -300,17 +300,17 @@ const allCompleted = computed(() => {
 
 .status-vectorized .status-icon {
   background: var(--color-success-alpha-10);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-pending .status-icon {
   background: var(--color-warning-alpha-10);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .status-failed .status-icon {
   background: var(--color-error-alpha-10);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .status-unknown .status-icon {
@@ -337,7 +337,7 @@ const allCompleted = computed(() => {
 
 .error-message {
   font-size: var(--text-xs);
-  color: var(--color-error);
+  color: var(--alert-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

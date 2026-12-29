@@ -22,15 +22,11 @@ from auth_service_opt_in import admit_opted_in_service, warn_if_key_without_sess
 from autobot_shared.auth.configured_users import failure_reason, verify_configured_user
 from autobot_shared.auth.interactive_principal import LOGIN_TOKEN_TYPE, is_login_token, is_purpose_bound
 from autobot_shared.auth.internal_api_key import verify_internal_api_key  # noqa: F401  (re-exported)
-from autobot_shared.auth.jwt_core import (
-    decode_jwt_multi,
-    encode_jwt,
-    hash_password,
-    verify_password,
-)
+from autobot_shared.auth.jwt_core import decode_jwt_multi, encode_jwt, hash_password, verify_password
 from autobot_shared.auth.permissions import ADMIN_ROLES, is_admin_role, role_value
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id  # noqa: F401  (re-exported, #13688)
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.ssot_value import declared_default
@@ -188,7 +184,7 @@ class AuthenticationMiddleware:
                 logger.info("RS256 private key loaded from AUTOBOT_JWT_PRIVATE_KEY")
                 return pem_private, _derive_public(private_key), kid
             except Exception as exc:
-                logger.error("Failed to load AUTOBOT_JWT_PRIVATE_KEY: %s — will auto-generate", exc)
+                logger.error("Failed to load AUTOBOT_JWT_PRIVATE_KEY: %s — will auto-generate", describe_failure(exc))
 
         # Tier 2: durable file (survives restart and code-sync deploys)
         #
@@ -204,7 +200,7 @@ class AuthenticationMiddleware:
                 logger.info("RS256 private key loaded from durable file %s", key_file)
                 return pem_private, _derive_public(private_key), kid
         except Exception as exc:
-            logger.warning("Durable RS256 key file %s is unusable: %s — regenerating", key_file, exc)
+            logger.warning("Durable RS256 key file %s is unusable: %s — regenerating", key_file, describe_failure(exc))
 
         # Tier 3: in-memory security config (previous process wrote it without persisting to file)
         stored_pem = self.security_config.get("jwt_private_key_pem", "")
@@ -216,7 +212,7 @@ class AuthenticationMiddleware:
                 logger.info("RS256 keypair migrated from security config to durable file")
                 return stored_pem, _derive_public(private_key), kid
             except Exception as exc:
-                logger.warning("Stored RS256 keypair in config is invalid: %s — regenerating", exc)
+                logger.warning("Stored RS256 keypair in config is invalid: %s — regenerating", describe_failure(exc))
 
         # Tier 4: auto-generate and persist to durable file
         logger.warning(
@@ -892,9 +888,9 @@ async def check_admin_permission(request: Request) -> bool:
     if await admit_opted_in_service(request) is not None:  # #16333: the key only where a route names it
         return True
 
-    user_data = await resolve_human_user(request)  # #12924, #16411: a pre-password-change JWT is 401
-    if not user_data:
-        warn_if_key_without_session(request)
+    from services.mcp_admin_access import admin_gate_caller  # noqa: PLC0415  (imports this module's peers)
+
+    if not (user_data := await admin_gate_caller(request, resolve_human_user)):  # #12924, #16411, #22474
         raise_auth_error("AUTH_0002")
 
     # Issue #744: Require explicit role - no guest fallback for security

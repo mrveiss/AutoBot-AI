@@ -51,7 +51,7 @@ describe('usePerformanceMonitoring transport', () => {
   beforeEach(() => {
     sessionStorage.clear()
     localStorage.clear()
-    fetchMock = vi.fn().mockResolvedValue(jsonResponse({ slos: [] }))
+    fetchMock = vi.fn().mockImplementation(async () => jsonResponse([]))
     vi.stubGlobal('fetch', fetchMock)
   })
 
@@ -172,6 +172,18 @@ describe('usePerformanceMonitoring transport', () => {
     await expect(deleteSLO('slo-1')).resolves.toBe(true)
     expect(fetchMock.mock.calls[0][0]).toBe('/api/performance/slos/slo-1')
     expect((fetchMock.mock.calls[0][1] as RequestInit).method).toBe('DELETE')
+  })
+
+  it('lists the SLOs and alert rules that the server sends, which are plain lists (#24112)', async () => {
+    const { fetchSLOs, slos, fetchAlertRules, alertRules } = usePerformanceMonitoring()
+
+    fetchMock.mockResolvedValueOnce(jsonResponse([{ slo_id: 'slo-1' }]))
+    await fetchSLOs()
+    expect(slos.value).toEqual([{ slo_id: 'slo-1' }])
+
+    fetchMock.mockResolvedValueOnce(jsonResponse([{ rule_id: 'rule-1' }]))
+    await fetchAlertRules()
+    expect(alertRules.value).toEqual([{ rule_id: 'rule-1' }])
   })
 
   it('encodes the trace query on the endpoint, relative to the base', async () => {

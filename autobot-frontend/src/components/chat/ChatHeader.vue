@@ -53,7 +53,7 @@
       />
       <span
         v-else-if="contextWindowProps?.loadError"
-        class="adv hidden sm:inline text-xs text-[var(--aui-color-warning)]"
+        class="adv hidden sm:inline text-xs text-[var(--aui-color-warning-text)]"
         role="status"
         :title="contextWindowProps.loadError"
       >

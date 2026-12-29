@@ -199,8 +199,8 @@ function _extractDomain(url: string): string {
 
 function scoreColor(score: number | null): string {
   if (score === null) return 'var(--text-muted)'
-  if (score >= 0.8) return 'var(--color-success)'
-  if (score >= 0.6) return 'var(--color-warning)'
+  if (score >= 0.8) return 'var(--ok-fg)'
+  if (score >= 0.6) return 'var(--warn-fg)'
   return 'var(--alert-text)'
 }
 
@@ -761,7 +761,7 @@ onUnmounted(() => {
   flex-shrink: 0;
   padding: var(--spacing-2) var(--spacing-3);
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border: 1px solid var(--color-error-border);
   border-radius: var(--radius-md);
   cursor: pointer;
@@ -785,7 +785,7 @@ onUnmounted(() => {
   padding: var(--spacing-2) var(--spacing-3);
   background: var(--color-error-bg);
   border-bottom: 1px solid var(--color-error-border);
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: var(--text-xs);
   flex-shrink: 0;
 }
@@ -822,7 +822,7 @@ onUnmounted(() => {
 
 .sources-count {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
   font-size: var(--text-xs);
   font-weight: 600;
   border-radius: var(--radius-xl);
@@ -891,7 +891,7 @@ onUnmounted(() => {
 
 .card-domain {
   font-size: var(--text-xs);
-  color: var(--color-info);
+  color: var(--info-fg);
   font-family: var(--font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -947,7 +947,7 @@ onUnmounted(() => {
 }
 
 .card-link:hover {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .card-actions {
@@ -970,7 +970,7 @@ onUnmounted(() => {
 
 .btn-accept {
   background: var(--color-success-bg, rgba(34,197,94,0.1));
-  color: var(--color-success);
+  color: var(--ok-fg);
   border: 1px solid var(--color-success);
 }
 
@@ -981,7 +981,7 @@ onUnmounted(() => {
 
 .btn-reject {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border: 1px solid var(--color-error-border);
 }
 
@@ -996,7 +996,7 @@ onUnmounted(() => {
 }
 
 .card-decision--accepted {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .card-decision--rejected {

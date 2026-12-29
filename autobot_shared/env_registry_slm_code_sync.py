@@ -1,6 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""SLM code-sync subprocess-timeout environment variable registrations (#15710, #18056).
+"""SLM code-sync environment variable registrations: subprocess timeouts and kept packages (#15710, #18056).
 
 One home for the timeouts ``autobot-slm-backend/api/code_sync_paths.py`` reads, so a code-sync timeout and its
 registration sit together. Split out of ``env_registry_slm.py``, which sits just under the 600-line ceiling.
@@ -53,7 +53,8 @@ register_env_var(
         description=(
             "Timeout, in seconds, for the interpreter-provisioning playbook run during a drift "
             "resolve. Raising it tolerates a slow install; lowering it fails a stuck one sooner. "
-            "The timeout message reports this value (autobot-slm-backend/api/code_sync_paths.py, #18056)."
+            "The timeout message reports this value (autobot-slm-backend/api/code_sync_paths.py, #18056). "
+            "The sudoers grant for the playbook covers values from 120 to 10000 (#23744)."
         ),
         component="slm",
     )
@@ -93,6 +94,55 @@ register_env_var(
         description=(
             "Seconds a role sync request waits for the sync before it answers that it is still running; keep it "
             "below the browser's request limit (services/post_sync_timeouts.py, #23661)."
+        ),
+        component="slm",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="SLM_CODE_PACKAGES_KEPT",
+        type=int,
+        default=3,
+        description="Newest agent code packages the SLM keeps on disk (services/code_distributor.py, #15334).",
+        component="slm",
+        range=(1, 100),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="SLM_CODE_PACKAGE_MIN_AGE_SECONDS",
+        type=int,
+        default=1800,
+        description="An agent code package handed out more recently than this is never removed (#15334).",
+        component="slm",
+        range=(60, 86400),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SYNC_COPY_WAIT_S",
+        type=int,
+        default=900,
+        description=(
+            "Seconds, at least 1, a restore or a service restart waits for a file copy that is still writing the "
+            "same directory. A copy still running then is stopped, and the step log says so "
+            "(autobot-slm-backend/api/_tree_copies.py, #23746)."
+        ),
+        component="slm",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SYNC_COPY_STALL_S",
+        type=int,
+        default=120,
+        description=(
+            "Seconds, at least 1, without any data after which a file copy from another machine ends by itself; "
+            "also the limit for making its connection (autobot-slm-backend/api/_tree_copies.py, #23746)."
         ),
         component="slm",
     )

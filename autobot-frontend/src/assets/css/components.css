@@ -344,27 +344,27 @@
 
 .badge-success {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
   border: 1px solid var(--color-success-border);
 }
 
 .badge-warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   border: 1px solid var(--color-warning-border);
 }
 
 .badge-error,
 .badge-danger {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border: 1px solid var(--color-error-border);
 }
 
 .badge-info,
 .badge-primary {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
   border: 1px solid rgba(59, 130, 246, 0.3);
 }
 
@@ -544,25 +544,25 @@
 .alert-error {
   background: var(--color-error-bg);
   border-color: var(--color-error-border);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .alert-warning {
   background: var(--color-warning-bg);
   border-color: var(--color-warning-border);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .alert-success {
   background: var(--color-success-bg);
   border-color: var(--color-success-border);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .alert-info {
   background: var(--color-info-bg);
   border-color: rgba(59, 130, 246, 0.3);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 /* ============================================================
@@ -591,7 +591,7 @@
 
 /* Required-field marker, next to a .field-label. */
 .required {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Two fields side by side inside a .field-group's parent form. */
@@ -638,7 +638,7 @@
 
 .field-error-msg {
   font-size: var(--text-xs);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* ============================================================
@@ -814,7 +814,7 @@
 }
 
 .dropdown-item.danger {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .dropdown-item.danger:hover {
@@ -1028,7 +1028,7 @@
   padding: 0.75rem 1rem;
   border: 1px solid var(--color-error-border);
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border-radius: 6px;
 }
 .board-load-error-detail {
@@ -1045,7 +1045,7 @@
   color: var(--text-muted);
 }
 .detail-fetch-error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* ============================================================
@@ -1091,7 +1091,7 @@ html[data-ui="minimal"] .only-min {
 
 .kb-optin-content > i {
   font-size: var(--text-xl);
-  color: var(--color-success);
+  color: var(--ok-fg);
   flex-shrink: 0;
 }
 

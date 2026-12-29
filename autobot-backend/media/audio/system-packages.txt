@@ -1,0 +1,7 @@
+# The Debian packages speech input and output need at run time, one per line (#19866).
+# Read by the backend Docker image, the ansible backend role and the CI provisioning check.
+# Build-only headers stay with the installer that builds against them.
+ffmpeg
+libsndfile1
+espeak-ng
+espeak-ng-data

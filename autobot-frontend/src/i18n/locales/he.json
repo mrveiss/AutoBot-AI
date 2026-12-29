@@ -720,6 +720,9 @@
       "deletedWithFactsMixed": "Deleted {count} chats (facts removed from some, preserved in others)",
       "deletedWithFactsRemoved": "Deleted {count} chats and removed associated facts",
       "deletedSuccess": "Deleted {count} chats",
+      "filesKept": "השיחה לא נמחקה, כי לא ניתן היה להעביר חלק מהקבצים. אם ניסיון חוזר לא עוזר, בחרו תיקייה אחרת או אפשרות אחרת.",
+      "filesNotMoved": "לא הועברו: {files}.",
+      "filesCopiedKept": "הועתקו, אך המקור נשאר: {files}.",
       "showFallbackChip": "הצג תג גיבוי"
     },
     "overseer": {
@@ -2536,5 +2539,24 @@
     "label": "עץ קבצי ארגז החול",
     "empty": "ארגז החול ריק",
     "loading": "טוען…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "הבקשה השתנתה לאחר שפתחת אותה. קראו אותה שוב ורק אז החליטו.",
+      "read": "קראתי את הגרסה החדשה",
+      "reload": "טענו מחדש את הדף לפני ההחלטה. בדף זה אין את הגרסה העדכנית של הבקשה.",
+      "settled": "כבר התקבלה החלטה בבקשה זו או שהיא בוטלה. הרשימה עודכנה.",
+      "reviewInInbox": "בדיקה בתיבת הנכנסים",
+      "fields": "שדות ששונו: {fields}"
+    },
+    "details": {
+      "show": "הצגת פרטים",
+      "hide": "הסתרת פרטים",
+      "openToApprove": "פתחו את הפרטים לפני האישור.",
+      "label": "פרטי הבקשה"
+    },
+    "requester": {
+      "named": "{id} (מציג את עצמו כ: {name})"
+    }
   }
 }

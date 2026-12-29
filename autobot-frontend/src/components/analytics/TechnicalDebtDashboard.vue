@@ -920,12 +920,12 @@ watch(selectedPeriod, () => {
 
 .card-trend.positive {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .card-trend.negative {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .card-trend.neutral {
@@ -935,13 +935,13 @@ watch(selectedPeriod, () => {
 
 .card-cost {
   font-size: var(--text-sm);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-weight: var(--font-semibold);
 }
 
 .card-priority {
   font-size: var(--text-xs);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .health-bar {
@@ -1206,7 +1206,7 @@ watch(selectedPeriod, () => {
 }
 
 .stat-hours {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .stat-severity {
@@ -1219,7 +1219,7 @@ watch(selectedPeriod, () => {
 
 .stat-severity.critical {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .stat-severity.high {
@@ -1229,12 +1229,12 @@ watch(selectedPeriod, () => {
 
 .stat-severity.medium {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .stat-severity.low {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .category-bar {
@@ -1339,7 +1339,7 @@ watch(selectedPeriod, () => {
 }
 
 .metric.roi {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .priority-action {
@@ -1443,11 +1443,11 @@ watch(selectedPeriod, () => {
 }
 
 .stat-value.positive {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .stat-value.negative {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Table Panel */
@@ -1546,7 +1546,7 @@ watch(selectedPeriod, () => {
 
 .severity-badge.critical {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .severity-badge.high {
@@ -1556,12 +1556,12 @@ watch(selectedPeriod, () => {
 
 .severity-badge.medium {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .severity-badge.low {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .category-badge {
@@ -1591,7 +1591,7 @@ watch(selectedPeriod, () => {
 }
 
 .hours-cell {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-weight: var(--font-medium);
 }
 
@@ -1605,7 +1605,7 @@ watch(selectedPeriod, () => {
 
 .roi-badge.excellent {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .roi-badge.good {
@@ -1615,7 +1615,7 @@ watch(selectedPeriod, () => {
 
 .roi-badge.moderate {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .roi-badge.low {

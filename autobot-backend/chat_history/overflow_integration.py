@@ -12,6 +12,7 @@ import os
 from typing import Any, Dict, List, Optional
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import CategoryDefaults
 
 from .context_overflow import ContextOverflowProtection
 
@@ -159,7 +160,7 @@ async def create_summary_message(summary_text: str) -> Dict[str, Any]:
 
     return {
         "id": str(uuid.uuid4()),
-        "sender": "system",
+        "sender": CategoryDefaults.ROLE_SYSTEM,
         "text": summary_text,
         "messageType": "context_summary",
         "metadata": {

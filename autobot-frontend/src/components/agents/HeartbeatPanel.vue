@@ -79,10 +79,10 @@
             <input v-model.number="editMaxDuration" type="number" min="10" />
           </div>
           <button class="btn-save" :disabled="saving" @click="saveConfig">
-            {{ saving ? 'Saving…' : 'Save' }}
+            {{ $t(saving ? 'agent.heartbeatPanel.saving' : 'common.save') }}
           </button>
           <button class="btn-trigger" :disabled="triggering" @click="triggerManual">
-            {{ triggering ? 'Triggering…' : 'Run Now' }}
+            {{ $t(triggering ? 'agent.heartbeatPanel.triggering' : 'agent.heartbeatPanel.runNow') }}
           </button>
           <button
             v-if="config.status === 'active'"
@@ -90,7 +90,7 @@
             :disabled="pausing"
             @click="pauseAgent"
           >
-            {{ pausing ? 'Pausing…' : 'Pause' }}
+            {{ $t(pausing ? 'agent.heartbeatPanel.pausing' : 'agent.heartbeatPanel.pause') }}
           </button>
           <button
             v-if="config.status === 'paused'"
@@ -98,7 +98,7 @@
             :disabled="resuming"
             @click="resumeAgent"
           >
-            {{ resuming ? 'Resuming…' : 'Resume' }}
+            {{ $t(resuming ? 'agent.heartbeatPanel.resuming' : 'agent.heartbeatPanel.resume') }}
           </button>
         </div>
       </div>
@@ -489,22 +489,22 @@ function statusClass(status: string): string {
 }
 .agent-selector input {
   background: var(--bg-input);
-  border: 1px solid var(--border, var(--hbpanel-border));
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-default);
   color: inherit;
   padding: var(--spacing-1) var(--spacing-2);
   width: 200px;
 }
 .error-banner {
-  background: rgba(239, 68, 68, 0.15);
-  border: 1px solid rgba(239, 68, 68, 0.4);
+  background: var(--bad-bg);
+  border: var(--pill-b);
   border-radius: var(--radius-md);
-  color: var(--hbpanel-error-text);
+  color: var(--bad-fg);
   padding: var(--spacing-2) var(--spacing-3);
 }
 .card {
   background: var(--bg-card);
-  border: 1px solid var(--border, var(--hbpanel-border));
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
   padding: var(--spacing-4);
 }
@@ -539,7 +539,7 @@ function statusClass(status: string): string {
   align-items: center;
   gap: var(--spacing-3);
   flex-wrap: wrap;
-  border-top: 1px solid var(--border, var(--hbpanel-border));
+  border-top: 1px solid var(--border-default);
   padding-top: var(--spacing-3);
 }
 .toggle-label {
@@ -560,7 +560,7 @@ function statusClass(status: string): string {
 .interval-input input {
   width: 70px;
   background: var(--bg-input);
-  border: 1px solid var(--border, var(--hbpanel-border));
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-default);
   color: inherit;
   padding: var(--spacing-micro-3) var(--spacing-micro-5);
@@ -574,17 +574,17 @@ function statusClass(status: string): string {
   text-align: left;
   color: var(--text-secondary);
   padding: var(--spacing-micro-4) var(--spacing-2);
-  border-bottom: 1px solid var(--border, var(--hbpanel-border));
+  border-bottom: 1px solid var(--border-default);
 }
 .data-table td {
   padding: 0.35rem var(--spacing-2);
-  border-bottom: 1px solid rgba(51, 65, 85, 0.4);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .run-row {
   cursor: pointer;
 }
 .run-row:hover td {
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--bg-tertiary);
 }
 .chevron {
   text-align: right;
@@ -601,7 +601,7 @@ function statusClass(status: string): string {
   gap: var(--spacing-1);
 }
 .error-message {
-  color: var(--hbpanel-error-text);
+  color: var(--alert-text);
   margin-bottom: var(--spacing-2);
 }
 .event-row {
@@ -615,7 +615,7 @@ function statusClass(status: string): string {
 }
 .event-type {
   font-weight: 600;
-  color: var(--color-info);
+  color: var(--info-fg);
   flex-shrink: 0;
 }
 .event-msg {
@@ -633,10 +633,10 @@ function statusClass(status: string): string {
   padding: 0.1rem var(--spacing-micro-5);
 }
 button {
-  background: var(--bg-btn, var(--hbpanel-btn-bg));
-  border: 1px solid var(--border, var(--hbpanel-btn-border));
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-default);
-  color: inherit;
+  color: var(--text-primary);
   cursor: pointer;
   font-size: 0.8rem;
   padding: var(--spacing-micro-4) 0.6rem;
@@ -647,43 +647,19 @@ button:disabled {
   opacity: 0.5;
 }
 button:not(:disabled):hover {
-  background: var(--bg-btn-hover, var(--hbpanel-btn-hover-bg));
+  background: var(--bg-tertiary);
 }
 .btn-load,
-.btn-save {
+.btn-save,
+.btn-trigger {
   background: var(--color-primary);
   border-color: var(--color-primary);
+  color: var(--text-on-primary);
 }
 .btn-load:not(:disabled):hover,
-.btn-save:not(:disabled):hover {
-  filter: brightness(0.9);
-}
-.btn-trigger {
-  background: var(--color-success);
-  border-color: var(--color-success);
-}
+.btn-save:not(:disabled):hover,
 .btn-trigger:not(:disabled):hover {
-  filter: brightness(0.9);
-}
-.btn-queue {
-  background: var(--color-info);
-  border-color: var(--color-info);
-}
-.btn-pause {
-  background: rgba(249, 115, 22, 0.25);
-  border-color: rgba(249, 115, 22, 0.6);
-  color: var(--hbpanel-orange-text);
-}
-.btn-pause:not(:disabled):hover {
-  background: rgba(249, 115, 22, 0.4);
-}
-.btn-resume {
-  background: rgba(16, 185, 129, 0.2);
-  border-color: rgba(16, 185, 129, 0.5);
-  color: var(--hbpanel-success-text);
-}
-.btn-resume:not(:disabled):hover {
-  background: rgba(16, 185, 129, 0.35);
+  background: var(--color-primary-hover);
 }
 .btn-sm {
   font-size: var(--text-xs);
@@ -696,10 +672,10 @@ button:not(:disabled):hover {
   padding: 0.1rem 0.45rem;
   text-transform: uppercase;
 }
-.badge-green { background: rgba(16, 185, 129, 0.2); color: var(--hbpanel-success-text); }
-.badge-gray { background: rgba(100, 116, 139, 0.2); color: var(--hbpanel-neutral-text); }
-.badge-blue { background: rgba(59, 130, 246, 0.2); color: var(--hbpanel-info-text); }
-.badge-yellow { background: rgba(234, 179, 8, 0.2); color: var(--hbpanel-warning-text); }
-.badge-red { background: rgba(239, 68, 68, 0.2); color: var(--hbpanel-danger-text); }
-.badge-orange { background: rgba(249, 115, 22, 0.2); color: var(--hbpanel-orange-text); }
+.badge-green { background: var(--ok-bg); color: var(--ok-fg); }
+.badge-gray { background: var(--idle-bg); color: var(--idle-fg); }
+.badge-blue { background: var(--info-bg); color: var(--info-fg); }
+.badge-yellow { background: var(--warn-bg); color: var(--warn-fg); }
+.badge-red { background: var(--bad-bg); color: var(--bad-fg); }
+.badge-orange { background: var(--warn-bg); color: var(--warn-fg); }
 </style>

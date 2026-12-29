@@ -58,6 +58,7 @@ def _print_summary_metrics(results: dict) -> None:
 
     # Summary
     print(f"📊 **Analysis Summary:**")  # noqa: print
+    print(f"   - Analyzed tree: {results['analyzed_root']}")  # noqa: print
     print(f"   - Total components: {results['total_components']}")  # noqa: print
     print(f"   - Architectural issues: {results['architectural_issues_count']}")  # noqa: print
     print(f"   - Design patterns found: {results['design_patterns_found']}")  # noqa: print

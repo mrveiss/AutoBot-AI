@@ -22,8 +22,9 @@ from autobot_shared.ssot_config import config
 from content_reach._http import assert_server_chosen_egress, http_get
 from content_reach.backends.browser import BrowserSearchBackend
 from content_reach.base import BackendError, ContentBackend, ContentReachResult, ContentRequest
-from content_reach.chain import ContentSourceChain
+from content_reach.chain import ContentSourceChain, outbound_request
 from services import web_research_config
+from services.web_search_privacy import safe_search_params, saved_flag
 from source_attribution import SourceKind, SourceReliability
 
 logger = get_logger(__name__)
@@ -72,13 +73,12 @@ class DdgsBackend(ContentBackend):
                 raise BackendError("ddgs not installed")
 
         def _search():
-            return ddgs_cls().text(request.query, max_results=request.limit)
+            return ddgs_cls().text(request.query, max_results=request.limit, **safe_search_params("ddgs"))
 
         raw_results: list[dict] = await asyncio.to_thread(_search)
 
         if not raw_results:
-            logger.debug("DdgsBackend: no results for %r", request.query)
-            raise BackendError(f"DdgsBackend: no results for query {request.query!r}")
+            raise BackendError(f"DdgsBackend: no results for a query of {len(request.query)} characters")
 
         text_lines = [f"{r.get('title', '')} — {r.get('href', '')}\n{r.get('body', '')}" for r in raw_results]
         text = "\n\n".join(text_lines)
@@ -109,6 +109,12 @@ class JinaSearchBackend(ContentBackend):
     def __init__(self, client: httpx.AsyncClient | None = None) -> None:
         self._client = client
 
+    def skip_reason(self) -> str | None:
+        """The endpoint has no safe search, so it gets no query while the adult filter is on (#19225)."""
+        if saved_flag("filter_adult_content"):
+            return "jina_search is not used while the adult content filter is on, because it cannot filter"
+        return None
+
     async def probe(self) -> bool:
         """True only when a user opted in to the third-party fast paths (#21850)."""
         return web_research_config.third_party_fast_paths_enabled()
@@ -125,14 +131,14 @@ class JinaSearchBackend(ContentBackend):
         try:
             response = await http_get(url, client=self._client, headers=headers)
         except httpx.HTTPError as exc:
-            raise BackendError(f"JinaSearchBackend: HTTP error for query {request.query!r}: {exc}") from exc
+            raise BackendError(f"JinaSearchBackend: HTTP error: {type(exc).__name__}") from exc
 
         if response.status_code != 200:
-            raise BackendError(f"JinaSearchBackend: HTTP {response.status_code} for query {request.query!r}")
+            raise BackendError(f"JinaSearchBackend: HTTP {response.status_code}")
 
         text = response.text.strip()
         if not text:
-            raise BackendError(f"JinaSearchBackend: empty response for query {request.query!r}")
+            raise BackendError("JinaSearchBackend: empty response")
 
         return ContentReachResult(
             success=True,
@@ -150,6 +156,7 @@ def build_web_search_chain() -> ContentSourceChain:
     return ContentSourceChain(
         source="web_search",
         source_type=SourceKind.WEB_SEARCH,
+        prepare=outbound_request,
         backends=[
             DdgsBackend(),
             JinaSearchBackend(),

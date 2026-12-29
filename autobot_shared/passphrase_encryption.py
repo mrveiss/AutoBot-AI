@@ -26,8 +26,14 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 
 logger = get_logger(__name__)
+
+
+class _BlobTooShort(ValueError):
+    """Our own fixed text, so it may be shown as it is; the text of any other cause may quote the value."""
+
 
 _MIN_RECOMMENDED_KEY_CHARS = 32
 
@@ -78,8 +84,8 @@ class PassphraseEncryptionService:
             ciphertext = AESGCM(self._derive_key(salt)).encrypt(nonce, plaintext_bytes, None)
             return base64.b64encode(salt + nonce + ciphertext).decode("ascii")
         except Exception as e:
-            logger.error("Encryption failed: %s", e)
-            raise ValueError(f"Encryption failed: {e}") from e
+            logger.error("Encryption failed: %s", describe_failure(e))
+            raise ValueError(f"Encryption failed: {type(e).__name__}") from e
 
     def decrypt(self, encrypted_data: str) -> str:
         """Decrypt a value produced by :meth:`encrypt`; raises ValueError on any failure."""
@@ -87,14 +93,15 @@ class PassphraseEncryptionService:
             data = base64.b64decode(encrypted_data.encode("ascii"))
             header = self.SALT_LENGTH + self.NONCE_LENGTH
             if len(data) < header:
-                raise ValueError("Invalid encrypted data: too short")
+                raise _BlobTooShort("Invalid encrypted data: too short")
             salt = data[: self.SALT_LENGTH]
             nonce = data[self.SALT_LENGTH : header]
             plaintext_bytes = AESGCM(self._derive_key(salt)).decrypt(nonce, data[header:], None)
             return plaintext_bytes.decode("utf-8")
         except Exception as e:
-            logger.error("Decryption failed: %s", e)
-            raise ValueError(f"Decryption failed: {e}") from e
+            logger.error("Decryption failed: %s", describe_failure(e))
+            cause = str(e) if isinstance(e, _BlobTooShort) else type(e).__name__
+            raise ValueError(f"Decryption failed: {cause}") from e
 
     def encrypt_json(self, data: dict) -> str:
         """Encrypt a dictionary as compact JSON."""

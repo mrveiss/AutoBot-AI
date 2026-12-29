@@ -1,5 +1,5 @@
 <template>
-  <div class="problems-section analytics-section">
+  <div class="problems-section analytics-section plain-section">
     <h3>
       <Icon name="exclamation-triangle" /> {{ $t('analytics.problems.title') }}
       <span v-if="problems && problems.length > 0" class="total-count">
@@ -89,7 +89,7 @@
               >
                 <div class="item-header">
                   <span class="item-severity" :class="problem.severity?.toLowerCase()">
-                    {{ problem.severity || 'unknown' }}
+                    {{ problem.severity || $t('analytics.codebase.shared.unknown') }}
                   </span>
                 </div>
                 <div class="item-description">{{ problem.description || problem.message }}</div>
@@ -219,207 +219,9 @@ const getItemSeverityClass = (severity: string): string => {
 }
 </script>
 
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
+
 <style scoped>
 /** Issue #704: Migrated to design tokens */
-.problems-section {
-  margin-bottom: var(--spacing-6);
-}
 
-.problems-section h3 {
-  color: var(--color-info);
-  margin-bottom: var(--spacing-4);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-}
-
-.total-count {
-  font-size: 0.8em;
-  color: var(--text-muted);
-}
-
-.section-export-buttons {
-  display: inline-flex;
-  gap: var(--spacing-1-5);
-  margin-left: auto;
-}
-
-.export-btn {
-  background: var(--bg-tertiary-alpha);
-  border: 1px solid var(--border-secondary);
-  border-radius: var(--radius-default);
-  padding: var(--spacing-1) var(--spacing-2);
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: all var(--duration-200);
-}
-
-.export-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text-on-primary);
-}
-
-.export-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.section-content {
-  background: var(--bg-primary-alpha);
-  border-radius: var(--radius-lg);
-  padding: var(--spacing-4);
-}
-
-.summary-cards {
-  display: flex;
-  gap: var(--spacing-3);
-  flex-wrap: wrap;
-  margin-bottom: var(--spacing-5);
-}
-
-.summary-card {
-  padding: var(--spacing-3) var(--spacing-5);
-  border-radius: var(--radius-lg);
-  text-align: center;
-  min-width: 80px;
-}
-
-.summary-card.total { background: var(--bg-tertiary-alpha); }
-.summary-card.critical { background: var(--color-error-bg); }
-.summary-card.high { background: var(--color-warning-bg); }
-.summary-card.medium { background: var(--color-warning-bg); }
-.summary-card.low { background: var(--color-success-bg); }
-
-.summary-value {
-  font-size: var(--text-2xl);
-  font-weight: var(--font-bold);
-  color: var(--text-on-primary);
-}
-
-.summary-label {
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-}
-
-.accordion-groups {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-}
-
-.accordion-group {
-  background: var(--bg-tertiary-alpha);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-
-.accordion-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: var(--spacing-3) var(--spacing-4);
-  cursor: pointer;
-  transition: background var(--duration-200);
-}
-
-.accordion-header:hover {
-  background: var(--bg-hover);
-}
-
-.header-info {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-}
-
-.header-name {
-  font-weight: var(--font-semibold);
-  color: var(--text-on-primary);
-}
-
-.header-count {
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-}
-
-.header-badges {
-  display: flex;
-  gap: var(--spacing-2);
-}
-
-.severity-badge {
-  padding: var(--spacing-0-5) var(--spacing-2);
-  border-radius: var(--radius-default);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-}
-
-.severity-badge.critical { background: var(--color-error-bg); color: var(--color-error); }
-.severity-badge.high { background: var(--color-warning-bg); color: var(--color-warning); }
-.severity-badge.medium { background: var(--color-warning-bg); color: var(--color-warning); }
-.severity-badge.low { background: var(--color-success-bg); color: var(--color-success); }
-
-.accordion-items {
-  padding: 0 var(--spacing-4) var(--spacing-4);
-}
-
-.list-item {
-  background: var(--bg-primary-alpha);
-  border-radius: var(--radius-md);
-  padding: var(--spacing-3);
-  margin-bottom: var(--spacing-2);
-  border-left: 3px solid var(--text-tertiary);
-}
-
-.list-item.item-critical { border-left-color: var(--color-error); }
-.list-item.item-high { border-left-color: var(--color-warning); }
-.list-item.item-medium { border-left-color: var(--color-warning); }
-.list-item.item-low { border-left-color: var(--color-success); }
-
-.item-header {
-  margin-bottom: var(--spacing-2);
-}
-
-.item-severity {
-  padding: var(--spacing-0-5) var(--spacing-2);
-  border-radius: var(--radius-default);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  text-transform: uppercase;
-}
-
-.item-severity.critical { background: var(--color-error-bg); color: var(--color-error); }
-.item-severity.high { background: var(--color-warning-bg); color: var(--color-warning); }
-.item-severity.medium { background: var(--color-warning-bg); color: var(--color-warning); }
-.item-severity.low { background: var(--color-success-bg); color: var(--color-success); }
-
-.item-description {
-  color: var(--text-on-primary);
-  font-size: var(--text-sm);
-  margin-bottom: var(--spacing-1-5);
-}
-
-.item-location {
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-  font-family: var(--font-mono);
-}
-
-.item-suggestion {
-  color: var(--color-info);
-  font-size: var(--text-xs);
-  margin-top: var(--spacing-1-5);
-}
-
-.accordion-enter-active,
-.accordion-leave-active {
-  transition: all var(--duration-300) var(--ease-in-out);
-}
-
-.accordion-enter-from,
-.accordion-leave-to {
-  opacity: 0;
-  max-height: 0;
-}
 </style>

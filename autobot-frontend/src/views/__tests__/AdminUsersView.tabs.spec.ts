@@ -14,12 +14,15 @@ import en from '@/i18n/locales/en.json'
 const { rawRequest, user } = vi.hoisted(() => ({ rawRequest: vi.fn(), user: { isAdmin: true, currentUser: { username: 'ada' } } }))
 vi.mock('@/utils/ApiClient', () => ({ default: { rawRequest, call: vi.fn() } }))
 vi.mock('@/stores/useUserStore', () => ({ useUserStore: () => user }))
-vi.mock('@/components/admin/OrganizationsPanel.vue', () => ({ default: { template: '<p>organizations panel</p>' } }))
+vi.mock('@/components/admin/OrganizationsPanel.vue', () => ({
+  default: { name: 'OrganizationsPanel', props: ['changes'], template: '<p>organizations panel</p>' },
+}))
 vi.mock('@/components/admin/TeamsPanel.vue', () => ({ default: { template: '<p>teams panel</p>' } }))
 vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }),
 }))
 
+import OrganizationsPanel from '@/components/admin/OrganizationsPanel.vue'
 import AdminUsersView from '../AdminUsersView.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
@@ -51,6 +54,20 @@ describe('AdminUsersView tabs', () => {
       expect(wrapper.text()).toContain(text)
       expect(wrapper.text()).not.toContain(en.adminUsers.addUser)
     }
+  })
+
+  it('hands the organizations panel the same changes after another tab was shown', async () => {
+    await open()
+    const show = async (tab: string) => {
+      wrapper.findComponent(BaseTabs).vm.$emit('update:modelValue', tab)
+      await flushPromises()
+    }
+    await show('organizations')
+    const first = wrapper.findComponent(OrganizationsPanel).props('changes')
+    await show('teams')
+    await show('organizations')
+    expect(first).toBeTruthy()
+    expect(wrapper.findComponent(OrganizationsPanel).props('changes')).toBe(first)
   })
 
   it('offers only the users to somebody who is not a platform admin', async () => {

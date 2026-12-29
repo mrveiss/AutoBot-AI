@@ -49,10 +49,10 @@ class VulnerabilityType(Enum):
 
     # Sensitive Data Exposure (OWASP A02:2021)
     # nosec B105  # These are vulnerability TYPE NAMES, not actual secrets
-    HARDCODED_SECRET = "hardcoded_secret"  # nosec B105
-    HARDCODED_PASSWORD = "hardcoded_password"  # nosec B105
-    HARDCODED_API_KEY = "hardcoded_api_key"  # nosec B105
-    HARDCODED_TOKEN = "hardcoded_token"  # nosec B105
+    HARDCODED_SECRET = "hardcoded_secret"  # nosec B105  # names a kind of finding
+    HARDCODED_PASSWORD = "hardcoded_password"  # nosec B105  # names a kind of finding
+    HARDCODED_API_KEY = "hardcoded_api_key"  # nosec B105  # names a kind of finding
+    HARDCODED_TOKEN = "hardcoded_token"  # nosec B105  # names a kind of finding
     SENSITIVE_DATA_LOGGING = "sensitive_data_logging"
     UNENCRYPTED_STORAGE = "unencrypted_storage"
 
@@ -92,10 +92,10 @@ class VulnerabilityType(Enum):
 
     # Authentication Issues
     # nosec B105  # These are vulnerability TYPE NAMES, not actual secrets
-    WEAK_PASSWORD_POLICY = "weak_password_policy"  # nosec B105
+    WEAK_PASSWORD_POLICY = "weak_password_policy"  # nosec B105  # names a kind of finding
     MISSING_RATE_LIMITING = "missing_rate_limiting"
     SESSION_FIXATION_RISK = "session_fixation_risk"
-    JWT_WEAK_SECRET = "jwt_weak_secret"  # nosec B105
+    JWT_WEAK_SECRET = "jwt_weak_secret"  # nosec B105  # names a kind of finding
     JWT_NO_EXPIRY = "jwt_no_expiry"
 
 

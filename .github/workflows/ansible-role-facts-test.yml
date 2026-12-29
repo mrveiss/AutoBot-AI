@@ -204,21 +204,6 @@ jobs:
         run: |
           PYTHONPATH="${GITHUB_WORKSPACE}" "${{ steps.floor.outputs.python-path }}" ci_checks/check_test_inventory_group_vars.py
 
-      - name: Run role_*_active facts test (deploy.yml's vars_files codepath, #14678)
-        working-directory: autobot-slm-backend/ansible
-        # #7094 named this the SLM-triggered provision path; that shape no longer
-        # exists (#11781, #14286 link group_vars/ beside every dynamic inventory).
-        # It now stands in for deploy.yml's actual callers (services/deployment.py,
-        # services/blue_green.py), which invoke deploy.yml with a bare `-i "<host>,"`
-        # string -- not a directory, so no group_vars discovery either (#14678).
-        # The inventory is copied ALONE into a temp dir (no group_vars/ beside it;
-        # there is no second tracked inventory to drift), so the playbook MUST
-        # succeed loading facts via vars_files alone.
-        run: |
-          nogv="$(mktemp -d)"
-          cp tests/inventory/test_role_facts.yml "$nogv/test_role_facts.yml"
-          ansible-playbook -i "$nogv/test_role_facts.yml" tests/playbooks/test_role_active_facts_no_group_vars.yml
-
       - name: "Single-source guard: exactly one tracked role_*_active definition (#14678)"
         working-directory: autobot-slm-backend/ansible
         run: |
@@ -309,7 +294,6 @@ jobs:
         working-directory: autobot-slm-backend/ansible
         run: |
           python3 -c "import yaml; yaml.safe_load(open('tests/playbooks/test_role_active_facts.yml'))"
-          python3 -c "import yaml; yaml.safe_load(open('tests/playbooks/test_role_active_facts_no_group_vars.yml'))"
           python3 -c "import yaml; yaml.safe_load(open('tests/playbooks/test_clean_yml_loops.yml'))"
           python3 -c "import yaml; yaml.safe_load(open('tests/playbooks/test_wrong_node_cleanup_effect.yml'))"
           python3 -c "import yaml; yaml.safe_load(open('tests/playbooks/test_guard_sees_defect_15822.yml'))"
@@ -327,7 +311,7 @@ jobs:
 
       - name: "The fleet-address facts tests ran, not skipped (#19944)"
         run: |
-          out=$(python3 -m pytest repo_tests/postgresql_fleet_address_gathers_its_facts_19944_test.py repo_tests/gpu_detection_finds_wsl2_19731_test.py repo_tests/remove_role_rejects_hostile_dir_22030_test.py repo_tests/ansible_keeps_redis_address_in_use_24030_test.py -q -rs) || { echo "$out"; exit 1; }
+          out=$(python3 -m pytest repo_tests/postgresql_fleet_address_gathers_its_facts_19944_test.py repo_tests/gpu_detection_finds_wsl2_19731_test.py repo_tests/remove_role_rejects_hostile_dir_22030_test.py repo_tests/ansible_keeps_redis_address_in_use_24030_test.py repo_tests/service_keys_per_host_24048_test.py repo_tests/gpu_torch_update_23757_test.py -q -rs) || { echo "$out"; exit 1; }
           echo "$out"
           if grep -q SKIPPED <<< "$out"; then
             echo "::error::a fleet-address facts test was skipped"

@@ -11,7 +11,7 @@ Issue #712: Extracted from security_analyzer.py for modularity.
 import ast
 from typing import Dict, List, Set
 
-from autobot_shared.logging_manager import get_logger
+from code_intelligence.shared.ast_names import get_source_segment
 
 from .constants import (
     DEBUG_MODE_VARS,
@@ -28,8 +28,6 @@ from .constants import (
     VulnerabilityType,
 )
 from .finding import SecurityFinding
-
-logger = get_logger(__name__)
 
 
 class SecurityASTVisitor(ast.NodeVisitor):
@@ -389,10 +387,4 @@ class SecurityASTVisitor(ast.NodeVisitor):
 
     def _get_source_segment(self, start: int, end: int) -> str:
         """Get source code for line range."""
-        try:
-            if start > 0 and start <= len(self.source_lines):
-                lines = self.source_lines[start - 1 : end]
-                return "\n".join(lines)
-        except Exception:
-            logger.debug("Suppressed exception in try block", exc_info=True)
-        return ""
+        return get_source_segment(self.source_lines, start, end)

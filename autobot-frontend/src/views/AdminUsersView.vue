@@ -144,7 +144,7 @@
           </div>
         </div>
       </template>
-      <template #panel-organizations><OrganizationsPanel /></template>
+      <template #panel-organizations><OrganizationsPanel :changes="organizationChanges" /></template>
       <template #panel-teams><TeamsPanel /></template>
     </BaseTabs>
 
@@ -246,6 +246,7 @@ import apiClient from '@/utils/ApiClient'
 import Icon from '@/components/ui/Icon.vue'
 import AdminStatusControl from '@/components/admin/AdminStatusControl.vue'
 import OrganizationsPanel from '@/components/admin/OrganizationsPanel.vue'
+import { useOrganizationChanges } from '@/composables/useOrganizationsAdmin'
 import TeamsPanel from '@/components/admin/TeamsPanel.vue'
 import UserRoleSelect from '@/components/admin/UserRoleSelect.vue'
 import { useUserStore } from '@/stores/useUserStore'
@@ -265,6 +266,7 @@ const userStore = useUserStore()
 const canSetAdmin = computed(() => userStore.isAdmin)
 // Every organization and team route is for platform admins too (#22216).
 const tab = ref('users')
+const organizationChanges = useOrganizationChanges() // outlives the tab's panel
 const tabs = computed(() => (canSetAdmin.value ? ['users', 'organizations', 'teams'] : ['users'])
   .map((value) => ({ value, label: t(`adminUsers.tabs.${value}`) })))
 
@@ -524,7 +526,7 @@ onMounted(loadUsers)
   border: 1px solid var(--color-error-border);
   border-radius: var(--radius-lg);
   margin-bottom: var(--spacing-4);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .btn-dismiss {
@@ -617,22 +619,22 @@ onMounted(loadUsers)
 
 .badge-admin {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .badge-active {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .badge-inactive {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .badge-bundle {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
   white-space: nowrap;
 }
 
@@ -669,22 +671,22 @@ onMounted(loadUsers)
 
 .btn-warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .btn-info {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .btn-success {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .btn-danger {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .empty-row {
@@ -741,7 +743,7 @@ onMounted(loadUsers)
 }
 
 .error-inline {
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: 0.8125rem;
   margin-top: var(--spacing-2);
 }

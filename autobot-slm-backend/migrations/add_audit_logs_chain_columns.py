@@ -32,7 +32,7 @@ import sys
 
 from autobot_shared.logging_manager import get_logger
 from migrations.runner import TARGET_DB_USER_MANAGEMENT
-from migrations.utils import add_column_if_not_exists, get_connection, table_exists
+from migrations.utils import add_column_if_not_exists, defer, get_connection, table_exists
 
 logger = get_logger(__name__)
 
@@ -89,14 +89,15 @@ def migrate(db_url: str) -> None:
     conn = get_connection(db_url)
     cursor = conn.cursor()
 
-    has_table = table_exists(cursor, "audit_logs")  # a fresh DB gets all of it from create_all
-    if has_table:
-        for name, ddl in _COLUMNS:
-            add_column_if_not_exists(cursor, "audit_logs", name, ddl)
-        cursor.execute(_ANCHORS_SQL)
+    if not table_exists(cursor, "audit_logs"):
+        defer("audit_logs")  # not done: the runner tries it again (#14654)
+        conn.close()
+        return
+    for name, ddl in _COLUMNS:
+        add_column_if_not_exists(cursor, "audit_logs", name, ddl)
+    cursor.execute(_ANCHORS_SQL)
     conn.commit()
-    if has_table:
-        build_index_concurrently(conn)
+    build_index_concurrently(conn)
     conn.close()
 
     logger.info("Migration complete: audit_logs carries the audit hash chain columns")

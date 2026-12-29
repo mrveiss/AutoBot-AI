@@ -28,6 +28,8 @@ from autobot_shared.field_encryption import FieldDecryptionError
 from autobot_shared.leader_lease import worker_identity
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import expire_if_value
+from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.security.redaction import safe_log_text
 
 logger = logging.getLogger(__name__)
 
@@ -477,16 +479,15 @@ class LLCOutboundSyncService:
             # #17981: one structured line naming where the credential is stored, never the value,
             # and a sync_failed entry that says why, so the PM status shows it.
             logger.error(
-                "LLC outbound sync: PM credential unreadable: company=%s event=%s (%s)", company_id, event, exc
+                "LLC outbound sync: PM credential unreadable: company=%s event=%s (%s)",
+                company_id,
+                event,
+                safe_log_text(exc),
             )
             await _log_sync_failed(company_id, work_item_id, event, f"credential unreadable: {exc}")
         except Exception as exc:
-            logger.exception(
-                "LLC outbound sync failed: company=%s event=%s",
-                company_id,
-                event,
-            )
-            await _log_sync_failed(company_id, work_item_id, event, str(exc))
+            logger.error("LLC outbound sync failed: company=%s event=%s: %s", company_id, event, describe_failure(exc))
+            await _log_sync_failed(company_id, work_item_id, event, describe_failure(exc))
 
 
 # Module-level singleton

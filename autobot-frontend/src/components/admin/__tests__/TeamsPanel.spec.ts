@@ -11,7 +11,8 @@ import { createI18n } from 'vue-i18n'
 import { BaseSelectMenu, HttpError } from '@autobot/ui'
 import en from '@/i18n/locales/en.json'
 
-const { call, confirm } = vi.hoisted(() => ({ call: vi.fn(), confirm: vi.fn() }))
+const { call, confirm, showToast } = vi.hoisted(() => ({ call: vi.fn(), confirm: vi.fn(), showToast: vi.fn() }))
+vi.mock('@/composables/useToast', () => ({ useToast: () => ({ showToast }) }))
 vi.mock('@/utils/ApiClient', () => ({ default: { call } }))
 vi.mock('@/composables/useConfirmDialog', () => ({ useConfirmDialog: () => ({ confirm }) }))
 vi.mock('@/utils/debugUtils', () => ({
@@ -180,6 +181,17 @@ describe('TeamsPanel.vue', () => {
     expect(wrapper.get('[data-testid="team-member-failed"]').text()).toContain(`Docs: ${L.alreadyMember}`)
   })
 
+  it('says it in a toast when a change failed after another organization was opened', async () => {
+    let answer: (err: Error) => void = () => {}
+    answers[`delete ${MEMBER}`] = () => new Promise((_, reject) => { answer = reject })
+    await openTeam()
+    await press(L.removeNamed.replace('{name}', 'bob'))
+    await pick(L.organization, 'o-2')
+    answer(new HttpError(404, 'Not Found', {}))
+    await flushPromises()
+    expect(showToast).toHaveBeenCalledWith(`Docs: ${L.gone}`, 'error')
+  })
+
   it('the chosen team stays open when a refreshed list no longer shows it', async () => {
     await openTeam()
     answers[`get ${TEAMS}`] = () => ({ teams: [team('t-2', 'Web')], total: 1, limit: 20, offset: 0 })
@@ -225,6 +237,27 @@ describe('TeamsPanel.vue', () => {
     await openTeam()
     expect(wrapper.text()).toContain(L.searchFailed)
     expect(wrapper.text()).not.toContain(L.nobodyFound)
+  })
+
+  it.each([[50, L.typeName], [49, L.nobodyFound]])(
+    'with %i people found and all of them in the team, says %s',
+    async (count, text) => {
+      const ids = Array.from({ length: count }, (_, at) => `p-${at}`)
+      answers[`get ${MEMBERS}`] = () => ids.map((id) => member(id, 'member'))
+      answers[`get ${PEOPLE}`] = () => ({ users: ids.map((id) => ({ id, name: id, type: 'user' })), available: true })
+      await openTeam()
+      expect(menu(L.person).props('placeholder')).toBe(text)
+    },
+  )
+
+  it('reads the members again on Refresh after reading them failed', async () => {
+    answers[`get ${MEMBERS}`] = () => { throw new Error('down') }
+    await openTeam()
+    expect(wrapper.find('[data-testid="team-members-failed"]').exists()).toBe(true)
+    answers[`get ${MEMBERS}`] = () => [member('ada', 'owner')]
+    await press(en.common.refresh)
+    expect(wrapper.find('[data-testid="team-members-failed"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="team-members"]').text()).toContain('ada@example.test')
   })
 
   it('the members of a team that was left do not replace those of the chosen one', async () => {

@@ -222,6 +222,7 @@ function submitComment() {
 <style scoped>
 .approval-card {
   --approval-accent: var(--aui-color-warning);
+  --approval-text: var(--aui-color-warning-text);
   margin-block-start: var(--aui-space-3);
   padding: var(--aui-space-4);
   border: 1px solid color-mix(in srgb, var(--approval-accent) 45%, transparent);
@@ -229,16 +230,16 @@ function submitComment() {
   background: color-mix(in srgb, var(--approval-accent) 8%, var(--aui-color-surface-raised));
   color: var(--aui-color-text);
 }
-.approval-pre-approved { --approval-accent: var(--aui-color-info); }
-.approval-approved { --approval-accent: var(--aui-color-success); }
-.approval-denied { --approval-accent: var(--aui-color-error); }
+.approval-pre-approved { --approval-accent: var(--aui-color-info); --approval-text: var(--aui-color-info-text); }
+.approval-approved { --approval-accent: var(--aui-color-success); --approval-text: var(--aui-color-success-text); }
+.approval-denied { --approval-accent: var(--aui-color-error); --approval-text: var(--aui-color-error-text); }
 
 .approval-header {
   display: flex;
   align-items: center;
   gap: var(--aui-space-2);
   margin-block-end: var(--aui-space-3);
-  color: var(--approval-accent);
+  color: var(--approval-text);
   font-weight: var(--aui-font-weight-semibold);
 }
 .approval-details { display: flex; flex-direction: column; gap: var(--aui-space-2); margin-block-end: var(--aui-space-3); }
@@ -302,7 +303,7 @@ function submitComment() {
   gap: var(--aui-space-2);
   margin-block-start: var(--aui-space-2);
   padding-inline-start: var(--aui-space-6);
-  color: var(--aui-color-info);
+  color: var(--aui-color-info-text);
   font-size: var(--aui-text-xs);
 }
 

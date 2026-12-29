@@ -403,7 +403,7 @@ onMounted(() => {
 }
 
 .modal-title-inner i {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .form-label {
@@ -419,7 +419,7 @@ onMounted(() => {
   background: var(--bg-tertiary-alpha);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  color: var(--text-on-primary);
+  color: var(--text-primary);
   font-size: var(--text-sm);
   transition: border-color var(--duration-200);
   width: 100%;

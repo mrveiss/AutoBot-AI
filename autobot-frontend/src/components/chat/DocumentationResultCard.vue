@@ -270,15 +270,15 @@ const openDocument = () => {
 
 /* Category-specific badge colors */
 .category-badge.category-architecture { background: var(--chart-purple-bg); color: var(--chart-purple); }
-.category-badge.category-developer { background: var(--color-info-bg); color: var(--color-info-dark); }
-.category-badge.category-api { background: var(--color-success-bg); color: var(--color-success-dark); }
-.category-badge.category-troubleshooting { background: var(--color-warning-bg); color: var(--color-warning-dark); }
-.category-badge.category-deployment { background: var(--color-error-bg); color: var(--color-error-dark); }
+.category-badge.category-developer { background: var(--color-info-bg); color: var(--info-fg); }
+.category-badge.category-api { background: var(--color-success-bg); color: var(--ok-fg); }
+.category-badge.category-troubleshooting { background: var(--color-warning-bg); color: var(--warn-fg); }
+.category-badge.category-deployment { background: var(--color-error-bg); color: var(--alert-text); }
 .category-badge.category-security { background: var(--color-primary-bg); color: var(--color-primary-dark); }
 .category-badge.category-features { background: var(--chart-orange-bg); color: var(--chart-orange); }
 .category-badge.category-testing { background: var(--chart-green-bg); color: var(--chart-teal); }
 .category-badge.category-workflow { background: var(--chart-purple-bg); color: var(--chart-purple); }
-.category-badge.category-guides { background: var(--color-info-bg); color: var(--color-info); }
+.category-badge.category-guides { background: var(--color-info-bg); color: var(--info-fg); }
 .category-badge.category-implementation { background: var(--bg-tertiary); color: var(--text-secondary); }
 .category-badge.category-agents { background: var(--chart-pink-bg, rgba(236, 72, 153, 0.2)); color: var(--chart-pink); }
 
@@ -303,9 +303,9 @@ const openDocument = () => {
   border-radius: var(--radius-default);
 }
 
-.relevance-score.score-excellent { background: var(--color-success-bg); color: var(--color-success-dark); }
-.relevance-score.score-good { background: var(--color-info-bg); color: var(--color-info-dark); }
-.relevance-score.score-fair { background: var(--color-warning-bg); color: var(--color-warning-dark); }
+.relevance-score.score-excellent { background: var(--color-success-bg); color: var(--ok-fg); }
+.relevance-score.score-good { background: var(--color-info-bg); color: var(--info-fg); }
+.relevance-score.score-fair { background: var(--color-warning-bg); color: var(--warn-fg); }
 .relevance-score.score-low { background: var(--bg-tertiary); color: var(--text-tertiary); }
 
 .expand-btn {
@@ -408,8 +408,8 @@ const openDocument = () => {
   color: var(--text-secondary);
 }
 
-.action-btn.copy-btn:hover { color: var(--color-info); }
-.action-btn.insert-btn:hover { color: var(--color-success); }
+.action-btn.copy-btn:hover { color: var(--info-fg); }
+.action-btn.insert-btn:hover { color: var(--ok-fg); }
 .action-btn.open-btn:hover { color: var(--chart-purple); }
 
 .action-btn:focus-visible {

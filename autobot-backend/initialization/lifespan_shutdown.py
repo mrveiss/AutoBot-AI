@@ -328,6 +328,9 @@ async def stop_periodic_schedulers(app: FastAPI, report: "_ShutdownReport") -> N
     from services.approval_expiry_scheduler import stop_approval_expiry_scheduler
 
     await report.run("Approval expiry scheduler drain", stop_approval_expiry_scheduler(app))
+    from services.conversation_file_cleanup_scheduler import stop_conversation_file_cleanup_scheduler
+
+    await report.run("Conversation file cleanup drain", stop_conversation_file_cleanup_scheduler(app))
 
     # GH#8229: Stop LLC routine scheduler
     if hasattr(app.state, "llc_routine_scheduler") and app.state.llc_routine_scheduler:

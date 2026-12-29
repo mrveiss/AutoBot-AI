@@ -49,8 +49,9 @@ raw `node_roles` string checks. These facts have exactly ONE definition (#14678)
 
 - `autobot-slm-backend/ansible/inventory/group_vars/all.yml`
   (loaded automatically wherever a `group_vars/` directory sits beside the
-  inventory; `deploy.yml` loads the same file explicitly via `vars_files:`
-  because its callers pass a bare `-i "<host>,"` string)
+  inventory, which is how `deploy.yml` and the enrollment get them; the enroll
+  plays load the same file themselves only when the inventory has none of it, as
+  in a run by hand with a bare `-i "<host>,"` string)
 
 Never copy it: `tools/lint/check_role_facts_single_source.py` fails CI on a
 second tracked definition.

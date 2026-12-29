@@ -16,7 +16,7 @@
         <BaseCard flush :title="t(`${NS}.title`)" :subtitle="t(`${NS}.subtitle`)">
           <template #actions>
             <BaseButton size="sm" data-testid="team-new" @click="formOpen = true">{{ t(`${NS}.new`) }}</BaseButton>
-            <BaseButton size="sm" variant="secondary" :disabled="loading" @click="reload">{{ t('common.refresh') }}</BaseButton>
+            <BaseButton size="sm" variant="secondary" :disabled="loading" @click="refresh">{{ t('common.refresh') }}</BaseButton>
           </template>
           <div class="p-4">
             <BaseInput v-model="search" type="search" :aria-label="t(`${NS}.search`)" :placeholder="t(`${NS}.search`)" />
@@ -48,7 +48,7 @@
             :label="t(`${NS}.pages`)"
           />
         </BaseCard>
-        <TeamMembersCard v-if="chosen" :organization-id="organization" :team="chosen" @changed="reload" />
+        <TeamMembersCard v-if="chosen" ref="card" :organization-id="organization" :team="chosen" @changed="reload" />
         <EmptyState v-else :title="t(`${NS}.chooseTeam`)" />
       </div>
       <TeamFormDialog :open="formOpen" :organization-id="organization" @close="formOpen = false" @saved="saved" />
@@ -96,6 +96,14 @@ watch(teams, (found) => {
 const formOpen = ref(false)
 
 const reload = (): Promise<void> => load(organization.value)
+
+const card = ref<InstanceType<typeof TeamMembersCard> | null>(null)
+
+/** The list of teams, and the members of the chosen one. */
+function refresh(): void {
+  void reload()
+  void card.value?.reload()
+}
 
 function toFirstPage(): void {
   if (page.value === 1) void reload()

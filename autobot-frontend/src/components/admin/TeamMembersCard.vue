@@ -57,7 +57,7 @@
           v-model="person"
           :options="people"
           :label="t(`${NS}.person`)"
-          :placeholder="t(nobodyLeft ? `${NS}.nobodyFound` : `${NS}.choosePerson`)"
+          :placeholder="personPlaceholder"
           :disabled="busy || !people.length"
         />
       </div>
@@ -72,7 +72,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   BaseAlert, BaseButton, BaseCard, BaseInput, BaseSelectMenu, BaseTable, createDateFormatter, httpErrorText, isHttpError,
@@ -80,7 +80,8 @@ import {
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useDebounce } from '@/composables/useDebounce'
 import { useLatestRequest } from '@/composables/useLatestRequest'
-import { TEAM_ROLES, teamsApi, type Team, type TeamCandidate, type TeamMember, type TeamRole } from '@/composables/useTeamsAdmin'
+import { useToast } from '@/composables/useToast'
+import { MOST_CANDIDATES, TEAM_ROLES, teamsApi, type Team, type TeamCandidate, type TeamMember, type TeamRole } from '@/composables/useTeamsAdmin'
 import { createLogger } from '@/utils/debugUtils'
 
 const props = defineProps<{ organizationId: string; team: Team }>()
@@ -92,6 +93,10 @@ const SEARCH_DELAY_MS = 300
 const { t } = useI18n()
 const logger = createLogger('TeamMembersCard')
 const { confirm } = useConfirmDialog()
+const { showToast } = useToast()
+/** Set when another organization or tab is opened: what a late answer says must then be shown elsewhere. */
+let gone = false
+onBeforeUnmount(() => (gone = true))
 const formatDate = createDateFormatter()
 
 /** null until the members were read. */
@@ -153,6 +158,12 @@ const people = computed(() => {
 // Said only when it is known: not while the members or the people are not read.
 const nobodyLeft = computed(() => !!members.value && !searchFailed.value && !people.value.length)
 
+// A full result may leave people out: they are found by typing a name.
+const personPlaceholder = computed(() => {
+  if (!nobodyLeft.value) return t(`${NS}.choosePerson`)
+  return t(candidates.value.length >= MOST_CANDIDATES ? `${NS}.typeName` : `${NS}.nobodyFound`)
+})
+
 // Only somebody who is still offered stays chosen: not after joining the team, nor when another team is opened.
 watch(people, (offered) => {
   if (!offered.some(({ value }) => value === person.value)) person.value = ''
@@ -180,6 +191,9 @@ watch([() => props.organizationId, () => props.team.id], () => {
 }, { immediate: true })
 watch([() => props.organizationId, settledSearch], () => void findPeople(), { immediate: true })
 
+/** The panel's Refresh reads this card again too, so that a failed read can be repeated. */
+defineExpose({ reload: () => Promise.all([load(), findPeople()]) })
+
 /** The server's own words for these are only "Conflict" and the like. */
 function refusal(err: unknown, failed: string): string {
   if (isHttpError(err) && err.status === 400) return t(`${NS}.ownerNeeded`)
@@ -201,6 +215,10 @@ async function run(change: () => Promise<unknown>, succeeded: string, failed: st
     text = refusal(err, failed)
   } finally {
     busy.value = false
+  }
+  if (gone) {
+    if (text) showToast(`${name}: ${text}`, 'error')
+    return
   }
   emit('changed')
   if (props.team.id !== id) {

@@ -54,9 +54,9 @@ a write to shared state and stays a human decision.
 
 ``pipeline-scripts/`` is excluded from every Docker build context; ``scripts/``
 ships. This tool needs the shared ``GitHubApi`` transport that already lives in
-``pipeline-scripts/ci_dispatch_watchdog.py`` (reused, not re-implemented, for
+``pipeline-scripts/github_api.py`` (reused, not re-implemented, for
 the same reason ``backfill_relationships.py`` reuses it: one transport, one
-place a failure becomes a status code -- #15411 tracks extracting it). That
+place a failure becomes a status code). That
 makes this a shipped module importing an excluded one unless it is carved out
 of the build context the same way ``backfill_relationships.py`` was for the
 identical reason (#14127's ``test_no_shipped_module_imports_a_dockerignored_file``
@@ -78,8 +78,8 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pipeline-scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ci_dispatch_watchdog import GitHubApi  # noqa: E402
 from drift_cli import base_parser, configure_cli_logging, resolve_credentials  # noqa: E402
+from github_api import GitHubApi  # noqa: E402
 
 # Plain stdlib logging, deliberately (#1082): this runs as a bare script, where
 # autobot_shared.logging_manager would pull in config a CLI does not have.

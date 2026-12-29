@@ -12,6 +12,7 @@ the standard orchestrator and LangChain orchestrator, eliminating code
 duplication.
 """
 
+import asyncio
 import time
 import uuid
 from typing import TYPE_CHECKING, Any, Dict, List
@@ -52,8 +53,7 @@ class ToolRegistry(
         worker_node: "WorkerNode" | None = None,
         knowledge_base: "KnowledgeBase" | None = None,
     ):
-        """
-        Initialize the tool registry with required dependencies.
+        """Initialize the tool registry with required dependencies.
 
         Args:
             worker_node: Worker node for task execution; optional - the read-only
@@ -515,7 +515,7 @@ class ToolRegistry(
     @declares_tool("code", LOCATION_BACKEND, None, name="code_interpreter", prompt_rank=20)
     async def execute_code_tool(self, code: str, timeout_seconds: int = 30) -> Dict[str, Any]:
         """Execute Python code in a sandboxed subprocess and return stdout/stderr."""
-        result = execute_code(code, timeout_seconds=timeout_seconds)
+        result = await asyncio.to_thread(execute_code, code, timeout_seconds=timeout_seconds)
         return {
             "tool_name": "code_interpreter",
             "tool_args": {"code": code, "timeout_seconds": timeout_seconds},

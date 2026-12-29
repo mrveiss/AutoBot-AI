@@ -332,7 +332,7 @@ onMounted(() => {
 .header-icon {
   width: 22px;
   height: 22px;
-  color: var(--color-info);
+  color: var(--info-fg);
   flex-shrink: 0;
 }
 
@@ -405,17 +405,17 @@ onMounted(() => {
 }
 
 .status-success {
-  color: var(--color-success-dark);
+  color: var(--ok-fg);
   background: var(--color-success-bg);
 }
 
 .status-failed {
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   background: var(--color-error-bg);
 }
 
 .status-partial {
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
   background: var(--color-warning-bg);
 }
 
@@ -443,15 +443,15 @@ onMounted(() => {
 }
 
 .stat-num.added {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .stat-num.updated {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .stat-num.deleted {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .history-errors {
@@ -463,7 +463,7 @@ onMounted(() => {
 
 .history-error {
   font-size: var(--text-xs);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   font-family: var(--font-mono);
   line-height: 1.4;
 }

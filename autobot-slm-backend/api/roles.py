@@ -672,4 +672,4 @@ async def _reported(call) -> tuple:
         return False, f"Timeout after {_SSH_ACTION_TIMEOUT_S:g} seconds"
     except Exception as e:
         logger.exception("SSH command error: %s", e)
-        return False, "Error: SSH command failed"
+        return False, getattr(e, "operator_message", "Error: SSH command failed")

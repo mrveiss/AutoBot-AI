@@ -12,7 +12,7 @@ import asyncio
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-from autobot_shared.env_utils import blank_to_none
+from autobot_shared.env_utils import blank_to_none, parse_flag_or_default
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from utils.file_categorization import (
@@ -60,7 +60,7 @@ except ValueError:
 # When True, files are processed in parallel using asyncio.gather with semaphore
 # When False, falls back to sequential processing (original behavior)
 # Default: True (parallel mode enabled)
-PARALLEL_MODE_ENABLED = config.codebase_parallel_mode.lower() == "true"
+PARALLEL_MODE_ENABLED = parse_flag_or_default("CODEBASE_PARALLEL_MODE", config.codebase_parallel_mode, True)
 
 
 # Issue #398: File type mapping for cleaner dispatch

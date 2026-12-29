@@ -24,7 +24,7 @@ export type TeamRole = (typeof TEAM_ROLES)[number]
 
 export const TEAMS_PER_PAGE = 20
 /** The most people that the search returns at once. */
-const MOST_CANDIDATES = 50
+export const MOST_CANDIDATES = 50
 
 const logger = createLogger('useTeamsAdmin')
 

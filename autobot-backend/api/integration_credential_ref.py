@@ -17,6 +17,14 @@ A refusal before any secret is found (no match, ambiguous, or another company) i
 is no secret id to record. A value that fails ``_parse_stored`` after a granted read is recorded as
 granted (the read happened) and then refused with 403.
 
+An integration secret is used only for the host it was saved for (#23177). The CI/CD routes send
+credentials to the ``base_url`` of the request, so the stored JSON names that host in ``allowed_host``
+(``host`` or ``host:port`` means https; for http the scheme is written out). It is sealed with the
+credentials: only who may write the secret sets it, and nothing in the request supplies it. A route
+gets the credentials only by naming its target (``HostBoundCredentials.for_target``). Cloud routes
+need no ``allowed_host``: their hosts are fixed by code (AWS, whose region
+``api/integration_cloud.py`` checks; Azure; GCP).
+
 Resolution is a FastAPI dependency, so its refusal is raised before a route body's own
 ``except Exception`` could turn it into a 500.
 """
@@ -25,10 +33,12 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import dataclass, field
 from typing import Annotated, Any
 
-from fastapi import Depends, Header, status
+from fastapi import Depends, Header, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
+from yarl import URL
 
 from api.envelope_secrets import get_coordinator, principal
 from api.integration_credential_headers import (
@@ -56,8 +66,70 @@ logger = get_logger(__name__)
 CLOUD_FIELDS = tuple(name for name in IntegrationConfig.model_fields if is_credential_field(name))
 
 
+#: The stored JSON field naming the one host a CI/CD secret may be sent to (#23177).
+ALLOWED_HOST_FIELD = "allowed_host"
+#: Optional stored JSON field: a cloud secret that names its provider is refused for any other (#23177).
+CLOUD_PROVIDER_FIELD = "provider"
+HOST_NOT_SET = "Forbidden: set allowed_host in this integration secret to the host it is for"
+
+
 def _refused():
     return fixed_refusal(status.HTTP_403_FORBIDDEN)
+
+
+def _host_name(url: URL) -> str:
+    """The host as the HTTP client will dial it (lower case, IDNA), without the root dot."""
+    return (url.raw_host or "").removesuffix(".")
+
+
+def host_is_bound(allowed_host: str, target_url: str) -> bool:
+    """Whether *target_url* is on exactly the scheme, host and port *allowed_host* names.
+
+    ``host`` or ``host:port`` means https; ``http://`` must be written out. Without a port only the
+    scheme's default port is admitted, and a target with user info in it never is. Parsed with
+    ``yarl``, the parser the HTTP client uses.
+    """
+    try:
+        bound = URL(allowed_host if "://" in allowed_host else f"https://{allowed_host}")
+        target = URL(target_url)
+        bare = bound.raw_user is None and bound.raw_path in ("", "/") and not bound.query_string
+        if not bare or bound.fragment or bound.scheme not in ("http", "https") or target.scheme != bound.scheme:
+            return False
+        if target.raw_user is not None or target.raw_password is not None:
+            return False
+        if not _host_name(bound) or _host_name(bound) != _host_name(target):
+            return False
+        if bound.explicit_port is None:
+            return target.is_default_port()
+        return target.port == bound.explicit_port
+    except ValueError:  # not a URL, or not a port number
+        return False
+
+
+@dataclass(frozen=True)
+class HostBoundCredentials:
+    """Stored credentials that are handed out only for the host the secret names (#23177)."""
+
+    _stored: dict[str, Any] = field(repr=False)
+    secret_id: uuid.UUID
+    reader_id: uuid.UUID
+
+    def for_target(self, target_url: str) -> dict[str, Any]:
+        """The credentials to send to *target_url*; the fixed 403 when the secret is not for its host."""
+        allowed_host = self._stored.get(ALLOWED_HOST_FIELD)
+        if not allowed_host:
+            self._log_refusal("the secret names no host")
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=HOST_NOT_SET)
+        if not host_is_bound(allowed_host, target_url):
+            self._log_refusal("the secret is not for the target host")
+            raise _refused()
+        return {name: value for name, value in self._stored.items() if name != ALLOWED_HOST_FIELD}
+
+    def _log_refusal(self, reason: str) -> None:
+        """Ids only: never a host or a value."""
+        logger.warning(
+            "Integration credential ref refused: %s (secret %s, caller %s)", reason, self.secret_id, self.reader_id
+        )
 
 
 async def _find_company_secret(
@@ -96,8 +168,8 @@ async def read_credential_ref(
     permissions: set[str],
     kind: str,
     ref: str | None,
-) -> dict[str, Any]:
-    """The stored JSON object of the secret *ref* names for *kind*; a 403 for anything else."""
+) -> tuple[uuid.UUID, dict[str, Any]]:
+    """The id and stored JSON object of the secret *ref* names for *kind*; a 403 for anything else."""
     if not ref:
         raise _refused()
     secret = await _find_company_secret(session, coordinator, user_id, permissions, ref)
@@ -114,7 +186,7 @@ async def read_credential_ref(
         _record(secret, accessor, user_id, granted=False)
         raise _refused()
     _record(secret, accessor, user_id, granted=True)
-    return _parse_stored(raw, kind)
+    return secret.id, _parse_stored(raw, kind)
 
 
 def _parse_stored(raw: bytes, kind: str) -> dict[str, Any]:
@@ -127,7 +199,7 @@ def _parse_stored(raw: bytes, kind: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise _refused()
     if kind == KIND_CLOUD:
-        data = {k: data[k] for k in CLOUD_FIELDS if k in data}
+        data = {k: data[k] for k in (*CLOUD_FIELDS, CLOUD_PROVIDER_FIELD) if k in data}
         valid = all(v is None or isinstance(v, str) for v in data.values())
     else:
         valid = all(isinstance(k, str) and isinstance(v, str) for k, v in data.items())
@@ -137,21 +209,22 @@ def _parse_stored(raw: bytes, kind: str) -> dict[str, Any]:
 
 
 def credentials_for(kind: str):
-    """A FastAPI dependency resolving ``X-Credential-Ref`` to the stored credentials for *kind*."""
+    """A FastAPI dependency resolving ``X-Credential-Ref`` for *kind*; CI/CD gets them host-bound."""
 
     async def resolve(
         ref: Annotated[str | None, Header(alias=HEADER_CREDENTIAL_REF)] = None,
         who: tuple[uuid.UUID, set[str]] = Depends(principal),
         session: AsyncSession = Depends(get_session),
         coordinator: SecretsCoordinator = Depends(get_coordinator),
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | HostBoundCredentials:
         user_id, permissions = who
-        return await read_credential_ref(
+        secret_id, stored = await read_credential_ref(
             session, coordinator, user_id=user_id, permissions=permissions, kind=kind, ref=ref
         )
+        return HostBoundCredentials(stored, secret_id, user_id) if kind == KIND_CICD else stored
 
     return resolve
 
 
-CicdCredentials = Annotated[dict[str, Any], Depends(credentials_for(KIND_CICD))]
+CicdCredentials = Annotated[HostBoundCredentials, Depends(credentials_for(KIND_CICD))]
 CloudCredentials = Annotated[dict[str, Any], Depends(credentials_for(KIND_CLOUD))]

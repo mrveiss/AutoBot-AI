@@ -1350,8 +1350,8 @@ class SkillExternalSyncResponse(BaseModel):
     packages: List[Any]
 
 
-# permissions.py schemas are defined in schemas_system.py (PermissionRuleMutateResponse,
-# PermissionClearApprovalsResponse, PermissionStoreApprovalResponse,
+# permissions.py schemas are defined in schemas_system.py (PermissionClearApprovalsResponse,
+# PermissionStoreApprovalResponse,
 # PermissionMemoryStatsResponse) — already wired in permissions.py.
 
 

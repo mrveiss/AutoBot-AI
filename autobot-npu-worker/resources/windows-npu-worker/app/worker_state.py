@@ -19,7 +19,8 @@ here may import ``autobot_shared`` — it is not on the worker's disk.
 import asyncio
 import time
 from collections import OrderedDict
-from typing import Any, Dict, List
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Dict, List
 
 from worker_settings import DEFAULT_EMBEDDING_CACHE_SIZE, DEFAULT_EMBEDDING_CACHE_TTL
 
@@ -104,11 +105,12 @@ class ThreadSafeStats:
         self._stats = {
             "tasks_completed": 0,
             "tasks_failed": 0,
-            "average_response_time_ms": 0.0,
-            "npu_utilization_percent": 0.0,
+            "tasks_in_work": 0,
+            "average_response_time_ms": None,  # no task was timed yet
             "embedding_generations": 0,
             "semantic_searches": 0,
             "cache_hits": 0,
+            "cache_misses": 0,
         }
         self._lock = asyncio.Lock()
         self._response_times: List[float] = []
@@ -118,6 +120,25 @@ class ThreadSafeStats:
         async with self._lock:
             if stat_name in self._stats:
                 self._stats[stat_name] += amount
+
+    @asynccontextmanager
+    async def task(self) -> AsyncIterator[None]:
+        """One request: in work until it ends, then completed with its time, or failed (#24126).
+
+        A request that was cancelled counts as neither.
+        """
+        started = time.monotonic()
+        await self.increment("tasks_in_work")
+        try:
+            yield
+        except Exception:
+            await self.increment("tasks_failed")
+            raise
+        else:
+            await self.increment("tasks_completed")
+            await self.record_response_time((time.monotonic() - started) * 1000)
+        finally:
+            await self.increment("tasks_in_work", -1)
 
     async def record_response_time(self, time_ms: float) -> None:
         """Record a response time and update average."""

@@ -3,7 +3,9 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 /** The organizations of this AutoBot, for a platform admin (#22216). */
-import { ref } from 'vue'
+import { reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { httpErrorText, isHttpError } from '@autobot/ui'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import type { components } from '@/types/generated/api'
 import apiClient from '@/utils/ApiClient'
@@ -50,7 +52,93 @@ export const organizationsApi = {
     apiClient.call('patch', '/api/user-management/organizations/{org_id}', { path: { org_id: id }, body: toBody(values) }),
   deactivate: (id: string) =>
     apiClient.call('post', '/api/user-management/organizations/{org_id}/deactivate', { path: { org_id: id } }),
+  /** The normal delete only: `hard_delete` is never sent. */
+  remove: (id: string) => apiClient.call('delete', '/api/user-management/organizations/{org_id}', { path: { org_id: id } }),
 }
+
+const CHANGES = {
+  deactivate: { send: organizationsApi.deactivate, done: 'deactivated', failed: 'deactivateFailed', unknown: 'deactivateUnknown' },
+  delete: { send: organizationsApi.remove, done: 'deleted', failed: 'deleteFailed', unknown: 'deleteUnknown' },
+} as const
+export type OrganizationChange = keyof typeof CHANGES
+/** No final answer: the change may be stored or not, or only in part, and repeating the request settles it. */
+export interface UnfinishedChange {
+  organization: Organization
+  change: OrganizationChange
+  message: string
+}
+
+/** 4xx that does not say "no": the session ended (the client goes to the login page), timed out, too many requests. */
+const NOT_A_REFUSAL = [401, 408, 429]
+
+function isFinalRefusal(err: unknown): boolean {
+  return isHttpError(err) && err.status >= 400 && err.status < 500 && !NOT_A_REFUSAL.includes(err.status)
+}
+
+/**
+ * Deactivating and deleting, and what came of it. The view holds it, not the panel: a tab that is not shown is
+ * unmounted, and an answer or an offer to repeat must outlive that.
+ */
+export function useOrganizationChanges() {
+  const { t } = useI18n()
+  const busy = ref(false)
+  const failure = ref('')
+  const done = ref('')
+  /** At most one for each organization and change. */
+  const unfinished = ref<UnfinishedChange[]>([])
+  /** Counts the answers, so that the list on screen is read again. */
+  const settled = ref(0)
+
+  /** Takes back the offer for one change, or without a change every offer for the organization. */
+  function withdraw(id: string, change?: OrganizationChange): void {
+    unfinished.value = unfinished.value.filter(
+      (offer) => offer.organization.id !== id || (change !== undefined && offer.change !== change),
+    )
+  }
+
+  function failed(organization: Organization, change: OrganizationChange, err: unknown): void {
+    const { id, name } = organization
+    const text = httpErrorText(err, t(`adminUsers.organizations.${CHANGES[change].failed}`, { name }))
+    if (isFinalRefusal(err)) {
+      failure.value = text
+      withdraw(id, change)
+      return
+    }
+    // Only a 503 with the server's own reason says what became of it; after anything else that is not known.
+    const reason = isHttpError(err) && err.status === 503 ? err.detail : null
+    const outcome = reason || t(`adminUsers.organizations.${CHANGES[change].unknown}`, { name })
+    const offer = { organization, change, message: outcome }
+    const at = unfinished.value.findIndex((other) => other.organization.id === id && other.change === change)
+    if (at < 0) {
+      unfinished.value = [...unfinished.value, offer]
+      return
+    }
+    if (reason) unfinished.value[at] = offer
+    // How this repeat ended, unless the offer says just that.
+    failure.value = outcome === unfinished.value[at].message ? '' : outcome
+  }
+
+  async function apply(organization: Organization, change: OrganizationChange): Promise<void> {
+    const { id, name } = organization
+    busy.value = true
+    failure.value = done.value = ''
+    try {
+      await CHANGES[change].send(id)
+      done.value = t(`adminUsers.organizations.${CHANGES[change].done}`, { name })
+      withdraw(id, change === 'delete' ? undefined : change) // nothing is left to repeat for a deleted one
+    } catch (err) {
+      logger.error(`Could not ${change} the organization`, err)
+      failed(organization, change, err)
+    } finally {
+      busy.value = false
+      settled.value += 1
+    }
+  }
+
+  return reactive({ busy, failure, done, unfinished, settled, apply })
+}
+
+export type OrganizationChanges = ReturnType<typeof useOrganizationChanges>
 
 export function useOrganizationsAdmin() {
   /** null until the list was read. */

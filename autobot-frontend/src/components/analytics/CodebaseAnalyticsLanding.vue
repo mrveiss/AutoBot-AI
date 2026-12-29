@@ -425,7 +425,7 @@ onMounted(() => {
 }
 
 .landing-title .icon {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .landing-subtitle {
@@ -504,7 +504,7 @@ onMounted(() => {
 
 .project-card--add:hover {
   border-color: var(--color-info);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 /* Card Header */
@@ -523,7 +523,7 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--color-info);
+  color: var(--info-fg);
   font-size: var(--text-lg);
 }
 
@@ -553,17 +553,17 @@ onMounted(() => {
 
 .status-badge--syncing {
   background: rgba(245, 158, 11, 0.15);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .status-badge--ready {
   background: rgba(16, 185, 129, 0.15);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-badge--error {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .access-badge--private {
@@ -573,12 +573,12 @@ onMounted(() => {
 
 .access-badge--shared {
   background: rgba(59, 130, 246, 0.12);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .access-badge--public {
   background: rgba(16, 185, 129, 0.12);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 /* Card Body */
@@ -628,7 +628,7 @@ onMounted(() => {
 /* Error */
 .card-error {
   font-size: var(--text-xs);
-  color: var(--color-error);
+  color: var(--alert-text);
   display: flex;
   align-items: flex-start;
   gap: var(--spacing-1-5);
@@ -675,7 +675,7 @@ onMounted(() => {
 .commit-link {
   font-family: var(--font-mono, monospace);
   font-size: var(--text-xs);
-  color: var(--color-info);
+  color: var(--info-fg);
   text-decoration: none;
   padding: 0.1rem var(--spacing-1-5);
   background: rgba(59, 130, 246, 0.1);
@@ -743,12 +743,12 @@ onMounted(() => {
 }
 
 .btn-card-action--sync:hover:not(:disabled) {
-  color: var(--color-info);
+  color: var(--info-fg);
   border-color: var(--color-info);
 }
 
 .btn-card-action--delete:hover:not(:disabled) {
-  color: var(--color-error);
+  color: var(--alert-text);
   border-color: var(--color-error);
 }
 </style>

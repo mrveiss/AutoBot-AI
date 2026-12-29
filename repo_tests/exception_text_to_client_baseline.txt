@@ -110,13 +110,9 @@ autobot-backend/integrations/communication_integration.py::SlackIntegration._mak
 autobot-backend/integrations/communication_integration.py::SlackIntegration._make_slack_request::return-dict::f198836b#2
 autobot-backend/integrations/communication_integration.py::SlackIntegration._upload_file::return-dict::f198836b
 autobot-backend/integrations/communication_integration.py::TeamsIntegration._make_teams_request::return-dict::f198836b
-autobot-backend/integrations/communication_integration.py::TeamsIntegration._post_webhook::return-dict::f198836b
 autobot-backend/integrations/microsoft365_integration.py::Microsoft365Integration._make_graph_request::return-dict::f198836b
 autobot-backend/integrations/microsoft365_integration.py::Microsoft365Integration.execute_action::return-dict::f198836b
 autobot-backend/integrations/notion_integration.py::NotionIntegration._notion_request::return-dict::f198836b
-autobot-backend/integrations/project_management_integration.py::AsanaIntegration._asana_request::return-dict::f198836b
-autobot-backend/integrations/project_management_integration.py::JiraIntegration._jira_request::return-dict::f198836b
-autobot-backend/integrations/project_management_integration.py::TrelloIntegration._trello_request::return-dict::f198836b
 autobot-backend/integrations/slack_integration.py::SlackNotificationIntegration.check_approval_response::return-dict::f198836b
 autobot-backend/integrations/slack_integration.py::SlackNotificationIntegration.post_agent_status::return-dict::f198836b
 autobot-backend/integrations/slack_integration.py::SlackNotificationIntegration.post_task_completion::return-dict::f198836b
@@ -146,9 +142,6 @@ autobot-backend/orchestration/orchestrator_legacy_api.py::_DeprecatedRequestMixi
 autobot-backend/orchestration/workflow_executor.py::LegacyWorkflowExecutor.execute_coordinated_workflow::return-dict::760f6653
 autobot-backend/orchestration/workflow_executor.py::LegacyWorkflowExecutor.request_plan_approval::return-dict::0cf7275c
 autobot-backend/orchestrator.py::Orchestrator.run_workflow::return-dict::760f6653
-autobot-backend/plugin_install.py::_read_manifest::HTTPException::38b6d43b
-autobot-backend/plugin_install.py::_read_manifest::HTTPException::e655f400
-autobot-backend/plugin_install.py::install_from_zip::HTTPException::6e51c06e
 autobot-backend/plugin_manager.py::approve_plugin_capabilities::HTTPException::df251880
 autobot-backend/plugin_manager.py::update_plugin_config::HTTPException::f198836b
 autobot-backend/prompt_manager.py::PromptManager._scan_for_injection::return-dict::760f6653
@@ -166,11 +159,6 @@ autobot-backend/services/knowledge/code_indexer.py::extract_python::return-dict:
 autobot-backend/services/knowledge_sync_service.py::KnowledgeSyncService.get_performance_metrics::return-dict::760f6653
 autobot-backend/services/knowledge_sync_service.py::KnowledgeSyncService.get_sync_status::return-dict::760f6653
 autobot-backend/services/knowledge_sync_service.py::KnowledgeSyncService.manual_sync::return-dict::760f6653
-autobot-backend/services/mcp_bridge_workers/worker_entrypoint.py::_handle_request::return-dict::f198836b
-autobot-backend/services/mcp_bridge_workers/worker_entrypoint.py::_handle_request::return-dict::fac43763
-autobot-backend/services/mcp_dispatch.py::MCPDispatcher._call_bridge::return-dict::2ca12850
-autobot-backend/services/mcp_dispatch.py::MCPDispatcher._call_bridge::return-dict::2ca12850#2
-autobot-backend/services/mcp_isolated_runtime.py::IsolatedBridgeClient.call_tool::return-dict::f198836b
 autobot-backend/services/nl_database_service.py::NLDatabaseService.train_on_external_db::return-dict::f198836b
 autobot-backend/services/saved_reports_service.py::_fetch_agents_section::return-dict::f198836b
 autobot-backend/services/saved_reports_service.py::_fetch_cost_section::return-dict::f198836b
@@ -190,7 +178,6 @@ autobot-backend/tasks/knowledge_tasks.py::prune_sync_queue_done::return-dict::76
 autobot-backend/tasks/man_page_indexing.py::run_man_page_indexing::return-dict::f198836b
 autobot-backend/tasks/memory_tasks.py::update_graph_task::return-dict::f198836b
 autobot-backend/theme_install.py::_read_manifest::HTTPException::94ef6933
-autobot-backend/tools/code_interpreter.py::execute_code::return-dict::e62a6a2c
 autobot-backend/tools/kb_read_tools.py::KnowledgeReadToolsMixin.get_fact::return-dict::0fd48c11
 autobot-backend/tools/kb_read_tools.py::KnowledgeReadToolsMixin.search_knowledge_base::return-dict::eee34b07
 autobot-backend/tools/kb_write_tools.py::KnowledgeWriteToolsMixin.add_file_to_knowledge_base::return-dict::e096a172

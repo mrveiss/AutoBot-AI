@@ -4,7 +4,7 @@
 <!-- Author: mrveiss -->
 <!--
   OrganizationsPanel (#22216): the organizations, their use, and what a platform admin can change about them.
-  Deleting one is not offered until the server also stops what runs for it (#24103).
+  Delete is the normal one only (#24103): the server may refuse it, and the panel shows what it says.
 -->
 <template>
   <BaseCard flush :title="t(`${NS}.title`)" :subtitle="t(`${NS}.subtitle`)" data-testid="organizations">
@@ -13,10 +13,27 @@
       <BaseButton size="sm" variant="secondary" :disabled="loading" @click="refresh">{{ t('common.refresh') }}</BaseButton>
     </template>
 
-    <p class="sr-only" role="status" data-testid="organization-done">{{ done }}</p>
-    <BaseAlert v-if="failure" class="m-4" variant="error" :message="failure" data-testid="organization-failed">
-      <template v-if="toRepeat" #actions>
-        <BaseButton size="sm" variant="secondary" :disabled="busy" @click="deactivate(toRepeat)">{{ t('common.retry') }}</BaseButton>
+    <p class="sr-only" role="status" data-testid="organization-done">{{ changes.done }}</p>
+    <BaseAlert v-if="changes.failure" class="m-4" variant="error" :message="changes.failure" data-testid="organization-failed" />
+    <BaseAlert
+      v-for="offer in changes.unfinished"
+      :key="`${offer.organization.id}:${offer.change}`"
+      class="m-4"
+      variant="error"
+      :title="t(`${NS}.${offer.change}Named`, { name: offer.organization.name })"
+      :message="offer.message"
+      data-testid="organization-unfinished"
+    >
+      <template #actions>
+        <BaseButton
+          size="sm"
+          variant="secondary"
+          :disabled="changes.busy"
+          :aria-label="t(`${NS}.retryNamed`, { action: t(`${NS}.${offer.change}Named`, { name: offer.organization.name }) })"
+          @click="repeat(offer)"
+        >
+          {{ t('common.retry') }}
+        </BaseButton>
       </template>
     </BaseAlert>
     <div class="flex flex-wrap items-center gap-4 p-4">
@@ -74,11 +91,20 @@
             v-if="row.is_active"
             size="sm"
             variant="secondary"
-            :disabled="busy"
+            :disabled="changes.busy"
             :aria-label="t(`${NS}.deactivateNamed`, { name: row.name })"
             @click="askToDeactivate(row as Organization)"
           >
             {{ t('adminUsers.titleDeactivate') }}
+          </BaseButton>
+          <BaseButton
+            size="sm"
+            variant="error"
+            :disabled="changes.busy"
+            :aria-label="t(`${NS}.deleteNamed`, { name: row.name })"
+            @click="askToDelete(row as Organization)"
+          >
+            {{ t('common.delete') }}
           </BaseButton>
         </span>
       </template>
@@ -101,7 +127,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  BaseAlert, BaseBadge, BaseButton, BaseCard, BaseCheckbox, BaseInput, BasePagination, BaseTable, createDateFormatter, httpErrorText, isHttpError,
+  BaseAlert, BaseBadge, BaseButton, BaseCard, BaseCheckbox, BaseInput, BasePagination, BaseTable, createDateFormatter,
 } from '@autobot/ui'
 import OrganizationFormDialog from '@/components/admin/OrganizationFormDialog.vue'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
@@ -113,9 +139,13 @@ import {
   useOrganizationsAdmin,
   userLimit,
   type Organization,
+  type OrganizationChanges,
   type OrganizationStats,
+  type UnfinishedChange,
 } from '@/composables/useOrganizationsAdmin'
 import { createLogger } from '@/utils/debugUtils'
+
+const props = defineProps<{ changes: OrganizationChanges }>()
 
 const NS = 'adminUsers.organizations'
 const SEARCH_DELAY_MS = 300
@@ -172,7 +202,9 @@ async function readUse(): Promise<void> {
 
 /** The list, and the figures of the open row. */
 async function refresh(): Promise<void> {
-  await Promise.all([load(), readUse()])
+  await load()
+  if (!organizations.value?.some(({ id }) => id === expanded.value)) expanded.value = null // its row is gone
+  await readUse()
 }
 
 const formOpen = ref(false)
@@ -188,38 +220,23 @@ function saved(): void {
   void refresh()
 }
 
-const busy = ref(false)
-const failure = ref('')
-
-const done = ref('')
-/** Turned off, but the server could not end the sign-ins of its users: only repeating the request does that. */
-const toRepeat = ref<Organization | null>(null)
-
 async function askToDeactivate(organization: Organization): Promise<void> {
   const message = t(`${NS}.deactivateConfirm`, { name: organization.name })
-  if (await confirm({ title: t(`${NS}.deactivateTitle`), message })) await deactivate(organization)
+  if (await confirm({ title: t(`${NS}.deactivateTitle`), message })) await props.changes.apply(organization, 'deactivate')
 }
 
-/** The list is read again also after a failure, because the change may have been stored. */
-async function deactivate(organization: Organization): Promise<void> {
-  const name = organization.name
-  busy.value = true
-  done.value = ''
-  // Another organization's failed request stays on offer: its row may have no button left to repeat it.
-  if (toRepeat.value?.id === organization.id) toRepeat.value = null
-  if (!toRepeat.value) failure.value = ''
-  try {
-    await organizationsApi.deactivate(organization.id)
-    done.value = t(`${NS}.deactivated`, { name })
-  } catch (err) {
-    logger.error('Could not deactivate the organization', err)
-    failure.value = httpErrorText(err, t(`${NS}.deactivateFailed`, { name }))
-    toRepeat.value = isHttpError(err) && err.status === 503 ? organization : null
-  } finally {
-    busy.value = false
-  }
-  await refresh()
+async function askToDelete(organization: Organization): Promise<void> {
+  const message = t(`${NS}.deleteConfirm`, { name: organization.name })
+  if (await confirm({ title: t(`${NS}.deleteTitle`), message })) await props.changes.apply(organization, 'delete')
 }
+
+/** A repeat asks the same question as the first time. */
+function repeat({ organization, change }: UnfinishedChange): Promise<void> {
+  return change === 'delete' ? askToDelete(organization) : askToDeactivate(organization)
+}
+
+// The list is read again after every answer, a failure too, because the change may have been stored.
+watch(() => props.changes.settled, () => void refresh())
 
 onMounted(load)
 </script>

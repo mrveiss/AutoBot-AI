@@ -25,6 +25,7 @@ import initialization.lifespan_shutdown as shutdown_steps
 from autobot_shared.env_drift_detector import raise_if_refused
 from autobot_shared.env_utils import env_raw, truthy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.ssot_constants import STARTUP_ERROR_FILE
 from autobot_shared.tracing import instrument_aiohttp, instrument_redis, shutdown_tracing
 from chat_history import ChatHistoryManager
@@ -350,10 +351,9 @@ async def _init_secrets_store(app: FastAPI) -> None:
         await asyncio.to_thread(secrets_manager.ensure_initialized)
     except _recoverable as store_err:
         logger.critical(
-            "Secrets manager storage could not be initialized and was left "
-            "untouched: %s. Continuing startup; secrets-backed operations "
-            "will fail until the underlying environment issue is resolved.",
-            store_err,
+            "Secrets manager storage could not be initialized and was left untouched: %s. Continuing startup; "
+            "secrets-backed operations will fail until the underlying environment issue is resolved.",
+            safe_log_text(store_err),
         )
 
     # SecretsService shares the same encryption key file SecretsManager just
@@ -365,7 +365,7 @@ async def _init_secrets_store(app: FastAPI) -> None:
             "Secrets service storage could not be initialized and was left "
             "untouched: %s. Continuing startup; secrets-backed operations "
             "will fail until the underlying environment issue is resolved.",
-            store_err,
+            safe_log_text(store_err),
         )
     logger.info("✅ [ 12%] Secrets store: migration check complete")
 
@@ -413,19 +413,19 @@ async def _init_database() -> None:
 
 
 async def _hydrate_llm_provider_keys() -> None:
-    """Hydrate provider keys from the System vault (#10088 Task 7) in Phase 1, before any key resolves.
-
-    The vault wins (#18094). ``hydrate_at_startup`` classifies the vault and never raises: no root
-    key means no vault (keys from env, WARNING); a configured vault that cannot be reached leaves
-    every key refused, never silently from env (ERROR). Only "reachable, key absent" allows env.
+    """Hydrate provider keys from the System vault (#10088 Task 7) in Phase 1, then build the provider registry.
+    The vault wins (#18094). ``hydrate_at_startup`` never raises: no root key means keys from env
+    (WARNING); an unreachable vault refuses every key, never silently env (ERROR).
     """
     logger.info("[ 17%] Provider Keys: hydrating from System vault...")
+    from llm_shared.provider_registry import get_provider_registry
     from services.provider_key_vault import hydrate_at_startup
     from user_management.database import get_async_session_factory
 
     hydrated = await hydrate_at_startup(get_async_session_factory)
     if hydrated:
         logger.info("[ 17%] Provider Keys: hydrated %d key(s) from vault: %s", len(hydrated), hydrated)
+    await asyncio.to_thread(get_provider_registry)  # #22417: the AWS credential lookup can wait on the network
 
 
 async def _init_telemetry_and_redis() -> None:
@@ -1858,11 +1858,11 @@ async def _init_web_researcher(app: FastAPI) -> None:
     """
     logger.info("[ 99%%] WebResearcher: Initializing browser automation...")
     try:
-        from agents.web_researcher import _load_web_research_config, get_web_researcher
+        from agents.web_researcher import get_web_researcher
 
         # The saved settings, enabled included: an admin's "off" survives a restart (#19226).
         # Unsaved, web research defaults to on (services/web_research_config.py).
-        researcher = get_web_researcher(config=_load_web_research_config())
+        researcher = get_web_researcher()
         await researcher.initialize()
         app.state.web_researcher = researcher
         logger.info("[ 99%%] WebResearcher: Browser automation ready")
@@ -1929,6 +1929,7 @@ async def initialize_background_services(app: FastAPI):
     happens in the background while the app serves requests.
     """
     try:
+        await start_pricing_cache_scheduler(app)  # first: costs are refused until the list is read (#24192)
         await update_app_state_multi(
             initialization_status="phase2",
             initialization_message="Loading knowledge base and AI models...",
@@ -1983,7 +1984,6 @@ async def initialize_background_services(app: FastAPI):
         await _start_community_clustering_loop(app)
         await _start_llc_notification_router(app)
         await _init_content_reach_registry(app)
-        await start_pricing_cache_scheduler(app)  # #16230, wrapper lives beside the scheduler
         await update_app_state_multi(
             initialization_status="ready",
             initialization_message="All services initialized",

@@ -94,10 +94,9 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/http_client_mcp.py": 910,
     "autobot-backend/api/ide_integration.py": 923,
     "autobot-backend/api/knowledge.py": 3190,
-    "autobot-backend/api/knowledge_api_integration_test.py": 623,
     "autobot-backend/api/knowledge_categories.py": 656,
     "autobot-backend/api/knowledge_collections.py": 608,
-    "autobot-backend/api/knowledge_connectors.py": 898,
+    "autobot-backend/api/knowledge_connectors.py": 894,
     "autobot-backend/api/knowledge_maintenance.py": 1952,
     "autobot-backend/api/knowledge_mcp.py": 1390,
     "autobot-backend/api/knowledge_population.py": 1128,
@@ -130,14 +129,14 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/security_assessment.py": 913,
     "autobot-backend/api/settings.py": 869,
     "autobot-backend/api/system.py": 987,
-    "autobot-backend/api/terminal.py": 1277,
+    "autobot-backend/api/terminal.py": 1276,
     "autobot-backend/api/terminal_handlers.py": 1219,
     "autobot-backend/api/validation_dashboard.py": 662,
     "autobot-backend/api/vnc_manager.py": 1354,
     "autobot-backend/api/vnc_mcp.py": 759,
     "autobot-backend/api/websockets.py": 1117,  # #16457: accepts routed through websocket_subprotocol.accept_websocket
     "autobot-backend/api/workflow.py": 912,
-    "autobot-backend/auth_middleware.py": 1003,  # #16457: bearer parsing moved to websocket_subprotocol.py; #19061
+    "autobot-backend/auth_middleware.py": 996,  # #16457: bearer parsing moved to websocket_subprotocol.py; #19061
     "autobot-backend/autobot_memory_graph/property_graph.py": 628,
     "autobot-backend/autobot_memory_graph/semantic_search.py": 699,
     "autobot-backend/benchmarks/benchmark_belief_state.py": 725,
@@ -194,10 +193,10 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/events/stream_manager.py": 614,
     "autobot-backend/events/types.py": 885,
     "autobot-backend/hardware_acceleration.py": 607,
-    "autobot-backend/initialization/lifespan.py": 2274,
+    "autobot-backend/initialization/lifespan.py": 2270,
     "autobot-backend/initialization/router_registry/feature_routers.py": 758,
     "autobot-backend/integrations/cloud_integration.py": 616,
-    "autobot-backend/integrations/communication_integration.py": 605,
+    "autobot-backend/integrations/communication_integration.py": 602,
     "autobot-backend/integrations/project_management_integration.py": 743,
     "autobot-backend/integrations/slack_integration.py": 664,
     "autobot-backend/integrations/whatsapp_integration.py": 745,
@@ -405,9 +404,8 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/code_source.py": 700,
     "autobot-slm-backend/api/code_sync.py": 5714,  # #19352, #19367, #20743, #21334, #18056 (was 5779)
     "autobot-slm-backend/api/errors.py": 866,
-    "autobot-slm-backend/api/infrastructure.py": 688,
     "autobot-slm-backend/api/monitoring.py": 1081,
-    "autobot-slm-backend/api/nodes.py": 2837,
+    "autobot-slm-backend/api/nodes.py": 2834,
     "autobot-slm-backend/api/nodes_execution.py": 656,
     "autobot-slm-backend/api/nodes_execution_test.py": 712,
     "autobot-slm-backend/api/orchestration.py": 769,
@@ -417,7 +415,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/services.py": 1011,
     "autobot-slm-backend/api/setup_wizard.py": 1325,
     "autobot-slm-backend/api/stateful.py": 680,
-    "autobot-slm-backend/api/tls.py": 925,  # #23971: deployment is services/certificate_deployment.py (was 989)
+    "autobot-slm-backend/api/tls.py": 923,  # #23971: deployment is services/certificate_deployment.py (was 989)
     "autobot-slm-backend/api/updates.py": 1107,
     "autobot-slm-backend/main.py": 720,  # #22946: startup reconcile -> services/startup_reconcile.py (was 772, #19368)
     "autobot-slm-backend/models/database.py": 1137,
@@ -428,7 +426,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/monitoring/performance_optimizer.py": 771,
     "autobot-slm-backend/services/backup.py": 769,
     "autobot-slm-backend/services/blue_green.py": 1236,
-    "autobot-slm-backend/services/deployment.py": 698,
+    "autobot-slm-backend/services/deployment.py": 697,
     "autobot-slm-backend/services/drift_checker.py": 838,
     "autobot-slm-backend/services/drift_checker_test.py": 1351,
     "autobot-slm-backend/services/inventory_builder.py": 630,
@@ -440,11 +438,9 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/services/replication.py": 783,
     "autobot-slm-backend/services/role_registry.py": 616,
     "autobot-slm-backend/services/service_orchestrator.py": 908,
-    "autobot-slm-backend/slm/agent/agent.py": 630,
     "autobot-slm-backend/tests/api/test_code_sync_deploy_bugs.py": 1962,  # #18052: resolver test moved out
     "autobot-slm-backend/tests/api/test_drift_resolve.py": 606,
     "autobot-slm-backend/tests/api/test_fleet_node_update_11511.py": 1051,
-    "autobot-slm-backend/tests/api/test_prometheus_scrape_is_unauthenticated_14339.py": 973,
     "autobot-slm-backend/tests/api/test_sso_auth.py": 884,
     "autobot-slm-backend/tests/services/test_role_registry.py": 846,
     "autobot-slm-backend/tests/services/test_self_update_systemd_detach_11492.py": 690,
@@ -454,7 +450,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot_shared/circuit_breaker.py": 687,
     "autobot_shared/env_registry.py": 790,  # #17920: code-execution specs moved out (was 862; #23255: 959)
     "autobot_shared/monitoring/prometheus_metrics.py": 949,
-    "autobot_shared/npu/integration.py": 929,
+    "autobot_shared/npu/integration.py": 927,
     "autobot_shared/plugin_sdk/loader.py": 675,
     "autobot_shared/plugin_sdk/plugin_load_visibility_test.py": 744,
     "autobot_shared/plugin_sdk/plugin_sdk_test.py": 941,
@@ -470,8 +466,6 @@ KNOWN_LARGE: dict[str, int] = {
     "pipeline-scripts/ci_dispatch_watchdog.py": 1225,  # #13439: supersession split to ci_run_supersession.py
     "pipeline-scripts/detect-hardcoded-values_test.py": 653,
     "repo_tests/ci_dispatch_watchdog_test.py": 1273,
-    "repo_tests/enum_union_guard_test.py": 797,
-    "repo_tests/sync_deletions_ansible_wiring_16310_test.py": 674,  # #16310
     "repo_tests/sys_modules_leak_guard.py": 1145,
     "scripts/audit_api_wiring.py": 842,  # #16816 moved reporting out; #12363 -40 (arg parser split)
 }

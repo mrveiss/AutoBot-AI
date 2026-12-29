@@ -178,6 +178,6 @@ def test_ui_deploy_path_and_playbook_default_still_run_common_19040():
     play = yaml.safe_load((root / "ansible/playbooks/deploy-slm-agent.yml").read_text(encoding="utf-8"))[0]
     common = next(r for r in play["roles"] if r["role"] == "common")
     assert re.search(r"slm_agent_run_common\s*\|\s*default\(true\)", common["when"])
-    infra = (root / "api/infrastructure.py").read_text(encoding="utf-8")
+    infra = (root / "api/infrastructure_catalog.py").read_text(encoding="utf-8")
     block = infra[infra.index('id="deploy-slm-agent"') :]
     assert "variables={}" in block[: block.index("PlaybookInfo(")]

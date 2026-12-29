@@ -334,12 +334,12 @@ function canResumeOperation(operation: Operation): boolean {
 
 .cancel-btn {
   background-color: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .resume-btn {
   background-color: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .view-btn {

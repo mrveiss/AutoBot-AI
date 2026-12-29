@@ -17,10 +17,12 @@ import { clearForReload, importLoadedSessions } from './loadedSessions'
 import { adoptCreatedSession, companyMetadata } from './createdSession'
 import { currentSurfaceKey } from '@/stores/chatSurfaceSession'
 import { ActiveStreams } from './activeStreams'
+import { confirmDeletionPersisted } from './deletionCheck'
 import { StreamThrottle } from './streamThrottle'
 import { mapMessageType, streamMetadata } from './streamFormat'
 import { DeltaAssembler } from './deltaFrames'
 import { readSseLines } from '@/utils/sseReader'
+import { chatFilesKept } from '@/utils/chatFilesKept'
 import { closeOnCompanyRefusal, CompanyRefusalHandled } from './companyRefusal'
 
 const logger = createLogger('ChatController')
@@ -135,9 +137,10 @@ export class ChatController {
       // creates a session as a side effect (that was a major churn source —
       // see #6745). Order: session-first, then attach message.
       // #21357: keep the id creation returned. #23167: a restored id the list lacks (a company chat) gets a new chat
-      originSessionId = this.chatStore.currentSession?.id ?? (await this.createNewSession())
+      originSessionId = this.chatStore.currentSession?.id ?? (await this._activeStreams.making(() => this.createNewSession()))
       this._activeStreams.begin(originSessionId) // before the POST: a switch away and back mid-request keeps the indicator
       registered = true
+      if (this.isOpenChat(originSessionId)) this.chatStore.setTyping(true) // #24051: making its chat ended it
       const userMessageId = this.chatStore.addMessage({
         content,
         sender: 'user',
@@ -229,10 +232,16 @@ export class ChatController {
     }
   }
 
+  /** An answer runs in the chat, or an approval waits there. */
+  private isBusy(sessionId: string): boolean {
+    return this._activeStreams.has(sessionId) || this.chatStore.isPendingApproval(sessionId)
+  }
+
   /** #21357: the open chat shows typing while it has a generating operation that is not paused for approval. */
-  private syncTyping(sessionId: string | undefined): void {
+  syncTyping(sessionId: string | undefined): void {
     if (!this.isOpenChat(sessionId)) return
-    const generating = sessionId !== undefined && this._activeStreams.has(sessionId) && !this.chatStore.isPendingApproval(sessionId)
+    const generating = (this._activeStreams.isMaking && !this.chatStore.currentSession)
+      || (sessionId !== undefined && this._activeStreams.has(sessionId) && !this.chatStore.isPendingApproval(sessionId))
     this.chatStore.setTyping(generating)
   }
 
@@ -617,11 +626,14 @@ export class ChatController {
         return this.loadChatSessions(keepOpen)
       const open = keepOpen ? this.chatStore.currentSessionId : null
 
-      clearForReload(this.chatStore, held) // clear first: no duplicates
+      const listed = new Set(Array.isArray(sessions) ? sessions.map((s) => s.id) : [])
+      clearForReload(this.chatStore, held, (id) => listed.has(id) && this.isBusy(id)) // clear first: no duplicates
       if (Array.isArray(sessions)) {
         importLoadedSessions(this.chatStore, sessions)
+        this.syncTyping(this.chatStore.currentSessionId ?? undefined) // clearing the list ends it; a running answer has it back
         logger.debug(`Loaded ${sessions.length} chat sessions`)
-        if (open && sessions.some(x => x.id === open)) await this.switchToSession(open)
+        // Not a busy chat that stayed open: switching to it again would empty its preview (#24051)
+        if (open && listed.has(open) && !(this.isOpenChat(open) && this.isBusy(open))) await this.switchToSession(open)
       } else {
         logger.warn('getChatList() returned non-array value:', sessions)
       }
@@ -657,7 +669,9 @@ export class ChatController {
         // Issue #1371: Never replace local messages with empty/fewer backend messages: the poller can get []
         // before the backend has persisted the streaming response.
         const held = withoutContextSummary(session.messages) // #23911: the page's own summary is not history
-        if (messages.length === 0 && held.length > 0) {
+        if (this.isBusy(sessionId)) { // #24051: a message was sent here while the history was on its way
+          logger.debug('Skipping update - an answer or an approval began during the load')
+        } else if (messages.length === 0 && held.length > 0) {
           logger.debug('Skipping update - backend returned empty but local has messages')
         } else if (messages.length < held.length) {
           logger.debug(`Skipping update - backend has fewer messages (${messages.length}) than local (${held.length})`)
@@ -762,11 +776,10 @@ export class ChatController {
     } catch (error: unknown) {
       const errStatus = (error as { status?: number }).status
       if (errStatus !== 404) {
-        // #12327: the backend rejected or never received the delete. Do NOT remove
-        // the chat locally — keep it in place and surface an unambiguous failure so
-        // the user can retry, instead of reporting a success that never happened.
+        // #12327: the delete failed, so keep the chat in place and say so; never report a success that did not
+        // happen. A refusal that names the kept files is shown by the caller, once (#24161).
         logger.error('Backend deletion failed; keeping chat locally:', error)
-        this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.deleteFailed'))
+        if (!chatFilesKept(error)) this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.deleteFailed'))
         throw error
       }
       // 404 → the chat is already gone on the backend, so reconciling local state is
@@ -778,6 +791,7 @@ export class ChatController {
     // the local store and persisted state.
     try {
       const beforeCount = this.chatStore.sessions.length
+      const openBefore = this.chatStore.currentSessionId
 
       this.chatStore.deleteSession(sessionId)
 
@@ -785,27 +799,12 @@ export class ChatController {
       if (afterCount < beforeCount) {
         logger.debug('Chat successfully deleted from store:', sessionId)
 
-        // Pinia persistence is automatic; give it a tick to flush to localStorage
-        // before verifying below.
-        await new Promise(resolve => setTimeout(resolve, 100))
+        // #24051: the chat that opens in its place gets its messages and its indicator, like one the person picks
+        const next = this.chatStore.currentSessionId
+        // In the background: when several are deleted, this one may be the next to go
+        if (next && next !== openBefore) this.switchToSession(next, true).catch((e) => logger.debug('Not loaded:', e))
 
-        // Verify persistence by checking localStorage directly
-        try {
-          const persistedData = localStorage.getItem('autobot-chat-store')
-          if (persistedData) {
-            const parsed = JSON.parse(persistedData)
-            const persistedSession = parsed.sessions?.find(
-              (s: { id?: string }) => s.id === sessionId
-            )
-            if (!persistedSession) {
-              logger.debug('Chat deletion confirmed in localStorage')
-            } else {
-              logger.warn('Chat still exists in localStorage - persistence may have failed')
-            }
-          }
-        } catch (persistError) {
-          logger.warn('Could not verify localStorage persistence:', persistError)
-        }
+        await confirmDeletionPersisted(sessionId)
       } else {
         logger.warn('Store deletion did not reduce session count - session may not have existed')
       }
@@ -828,14 +827,14 @@ export class ChatController {
     this.chatStore.toggleSidebar()
   }
 
-  async switchToSession(sessionId: string): Promise<void> {
+  async switchToSession(sessionId: string, background = false): Promise<void> {
     logger.debug(`Switching to session: ${sessionId}`)
     this.chatStore.switchToSession(sessionId)
     // #21357: the store resets typing on a switch; a chat whose stream is still running gets its indicator back
     if (this._activeStreams.has(sessionId) && !this.chatStore.isPendingApproval(sessionId)) this.chatStore.setTyping(true)
     logger.debug('Calling loadChatMessages...')
     // Load messages from backend when switching sessions
-    await this.loadChatMessages(sessionId)
+    await this.loadChatMessages(sessionId, { background })
     logger.debug(`Switch complete, currentSessionId: ${this.chatStore.currentSessionId}`)
   }
 

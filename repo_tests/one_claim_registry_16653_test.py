@@ -193,6 +193,11 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         1,
         "#11607 — Celery task dedup by task id.",
     ),
+    "autobot-backend/api/codebase_analytics/progress_tracker.py": (
+        1,
+        "#18764 -- a guarded save, not a lock: the script writes a task's record unless the saved one is already "
+        "finished, and gives it a lifetime. Nothing is acquired, held or released, and it names no owner.",
+    ),
     "autobot-backend/api/codebase_analytics/index_dedup.py": (
         3,
         "#22435, tracked fork until #23236 -- one index run per source across workers: the run claim "
