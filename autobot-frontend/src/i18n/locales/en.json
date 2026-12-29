@@ -6917,7 +6917,9 @@
     "secrets": {
       "noticeTitle": "Security Notice",
       "noticeText": "Secrets are encrypted at rest and in transit. Only authorized users can view or modify secrets. All access is logged for audit purposes.",
-      "tabsLabel": "Secrets sections"
+      "tabsLabel": "Secrets sections",
+      "sectionUnavailable": "This section is not available.",
+      "showCredentials": "Show the credentials"
     },
     "vision": {
       "title": "Vision & Multimodal AI",
@@ -10082,6 +10084,12 @@
     "secrets": {
       "title": "Secrets",
       "subtitle": "Company secrets that routines and agents reference by name. Values are write-only.",
+      "sectionTitle": "Company secrets",
+      "counts": "{active} active · {revoked} revoked",
+      "valueHidden": "Write-only: values are never shown after saving",
+      "chooseCompany": "Choose a company",
+      "noCompany": "Choose a company to see its secrets.",
+      "revokeTitle": "Revoke “{name}”",
       "newSecret": "New Secret",
       "loading": "Loading secrets...",
       "loadFailed": "Failed to load secrets.",
@@ -10106,6 +10114,7 @@
       "saving": "Saving...",
       "save": "Save",
       "saveFailed": "Failed to save secret.",
+      "nameExists": "A secret with this name exists. Rotate it to give it a new value.",
       "confirmRevoke": "Revoke secret “{name}”? Active runs referencing it will be cancelled on next resolution.",
       "revokeFailed": "Failed to revoke secret."
     },
