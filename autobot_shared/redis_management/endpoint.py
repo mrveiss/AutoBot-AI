@@ -24,7 +24,7 @@ default beat ``REDIS_HOST``. The tier documented here before never answered: it 
 the SSOT proxy, which has no such method.
 
 Port and credentials follow the same tier order. TLS is on when
-``AUTOBOT_REDIS_TLS_ENABLED`` says so, else when the SSOT TLS config does.
+``AUTOBOT_REDIS_TLS_ENABLED`` says so (read like every other flag), else when the SSOT TLS config does.
 
 Stdlib ``logging`` on purpose: ``redis_client`` imports this module at import time.
 """
@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
+from autobot_shared.env_utils import truthy
 from autobot_shared.logging_once import log_once
 from autobot_shared.network_constants import NetworkConstants
 
@@ -160,7 +161,7 @@ def redis_tls_port(ssot: AutoBotConfig | None = None) -> int | None:
     """The TLS port when Redis TLS is on, else None. The env var wins over the SSOT field."""
     flag = _first_env("AUTOBOT_REDIS_TLS_ENABLED")
     cfg = None if flag is not None else _ssot(ssot)
-    enabled = flag.lower() == "true" if flag is not None else bool(cfg and cfg.tls.redis_tls_enabled)
+    enabled = truthy(flag) if flag is not None else bool(cfg and cfg.tls.redis_tls_enabled)
     if not enabled:
         return None
     explicit = _env_port("AUTOBOT_REDIS_TLS_PORT")
