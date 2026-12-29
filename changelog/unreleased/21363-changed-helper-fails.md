@@ -1,5 +1,5 @@
 ---
-type: test
+type: chore
 scope: tts-worker
 issue: 21363
 ---
