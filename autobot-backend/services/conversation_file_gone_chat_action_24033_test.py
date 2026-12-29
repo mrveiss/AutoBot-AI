@@ -228,6 +228,14 @@ async def test_without_a_single_chat_file_nothing_is_reported(world):
     assert await action.propose_gone_chat_files(world.manager) is None
 
 
+async def test_a_folder_with_only_the_older_chat_names_is_not_taken_to_be_missing(world):
+    await _left_behind(world)
+    (world.chats.folder / "s-kept_chat.json").rename(world.chats.folder / "chat_s-kept.json")
+    assert await action.propose_gone_chat_files(world.manager)
+    await _decide(world, "approve")
+    assert await _live(world) == {"kept.txt"}
+
+
 async def test_nobody_is_asked_twice_and_a_refusal_stands(world):
     await _left_behind(world)
     assert await action.propose_gone_chat_files(world.manager)
@@ -336,6 +344,14 @@ async def test_a_removal_that_stops_halfway_names_the_file_it_marked(world, monk
     first = files["a.txt"]["file_id"]
     assert world.audit[-1][2] == {"removed": [], "kept": {first: action._CONTENT_LEFT}}
     assert _bytes_of(world) == {b"a.txt", b"bb.txt", b"kept.txt"}
+
+
+async def test_a_removal_stopped_while_it_marks_names_the_file(world, monkeypatch):
+    files = await _left_behind(world)
+    await action.propose_gone_chat_files(world.manager)
+    monkeypatch.setattr(action, "mark_gone_chat_file", AsyncMock(side_effect=OSError("disk")))
+    await _decide(world, "approve")
+    assert world.audit[-1][2] == {"removed": [], "kept": {files["a.txt"]["file_id"]: action._UNFINISHED}}
 
 
 async def test_without_an_audit_entry_nothing_is_removed(world):

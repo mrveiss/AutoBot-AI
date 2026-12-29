@@ -93,10 +93,15 @@ def _names(directory: str) -> frozenset[str] | None:
         return None
 
 
+def _is_chat_file(name: str) -> bool:
+    """Either of the two names a chat file can have: ``<id>_chat.json``, or the older ``chat_<id>.json``."""
+    return name.endswith("_chat.json") or (name.startswith("chat_") and name.endswith(".json"))
+
+
 def _read_folders(directory: str) -> _Folders | None:
     """Both folders, or None when there is not one chat file. Raises ``OSError`` for a folder that cannot be read."""
     chats = _names(directory) or frozenset()
-    if not any(name.endswith("_chat.json") for name in chats):
+    if not any(map(_is_chat_file, chats)):
         return None
     return _Folders(chats, _names(str(legacy_conversation_transcripts_dir())))
 
@@ -165,7 +170,7 @@ async def look_for_run(chats, approved_transcripts: str) -> RunLook:
 
 def _folder_gone(directory: str, folders: _Folders) -> str | None:
     """Why the listing of the run cannot be relied on any more: a folder it was read from is not there."""
-    names = (name for name in folders.chats if name.endswith("_chat.json"))
+    names = filter(_is_chat_file, folders.chats)
     if not any(os.path.exists(os.path.join(directory, name)) for name in names):
         return "no chat file can be found at the moment"
     if folders.transcripts is not None and not os.path.isdir(legacy_conversation_transcripts_dir()):

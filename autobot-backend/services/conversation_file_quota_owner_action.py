@@ -6,8 +6,9 @@
 
 One request covers all of them. It names each conversation with its owner and how many files it has; the person
 who decides sees the totals per owner and a sample. Nothing changes before a yes: a request nobody decides stays
-pending, and one that was refused is not raised again. The request, its refusal, and the change with its outcome
-each leave a durable audit entry.
+pending, and one that was refused is not raised again. After an approved one, files it left because their
+conversation has another owner by now are asked for again, under that owner. The request, its refusal, and the change
+with its outcome each leave a durable audit entry.
 """
 
 from __future__ import annotations
@@ -123,7 +124,7 @@ async def _raise_request(db: "AsyncSession", plan: QuotaOwnerPlan) -> str:
 
 
 async def propose_quota_owners(manager) -> str | None:
-    """Raise the one request, if there is something to charge and nobody was asked yet; its id, or None."""
+    """Raise a request, if there is something to charge and none waits or was refused; its id, or None."""
     if not await agent_files_without_owner(manager):
         return None
     from user_management.database import get_async_session_factory

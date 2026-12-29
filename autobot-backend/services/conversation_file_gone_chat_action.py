@@ -61,6 +61,7 @@ _MAX_NAME = 120
 _MAX_REASONS = 10
 #: Why a file is listed as kept between its marking and the removal of its content, also when that stops halfway.
 _CONTENT_LEFT = "marked as deleted; its content is not removed yet"
+_UNFINISHED = "the run stopped at this file; it may be marked as deleted, its content is not removed"
 
 
 def _line(item: dict[str, Any]) -> str:
@@ -146,6 +147,7 @@ async def _remove_each(
     manager, chats = await get_conversation_file_manager(), await asyncio.to_thread(ChatHistoryManager)
     look = await look_for_run(chats, transcripts)
     for file_id, approved_hash in hashes.items():
+        kept[file_id] = _UNFINISHED  # so that a run stopped while it marks still names the file
         if reason := await mark_gone_chat_file(manager, chats, look, file_id, approved_hash):
             kept[file_id] = reason
             continue
