@@ -43,7 +43,7 @@ from typing import (
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.network_utils import get_local_ips, is_local_ip
-from autobot_shared.subprocess_reap import GRACE_SECONDS, communicate_or_kill, kill_and_reap
+from autobot_shared.subprocess_reap import GRACE_SECONDS, communicate_or_kill, kill_and_reap, note_killed
 from services.deployed_dir_resolver import get_release_component_dir
 from services.service_restart import ServiceActionRefused, guard_service_actions_with
 
@@ -153,12 +153,13 @@ class _Use:
             _IN_USE.remove(self)
         self.ended.set()
 
-    def end_with_its_process(self) -> None:
-        """End now, or, when its process outlived the attempt to stop it, as soon as that has ended."""
-        if self.proc is None or self.proc.returncode is not None:
+    def end_after(self, children: Iterable[asyncio.subprocess.Process | None]) -> None:
+        """End now, or, when one of its *children* outlived the attempt to stop it, as soon as they have ended."""
+        alive = [child.wait() for child in children if child is not None and child.returncode is None]
+        if not alive:
             self.end()
             return
-        waiting = asyncio.ensure_future(self.proc.wait())
+        waiting = asyncio.gather(*alive, return_exceptions=True)
         _READING.add(waiting)
         waiting.add_done_callback(lambda task: (_READING.discard(task), self.end()))
 
@@ -242,12 +243,16 @@ async def _start_writing(trees: Iterable[object], what: str) -> _Use:
 
 @contextlib.asynccontextmanager
 async def copy_window(trees: Iterable[object], what: str) -> AsyncIterator[None]:
-    """Hold *trees* for a copy that the block makes and ends itself (#23746); ``CopyInProgress`` when it may not."""
+    """Hold *trees* for a copy that the block makes and ends itself (#23746); ``CopyInProgress`` when it may not.
+
+    When the block had to kill a child and the child outlived that, they stay taken until it has ended.
+    """
     use = await _start_writing(trees, what)
-    try:
-        yield
-    finally:
-        use.end()
+    with note_killed() as killed:
+        try:
+            yield
+        finally:
+            use.end_after(killed)
 
 
 async def _to_the_end(proc: asyncio.subprocess.Process) -> Tuple[bytes, bytes]:
@@ -284,7 +289,7 @@ async def copy_tree(
             use.end()
             return use.proc.returncode, stdout or b""
     except BaseException:
-        use.end_with_its_process()
+        use.end_after([use.proc])
         raise
     output = await communicate_or_leave_running(use.proc, what, timeout=timeout, on_end=use.end)
     return use.proc.returncode, output
@@ -423,12 +428,15 @@ def refuse_actions_during_copies(
     runs would start the unit again.
     """
     unnamed = set(units_unknown_of)
+    named = {unit for its_units in units_of.values() for unit in its_units}
 
     @contextlib.contextmanager
     def guard(host: str | None, action: str, units: Sequence[str]) -> Iterator[None]:
         names = {unit.removesuffix(".service") for unit in units}
         ends_us = action in ("stop", "restart") and not names.isdisjoint(own_units)
-        components = {name for name, its_units in units_of.items() if not names.isdisjoint(its_units)} or unnamed
+        components = {name for name, its_units in units_of.items() if not names.isdisjoint(its_units)}
+        if not names <= named:
+            components |= unnamed
         concerned = ends_us or (action in ("start", "restart", "stop") and components)
         if not concerned or not (host is None or _is_this_machine(host)):
             yield

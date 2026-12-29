@@ -134,7 +134,7 @@ def _library_ssot(root: Path) -> dict[str, str]:
 def _library_defaults(text: str, ssot: dict[str, str]) -> list[str]:
     """The library's defaults that differ from *ssot*. One that *ssot* does not know is wrong too."""
     wrong = []
-    for line in code_lines(text, name=_LIBRARY, join_continuations=True):
+    for line in code_lines(text, name=_LIBRARY, strip_trailing=True, join_continuations=True):
         for var, written in _LIBRARY_DEFAULT.findall(line.text):
             literal = written.strip(" \"'")  # quotes inside the braces are the shell's, not the value's
             if literal != ssot.get(var):

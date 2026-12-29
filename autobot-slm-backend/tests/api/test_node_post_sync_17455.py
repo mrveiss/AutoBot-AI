@@ -196,7 +196,7 @@ async def test_a_role_whose_files_fail_is_reported_and_left_out_of_the_plan(monk
 
 async def test_a_role_sync_into_a_directory_of_this_machine_takes_its_turn(tmp_path):
     """#23746: no second copy into one directory; another machine's directory of the same name is not asked about."""
-    held, here = [], {"backend": str(tmp_path / "backend")}
+    held, here = [], {"backend": [str(tmp_path / "backend")]}
 
     async def files(_node_id, name, _commit):
         try:
@@ -230,7 +230,14 @@ async def test_which_nodes_are_this_machine(monkeypatch, node, host, expected):
     monkeypatch.setattr(node_post_sync, "_load_roles", AsyncMock(return_value=[role]))
     monkeypatch.setattr(node_post_sync, "_nodes_here", AsyncMock(return_value=["slm", "same-machine"]))
     found = await node_post_sync._directories_here(node, host, ["backend"])
-    assert found == ({"backend": "/x"} if expected else {})
+    assert found == ({"backend": ["/x"]} if expected else {})
+
+
+async def test_a_role_sent_with_the_shared_library_takes_that_directory_too(monkeypatch):
+    role = SimpleNamespace(name="browser-service", target_path="/srv/base/worker")
+    monkeypatch.setattr(node_post_sync, "_load_roles", AsyncMock(return_value=[role]))
+    found = await node_post_sync._directories_here("slm", "slm", ["browser-service"])
+    assert found == {"browser-service": ["/srv/base/autobot_shared", "/srv/base/worker"]}
 
 
 async def test_role_sync_goes_through_the_same_plan_with_one_run_id_across_nodes(monkeypatch):

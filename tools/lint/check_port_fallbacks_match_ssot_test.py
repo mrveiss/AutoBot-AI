@@ -274,6 +274,8 @@ def test_the_library_restates_the_ssot_exactly(guard):
         (': "${AUTOBOT_REDIS_HOST:="127.0.0.1"}"', 0),  # quoted inside the braces
         (': "${AUTOBOT_REDIS_HOST:="localhost"}"', 1),
         (': "${AUTOBOT_REDIS_HOST:=\\\nlocalhost}"', 1),  # on two lines
+        (': "${AUTOBOT_REDIS_HOST:=127.0.0.1}" # was ${AUTOBOT_REDIS_HOST:=localhost}', 0),  # a comment sets nothing
+        (': "${AUTOBOT_REDIS_HOST:=localhost}" # not ${AUTOBOT_REDIS_HOST:=127.0.0.1}', 1),
         (': "${AUTOBOT_BROWSER_SERVICE_PORT:=3000}"', 1),
         (":  ${AUTOBOT_BROWSER_SERVICE_PORT:=3000}", 1),  # another way to write it
         (': "${AUTOBOT_BACKEND_TLS_PORT:=8443}"', 0),

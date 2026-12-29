@@ -26,6 +26,7 @@ from test_one_copy_per_directory import (  # noqa: E402,F401  (the autouse fixtu
 )
 
 from api import _tree_copies, code_sync  # noqa: E402
+from autobot_shared.subprocess_reap import kill_and_reap  # noqa: E402
 from services import slm_locale_inputs  # noqa: E402
 
 #: conftest.py stubs the rollback while a test runs: the real one is taken at import.
@@ -107,6 +108,23 @@ def test_a_snapshot_that_cannot_be_ended_keeps_its_directory(tmp_path, monkeypat
     assert "a snapshot is still using" in _run(scenario())
 
 
+@pytest.mark.parametrize("survives", [True, False])
+def test_a_window_stays_taken_while_a_killed_child_lives(tmp_path, survives):
+    ended = asyncio.Event()
+    child = SimpleNamespace(pid=4242, returncode=None, wait=ended.wait)
+    child.kill = lambda: None if survives else (setattr(child, "returncode", -9), ended.set())
+
+    async def scenario():
+        async with _tree_copies.copy_window([tmp_path / "x"], "a role sync"):
+            await kill_and_reap(child, grace=0.01)
+        after = _tree_copies.copy_in_progress(tmp_path / "x")
+        ended.set()
+        await _until(lambda: not _tree_copies._IN_USE)
+        return after is not None
+
+    assert _run(scenario()) is survives
+
+
 # --- a service action that somebody asks for ------------------------------------------------------------------------
 
 
@@ -119,8 +137,19 @@ def test_a_stop_is_refused_while_the_same_unit_restarts(monkeypatch):
             raise AssertionError("the restart would have started the unit again")
 
 
-@pytest.mark.parametrize(("unknown", "refused"), [(["autobot-backend"], True), ([], False)])
-def test_a_unit_nothing_names_counts_as_one_of_a_component_with_unknown_units(tmp_path, monkeypatch, unknown, refused):
+@pytest.mark.parametrize(
+    ("units", "unknown", "refused"),
+    [
+        (["unit-a"], ["autobot-backend"], True),
+        (["unit-a", "unit-b"], ["autobot-backend"], True),
+        (["unit-b"], ["autobot-backend"], False),
+        (["unit-a"], [], False),
+    ],
+    ids=["unnamed", "unnamed-beside-a-named-one", "named", "no-unknown-component"],
+)
+def test_a_unit_nothing_names_counts_as_one_of_a_component_with_unknown_units(
+    tmp_path, monkeypatch, units, unknown, refused
+):
     _action_guard(monkeypatch)
     registered: list = []
     monkeypatch.setattr(_tree_copies, "guard_service_actions_with", registered.append)
@@ -131,7 +160,7 @@ def test_a_unit_nothing_names_counts_as_one_of_a_component_with_unknown_units(tm
         try:
             with (
                 pytest.raises(_Refused) if refused else contextlib.nullcontext(),
-                registered[0]("here", "restart", ["unit-a"]),
+                registered[0]("here", "restart", units),
             ):
                 pass
         finally:

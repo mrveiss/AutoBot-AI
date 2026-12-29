@@ -16,7 +16,8 @@ import contextlib
 import math
 import os
 import signal
-from typing import Any
+from contextvars import ContextVar
+from typing import Any, Iterator
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.process_group import wait_for_process_group_death
@@ -33,6 +34,22 @@ _ROOT_KILL_AFTER_S = 5
 #: The exit codes of that ``timeout`` when it ended the command: with SIGTERM, or with SIGKILL after it.
 #: ``sudo`` passes the second on by ending itself with the same signal, which reads as -9 here.
 _STOPPED_BY_ROOT_TIMEOUT = (124, 137, -9)
+
+_KILLED: ContextVar[list[asyncio.subprocess.Process] | None] = ContextVar("killed_children", default=None)
+
+
+@contextlib.contextmanager
+def note_killed() -> Iterator[list[asyncio.subprocess.Process]]:
+    """Collect the children that :func:`kill_and_reap` stops within the block, in this task or one it starts.
+
+    One whose ``returncode`` is still None afterwards outlived the kill, and may still do what it was started for.
+    """
+    killed: list[asyncio.subprocess.Process] = []
+    token = _KILLED.set(killed)
+    try:
+        yield killed
+    finally:
+        _KILLED.reset(token)
 
 
 def sudo_argv_within(seconds: float, *command: str) -> list[str]:
@@ -132,6 +149,8 @@ async def kill_and_reap(
     """
     if process.returncode is not None and not process_group:
         return  # already exited and reaped: nothing to signal, nothing to wait for
+    if (killed := _KILLED.get()) is not None:
+        killed.append(process)
     if terminate_first and await _exited_after_sigterm(process, process_group, grace):
         return
     _signal(process, signal.SIGKILL, process_group)

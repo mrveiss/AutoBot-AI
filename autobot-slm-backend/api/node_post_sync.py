@@ -51,6 +51,7 @@ from services.post_sync_plan_runner import (
 )
 from services.post_sync_recorder import RunContext
 from services.post_sync_timeouts import ROLE_SYNC_RESPONSE_WAIT_S
+from services.role_shared_sync import sync_targets
 from services.service_restart import wait_for_response_flush
 from services.sync_orchestrator import get_sync_orchestrator
 
@@ -120,23 +121,24 @@ async def _nodes_here(host_id: str) -> List[str]:
     return await _colocated_node_ids(host_id)
 
 
-async def _directories_here(node_id: str, host_id: str | None, role_names: List[str]) -> Dict[str, str]:
-    """Role -> the directory its files go to, for a node that is the SLM's own machine; empty for another one."""
+async def _directories_here(node_id: str, host_id: str | None, role_names: List[str]) -> Dict[str, List[str]]:
+    """Role -> the directories its files go to, for a node that is the SLM's own machine; empty for another one."""
     if host_id is None or (node_id != host_id and node_id not in await _nodes_here(host_id)):
         return {}
-    return {role.name: role.target_path for role in await _load_roles(role_names) if role.target_path}
+    roles = await _load_roles(role_names)
+    return {role.name: sync_targets(role.name, role.target_path) for role in roles if role.target_path}
 
 
-async def _sync_files_of(orchestrator, node_id: str, name: str, commit: str, directory: str | None):
-    """File-sync one role; into a *directory* of this machine only while no other copy uses it (#23746)."""
+async def _sync_files_of(orchestrator, node_id: str, name: str, commit: str, directories: List[str] | None):
+    """File-sync one role; into *directories* of this machine only while no other copy uses them (#23746)."""
     try:
-        async with copy_window([directory], f"the file sync of {name}") if directory else contextlib.nullcontext():
+        async with copy_window(directories, f"the file sync of {name}") if directories else contextlib.nullcontext():
             return await orchestrator.sync_role_files(node_id, name, commit)
     except CopyInProgress as why:
         return False, str(why), None
 
 
-async def _sync_role_files(orchestrator, node_id: str, role_names: List[str], commit: str, here: Dict[str, str]):
+async def _sync_role_files(orchestrator, node_id: str, role_names: List[str], commit: str, here: Dict[str, List[str]]):
     """File-sync each role; returns (per-role results, synced role names, connection of the node)."""
     results, synced, conn = [], [], None
     for name in role_names:
