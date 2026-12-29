@@ -2321,10 +2321,9 @@
       "scanForIssues": "Buscar problemas",
       "cleaning": "Limpiando...",
       "runCleanup": "Ejecutar limpieza",
-      "confirmCleanup": "¿Está seguro de que desea limpiar {count} problemas?",
+      "confirmCleanup": "¿Solicitar la limpieza de {count} problemas? No se cambia nada hasta que un administrador lo apruebe.",
       "foundIssues": "Se encontraron {count} problemas que pueden limpiarse",
       "noIssuesFound": "No se encontraron problemas. ¡La base de conocimientos está limpia!",
-      "cleanupSuccess": "Se limpiaron correctamente {count} problemas",
       "errorScan": "Error al buscar problemas",
       "errorCleanup": "Error al ejecutar la limpieza"
     },
@@ -2340,19 +2339,24 @@
       "copies": "copias",
       "toRemove": "({count} por eliminar)",
       "keeping": "Conservando: {id}...",
-      "removingDuplicates": "Eliminando duplicados...",
-      "removeAllDuplicates": "Eliminar todos los duplicados",
+      "removingDuplicates": "Enviando solicitud...",
+      "removeAllDuplicates": "Solicitar eliminación de duplicados",
       "noDuplicatesFound": "¡No se encontraron duplicados!",
       "orphanedDocuments": "Documentos huérfanos",
       "orphans": "huérfanos",
       "factsChecked": "Hechos verificados:",
       "orphanedFacts": "Hechos huérfanos:",
-      "removingOrphans": "Eliminando huérfanos...",
-      "removeAllOrphans": "Eliminar todos los huérfanos",
+      "removingOrphans": "Enviando solicitud...",
+      "removeAllOrphans": "Solicitar eliminación de huérfanos",
       "noOrphansFound": "¡No se encontraron documentos huérfanos!",
       "initialStateMessage": "Haga clic en \"Buscar problemas\" para verificar si hay documentos duplicados y huérfanos en su base de conocimientos.",
-      "confirmRemoveDuplicates": "¿Está seguro de que desea eliminar {count} documentos duplicados?\n\nSe conservará la versión más antigua de cada documento y se eliminarán las copias más recientes.",
-      "confirmRemoveOrphans": "¿Está seguro de que desea eliminar {count} documentos huérfanos?\n\nEstos son documentos cuyos archivos de origen ya no existen."
+      "confirmRemoveDuplicates": "¿Solicitar la eliminación de {count} documentos duplicados?\n\nSe conserva la versión más antigua de cada documento. No se elimina nada hasta que un administrador lo apruebe.",
+      "confirmRemoveOrphans": "¿Solicitar la eliminación de {count} documentos huérfanos?\n\nSon documentos cuyos archivos de origen ya no existen. No se elimina nada hasta que un administrador lo apruebe.",
+      "errorRemoveDuplicates": "No se pudo solicitar la eliminación de duplicados",
+      "errorRemoveOrphans": "No se pudo solicitar la eliminación de huérfanos",
+      "errorScanDuplicates": "No se pudieron buscar duplicados",
+      "errorScanOrphans": "No se pudieron buscar huérfanos",
+      "errorScanning": "No se pudieron buscar duplicados y huérfanos"
     },
     "changeFeed": {
       "title": "Cambios en documentos",
@@ -3100,6 +3104,20 @@
     },
     "chromaExplorer": {
       "subtitle": "Explorar y buscar colecciones de vectores"
+    },
+    "maintenanceProposal": {
+      "proposed": "Enviado para aprobación. Entradas propuestas: {count}. No se elimina ni se cambia nada hasta que un administrador lo apruebe.",
+      "waiting": "Ya hay una solicitud para esto pendiente de aprobación. Entradas en ella: {count}. No se ha cambiado nada.",
+      "nothing": "No hay nada que eliminar.",
+      "remaining": "Entradas que quedan para una solicitud posterior: {count}",
+      "differing": "Entradas que difieren entre la solicitud pendiente y lo encontrado ahora: {count}",
+      "differingContent": "Entradas con el mismo título pero distinto contenido, que se conservan: {count}",
+      "preserved": "Entradas conservadas sin tocar: {count}",
+      "notChecked": "Entradas que no se pudieron comprobar y se conservan: {count}",
+      "sentBack": "Una solicitud para esto se devolvió para su revisión. Debe aprobarse o rechazarse, o quien la pidió debe volver a enviarla, antes de poder crear otra. Entradas en ella: {count}. No se ha cambiado nada."
+    },
+    "sessionOrphan": {
+      "sessionLabel": "Sesión: {id}..."
     }
   },
   "workflow": {
@@ -5741,6 +5759,9 @@
       "title": "Administración",
       "subtitle": "Herramientas de back-office para administradores",
       "ariaLabel": "Sección de administración"
+    },
+    "cleanup": {
+      "openApprovals": "Abrir la página de aprobaciones"
     }
   },
   "components": {

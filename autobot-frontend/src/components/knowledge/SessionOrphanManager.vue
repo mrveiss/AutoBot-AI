@@ -47,7 +47,7 @@
                 </span>
               </div>
               <p class="orphan-content-text">{{ fact.content_preview }}</p>
-              <small class="orphan-session">Session: {{ fact.session_id?.slice(0, 12) }}...</small>
+              <small class="orphan-session">{{ $t('knowledge.sessionOrphan.sessionLabel', { id: fact.session_id?.slice(0, 12) }) }}</small>
             </div>
           </div>
           <p v-if="orphanScanResult.orphaned_facts.length > 10" class="orphan-more">
@@ -103,6 +103,8 @@
         </div>
       </div>
 
+      <MaintenanceProposalNotice v-if="proposal" :outcome="proposal" class="mt-6" />
+
       <!-- Status Messages -->
       <BaseAlert
         v-if="statusMessage"
@@ -122,9 +124,12 @@
 
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
+import MaintenanceProposalNotice from '@/components/knowledge/MaintenanceProposalNotice.vue'
+import type { MaintenanceOutcome } from '@/utils/maintenanceProposal'
+import { ref } from 'vue'
 import { useStatusMessage } from '@/composables/knowledge/useStatusMessage'
 import { useI18n } from 'vue-i18n'
-import { BaseButton, BaseAlert } from '@autobot/ui'
+import { BaseButton, BaseAlert, httpErrorText } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { useKnowledgeOrphans } from '@/composables/knowledge/useKnowledgeOrphans'
 
@@ -137,10 +142,12 @@ const { orphanScanResult, isScanning, isCleaningOrphans, scanSessionOrphans: doS
 
 // State
 const { statusMessage, showStatus, clearStatus, statusAutoDismiss } = useStatusMessage()
+const proposal = ref<MaintenanceOutcome | null>(null)
 
 const scanSessionOrphans = async () => {
   if (isScanning.value || isCleaningOrphans.value) return
   clearStatus()
+  proposal.value = null
 
   try {
     const data = await doScan()
@@ -154,7 +161,7 @@ const scanSessionOrphans = async () => {
     }
   } catch (error) {
     logger.error('Failed to scan for session orphans:', error)
-    showStatus('error', (error as Error).message || t('knowledge.sessionOrphan.scanError'))
+    showStatus('error', httpErrorText(error, t('knowledge.sessionOrphan.scanError')))
   }
 }
 
@@ -169,16 +176,14 @@ const cleanupSessionOrphans = async () => {
 
   if (!confirmed) return
 
-  try {
-    const data = await doCleanup()
+  clearStatus()
+  proposal.value = null
 
-    const preserved = data.facts_preserved > 0
-      ? t('knowledge.sessionOrphan.preservedSuffix', { count: data.facts_preserved })
-      : ''
-    showStatus('success', t('knowledge.sessionOrphan.deleteSuccess', { count: data.facts_removed, preserved }))
+  try {
+    proposal.value = await doCleanup()
   } catch (error) {
     logger.error('Failed to cleanup session orphans:', error)
-    showStatus('error', (error as Error).message || t('knowledge.sessionOrphan.cleanupError'))
+    showStatus('error', httpErrorText(error, t('knowledge.sessionOrphan.cleanupError')))
   }
 }
 </script>

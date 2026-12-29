@@ -99,6 +99,8 @@
         </BaseButton>
       </div>
 
+      <MaintenanceProposalNotice v-if="proposal" :outcome="proposal" class="mt-4" />
+
       <!-- Status Messages -->
       <BaseAlert
         v-if="statusMessage"
@@ -118,10 +120,12 @@
 
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
+import MaintenanceProposalNotice from '@/components/knowledge/MaintenanceProposalNotice.vue'
+import type { MaintenanceOutcome } from '@/utils/maintenanceProposal'
 import { useStatusMessage } from '@/composables/knowledge/useStatusMessage'
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseButton, BaseAlert } from '@autobot/ui'
+import { BaseButton, BaseAlert, httpErrorText } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { useKnowledgeCleanupStats } from '@/composables/knowledge/useKnowledgeCleanupStats'
 import type { CleanupOptions } from '@/composables/knowledge/useKnowledgeCleanupStats'
@@ -145,6 +149,7 @@ const options = ref<CleanupOptions>({
 })
 
 const { statusMessage, showStatus, clearStatus, statusAutoDismiss } = useStatusMessage()
+const proposal = ref<MaintenanceOutcome | null>(null)
 
 // Computed
 const getTotalIssues = computed(() => {
@@ -157,6 +162,7 @@ const runDryScan = async () => {
   if (isScanning.value || isCleaning.value) return
 
   clearStatus()
+  proposal.value = null
 
   try {
     const result = await scanForIssues(options.value)
@@ -172,7 +178,7 @@ const runDryScan = async () => {
     }
   } catch (error) {
     logger.error('Failed to scan for issues:', error)
-    showStatus('error', (error as Error).message || t('knowledge.cleanup.errorScan'))
+    showStatus('error', httpErrorText(error, t('knowledge.cleanup.errorScan')))
   }
 }
 
@@ -186,27 +192,22 @@ const runCleanup = async () => {
 
   if (!confirmed) return
 
+  clearStatus()
+  proposal.value = null
+
   try {
-    const data = await doCleanup(options.value)
+    const outcome = await doCleanup(options.value)
+    proposal.value = outcome
 
-    if (data.success !== false) {
-      const total =
-        (data.fixes_applied?.empty_removed || 0) +
-        (data.fixes_applied?.tags_cleaned || 0) +
-        (data.fixes_applied?.metadata_fixed || 0)
-
-      showStatus('success', t('knowledge.cleanup.cleanupSuccess', { count: total }))
-
+    if (outcome.state === 'proposed') {
       emit('cleanup-complete', {
         action: 'Knowledge Base Cleanup',
-        details: `Cleaned ${total} issues`,
+        details: t('knowledge.maintenanceProposal.proposed', { count: outcome.proposed }),
       })
-    } else {
-      throw new Error((data.message as string) || 'Cleanup failed')
     }
   } catch (error) {
     logger.error('Failed to run cleanup:', error)
-    showStatus('error', (error as Error).message || t('knowledge.cleanup.errorCleanup'))
+    showStatus('error', httpErrorText(error, t('knowledge.cleanup.errorCleanup')))
   }
 }
 </script>

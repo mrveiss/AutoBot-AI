@@ -20,6 +20,8 @@
       </div>
     </div>
 
+    <MaintenanceProposalNotice v-if="proposal" :outcome="proposal" class="mb-4" />
+
     <!-- Scanning State -->
     <div v-if="scanning && !scanned" class="scanning-state">
       <Icon name="spinner" class="animate-spin" />
@@ -45,6 +47,10 @@
             {{ duplicateStats.total_duplicates || 0 }} {{ $t('knowledge.deduplication.duplicates') }}
           </span>
         </div>
+
+        <p v-if="duplicateStats.differing_content_count" class="section-content" data-testid="differing-content">
+          {{ $t('knowledge.maintenanceProposal.differingContent', { count: duplicateStats.differing_content_count }) }}
+        </p>
 
         <div v-if="duplicateStats.total_duplicates > 0" class="section-content">
           <div class="stats-summary">
@@ -124,6 +130,10 @@
           </span>
         </div>
 
+        <p v-if="orphanStats.not_checked_count" class="section-content" data-testid="not-checked">
+          {{ $t('knowledge.maintenanceProposal.notChecked', { count: orphanStats.not_checked_count }) }}
+        </p>
+
         <div v-if="orphanStats.orphaned_count > 0" class="section-content">
           <div class="stats-summary">
             <div class="stat-item">
@@ -191,7 +201,9 @@ import { useI18n } from 'vue-i18n'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { formatDate } from '@/utils/formatHelpers'
 import EmptyState from '@/components/ui/EmptyState.vue'
-import { BaseButton } from '@autobot/ui'
+import MaintenanceProposalNotice from '@/components/knowledge/MaintenanceProposalNotice.vue'
+import type { MaintenanceOutcome } from '@/utils/maintenanceProposal'
+import { BaseButton, httpErrorText } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { useKnowledgeDeduplication } from '@/composables/knowledge/useKnowledgeDeduplication'
 
@@ -215,73 +227,62 @@ const scanning = isScanning
 const cleaning = isCleaning
 const scanned = ref(false)
 const error = ref<string | null>(null)
+const proposal = ref<MaintenanceOutcome | null>(null)
 
 // Scan for both duplicates and orphans
 const scanForIssues = async () => {
   scanned.value = false
   error.value = null
+  proposal.value = null
 
   try {
     const dupData = await scanDuplicates()
     if (dupData.status !== 'success') {
-      throw new Error('Failed to scan for duplicates')
+      throw new Error(t('knowledge.deduplication.errorScanDuplicates'))
     }
 
     const orphanData = await scanOrphans()
     if (orphanData.status !== 'success') {
-      throw new Error('Failed to scan for orphans')
+      throw new Error(t('knowledge.deduplication.errorScanOrphans'))
     }
 
     scanned.value = true
   } catch (err) {
     logger.error('Error scanning for issues:', err)
-    error.value = `Error scanning: ${err}`
+    error.value = httpErrorText(err, t('knowledge.deduplication.errorScanning'))
   }
 }
 
-// Cleanup duplicates
-const cleanupDuplicates = async () => {
-  if (!(await confirm({ title: t('common.confirm'), message: t('knowledge.deduplication.confirmRemoveDuplicates', { count: duplicateStats.value.total_duplicates }) }))) {
+// Both removals only ask for approval (#21383): nothing changes on this page until a person approves
+const requestRemoval = async (message: string, request: () => Promise<MaintenanceOutcome>, errorKey: string) => {
+  if (!(await confirm({ title: t('common.confirm'), message }))) {
     return
   }
 
   error.value = null
+  proposal.value = null
 
   try {
-    const data = await apiCleanupDuplicates()
-    if (data.status === 'success') {
-      logger.info(`Successfully removed ${data.deleted_count} duplicates`)
-      await scanForIssues()
-    } else {
-      error.value = `Failed to remove duplicates: ${data.message || 'Unknown error'}`
-    }
+    proposal.value = await request()
   } catch (err) {
-    logger.error('Error removing duplicates:', err)
-    error.value = `Error removing duplicates: ${err}`
+    logger.error('Error requesting removal:', err)
+    error.value = httpErrorText(err, t(errorKey))
   }
 }
 
-// Cleanup orphans
-const cleanupOrphans = async () => {
-  if (!(await confirm({ title: t('common.confirm'), message: t('knowledge.deduplication.confirmRemoveOrphans', { count: orphanStats.value.orphaned_count }) }))) {
-    return
-  }
+const cleanupDuplicates = () =>
+  requestRemoval(
+    t('knowledge.deduplication.confirmRemoveDuplicates', { count: duplicateStats.value.total_duplicates }),
+    apiCleanupDuplicates,
+    'knowledge.deduplication.errorRemoveDuplicates',
+  )
 
-  error.value = null
-
-  try {
-    const data = await apiCleanupOrphans()
-    if (data.status === 'success') {
-      logger.info(`Successfully removed ${data.deleted_count} orphans`)
-      await scanForIssues()
-    } else {
-      error.value = `Failed to remove orphans: ${data.message || 'Unknown error'}`
-    }
-  } catch (err) {
-    logger.error('Error removing orphans:', err)
-    error.value = `Error removing orphans: ${err}`
-  }
-}
+const cleanupOrphans = () =>
+  requestRemoval(
+    t('knowledge.deduplication.confirmRemoveOrphans', { count: orphanStats.value.orphaned_count }),
+    apiCleanupOrphans,
+    'knowledge.deduplication.errorRemoveOrphans',
+  )
 </script>
 
 <style scoped>

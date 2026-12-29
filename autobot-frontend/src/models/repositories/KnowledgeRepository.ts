@@ -31,6 +31,7 @@ import type {
 } from '@/types/api-contract'
 import { getApiBase } from '@/config/ssot-config'
 import apiClient from '@/utils/ApiClient'
+import { requestKnowledgeCleanup, type MaintenanceOutcome } from '@/utils/maintenanceProposal'
 import {
   DEFAULT_FACT_CATEGORY,
   DEFAULT_FACT_TYPE,
@@ -372,12 +373,11 @@ export class KnowledgeRepository extends ApiRepository {
   }
 
   /**
-   * Cleanup knowledge base - removes orphaned entries
+   * Ask for approval to clean up the knowledge base.
+   * Nothing changes until an administrator approves it (#21383).
    */
-  async cleanupKnowledge(): Promise<{ success: boolean; message: string; removed_count?: number }> {
-    // Issue #552: Fixed path - backend uses /api/knowledge-maintenance/*
-    const response = await this.post<{ success: boolean; message: string; removed_count?: number }>(`${getApiBase()}/knowledge-maintenance/cleanup`)
-    return response.data
+  cleanupKnowledge(): Promise<MaintenanceOutcome> {
+    return requestKnowledgeCleanup()
   }
 
   /**

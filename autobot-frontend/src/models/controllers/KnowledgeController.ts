@@ -25,7 +25,9 @@ import { entryToDocument } from './knowledgeDocumentMapping'
 import { createLogger } from '@/utils/debugUtils'
 import { wordTokenList } from '@/utils/wordTokens'
 import i18n from '@/i18n'
+import { httpErrorText } from '@autobot/ui'
 import { proposeSelectedDelete } from './selectedDelete'
+import type { MaintenanceOutcome } from '@/utils/maintenanceProposal'
 
 // Create scoped logger for KnowledgeController
 const logger = createLogger('KnowledgeController')
@@ -418,15 +420,14 @@ export class KnowledgeController {
     }
   }
 
-  async cleanupKnowledgeBase(): Promise<void> {
+  async cleanupKnowledgeBase(): Promise<MaintenanceOutcome> {
     try {
-
-      await knowledgeRepository.cleanupKnowledge()
+      const outcome = await knowledgeRepository.cleanupKnowledge()
       void this.refreshStats()
+      return outcome
 
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error'
-      this.appStore.setGlobalError(`Cleanup failed: ${errorMessage}`)
+      this.appStore.setGlobalError(httpErrorText(error, i18n.global.t('knowledge.cleanup.errorCleanup')))
       throw error
     } finally {
     }

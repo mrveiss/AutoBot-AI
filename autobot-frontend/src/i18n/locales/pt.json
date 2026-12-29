@@ -1503,10 +1503,9 @@
       "scanForIssues": "Verificar problemas",
       "cleaning": "Limpando...",
       "runCleanup": "Executar limpeza",
-      "confirmCleanup": "Tem certeza de que deseja limpar {count} problemas?",
+      "confirmCleanup": "Pedir a limpeza de {count} problemas? Nada é alterado até que um administrador aprove.",
       "foundIssues": "Encontrados {count} problemas que podem ser limpos",
       "noIssuesFound": "Nenhum problema encontrado — a base de conhecimento está limpa!",
-      "cleanupSuccess": "{count} problemas limpos com sucesso",
       "errorScan": "Falha ao verificar problemas",
       "errorCleanup": "Falha ao executar limpeza"
     },
@@ -1522,19 +1521,24 @@
       "copies": "cópias",
       "toRemove": "({count} para remover)",
       "keeping": "Mantendo: {id}...",
-      "removingDuplicates": "Removendo duplicatas...",
-      "removeAllDuplicates": "Remover todas as duplicatas",
+      "removingDuplicates": "A enviar pedido...",
+      "removeAllDuplicates": "Pedir remoção de duplicados",
       "noDuplicatesFound": "Nenhuma duplicata encontrada!",
       "orphanedDocuments": "Documentos órfãos",
       "orphans": "órfãos",
       "factsChecked": "Fatos verificados:",
       "orphanedFacts": "Fatos órfãos:",
-      "removingOrphans": "Removendo órfãos...",
-      "removeAllOrphans": "Remover todos os órfãos",
+      "removingOrphans": "A enviar pedido...",
+      "removeAllOrphans": "Pedir remoção de órfãos",
       "noOrphansFound": "Nenhum documento órfão encontrado!",
       "initialStateMessage": "Clique em \"Verificar problemas\" para buscar documentos duplicados e órfãos na sua base de conhecimento.",
-      "confirmRemoveDuplicates": "Tem certeza de que deseja remover {count} documentos duplicados?\n\nA versão mais antiga de cada documento será mantida e as cópias mais recentes serão removidas.",
-      "confirmRemoveOrphans": "Tem certeza de que deseja remover {count} documentos órfãos?\n\nEsses são documentos cujos arquivos de origem não existem mais."
+      "confirmRemoveDuplicates": "Pedir a remoção de {count} documentos duplicados?\n\nA versão mais antiga de cada documento é mantida. Nada é removido até que um administrador aprove.",
+      "confirmRemoveOrphans": "Pedir a remoção de {count} documentos órfãos?\n\nSão documentos cujos ficheiros de origem já não existem. Nada é removido até que um administrador aprove.",
+      "errorRemoveDuplicates": "Não foi possível pedir a remoção de duplicados",
+      "errorRemoveOrphans": "Não foi possível pedir a remoção de órfãos",
+      "errorScanDuplicates": "Falha ao procurar duplicados",
+      "errorScanOrphans": "Falha ao procurar órfãos",
+      "errorScanning": "Não foi possível procurar duplicados e órfãos"
     },
     "changeFeed": {
       "title": "Alterações nos documentos",
@@ -2303,6 +2307,20 @@
     },
     "chromaExplorer": {
       "subtitle": "Navegar e pesquisar coleções de vetores"
+    },
+    "maintenanceProposal": {
+      "proposed": "Enviado para aprovação. Entradas propostas: {count}. Nada é removido nem alterado até que um administrador aprove.",
+      "waiting": "Já existe um pedido sobre isto a aguardar aprovação. Entradas no pedido: {count}. Nada foi alterado.",
+      "nothing": "Não há nada para remover.",
+      "remaining": "Entradas deixadas para um pedido posterior: {count}",
+      "differing": "Entradas que diferem entre o pedido pendente e o que foi encontrado agora: {count}",
+      "differingContent": "Entradas com o mesmo título mas conteúdo diferente, que são mantidas: {count}",
+      "preserved": "Entradas mantidas e não alteradas: {count}",
+      "notChecked": "Entradas que não puderam ser verificadas e são mantidas: {count}",
+      "sentBack": "Um pedido sobre isto foi devolvido para revisão. Tem de ser aprovado ou rejeitado, ou reenviado por quem o fez, antes de se poder criar outro. Entradas no pedido: {count}. Nada foi alterado."
+    },
+    "sessionOrphan": {
+      "sessionLabel": "Sessão: {id}..."
     }
   },
   "workflow": {
@@ -4945,6 +4963,9 @@
       "title": "Administração",
       "subtitle": "Ferramentas de back-office para administradores",
       "ariaLabel": "Seção de administração"
+    },
+    "cleanup": {
+      "openApprovals": "Abrir a página de aprovações"
     }
   },
   "components": {

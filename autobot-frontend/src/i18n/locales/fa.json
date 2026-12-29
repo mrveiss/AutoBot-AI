@@ -391,7 +391,30 @@
     },
     "sessionOrphan": {
       "cleanupError": "Failed to clean up session orphans",
-      "scanError": "Failed to scan session orphans"
+      "scanError": "Failed to scan session orphans",
+      "title": "پاک‌سازی موارد یتیم گفتگوها",
+      "description": "یافتن داده‌های به‌جامانده از گفتگوهای حذف‌شده",
+      "factsChecked": "موارد بررسی‌شده",
+      "withSessionTracking": "مرتبط با یک گفتگو",
+      "orphanedFacts": "موارد یتیم",
+      "deletedSessions": "گفتگوهای حذف‌شده",
+      "previewTitle": "پیش‌نمایش موارد یتیم",
+      "important": "مهم",
+      "moreOrphans": "{count} مورد یتیم دیگر نمایش داده نشده است",
+      "scanTitle": "جستجوی موارد یتیم",
+      "scanDescription": "یافتن مواردی که گفتگوی آن‌ها دیگر وجود ندارد.",
+      "scanMeta": "فقط خواندن: چیزی تغییر نمی‌کند",
+      "scanNow": "اکنون جستجو کن",
+      "scanning": "در حال جستجو...",
+      "cleanupTitle": "حذف موارد یتیم",
+      "cleanupDescription": "برای حذف داده‌های گفتگوهای حذف‌شده درخواست تأیید می‌شود. موارد علامت‌خورده به‌عنوان مهم نگه داشته می‌شوند.",
+      "factsToClean": "موارد یتیم یافت‌شده: {count}",
+      "cleaning": "در حال ارسال درخواست...",
+      "cleanUp": "درخواست حذف",
+      "allActive": "همه {count} مورد فعال هستند — مورد یتیمی یافت نشد",
+      "confirmCleanup": "حذف {count} مورد یتیم از {sessions} گفتگو درخواست شود؟ تا زمانی که یک مدیر تأیید نکند چیزی حذف نمی‌شود.",
+      "foundOrphans": "{count} مورد یتیم در {sessions} گفتگو یافت شد",
+      "sessionLabel": "نشست: {id}..."
     },
     "treeNode": {
       "itemsCount": "Items count",
@@ -484,6 +507,24 @@
     },
     "chromaExplorer": {
       "subtitle": "مرور و جستجو در مجموعه‌های بردار"
+    },
+    "maintenanceProposal": {
+      "proposed": "برای تأیید ارسال شد. موارد پیشنهادی: {count}. تا زمانی که یک مدیر تأیید نکند چیزی حذف یا تغییر داده نمی‌شود.",
+      "waiting": "درخواستی برای این کار از قبل در انتظار تأیید است. موارد آن: {count}. چیزی تغییر نکرد.",
+      "nothing": "چیزی برای حذف وجود ندارد.",
+      "remaining": "موارد باقی‌مانده برای درخواست بعدی: {count}",
+      "differing": "مواردی که میان درخواست در انتظار و یافته‌های کنونی تفاوت دارند: {count}",
+      "differingContent": "موارد با عنوان یکسان اما محتوای متفاوت که نگه داشته می‌شوند: {count}",
+      "preserved": "موارد نگه‌داشته‌شده و دست‌نخورده: {count}",
+      "notChecked": "مواردی که بررسی آن‌ها ممکن نشد و نگه داشته می‌شوند: {count}",
+      "sentBack": "درخواستی برای این کار جهت بازنگری بازگردانده شده است. پیش از ثبت درخواست تازه باید تأیید یا رد شود، یا درخواست‌کننده آن را دوباره ارسال کند. موارد آن: {count}. چیزی تغییر نکرد."
+    },
+    "deduplication": {
+      "errorRemoveDuplicates": "درخواست حذف موارد تکراری ممکن نشد",
+      "errorRemoveOrphans": "درخواست حذف موارد یتیم ممکن نشد",
+      "errorScanDuplicates": "جستجوی موارد تکراری ناموفق بود",
+      "errorScanOrphans": "جستجوی موارد یتیم ناموفق بود",
+      "errorScanning": "جستجوی موارد تکراری و یتیم ممکن نشد"
     }
   },
   "workflow": {
@@ -1880,6 +1921,9 @@
       "title": "مدیریت",
       "subtitle": "ابزارهای پشتیبان برای مدیران",
       "ariaLabel": "بخش مدیریت"
+    },
+    "cleanup": {
+      "openApprovals": "باز کردن صفحه تأییدها"
     }
   },
   "components": {

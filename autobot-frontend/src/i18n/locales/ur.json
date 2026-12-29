@@ -391,7 +391,30 @@
     },
     "sessionOrphan": {
       "cleanupError": "Failed to clean up session orphans",
-      "scanError": "Failed to scan session orphans"
+      "scanError": "Failed to scan session orphans",
+      "title": "گفتگوؤں کے لاوارث اندراجات کی صفائی",
+      "description": "حذف شدہ گفتگوؤں سے رہ جانے والے حقائق تلاش کریں",
+      "factsChecked": "جانچے گئے حقائق",
+      "withSessionTracking": "کسی گفتگو سے منسلک",
+      "orphanedFacts": "لاوارث حقائق",
+      "deletedSessions": "حذف شدہ گفتگوئیں",
+      "previewTitle": "لاوارث حقائق کا پیش منظر",
+      "important": "اہم",
+      "moreOrphans": "مزید {count} لاوارث حقائق نہیں دکھائے گئے",
+      "scanTitle": "لاوارث اندراجات تلاش کریں",
+      "scanDescription": "ایسے حقائق تلاش کریں جن کی گفتگو اب موجود نہیں۔",
+      "scanMeta": "صرف پڑھا جاتا ہے: کچھ تبدیل نہیں ہوتا",
+      "scanNow": "ابھی تلاش کریں",
+      "scanning": "تلاش جاری ہے...",
+      "cleanupTitle": "لاوارث حقائق حذف کریں",
+      "cleanupDescription": "حذف شدہ گفتگوؤں کے حقائق حذف کرنے کے لیے منظوری طلب کی جاتی ہے۔ اہم نشان زد حقائق رکھے جاتے ہیں۔",
+      "factsToClean": "ملے ہوئے لاوارث حقائق: {count}",
+      "cleaning": "درخواست بھیجی جا رہی ہے...",
+      "cleanUp": "حذف کی درخواست",
+      "allActive": "تمام {count} حقائق فعال ہیں — کوئی لاوارث نہیں ملا",
+      "confirmCleanup": "{sessions} گفتگوؤں کے {count} لاوارث حقائق حذف کرنے کی درخواست کریں؟ جب تک کوئی منتظم منظوری نہ دے، کچھ حذف نہیں ہوگا۔",
+      "foundOrphans": "{sessions} گفتگوؤں میں {count} لاوارث حقائق ملے",
+      "sessionLabel": "سیشن: {id}..."
     },
     "treeNode": {
       "itemsCount": "Items count",
@@ -484,6 +507,24 @@
     },
     "chromaExplorer": {
       "subtitle": "ویکٹر مجموعوں کو براؤز اور تلاش کریں"
+    },
+    "maintenanceProposal": {
+      "proposed": "منظوری کے لیے بھیج دیا گیا۔ تجویز کردہ اندراجات: {count}۔ جب تک کوئی منتظم منظوری نہ دے، کچھ حذف یا تبدیل نہیں ہوگا۔",
+      "waiting": "اس کے لیے ایک درخواست پہلے ہی منظوری کی منتظر ہے۔ اس میں اندراجات: {count}۔ کچھ تبدیل نہیں ہوا۔",
+      "nothing": "حذف کرنے کے لیے کچھ نہیں۔",
+      "remaining": "بعد کی درخواست کے لیے چھوڑے گئے اندراجات: {count}",
+      "differing": "اندراجات جو منتظر درخواست اور موجودہ نتائج میں مختلف ہیں: {count}",
+      "differingContent": "ایک ہی عنوان مگر مختلف مواد والے اندراجات، جو رکھے جائیں گے: {count}",
+      "preserved": "رکھے گئے اور نہ چھیڑے گئے اندراجات: {count}",
+      "notChecked": "اندراجات جن کی جانچ نہ ہو سکی اور جو رکھے جائیں گے: {count}",
+      "sentBack": "اس کے لیے ایک درخواست نظرثانی کے لیے واپس بھیجی گئی تھی۔ نئی درخواست سے پہلے اسے منظور یا مسترد کیا جائے، یا درخواست دینے والا اسے دوبارہ جمع کرائے۔ اس میں اندراجات: {count}۔ کچھ تبدیل نہیں ہوا۔"
+    },
+    "deduplication": {
+      "errorRemoveDuplicates": "نقول حذف کرنے کی درخواست نہ ہو سکی",
+      "errorRemoveOrphans": "لاوارث اندراجات حذف کرنے کی درخواست نہ ہو سکی",
+      "errorScanDuplicates": "نقول کی تلاش ناکام ہوئی",
+      "errorScanOrphans": "لاوارث اندراجات کی تلاش ناکام ہوئی",
+      "errorScanning": "نقول اور لاوارث اندراجات کی تلاش نہ ہو سکی"
     }
   },
   "workflow": {
@@ -1879,6 +1920,9 @@
       "title": "انتظامیہ",
       "subtitle": "منتظمین کے لیے بیک آفس ٹولز",
       "ariaLabel": "انتظامیہ کا سیکشن"
+    },
+    "cleanup": {
+      "openApprovals": "منظوریوں کا صفحہ کھولیں"
     }
   },
   "components": {

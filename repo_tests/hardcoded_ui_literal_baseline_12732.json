@@ -389,15 +389,6 @@
   "e2fd6b38",
   "e831ea7a"
  ],
- "autobot-frontend/src/components/knowledge/DeduplicationManager.vue": [
-  "209021d1",
-  "22889243",
-  "8be5e181",
-  "8cc15918",
-  "bad770d6",
-  "d8b5c43f",
-  "e31fb3b3"
- ],
  "autobot-frontend/src/components/knowledge/GraphRAGQuery.vue": [
   "ca160449"
  ],
@@ -424,9 +415,6 @@
  ],
  "autobot-frontend/src/components/knowledge/MemoryOrphanManager.vue": [
   "bb6bcef3"
- ],
- "autobot-frontend/src/components/knowledge/SessionOrphanManager.vue": [
-  "b7260870"
  ],
  "autobot-frontend/src/components/knowledge/SystemKnowledgeManager.vue": [
   "0fcc85bb",

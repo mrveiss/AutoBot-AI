@@ -1505,10 +1505,9 @@
       "scanForIssues": "Meklēt problēmas",
       "cleaning": "Tīra...",
       "runCleanup": "Palaist tīrīšanu",
-      "confirmCleanup": "Vai tiešām vēlaties iztīrīt {count} problēmas?",
+      "confirmCleanup": "Vai pieprasīt {count} problēmu tīrīšanu? Nekas netiek mainīts, kamēr administrators to neapstiprina.",
       "foundIssues": "Atrastas {count} problēmas, kuras var iztīrīt",
       "noIssuesFound": "Problēmas nav atrastas — zināšanu bāze ir tīra!",
-      "cleanupSuccess": "Veiksmīgi iztīrītas {count} problēmas",
       "errorScan": "Neizdevās meklēt problēmas",
       "errorCleanup": "Neizdevās palaist tīrīšanu"
     },
@@ -2280,6 +2279,27 @@
     },
     "chromaExplorer": {
       "subtitle": "Pārlūkot un meklēt vektoru kolekcijas"
+    },
+    "maintenanceProposal": {
+      "proposed": "Nosūtīts apstiprināšanai. Piedāvātie ieraksti: {count}. Nekas netiek dzēsts vai mainīts, kamēr administrators to neapstiprina.",
+      "waiting": "Pieprasījums par to jau gaida apstiprinājumu. Ieraksti tajā: {count}. Nekas netika mainīts.",
+      "nothing": "Nav ko dzēst.",
+      "remaining": "Vēlākam pieprasījumam atstātie ieraksti: {count}",
+      "differing": "Ieraksti, ar kuriem gaidošais pieprasījums atšķiras no šobrīd atrastā: {count}",
+      "differingContent": "Ieraksti ar tādu pašu nosaukumu, bet citu saturu, kas tiek paturēti: {count}",
+      "preserved": "Paturētie un neaiztiktie ieraksti: {count}",
+      "notChecked": "Ieraksti, ko nevarēja pārbaudīt un kas tiek paturēti: {count}",
+      "sentBack": "Pieprasījums par to tika atgriezts pārstrādei. Pirms var izveidot jaunu, tas ir jāapstiprina vai jānoraida, vai arī tā iesniedzējam tas jāiesniedz atkārtoti. Ieraksti tajā: {count}. Nekas netika mainīts."
+    },
+    "deduplication": {
+      "errorRemoveDuplicates": "Neizdevās pieprasīt dublikātu dzēšanu",
+      "errorRemoveOrphans": "Neizdevās pieprasīt bāreņu ierakstu dzēšanu",
+      "errorScanDuplicates": "Neizdevās meklēt dublikātus",
+      "errorScanOrphans": "Neizdevās meklēt bāreņu ierakstus",
+      "errorScanning": "Neizdevās meklēt dublikātus un bāreņu ierakstus"
+    },
+    "sessionOrphan": {
+      "sessionLabel": "Sesija: {id}..."
     }
   },
   "workflow": {
@@ -4593,6 +4613,9 @@
       "title": "Administrēšana",
       "subtitle": "Aizkulišu rīki administratoriem",
       "ariaLabel": "Administrēšanas sadaļa"
+    },
+    "cleanup": {
+      "openApprovals": "Atvērt apstiprinājumu lapu"
     }
   },
   "components": {

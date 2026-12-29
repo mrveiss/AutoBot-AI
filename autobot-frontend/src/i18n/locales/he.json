@@ -391,7 +391,30 @@
     },
     "sessionOrphan": {
       "cleanupError": "Failed to clean up session orphans",
-      "scanError": "Failed to scan session orphans"
+      "scanError": "Failed to scan session orphans",
+      "title": "ניקוי רשומות יתומות משיחות",
+      "description": "איתור עובדות שנותרו משיחות שנמחקו",
+      "factsChecked": "עובדות שנבדקו",
+      "withSessionTracking": "מקושרות לשיחה",
+      "orphanedFacts": "עובדות יתומות",
+      "deletedSessions": "שיחות שנמחקו",
+      "previewTitle": "תצוגה מקדימה של עובדות יתומות",
+      "important": "חשוב",
+      "moreOrphans": "עוד {count} עובדות יתומות שאינן מוצגות",
+      "scanTitle": "סריקה לאיתור יתומות",
+      "scanDescription": "איתור עובדות שהשיחה שלהן כבר אינה קיימת.",
+      "scanMeta": "קריאה בלבד: לא מתבצע שינוי",
+      "scanNow": "סריקה כעת",
+      "scanning": "סורק...",
+      "cleanupTitle": "הסרת עובדות יתומות",
+      "cleanupDescription": "בקשת אישור להסרת העובדות של שיחות שנמחקו. עובדות שסומנו כחשובות נשמרות.",
+      "factsToClean": "עובדות יתומות שנמצאו: {count}",
+      "cleaning": "הבקשה נשלחת...",
+      "cleanUp": "בקשת הסרה",
+      "allActive": "כל {count} העובדות פעילות — לא נמצאו יתומות",
+      "confirmCleanup": "לבקש הסרה של {count} עובדות יתומות מתוך {sessions} שיחות? שום דבר לא יוסר עד שמנהל מערכת יאשר.",
+      "foundOrphans": "נמצאו {count} עובדות יתומות ב-{sessions} שיחות",
+      "sessionLabel": "שיחה: {id}..."
     },
     "treeNode": {
       "itemsCount": "Items count",
@@ -484,6 +507,24 @@
     },
     "chromaExplorer": {
       "subtitle": "עיון וחיפוש באוספי וקטורים"
+    },
+    "maintenanceProposal": {
+      "proposed": "נשלח לאישור. רשומות שהוצעו: {count}. שום דבר לא יוסר או ישתנה עד שמנהל מערכת יאשר.",
+      "waiting": "בקשה בעניין זה כבר ממתינה לאישור. רשומות בה: {count}. לא בוצע שינוי.",
+      "nothing": "אין מה להסיר.",
+      "remaining": "רשומות שנותרו לבקשה מאוחרת יותר: {count}",
+      "differing": "רשומות שונות בין הבקשה הממתינה לבין מה שנמצא כעת: {count}",
+      "differingContent": "רשומות עם אותה כותרת אך תוכן שונה, שנשמרות: {count}",
+      "preserved": "רשומות שנשמרו ולא שונו: {count}",
+      "notChecked": "רשומות שלא ניתן היה לבדוק ונשמרות: {count}",
+      "sentBack": "בקשה בעניין זה הוחזרה לתיקון. יש לאשר או לדחות אותה, או שמי שביקש אותה יגיש אותה מחדש, לפני שאפשר ליצור בקשה חדשה. רשומות בה: {count}. לא בוצע שינוי."
+    },
+    "deduplication": {
+      "errorRemoveDuplicates": "לא ניתן היה לבקש הסרת כפילויות",
+      "errorRemoveOrphans": "לא ניתן היה לבקש הסרת רשומות יתומות",
+      "errorScanDuplicates": "חיפוש כפילויות נכשל",
+      "errorScanOrphans": "חיפוש רשומות יתומות נכשל",
+      "errorScanning": "לא ניתן היה לחפש כפילויות ורשומות יתומות"
     }
   },
   "workflow": {
@@ -1879,6 +1920,9 @@
       "title": "ניהול",
       "subtitle": "כלי ניהול לממשק האחורי עבור מנהלים",
       "ariaLabel": "אזור הניהול"
+    },
+    "cleanup": {
+      "openApprovals": "פתיחת דף האישורים"
     }
   },
   "components": {

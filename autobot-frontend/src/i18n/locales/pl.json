@@ -1501,10 +1501,9 @@
       "scanForIssues": "Skanuj problemy",
       "cleaning": "Czyszczenie...",
       "runCleanup": "Uruchom czyszczenie",
-      "confirmCleanup": "Czy na pewno chcesz wyczyścić {count} problemów?",
+      "confirmCleanup": "Wnioskować o oczyszczenie {count} problemów? Nic nie zostanie zmienione, dopóki administrator tego nie zatwierdzi.",
       "foundIssues": "Znaleziono {count} problemów do wyczyszczenia",
       "noIssuesFound": "Nie znaleziono problemów — baza wiedzy jest czysta!",
-      "cleanupSuccess": "Pomyślnie wyczyszczono {count} problemów",
       "errorScan": "Nie udało się przeskanować problemów",
       "errorCleanup": "Nie udało się uruchomić czyszczenia"
     },
@@ -1520,19 +1519,24 @@
       "copies": "kopie",
       "toRemove": "({count} do usunięcia)",
       "keeping": "Zachowywanie: {id}...",
-      "removingDuplicates": "Usuwanie duplikatów...",
-      "removeAllDuplicates": "Usuń wszystkie duplikaty",
+      "removingDuplicates": "Wysyłanie wniosku...",
+      "removeAllDuplicates": "Wnioskuj o usunięcie duplikatów",
       "noDuplicatesFound": "Nie znaleziono duplikatów!",
       "orphanedDocuments": "Osierocone dokumenty",
       "orphans": "sieroty",
       "factsChecked": "Sprawdzonych faktów:",
       "orphanedFacts": "Osierocone fakty:",
-      "removingOrphans": "Usuwanie sierot...",
-      "removeAllOrphans": "Usuń wszystkie sieroty",
+      "removingOrphans": "Wysyłanie wniosku...",
+      "removeAllOrphans": "Wnioskuj o usunięcie osieroconych",
       "noOrphansFound": "Nie znaleziono osieroconych dokumentów!",
       "initialStateMessage": "Kliknij \"Skanuj problemy\", aby sprawdzić duplikaty i osierocone dokumenty w bazie wiedzy.",
-      "confirmRemoveDuplicates": "Czy na pewno chcesz usunąć {count} zduplikowanych dokumentów?\n\nZachowana zostanie najstarsza wersja każdego dokumentu, a nowsze kopie zostaną usunięte.",
-      "confirmRemoveOrphans": "Czy na pewno chcesz usunąć {count} osieroconych dokumentów?\n\nSą to dokumenty, których pliki źródłowe już nie istnieją."
+      "confirmRemoveDuplicates": "Wnioskować o usunięcie {count} zduplikowanych dokumentów?\n\nNajstarsza wersja każdego dokumentu zostaje zachowana. Nic nie zostanie usunięte, dopóki administrator tego nie zatwierdzi.",
+      "confirmRemoveOrphans": "Wnioskować o usunięcie {count} osieroconych dokumentów?\n\nSą to dokumenty, których pliki źródłowe już nie istnieją. Nic nie zostanie usunięte, dopóki administrator tego nie zatwierdzi.",
+      "errorRemoveDuplicates": "Nie udało się zawnioskować o usunięcie duplikatów",
+      "errorRemoveOrphans": "Nie udało się zawnioskować o usunięcie osieroconych wpisów",
+      "errorScanDuplicates": "Nie udało się wyszukać duplikatów",
+      "errorScanOrphans": "Nie udało się wyszukać osieroconych wpisów",
+      "errorScanning": "Nie udało się wyszukać duplikatów i osieroconych wpisów"
     },
     "changeFeed": {
       "title": "Zmiany w dokumentach",
@@ -2303,6 +2307,20 @@
     },
     "chromaExplorer": {
       "subtitle": "Przeglądaj i przeszukuj kolekcje wektorów"
+    },
+    "maintenanceProposal": {
+      "proposed": "Wysłano do zatwierdzenia. Proponowane wpisy: {count}. Nic nie zostanie usunięte ani zmienione, dopóki administrator tego nie zatwierdzi.",
+      "waiting": "Wniosek w tej sprawie już czeka na zatwierdzenie. Wpisy w nim: {count}. Nic nie zmieniono.",
+      "nothing": "Nie ma nic do usunięcia.",
+      "remaining": "Wpisy pozostawione na późniejszy wniosek: {count}",
+      "differing": "Wpisy różniące się między oczekującym wnioskiem a tym, co znaleziono teraz: {count}",
+      "differingContent": "Wpisy o tym samym tytule, lecz innej treści, które zostają zachowane: {count}",
+      "preserved": "Wpisy zachowane i nienaruszone: {count}",
+      "notChecked": "Wpisy, których nie udało się sprawdzić i które zostają zachowane: {count}",
+      "sentBack": "Wniosek w tej sprawie odesłano do poprawy. Zanim będzie można złożyć nowy, trzeba go zatwierdzić lub odrzucić albo wnioskodawca musi złożyć go ponownie. Wpisy w nim: {count}. Nic nie zmieniono."
+    },
+    "sessionOrphan": {
+      "sessionLabel": "Sesja: {id}..."
     }
   },
   "workflow": {
@@ -4583,6 +4601,9 @@
       "title": "Administracja",
       "subtitle": "Narzędzia zaplecza dla administratorów",
       "ariaLabel": "Sekcja administracji"
+    },
+    "cleanup": {
+      "openApprovals": "Otwórz stronę zatwierdzeń"
     }
   },
   "components": {

@@ -2296,10 +2296,9 @@
       "scanForIssues": "Nach Problemen suchen",
       "cleaning": "Wird bereinigt...",
       "runCleanup": "Bereinigung starten",
-      "confirmCleanup": "Möchten Sie wirklich {count} Probleme bereinigen?",
+      "confirmCleanup": "Bereinigung von {count} Problemen anfordern? Nichts wird geändert, bis ein Administrator zustimmt.",
       "foundIssues": "{count} Probleme gefunden, die bereinigt werden können",
       "noIssuesFound": "Keine Probleme gefunden – Wissensdatenbank ist sauber!",
-      "cleanupSuccess": "{count} Probleme erfolgreich bereinigt",
       "errorScan": "Suche nach Problemen fehlgeschlagen",
       "errorCleanup": "Bereinigung fehlgeschlagen"
     },
@@ -2315,19 +2314,24 @@
       "copies": "Kopien",
       "toRemove": "({count} zu entfernen)",
       "keeping": "Beibehalten: {id}...",
-      "removingDuplicates": "Duplikate werden entfernt...",
-      "removeAllDuplicates": "Alle Duplikate entfernen",
+      "removingDuplicates": "Anfrage wird gesendet...",
+      "removeAllDuplicates": "Entfernung der Duplikate anfordern",
       "noDuplicatesFound": "Keine Duplikate gefunden!",
       "orphanedDocuments": "Verwaiste Dokumente",
       "orphans": "Waisen",
       "factsChecked": "Fakten geprüft:",
       "orphanedFacts": "Verwaiste Fakten:",
-      "removingOrphans": "Waisen werden entfernt...",
-      "removeAllOrphans": "Alle Waisen entfernen",
+      "removingOrphans": "Anfrage wird gesendet...",
+      "removeAllOrphans": "Entfernung der Waisen anfordern",
       "noOrphansFound": "Keine verwaisten Dokumente gefunden!",
       "initialStateMessage": "Klicken Sie auf \"Nach Problemen suchen\", um doppelte und verwaiste Dokumente in Ihrer Wissensdatenbank zu finden.",
-      "confirmRemoveDuplicates": "Möchten Sie wirklich {count} doppelte Dokumente entfernen?\n\nDies behält die älteste Version jedes Dokuments und entfernt neuere Kopien.",
-      "confirmRemoveOrphans": "Möchten Sie wirklich {count} verwaiste Dokumente entfernen?\n\nDies sind Dokumente, deren Quelldateien nicht mehr existieren."
+      "confirmRemoveDuplicates": "Entfernung von {count} doppelten Dokumenten anfordern?\n\nDie älteste Version jedes Dokuments bleibt erhalten. Nichts wird entfernt, bis ein Administrator zustimmt.",
+      "confirmRemoveOrphans": "Entfernung von {count} verwaisten Dokumenten anfordern?\n\nDies sind Dokumente, deren Quelldateien nicht mehr existieren. Nichts wird entfernt, bis ein Administrator zustimmt.",
+      "errorRemoveDuplicates": "Die Entfernung der Duplikate konnte nicht angefordert werden",
+      "errorRemoveOrphans": "Die Entfernung der verwaisten Einträge konnte nicht angefordert werden",
+      "errorScanDuplicates": "Suche nach Duplikaten fehlgeschlagen",
+      "errorScanOrphans": "Suche nach verwaisten Einträgen fehlgeschlagen",
+      "errorScanning": "Duplikate und verwaiste Einträge konnten nicht gesucht werden"
     },
     "changeFeed": {
       "title": "Dokumentenänderungen",
@@ -3166,6 +3170,20 @@
     },
     "chromaExplorer": {
       "subtitle": "Vektorsammlungen durchsuchen und erkunden"
+    },
+    "maintenanceProposal": {
+      "proposed": "Zur Genehmigung gesendet. Vorgeschlagene Einträge: {count}. Nichts wird entfernt oder geändert, bis ein Administrator zustimmt.",
+      "waiting": "Eine Anfrage dafür wartet bereits auf Genehmigung. Einträge darin: {count}. Es wurde nichts geändert.",
+      "nothing": "Nichts zu entfernen.",
+      "remaining": "Einträge für eine spätere Anfrage: {count}",
+      "differing": "Einträge, bei denen sich die wartende Anfrage vom aktuellen Fund unterscheidet: {count}",
+      "differingContent": "Einträge mit gleichem Titel, aber anderem Inhalt, die behalten werden: {count}",
+      "preserved": "Behaltene und unberührte Einträge: {count}",
+      "notChecked": "Einträge, die nicht geprüft werden konnten und behalten werden: {count}",
+      "sentBack": "Eine Anfrage dafür wurde zur Überarbeitung zurückgeschickt. Sie muss genehmigt oder abgelehnt oder vom Antragsteller erneut eingereicht werden, bevor eine neue gestellt werden kann. Einträge darin: {count}. Es wurde nichts geändert."
+    },
+    "sessionOrphan": {
+      "sessionLabel": "Sitzung: {id}..."
     }
   },
   "workflow": {
@@ -5747,6 +5765,9 @@
       "title": "Verwaltung",
       "subtitle": "Back-Office-Werkzeuge für Administratoren",
       "ariaLabel": "Bereich Administration"
+    },
+    "cleanup": {
+      "openApprovals": "Genehmigungsseite öffnen"
     }
   },
   "components": {

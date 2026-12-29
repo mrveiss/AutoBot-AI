@@ -32,16 +32,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseAlert, BaseButton, BaseCard, BaseInput, isHttpError } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
-import { useLlcCompanyStore } from '@/stores/useLlcCompanyStore'
+import { useApprovalsLink } from '@/composables/useApprovalsLink'
 import { useOwnerlessChatSessionsApi } from '@/composables/useOwnerlessChatSessionsApi'
 
 const { t } = useI18n()
 const logger = createLogger('OwnerlessSessionsPanel')
-const llcStore = useLlcCompanyStore()
 const { report, loadFailed, load, propose: submit } = useOwnerlessChatSessionsApi()
 
 const owner = ref('')
@@ -49,12 +48,7 @@ const busy = ref(false)
 const error = ref('')
 const proposed = reactive(new Set<string>())
 
-// The approvals inbox is company-scoped: go to the selected company's, else the company picker.
-const approvalsLink = computed(() =>
-  llcStore.selectedCompanyId
-    ? { name: 'llc-approvals', params: { companyId: llcStore.selectedCompanyId } }
-    : { name: 'llc-company-select' },
-)
+const approvalsLink = useApprovalsLink()
 
 // Known refusals map to localised text; the server's own wording (English) is never shown.
 function errorKey(err: unknown): string {

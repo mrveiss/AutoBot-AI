@@ -19,6 +19,7 @@ import { ref, readonly, type Ref } from 'vue'
 import apiClient from '@/utils/ApiClient'
 import { getApiBase } from '@/config/ssot-config'
 import { useLoadingState } from '@/composables/useLoadingState'
+import { readMaintenanceReply, type MaintenanceOutcome } from '@/utils/maintenanceProposal'
 
 // ==================== Types ====================
 
@@ -39,6 +40,7 @@ export interface DuplicateStats {
   total_duplicates: number
   duplicate_groups_found: number
   duplicates: DuplicateGroup[]
+  differing_content_count?: number
   status?: string
   [key: string]: unknown
 }
@@ -55,14 +57,8 @@ export interface OrphanStats {
   total_facts_checked: number
   orphaned_count: number
   orphaned_facts: OrphanedFact[]
+  not_checked_count?: number
   status?: string
-  [key: string]: unknown
-}
-
-interface DeduplicateActionResponse {
-  status: string
-  deleted_count?: number
-  message?: string
   [key: string]: unknown
 }
 
@@ -75,8 +71,8 @@ export interface UseKnowledgeDeduplicationReturn {
   isCleaning: Readonly<Ref<boolean>>
   scanDuplicates: () => Promise<DuplicateStats>
   scanOrphans: () => Promise<OrphanStats>
-  cleanupDuplicates: () => Promise<DeduplicateActionResponse>
-  cleanupOrphans: () => Promise<DeduplicateActionResponse>
+  cleanupDuplicates: () => Promise<MaintenanceOutcome>
+  cleanupOrphans: () => Promise<MaintenanceOutcome>
 }
 
 const DEFAULT_DUPLICATE_STATS: DuplicateStats = {
@@ -119,19 +115,19 @@ export function useKnowledgeDeduplication(): UseKnowledgeDeduplicationReturn {
       return data
     })
 
-  // Pattern B: POST mutation — actual deduplication
-  const cleanupDuplicates = (): Promise<DeduplicateActionResponse> =>
-    cleanState.wrap(() =>
-      apiClient.post<DeduplicateActionResponse>(
-        `${getApiBase()}/knowledge-maintenance/deduplicate?dry_run=false`,
+  // Ask for approval to remove the duplicates (#21383)
+  const cleanupDuplicates = (): Promise<MaintenanceOutcome> =>
+    cleanState.wrap(async () =>
+      readMaintenanceReply(
+        await apiClient.call('post', '/api/knowledge-maintenance/deduplicate', { query: { dry_run: false } }),
       ),
     )
 
-  // Pattern B: DELETE mutation — remove orphaned facts
-  const cleanupOrphans = (): Promise<DeduplicateActionResponse> =>
-    cleanState.wrap(() =>
-      apiClient.delete<DeduplicateActionResponse>(
-        `${getApiBase()}/knowledge-maintenance/orphans?dry_run=false`,
+  // Ask for approval to remove the orphaned facts (#21383)
+  const cleanupOrphans = (): Promise<MaintenanceOutcome> =>
+    cleanState.wrap(async () =>
+      readMaintenanceReply(
+        await apiClient.call('delete', '/api/knowledge-maintenance/orphans', { query: { dry_run: false } }),
       ),
     )
 

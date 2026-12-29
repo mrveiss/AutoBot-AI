@@ -59,6 +59,7 @@
           {{ $t('knowledge.stats.optimizeDb') }}
         </button>
       </div>
+      <MaintenanceProposalNotice v-if="proposal" :outcome="proposal" class="mt-4" />
     </div>
 
     <!-- Issue #11555: Danger zone — clear-all moved from KnowledgeAdvanced -->
@@ -108,6 +109,8 @@ import { getApiBase } from '@/config/ssot-config'
 import DeduplicationManager from '@/components/knowledge/DeduplicationManager.vue'
 import SessionOrphanManager from '@/components/knowledge/SessionOrphanManager.vue'
 import CleanupStatistics from '@/components/knowledge/CleanupStatistics.vue'
+import MaintenanceProposalNotice from '@/components/knowledge/MaintenanceProposalNotice.vue'
+import type { MaintenanceOutcome } from '@/utils/maintenanceProposal'
 import BackupManager from '@/components/knowledge/BackupManager.vue'
 import SystemKnowledgeManager from '@/components/knowledge/SystemKnowledgeManager.vue'
 import EmbeddingSwitchManager from '@/components/knowledge/EmbeddingSwitchManager.vue'
@@ -132,7 +135,7 @@ const store = useKnowledgeStore()
 const userStore = useUserStore()
 
 interface KnowledgeController {
-  cleanupKnowledgeBase: () => Promise<void>
+  cleanupKnowledgeBase: () => Promise<MaintenanceOutcome | null>
   reindexKnowledgeBase: () => Promise<void>
   refreshStats: () => Promise<void>
 }
@@ -144,13 +147,14 @@ try {
 } catch (error) {
   logger.error('Failed to initialize knowledge controller:', error)
   controller = {
-    cleanupKnowledgeBase: async () => { logger.warn('Controller not available') },
+    cleanupKnowledgeBase: async () => { logger.warn('Controller not available'); return null },
     reindexKnowledgeBase: async () => { logger.warn('Controller not available') },
     refreshStats: async () => { logger.warn('Controller not available') }
   }
 }
 
 const isOptimizing = ref(false)
+const proposal = ref<MaintenanceOutcome | null>(null)
 // Issue #11555: clear-all danger zone state
 const isClearing = ref(false)
 
@@ -175,9 +179,10 @@ const optimizeKnowledge = async () => {
   }
 
   isOptimizing.value = true
+  proposal.value = null
   try {
     if (controller && typeof controller.cleanupKnowledgeBase === 'function') {
-      await controller.cleanupKnowledgeBase()
+      proposal.value = await controller.cleanupKnowledgeBase()
     } else {
       logger.warn('Controller cleanupKnowledgeBase method not available')
     }

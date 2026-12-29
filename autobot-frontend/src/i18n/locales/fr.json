@@ -1800,10 +1800,9 @@
       "scanForIssues": "Rechercher des problèmes",
       "cleaning": "Nettoyage en cours...",
       "runCleanup": "Lancer le nettoyage",
-      "confirmCleanup": "Êtes-vous sûr de vouloir nettoyer {count} problèmes ?",
+      "confirmCleanup": "Demander le nettoyage de {count} problèmes ? Rien n'est modifié tant qu'un administrateur ne l'a pas approuvé.",
       "foundIssues": "{count} problèmes trouvés pouvant être nettoyés",
       "noIssuesFound": "Aucun problème trouvé — la base de connaissances est propre !",
-      "cleanupSuccess": "{count} problèmes nettoyés avec succès",
       "errorScan": "Échec de l'analyse des problèmes",
       "errorCleanup": "Échec du nettoyage"
     },
@@ -1818,19 +1817,24 @@
       "totalDuplicates": "Total des doublons :",
       "toRemove": "({count} à supprimer)",
       "keeping": "Conservation : {id}...",
-      "removingDuplicates": "Suppression des doublons...",
-      "removeAllDuplicates": "Supprimer tous les doublons",
+      "removingDuplicates": "Envoi de la demande...",
+      "removeAllDuplicates": "Demander la suppression des doublons",
       "noDuplicatesFound": "Aucun doublon trouvé !",
       "orphanedDocuments": "Documents orphelins",
       "orphans": "orphelins",
       "factsChecked": "Faits vérifiés :",
       "orphanedFacts": "Faits orphelins :",
-      "removingOrphans": "Suppression des orphelins...",
-      "removeAllOrphans": "Supprimer tous les orphelins",
+      "removingOrphans": "Envoi de la demande...",
+      "removeAllOrphans": "Demander la suppression des orphelins",
       "noOrphansFound": "Aucun document orphelin trouvé !",
       "initialStateMessage": "Cliquez sur \"Rechercher des problèmes\" pour vérifier les documents en double et orphelins dans votre base de connaissances.",
-      "confirmRemoveDuplicates": "Êtes-vous sûr de vouloir supprimer {count} documents en double ?\n\nLa version la plus ancienne de chaque document sera conservée et les copies plus récentes seront supprimées.",
-      "confirmRemoveOrphans": "Êtes-vous sûr de vouloir supprimer {count} documents orphelins ?\n\nCe sont des documents dont les fichiers source n'existent plus."
+      "confirmRemoveDuplicates": "Demander la suppression de {count} documents en double ?\n\nLa version la plus ancienne de chaque document est conservée. Rien n'est supprimé tant qu'un administrateur ne l'a pas approuvé.",
+      "confirmRemoveOrphans": "Demander la suppression de {count} documents orphelins ?\n\nCe sont des documents dont les fichiers source n'existent plus. Rien n'est supprimé tant qu'un administrateur ne l'a pas approuvé.",
+      "errorRemoveDuplicates": "Impossible de demander la suppression des doublons",
+      "errorRemoveOrphans": "Impossible de demander la suppression des orphelins",
+      "errorScanDuplicates": "Échec de la recherche des doublons",
+      "errorScanOrphans": "Échec de la recherche des orphelins",
+      "errorScanning": "Impossible de rechercher les doublons et les orphelins"
     },
     "changeFeed": {
       "title": "Modifications des documents",
@@ -2657,6 +2661,20 @@
     },
     "chromaExplorer": {
       "subtitle": "Parcourir et rechercher des collections de vecteurs"
+    },
+    "maintenanceProposal": {
+      "proposed": "Envoyé pour approbation. Entrées proposées : {count}. Rien n'est supprimé ni modifié tant qu'un administrateur ne l'a pas approuvé.",
+      "waiting": "Une demande à ce sujet attend déjà une approbation. Entrées concernées : {count}. Rien n'a été modifié.",
+      "nothing": "Rien à supprimer.",
+      "remaining": "Entrées laissées pour une demande ultérieure : {count}",
+      "differing": "Entrées qui diffèrent entre la demande en attente et ce qui est trouvé maintenant : {count}",
+      "differingContent": "Entrées de même titre mais de contenu différent, qui sont conservées : {count}",
+      "preserved": "Entrées conservées sans modification : {count}",
+      "notChecked": "Entrées qui n'ont pas pu être vérifiées et sont conservées : {count}",
+      "sentBack": "Une demande à ce sujet a été renvoyée pour révision. Elle doit être approuvée ou rejetée, ou soumise à nouveau par son auteur, avant qu'une autre puisse être créée. Entrées concernées : {count}. Rien n'a été modifié."
+    },
+    "sessionOrphan": {
+      "sessionLabel": "Session : {id}..."
     }
   },
   "workflow": {
@@ -5246,6 +5264,9 @@
       "title": "Espace d'administration",
       "subtitle": "Outils d'administration pour les administrateurs",
       "ariaLabel": "Section d'administration"
+    },
+    "cleanup": {
+      "openApprovals": "Ouvrir la page des approbations"
     }
   },
   "components": {

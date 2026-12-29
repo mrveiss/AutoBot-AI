@@ -8,23 +8,23 @@
  *
  * Encapsulates all HTTP calls for CleanupStatistics:
  *   - scanForIssues  — POST /knowledge-maintenance/cleanup (dry_run=true)
- *   - runCleanup     — POST /knowledge-maintenance/cleanup (dry_run=false)
+ *   - runCleanup     — POST /knowledge-maintenance/cleanup (dry_run=false): asks for approval (#21383)
  *
  * Extracted from CleanupStatistics.vue (#6051).
  */
 
 import { ref, readonly, type Ref } from 'vue'
-import apiClient from '@/utils/ApiClient'
-import { getApiBase } from '@/config/ssot-config'
+import {
+  postKnowledgeCleanup,
+  requestKnowledgeCleanup,
+  type CleanupOptions,
+  type MaintenanceOutcome,
+} from '@/utils/maintenanceProposal'
 import { useLoadingState } from '@/composables/useLoadingState'
 
 // ==================== Types ====================
 
-export interface CleanupOptions {
-  removeEmpty: boolean
-  removeOrphanedTags: boolean
-  fixMetadata: boolean
-}
+export type { CleanupOptions }
 
 export interface IssuesFound {
   empty_facts: number
@@ -37,17 +37,6 @@ export interface ScanResult {
   issues_found: IssuesFound
 }
 
-export interface CleanupResult {
-  success?: boolean
-  message?: string
-  fixes_applied?: {
-    empty_removed?: number
-    tags_cleaned?: number
-    metadata_fixed?: number
-  }
-  [key: string]: unknown
-}
-
 // ==================== Composable ====================
 
 export interface UseKnowledgeCleanupStatsReturn {
@@ -55,7 +44,7 @@ export interface UseKnowledgeCleanupStatsReturn {
   isScanning: Readonly<Ref<boolean>>
   isCleaning: Readonly<Ref<boolean>>
   scanForIssues: (options: CleanupOptions) => Promise<ScanResult>
-  runCleanup: (options: CleanupOptions) => Promise<CleanupResult>
+  runCleanup: (options: CleanupOptions) => Promise<MaintenanceOutcome>
 }
 
 export function useKnowledgeCleanupStats(): UseKnowledgeCleanupStatsReturn {
@@ -67,15 +56,13 @@ export function useKnowledgeCleanupStats(): UseKnowledgeCleanupStatsReturn {
   // Pattern B: POST mutation — dry-run scan for issues
   const scanForIssues = (options: CleanupOptions): Promise<ScanResult> =>
     scanState.wrap(async () => {
-      const data = await apiClient.post<CleanupResult>(`${getApiBase()}/knowledge-maintenance/cleanup`, {
-        remove_empty: options.removeEmpty,
-        remove_orphaned_tags: options.removeOrphanedTags,
-        fix_metadata: options.fixMetadata,
-        dry_run: true,
-      })
+      const data = await postKnowledgeCleanup(options, true)
+      // A scan that failed answers 200 with `status: error`; it must not read as "no issues".
+      if (data.status === 'error') throw new Error(data.message ?? '')
+      const found: unknown = data.issues_found
       const result: ScanResult = {
         dry_run: true,
-        issues_found: (data.issues_found as IssuesFound) ?? {
+        issues_found: (found as IssuesFound | null | undefined) ?? {
           empty_facts: 0,
           orphaned_tags: 0,
           malformed_metadata: 0,
@@ -85,18 +72,9 @@ export function useKnowledgeCleanupStats(): UseKnowledgeCleanupStatsReturn {
       return result
     })
 
-  // Pattern B: POST mutation — actual cleanup
-  const runCleanup = (options: CleanupOptions): Promise<CleanupResult> =>
-    cleanState.wrap(async () => {
-      const data = await apiClient.post<CleanupResult>(`${getApiBase()}/knowledge-maintenance/cleanup`, {
-        remove_empty: options.removeEmpty,
-        remove_orphaned_tags: options.removeOrphanedTags,
-        fix_metadata: options.fixMetadata,
-        dry_run: false,
-      })
-      scanResult.value = null
-      return data
-    })
+  // Ask for approval; nothing changes until a person approves it (#21383), so the scan stays as it is
+  const runCleanup = (options: CleanupOptions): Promise<MaintenanceOutcome> =>
+    cleanState.wrap(() => requestKnowledgeCleanup(options))
 
   return {
     scanResult: readonly(scanResult) as Readonly<Ref<ScanResult | null>>,

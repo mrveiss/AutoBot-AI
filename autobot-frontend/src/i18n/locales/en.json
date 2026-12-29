@@ -3354,10 +3354,9 @@
       "scanForIssues": "Scan for Issues",
       "cleaning": "Cleaning...",
       "runCleanup": "Run Cleanup",
-      "confirmCleanup": "Are you sure you want to clean up {count} issues?",
+      "confirmCleanup": "Request cleanup of {count} issues? Nothing is changed until an administrator approves it.",
       "foundIssues": "Found {count} issues that can be cleaned up",
       "noIssuesFound": "No issues found - knowledge base is clean!",
-      "cleanupSuccess": "Successfully cleaned up {count} issues",
       "errorScan": "Failed to scan for issues",
       "errorCleanup": "Failed to run cleanup"
     },
@@ -3373,19 +3372,24 @@
       "copies": "copies",
       "toRemove": "({count} to remove)",
       "keeping": "Keeping: {id}...",
-      "removingDuplicates": "Removing Duplicates...",
-      "removeAllDuplicates": "Remove All Duplicates",
+      "removingDuplicates": "Sending request...",
+      "removeAllDuplicates": "Request Removal of Duplicates",
       "noDuplicatesFound": "No duplicates found!",
       "orphanedDocuments": "Orphaned Documents",
       "orphans": "orphans",
       "factsChecked": "Facts Checked:",
       "orphanedFacts": "Orphaned Facts:",
-      "removingOrphans": "Removing Orphans...",
-      "removeAllOrphans": "Remove All Orphans",
+      "removingOrphans": "Sending request...",
+      "removeAllOrphans": "Request Removal of Orphans",
       "noOrphansFound": "No orphaned documents found!",
       "initialStateMessage": "Click \"Scan for Issues\" to check for duplicate and orphaned documents in your knowledge base.",
-      "confirmRemoveDuplicates": "Are you sure you want to remove {count} duplicate documents?\n\nThis will keep the oldest version of each document and remove newer copies.",
-      "confirmRemoveOrphans": "Are you sure you want to remove {count} orphaned documents?\n\nThese are documents whose source files no longer exist."
+      "confirmRemoveDuplicates": "Request removal of {count} duplicate documents?\n\nThe oldest version of each document is kept. Nothing is removed until an administrator approves it.",
+      "confirmRemoveOrphans": "Request removal of {count} orphaned documents?\n\nThese are documents whose source files no longer exist. Nothing is removed until an administrator approves it.",
+      "errorRemoveDuplicates": "Could not request removal of duplicates",
+      "errorRemoveOrphans": "Could not request removal of orphans",
+      "errorScanDuplicates": "Failed to scan for duplicates",
+      "errorScanOrphans": "Failed to scan for orphans",
+      "errorScanning": "Could not scan for duplicates and orphans"
     },
     "changeFeed": {
       "title": "Document Changes",
@@ -4297,7 +4301,7 @@
       "vectorIndexHealth": "Vector index health",
       "vectorNotGenerated": "Vector not generated",
       "vectorizedForRag": "Vectorized for rag",
-      "confirmOptimize": "This will optimize the database. Continue?"
+      "confirmOptimize": "This asks for approval to clean up the knowledge base (nothing is removed until an administrator approves it), then rebuilds the index. Continue?"
     },
     "summaries": {
       "search": {
@@ -4610,32 +4614,31 @@
       "system": "System"
     },
     "sessionOrphan": {
-      "cleanUp": "Clean up",
-      "cleaning": "Cleaning",
-      "cleanupDescription": "Cleanup description",
-      "cleanupTitle": "Cleanup title",
-      "deletedSessions": "Deleted sessions",
-      "description": "Description",
+      "cleanUp": "Request removal",
+      "cleaning": "Sending request...",
+      "cleanupDescription": "Ask for approval to remove the facts of deleted chats. Facts marked important are kept.",
+      "cleanupTitle": "Remove orphaned facts",
+      "deletedSessions": "Deleted chats",
+      "description": "Find facts left behind by deleted chats",
       "factsChecked": "Facts checked",
-      "factsToClean": "Facts to clean",
+      "factsToClean": "Orphaned facts found: {count}",
       "important": "Important",
-      "moreOrphans": "More orphans",
+      "moreOrphans": "{count} more orphaned facts not shown",
       "orphanedFacts": "Orphaned facts",
-      "previewTitle": "Preview title",
-      "scanDescription": "Scan description",
-      "scanMeta": "Scan meta",
+      "previewTitle": "Orphaned facts preview",
+      "scanDescription": "Look for facts whose chat no longer exists.",
+      "scanMeta": "Read only: nothing is changed",
       "scanNow": "Scan now",
-      "scanTitle": "Scan title",
-      "scanning": "Scanning",
-      "title": "Title",
-      "withSessionTracking": "With session tracking",
+      "scanTitle": "Scan for orphans",
+      "scanning": "Scanning...",
+      "title": "Session Orphan Cleanup",
+      "withSessionTracking": "Linked to a chat",
       "allActive": "All {count} facts are active — no orphans found",
-      "confirmCleanup": "Delete {count} orphaned facts across {sessions} session(s)? This cannot be undone.",
-      "deleteSuccess": "Removed {count} orphaned fact(s){preserved}",
+      "confirmCleanup": "Request removal of {count} orphaned facts across {sessions} session(s)? Nothing is removed until an administrator approves it.",
       "foundOrphans": "Found {count} orphaned facts across {sessions} session(s)",
-      "preservedSuffix": "; {count} preserved",
       "cleanupError": "Cleanup failed",
-      "scanError": "Scan failed"
+      "scanError": "Scan failed",
+      "sessionLabel": "Session: {id}..."
     },
     "share": {
       "admin": "Admin",
@@ -4959,6 +4962,17 @@
         "accessibleScopes": "Failed to get accessible scopes",
         "search": "Search failed"
       }
+    },
+    "maintenanceProposal": {
+      "proposed": "Sent for approval. Entries proposed: {count}. Nothing is removed or changed until an administrator approves it.",
+      "waiting": "A request for this is already waiting for approval. Entries in it: {count}. Nothing was changed.",
+      "nothing": "Nothing to remove.",
+      "remaining": "Entries left for a later request: {count}",
+      "differing": "Entries that differ between the waiting request and what is found now: {count}",
+      "differingContent": "Entries with the same title but different content, which are kept: {count}",
+      "preserved": "Entries kept and left alone: {count}",
+      "notChecked": "Entries that could not be checked and are kept: {count}",
+      "sentBack": "A request for this was sent back for revision. It has to be approved or rejected, or resubmitted by whoever requested it, before a new one can be made. Entries in it: {count}. Nothing was changed."
     }
   },
   "workflow": {

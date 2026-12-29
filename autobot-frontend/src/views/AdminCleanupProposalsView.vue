@@ -48,20 +48,19 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, computed } from 'vue'
+import { onMounted, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseAlert, BaseButton, BaseCard, PageHeader, isHttpError } from '@autobot/ui'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import OwnerlessSessionsPanel from '@/components/admin/OwnerlessSessionsPanel.vue'
-import { useLlcCompanyStore } from '@/stores/useLlcCompanyStore'
+import { useApprovalsLink } from '@/composables/useApprovalsLink'
 import type { components } from '@/types/generated/api'
 
 type Schemas = components['schemas']
 
 const { t } = useI18n()
 const logger = createLogger('AdminCleanupProposalsView')
-const llcStore = useLlcCompanyStore()
 
 // The org-tier-column and log-purge routes answer with their own response models; all carry the approval id.
 type ProposalReply =
@@ -116,12 +115,7 @@ const cards = reactive<Card[]>([
   makeCard('logEnvOverrides', logEnvOverrideStatus, () => apiClient.post('/api/admin/log-env-override-purge/requests')),
 ])
 
-// The approvals inbox is company-scoped: go to the selected company's, else the company picker.
-const approvalsLink = computed(() =>
-  llcStore.selectedCompanyId
-    ? { name: 'llc-approvals', params: { companyId: llcStore.selectedCompanyId } }
-    : { name: 'llc-company-select' },
-)
+const approvalsLink = useApprovalsLink()
 
 function statusText(card: Card): string {
   const status = card.status

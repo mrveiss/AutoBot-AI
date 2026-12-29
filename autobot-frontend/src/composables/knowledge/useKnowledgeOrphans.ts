@@ -19,6 +19,7 @@ import { ref, readonly, type Ref } from 'vue'
 import apiClient from '@/utils/ApiClient'
 import { getApiBase } from '@/config/ssot-config'
 import { useLoadingState } from '@/composables/useLoadingState'
+import { readMaintenanceReply, type MaintenanceOutcome } from '@/utils/maintenanceProposal'
 
 // ==================== Types ====================
 
@@ -37,18 +38,6 @@ export interface OrphanScanResult {
   orphaned_sessions: number
   session_breakdown: Record<string, number>
   orphaned_facts: OrphanedFact[]
-}
-
-export interface OrphanCleanupResult {
-  facts_removed: number
-  facts_preserved: number
-  [key: string]: unknown
-}
-
-interface OrphanApiResponse<T> {
-  status: string
-  message?: string
-  data: T
 }
 
 // ---- Memory orphan types ----
@@ -87,7 +76,7 @@ export interface UseKnowledgeOrphansReturn {
   isScanning: Readonly<Ref<boolean>>
   isCleaningOrphans: Readonly<Ref<boolean>>
   scanSessionOrphans: () => Promise<OrphanScanResult>
-  cleanupSessionOrphans: () => Promise<OrphanCleanupResult>
+  cleanupSessionOrphans: () => Promise<MaintenanceOutcome>
   memoryOrphanScanResult: Readonly<Ref<MemoryOrphanScanResult | null>>
   isScanningMemory: Readonly<Ref<boolean>>
   isCleaningMemory: Readonly<Ref<boolean>>
@@ -101,44 +90,28 @@ export function useKnowledgeOrphans(): UseKnowledgeOrphansReturn {
   const scanState = useLoadingState()
   const cleanupState = useLoadingState()
 
-  // GET /knowledge-maintenance/session-orphans
+  // GET /knowledge-maintenance/session-orphans (the body is flat, not under `data`)
   const scanSessionOrphans = (): Promise<OrphanScanResult> =>
     scanState.wrap(async () => {
       orphanScanResult.value = null
-      const response = await apiClient.rawRequest(
-        `${getApiBase()}/knowledge-maintenance/session-orphans`,
-        { method: 'GET' },
-      )
-      if (!response.ok) {
-        const errorText = await response.text()
-        throw new Error(errorText || `Server error: ${response.status}`)
+      const reply = await apiClient.call('get', '/api/knowledge-maintenance/session-orphans')
+      if (reply.status !== 'success') {
+        throw new Error('')
       }
-      const json = (await response.json()) as OrphanApiResponse<OrphanScanResult>
-      if (json.status !== 'success') {
-        throw new Error(json.message || 'Failed to scan for orphans')
-      }
-      orphanScanResult.value = json.data
-      return json.data
+      const found = reply as OrphanScanResult
+      orphanScanResult.value = found
+      return found
     })
 
-  // DELETE /knowledge-maintenance/session-orphans?dry_run=false&preserve_important=true
-  const cleanupSessionOrphans = (): Promise<OrphanCleanupResult> =>
-    cleanupState.wrap(async () => {
-      const response = await apiClient.rawRequest(
-        `${getApiBase()}/knowledge-maintenance/session-orphans?dry_run=false&preserve_important=true`,
-        { method: 'DELETE' },
-      )
-      if (!response.ok) {
-        const errorText = await response.text()
-        throw new Error(errorText || `Server error: ${response.status}`)
-      }
-      const json = (await response.json()) as OrphanApiResponse<OrphanCleanupResult>
-      if (json.status !== 'success') {
-        throw new Error(json.message || 'Failed to cleanup orphans')
-      }
-      orphanScanResult.value = null
-      return json.data
-    })
+  // DELETE /knowledge-maintenance/session-orphans: asks for approval, removes nothing (#21383)
+  const cleanupSessionOrphans = (): Promise<MaintenanceOutcome> =>
+    cleanupState.wrap(async () =>
+      readMaintenanceReply(
+        await apiClient.call('delete', '/api/knowledge-maintenance/session-orphans', {
+          query: { dry_run: false, preserve_important: true },
+        }),
+      ),
+    )
 
   // ---- Memory orphan state ----
 

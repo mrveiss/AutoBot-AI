@@ -40,7 +40,7 @@ import { useI18n } from 'vue-i18n'
 import { BaseAlert, BaseButton, BaseCard, isHttpError } from '@autobot/ui'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
-import { useLlcCompanyStore } from '@/stores/useLlcCompanyStore'
+import { useApprovalsLink } from '@/composables/useApprovalsLink'
 import type { components } from '@/types/generated/api'
 
 type Schemas = components['schemas']
@@ -50,7 +50,6 @@ const REQUEST_URL = '/api/admin/secret-duplicates/requests'
 
 const { t } = useI18n()
 const logger = createLogger('DuplicateSecrets')
-const llcStore = useLlcCompanyStore()
 
 const status = ref<Schemas['DuplicateStatus'] | null>(null)
 const loadFailed = ref(false)
@@ -59,12 +58,7 @@ const proposed = ref(false)
 const remaining = ref(0) // duplicated groups the last request left for another call (the per-request cap)
 const error = ref('')
 
-// The approvals inbox is company-scoped: go to the selected company's, else the company picker.
-const approvalsLink = computed(() =>
-  llcStore.selectedCompanyId
-    ? { name: 'llc-approvals', params: { companyId: llcStore.selectedCompanyId } }
-    : { name: 'llc-company-select' },
-)
+const approvalsLink = useApprovalsLink()
 
 // Propose stays available while groups remain, so the last groups of a capped request can be proposed too.
 const canPropose = computed(
