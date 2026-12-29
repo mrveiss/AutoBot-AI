@@ -29,10 +29,11 @@ async def retry_with_backoff(
     max_delay_s: float = 60.0,
     retryable_exceptions: Tuple[Type[Exception], ...] = _DEFAULT_RETRYABLE,
     label: str = "operation",
+    strategy: RetryStrategy = RetryStrategy.EXPONENTIAL_BACKOFF,
 ) -> T:
-    """Call *fn* up to ``max_retries + 1`` times with exponential back-off.
+    """Call *fn* up to ``max_retries + 1`` times with back-off.
 
-    Back-off formula: ``min(base_delay_s * 2^(attempt-1), max_delay_s)``.
+    Back-off with the default strategy: ``min(base_delay_s * 2^(attempt-1), max_delay_s)``.
     Re-raises the last exception when all attempts are exhausted.
 
     Args:
@@ -43,6 +44,7 @@ async def retry_with_backoff(
         retryable_exceptions: Only retry on these exception types. Defaults
             to ``(Exception,)`` — retry on any non-BaseException.
         label: Human-readable name used in log messages.
+        strategy: How the delay grows (``RetryStrategy``).
     """
     policy = RetryPolicy(
         max_attempts=max_retries + 1,
@@ -50,11 +52,32 @@ async def retry_with_backoff(
         max_delay=max_delay_s,
         backoff_multiplier=2.0,
         jitter=False,
-        strategy=RetryStrategy.EXPONENTIAL_BACKOFF,
+        strategy=strategy,
         retryable_exceptions=retryable_exceptions,
         non_retryable_exceptions=(),
     )
+    return await _raising_what_fn_raised(RetryMechanism(policy), fn, label)
+
+
+async def _raising_what_fn_raised(mechanism: RetryMechanism, fn: Callable[[], Awaitable[T]], label: str) -> T:
+    """Run *fn* under *mechanism*; a failure is the exception *fn* last raised, its chain untouched."""
+    raised: list[Exception] = []
+
+    async def attempt() -> T:
+        try:
+            return await fn()
+        except Exception as exc:
+            raised[:] = [exc]
+            raise
+
     try:
-        return await RetryMechanism(policy).execute_async(fn, operation_name=label)
-    except RetryExhaustedError as exhausted:
-        raise exhausted.last_exception from None
+        return await mechanism.execute_async(attempt, operation_name=label)
+    except RetryExhaustedError:
+        if not raised:
+            raise
+    failure = raised[0]
+    context = failure.__context__
+    try:
+        raise failure
+    finally:
+        failure.__context__ = context  # raising inside a caller's ``except`` would replace it

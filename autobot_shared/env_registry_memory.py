@@ -419,3 +419,76 @@ register_env_var(
         component="memory",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PLAN_BEST_OF_N_ENABLED",
+        type=bool,
+        default=False,
+        description=(
+            "Whether the planner generates several candidate plans and picks one "
+            "(autobot_shared/ssot_config.py, #10583)."
+        ),
+        component="memory",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CLAIM_VERIFICATION_ENABLED",
+        type=bool,
+        default=False,
+        description=(
+            "Whether low-confidence claims are checked against the knowledge base "
+            "(autobot_shared/ssot_config.py, #10602)."
+        ),
+        component="memory",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SELF_IMPROVEMENT_ENABLED",
+        type=bool,
+        default=True,
+        description=(
+            "Whether finished workflows record outcomes for later planning " "(autobot_shared/ssot_config.py, #10602)."
+        ),
+        component="memory",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PLANNING_CONTEXT_ENABLED",
+        type=bool,
+        default=True,
+        description=(
+            "Whether planning retrieves learned strategies and similar trajectories "
+            "(autobot_shared/ssot_config.py, #11015)."
+        ),
+        component="memory",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SUBAGENT_REFLECTION_ENABLED",
+        type=bool,
+        default=False,
+        description=(
+            "Whether a subagent result gets a scoring and revision pass " "(autobot_shared/ssot_config.py, #10602)."
+        ),
+        component="memory",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VERBATIM_SYMBOLIC_INDEX",
+        type=bool,
+        default=False,
+        description=("Whether verbatim memory keeps a term index in Redis " "(memory/verbatim_store.py, #12555)."),
+        component="memory",
+    )
+)

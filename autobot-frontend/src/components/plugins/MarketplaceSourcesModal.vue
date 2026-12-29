@@ -228,7 +228,7 @@ async function onDelete(id: string) {
 .builtin-badge {
   font-size: var(--text-xs);
   font-weight: 500;
-  color: var(--color-info);
+  color: var(--info-fg);
   background: var(--color-info-bg);
   padding: 2px var(--spacing-xs);
   border-radius: var(--radius-sm);

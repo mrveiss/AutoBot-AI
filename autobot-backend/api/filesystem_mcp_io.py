@@ -14,15 +14,15 @@ import io
 import logging
 import os
 import stat
-import tempfile
 from pathlib import Path
-from typing import Callable, List, Tuple
+from typing import List
 from uuid import UUID
 
 import aiofiles
-from fastapi import HTTPException, Request
+from fastapi import Request
 
 from autobot_shared.generated_file_output import write_atomically
+from autobot_shared.log_dir import temp_base
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.ssot_config import config
@@ -41,7 +41,8 @@ from utils.workspaces_root import (
 logger = get_logger(__name__)
 
 #: The bridge's temporary folder: writable, as is a chat's own workspace. A worker gets the same ``TMPDIR``.
-TEMP_WRITE_DIR = os.path.join(tempfile.gettempdir(), "autobot", "")
+#: By name only: an import touches nothing on disk.
+TEMP_WRITE_DIR = os.path.join(temp_base(), "autobot", "")
 
 
 def workspaces_write_root() -> Path | None:
@@ -160,16 +161,12 @@ def _decoded(path: str, raw: bytes) -> dict:
     return {"result": {"path": path, "content": content, "size_bytes": len(raw)}, "read": len(raw)}
 
 
-async def _read_one(path: str, validate: Callable[[str], str], max_bytes: int, left: int) -> dict:
+async def read_one(path: str, safe_path: str, max_bytes: int, left: int) -> dict:
     """One file of a batch: ``{"result": ...}`` or ``{"error": ...}``, with ``read`` when bytes were read.
 
-    *left* is what the batch may still read.
+    *safe_path* is what the caller's check returned for *path*, which only names the file in the answer. *left* is
+    what the batch may still read.
     """
-    try:
-        safe_path = validate(path)
-    except HTTPException:
-        return {"error": {"path": path, "error": "Access denied"}}
-
     try:
         if not await run_in_file_executor(os.path.exists, safe_path):
             return {"error": {"path": path, "error": "File not found"}}
@@ -188,18 +185,3 @@ async def _read_one(path: str, validate: Callable[[str], str], max_bytes: int, l
         return {"error": {"path": path, "error": "Failed to read file"}}
     except Exception:
         return {"error": {"path": path, "error": "Internal server error"}}
-
-
-async def read_batch(paths: List[str], validate: Callable[[str], str], max_bytes: int) -> Tuple[list, list]:
-    """Read *paths* in order into ``(results, errors)``, never more than *max_bytes* of file content in all."""
-    results: list = []
-    errors: list = []
-    left = max_bytes
-    for path in paths:
-        item = await _read_one(path, validate, max_bytes, left)
-        left = max(0, left - item.get("read", 0))  # a file that was read counts, whatever came of it
-        if "result" in item:
-            results.append(item["result"])
-        else:
-            errors.append(item["error"])
-    return results, errors
