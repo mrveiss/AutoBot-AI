@@ -27,7 +27,7 @@ from repo_tests._paths import repo_root
 from repo_tests._persisted_caches import TRUE_CACHES
 from repo_tests._persisted_concepts import concept_scope, persisted_in
 from repo_tests._reach import declare
-from repo_tests.store_authority_test import _declared_write_sites
+from repo_tests._store_writes import _declared_write_sites
 
 from autobot_shared.git_probe import run_git
 from tools.lint._scan_helpers import tracked_paths_if_any
