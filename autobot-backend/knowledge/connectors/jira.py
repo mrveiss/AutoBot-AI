@@ -30,7 +30,8 @@ Config keys (under ``ConnectorConfig.config``):
     page_size (int): Issues per search batch. Default 50.
 """
 
-from datetime import datetime
+import math
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from autobot_shared.auth import BasicAuth
@@ -41,6 +42,7 @@ from knowledge.connectors.atlassian_base import (
     build_atlassian_source_id,
     parse_atlassian_source_id,
 )
+from knowledge.connectors.listing import listing_cut_short, page_was_read
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -54,6 +56,13 @@ logger = get_logger(__name__)
 # Issue #12659: _load_ts()/_store_ts() moved to AbstractConnector — this
 # connector's Redis prefix ("connector:jira:ts:") matches the base class
 # default derived from connector_type, so no override is needed.
+
+# Jira Cloud's search (#24333). Its API reference requires a "bounded" query, one with a search restriction, and
+# names ``order by key desc`` as one that is not:
+# https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/
+# A query without project keys or a span therefore gets a restriction that every issue meets.
+_SEARCH_PATH = "/rest/api/3/search/jql"
+_EVERY_ISSUE = 'updated >= "1970-01-01"'
 
 
 @ConnectorRegistry.register("jira")
@@ -174,14 +183,21 @@ class JiraConnector(AtlassianConnector):
     # ------------------------------------------------------------------
 
     def _build_jql(self, since: Optional[datetime] = None) -> str:
-        """Build the JQL query for discovery/change-detection searches."""
+        """Build the JQL query for discovery/change-detection searches.
+
+        Jira reads a date and time in JQL in the time zone of the account that asks, and a span such as
+        ``"-90m"`` relative to the current time (Atlassian, "JQL fields", field Updated:
+        support.atlassian.com/jira-software-cloud/docs/jql-fields/). So *since* is sent as a span,
+        which needs no zone (#24246). The span is measured on this host's clock alone.
+        """
         if self._jql_override:
             return self._jql_override
         keys = ",".join(self._project_keys)
-        jql = "project in (%s)" % keys if keys else "order by updated desc"
+        clauses = ["project in (%s)" % keys] if keys else []
         if since is not None:
-            jql += ' AND updated >= "%s"' % since.strftime("%Y-%m-%d %H:%M")
-        return jql
+            clauses.append('updated >= "-%dm"' % _minutes_back(since))
+        jql = " AND ".join(clauses) or _EVERY_ISSUE
+        return jql if keys else "%s order by updated desc" % jql  # order by comes last (#24245)
 
     async def _classify_change(self, issue_key: str, updated: str, since: Optional[datetime]) -> Optional[ChangeInfo]:
         """Return ChangeInfo when the issue is new or newer than its stored checkpoint."""
@@ -207,27 +223,31 @@ class JiraConnector(AtlassianConnector):
         return None
 
     async def _search(self, jql: str) -> List[Dict[str, Any]]:
-        """Run a JQL search, handling pagination via ``startAt``."""
+        """Run a JQL search, page after page by ``nextPageToken``."""
         issues: List[Dict[str, Any]] = []
-        start_at = 0
+        scope = "projects %s" % ", ".join(self._project_keys) if self._project_keys else "every project"
+        token, seen = None, set()
         while True:
             payload = {
                 "jql": jql,
-                "startAt": start_at,
                 "maxResults": self._page_size,
                 "fields": ["summary", "status", "project", "updated", "comment"],
             }
-            result = await self.fetch_with_retry(lambda p=payload: self._post("/rest/api/3/search", p))
-            if result.get("status_code") != 200:
-                self.logger.error("Jira search failed: HTTP %s", result.get("status_code"))
+            if token:
+                payload["nextPageToken"] = token
+            result = await self.fetch_with_retry(lambda p=payload: self._post(_SEARCH_PATH, p))
+            if not page_was_read(self.logger, result, "Jira search of %s" % scope):
                 break
             body = result.get("body", {})
-            batch = body.get("issues", [])
-            issues.extend(batch)
-            total = body.get("total", len(issues))
-            start_at += len(batch)
-            if not batch or start_at >= total:
+            issues.extend(body.get("issues", []))
+            following = body.get("nextPageToken")
+            if body.get("isLast") or not following:
                 break
+            if following in seen:
+                listing_cut_short(self.logger, "Jira search of %s gave a page token again" % scope)
+                break
+            seen.add(following)
+            token = following
         return issues
 
     async def _post(self, path: str, json_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -237,6 +257,12 @@ class JiraConnector(AtlassianConnector):
 # ---------------------------------------------------------------------------
 # Module-level helpers (no state)
 # ---------------------------------------------------------------------------
+
+
+def _minutes_back(since: datetime) -> int:
+    """Whole minutes from *since* to now, rounded up, with one to spare. A time without a zone is UTC."""
+    aware = since if since.tzinfo else since.replace(tzinfo=timezone.utc)
+    return max(math.ceil((now_utc() - aware).total_seconds() / 60), 0) + 1
 
 
 def _build_source_id(connector_id: str, issue_key: str) -> str:

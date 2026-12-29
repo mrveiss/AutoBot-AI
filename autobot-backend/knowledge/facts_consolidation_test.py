@@ -40,8 +40,14 @@ class _KB(FactsMixin):
         self.ensure_initialized = MagicMock()
         self.get_all_facts = AsyncMock(return_value=facts)
         self.get_fact = MagicMock(side_effect=lambda fid: next((f for f in facts if f["fact_id"] == fid), None))
-        self.delete_fact = AsyncMock(return_value={"status": "success"})
+        self.delete_fact_if_unchanged = AsyncMock(return_value={"status": "success"})
         self._schedule_bm25_refresh = MagicMock()
+
+
+@pytest.fixture(autouse=True)
+def _no_rows(monkeypatch):
+    """These facts live in the hash only: the durable store has no row of them."""
+    monkeypatch.setattr("knowledge.fact_store.load_fact", AsyncMock(return_value=None))
 
 
 # ---- protection predicate --------------------------------------------------
@@ -109,7 +115,7 @@ async def test_epoch_unset_disables_pruning(monkeypatch):
     assert summary["epoch_unset"] is True
     assert summary["candidates"] == 0
     kb.get_all_facts.assert_not_awaited()
-    kb.delete_fact.assert_not_awaited()
+    kb.delete_fact_if_unchanged.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -118,7 +124,7 @@ async def test_dry_run_deletes_nothing(monkeypatch):
     facts = [_fact("dead", quality=0.0, access=0, ts=OLD)]
     kb = _KB(facts)
     summary = await kb.consolidate_facts(dry_run=True, now=NOW)
-    kb.delete_fact.assert_not_awaited()
+    kb.delete_fact_if_unchanged.assert_not_awaited()
     assert summary["candidates"] == 1
     assert summary["pruned"] == 0
     assert summary["dry_run"] is True
@@ -135,7 +141,7 @@ async def test_enforce_deletes_only_dead_facts(monkeypatch):
     ]
     kb = _KB(facts)
     summary = await kb.consolidate_facts(dry_run=False, now=NOW)
-    kb.delete_fact.assert_awaited_once_with("dead", _skip_bm25_refresh=True)
+    kb.delete_fact_if_unchanged.assert_awaited_once_with("dead", None, _skip_bm25_refresh=True)
     assert summary["pruned"] == 1
     assert summary["remaining"] == 3
     kb._schedule_bm25_refresh.assert_called_once()
@@ -158,13 +164,13 @@ async def test_a_fact_that_changes_after_the_scan_is_kept(monkeypatch, change):
     facts = [_fact("first"), _fact("second")]
     kb = _KB(facts)
 
-    async def _delete(fid, **_kwargs):
+    async def _delete(fid, _checked, **_kwargs):
         facts[1]["metadata"].update(change)
         return {"status": "success"}
 
-    kb.delete_fact.side_effect = _delete
+    kb.delete_fact_if_unchanged.side_effect = _delete
     summary = await kb.consolidate_facts(dry_run=False, now=NOW)
-    kb.delete_fact.assert_awaited_once_with("first", _skip_bm25_refresh=True)
+    kb.delete_fact_if_unchanged.assert_awaited_once_with("first", None, _skip_bm25_refresh=True)
     assert (summary["candidates"], summary["pruned"], summary["kept_changed"]) == (2, 1, 1)
 
 
@@ -175,8 +181,29 @@ async def test_a_fact_that_cannot_be_checked_again_is_not_deleted(monkeypatch, r
     kb = _KB([_fact("dead")])
     kb.get_fact = MagicMock(**read)
     summary = await kb.consolidate_facts(dry_run=False, now=NOW)
-    kb.delete_fact.assert_not_awaited()
+    kb.delete_fact_if_unchanged.assert_not_awaited()
     assert (summary["pruned"], summary["kept_changed"]) == (0, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "row_text, status, counts",
+    [("c-dead", "success", (1, 0)), ("c-dead", "changed", (0, 1)), ("newer", "success", (0, 1))],
+    ids=["as-checked", "replaced-at-the-delete", "row-newer-than-the-hash"],
+)
+async def test_the_clean_up_deletes_only_the_row_it_checked(monkeypatch, row_text, status, counts):
+    """#24249: the delete names the row that was read before the fact was judged."""
+    monkeypatch.setattr(facts_mod, "_FACTS_PRUNE_EPOCH", EPOCH)
+    row = {"content": row_text, "metadata": {}, "content_hash": "h"}
+    monkeypatch.setattr("knowledge.fact_store.load_fact", AsyncMock(return_value=row))
+    kb = _KB([_fact("dead")])
+    kb.delete_fact_if_unchanged.return_value = {"status": status}
+    summary = await kb.consolidate_facts(dry_run=False, now=NOW)
+    assert (summary["pruned"], summary["kept_changed"]) == counts
+    if row_text == "c-dead":
+        kb.delete_fact_if_unchanged.assert_awaited_once_with("dead", row, _skip_bm25_refresh=True)
+    else:
+        kb.delete_fact_if_unchanged.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -188,7 +215,7 @@ async def test_circuit_breaker_refuses_mass_prune(monkeypatch):
     summary = await kb.consolidate_facts(dry_run=False, now=NOW)
     assert summary["circuit_broken"] is True
     assert summary["pruned"] == 0
-    kb.delete_fact.assert_not_awaited()
+    kb.delete_fact_if_unchanged.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -205,7 +232,7 @@ async def test_scan_failure_returns_empty_summary(monkeypatch):
         "dry_run": False,
         "scan_failed": True,
     }
-    kb.delete_fact.assert_not_awaited()
+    kb.delete_fact_if_unchanged.assert_not_awaited()
 
 
 @pytest.mark.parametrize("scan_failed", [True, False])

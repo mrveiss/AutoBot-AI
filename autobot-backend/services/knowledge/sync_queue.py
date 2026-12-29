@@ -389,11 +389,13 @@ class DocumentSyncQueue:
         if entry is None:
             return None
         try:
-            async with in_work.kept_in_work(await self._redis(), entry):
-                await processor(entry)
+            await in_work.run_while_held(await self._redis(), entry, lambda: processor(entry))
         except asyncio.CancelledError:
             await self._give_back(entry)
             raise
+        except in_work.ClaimLost:  # the entry is the other worker's: nothing is recorded, no attempt counted
+            logger.warning("sync entry %s: the claim on it was lost, its work was stopped", entry.id)
+            return entry
         except DocumentGone as gone:
             logger.warning("sync entry %s dropped, file gone: %s (%s)", entry.id, entry.document_path, gone)
             await self.mark_done(entry.id, SyncStatus.GONE, entry.claim)

@@ -36,11 +36,14 @@ from typing import Any, Dict, List, Optional
 import aiohttp
 
 from autobot_shared.auth import BearerAuth
+from autobot_shared.env_registry_knowledge import SLACK_LOOKBACK_BOUNDS_DAYS, SLACK_LOOKBACK_DEFAULT_DAYS
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.slack_api import SLACK_API_BASE
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import VENDOR_API_EGRESS, AbstractConnector, RetryableError
+from knowledge.connectors.listing import listing_cut_short
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -50,6 +53,11 @@ from knowledge.connectors.models import (
 from knowledge.connectors.registry import ConnectorRegistry
 
 logger = get_logger(__name__)
+
+#: Days before the last sync from which an incremental run lists messages, to see edits and new replies (#24246).
+SLACK_LOOKBACK_DAYS = env_int_clamped(
+    "AUTOBOT_SLACK_LOOKBACK_DAYS", SLACK_LOOKBACK_DEFAULT_DAYS, *SLACK_LOOKBACK_BOUNDS_DAYS
+)
 
 
 # Issue #12659: _load_ts()/_store_ts() moved to AbstractConnector — this
@@ -162,14 +170,20 @@ class SlackConnector(AbstractConnector):
         )
 
     async def detect_changes(self, since: Optional[datetime] = None) -> List[ChangeInfo]:
-        """Return ChangeInfo for messages posted/updated after *since*."""
+        """Return ChangeInfo for messages posted, edited or answered after *since*.
+
+        Slack lists a message under the time it was posted, so the listing begins
+        ``SLACK_LOOKBACK_DAYS`` before *since* and keeps from that span only what was touched (#24246).
+        """
         changes: List[ChangeInfo] = []
         for channel_id in self._channel_ids:
-            oldest = self._since_to_ts(since)
+            oldest = self._since_to_ts(since, SLACK_LOOKBACK_DAYS * 86400)
             stored = await self._load_ts(channel_id)
             messages = await self._history(channel_id, oldest=oldest)
             newest_ts = stored
             for message in messages:
+                if not _touched_since(message, since):
+                    continue
                 ts = message.get("ts", "")
                 change_type = "added" if stored is None or ts > stored else "modified"
                 changes.append(
@@ -192,11 +206,11 @@ class SlackConnector(AbstractConnector):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _since_to_ts(since: Optional[datetime]) -> str:
-        """Convert a datetime to a Slack ``ts`` lower bound string."""
+    def _since_to_ts(since: Optional[datetime], earlier_s: int = 0) -> str:
+        """The Slack ``ts`` lower bound *earlier_s* seconds before *since*; "0" without one."""
         if since is None:
             return "0"
-        return "%f" % since.timestamp()
+        return "%f" % max(since.timestamp() - earlier_s, 0)
 
     async def _history(
         self,
@@ -227,11 +241,8 @@ class SlackConnector(AbstractConnector):
             result = await self.fetch_with_retry(lambda p=payload: self._slack_post("/conversations.history", p))
             body = result.get("body", {})
             if result.get("status_code") != 200 or not body.get("ok"):
-                self.logger.error(
-                    "Slack conversations.history failed for %s: %s",
-                    channel_id,
-                    body.get("error"),
-                )
+                self.logger.error("Slack conversations.history failed for %s: %s", channel_id, body.get("error"))
+                listing_cut_short(self.logger, "Slack channel %s (HTTP %s)" % (channel_id, result.get("status_code")))
                 break
 
             messages.extend(body.get("messages", []))
@@ -244,16 +255,19 @@ class SlackConnector(AbstractConnector):
         return messages
 
     async def _replies(self, channel_id: str, thread_ts: str) -> List[Dict[str, Any]]:
-        """Fetch thread replies (excluding the parent) via ``conversations.replies``."""
-        result = await self._slack_post(
-            "/conversations.replies",
-            {"channel": channel_id, "ts": thread_ts, "limit": self._page_size},
-        )
-        body = result.get("body", {})
-        if result.get("status_code") != 200 or not body.get("ok"):
-            # Without them the message would count as read and its replies as absent (#24189).
-            raise RuntimeError("Slack conversations.replies failed for %s/%s" % (channel_id, thread_ts))
-        return [m for m in body.get("messages", []) if m.get("ts") != thread_ts]
+        """Fetch every page of thread replies (excluding the parent) via ``conversations.replies``."""
+        replies: List[Dict[str, Any]] = []
+        payload: Dict[str, Any] = {"channel": channel_id, "ts": thread_ts, "limit": self._page_size}
+        while True:
+            result = await self.fetch_with_retry(lambda p=dict(payload): self._slack_post("/conversations.replies", p))
+            body = result.get("body", {})
+            if result.get("status_code") != 200 or not body.get("ok"):
+                # Without them the message would count as read and its replies as absent (#24189).
+                raise RuntimeError("Slack conversations.replies failed for %s/%s" % (channel_id, thread_ts))
+            replies.extend(m for m in body.get("messages", []) if m.get("ts") != thread_ts)
+            payload["cursor"] = body.get("response_metadata", {}).get("next_cursor", "")
+            if not payload["cursor"]:
+                return replies
 
     async def _slack_post(self, endpoint: str, json_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Make an authenticated POST request to the Slack Web API."""
@@ -323,6 +337,17 @@ def _message_to_source_info(connector_id: str, channel_id: str, message: Dict[st
 def _message_version(message: Dict[str, Any]) -> str:
     """When the message was edited and its thread last answered; empty for one that nobody touched."""
     return " ".join(t for t in ((message.get("edited") or {}).get("ts"), message.get("latest_reply")) if t)
+
+
+def _touched_since(message: Dict[str, Any], since: Optional[datetime]) -> bool:
+    """Whether the message was posted, edited or answered at or after *since*; every one without a *since*.
+
+    An edit of a reply moves neither time of the message that began the thread, so it is not seen.
+    """
+    if since is None:
+        return True
+    times = (message.get("ts"), (message.get("edited") or {}).get("ts"), message.get("latest_reply"))
+    return any(float(when) >= since.timestamp() for when in times if when)
 
 
 def _message_to_text(message: Dict[str, Any]) -> str:

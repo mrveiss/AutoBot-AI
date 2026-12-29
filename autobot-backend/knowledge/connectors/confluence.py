@@ -39,6 +39,7 @@ from knowledge.connectors.atlassian_base import (
     build_atlassian_source_id,
     parse_atlassian_source_id,
 )
+from knowledge.connectors.listing import page_was_read
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -178,12 +179,7 @@ class ConfluenceConnector(AtlassianConnector):
                 start,
             )
             result = await self.fetch_with_retry(lambda p=path: self._get(p))
-            if result.get("status_code") != 200:
-                self.logger.error(
-                    "Failed to list Confluence pages for space %s: HTTP %s",
-                    space_key,
-                    result.get("status_code"),
-                )
+            if not page_was_read(self.logger, result, "Confluence pages of space %s" % space_key):
                 break
             body = result.get("body", {})
             batch = body.get("results", [])
@@ -205,7 +201,7 @@ class ConfluenceConnector(AtlassianConnector):
             )
 
         result = await self._get("/rest/api/content/%s?expand=version" % page_id)
-        if result.get("status_code") != 200:
+        if not page_was_read(self.logger, result, "the version of Confluence page %s" % page_id):
             return None
         version_when = result.get("body", {}).get("version", {}).get("when", "")
 

@@ -29,7 +29,8 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.notion_utils import extract_title as _extract_title
 from autobot_shared.time_utils import now_utc, parse_utc_iso
-from knowledge.connectors.base import VENDOR_API_EGRESS, AbstractConnector
+from knowledge.connectors.base import VENDOR_API_EGRESS, AbstractConnector, RetryableError
+from knowledge.connectors.listing import page_was_read
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -106,11 +107,9 @@ class NotionConnector(AbstractConnector):
             return None
 
         page_body = page_result.get("body", {})
-        blocks_result = await self._notion_request("GET", "/blocks/%s/children?page_size=100" % source_id)
-        if blocks_result.get("status_code") != 200:  # the title alone would replace the page's text (#24189)
-            self.logger.error("Failed to read Notion page %s: HTTP %s", source_id, blocks_result.get("status_code"))
+        blocks = await self._read_blocks(source_id)
+        if blocks is None:  # the title, or a part, would replace the page's whole text (#24189, #24245)
             return None
-        blocks = blocks_result.get("body", {}).get("results", [])
 
         text = _blocks_to_text(blocks)
         title = _extract_title(page_body)
@@ -171,12 +170,7 @@ class NotionConnector(AbstractConnector):
             if cursor:
                 payload["start_cursor"] = cursor
             result = await self._notion_request("POST", endpoint, json_data=payload)
-            if result.get("status_code") != 200:
-                self.logger.error(
-                    "Failed to query Notion database %s: HTTP %s",
-                    database_id,
-                    result.get("status_code"),
-                )
+            if not page_was_read(self.logger, result, "Notion database %s" % database_id):
                 break
 
             body = result.get("body", {})
@@ -186,6 +180,34 @@ class NotionConnector(AbstractConnector):
             cursor = body.get("next_cursor")
 
         return pages
+
+    async def _read_blocks(self, page_id: str) -> List[Dict[str, Any]] | None:
+        """Every block directly under the page; None when one page of them could not be read."""
+        blocks: List[Dict[str, Any]] = []
+        endpoint = "/blocks/%s/children?page_size=100" % page_id
+        cursor = ""
+        while True:
+            suffix = "&start_cursor=%s" % cursor if cursor else ""
+            result = await self.fetch_with_retry(lambda url=endpoint + suffix: self._blocks_answer(url))
+            if result.get("status_code") != 200:
+                self.logger.error("Failed to read Notion page %s: HTTP %s", page_id, result.get("status_code"))
+                return None
+            body = result.get("body", {})
+            blocks.extend(body.get("results", []))
+            if not body.get("has_more"):
+                return blocks
+            cursor = body.get("next_cursor") or ""
+            if not cursor:
+                self.logger.error("Notion page %s has more blocks and names no next page", page_id)
+                return None
+
+    async def _blocks_answer(self, endpoint: str) -> Dict[str, Any]:
+        """One answer for a page's blocks; a rate limit or a server error is raised, to be tried again."""
+        result = await self._notion_request("GET", endpoint)
+        status = result.get("status_code", 0)
+        if status == 429 or status >= 500:
+            raise RetryableError("Notion answered HTTP %d" % status, status_code=status)
+        return result
 
     async def _classify_change(
         self,
@@ -218,13 +240,13 @@ class NotionConnector(AbstractConnector):
     async def _store_hash(self, page_id: str, content_hash: str) -> None:
         """Persist content hash for *page_id* in Redis."""
         try:
-            from autobot_shared.redis_client import get_redis_client
+            from autobot_shared.redis_client import get_async_redis_client
 
-            redis = get_redis_client(database="knowledge")
-            key = "%s%s" % (_REDIS_HASH_KEY_PREFIX, page_id)
-            result = redis.set(key, content_hash)
-            if hasattr(result, "__await__"):
-                await result
+            redis = await get_async_redis_client(database="knowledge")
+            if redis is None:
+                self.logger.warning("Redis client unavailable for store_hash")
+                return
+            await redis.set("%s%s" % (_REDIS_HASH_KEY_PREFIX, page_id), content_hash)
         except Exception as exc:
             self.logger.warning("Redis store_hash failed for %s: %s", page_id, exc)
 

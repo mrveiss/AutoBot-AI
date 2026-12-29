@@ -45,6 +45,7 @@ from knowledge.connectors.content_extraction import extract_pdf_document as _ext
 from knowledge.connectors.content_extraction import extract_text_from_docx as _extract_text_from_docx
 from knowledge.connectors.drive_base import DriveConnector
 from knowledge.connectors.egress import next_link_on_base
+from knowledge.connectors.listing import page_was_read
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -295,17 +296,13 @@ class OneDriveConnector(DriveConnector):
         AbstractConnector._load_ts().
         """
         try:
-            from autobot_shared.redis_client import get_redis_client
+            from autobot_shared.redis_client import get_async_redis_client
 
-            redis = get_redis_client(database="knowledge")
+            redis = await get_async_redis_client(database="knowledge")
             if redis is None:
                 self.logger.warning("Redis client unavailable for load_ts")
                 return None
-            key = self._ts_redis_key(source_id)
-            value = redis.get(key)
-            if hasattr(value, "__await__"):
-                value = await value
-            text = decode_redis_value(value)
+            text = decode_redis_value(await redis.getex(self._ts_redis_key(source_id), ex=_REDIS_TS_TTL))
             return text if isinstance(text, str) else None
         except Exception as exc:
             self.logger.warning("Redis load_ts failed for %s: %s", source_id, exc)
@@ -314,16 +311,13 @@ class OneDriveConnector(DriveConnector):
     async def _write_ts(self, source_id: str, ts: str) -> None:
         """Store last-modified timestamp for a source in Redis (Issue #12659 override)."""
         try:
-            from autobot_shared.redis_client import get_redis_client
+            from autobot_shared.redis_client import get_async_redis_client
 
-            redis = get_redis_client(database="knowledge")
+            redis = await get_async_redis_client(database="knowledge")
             if redis is None:
                 self.logger.warning("Redis client unavailable for store_ts")
                 return
-            key = self._ts_redis_key(source_id)
-            result = redis.set(key, ts, ex=_REDIS_TS_TTL)
-            if hasattr(result, "__await__"):
-                await result
+            await redis.set(self._ts_redis_key(source_id), ts, ex=_REDIS_TS_TTL)
         except Exception as exc:
             self.logger.warning("Redis store_ts failed for %s: %s", source_id, exc)
 
@@ -365,11 +359,7 @@ class OneDriveConnector(DriveConnector):
 
         while next_url:
             result = await self._graph_request("GET", next_url)
-            if result.get("status_code") != 200:
-                self.logger.error(
-                    "Failed to list OneDrive files: HTTP %s",
-                    result.get("status_code"),
-                )
+            if not page_was_read(self.logger, result, "OneDrive folder %s" % self._folder_path):
                 break
 
             body = result.get("body", {})
@@ -404,7 +394,9 @@ class OneDriveConnector(DriveConnector):
                     subfolder_files = await self._list_folder_recursive(item.get("id", ""))
                     files.extend(subfolder_files)
 
-            next_url = next_link_on_base(body.get("@odata.nextLink"), self._graph_url, self.logger)
+            next_url = next_link_on_base(
+                body.get("@odata.nextLink"), self._graph_url, self.logger, "OneDrive folder %s" % self._folder_path
+            )
 
         return files
 
@@ -417,12 +409,7 @@ class OneDriveConnector(DriveConnector):
 
         while next_url:
             result = await self._graph_request("GET", next_url)
-            if result.get("status_code") != 200:
-                self.logger.warning(
-                    "Failed to list folder %s: HTTP %s",
-                    folder_id,
-                    result.get("status_code"),
-                )
+            if not page_was_read(self.logger, result, "OneDrive folder %s" % folder_id):
                 break
 
             body = result.get("body", {})
@@ -442,7 +429,9 @@ class OneDriveConnector(DriveConnector):
                     subfolder_files = await self._list_folder_recursive(item.get("id", ""))
                     files.extend(subfolder_files)
 
-            next_url = next_link_on_base(body.get("@odata.nextLink"), self._graph_url, self.logger)
+            next_url = next_link_on_base(
+                body.get("@odata.nextLink"), self._graph_url, self.logger, "OneDrive folder %s" % folder_id
+            )
 
         return files
 

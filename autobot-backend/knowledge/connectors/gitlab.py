@@ -44,6 +44,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 from knowledge.connectors.base import AbstractConnector, RetryableError, instance_host_egress
+from knowledge.connectors.forge import forge_record, gitea_has, gitlab_has, read_every_page
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -179,12 +180,12 @@ class GitLabConnector(_ClassifiedByUpdateTime):
 
     async def discover_sources(self) -> List[SourceInfo]:
         sources: List[SourceInfo] = []
-        for project_id in await self._resolve_project_ids():
-            if self._sync_issues:
+        for project_id, project in (await self._projects()).items():
+            if self._sync_issues and gitlab_has(project, "issues"):
                 sources.extend(await self._discover_issues(project_id))
-            if self._sync_mrs:
+            if self._sync_mrs and gitlab_has(project, "merge_requests"):
                 sources.extend(await self._discover_mrs(project_id))
-            if self._sync_files:
+            if self._sync_files and gitlab_has(project, "files"):
                 sources.extend(await self._discover_files(project_id))
         return sources
 
@@ -210,12 +211,12 @@ class GitLabConnector(_ClassifiedByUpdateTime):
 
     async def detect_changes(self, since: Optional[datetime] = None) -> List[ChangeInfo]:
         changes: List[ChangeInfo] = []
-        for project_id in await self._resolve_project_ids():
-            if self._sync_issues:
+        for project_id, project in (await self._projects()).items():
+            if self._sync_issues and gitlab_has(project, "issues"):
                 changes.extend(await self._changed_issues(project_id, since))
-            if self._sync_mrs:
+            if self._sync_mrs and gitlab_has(project, "merge_requests"):
                 changes.extend(await self._changed_mrs(project_id, since))
-            if self._sync_files:
+            if self._sync_files and gitlab_has(project, "files"):
                 changes.extend(await self._changed_files(project_id, since))
         return changes
 
@@ -223,14 +224,14 @@ class GitLabConnector(_ClassifiedByUpdateTime):
     # Discovery helpers
     # ------------------------------------------------------------------
 
-    async def _resolve_project_ids(self) -> List[str]:
-        if self._project_ids:
-            return self._project_ids
-        result = await self._gl_get("/projects?membership=true&per_page=%d" % self._per_page)
-        if result.get("status_code") != 200:
-            self.logger.error("Failed to list GitLab projects: HTTP %s", result.get("status_code"))
-            return []
-        return [str(p["id"]) for p in result.get("body", [])]
+    async def _projects(self) -> Dict[str, Dict[str, Any]]:
+        """Each project to read, with its own record."""
+        if not self._project_ids:
+            return {str(p["id"]): p for p in await self._paginate("/projects?membership=true")}  # every page (#24245)
+        return {
+            pid: await forge_record(self, self._gl_get, "/projects/%s" % quote(pid, safe="%"))
+            for pid in self._project_ids
+        }
 
     async def _discover_issues(self, project_id: str) -> List[SourceInfo]:
         items = await self._paginate("/projects/%s/issues?scope=all" % project_id)
@@ -288,7 +289,7 @@ class GitLabConnector(_ClassifiedByUpdateTime):
     async def _changed_issues(self, project_id: str, since: Optional[datetime]) -> List[ChangeInfo]:
         params = "scope=all&per_page=%d" % self._per_page
         if since:
-            params += "&updated_after=%s" % since.isoformat()
+            params += "&updated_after=%s" % quote(since.isoformat(), safe="")
         items = await self._paginate("/projects/%s/issues?%s" % (project_id, params))
         changes = []
         for item in items:
@@ -300,7 +301,7 @@ class GitLabConnector(_ClassifiedByUpdateTime):
     async def _changed_mrs(self, project_id: str, since: Optional[datetime]) -> List[ChangeInfo]:
         params = "scope=all&per_page=%d" % self._per_page
         if since:
-            params += "&updated_after=%s" % since.isoformat()
+            params += "&updated_after=%s" % quote(since.isoformat(), safe="")
         items = await self._paginate("/projects/%s/merge_requests?%s" % (project_id, params))
         changes = []
         for item in items:
@@ -440,23 +441,7 @@ class GitLabConnector(_ClassifiedByUpdateTime):
             return {"status_code": 0, "error": str(exc)}
 
     async def _paginate(self, path: str) -> List[Dict[str, Any]]:
-        items: List[Dict[str, Any]] = []
-        sep = "&" if "?" in path else "?"
-        page = 1
-        while True:
-            result = await self.fetch_with_retry(
-                lambda p=path, pg=page, s=sep: self._gl_get("%s%sper_page=%d&page=%d" % (p, s, self._per_page, pg))
-            )
-            if result.get("status_code") != 200:
-                break
-            batch = result.get("body", [])
-            if not batch:
-                break
-            items.extend(batch)
-            if len(batch) < self._per_page:
-                break
-            page += 1
-        return items
+        return await read_every_page(self, self._gl_get, path, "per_page=%d" % self._per_page, "GitLab")
 
     def _source_id(self, project_id: str, kind: str, ref: str) -> str:
         return "gitlab:%s:project:%s:%s:%s" % (self.config.connector_id, project_id, kind, ref)
@@ -525,11 +510,12 @@ class GiteaConnector(_ClassifiedByUpdateTime):
     async def discover_sources(self) -> List[SourceInfo]:
         sources: List[SourceInfo] = []
         for owner, repo in self._repos:
-            if self._sync_issues:
+            record = await forge_record(self, self._gitea_get, "/repos/%s/%s" % (owner, repo))
+            if self._sync_issues and gitea_has(record, "issues"):
                 sources.extend(await self._discover_issues(owner, repo))
-            if self._sync_prs:
+            if self._sync_prs and gitea_has(record, "pull_requests"):
                 sources.extend(await self._discover_prs(owner, repo))
-            if self._sync_files:
+            if self._sync_files and gitea_has(record, "files"):
                 sources.extend(await self._discover_files(owner, repo))
         return sources
 
@@ -557,11 +543,12 @@ class GiteaConnector(_ClassifiedByUpdateTime):
     async def detect_changes(self, since: Optional[datetime] = None) -> List[ChangeInfo]:
         changes: List[ChangeInfo] = []
         for owner, repo in self._repos:
-            if self._sync_issues:
+            record = await forge_record(self, self._gitea_get, "/repos/%s/%s" % (owner, repo))
+            if self._sync_issues and gitea_has(record, "issues"):
                 changes.extend(await self._changed_issues(owner, repo, since))
-            if self._sync_prs:
+            if self._sync_prs and gitea_has(record, "pull_requests"):
                 changes.extend(await self._changed_prs(owner, repo, since))
-            if self._sync_files:
+            if self._sync_files and gitea_has(record, "files"):
                 changes.extend(await self._changed_files(owner, repo, since))
         return changes
 
@@ -579,7 +566,7 @@ class GiteaConnector(_ClassifiedByUpdateTime):
 
     async def _discover_files(self, owner: str, repo: str) -> List[SourceInfo]:
         items = await self._paginate("/repos/%s/%s/git/trees/HEAD?recursive=true" % (owner, repo))
-        tree = items[0].get("tree", []) if items else []
+        tree = [entry for part in items for entry in part.get("tree", [])]
         sources = []
         for item in tree:
             if item.get("type") != "blob":
@@ -626,7 +613,7 @@ class GiteaConnector(_ClassifiedByUpdateTime):
     async def _changed_issues(self, owner: str, repo: str, since: Optional[datetime]) -> List[ChangeInfo]:
         params = "type=issues&limit=%d" % self._per_page
         if since:
-            params += "&since=%s" % since.isoformat()
+            params += "&since=%s" % quote(since.isoformat(), safe="")
         items = await self._paginate("/repos/%s/%s/issues?%s" % (owner, repo, params))
         return [
             c
@@ -654,7 +641,7 @@ class GiteaConnector(_ClassifiedByUpdateTime):
 
     async def _changed_files(self, owner: str, repo: str, since: Optional[datetime]) -> List[ChangeInfo]:
         items = await self._paginate("/repos/%s/%s/git/trees/HEAD?recursive=true" % (owner, repo))
-        tree = items[0].get("tree", []) if items else []
+        tree = [entry for part in items for entry in part.get("tree", [])]
         changes = []
         for item in tree:
             if item.get("type") != "blob":
@@ -786,26 +773,7 @@ class GiteaConnector(_ClassifiedByUpdateTime):
             return {"status_code": 0, "error": str(exc)}
 
     async def _paginate(self, path: str) -> List[Dict[str, Any]]:
-        items: List[Dict[str, Any]] = []
-        sep = "&" if "?" in path else "?"
-        page = 1
-        while True:
-            result = await self.fetch_with_retry(
-                lambda p=path, pg=page, s=sep: self._gitea_get("%s%slimit=%d&page=%d" % (p, s, self._per_page, pg))
-            )
-            if result.get("status_code") != 200:
-                break
-            batch = result.get("body", [])
-            if not isinstance(batch, list):
-                items.append(batch)
-                break
-            if not batch:
-                break
-            items.extend(batch)
-            if len(batch) < self._per_page:
-                break
-            page += 1
-        return items
+        return await read_every_page(self, self._gitea_get, path, "limit=%d" % self._per_page, "Gitea")
 
     def _source_id(self, owner: str, repo: str, kind: str, ref: str) -> str:
         return "gitea:%s:repo:%s:%s:%s:%s" % (self.config.connector_id, owner, repo, kind, ref)

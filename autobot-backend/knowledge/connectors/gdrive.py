@@ -39,6 +39,7 @@ from knowledge.connectors.base import VENDOR_API_EGRESS
 from knowledge.connectors.content_extraction import extract_pdf_document as _extract_pdf_document
 from knowledge.connectors.content_extraction import extract_text_from_docx as _extract_text_from_docx
 from knowledge.connectors.drive_base import DriveConnector
+from knowledge.connectors.listing import page_was_read
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -316,11 +317,9 @@ class GoogleDriveConnector(DriveConnector):
             url = f"{self._api_base}/files"
             result = await self._drive_request("GET", url, params=params)
 
-            if result.get("status_code") != 200:
-                self.logger.error(
-                    "Failed to list Google Drive files: HTTP %s",
-                    result.get("status_code"),
-                )
+            if not page_was_read(
+                self.logger, result, "Google Drive files of %s" % (self._folder_id or "the whole drive")
+            ):
                 break
 
             body = result.get("body", {})
@@ -404,11 +403,9 @@ class GoogleDriveConnector(DriveConnector):
             url = f"{self._api_base}/files"
             result = await self._drive_request("GET", url, params=params)
 
-            if result.get("status_code") != 200:
-                self.logger.warning(
-                    "Failed to list subfolders: HTTP %s",
-                    result.get("status_code"),
-                )
+            if not page_was_read(
+                self.logger, result, "Google Drive subfolders of %s" % (self._folder_id or "the root")
+            ):
                 break
 
             body = result.get("body", {})
@@ -455,12 +452,7 @@ class GoogleDriveConnector(DriveConnector):
             url = f"{self._api_base}/files"
             result = await self._drive_request("GET", url, params=params)
 
-            if result.get("status_code") != 200:
-                self.logger.warning(
-                    "Failed to list folder %s: HTTP %s",
-                    folder_id,
-                    result.get("status_code"),
-                )
+            if not page_was_read(self.logger, result, "Google Drive folder %s" % folder_id):
                 break
 
             body = result.get("body", {})

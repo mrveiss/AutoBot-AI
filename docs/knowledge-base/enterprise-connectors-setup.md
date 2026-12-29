@@ -112,6 +112,14 @@ connector's `__init__` reads**, with defaults, cited to source.
 `token` is the canonical `BearerAuth` field (`connector_auth.py:18-23`) — see
 [Auth-field alignment](#auth-field-alignment).
 
+**Edited and newly answered messages.** An incremental sync lists messages from
+`AUTOBOT_SLACK_LOOKBACK_DAYS` days (default 7) before the last sync, and reads again those of them that
+were edited or got a new reply since then. Older messages, and edits of replies, need a full refresh.
+
+**Run status.** A Slack, Confluence or Jira listing that fails on any page makes the run `partial`, and
+`last_sync_at` stays — see
+[`CONNECTORS.md`](../../autobot-backend/knowledge/connectors/CONNECTORS.md#what-a-sync-run-reports).
+
 ### Confluence config keys
 
 | Key | Required | Default | Source |

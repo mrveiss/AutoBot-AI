@@ -19,11 +19,13 @@ nobody asks for an entry by name, and nobody is refused one.
 from __future__ import annotations
 
 import asyncio
+import functools
+import threading
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
-from typing import Any, AsyncIterator, List
+from typing import Any, Awaitable, Callable, List
 
 from autobot_shared.env_registry_knowledge import DOC_SYNC_LEASE_BOUNDS_S, DOC_SYNC_LEASE_DEFAULT_S
 from autobot_shared.env_utils import env_int_clamped
@@ -50,6 +52,16 @@ _UNFINISHED = (SyncStatus.PENDING.value, SyncStatus.PROCESSING.value)
 
 #: Seconds an entry stays with its worker without a sign of life. Moved on three times within that span.
 LEASE_S = env_int_clamped("AUTOBOT_DOC_SYNC_LEASE_S", DOC_SYNC_LEASE_DEFAULT_S, *DOC_SYNC_LEASE_BOUNDS_S)
+
+
+#: Set for the work under a claim: asks whether the claim is still in force, moving the entry's time on.
+_STILL_HELD: ContextVar[Callable[[], Awaitable[bool]] | None] = ContextVar("doc_sync_still_held", default=None)
+#: Set for the same work, and copied into its threads: set once the work is to write nothing more.
+_STOPPED: ContextVar[threading.Event | None] = ContextVar("doc_sync_writes_stopped", default=None)
+
+
+class ClaimLost(Exception):
+    """Another worker has or had the entry; the work under this claim was stopped."""
 
 
 def lease_end() -> float:
@@ -127,15 +139,51 @@ async def _keep(redis: Any, entry: SyncQueueEntry) -> None:
         honour_pending_cancellation()
 
 
-@asynccontextmanager
-async def kept_in_work(redis: Any, entry: SyncQueueEntry) -> AsyncIterator[None]:
-    """Move the entry's time on for as long as the block runs and the entry is held under its claim."""
+async def raise_if_claim_lost() -> None:
+    """For the work under :func:`run_while_held`, before each write: stop once the entry is no longer this worker's.
+
+    It asks Redis each time, so a worker that stood still learns of it before it writes. The cancel passes the
+    ``except Exception`` arms of the indexer. Outside such work it does nothing.
+    """
+    still_held = _STILL_HELD.get()
+    if still_held is not None and not await still_held():
+        raise asyncio.CancelledError("the claim on the sync entry is lost")
+
+
+def raise_if_writes_stopped() -> None:
+    """:func:`raise_if_claim_lost` for a thread, before each write of its own; cancelling the work does not end it.
+
+    It asks nothing of Redis: the work's owner says so once it has given the work up.
+    """
+    stopped = _STOPPED.get()
+    if stopped is not None and stopped.is_set():
+        raise asyncio.CancelledError("the claim on the sync entry is lost")
+
+
+async def run_while_held(redis: Any, entry: SyncQueueEntry, work: Callable[[], Awaitable[None]]) -> None:
+    """Run *work* under the entry's claim, moving its time on meanwhile.
+
+    Raises :class:`ClaimLost`, with *work* cancelled and ended, once the entry is no longer held under the claim
+    (#24247).
+    """
+    stopped = threading.Event()
+    held_token, stop_token = _STILL_HELD.set(functools.partial(extend, redis, entry)), _STOPPED.set(stopped)
+    try:
+        working = asyncio.ensure_future(work())  # the task keeps a copy of the context
+    finally:
+        _STILL_HELD.reset(held_token)
+        _STOPPED.reset(stop_token)
     keeping = asyncio.create_task(_keep(redis, entry))
     try:
-        yield
+        await asyncio.wait({working, keeping}, return_when=asyncio.FIRST_COMPLETED)
+        if not working.done() or (working.cancelled() and not await extend(redis, entry)):
+            raise ClaimLost(entry.id)
+        working.result()
     finally:
+        stopped.set()  # a thread of the work may still run
+        working.cancel()
         keeping.cancel()
-        await asyncio.gather(keeping, return_exceptions=True)
+        await asyncio.gather(working, keeping, return_exceptions=True)
 
 
 async def to_judge(redis: Any, every_entry: bool = False) -> List[str]:

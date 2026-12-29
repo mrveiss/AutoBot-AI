@@ -42,6 +42,42 @@ belongs to that category.  The lookup is case-insensitive.
 | `confluence` | `confluence.py` | Atlassian Confluence REST API pages — Issue #10538, feature-flagged (`AUTOBOT_FEATURE_KB_ENTERPRISE_CONNECTORS`, default off) |
 | `jira` | `jira.py` | Atlassian Jira REST API v3 issues + comments — Issue #10538, feature-flagged (`AUTOBOT_FEATURE_KB_ENTERPRISE_CONNECTORS`, default off) |
 
+## What a sync run reports
+
+| Outcome | Run status | `last_sync_at` |
+|---|---|---|
+| Every listed source was stored (also with warnings, or with sources left out on purpose) | `success` | moves |
+| A source could not be read or stored, or its work was cancelled | `partial` | stays |
+| A listing was not read to its end (a refused or failed page, folder or query) | `partial` | stays |
+| The run itself could not go on | `failed` | stays |
+
+- What was listed before a failed page is still taken in. The next run asks for the same span again.
+- `errors` names what was not read or not stored. `warnings` names sources that were stored although
+  their metadata did not match the connector's declared schema; such a source gets its checkpoint, and
+  a run with warnings only is a `success` (#24294).
+- A listing that is **refused for good** (no right to a folder, project or channel any more) keeps
+  `last_sync_at` where it is. The error names what was refused: take it out of the connector's settings,
+  or give the right back. Meanwhile what did not change is not read again: a source's mark gets another
+  30 days each time it is looked up.
+- A source without a version is read again after any run that ended with an error, since nothing tells
+  whether it changed. Only a run that was cut off resumes it from the checkpoint.
+- GitLab, Gitea and Forgejo are not asked for issues or merge requests that a project has switched off,
+  or for the files of an empty repository, as far as the project's own record says so. A GitLab
+  repository that is switched off is not asked for files or merge requests.
+- Jira Cloud is listed through `/rest/api/3/search/jql`, which refuses a query without a search
+  restriction. Without project keys a full run therefore asks for `updated >= "1970-01-01"`. A `jql`
+  override must carry a restriction of its own.
+
+## What an incremental run sees of older records
+
+- **Slack** lists a message under the time it was posted. An incremental run therefore lists from
+  `AUTOBOT_SLACK_LOOKBACK_DAYS` days (default 7, `0` to 365) before the last sync, and reads from that
+  span only the messages that were edited or got a new reply since then. A change to a message older
+  than the span, or an edit of a reply, is seen by a full refresh.
+- **Jira** is asked for a span relative to the current time (`updated >= "-90m"`), because Jira reads
+  a date and time in JQL in the time zone of the account that asks
+  ([Atlassian, JQL fields](https://support.atlassian.com/jira-software-cloud/docs/jql-fields/)).
+
 ## Usage
 
 ```python

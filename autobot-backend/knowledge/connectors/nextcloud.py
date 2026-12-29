@@ -36,6 +36,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import AbstractConnector, RetryableError, instance_host_egress
+from knowledge.connectors.listing import listing_cut_short
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -287,22 +288,19 @@ class NextcloudConnector(AbstractConnector):
                 suppress_error_log=True,
             ) as resp:
                 if resp.status != 207:  # Multi-Status
-                    self.logger.warning(
-                        "WebDAV PROPFIND failed for %s: HTTP %d",
-                        folder_path,
-                        resp.status,
-                    )
+                    listing_cut_short(self.logger, "Nextcloud folder /%s (HTTP %d)" % (folder_path, resp.status))
                     return sources
 
                 xml_data = await resp.text()
-                sources = self._parse_propfind_response(xml_data)
+                sources = self._parse_propfind_response(xml_data, folder_path)
 
         except Exception as exc:
             self.logger.error("WebDAV PROPFIND error for %s: %s", folder_path, exc)
+            listing_cut_short(self.logger, "Nextcloud folder /%s (%s)" % (folder_path, type(exc).__name__))
 
         return sources
 
-    def _parse_propfind_response(self, xml_data: str) -> List[SourceInfo]:
+    def _parse_propfind_response(self, xml_data: str, folder_path: str = "") -> List[SourceInfo]:
         """Parse WebDAV PROPFIND XML response into SourceInfo objects."""
         sources: List[SourceInfo] = []
 
@@ -382,6 +380,7 @@ class NextcloudConnector(AbstractConnector):
 
         except ET.ParseError as exc:
             self.logger.error("Failed to parse WebDAV PROPFIND response: %s", exc)
+            listing_cut_short(self.logger, "Nextcloud folder /%s: its answer could not be read" % folder_path)
 
         return sources
 

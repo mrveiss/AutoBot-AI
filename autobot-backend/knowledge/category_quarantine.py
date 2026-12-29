@@ -79,6 +79,15 @@ _TAKE_HASH_LUA = """
 local category = redis.call('HGET', KEYS[1], 'category_id')
 return {redis.call('DEL', KEYS[1]), category}
 """
+#: ``_TAKE_HASH_LUA`` for a hash that must still be the one read before; -1 leaves a later write's hash alone.
+_TAKE_HASH_AS_READ_LUA = """
+if redis.call('EXISTS', KEYS[1]) == 0 then return {0, false} end
+if redis.call('HGET', KEYS[1], 'content') ~= ARGV[1] or (redis.call('HGET', KEYS[1], 'timestamp') or '') ~= ARGV[2] then
+  return {-1, false}
+end
+local category = redis.call('HGET', KEYS[1], 'category_id')
+return {redis.call('DEL', KEYS[1]), category}
+"""
 #: Floor-at-zero ``HINCRBY -1`` on one hash field, atomic (#21984).
 _FLOOR_DECR_LUA = """
 local c = tonumber(redis.call('HGET', KEYS[1], ARGV[1]))
@@ -188,6 +197,28 @@ async def take_fact_hash(redis_client: Any, fact_id: str) -> tuple[int, str | No
     """
     removed, category = await asyncio.to_thread(redis_client.eval, _TAKE_HASH_LUA, 1, f"fact:{fact_id}")
     return int(removed), (decode_redis_value(category) if category else None)
+
+
+async def take_fact_hash_as_read(redis_client: Any, fact_id: str, read: dict) -> tuple[int, str | None]:
+    """:func:`take_fact_hash`, only while the hash holds the ``content`` and ``timestamp`` of *read*.
+
+    The first item is -1 when the hash was written again since *read*; it is left as it is then.
+    """
+    removed, category = await asyncio.to_thread(
+        redis_client.eval,
+        _TAKE_HASH_AS_READ_LUA,
+        1,
+        f"fact:{fact_id}",
+        read.get("content", ""),
+        read.get("timestamp", ""),
+    )
+    return int(removed), (decode_redis_value(category) if category else None)
+
+
+async def read_fact_hash_stamp(redis_client: Any, fact_id: str) -> dict:
+    """The ``content`` and ``timestamp`` the hash holds now, as :func:`take_fact_hash_as_read` compares them."""
+    values = await asyncio.to_thread(redis_client.hmget, f"fact:{fact_id}", ["content", "timestamp"])
+    return {name: decode_redis_value(value) or "" for name, value in zip(("content", "timestamp"), values)}
 
 
 async def decrement_category_count(redis: Any, category_id: str) -> None:
