@@ -85,12 +85,13 @@ def _build_json_envelope(session_id: str, chat_data: Dict[str, Any]) -> Dict[str
     }
 
 
-def _build_bulk_envelope(sessions: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Wrap multiple session envelopes in a bulk archive envelope."""
+def _build_bulk_envelope(sessions: List[Dict[str, Any]], unreadable: List[str]) -> Dict[str, Any]:
+    """Wrap multiple session envelopes in a bulk archive envelope; *unreadable* names the chats it lacks (#20981)."""
     return {
         "format": f"{AUTOBOT_EXPORT_FORMAT}-bulk",
         "exported_at": utc_timestamp(),
         "conversation_count": len(sessions),
+        "unreadable_conversations": unreadable,
         "conversations": sessions,
     }
 
@@ -142,10 +143,11 @@ async def _sessions_to_export(chat_history_manager, username: str | None, all_us
 
     Every user's only when *all_users*, which is not company-scoped: it is the administrator's whole-instance export.
 
-    *all_users* is the instance-wide export: the caller (the route) has already required an administrator.
+    *all_users* is the instance-wide export: the caller (the route) has already required an administrator. It lists
+    by id, so a chat whose file cannot be read is named in the archive and not silently missing (#20981).
     """
     if all_users:
-        return await chat_history_manager.list_sessions()
+        return await chat_history_manager.list_session_ids()
     from api.chat_sessions import list_user_sessions  # noqa: PLC0415 -- api imports this module's siblings
 
     return await list_user_sessions(chat_history_manager, username, company)
@@ -164,15 +166,18 @@ async def export_all_conversations_json(
     """
     try:
         sessions = await _sessions_to_export(chat_history_manager, username, all_users, company)
-        envelopes = []
+        envelopes: List[Dict[str, Any]] = []
+        unreadable: List[str] = []
         for session_info in sessions:
             session_id = session_info.get("chatId") or session_info.get("id", "")
             if not session_id:
                 continue
             chat_data = await _load_full_session_data(chat_history_manager, session_id)
-            if chat_data is not None:
+            if chat_data is None:
+                unreadable.append(session_id)
+            else:
                 envelopes.append(_build_json_envelope(session_id, chat_data))
-        archive = _build_bulk_envelope(envelopes)
+        archive = _build_bulk_envelope(envelopes, unreadable)
         return json.dumps(archive, indent=2, ensure_ascii=False)
     except Exception as exc:
         logger.error("Failed to bulk export conversations: %s", exc)

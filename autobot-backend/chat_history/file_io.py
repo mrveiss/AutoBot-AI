@@ -275,12 +275,7 @@ class FileIOMixin(ChatManagerInterface):
     """
     Mixin providing file I/O operations for chat history.
 
-    Requires base class to have:
-    - self.history: list
-    - self.history_file: str
-    - self.use_redis: bool
-    - self.redis_client: Redis client or None
-    - self._periodic_memory_check(): method
+    What it uses from the other parts is declared in ``ChatManagerInterface``.
     """
 
     async def _run_in_io_executor(self, func, *args, **kwargs):

@@ -78,6 +78,7 @@ class ChatManagerInterface:
             *,
             must_exist: bool = False,
             after: Optional[Callable[[str, Dict[str, Any]], Awaitable[None]]] = None,
+            wait_s: Optional[float] = None,
         ) -> Optional[Dict[str, Any]]: ...
 
         # SessionMixin

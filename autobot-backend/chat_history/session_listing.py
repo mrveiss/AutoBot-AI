@@ -89,6 +89,20 @@ def _extract_chat_id_from_filename(filename: str) -> str | None:
     return None
 
 
+def _one_file_per_chat(filenames: List[str]) -> List[tuple[str, str]]:
+    """``(chat id, filename)`` for each stored chat, once.
+
+    Saving a chat of the old naming writes ``<id>_chat.json`` and leaves ``chat_<id>.json`` in place. The current
+    file is the chat, as it is for ``SessionMixin``'s loading: the old one may name another title or no company.
+    """
+    chosen: Dict[str, str] = {}
+    for filename in sorted(filenames, key=lambda name: not name.endswith("_chat.json")):
+        chat_id = _extract_chat_id_from_filename(filename)
+        if chat_id:
+            chosen.setdefault(chat_id, filename)
+    return list(chosen.items())
+
+
 def _extract_session_scope(chat_data: Dict[str, Any]) -> tuple[str, str]:
     """Pull the tenancy-scoping fields out of a session's stored metadata (#12685).
 
@@ -178,17 +192,14 @@ class SessionListingMixin(ChatManagerInterface):
             await self._ensure_chats_directory_exists(chats_directory)
 
             filenames = await run_in_chat_io_executor(os.listdir, chats_directory)
-            for filename in filenames:
-                chat_id = _extract_chat_id_from_filename(filename)
-                if not chat_id:
-                    continue
-
+            for chat_id, filename in _one_file_per_chat(filenames):
                 chat_path = os.path.join(chats_directory, filename)
                 session = await self._process_chat_file_for_listing(chat_path, chat_id, filename)
                 if session:
                     sessions.append(session)
 
-            sessions.sort(key=lambda x: x.get("lastModified", ""), reverse=True)
+            # As text: one file with a null or a number here must not empty the whole list.
+            sessions.sort(key=lambda x: str(x.get("lastModified") or ""), reverse=True)
             return sessions
 
         except Exception as e:
@@ -206,8 +217,7 @@ class SessionListingMixin(ChatManagerInterface):
         if not await run_in_chat_io_executor(os.path.isdir, chats_directory):
             return []
         filenames = await run_in_chat_io_executor(os.listdir, chats_directory)
-        chat_ids = {chat_id for chat_id in map(_extract_chat_id_from_filename, filenames) if chat_id}
-        return [{"chatId": chat_id} for chat_id in sorted(chat_ids)]
+        return [{"chatId": chat_id} for chat_id in sorted(chat_id for chat_id, _ in _one_file_per_chat(filenames))]
 
     async def _read_chat_file_metadata(self, chat_path: str) -> tuple[str | None, int, str, str, str | None]:
         """Read chat name, message count, tenancy scope and stored created time from file.
@@ -330,11 +340,7 @@ class SessionListingMixin(ChatManagerInterface):
 
             # Process each chat file
             filenames = await run_in_chat_io_executor(os.listdir, chats_directory)
-            for filename in filenames:
-                chat_id = _extract_chat_id_from_filename(filename)
-                if not chat_id:
-                    continue
-
+            for chat_id, filename in _one_file_per_chat(filenames):
                 chat_path = os.path.join(chats_directory, filename)
                 session = await self._build_session_entry(chat_id, chat_path, filename)
                 if session:
