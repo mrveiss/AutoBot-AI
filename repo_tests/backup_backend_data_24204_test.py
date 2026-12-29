@@ -336,6 +336,35 @@ def test_what_is_left_out_is_left_out_at_every_place(tmp_path: Path, where: str)
         assert not (out / copy / "security" / "sso_keys").exists()
 
 
+def test_what_is_left_out_is_left_out_in_the_default_folder_too(tmp_path: Path) -> None:
+    data, out = tmp_path / "all", tmp_path / "backup"
+    default = data / "state"
+    for name in ("service-keys", "security/sso_keys", "chats"):
+        (default / name).mkdir(parents=True)
+        (default / name / "a.txt").write_text("a", encoding="utf-8")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}")
+
+    result = _run(tmp_path, "backup_backend_data", out, prelude=f"_BACKEND_DATA_DIR={default}")
+
+    copy = out / "backend" / "state"
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (copy / "chats" / "a.txt").is_file()
+    assert not (copy / "service-keys").exists() and not (copy / "security" / "sso_keys").exists()
+
+
+@pytest.mark.parametrize("setting", ["AUTOBOT_DATA_DIR", "AUTOBOT_STORAGE_DIR", "TRANSCRIBER_DATA_DIR"])
+def test_the_top_folder_is_compared_like_any_other(tmp_path: Path, setting: str) -> None:
+    # Stand-ins that copy nothing: a comparison that is wrong here would otherwise read this whole machine.
+    copies = 'echo "COPIED $1"; }'
+    prelude = f"_backup_backend_folder() {{ {copies}\n_copy_backend_files() {{ {copies}"
+    _settings(tmp_path, f"{setting}=/")
+
+    result = _run(tmp_path, "backup_backend_data", tmp_path / "backup", prelude=prelude)
+
+    assert result.returncode == 1 and f"{setting} is /, " in result.stdout, result.stdout + result.stderr
+    assert "COPIED /" not in result.stdout.splitlines()
+
+
 def test_folders_are_compared_by_where_they_really_are(tmp_path: Path) -> None:
     data, out = tmp_path / "state", tmp_path / "backup"
     (data / "service-keys").mkdir(parents=True)

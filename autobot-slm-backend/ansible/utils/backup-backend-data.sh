@@ -277,7 +277,7 @@ _lies_in() {
     local path="$1" folder
     shift
     for folder in "$@"; do
-        [[ "$path/" != "$folder"/* ]] || return 0
+        [[ "$path/" != "${folder%/}"/* ]] || return 0
     done
     return 1
 }
@@ -378,8 +378,13 @@ backup_backend_data() {
 
     data_dir=$(_backend_setting "$settings" AUTOBOT_DATA_DIR)
     data_dir="${data_dir:-$_BACKEND_DATA_DIR}"
+    if [[ "$data_dir" == / ]]; then
+        log "ERROR" "❌ AUTOBOT_DATA_DIR is $data_dir, which is not a data folder; nothing is copied"
+        return 1
+    fi
     ! _names_a_place_left_out AUTOBOT_DATA_DIR "$data_dir" "$_BACKEND_DATA_DIR" "$_BACKEND_CODE_DATA_DIR" || return 1
-    _BACKEND_DATA_FOLDERS=("$data_dir" "$_BACKEND_CODE_DATA_DIR")
+    # The default folder too: it can lie inside the one that is set, and what is left out is left out at every place.
+    _BACKEND_DATA_FOLDERS=("$data_dir" "$_BACKEND_CODE_DATA_DIR" "$_BACKEND_DATA_DIR")
     databases=$(for place in "${_BACKEND_DATABASES[@]}"; do _backend_setting "$settings" "${place%%:*}"; done)
     _backup_backend_folder "$data_dir" "$out/backend" "$databases" || failed=1
     if ! _lies_in "$_BACKEND_CODE_DATA_DIR" "$data_dir"; then

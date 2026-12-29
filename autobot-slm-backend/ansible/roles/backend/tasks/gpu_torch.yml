@@ -14,7 +14,8 @@
   ansible.builtin.set_fact:
     gpu_torch_error: ""
     gpu_torch_needed: false
-    backend_venv_imports: true
+    # What the recovery of an interrupted install found stays, until the check below has an answer of its own.
+    backend_venv_imports: "{{ backend_venv_imports | default(true) | bool }}"
 
 - name: "Backend | GPU torch"
   block:
@@ -64,10 +65,9 @@
     # The check's own finding counts, also where no install follows. torchcodec is not the backend's torch.
     - name: "Backend | Count a build that does not import as not importing (#23757)"
       ansible.builtin.set_fact:
-        backend_venv_imports: false
-      when: >-
-        _gpu_torch_before.stdout | default('')
-        is search('(; torch(vision|audio)? does not import|: torch not installed)')
+        backend_venv_imports: >-
+          {{ _gpu_torch_before.stdout is not search('(; torch(vision|audio)? does not import|: torch not installed)') }}
+      when: _gpu_torch_before.stdout | default('') | length > 0
 
     # vLLM pins another torch (#19682), installed by a provision after this step: an update must not move it off.
     - name: "Backend | Decide whether the CUDA torch install is needed (#23757)"

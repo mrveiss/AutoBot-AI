@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.requests import ClientDisconnect
 
+from api.voice import _framed_audio_chunks
 from api.voice import router as voice_router
 from api.voice_failures import SPEECH_UNAVAILABLE_CODE, with_first_chunk
 from auth_middleware import get_current_user
@@ -179,6 +180,19 @@ async def test_a_stream_with_no_audio_is_a_failure_not_an_empty_answer():
 
     with pytest.raises(TTSStreamFailed, match="no audio"):
         await with_first_chunk(_chunks(), _stays)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("clips", "framed"), [([b""], []), ([b"", b"ab"], [b"\0\0\0\2ab"])], ids=["none", "one"])
+async def test_an_empty_clip_is_not_framed_as_audio(clips, framed):
+    async def _stream(text, voice_id="", language=""):
+        for clip in clips:
+            yield clip
+
+    tts = create_autospec(TTSClient, instance=True, spec_set=True)
+    tts.stream_or_synthesize.side_effect = _stream
+    with patch("api.voice.resolve_tts_provider", return_value=tts):
+        assert [chunk async for chunk in _framed_audio_chunks("hi", "alba", "en")] == framed
 
 
 @pytest.mark.parametrize("stream", ["false", "true"], ids=["whole", "streamed"])

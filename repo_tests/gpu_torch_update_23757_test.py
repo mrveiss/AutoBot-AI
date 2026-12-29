@@ -289,27 +289,35 @@ def test_a_failed_step_asks_the_venv_before_it_counts_as_importing(tmp_path: Pat
 
 @_needs_ansible
 @pytest.mark.parametrize(
-    ("before", "counted"),
+    ("earlier", "before", "imports"),
     [
-        ("differs: torch 2.14.1+cu130; torch does not import (OSError: x)", True),
-        ("differs: torch 2.14.1+cu130; torchvision does not import (OSError: x); vllm installed", True),
-        ("differs: torch not installed, torchvision not installed", True),
-        ("fits: torch 2.14.1+cu132; torchcodec does not import (OSError: x)", False),
-        ("differs: torch 2.14.1+cu130; vllm installed", False),
+        (True, "differs: torch 2.14.1+cu130; torch does not import (OSError: x)", False),
+        (True, "differs: torch 2.14.1+cu130; torchvision does not import (OSError: x); vllm installed", False),
+        (True, "differs: torch not installed, torchvision not installed", False),
+        (True, "fits: torch 2.14.1+cu132; torchcodec does not import (OSError: x)", True),
+        (True, "differs: torch 2.14.1+cu130; vllm installed", True),
+        (None, None, True),
+        (False, None, False),
+        (False, "fits: torch 2.14.1+cu132", True),
     ],
-    ids=["torch", "vision", "no-torch", "codec-alone", "imports"],
+    ids=["torch", "vision", "no-torch", "codec-alone", "imports", "not-asked", "recovery-stays", "asked-again"],
 )
-def test_a_failed_import_the_check_found_counts_also_where_nothing_is_installed(
-    tmp_path: Path, before: str, counted: bool
+def test_the_venv_counts_as_importing_by_the_last_answer_there_is(
+    tmp_path: Path, earlier: bool | None, before: str | None, imports: bool
 ) -> None:
-    step = next(
-        t
-        for t in walk(load_role_tasks(f"{ROLE}/tasks/gpu_torch.yml"))
-        if t["name"].startswith("Backend | Count a build that")
-    )
+    """Also where nothing is installed; without a GPU answer, what the recovery found is the last one."""
+    steps = list(walk(load_role_tasks(f"{ROLE}/tasks/gpu_torch.yml")))
+    count = next(t for t in steps if t["name"].startswith("Backend | Count a build that"))
+    value = steps[0]["ansible.builtin.set_fact"]["backend_venv_imports"]
+    tasks = [
+        *([] if earlier is None else [{"ansible.builtin.set_fact": {"backend_venv_imports": earlier}}]),
+        {"ansible.builtin.set_fact": {"backend_venv_imports": value}},
+        {"ansible.builtin.set_fact": count["ansible.builtin.set_fact"], "when": count["when"]},
+        {"ansible.builtin.debug": {"msg": "IMPORTS={{ backend_venv_imports | bool }}"}},
+    ]
+    facts = {"_gpu_torch_before": {"skipped": True} if before is None else {"stdout": before}}
 
-    assert step["ansible.builtin.set_fact"] == {"backend_venv_imports": False}
-    assert _holds(tmp_path, step["when"], {"_gpu_torch_before": {"stdout": before}}) is counted
+    assert f"IMPORTS={imports}" in _play(tmp_path, tasks, facts)
 
 
 def test_vllm_in_the_venv_is_said_so_that_an_update_leaves_torch(tmp_path: Path) -> None:

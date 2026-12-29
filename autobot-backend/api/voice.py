@@ -118,7 +118,8 @@ async def _framed_audio_chunks(text: str, voice_id: str, language: str) -> Async
     tts = resolve_tts_provider()
     async with aclosing(tts.stream_or_synthesize(text, voice_id=voice_id, language=language)) as stream:
         async for chunk in stream:
-            yield len(chunk).to_bytes(4, "big") + chunk
+            if chunk:  # an empty clip is no audio, and framed it would read as some (#19866)
+                yield len(chunk).to_bytes(4, "big") + chunk
 
 
 async def _synthesized_audio_response(req: Request, text: str, voice_id: str, language: str, stream: bool) -> Response:
