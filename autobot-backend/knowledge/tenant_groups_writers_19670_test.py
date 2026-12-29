@@ -119,6 +119,7 @@ def _user_service(session) -> _UserSvc:
 
 def _org_service(session) -> _OrgSvc:
     svc = _OrgSvc(session, TenantContext(org_id=ORG_1, is_platform_admin=True))
+    svc.before_deletion = AsyncMock()  # what an installed package adds is tested with #24103
     svc.get_organization = AsyncMock(return_value=SimpleNamespace(username="gone", id=ORG_1, name="O", deleted_at=None))
     svc._audit_log = AsyncMock()
     return svc

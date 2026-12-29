@@ -26,6 +26,9 @@ from .types import LongRunningOperation, OperationProgress
 
 logger = get_logger(__name__)
 
+#: Subscribe with this id to hear about every operation.
+ALL_OPERATIONS = "*"
+
 
 class OperationProgressTracker:
     """Façade over ``TaskExecutionTracker`` for in-flight operation progress.
@@ -82,7 +85,7 @@ class OperationProgressTracker:
         if details:
             operation.progress.details.update(details)
 
-        await self._notify_subscribers(operation)
+        await self.notify_subscribers(operation)
 
         # Delegate storage + Redis broadcast to canonical tracker.
         # Import locally to avoid circular import at module load time.
@@ -102,12 +105,10 @@ class OperationProgressTracker:
             status=operation.status.value,
         )
 
-    async def _notify_subscribers(self, operation: LongRunningOperation) -> None:
-        """Notify in-process subscribers of a progress update."""
-        operation_id = operation.operation_id
-        if operation_id not in self._subscribers:
-            return
-        for callback in self._subscribers[operation_id]:
+    async def notify_subscribers(self, operation: LongRunningOperation) -> None:
+        """Tell the operation's in-process subscribers, and those of every operation, how it stands."""
+        own = self._subscribers.get(operation.operation_id, [])
+        for callback in [*own, *self._subscribers.get(ALL_OPERATIONS, [])]:
             try:
                 if inspect.iscoroutinefunction(callback):
                     await callback(operation)

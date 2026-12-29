@@ -157,7 +157,6 @@ BASELINE = (
     "autobot-backend/transcriber/routes/providers.py::set_provider",
     "autobot-backend/transcriber/routes/recordings.py::audio_waveform",
     "autobot-backend/transcriber/routes/transcripts.py::merge_speakers",
-    "autobot-backend/utils/operation_timeout_integration.py::cancel_operation",
     "autobot-slm-backend/api/auth.py::logout",
     "autobot-slm-backend/api/autobot_teams.py::add_team_member",
     "autobot-slm-backend/api/code_source.py::remove_code_source",
