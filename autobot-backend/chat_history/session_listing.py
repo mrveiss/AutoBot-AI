@@ -17,13 +17,14 @@ when the main asyncio thread pool is saturated by indexing operations.
 import json
 import os
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List
+from typing import Any, Dict, List
 
 import aiofiles
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_relative_path
 from chat_history.file_io import run_in_chat_io_executor
+from chat_history.manager_interface import ChatManagerInterface
 from chat_history.message_times import parse_message_timestamp
 from chat_history.session_lease import LeaseBudget, SessionLeaseTimeout, session_lease
 
@@ -127,37 +128,12 @@ def _generate_chat_name(chat_id: str) -> str:
     return f"Chat {chat_id}"
 
 
-class SessionListingMixin:
+class SessionListingMixin(ChatManagerInterface):
     """
     Mixin providing session listing operations for chat history.
 
-    Requires base class to have:
-    - self._get_chats_directory(): method
-    - self._decrypt_data(): method
-    - self._cleanup_old_session_files(): method
-    - self._write_session_to_storage(): method (SessionMixin)
+    What it uses from the other parts is declared in ``ChatManagerInterface``.
     """
-
-    if TYPE_CHECKING:  # the host interface the orphan import calls, declared like SessionLockMixin does
-
-        async def _write_session_to_storage(
-            self, chat_file: str, chat_data: Dict[str, Any], before_replace: Callable[[], Awaitable[None]] | None = None
-        ) -> None: ...
-
-    async def _ensure_chats_directory_exists(self, chats_directory: str) -> bool:
-        """Ensure chats directory exists, creating if necessary. Issue #620.
-
-        Args:
-            chats_directory: Path to the chats directory
-
-        Returns:
-            True if directory existed or was created, False if newly created
-        """
-        dir_exists = await run_in_chat_io_executor(os.path.exists, chats_directory)
-        if not dir_exists:
-            await run_in_chat_io_executor(os.makedirs, chats_directory, exist_ok=True)
-            return False
-        return True
 
     async def _process_chat_file_for_listing(
         self, chat_path: str, chat_id: str, filename: str
@@ -195,13 +171,11 @@ class SessionListingMixin:
     async def list_sessions(self) -> List[Dict[str, Any]]:
         """List available chat sessions with their metadata."""
         try:
-            sessions = []
+            sessions: List[Dict[str, Any]] = []
             chats_directory = self._get_chats_directory()
 
-            if not await self._ensure_chats_directory_exists(chats_directory):
-                return sessions
-
-            await self._cleanup_old_session_files()
+            # Reading a list deletes nothing: old files are cleaned up on save (``_handle_periodic_cleanup``).
+            await self._ensure_chats_directory_exists(chats_directory)
 
             filenames = await run_in_chat_io_executor(os.listdir, chats_directory)
             for filename in filenames:
@@ -345,7 +319,7 @@ class SessionListingMixin:
         Issue #315: Refactored to use helper methods for reduced nesting.
         """
         try:
-            sessions = []
+            sessions: List[Dict[str, Any]] = []
             chats_directory = self._get_chats_directory()
 
             # Ensure chats directory exists

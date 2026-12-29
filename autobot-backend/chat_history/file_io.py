@@ -30,6 +30,7 @@ import aiofiles
 from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_relative_path
+from chat_history.manager_interface import ChatManagerInterface
 from chat_history.message_schema import message_text
 from chat_history.session_lease import CHAT_LEASE_POLL_S, CHAT_LEASE_WAIT_S, SessionLeaseLost
 from constants.ttl_constants import TTL_24_HOURS
@@ -270,7 +271,7 @@ async def _discard_temp(temp_path: str, run: Callable[..., Awaitable[Any]]) -> N
         logger.warning("Failed to cleanup temp file %s: %s", temp_path, cleanup_error)
 
 
-class FileIOMixin:
+class FileIOMixin(ChatManagerInterface):
     """
     Mixin providing file I/O operations for chat history.
 
