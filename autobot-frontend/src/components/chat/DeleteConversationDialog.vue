@@ -291,7 +291,7 @@ const props = defineProps<{
 }>()
 
 type FileTransferOptions =
-  | { categories: string[]; extract_text: boolean }
+  | { tags: string[]; extract_text: boolean }
   | { target_path: string }
   | undefined
 
@@ -366,7 +366,7 @@ const getFileActionSummary = (): string => {
 const buildFileOptions = (): FileTransferOptions => {
   if (fileAction.value === 'transfer_kb') {
     return {
-      categories: kbCategories.value.split(',').map(c => c.trim()).filter(c => c),
+      tags: kbCategories.value.split(',').map(c => c.trim()).filter(c => c),
       extract_text: extractText.value
     }
   } else if (fileAction.value === 'transfer_shared') {
