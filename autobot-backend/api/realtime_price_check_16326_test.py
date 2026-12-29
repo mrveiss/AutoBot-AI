@@ -44,7 +44,7 @@ def price_list(monkeypatch):
     sync_cache._reset_for_tests()
 
 
-def _post(provider_field: str = "openai"):
+def _post(provider_field: str = "openai", **extra_fields: str):
     negotiation = MagicMock(answer=b"v=0", media_type="application/sdp", headers={})
     provider = MagicMock(provider_id="openai", negotiate=AsyncMock(return_value=negotiation))
     app = FastAPI()
@@ -55,7 +55,7 @@ def _post(provider_field: str = "openai"):
         patch("api.realtime_session._session_tools", AsyncMock(return_value=[])),
         patch("api.realtime_session._start_telemetry", AsyncMock()),
     ):
-        data = {"sdp": "v=0", "provider": provider_field}
+        data = {"sdp": "v=0", "provider": provider_field, **extra_fields}
         response = TestClient(app).post("/api/voice/realtime/session", data=data)
     return response, provider
 
@@ -121,9 +121,11 @@ async def test_a_failed_read_is_not_an_unknown_price(price_list):
 
 
 def test_an_empty_provider_in_the_form_opens_nothing(price_list):
-    response, provider = _post("")
+    # `session` was once a required field: sent too, so only the empty provider can be what is refused
+    response, provider = _post("", session="{}")
 
-    assert response.status_code in (409, 422)
+    assert response.status_code == 422
+    assert [error["loc"] for error in response.json()["detail"]] == [["body", "provider"]]
     provider.negotiate.assert_not_called()
 
 
