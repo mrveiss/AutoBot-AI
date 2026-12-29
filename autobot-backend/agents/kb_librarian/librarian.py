@@ -213,7 +213,7 @@ class KBLibrarian:
                 "tool_name": tool_name,
                 "message": f"Added knowledge about {tool_name} to the knowledge base",
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
         return result
 

@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from autobot_shared.knowledge_headers import NOT_INDEXED_REASON_HEADER
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.realtime_headers import (
     REALTIME_PROVIDER_HEADER,
@@ -59,7 +60,13 @@ def configure_cors(app: FastAPI, allow_origins: List[str] | None = None):
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=[ETAG_HEADER, REALTIME_SESSION_ID_HEADER, REALTIME_PROVIDER_HEADER, REALTIME_TOOLS_HEADER],
+        expose_headers=[
+            ETAG_HEADER,
+            REALTIME_SESSION_ID_HEADER,
+            REALTIME_PROVIDER_HEADER,
+            REALTIME_TOOLS_HEADER,
+            NOT_INDEXED_REASON_HEADER,
+        ],
     )
 
     logger.info(f"✅ CORS middleware configured with {len(allow_origins)} allowed origins")

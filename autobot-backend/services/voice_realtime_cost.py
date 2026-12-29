@@ -17,11 +17,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from autobot_shared.logging_manager import get_logger
 from llm_shared.pricing.sources import ModelPricing
-from llm_shared.pricing.sync_cache import PricingCacheCold, get_cached_price
-
-logger = get_logger(__name__)
+from llm_shared.pricing.sync_cache import PricingCacheCold, get_cached_price, refresh_if_cold
 
 _TOKENS_PER_MILLION = 1_000_000
 
@@ -48,18 +45,6 @@ class PriceListUnavailable(Exception):
     """The price list is cold or stale and could not be read, so nothing is known about any price."""
 
 
-async def _read_price_list(model: str) -> ModelPricing | None:
-    """The price of *model* after one bounded read of the list, shared with whoever else is waiting."""
-    from llm_shared.pricing.sync_cache_scheduler import refresh_snapshot_now  # needs 3.11, unlike a price read
-
-    try:
-        await refresh_snapshot_now()
-        return get_cached_price(model)
-    except Exception as exc:
-        logger.warning("The price list could not be read: %s", type(exc).__name__)
-        raise PriceListUnavailable() from exc
-
-
 async def complete_price(model: str) -> ModelPricing | None:
     """The price a session on *model* can be costed at: text, cached-text and audio rates are all known.
     None when one of them is not.
@@ -67,10 +52,11 @@ async def complete_price(model: str) -> ModelPricing | None:
     A cached-audio rate is not needed: without one, cached audio is priced at the full audio input rate.
     Raises PriceListUnavailable when the list cannot be read.
     """
+    await refresh_if_cold()  # cold or stale: one bounded read, shared with whoever else is waiting (#24192)
     try:
         price = get_cached_price(model)
-    except PricingCacheCold:  # cold or stale: read it now
-        price = await _read_price_list(model)
+    except PricingCacheCold as exc:
+        raise PriceListUnavailable() from exc
     if price is None:
         return None
     needed = (price.cache_read_per_1m, price.audio_input_per_1m, price.audio_output_per_1m)

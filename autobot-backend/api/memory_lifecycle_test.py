@@ -69,8 +69,8 @@ class _FakeKB:
     def count(self) -> int:
         return len(self._facts)
 
-    async def get_all_facts(self, limit: int = 5000) -> List[Dict[str, Any]]:
-        return list(self._facts.values())
+    async def get_all_facts(self, limit: int = 5000, raise_on_error: bool = False) -> List[Dict[str, Any]]:
+        return list(self._facts.values())[:limit]
 
     async def delete_fact(self, fact_id: str) -> bool:  # pragma: no cover - must not run
         self.deletes.append(fact_id)
@@ -139,6 +139,64 @@ async def test_the_preview_lists_the_fact_the_deleter_would_remove(seeded, monke
     section = await _decay_with(seeded, monkeypatch)
     previewed = {c["fact_id"] for c in section["prune_preview"]}
     assert previewed == {"prunable"}, f"preview disagrees with the predicate: {previewed}"
+
+
+def _make_the_scan_fail(kb, monkeypatch) -> None:
+    """The real ``get_all_facts`` over a store that does not answer: by default it turns that into an empty list."""
+
+    async def _no_answer(*_args, **_kwargs):
+        raise RuntimeError("store unreachable")
+        yield  # an async generator, as the real stream is
+
+    monkeypatch.setattr(facts_mod, "stream_facts", _no_answer)
+    kb.redis = kb._process_fact_data = lambda *_args: None
+    kb.get_all_facts = lambda **kwargs: facts_mod.FactsMixin.get_all_facts(kb, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_scan_ranks_no_facts_and_says_so(seeded, monkeypatch):
+    _make_the_scan_fail(seeded, monkeypatch)
+    with pytest.raises(RuntimeError, match="store unreachable"):  # the route turns it into ``degraded``
+        await _reinforcement_with(seeded, monkeypatch, limit=3)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scan_limit,reached", [(3, True), (4, False)])
+async def test_the_ranking_says_how_many_facts_it_covers(seeded, monkeypatch, scan_limit, reached):
+    monkeypatch.setattr(facts_mod, "_FACTS_PRUNE_SCAN_LIMIT", scan_limit)
+    section = await _reinforcement_with(seeded, monkeypatch, limit=1)
+    assert (section["facts_read"], section["scan_limit_reached"]) == (3, reached)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("only_reports", [True, False])
+async def test_the_section_says_whether_a_run_deletes(seeded, monkeypatch, only_reports):
+    monkeypatch.setattr(memory_lifecycle, "FACTS_PRUNE_ONLY_REPORTS", only_reports)
+    assert (await _decay_with(seeded, monkeypatch))["config"]["only_reports"] is only_reports
+
+
+def test_the_nightly_task_and_the_page_read_the_same_switch():
+    from knowledge import prune_mode
+    from workers import consolidate_tasks
+
+    assert consolidate_tasks.FACTS_PRUNE_ONLY_REPORTS is prune_mode.FACTS_PRUNE_ONLY_REPORTS
+    assert "dry_run=FACTS_PRUNE_ONLY_REPORTS" in inspect.getsource(consolidate_tasks._run_facts_consolidation)
+
+
+@pytest.mark.asyncio
+async def test_without_a_client_the_last_run_is_unknown_not_never(seeded, monkeypatch):
+    section = await _decay_with(seeded, monkeypatch)  # its Redis client is None
+    assert (section["last_run"], section["last_run_unavailable"]) == (None, True)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_scan_is_not_an_empty_preview(seeded, monkeypatch):
+    """#12632: "nothing would be deleted" must not be what a store that did not answer looks like."""
+
+    assert (await _decay_with(seeded, monkeypatch))["prune_candidates"] == 1
+    _make_the_scan_fail(seeded, monkeypatch)
+    section = await _decay_with(seeded, monkeypatch)
+    assert (section["prune_preview"], section["prune_candidates"]) == ([], None)
 
 
 @pytest.mark.asyncio

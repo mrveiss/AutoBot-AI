@@ -191,14 +191,8 @@ def _run_key(run: Dict[str, Any]) -> Tuple[str, int]:
     return str(run.get("created_at", "")), int(run.get("id") or 0)
 
 
-def stack_hold_reason(runs: Any, contains: Callable[[str], bool]) -> str:
-    """Why a PR must not be synced: a ci.yml run on a ``stack/*`` branch that tests its head is running or green.
-
-    A stack run's head SHA is the stack tip, never the PR head, so ``ci_hold_reason`` cannot see it (#23045).
-    ``contains(tip)`` answers whether the PR head is an ancestor of that tip. Syncing such a PR moves its head
-    and stack-land refuses the whole stack (head moved), throwing the run away. A failed or cancelled stack run
-    holds nothing. Only the newest run of each stack branch counts: a later red run is not masked by an older green.
-    """
+def _newest_stack_runs(runs: Any) -> Dict[str, Dict[str, Any]]:
+    """``{stack branch: its newest run}``."""
     newest: Dict[str, Dict[str, Any]] = {}
     for run in runs or []:
         branch = str(run.get("head_branch") or "") if isinstance(run, dict) else ""
@@ -206,10 +200,34 @@ def stack_hold_reason(runs: Any, contains: Callable[[str], bool]) -> str:
             branch not in newest or _run_key(run) > _run_key(newest[branch])
         ):
             newest[branch] = run
-    for run in newest.values():
+    return newest
+
+
+def stack_run_lines(runs: Any, limit: int = 10) -> List[str]:
+    """One log line for the newest run of each of the *limit* newest stack branches: what a hold was judged on."""
+    newest = sorted(_newest_stack_runs(runs).values(), key=_run_key, reverse=True)
+    return [
+        f"stack run {run.get('id')} on {run['head_branch']}: {run.get('status')}/{run.get('conclusion')} "
+        f"at {str(run.get('head_sha') or '')[:10]}"
+        for run in newest[:limit]
+    ] or ["no stack run is listed"]
+
+
+def stack_hold_reason(runs: Any, contains: Callable[[str], bool]) -> str:
+    """Why a PR must not be synced: a ci.yml run on a ``stack/*`` branch that tests its head is running or green.
+
+    A completed run whose conclusion is not there yet holds too: it may be green.
+
+    A stack run's head SHA is the stack tip, never the PR head, so ``ci_hold_reason`` cannot see it (#23045).
+    ``contains(tip)`` answers whether the PR head is an ancestor of that tip. Syncing such a PR moves its head
+    and stack-land refuses the whole stack (head moved), throwing the run away. A failed or cancelled stack run
+    holds nothing. Only the newest run of each stack branch counts: a later red run is not masked by an older green.
+    """
+    for run in _newest_stack_runs(runs).values():
         status, conclusion, tip = run.get("status"), run.get("conclusion"), str(run.get("head_sha") or "")
         state = status if status in CI_ACTIVE_STATUSES else ""
-        state = state or ("green" if status == "completed" and conclusion == "success" else "")
+        if status == "completed":
+            state = {"success": "green", None: "finishing"}.get(conclusion, "")
         if state and tip and contains(tip):
             return f"stack run {run.get('id')} on {run['head_branch']} is {state} with the head"
     return ""

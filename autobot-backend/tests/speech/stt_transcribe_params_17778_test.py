@@ -138,17 +138,23 @@ def _client() -> TestClient:
     return TestClient(app, raise_server_exceptions=True)
 
 
-def _post(client: TestClient, content_type: str = "audio/wav", language: str = ""):
+def _plant(monkeypatch, asr: RecordingAsr) -> None:
+    """Make *asr* the loaded model, and its ``read`` what turns the upload into samples."""
+    monkeypatch.setattr(audio_pipeline, "get_whisper_pipeline", lambda: asr.mock)
+    monkeypatch.setattr(audio_pipeline, "pcm_for_model", asr.read)
+
+
+def _post(client: TestClient, content_type: str = "audio/wav", language: str = "", suffix: str = ".wav"):
     return client.post(
         "/api/voice/transcribe",
-        files={"audio": ("clip", _CONTENT[".wav"], content_type)},
+        files={"audio": ("clip", _CONTENT[suffix], content_type)},
         data={"language": language},
     )
 
 
 def test_the_route_response_shape_for_recognised_speech(monkeypatch) -> None:
     asr = RecordingAsr({"text": "hello world", "language": "en"})
-    monkeypatch.setattr(audio_pipeline, "get_whisper_pipeline", lambda: asr.mock)
+    _plant(monkeypatch, asr)
     body = _post(_client(), language="en").json()
     assert body == {"text": "hello world", "language": "en", "confidence": 0.9}
     assert asr.seen[0]["generate_kwargs"] == {"language": "en"}
@@ -156,7 +162,7 @@ def test_the_route_response_shape_for_recognised_speech(monkeypatch) -> None:
 
 def test_the_route_confidence_floor_for_empty_text_is_zero(monkeypatch) -> None:
     asr = RecordingAsr({"text": "   "})
-    monkeypatch.setattr(audio_pipeline, "get_whisper_pipeline", lambda: asr.mock)
+    _plant(monkeypatch, asr)
     assert _post(_client()).json() == {"text": "", "language": "unknown", "confidence": 0.0}
 
 
@@ -167,17 +173,18 @@ def test_the_route_without_a_loaded_model_is_a_503_with_the_reason(monkeypatch) 
     assert "could not be loaded" in response.json()["detail"]
 
 
-def test_the_route_strips_mime_parameters_before_choosing_the_suffix(monkeypatch) -> None:
+def test_the_route_takes_a_mime_type_with_parameters(monkeypatch) -> None:
     asr = RecordingAsr()
-    monkeypatch.setattr(audio_pipeline, "get_whisper_pipeline", lambda: asr.mock)
-    _post(_client(), content_type="audio/webm;codecs=opus")
+    _plant(monkeypatch, asr)
+    _post(_client(), content_type="audio/webm;codecs=opus", suffix=".webm")
     assert asr.seen[0]["suffix"] == ".webm"
 
 
 def test_an_inference_failure_is_a_500_with_the_reason_not_an_empty_200(monkeypatch) -> None:
     asr = RecordingAsr()
     asr.mock.side_effect = RuntimeError("model fell over")
-    monkeypatch.setattr(audio_pipeline, "get_whisper_pipeline", lambda: asr.mock)
+    _plant(monkeypatch, asr)
     response = _post(_client())
     assert response.status_code == 500
     assert response.json()["detail"] == "Speech transcription failed"
+    assert asr.mock.called, "the failure must be the model's, not one before it"

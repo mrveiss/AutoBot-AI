@@ -26,6 +26,7 @@ from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root, scrubbed_git_env
+from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
 from autobot_shared.ssot_constants import TTL_1_HOUR
 from autobot_shared.status_enums import Severity
 from autobot_shared.subprocess_reap import kill_and_reap
@@ -151,7 +152,7 @@ class KnowledgeGap:
     affected_lines: int = 0
 
 
-class OwnershipAnalyzer:
+class OwnershipAnalyzer(AsyncRedisAttributeMixin):
     """Analyzes code ownership, expertise, and knowledge gaps"""
 
     def __init__(self, redis_client=None):
@@ -169,13 +170,6 @@ class OwnershipAnalyzer:
         self.GAPS_KEY = "ownership_analysis:gaps"
 
         logger.info("OwnershipAnalyzer initialized")
-
-    async def _ensure_redis(self):
-        """Lazy-init async Redis client on first use (#2725)."""
-        if self.redis_client is None:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            self.redis_client = await get_async_redis_client()
 
     async def analyze_ownership(
         self,

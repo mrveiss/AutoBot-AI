@@ -1,0 +1,106 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+---
+# Build and start a compose file from a staged copy of the sources (#19431). Used by the hybrid
+# playbook's image builds. Needs from the play: source_tree (the checkout on the controller),
+# build_context_dir (the target folder) and, on the import, build_compose_file.
+# Only the paths the Dockerfiles COPY are staged, less the excludes; the folder is the service
+# account's alone and is removed after the build, whether or not the build succeeds.
+- name: Build the images from a staged copy of the sources
+  vars:
+    build_context_paths:
+      - .dockerignore
+      - autobot-plugins
+      - libs
+      - autobot-frontend
+      - autobot-slm-frontend
+      - autobot_shared
+      - autobot-slm-backend/ansible/_shared/files
+      - docker/apt
+      - docker/nginx
+      - docker/frontend
+    build_context_excludes:
+      - .env
+      - "*.env"
+      - ".env.*"
+      - .envrc
+      - data
+      - "*.key"
+      - "*.pem"
+      - "*.p12"
+      - "*.pfx"
+      - .slm_keys
+      - .git
+      - node_modules
+      - venv
+      - .venv
+      - .worktrees
+      - dist
+      - __pycache__
+  block:
+    - name: Create a controller temp file for the archive
+      ansible.builtin.tempfile:
+        state: file
+        prefix: autobot-build-
+        suffix: .tar.gz
+      register: build_tar
+      delegate_to: localhost
+      become: false
+
+    - name: Archive the sources the builds use
+      ansible.builtin.command:
+        argv: >-
+          {{ ['tar', '-czf', build_tar.path]
+             + (build_context_excludes | map('regex_replace', '^', '--exclude=') | list)
+             + ['--mode=u=rwX,go=rX', '--owner=0', '--group=0', '--numeric-owner', '-C', source_tree]
+             + build_context_paths }}
+      changed_when: true
+      delegate_to: localhost
+      become: false
+
+    - name: Remove any earlier staged copy
+      ansible.builtin.file:
+        path: "{{ build_context_dir }}"
+        state: absent
+      become: true
+
+    - name: Create the build folder for the service account only
+      ansible.builtin.file:
+        path: "{{ build_context_dir }}"
+        state: directory
+        owner: autobot
+        group: autobot
+        mode: '0700'
+      become: true
+
+    - name: Unpack the sources into the build folder
+      ansible.builtin.unarchive:
+        src: "{{ build_tar.path }}"
+        dest: "{{ build_context_dir }}"
+        owner: autobot
+        group: autobot
+      become: true
+
+    - name: Build and start the services
+      community.docker.docker_compose_v2:
+        project_src: "{{ autobot.base_dir }}/compose"
+        files:
+          - "{{ build_compose_file }}"
+        build: always
+        state: present
+      become: true
+      become_user: autobot
+  always:
+    - name: Remove the staged copy
+      ansible.builtin.file:
+        path: "{{ build_context_dir }}"
+        state: absent
+      become: true
+
+    - name: Remove the controller temp archive
+      ansible.builtin.file:
+        path: "{{ build_tar.path }}"
+        state: absent
+      when: build_tar.path is defined
+      delegate_to: localhost
+      become: false

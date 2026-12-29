@@ -126,6 +126,15 @@ _LIST_LEAD = rf"(?:(?:\d+[.)]|\[[ xX]\]){_MARKDOWN_LEAD})*"
 _LINE_START_CLOSING = re.compile(
     rf"^{_MARKDOWN_LEAD}{_LIST_LEAD}(?:{_CLOSING_WORDS}){_COLON}\s+{_RUN}", re.IGNORECASE | re.MULTILINE
 )
+# #16146: three authors wrote `Enables #A`, `Contributes to #B` and `Completes #C's two criteria` on one day. None is
+# a keyword here or on GitHub, so the issue was not counted and the advice named everything but the reason. Adding
+# those three verbs would only move the problem to a fourth. Instead any verb-like word that starts a line or a
+# sentence in front of an issue number is quoted back when the number is linked by no recognised keyword.
+_UNKNOWN_VERB = re.compile(
+    rf"(?:^{_MARKDOWN_LEAD}{_LIST_LEAD}|[.;:!?][*_]*[ \t]+[*_]*)"
+    rf"(?P<text>[A-Za-z]+(?:[ \t]+(?:to|of|on|for|with))?:?[ \t]+(?P<run>#\d+(?:{_SEP_RE}#\d+)*))",
+    re.IGNORECASE | re.MULTILINE,
+)
 # A reference inside a fenced block or inline code is an EXAMPLE, not a link.
 # Found on this gate's own PR, whose worked examples scored as six extra issues:
 # left in, a PR could satisfy the rule with sample text and never link anything.
@@ -209,6 +218,28 @@ def closing_issues(body: str) -> set[str]:
     a mention links context, only a closing keyword makes a PR batched.
     """
     return _issues_under(body, _CLOSING)
+
+
+def uncounted_references(body: str) -> list[str]:
+    """What the author wrote for each issue that no recognised keyword links, verbatim (#16146)."""
+    counted = referenced_issues(body)
+    return [
+        match.group("text")
+        for match in _UNKNOWN_VERB.finditer(_FENCE.sub(" ", body or ""))
+        if not {ref.strip().lstrip("#") for ref in _SPLIT.split(match.group("run"))} <= counted
+    ]
+
+
+def _uncounted_note(body: str) -> str:
+    """Names the text that was not counted and the keywords that are, or "" when everything counted."""
+    found = uncounted_references(body)
+    if not found:
+        return ""
+    quoted = ", ".join(f"`{text}`" for text in dict.fromkeys(found))
+    return (
+        f"\n\nNot counted: {quoted}. An issue counts after closes/fixes/resolves (delivered) or "
+        "refs/references/part of (context). Reword the reference, not the rationale."
+    )
 
 
 def mid_sentence_closings(body: str) -> set[str]:
@@ -455,12 +486,14 @@ def _verdict(body: str, actor: str = "", branch: str = "", title: str = "") -> t
     referenced = referenced_issues(body)
     if not referenced:
         # The PR-issue-link gate owns this case; do not fail twice for one defect.
-        return True, "No issue reference found; pr-issue-validation owns that check."
+        message = "No issue reference found; pr-issue-validation owns that check."
+        note = _uncounted_note(body)
+        return True, warning_annotation(message + note) if note else message
 
     rationale = single_issue_rationale(body)
     if rationale:
         return True, f"{_scope(closing, referenced)}, rationale given: {rationale}"
-    return True, warning_annotation(_rationale_failure(body, closing, referenced))
+    return True, warning_annotation(_rationale_failure(body, closing, referenced) + _uncounted_note(body))
 
 
 def _scope(closing: set[str], referenced: set[str]) -> str:

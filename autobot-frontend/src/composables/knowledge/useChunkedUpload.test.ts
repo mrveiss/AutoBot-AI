@@ -28,6 +28,11 @@ const file = new File(['0123456789'], 'talk.mp4', { lastModified: 1 })
 const created = { upload_id: 'u1', received: 0, total_size: 10, state: 'receiving', expired: false, chunk_bytes: CHUNK }
 const done = { ...created, received: 10, state: 'done', result: { document_id: 'd' } }
 const ok = (received: number) => ({ ok: true, status: 200, json: async () => ({ received }) })
+/** A session this tab remembers, with what was entered for it. */
+const keep = (id: string) => {
+  sessionStorage.setItem(resumeKey(file), id)
+  sessionStorage.setItem(`${resumeKey(file)}:fields`, JSON.stringify({ target: 'transcript' }))
+}
 const offsets = () =>
   rawRequest.mock.calls
     .filter(([url]) => String(url).includes('offset='))
@@ -83,7 +88,7 @@ describe('uploadInChunks', () => {
   })
 
   it('resumes a session this tab remembers rather than starting another', async () => {
-    sessionStorage.setItem(resumeKey(file), 'u1')
+    keep('u1')
     get.mockResolvedValueOnce({ ...created, received: 8 })
     chunkReply.mockResolvedValueOnce(ok(10))
     await useChunkedUpload().uploadInChunks(file, { target: 'transcript' })
@@ -93,7 +98,7 @@ describe('uploadInChunks', () => {
   })
 
   it('asks again for a complete session whose handoff failed, sending nothing', async () => {
-    sessionStorage.setItem(resumeKey(file), 'u1')
+    keep('u1')
     get.mockResolvedValueOnce({ ...created, received: 10, state: 'failed', error: 'upload.handoff_failed' })
     const seen: number[] = []
     await useChunkedUpload().uploadInChunks(file, { target: 'transcript' }, (p) => seen.push(p))
@@ -126,8 +131,17 @@ describe('uploadInChunks', () => {
     )
   })
 
+  it('gives up a session kept without what was entered for it', async () => {
+    sessionStorage.setItem(resumeKey(file), 'old')
+    chunkReply.mockResolvedValueOnce({ ok: true, status: 200 }) // the removal
+    chunkReply.mockResolvedValueOnce(ok(4)).mockResolvedValueOnce(ok(8)).mockResolvedValueOnce(ok(10))
+    await useChunkedUpload().uploadInChunks(file, { target: 'transcript' })
+    expect(rawRequest).toHaveBeenCalledWith('/api/knowledge_base/uploads/old', { method: 'DELETE' })
+    expect(offsets()).toEqual([0, 4, 8])
+  })
+
   it('sends a file again when the kept copy did not match what was sent', async () => {
-    sessionStorage.setItem(resumeKey(file), 'u1')
+    keep('u1')
     get.mockResolvedValueOnce({ ...created, received: 10, state: 'failed', error: 'upload.checksum_mismatch' })
     chunkReply.mockResolvedValueOnce(ok(4)).mockResolvedValueOnce(ok(8)).mockResolvedValueOnce(ok(10))
     await useChunkedUpload().uploadInChunks(file, { target: 'transcript' })
@@ -135,7 +149,7 @@ describe('uploadInChunks', () => {
   })
 
   it('starts again when the remembered session is gone', async () => {
-    sessionStorage.setItem(resumeKey(file), 'gone')
+    keep('gone')
     get.mockRejectedValueOnce(new Error('404'))
     chunkReply.mockResolvedValueOnce(ok(4)).mockResolvedValueOnce(ok(8)).mockResolvedValueOnce(ok(10))
     await useChunkedUpload().uploadInChunks(file, { target: 'transcript' })
@@ -167,11 +181,23 @@ describe('uploadInChunks', () => {
   })
 
   it('cancelling frees what was staged and forgets the session', async () => {
-    sessionStorage.setItem(resumeKey(file), 'u1')
+    keep('u1')
     rawRequest.mockReset()
     rawRequest.mockResolvedValue({ ok: true, status: 200 })
     await useChunkedUpload().cancelUpload(file)
     expect(rawRequest).toHaveBeenCalledWith('/api/knowledge_base/uploads/u1', { method: 'DELETE' })
+    expect(sessionStorage.getItem(resumeKey(file))).toBeNull()
+  })
+
+  it('makes no new session for a file cancelled while the old one is given up', async () => {
+    sessionStorage.setItem(resumeKey(file), 'old')
+    const upload = useChunkedUpload()
+    chunkReply.mockImplementationOnce(async () => {
+      await upload.cancelUpload(file)
+      return { ok: true, status: 200 }
+    })
+    await expect(upload.uploadInChunks(file, { target: 'transcript' })).rejects.toThrow()
+    expect(rawRequest.mock.calls.some(([, options]) => options.method === 'POST')).toBe(false)
     expect(sessionStorage.getItem(resumeKey(file))).toBeNull()
   })
 
@@ -186,7 +212,7 @@ describe('uploadInChunks', () => {
   })
 
   it.each(['done', 'failed'])('starts a new session rather than reusing a %s one', async (state) => {
-    sessionStorage.setItem(resumeKey(file), 'old')
+    keep('old')
     get.mockResolvedValueOnce({ ...created, upload_id: 'old', state, expired: false })
     chunkReply.mockResolvedValueOnce(ok(4)).mockResolvedValueOnce(ok(8)).mockResolvedValueOnce(ok(10))
     await useChunkedUpload().uploadInChunks(file, { target: 'transcript' })
@@ -194,7 +220,7 @@ describe('uploadInChunks', () => {
   })
 
   it('starts a new session rather than reusing an expired one', async () => {
-    sessionStorage.setItem(resumeKey(file), 'old')
+    keep('old')
     get.mockResolvedValueOnce({ ...created, upload_id: 'old', expired: true })
     chunkReply.mockResolvedValueOnce(ok(4)).mockResolvedValueOnce(ok(8)).mockResolvedValueOnce(ok(10))
     await useChunkedUpload().uploadInChunks(file, { target: 'transcript' })

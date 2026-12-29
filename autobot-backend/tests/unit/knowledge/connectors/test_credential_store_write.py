@@ -30,7 +30,7 @@ class _FakeSvc:
         return {"created_by": "u1", "value": json.dumps({"token": "x"})}
 
     def update_secret(self, **kw):
-        return None
+        return True
 
     def delete_secret(self, **kw):
         return None
@@ -126,6 +126,7 @@ class _RecordingSvc(_FakeSvc):
 
     def update_secret(self, **kw):
         self.updates.append(kw["value"])
+        return True
 
 
 async def test_store_survives_a_failed_mirror_and_a_failed_delete(vault_down):

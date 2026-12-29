@@ -196,7 +196,8 @@ async def test_a_file_being_moved_in_stays_listed_through_a_delete(store):
         with patch.object(handover_run, "_move_into_store", moving):
             with pytest.raises(handover_run.RecordingDeleted):
                 await handover_run.fetch_source(store.db, recording)
-    assert (recording_id, str(link.with_suffix(".mp3"))) in listed
+    # stored by what the bytes say, not by the link's name (#17993)
+    assert (recording_id, str(link.with_suffix(".wav"))) in listed
     assert list(store.uploads.iterdir()) == [] and await store.db.files_to_remove() == []
 
 

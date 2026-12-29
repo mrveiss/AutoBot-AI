@@ -222,7 +222,7 @@ watch(() => props.open, (isOpen) => {
 }
 
 .dialog-error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .plugin-info {
@@ -263,8 +263,8 @@ watch(() => props.open, (isOpen) => {
 }
 
 .tier-unverified {
-  background-color: var(--color-error);
-  color: white;
+  background-color: var(--color-error-solid);
+  color: var(--text-on-error);
 }
 
 .approval-description {

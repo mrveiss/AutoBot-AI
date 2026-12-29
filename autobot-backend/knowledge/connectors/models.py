@@ -54,6 +54,9 @@ class ChangeInfo:
     change_type: str  # "added", "modified", "deleted"
     timestamp: datetime
     details: Dict[str, Any] = field(default_factory=dict)
+    #: What tells one state of the source from the next: its last-modified time, a content hash. Empty when the
+    #: source has none; such a source is read once in a series of runs that end early (#24183).
+    version: str | None = ""
 
 
 @dataclass
@@ -115,6 +118,10 @@ class ConnectorStatus:
     last_error: str | None = None
 
 
+class SourceLeftOut(Exception):
+    """Raised for a source that must not be taken in, when it is read or stored: a decision, not a failure (#24146)."""
+
+
 @dataclass
 class SyncResult:
     """Summary of a completed (or failed) sync operation."""
@@ -135,3 +142,4 @@ class SyncResult:
     sources_total: int = 0
     sources_done: int = 0
     sources_failed: int = 0
+    sources_left_out: int = 0  # refused on purpose (:class:`SourceLeftOut`); the run still counts as a success

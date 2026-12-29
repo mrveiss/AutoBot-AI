@@ -1,5 +1,5 @@
 ---
-type: change
+type: fix
 scope: voice
 issue: 9025
 ---

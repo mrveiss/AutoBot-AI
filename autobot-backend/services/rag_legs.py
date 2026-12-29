@@ -38,7 +38,7 @@ class RAGLegsMixin:
         """Execute search with timeout protection and keep what *principal* may read.
 
         Issue #665: extracted helper. Issue #16664: the optimizer's results are filtered here,
-        before anything caches, cuts or merges them.
+        before anything caches, cuts or merges them; the refinement loop filters each of its rounds.
         Issue #4696: when enable_rlm_refinement is True, delegates to
         advanced_search_with_refinement() for RLM-driven query refinement.
         The extra refinement_history is logged at debug level and discarded.
@@ -50,11 +50,12 @@ class RAGLegsMixin:
                     query=query,
                     max_results=fetch_limit,
                     enable_reranking=reranking,
+                    keep=lambda found: filter_ranked(found, principal, self._ownership_manager()),
                 ),
                 timeout=timeout_seconds,
             )
             if history:
-                logger.debug("RLM refinement completed: %d iteration(s) for query %r", len(history), query)
+                logger.debug("RLM refinement completed: %d iteration(s)", len(history))
         else:
             results, metrics = await asyncio.wait_for(
                 self.optimizer.advanced_search(query=query, max_results=fetch_limit, enable_reranking=reranking),

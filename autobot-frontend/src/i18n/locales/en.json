@@ -3250,8 +3250,8 @@
         "checksum": "The file changed or was damaged on the way. Upload it again.",
         "keepsFailing": "The connection keeps failing. Try again to resume where it stopped.",
         "stillProcessing": "The file is uploaded and still being processed. It will appear in the knowledge base when it's done.",
-        "contentMismatch": "This file is named as {claimed}, but its content is {content}. It was not kept.",
-        "contentUnknown": "The content of this file is not a supported audio or video type. It was not kept.",
+        "contentMismatch": "This file is named as {claimed}, but its content is {content}.",
+        "contentUnknown": "The content of this file is not a supported audio or video type.",
         "failed": "The upload couldn't be completed. Try again to resume it."
       },
       "errorImportUrl": "Failed to import URL content",

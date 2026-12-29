@@ -4,24 +4,25 @@
 # Author: mrveiss
 """Token-budget text chunking, the one home of the ingest pipeline's algorithm (#14485).
 
-The knowledge pipeline's ``chunk_text`` extractor carried its own chunker beside the
+The knowledge pipeline's ``chunk_text`` extractor once carried its own chunker beside the
 ``SemanticChunkerBase`` family in ``utils/semantic_chunker*.py``. The two answer different
 questions (embedding-similarity boundaries vs. a word budget), so this is a *named strategy*
 of the canonical chunker family rather than a second chunker class: a pure function, no
-state, plain data out. The pipeline class becomes a thin adapter over it once #17855 lands.
+state, plain data out. The pipeline class is a thin adapter over it (#22696).
 
 It lives in its own module because ``semantic_chunker_base.py`` is a 400-line class and the
 strategy shares nothing with it but the concept.
 
-Behaviour is the pre-existing pipeline algorithm, byte for byte: a word count as the token
-estimate (``len(text.split())``; #17855 routes the pipeline through
-``autobot_shared.token_count.estimate(method="words")``, which is the same number), segments
-joined with a space, and overlap measured in whole *segments*, not tokens.
+Behaviour is the pipeline's earlier algorithm, byte for byte: words as the token estimate, from
+the shared ``token_count`` authority (#17855), segments joined with a space, and overlap
+measured in whole *segments*, not tokens.
 """
 
 import re
 from dataclasses import dataclass
 from typing import List
+
+from autobot_shared.token_count import estimate
 
 #: Characters-per-token factor behind both the long-segment threshold and the offset fallback.
 _CHARS_PER_TOKEN = 4
@@ -40,8 +41,11 @@ class TokenBudgetChunk:
 
 
 def _word_count(text: str) -> int:
-    """Token estimate: whitespace-delimited words."""
-    return len(text.split())
+    """Token estimate in words: ``max_tokens`` was tuned in them, and chars/4 would move every chunk.
+
+    Known limit (#13694): a CJK run counts as one word.
+    """
+    return estimate(text, method="words")
 
 
 def split_into_segments(text: str, max_tokens: int) -> List[str]:

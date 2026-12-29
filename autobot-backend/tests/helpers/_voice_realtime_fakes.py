@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 from autobot_shared.time_utils import utc_timestamp
 from services.voice_realtime_usage import SessionLocks
@@ -100,5 +100,6 @@ def realtime_price(**rates):
 def priced_realtime_model(monkeypatch, **rates):
     """A price for the realtime model in this process, so a cost can be worked out."""
     price = realtime_price(**rates)
+    monkeypatch.setattr("services.voice_realtime_cost.refresh_if_cold", AsyncMock())  # never the real store
     monkeypatch.setattr("services.voice_realtime_cost.get_cached_price", lambda _model: price)
     return price
