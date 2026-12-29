@@ -116,6 +116,38 @@ describe('useVoiceOutput — zero-voices UX (#9999)', () => {
     expect(fetchWithAuth).toHaveBeenCalled()
     expect(mockShowToast).not.toHaveBeenCalled()
   })
+
+  // #19866: a 404 naming one unknown voice is not a deployment without voices.
+  it.each([
+    ['{"detail":{"code":"voice.not_found"}}', 0],
+    ['{"detail":"Not Found"}', 1],
+  ])('speak() on a 404 warns unless it is one unknown voice (%s)', async (body, toasts) => {
+    voicesRef.value = [{ id: 'v1' }]
+    ;(fetchWithAuth as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: false,
+      status: 404,
+      text: () => Promise.resolve(body),
+    })
+
+    const { speak } = useVoiceOutput()
+    await speak('hello', true)
+
+    expect(mockShowToast).toHaveBeenCalledTimes(toasts)
+  })
+
+  it('speak() does not report missing voices when the body of a 404 cannot be read', async () => {
+    voicesRef.value = [{ id: 'v1' }]
+    ;(fetchWithAuth as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: false,
+      status: 404,
+      text: () => Promise.reject(new TypeError('network error')),
+    })
+
+    const { speak } = useVoiceOutput()
+    await speak('hello', true)
+
+    expect(mockShowToast).not.toHaveBeenCalled()
+  })
 })
 
 // #11802: per-sentence streaming fires several speak() calls at once. Each

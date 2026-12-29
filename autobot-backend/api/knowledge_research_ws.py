@@ -101,7 +101,7 @@ async def _run_research(
             },
         )
     except Exception as exc:
-        logger.error("Research WS error for query %r: %s", query, exc)
+        logger.error("Research WS error for a query of %d characters: %s", len(query), type(exc).__name__)
         await _send_event(
             websocket,
             {"event": "research:error", "message": "research_failed"},

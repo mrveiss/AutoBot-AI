@@ -1145,7 +1145,7 @@ onMounted(() => {
 
 .stat.high {
   background: rgba(245, 158, 11, 0.15);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .stat.total {
