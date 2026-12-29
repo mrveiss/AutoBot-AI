@@ -15,11 +15,12 @@ from llc.models.workspace_lease import LLCWorkspaceLease
 from llc.services import workspace_lease as svc
 from testkit.fake_async_session import FakeAsyncSession
 from testkit.fake_result import FakeResult
+from utils.workspaces_root import session_workspace_path
 
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
 COMPANY = uuid.uuid4()
 ROOT = Path("/ws-root")
-PATH = svc.session_workspace_path(ROOT, COMPANY, "chat:a")
+PATH = session_workspace_path(ROOT, COMPANY, "chat:a")
 
 
 def _lease(owner="chat:a", generation=1, **kw) -> LLCWorkspaceLease:

@@ -37,7 +37,7 @@ from tests._multimodal_behaviour_doubles import (
 )
 
 _PNG = ("pic.png", b"\x89PNG-bytes", "image/png")
-_WAV = ("clip.wav", b"RIFF-bytes", "audio/wav")
+_WAV = ("clip.wav", b"RIFF\x00\x00\x00\x00WAVE", "audio/wav")
 
 
 @pytest.fixture

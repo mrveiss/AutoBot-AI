@@ -49,6 +49,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.singleton_factory import lazy_singleton
+from knowledge.search_filters import caller_principal
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 logger = get_logger(__name__)
@@ -160,8 +161,7 @@ async def index_codebase(
 async def search_code(request: CodeSearchRequest, user=Depends(get_current_user)):
     """Search through indexed code. Supports multiple search types:
     - semantic: AI-powered semantic similarity search (NPU-accelerated when available)
-    - exact: Exact string matching
-    - regex: Regular expression search
+    - exact / regex: Exact string or regular expression matching
     - element: Search for specific code elements (functions, classes, etc.)
     """
     await authorize_source_access(request.source_id, user)  # outside the try: a 404 must stay a 404
@@ -181,8 +181,8 @@ async def search_code(request: CodeSearchRequest, user=Depends(get_current_user)
             search_type=request.search_type,
             language=request.language,
             max_results=request.max_results,
+            principal=caller_principal(user),  # the knowledge-base tier reads as this user (#16654)
         )
-
         # Get search statistics
         stats = _get_code_search_agent().get_search_stats()
 

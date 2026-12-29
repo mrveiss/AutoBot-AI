@@ -118,7 +118,7 @@
               <span class="field-label">{{ $t('setupWizardView.sSHUser') }}</span>
               <input
                 v-model="newNode.ssh_user"
-                :placeholder="$t('setupWizardView.defaultAutobot')"
+                :placeholder="$t('setupWizardView.sshServerDefault')"
                 autocomplete="username"
               />
             </label>
@@ -159,6 +159,7 @@
       <div v-if="currentStep === 'test_connections'" class="step-panel">
         <h2>{{ $t('setupWizardView.testConnections') }}</h2>
         <p>{{ $t('setupWizardView.verifySSHConnectivityTo') }}</p>
+        <p>{{ $t('setupWizardView.failedTestDoesNotStop') }}</p>
 
         <div class="nodes-list">
           <div v-for="node in nodes" :key="node.node_id" class="node-card">
@@ -583,7 +584,7 @@ const nodes = ref<Node[]>([])
 const newNode = ref({
   hostname: '',
   ip_address: '',
-  ssh_user: 'autobot',
+  ssh_user: '',
   auth_method: 'key',
   ssh_password: '',
 })
@@ -593,10 +594,8 @@ const addingNode = ref(false)
 
 const connectionResults = ref<Record<string, string>>({})
 const testingConnections = ref(false)
-const allConnectionsTested = computed(() =>
-  nodes.value.length > 0 &&
-  nodes.value.every(n => connectionResults.value[n.node_id] === 'success')
-)
+const isTested = (node: Node) => ['success', 'failed'].includes(connectionResults.value[node.node_id])
+const allConnectionsTested = computed(() => nodes.value.length > 0 && nodes.value.every(isTested))
 
 // ── Enrollment ────────────────────────────────────────────────────────────
 
@@ -897,12 +896,12 @@ async function addNode() {
     await registerNode({
       hostname: newNode.value.hostname,
       ip_address: newNode.value.ip_address,
-      ssh_user: newNode.value.ssh_user || 'autobot',
+      ssh_user: newNode.value.ssh_user.trim() || undefined,
       auth_method: newNode.value.auth_method as 'key' | 'password',
       ssh_password: newNode.value.auth_method === 'password' ? newNode.value.ssh_password : undefined,
       roles: [],
     })
-    newNode.value = { hostname: '', ip_address: '', ssh_user: 'autobot', auth_method: 'key', ssh_password: '' }
+    newNode.value = { hostname: '', ip_address: '', ssh_user: '', auth_method: 'key', ssh_password: '' }
     await loadNodes()
   } catch (err: unknown) {
     const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail || t('setupWizardView.failedToAddNode')
@@ -917,13 +916,13 @@ async function testAllConnections() {
   for (const node of nodes.value) {
     try {
       connectionResults.value[node.node_id] = 'testing'
-      await testConnection({
+      const result = await testConnection({
         ip_address: node.ip_address,
-        ssh_user: node.ssh_user || 'autobot',
-        ssh_port: node.ssh_port || 22,
+        ssh_user: node.ssh_user || undefined,
+        ssh_port: node.ssh_port || undefined,
         auth_method: (node.auth_method || 'key') as 'key' | 'password',
       })
-      connectionResults.value[node.node_id] = 'success'
+      connectionResults.value[node.node_id] = result.success ? 'success' : 'failed'
     } catch {
       connectionResults.value[node.node_id] = 'failed'
     }
@@ -1635,7 +1634,7 @@ input.full-width {
 
 .provision-failure-title {
   margin: 0 0 0.25rem;
-  color: var(--error-color);
+  color: var(--alert-text);
   font-weight: 600;
 }
 

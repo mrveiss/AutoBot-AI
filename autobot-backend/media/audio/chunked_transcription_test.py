@@ -149,7 +149,7 @@ async def test_an_overrunning_piece_stops_the_rest_and_keeps_its_audio(tmp_path)
     def model(inputs, **_kwargs):
         heard.append(inputs)
         release.wait(5)
-        heard.append(Path(inputs).exists())
+        heard.append(bool(inputs["raw"].size))
         finished.set()
         return {"text": "too late"}
 

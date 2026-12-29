@@ -61,6 +61,7 @@ from ..models.work_item import LLCWorkItem, LLCWorkItemComment
 from ..services.accessors import get_attachment_service, get_handoff_service, get_work_product_service
 from ..services.activity_log import ActivityLogQuery, LLCActivityLogService
 from ..services.attachment_service import AttachmentNotFound, AttachmentService, AttachmentTooLarge
+from ..services.board import BoardService
 from ..services.company_os.errors import CompanyOsNotFound
 from ..services.handoff import HandoffAttachment, HandoffNotAllowed, HandoffNotAuthorized, HandoffService
 from ..services.work_item_service import (
@@ -72,8 +73,8 @@ from ..services.work_item_service import (
 )
 from ._common import FenceSafeAgentId
 from ._common import actor_id as verified_user_id
-from ._common import moving_as, refused_transition, write_refusal
-from ._handoff_identity import handing_off_agent, member_reviewer
+from ._common import event_actor, moving_as, refused_transition, write_refusal
+from ._handoff_to_human import HandoffToHumanRequest, hand_to_reviewer
 from ._named_agent import require_may_act_as, require_member_targets
 from ._release_request import ReleaseRequest
 from .activity import ActivityLogEntry, ActivityLogResponse
@@ -215,11 +216,6 @@ class HandoffToAgentRequest(BaseModel):
     target_agent_id: str
     human_notes: str
     attachments: Optional[List[HandoffAttachmentRequest]] = None
-
-
-class HandoffToHumanRequest(BaseModel):
-    reviewer_user_id: str  # who is being asked, a company member; never who is acting (#20476)
-    agent_notes: Optional[str] = None
 
 
 class ReviewChangesRequest(BaseModel):
@@ -831,18 +827,15 @@ async def handoff_to_human(
     # IDOR guard (M4/GH#9861).
     existing = await _own_item(session, ctx, work_item_id)
     try:
-        item = await _handoff_service().agent_to_human(
-            session,
-            work_item_id=work_item_id,
-            agent_id=await handing_off_agent(session, existing, _current_user),
-            reviewer_user_id=await member_reviewer(session, ctx.org_id, body.reviewer_user_id),
-            company_id=str(ctx.org_id),
-            agent_notes=body.agent_notes,
-        )
+        item = await hand_to_reviewer(_handoff_service(), session, existing, _current_user, body, str(ctx.org_id))
         await session.commit()
-        return await _item_to_dict(item, session)
+        answer = await _item_to_dict(item, session)  # first: a failed announce must not spoil the answer
+        await BoardService().announce_item(session, item, event_actor(_current_user))  # a drag opens this route
+        return answer
     except HandoffNotAllowed as exc:
         raise http_refusal(403, exc, scope="work_items.handoff_to_human") from None
+    except InvalidTransition as exc:
+        raise refused_transition(exc) from None
     except ValueError as exc:
         raise http_refusal(404, exc, scope="work_items.handoff_to_human") from None
 

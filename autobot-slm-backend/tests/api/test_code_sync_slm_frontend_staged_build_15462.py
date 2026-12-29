@@ -263,7 +263,7 @@ def test_build_slm_frontend_returns_false_and_keeps_serving_when_build_fails(tmp
 
     async def _fake_exec(*cmd, **kw):
         proc = MagicMock()
-        if cmd[:3] == ("sudo", "chown", "-R"):
+        if cmd[0] == "sudo" and cmd[4:6] == ("chown", "-R"):
             proc.returncode = 0
         elif cmd[:2] == ("npm", "ci"):
             proc.returncode = 0

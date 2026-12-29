@@ -276,12 +276,14 @@ async def create_proposal_or_none(
     title: str,
     description: str,
     context: dict[str, Any],
+    approval_id: uuid.UUID | None = None,
 ) -> "Approval | None":
     """Create a PENDING destructive-action proposal, or ``None`` when a concurrent one won the unique index.
 
     The read-then-create can race; the partial unique index of the action (``uq_approvals_pending_*``) makes the
     loser's insert fail, which is read as "already proposed" after the session is rolled back.
     ``create_approval`` commits *db* (no savepoint can isolate it): call with no uncommitted work on *db*.
+    *approval_id* is for a proposal whose durable audit row, written first, names it already.
     """
     try:
         return await service.create_approval(
@@ -290,6 +292,7 @@ async def create_proposal_or_none(
             description=description,
             requested_by_agent=requested_by,
             context=context,
+            **({"approval_id": approval_id} if approval_id else {}),
         )
     except IntegrityError as exc:
         await db.rollback()

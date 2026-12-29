@@ -53,6 +53,7 @@ from knowledge.connectors.models import (
     ConnectorConfig,
     ContentResult,
     SourceInfo,
+    SourceLeftOut,
     SyncResult,
 )
 from knowledge.connectors.registry import ConnectorRegistry
@@ -249,12 +250,25 @@ class ExternalConnectorAdapter(AbstractConnector):
         """Returns empty list -- sync() drives change detection via STATE cursor."""
         return []
 
+    def _catalog(self, incremental: bool) -> dict:
+        """The selected streams, in the form that the read command expects."""
+        return {
+            "streams": [
+                {
+                    "stream": {"name": s, "json_schema": {}},
+                    "sync_mode": "incremental" if incremental else "full_refresh",
+                    "destination_sync_mode": "append",
+                }
+                for s in self._selected_streams
+            ]
+        }
+
     async def sync(self, incremental: bool = True) -> SyncResult:
         """Stream the read command stdout, convert RECORD messages to KB content.
 
         STATE messages are persisted to Redis for incremental resumption.
         LOG messages are forwarded to the logger.
-        TRACE messages are captured as errors in the SyncResult.
+        TRACE messages that carry an error are captured in the SyncResult.
         """
         started_at = now_utc()
         result = SyncResult(
@@ -274,19 +288,8 @@ class ExternalConnectorAdapter(AbstractConnector):
                 json.dump(self._source_config, f)
                 config_path = f.name
 
-            # Build catalog from selected_streams
-            streams_catalog = {
-                "streams": [
-                    {
-                        "stream": {"name": s, "json_schema": {}},
-                        "sync_mode": "incremental" if incremental else "full_refresh",
-                        "destination_sync_mode": "append",
-                    }
-                    for s in self._selected_streams
-                ]
-            }
             with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
-                json.dump(streams_catalog, f)
+                json.dump(self._catalog(incremental), f)
                 catalog_path = f.name
 
             # Build command
@@ -321,25 +324,7 @@ class ExternalConnectorAdapter(AbstractConnector):
 
             stderr_task = asyncio.create_task(self._drain_stderr(proc.stderr))
 
-            async for line in proc.stdout:
-                line_str = line.decode("utf-8", errors="replace").strip()
-                if not line_str:
-                    continue
-                try:
-                    msg = json.loads(line_str)
-                except json.JSONDecodeError:
-                    self.logger.debug("Non-JSON stdout line: %s", line_str[:200])
-                    continue
-
-                msg_type = msg.get("type", "")
-                if msg_type == _MSG_RECORD:
-                    await self._handle_record(msg, result)
-                elif msg_type == _MSG_STATE:
-                    await self._handle_state(msg)
-                elif msg_type == _MSG_LOG:
-                    self._handle_log(msg)
-                elif msg_type == _MSG_TRACE:
-                    self._handle_trace(msg, result)
+            await self._read_messages(proc.stdout, result)
 
             await proc.wait()
             await stderr_task
@@ -367,6 +352,28 @@ class ExternalConnectorAdapter(AbstractConnector):
     # Message handlers
     # ------------------------------------------------------------------
 
+    async def _read_messages(self, stdout, result: SyncResult) -> None:
+        """Hand every message on *stdout*, one JSON object per line, to its handler."""
+        async for line in stdout:
+            line_str = line.decode("utf-8", errors="replace").strip()
+            if not line_str:
+                continue
+            try:
+                msg = json.loads(line_str)
+            except json.JSONDecodeError:
+                self.logger.debug("Non-JSON stdout line: %s", line_str[:200])
+                continue
+
+            msg_type = msg.get("type", "")
+            if msg_type == _MSG_RECORD:
+                await self._handle_record(msg, result)
+            elif msg_type == _MSG_STATE:
+                await self._handle_state(msg, result)
+            elif msg_type == _MSG_LOG:
+                self._handle_log(msg)
+            elif msg_type == _MSG_TRACE:
+                self._handle_trace(msg, result)
+
     async def _handle_record(self, msg: Dict[str, Any], result: SyncResult) -> None:
         """Convert a RECORD message to ContentResult and ingest into KB."""
         stream_name = msg.get("stream", "")
@@ -379,12 +386,21 @@ class ExternalConnectorAdapter(AbstractConnector):
         try:
             await self._ingest_content(content)
             result.added += 1
+        except SourceLeftOut as left_out:
+            self.logger.warning("A record of stream %s is left out: %s", stream_name, left_out)
+            result.sources_left_out += 1
         except Exception as exc:
             self.logger.error("Record ingestion failed for stream %s: %s", stream_name, exc)
             result.errors.append("stream=%s: %s" % (stream_name, exc))
 
-    async def _handle_state(self, msg: Dict[str, Any]) -> None:
-        """Persist STATE cursor to Redis for incremental resumption."""
+    async def _handle_state(self, msg: Dict[str, Any], result: SyncResult) -> None:
+        """Persist STATE cursor to Redis for incremental resumption.
+
+        Not after an error: the cursor would then lie behind a record that is not stored, and no later run
+        would read that one again (#24189).
+        """
+        if result.errors:
+            return
         state_data = msg.get("state", {}).get("data", msg.get("data", {}))
         if state_data:
             await self._save_state(state_data)
@@ -402,8 +418,12 @@ class ExternalConnectorAdapter(AbstractConnector):
             self.logger.info("connector log: %s", text)
 
     def _handle_trace(self, msg: Dict[str, Any], result: SyncResult) -> None:
-        """Capture a TRACE error message into the SyncResult."""
-        error = msg.get("trace", {}).get("error", {})
+        """Capture a TRACE error message into the SyncResult. Any other trace (a status, an estimate) is no error."""
+        trace = msg.get("trace", {})
+        error = trace.get("error") or {}
+        if not error and trace.get("type", "ERROR") != "ERROR":
+            self.logger.debug("connector trace: %s", msg)
+            return
         message = error.get("message") or str(msg)
         self.logger.error("connector trace: %s", message)
         result.errors.append("TRACE: %s" % message)

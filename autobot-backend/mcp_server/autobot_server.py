@@ -76,13 +76,6 @@ logger = get_logger(__name__)
 _RATE_LIMIT = env_int_clamped("AUTOBOT_MCP_SERVER_RATE_LIMIT", 50, min_v=1, max_v=1_000_000)  # per window, per token
 _WINDOW_SECONDS = 60
 
-# Legacy scope → tool prefix (simple token format "secret:kb,memory,agents")
-_SCOPE_MAP: Dict[str, str] = {
-    "kb": "kb.",
-    "memory": "memory.",
-    "agents": "agents.",
-}
-
 # Run JWT scope → tool prefixes (SEC-2 Phase 2, #6473)
 _RUN_JWT_SCOPE_TO_PREFIXES: Dict[str, List[str]] = {
     "mcp:knowledge": ["kb", "memory"],
@@ -425,7 +418,6 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
         Runs BEFORE any validation work: ahead of _validate_redis_token so a
         locked-out caller cannot drive a Redis GET per request, and ahead of the
         secret comparison so guessing the secret is metered.
-
         Returns a JSON-RPC error to send, or None to continue.
         """
         blocked, reason = get_pre_auth_throttle().check(client_ip)
@@ -471,10 +463,7 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
 
     @staticmethod
     def _reject_auth(client_ip: str, message: str, req_id: Any) -> Dict[str, Any]:
-        """Count one failed authentication and build its JSON-RPC error (#13268).
-
-        Never silent: every rejection is logged with its reason before returning.
-        """
+        """Count one failed authentication and build its JSON-RPC error (#13268); never silent."""
         get_pre_auth_throttle().record_failure(client_ip)
         logger.warning("mcp_auth: rejected MCP request — %s", message)
         return _err(-32001, message, req_id)
@@ -621,9 +610,12 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
         limit: int = QueryDefaults.DEFAULT_SEARCH_LIMIT,
     ) -> Any:
         from knowledge._composed import get_knowledge_base
+        from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
 
         kb = await get_knowledge_base()
-        results = filter_non_private_results(await kb.search(query, top_k=limit, filters=non_private_where(filters)))
+        fetch = limit * VISIBILITY_OVERFETCH
+        results = filter_non_private_results(await kb.search(query, top_k=fetch, filters=non_private_where(filters)))
+        results = one_place_per_text(results, limit)
         return {"results": results, "count": len(results)}
 
     async def _kb_get_document(self, doc_id: str) -> Any:

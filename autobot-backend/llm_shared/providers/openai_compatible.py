@@ -32,7 +32,7 @@ from ..provider_egress import assert_provider_call_allowed
 from ..run_scoped_client import without_server_extras
 from .cache_utils import sorted_for_cache
 from .message_formatting import openai_function_tool_schemas
-from .rotating_client import acquire_client, release_client
+from .rotating_client import acquire_client, models_endpoint_answers, release_client
 
 logger = get_logger(__name__)
 
@@ -310,15 +310,7 @@ class OpenAICompatibleProvider(BaseProvider):
 
     async def is_available(self) -> bool:
         """Return True if credentials resolve and the models endpoint responds."""
-        client = None
-        try:
-            client = acquire_client(self, self._ensure_client())
-            await client.models.list()
-            return True
-        except Exception:
-            return False
-        finally:
-            release_client(self, client)
+        return await models_endpoint_answers(self)
 
     async def list_models(self) -> List[str]:
         """Return live models, falling back to the provider's static list."""

@@ -21,7 +21,6 @@ autobot-backend/api/tests/test_provider_auth_security.py: client_secret_setting=
 autobot-backend/api/tests/test_provider_auth_shared_revoke.py: client_secret_setting="AUTOBOT_LLM_OAUTH_OPENAI_CLIENT_SECRET",  # nosec B106  # pragma: allowlist secret
 autobot-backend/api/vnc_blocking_probes.py: import subprocess  # nosec B404
 autobot-backend/api/vnc_manager.py: import subprocess  # nosec B404
-autobot-backend/api/vnc_manager.py: result = subprocess.run(  # nosec B603 B607
 autobot-backend/api/vnc_manager.py: vnc_base = Path("/tmp/vnc_sessions")  # nosec B108
 autobot-backend/api/vnc_mcp.py: import subprocess  # nosec B404
 autobot-backend/api/vnc_mcp.py: import subprocess  # nosec B404
@@ -63,7 +62,6 @@ autobot-backend/llc/scheduler/replay_recording.py: output_dir: str = cfg.get("ou
 autobot-backend/llm_shared/tests/test_provider_token_refresh.py: client_secret_setting="AUTOBOT_LLM_OAUTH_OPENAI_CLIENT_SECRET",  # nosec B106  # pragma: allowlist secret
 autobot-backend/media/audio/worker_watermark_23316_test.py: env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)  # nosec B701
 autobot-backend/memory/storage/general_storage.py: f"DEFAULT '{LEGACY_UNSCOPED_OWNER}'"  # nosec B608
-autobot-backend/migrations/versions/20261225_139_approvals_pending_secret_duplicate_and_category_unique.py: f"SELECT count(*), max(created_at) FROM (SELECT created_at, row_number() "  # nosec B608
 autobot-backend/security/prompt_injection_detector_strict_mode_test.py: result = subprocess.run(  # nosec B603 B607
 autobot-backend/services/autoresearch/archive.py: return random.choice(candidates)  # nosec B311
 autobot-backend/services/autoresearch/archive.py: return random.choices(candidates, weights=weights, k=1)[0]  # nosec B311
@@ -95,7 +93,6 @@ autobot-backend/utils/chromadb_store_repairs.py: copy_sql = f"{insert_sql} SELEC
 autobot-backend/utils/chromadb_store_repairs_18789_test.py: assert repairs.pickle.loads(target.read_bytes()) == {"a": 1}  # nosec B301
 autobot-backend/utils/terminal_input_handler.py: "/tmp/test_file",  # nosec B108
 autobot-backend/utils/terminal_input_handler.py: "path": config.misc.test_path or _get_config_default("test_path", "/tmp/test"),  # nosec B108
-autobot-backend/workers/audit_tasks.py: result = subprocess.run(  # nosec B603
 autobot-infrastructure/shared/scripts/post_install_self_check.py: done = subprocess.run(  # nosec B603 B607
 autobot-slm-backend/api/code_source.py: tar.extractall(cache_path)  # noqa: S202  # nosec B202
 autobot-slm-backend/monitoring/business_intelligence_dashboard.py: continue  # nosec B112
@@ -140,7 +137,6 @@ pipeline-scripts/security_scan_gate_test.py: import subprocess  # nosec B404
 pipeline-scripts/security_scan_gate_test.py: subprocess.run(  # nosec B603
 pipeline-scripts/security_scan_gate_test.py: subprocess.run(  # nosec B603
 repo_tests/ansible_keeps_redis_address_in_use_24030_test.py: done = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=180, check=False)  # nosec B603
-repo_tests/audio_extension_allowlist_test.py: result = subprocess.run(  # nosec B603 B607
 repo_tests/autobot_shared_symlink_relative_13539_test.py: env = jinja2.Environment()  # nosec B701
 repo_tests/backend_bind_vs_advertised_host_test.py: @pytest.mark.parametrize("inventory_host", ["0.0.0.0", "::", "[::]", " ", ""])  # nosec B104
 repo_tests/backend_bind_vs_advertised_host_test.py: _BIND_ALL_SPELLINGS = [  # nosec B104
@@ -169,9 +165,6 @@ repo_tests/hook_pinned_node_22937_test.py: done = subprocess.run(["bash", "-c", 
 repo_tests/hook_pinned_node_22937_test.py: return subprocess.run(  # nosec B603 B607
 repo_tests/hook_pinned_node_22937_test.py: waiting = subprocess.Popen(  # nosec B603 B607
 repo_tests/hook_pinned_python_22937_test.py: return subprocess.run(  # nosec B603 B607
-repo_tests/infra_libs_test_wiring_guard_15051_test.py: listed = subprocess.run(  # nosec B603
-repo_tests/marker_suite_root_coverage_test.py: import subprocess  # nosec B404
-repo_tests/marker_suite_root_coverage_test.py: listed = subprocess.run(  # nosec B603
 repo_tests/one_git_enumeration_15926_test.py: subprocess.run(["git", "-C", str(other), "add", "decoy.py"], check=True, env=env)  # nosec B603 B607
 repo_tests/one_git_enumeration_15926_test.py: subprocess.run(["git", "-C", str(other), "init", "-q"], check=True, env=env)  # nosec B603 B607
 repo_tests/one_git_enumeration_15926_test.py: subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=env)  # nosec B603 B607
@@ -180,7 +173,6 @@ repo_tests/prepush_wiring_18808_test.py: import subprocess  # noqa: PLC0415  # n
 repo_tests/prepush_wiring_18808_test.py: subprocess.run(  # nosec B603
 repo_tests/release_promotion_base_19466_test.py: proc = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)  # nosec B603
 repo_tests/remove_role_rejects_hostile_dir_22030_test.py: proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=180, check=False)  # nosec B603
-repo_tests/store_authority_test.py: result = subprocess.run(  # nosec B603 B607
 repo_tests/tooling_root_and_exclusions_18954_test.py: subprocess.run(["git", *argv], cwd=root, check=True, env=isolated_git_env())  # nosec B603 B607
 repo_tests/trailer_gate_range_22001_test.py: return subprocess.run(["bash", str(SCRIPT)], cwd=clone, env=full, capture_output=True, text=True)  # nosec B603 B607
 repo_tests/uncollected_class_model_test.py: result = subprocess.run(  # nosec B603

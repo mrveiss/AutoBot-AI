@@ -37,13 +37,12 @@ from __future__ import annotations
 
 import fnmatch
 import re
-import subprocess
 from functools import lru_cache
 from pathlib import Path
 
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
+from tools.lint._scan_helpers import tracked_paths
 
 _REPO_ROOT = repo_root()
 _DOCKERIGNORE = _REPO_ROOT / ".dockerignore"
@@ -93,14 +92,7 @@ def _tracked_test_files() -> list[str]:
     (`python_files = test_*.py *_test.py` in pytest.ini), outside the frontend
     trees this check does not cover.
     """
-    result = subprocess.run(
-        ["git", "-C", str(_REPO_ROOT), "ls-files", "*test_*.py"],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    )
-    files = [line for line in result.stdout.splitlines() if line.strip()]
+    files = tracked_paths(_REPO_ROOT, "*test_*.py")
     return [
         f
         for f in files
@@ -235,14 +227,7 @@ def _imports_of_excluded_files(files, patterns, read_text) -> list[tuple[str, in
 
 @lru_cache(maxsize=None)
 def _tracked_python_files() -> tuple[str, ...]:
-    result = subprocess.run(
-        ["git", "-C", str(_REPO_ROOT), "ls-files", "*.py"],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    )
-    return tuple(line for line in result.stdout.splitlines() if line.strip())
+    return tuple(tracked_paths(_REPO_ROOT, "*.py"))
 
 
 def _read_tracked(relative: str) -> str:

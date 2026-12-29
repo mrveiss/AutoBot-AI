@@ -175,7 +175,11 @@ class _CountingStore:
 
 @pytest.mark.asyncio
 async def test_round_trips_of_a_forty_agent_import_one_by_one_and_together(session, monkeypatch) -> None:
-    """The same forty agents, indexed one at a time as the import did it before, and by the import as it is now."""
+    """The same forty agents, indexed one at a time as the import did it before, and by the import as it is now.
+
+    One run makes four trips: it reads the agents, looks the collection up, writes the documents, and reads the agents
+    again for one terminated in the meantime.
+    """
     before, now = _CountingStore(40), _CountingStore(40)
     with before.in_use():
         for agent_id in before.agent_ids:
@@ -186,7 +190,7 @@ async def test_round_trips_of_a_forty_agent_import_one_by_one_and_together(sessi
         assert now.round_trips == 0
         await session.commit()
         await _finish_tasks()
-    assert (before.round_trips, now.round_trips) == (120, 3)
+    assert (before.round_trips, now.round_trips) == (160, 4)
     assert len(now.documents) == 40
     assert now.documents == before.documents
 

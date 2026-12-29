@@ -8,12 +8,17 @@
 # fails a role deploy, naming it and its role. The updater sets backend_model_check_warn_only: it runs
 # with any_errors_fatal, and one missing model must not abort a fleet rollout (#20082).
 ---
+- name: "Backend | Load the model server's fallback address and embedding model (#19876)"
+  ansible.builtin.include_vars:
+    file: ../../../_shared/vars/ollama_defaults.yml
+  tags: ['backend', 'config', 'env']
+
 - name: "Backend | Ask the model server what it holds (#19731)"
   ansible.builtin.uri:
     # The server agents really call: an operator can point this elsewhere than the host and port.
     url: >-
-      {{ (backend_llm_endpoint | default('http://' ~ (backend_ollama_host | default('127.0.0.1')) ~ ':'
-      ~ (backend_ollama_port | default('11434')))) | regex_replace('/+$', '') }}/api/tags
+      {{ (backend_llm_endpoint | default('http://' ~ (backend_ollama_host | default(ollama_default_host)) ~ ':'
+      ~ (backend_ollama_port | default(ollama_default_port)))) | regex_replace('/+$', '') }}/api/tags
     return_content: true
     timeout: 10
   register: _backend_model_tags
@@ -41,10 +46,7 @@
         backend_light_model: "{{ backend_light_model | default('') }}"
         backend_instruction_model: "{{ backend_instruction_model | default('') }}"
         backend_system_model: "{{ backend_system_model | default('') }}"
-        # On a new install: the one home of the embedding role's model, which the template's default repeats.
-        backend_embedding_model: >-
-          {{ backend_embedding_model
-             | default((lookup('file', '../../agent_config/defaults/main.yml') | from_yaml).ollama_embedding_model, true) }}
+        backend_embedding_model: "{{ backend_embedding_model | default(ollama_default_embedding_model, true) }}"
   register: _backend_model_plan
   changed_when: false
   check_mode: false

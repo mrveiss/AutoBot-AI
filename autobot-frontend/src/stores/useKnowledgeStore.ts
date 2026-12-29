@@ -8,7 +8,7 @@ import type {
   VerificationConfig,
   PendingSource,
   ConnectorConfig,
-  ConnectorStatus
+  ConnectorStatus, SearchCopies
 } from '@/types/knowledgeBase'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
@@ -46,7 +46,7 @@ export interface KnowledgeCategory {
   updatedAt: Date
 }
 
-export interface SearchResult {
+export interface SearchResult extends SearchCopies {
   document: KnowledgeDocument
   score: number
   highlights: string[]
