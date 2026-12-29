@@ -58,6 +58,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secrets_envelope import DecryptionError
 from autobot_shared.secrets_vault import VaultKind, VaultRef
+from autobot_shared.service_secret_types import ServiceSecretType
 from autobot_shared.time_utils import now_utc
 from llc.deps import get_session
 from models.secret import Secret
@@ -70,7 +71,7 @@ logger = get_logger(__name__)
 
 router = APIRouter(prefix="/issue-claims", tags=["issue-claims"])
 
-CLAIMS_SECRET_TYPE = "issue_claims_client"  # nosec B105  # pragma: allowlist secret -- a secret TYPE label
+CLAIMS_SECRET_TYPE = ServiceSecretType.ISSUE_CLAIMS_CLIENT.value
 CLAIMS_AUTH_METHOD = "issue_claims_credential"
 #: The consumer named in the secret's dependency edge and in every access record.
 CLAIMS_DEPENDENT_ID = "issue-claims-api"

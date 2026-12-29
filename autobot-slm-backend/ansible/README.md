@@ -307,7 +307,14 @@ All logs are centralized on the backend role's machine:
 ./utils/backup.sh --redis
 ./utils/backup.sh --models
 ./utils/backup.sh --configs
+./utils/backup.sh --data
 ```
+
+`--full` and `--data` copy the backend's data: chats, conversation files, workspaces, the knowledge store and the
+databases. They are in two folders: the data folder, read from the backend's `.env`, and `data/` beside the backend's
+code. The keys in them (`service-keys/`, `secrets.key`) are left out on purpose, so this data alone never opens the
+stored secrets. Keep a copy of `secrets.key` somewhere else: without it the secrets in a restored backup cannot be read.
+`--full` and `--configs` also copy `/etc/autobot/`, which holds keys of the services: keep those backups safe.
 
 ### Recovery Procedures
 
