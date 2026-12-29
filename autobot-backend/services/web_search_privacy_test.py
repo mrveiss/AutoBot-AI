@@ -119,7 +119,8 @@ async def test_registry_asks_a_source_that_cannot_filter_only_while_the_filter_i
     declared.is_available, declared.search = AsyncMock(return_value=True), AsyncMock(return_value=["declared"])
     registry = _registry(declared)
     assert await registry.search("words") == ([] if on else ["declared"])
-    filtering = MagicMock(provider_name="next", is_available=AsyncMock(return_value=True))
+    assert declared.search.await_count == (0 if on else 1)
+    filtering = MagicMock(provider_name="next", filters_adult_content=True, is_available=AsyncMock(return_value=True))
     filtering.search = AsyncMock(return_value=["next"])
     registry.register(filtering)
     assert await registry.search("words", provider="declared") == (["next"] if on else ["declared"])
@@ -282,6 +283,8 @@ _SENT_UNCHANGED = [
     "password=${DB_PASSWORD} empty in compose",
     "password=$DB_PASSWORD not expanded",
     "password=$1 in a shell script",
+    "password=$DB_PASSWORD_1 not expanded",
+    "curl login?password=<password>&user=me returns 401",
     "password=$password in php",
     "password=%s psycopg",
     "password: [Errno 13] in getpass",
@@ -354,6 +357,7 @@ _REFUSED = [
     "pass" + "word=" + "<mySecret now",
     "pass" + "word=" + "*mySecret* now",
     "pass" + "word=" + "$SECRETlower now",
+    "pass" + "word=" + "$A.foo",
     "pass" + "word=" + "{mySecret",
     "pass" + "wd: " + "abc",
     "api_" + "key=" + "abcdefgh" * 3,

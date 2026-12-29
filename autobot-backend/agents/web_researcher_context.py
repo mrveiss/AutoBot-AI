@@ -55,7 +55,11 @@ async def create_context(browser: Browser, fingerprint: Dict[str, Any]) -> Brows
             "Upgrade-Insecure-Requests": "1",
         },
     )
-    await context.add_init_script(_STEALTH_SCRIPT)
+    try:
+        await context.add_init_script(_STEALTH_SCRIPT)
+    except BaseException:
+        await context.close()
+        raise
     return context
 
 

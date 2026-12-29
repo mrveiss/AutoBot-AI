@@ -32,7 +32,7 @@ from autobot_shared.circuit_breaker import CircuitBreaker, CircuitBreakerConfig
 from autobot_shared.env_utils import parse_int_or_default
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter as _SharedRateLimiter
-from autobot_shared.url_safety import host_matches
+from autobot_shared.url_safety import host_matches, url_without_query
 from constants.threshold_constants import CircuitBreakerDefaults, TimingConstants
 from services import web_research_policy as research_policy
 from services.captcha_human_loop import get_captcha_human_loop
@@ -205,6 +205,7 @@ class WebResearcher:
         self.captcha_solver = RecaptchaServiceClient(self.config.get("captcha", {}))
         self.browser: Browser | None = None
         self.context: BrowserContext | None = None
+        self._start_lock = asyncio.Lock()  # two first searches start one browser
         self._domain_rate_limiter: Dict[str, float] = {}
         self._domain_rate_lock = asyncio.Lock()
 
@@ -318,12 +319,13 @@ class WebResearcher:
         Every research method searches through here, so the saved settings apply here (#19225).
         """
         self.refresh_settings()
+        anonymize = self.config.get("anonymize_requests", DEFAULTS["anonymize_requests"])  # as saved at the start
         outbound, refusal = await research_policy.admit_search(query, self.enabled, self.config, counted)
         if refusal:
             return refusal
         logger.info("Starting web search, query of %d characters", len(outbound))
         try:
-            async with self._search_session():
+            async with self._search_session(anonymize):
                 all_results = await self._search_all_engines(outbound, max_results)
                 unique = self._deduplicate_results(all_results)
                 ranked = self._rank_results(unique, outbound)[:max_results]
@@ -344,11 +346,12 @@ class WebResearcher:
         return response
 
     @asynccontextmanager
-    async def _search_session(self) -> AsyncIterator[None]:
+    async def _search_session(self, anonymize: bool) -> AsyncIterator[None]:
         """The browser for one search; when anonymizing, in a context that no other search shares."""
-        if not self.browser:
-            await self.initialize()
-        if self.config.get("anonymize_requests", DEFAULTS["anonymize_requests"]):
+        async with self._start_lock:
+            if not self.browser:
+                await self.initialize()
+        if anonymize:
             # Trade-off: consent cookies go too, so an engine may ask again on each anonymized search.
             async with own_context(self.browser, self.fingerprint.get_fingerprint()):
                 yield
@@ -644,7 +647,7 @@ class WebResearcher:
                 enhanced.append(result)
                 await self._random_delay(1, 3)
             except Exception as e:
-                logger.error("Failed to enhance %s: %s", result["url"], e)
+                logger.error("Failed to enhance %s: %s", url_without_query(result["url"]), type(e).__name__)
                 result["content"] = result.get("snippet", "")
                 result["content_length"] = len(result["content"])
                 result["quality_score"] = 0.5
@@ -657,7 +660,7 @@ class WebResearcher:
         try:
             await guarded_goto(page, url, wait_until="networkidle", timeout=30000)
             if await self._detect_captcha(page):
-                logger.warning("CAPTCHA on %s, skipping scrape", url)
+                logger.warning("CAPTCHA on %s, skipping scrape", url_without_query(url))
                 return ""
             if self.config.get("filter_adult_content", DEFAULTS["filter_adult_content"]):
                 if await research_policy.page_is_labelled_adult(page):
@@ -666,7 +669,7 @@ class WebResearcher:
             content = self._clean_content(content)
             return content[:5000]
         except Exception as e:
-            logger.error("Failed to scrape %s: %s", url, e)
+            logger.error("Failed to scrape %s: %s", url_without_query(url), type(e).__name__)
             return ""
         finally:
             await page.close()

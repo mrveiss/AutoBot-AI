@@ -20,6 +20,7 @@ import agents.web_researcher as web_researcher
 import config
 import knowledge_base_factory
 from agents.web_researcher import WebResearcher, WebResearchRequest
+from agents.web_researcher_context import create_context
 from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.rate_limiter_window import WindowFailurePolicy
 from knowledge.ownership import KnowledgeOwnership
@@ -175,6 +176,56 @@ async def test_searches_that_overlap_share_no_cookies(opened):
     assert (await first)["status"] == "success"
     assert [c.new_page.await_count for c in researcher.own_contexts] == [6, 3]
     assert [c.close.await_count for c in researcher.own_contexts] == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_a_search_keeps_the_anonymity_it_started_with(opened, monkeypatch):
+    """Another request turns the setting off while this one waits for the daily limit."""
+    researcher = _researcher({"anonymize_requests": True, "store_results_in_kb": False})
+    admit = policy.admit_search
+
+    async def slow_admit(*args):
+        answer = await admit(*args)
+        researcher.config["anonymize_requests"] = False
+        return answer
+
+    monkeypatch.setattr(policy, "admit_search", slow_admit)
+    await researcher.search_web("page")
+    researcher.context.new_page.assert_not_awaited()
+    assert len(researcher.own_contexts) == 1
+
+
+@pytest.mark.asyncio
+async def test_two_first_searches_start_one_browser(opened):
+    researcher = _researcher({"anonymize_requests": False, "store_results_in_kb": False})
+    browser, researcher.browser = researcher.browser, None
+
+    async def start():
+        await asyncio.sleep(0)
+        researcher.browser = browser
+
+    researcher.initialize = AsyncMock(side_effect=start)
+    await asyncio.gather(researcher.search_web("first"), researcher.search_web("second"))
+    researcher.initialize.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_an_own_context_that_cannot_be_set_up_is_closed():
+    context = MagicMock(add_init_script=AsyncMock(side_effect=RuntimeError("down")), close=AsyncMock())
+    browser = MagicMock(new_context=AsyncMock(return_value=context))
+    with pytest.raises(RuntimeError):
+        await create_context(browser, web_researcher.BrowserFingerprint().get_fingerprint())
+    context.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_page_is_logged_without_its_query(opened, monkeypatch):
+    log = MagicMock()
+    monkeypatch.setattr(web_researcher, "logger", log)
+    monkeypatch.setattr(web_researcher, "guarded_goto", AsyncMock(side_effect=RuntimeError("at ?q=private+words")))
+    await _researcher({})._scrape_page_content("https://example.org/find?q=private+words")
+    logged = str(log.error.call_args)
+    assert "https://example.org/find" in logged and "private" not in logged
 
 
 @pytest.mark.asyncio

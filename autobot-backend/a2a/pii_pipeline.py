@@ -449,10 +449,10 @@ _SEARCH_PASSWORD_RE = re.compile(
 #: A word after "password:" in an error message or a signature, in place of a password.
 _NO_PASSWORD_RE = re.compile(r"yes|no|none|null|true|false|required|str|string", re.IGNORECASE)
 #: A whole template stand-in: <password>, {{ pw }}, ${PW}, $(cmd), $PW, $1, $password, %PW%, %s, ***, [optional].
-_PASSWORD_STAND_IN_RE = re.compile(
+_STAND_IN_RE = re.compile(
     r"(?:<[^<>]{1,60}>|\$?\{{1,2}[^{}]{0,60}\}{1,2}|\$\([^()]{1,60}\)|\[[^\[\]]{0,60}\]|\*+"
     r"|\$(?:[A-Z_][A-Z0-9_]*|\d{1,2}|pass(?:word|wd)?|pwd)|%[A-Z_][A-Z0-9_]*%|%(?:\([a-z_]+\))?s)"
-    r"(?=[\s'\".,;:)&]|$)"
+    r"(?=[.,;:)]*(?:[\s'\"]|&\w+=|$))"
 )
 #: A dotted or CamelCase name, such as an API's class.
 _IDENTIFIER_RE = re.compile(r"[a-z]*(?:\.?[A-Z][a-z]{2,})+")
@@ -477,8 +477,8 @@ def _clear_phone(match: re.Match) -> bool:
 def _credential_value(match: re.Match) -> bool:
     """A value with a digit, or of 20 or more characters that is no path and no name."""
     value = match["value"].rstrip(".,;:)")
-    if "://" in value:  # an address with a password in it has its own patterns
-        return False
+    if "://" in value or _STAND_IN_RE.match(match.string, match.start("value")):
+        return False  # an address with a password in it has its own patterns
     if any(c.isdigit() for c in value):
         return True
     named = "/" in value or _ERROR_NAME_RE.fullmatch(value) or _IDENTIFIER_RE.fullmatch(value)
@@ -490,7 +490,7 @@ def _password_value(match: re.Match) -> bool:
     value = match["value"].rstrip(".,;:)")
     if not value or _NO_PASSWORD_RE.fullmatch(value):
         return False
-    if _PASSWORD_STAND_IN_RE.match(match.string, match.start("value")):
+    if _STAND_IN_RE.match(match.string, match.start("value")):
         return False
     digit = any(c.isdigit() for c in value)
     if match["sep"] is None:
