@@ -148,8 +148,8 @@ def test_an_empty_git_listing_is_fatal_not_clean(guard, monkeypatch):
 
     class _Result:
         returncode = 0
-        stdout = ""
-        stderr = ""
+        stdout = b""
+        stderr = b""
 
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Result())
 
@@ -162,8 +162,8 @@ def test_an_empty_git_listing_is_fatal_not_clean(guard, monkeypatch):
 def test_a_failed_git_listing_is_fatal(guard, monkeypatch):
     class _Result:
         returncode = 128
-        stdout = ""
-        stderr = "fatal: not a git repository"
+        stdout = b""
+        stderr = b"fatal: not a git repository"
 
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Result())
 
