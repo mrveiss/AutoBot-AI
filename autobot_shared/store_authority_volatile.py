@@ -1,0 +1,190 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Concepts whose system of record is Redis or process memory (#15663).
+
+Declare a new one here, with a ``note`` saying why it may be lost; ``store_authority`` states the
+rules and composes the table.
+"""
+
+from __future__ import annotations
+
+from autobot_shared.store_authority_types import Concept, Store
+
+VOLATILE_CONCEPTS: dict[str, Concept] = {
+    "auth_sessions": Concept(
+        name="auth_sessions",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/auth_middleware.py",),
+        rebuilt_by="Losing them logs users out; a new session is created by authenticating again.",
+        note="Deliberate exception. A bearer session is a TTL'd capability, not user-owned state "
+        "-- every entry is written with setex and the durable identity behind it is "
+        "identity_and_rbac's Postgres rows.",
+    ),
+    "device_pairing_challenge": Concept(
+        name="device_pairing_challenge",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/api/mobile_devices.py",),
+        rebuilt_by="Losing a challenge means the user rescans the QR code.",
+        note="Deliberate exception. The challenge is single-use and TTL'd; the credential it "
+        "issues is device_credentials, which is durable in Postgres.",
+    ),
+    "vnc_desktop_pin": Concept(
+        name="vnc_desktop_pin",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/slm_vnc_registry.py",),
+        rebuilt_by="Losing the pin re-picks the desktop node deterministically from the SLM registry "
+        "(slm_vnc_registry._pick_desktop: hostname, then node id).",
+        note="Deliberate exception. The pin is a preference for the last chosen desktop node, shared by "
+        "every worker so a viewer and its controls agree; the nodes themselves are the SLM registry's.",
+    ),
+    "llm_provider_switch": Concept(
+        name="llm_provider_switch",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/llm_provider_switch.py",),
+        rebuilt_by="Nothing to rebuild: an administrator switches again.",
+        note="Deliberate exception (#23730). One operator override shared by every worker, kept until cleared; "
+        "the configured providers it chooses between live in settings.",
+    ),
+    "agent_work_claims": Concept(
+        name="agent_work_claims",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot_shared/coordination/work_claims.py",),
+        rebuilt_by="The holding agent re-acquires the scope on its next work step.",
+        note="Deliberate exception, and the ephemerality is the feature (#15947). A claim says "
+        "which agent is holding which scope right now; a claim that outlived its holder would turn "
+        "one crashed agent into a permanently blocked project, which is worse than the collision "
+        "claims exist to prevent. Every claim carries a TTL and is renewed by its holder, so the "
+        "durable record of the work is the a2a Task, never the claim.",
+    ),
+    "workflow_inapp_notifications": Concept(
+        name="workflow_inapp_notifications",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/notification_service.py",),
+        rebuilt_by="Nothing to rebuild: a missed in-app notice is re-raised by the next workflow lifecycle event.",
+        note="Deliberate exception (#21045). The in-app store holds only workflow-lifecycle notices, in a "
+        "Redis list with a 7-day TTL and no durable copy, so it is not a projection of anything. It never "
+        "receives router notices; those are durably recorded in the company activity log.",
+    ),
+    "code_intelligence_analyses": Concept(
+        name="code_intelligence_analyses",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/api/code_intelligence_analysis_store.py",),
+        rebuilt_by="Nothing to rebuild: an analysis is a point-in-time snapshot of the submitted snippet; "
+        "re-running the analysis writes a new one rather than restoring the old.",
+        note="Deliberate exception (#18748). The history, trends and compare routes read a bounded "
+        "window of recent analyses (count cap and retention TTL, both env-backed); the snippet itself "
+        "stays with the caller, so the snapshot is a convenience record, not the only copy of anything.",
+    ),
+    "terminal_session_state": Concept(
+        name="terminal_session_state",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/agent_terminal/session_state.py",),
+        rebuilt_by="SessionManager.get_session refreshes a worker's copy from the Redis record before use (#20674).",
+        note="Deliberate exception (#20674). A terminal session and its pending approval are live, "
+        "TTL'd hot-path state that only has meaning while the session runs; the durable record of a "
+        "decision is the approvals mirror row. Each worker's in-memory copy is a cache: it is refreshed "
+        "from Redis before a decision, a save is refused when the stored version moved on, and one "
+        "decision per approval is claimed atomically.",
+    ),
+    "autoresearch_proposal": Concept(
+        name="autoresearch_proposal",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/knowledge/autonomous_loop.py",),
+        rebuilt_by="An expired proposal is re-proposed by the next loop cycle.",
+        note="Deliberate exception. The pending-approval payload is a 7-day handoff between the "
+        "loop and its operator; the configuration it proposes is durable only once accepted.",
+    ),
+    "request_idempotency": Concept(
+        name="request_idempotency",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/middleware/idempotency_middleware.py", "autobot_shared/idempotency.py"),
+        rebuilt_by="Nothing rebuilds it. Losing a key means a replayed request is executed a "
+        "second time rather than returning the stored response.",
+        note="Deliberate exception, and narrower than it looks. The record is a TTL'd receipt "
+        "for one request, not user-owned state -- the durable effect it guards lives in "
+        "whatever store the handler itself writes. Declared because Redis is the AUTHORITY "
+        "here rather than a projection, which this registry requires justifying (#17450). "
+        "It is single-store, so the dual-store guard was never going to surface it: it "
+        "belongs by judgement, not because a detector found it.",
+    ),
+    "agent_live_state": Concept(
+        name="agent_live_state",
+        system_of_record=Store.PROCESS,
+        projections=(Store.REDIS,),
+        write_sites=("autobot_shared/coordination/ledger_projection.py",),
+        rebuilt_by="initialization.agent_presence_sync._sync_once republishes the whole snapshot "
+        "(ledger_projection.publish) every presence sweep; the Redis copy expires after "
+        "AUTOBOT_LEDGER_PROJECTION_TTL_S, so a restart or a stopped backend leaves nothing "
+        "stale behind. What a process exit loses is the live state itself: presence, "
+        "unread peer messages and idle waits are rebuilt only as agents report again.",
+        note="Agent presence (incl. AI-stack agents and live sessions), pending peer-message "
+        "metadata and idle subscriptions (#18632). Process-local by design (#16947 section 6); "
+        "the Redis projection exists only so the SLM admin ledger can read them, per the owner "
+        "ruling on #18632. Peer-message content is never projected.",
+    ),
+    "pre_auth_lockout": Concept(
+        name="pre_auth_lockout",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=(
+            "autobot-backend/mcp_server/auth_throttle.py",
+            "autobot-backend/mcp_server/auth_throttle_store.py",
+        ),
+        rebuilt_by="Nothing rebuilds it. Losing the Redis state drops back to per-process "
+        "counting, where a restart clears every lockout and every failure count.",
+        note="NOT a deliberate exception -- a declared inadequacy (#17450). The lockout lives "
+        "in an OrderedDict on a module-level singleton, so it is per worker and per "
+        "process lifetime. Two consequences: a restart clears it mid-attack, and with "
+        "uvicorn --workers N the effective threshold is N x the configured one. The "
+        "backend runs --workers 1 today (measured), so the second is latent, not live -- "
+        "but nothing ties the throttle's correctness to that value, so raising worker "
+        "count for throughput would silently weaken an authentication control. "
+        "#8170 already states this exact principle for LLM rate limits and was scoped to "
+        "them. Declared here so the weakness is visible to the registry that exists to "
+        "surface it, rather than absent from it. Shared state landed with #17450: Redis when it "
+        "answers, this per-process path when it does not. Degrading was the owner's "
+        "decision -- the worst case equals what shipped before, so it adds no outage "
+        "mode and no new attack, where fail-closed would let anyone who can degrade "
+        "Redis cause a total auth outage. Every state change is logged, because an "
+        "unlogged fallback becomes permanent.",
+    ),
+    "voice_realtime_session": Concept(
+        name="voice_realtime_session",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/voice_realtime_telemetry.py",),
+        rebuilt_by="Nothing rebuilds it: a finished record is read back only for the recent-sessions listing. "
+        "The per-process map is a fallback for when Redis is off or down, never read ahead of Redis.",
+        note="Per-session cost and duration accounting for a realtime voice session (#7421, #21678). "
+        "Ephemeral by design: the key carries a TTL of voice_realtime_session_ttl_days and only feeds cap "
+        "checks and the recent-sessions view. Redis is shared by every worker, so updates are made under "
+        "WATCH/MULTI; a local copy read first would go stale and let session end overwrite another "
+        "worker's usage.",
+    ),
+    "task_events": Concept(
+        name="task_events",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/events/stream_manager.py", "autobot-backend/events/task_index.py"),
+        rebuilt_by="The record is the Redis streams (global and per-task, trimmed to a bounded history) plus one "
+        "payload hash per event. The per-task id sorted set (task_index_prefix) is a projection of the same "
+        "store and exists only to find payloads whose stream entry was trimmed: delete_task_events unions it "
+        "with the stream, and it is trimmed by age and by cap on every write (events/task_index.py). It is a "
+        "deletion aid, not a second original: losing it leaves payloads to their TTL.",
+        note="Event replay and audit data for agent tasks. Ephemeral by design: every payload hash and its "
+        "index entry expires after AUTOBOT_EVENT_STREAM_DATA_TTL_SECONDS (7 days by default) and the streams are "
+        "trimmed (#23255, #23256). Nothing durable reads these back; the in-memory manager is the test double.",
+    ),
+}

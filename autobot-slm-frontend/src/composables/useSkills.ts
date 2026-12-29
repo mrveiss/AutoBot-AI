@@ -83,7 +83,7 @@ export function useSkills() {
   )
 
   const skillsByCategory = computed(() => {
-    const grouped: Record<string, SkillInfo[]> = {}
+    const grouped: Record<string, SkillInfo[]> = Object.create(null)
     for (const skill of skills.value) {
       const cat = skill.category
       if (!grouped[cat]) grouped[cat] = []

@@ -12,7 +12,7 @@
  */
 
 import { ref, watch, onMounted, onUnmounted, computed, type DeepReadonly } from 'vue'
-import { BaseAlert, createLogger } from '@autobot/ui'
+import { BaseAlert, createLogger, ownValue } from '@autobot/ui'
 import UpdateNodesOfflineAlert from './UpdateNodesOfflineAlert.vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -178,7 +178,7 @@ function stageI18nKey(name: string): string {
     slm_self_update: 'codeSyncView.slmSelfUpdateStage',
     fleet_nodes: 'codeSyncView.fleetNodesStage',
   }
-  return keyMap[name] ?? name
+  return ownValue(keyMap, name, name)
 }
 
 function stageStatusClass(stageStatus: string): string {
@@ -194,7 +194,7 @@ function stageStatusClass(stageStatus: string): string {
     // reads "needs attention" rather than "done".
     partial: 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg',
   }
-  return map[stageStatus] ?? 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
+  return ownValue(map, stageStatus, 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg')
 }
 
 // F2: returns an i18n key for the stage status text
@@ -213,7 +213,7 @@ function stageStatusI18nKey(stage: UpdateAllStage): string {
     current: 'codeSyncView.pipelineStageCurrent',
     partial: 'codeSyncView.pipelineStagePartial',
   }
-  return keyMap[stage.status] ?? stage.status
+  return ownValue(keyMap, stage.status, stage.status)
 }
 
 // #16640: `updateAllJob.status === 'partial'` has two unrelated causes -- one
@@ -582,7 +582,7 @@ function describeCron(expression: string): string {
     '0 2 1 * *': 'First day at 2 AM',
     '0 */6 * * *': 'Every 6 hours',
   }
-  return patterns[expression] || expression
+  return ownValue(patterns, expression, expression)
 }
 
 // =============================================================================
@@ -776,7 +776,7 @@ function fleetJobStatusClass(jobStatus: string): string {
     completed: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg',
     failed: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
   }
-  return map[jobStatus] ?? 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
+  return ownValue(map, jobStatus, 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg')
 }
 
 function fleetJobStatusI18nKey(jobStatus: string): string {
@@ -786,7 +786,7 @@ function fleetJobStatusI18nKey(jobStatus: string): string {
     completed: 'codeSyncView.pipelineStageSuccess',
     failed: 'codeSyncView.pipelineStageFailed',
   }
-  return map[jobStatus] ?? jobStatus
+  return ownValue(map, jobStatus, jobStatus)
 }
 
 // Refresh the recent-jobs list whenever the Advanced section is opened, so the

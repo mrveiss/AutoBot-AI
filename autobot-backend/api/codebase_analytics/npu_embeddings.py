@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Tuple
 
 from autobot_shared.embedding_model import active_npu_worker_model
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.single_flight import SingleFlight
 
 logger = get_logger(__name__)
 
@@ -122,7 +123,7 @@ async def reset_embedding_stats() -> None:
 _npu_client_cache: Any | None = None
 _npu_available_cache: bool | None = None
 _npu_cache_timestamp: float = 0.0
-_npu_cache_lock = asyncio.Lock()
+_npu_probes: SingleFlight[None, Tuple[Any | None, bool]] = SingleFlight()  # the one in-flight check
 
 
 async def _get_npu_client_cached() -> Tuple[Any | None, bool]:
@@ -130,57 +131,46 @@ async def _get_npu_client_cached() -> Tuple[Any | None, bool]:
     Get cached NPU client and availability status.
 
     Issue #681: Caches client instance and availability check to reduce
-    overhead on repeated embedding calls during indexing.
-
-    Thread-safe: Uses double-check locking pattern to avoid race conditions
-    while minimizing lock contention.
+    overhead on repeated embedding calls during indexing. Concurrent misses
+    share one check (#22597).
 
     Returns:
         Tuple of (client, is_available)
     """
-    global _npu_client_cache, _npu_available_cache, _npu_cache_timestamp
-
-    current_time = time.time()
-
-    # Fast path: Check if cache is still valid (read-only, no lock needed)
     if (
         _npu_client_cache is not None
         and _npu_available_cache is not None
-        and (current_time - _npu_cache_timestamp) < NPU_AVAILABILITY_CACHE_TTL
+        and (time.time() - _npu_cache_timestamp) < NPU_AVAILABILITY_CACHE_TTL
     ):
         return _npu_client_cache, _npu_available_cache
 
-    # Slow path: Refresh cache with lock to prevent concurrent refreshes
-    async with _npu_cache_lock:
-        # Double-check after acquiring lock (another coroutine may have refreshed)
-        current_time = time.time()
-        if (
-            _npu_client_cache is not None
-            and _npu_available_cache is not None
-            and (current_time - _npu_cache_timestamp) < NPU_AVAILABILITY_CACHE_TTL
-        ):
-            return _npu_client_cache, _npu_available_cache
+    return await _npu_probes.run(None, _probe_npu_client)
 
-        # Refresh cache
-        try:
-            from services.npu_client import get_npu_client
 
-            _npu_client_cache = get_npu_client()
-            _npu_available_cache = await _npu_client_cache.is_available()
-            _npu_cache_timestamp = current_time
+async def _probe_npu_client() -> Tuple[Any | None, bool]:
+    """Ask the NPU worker whether it is there, and cache the answer."""
+    global _npu_client_cache, _npu_available_cache, _npu_cache_timestamp
 
-            if _npu_available_cache:
-                logger.info("NPU worker available for codebase embeddings")
-            else:
-                logger.info("NPU worker unavailable, will use fallback")
+    checked_at = time.time()
+    try:
+        from services.npu_client import get_npu_client
 
-            return _npu_client_cache, _npu_available_cache
+        _npu_client_cache = get_npu_client()
+        _npu_available_cache = await _npu_client_cache.is_available()
+        _npu_cache_timestamp = checked_at
 
-        except Exception as e:
-            logger.debug("Failed to get NPU client: %s", e)
-            _npu_available_cache = False
-            _npu_cache_timestamp = current_time
-            return None, False
+        if _npu_available_cache:
+            logger.info("NPU worker available for codebase embeddings")
+        else:
+            logger.info("NPU worker unavailable, will use fallback")
+
+        return _npu_client_cache, _npu_available_cache
+
+    except Exception as e:
+        logger.debug("Failed to get NPU client: %s", e)
+        _npu_available_cache = False
+        _npu_cache_timestamp = checked_at
+        return None, False
 
 
 # =============================================================================

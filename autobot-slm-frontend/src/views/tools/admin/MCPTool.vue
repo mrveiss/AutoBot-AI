@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseAlert, BaseButton, PollingPausedAlert, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseButton, PollingPausedAlert, createLogger, ownValue } from '@autobot/ui'
 
 const logger = createLogger('MCPTool')
 /**
@@ -125,7 +125,7 @@ function getStatusClass(status: string): string {
 
 function getBorderClass(status: string): string {
   const known: Record<string, string> = { healthy: 'border-autobot-success', degraded: 'border-autobot-warning' }
-  return known[status] ?? (status === 'unknown' ? 'border-autobot-border' : 'border-autobot-error')
+  return ownValue(known, status, (status === 'unknown' ? 'border-autobot-border' : 'border-autobot-error'))
 }
 
 function toggleToolSchema(toolName: string): void {
