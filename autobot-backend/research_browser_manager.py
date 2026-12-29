@@ -32,9 +32,10 @@ from typing import Any, Dict
 import aiofiles
 
 from autobot_shared.browser.egress_launch import EgressRefused, guarded_goto, guarded_launch_options, is_guarded_browser
+from autobot_shared.log_url import url_without_query
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config as ssot_config
-from autobot_shared.url_safety import is_public_url_async, url_without_query
+from autobot_shared.url_safety import is_public_url_async
 from config.manager import get_config_manager
 
 try:

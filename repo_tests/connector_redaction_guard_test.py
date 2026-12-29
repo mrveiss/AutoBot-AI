@@ -37,8 +37,10 @@ line can actually fail, not just always pass.
 
 from __future__ import annotations
 
+import ast
 import importlib
 import inspect
+import textwrap
 from pathlib import Path
 
 from repo_tests._paths import repo_root
@@ -106,9 +108,27 @@ def _all_connector_subclasses(base: type) -> set[type]:
     return direct | {sub for cls in direct for sub in _all_connector_subclasses(cls)}
 
 
+#: Classes whose own _ingest_content does something before the base stores the content. Being listed is not
+#: enough: every return of the method has to be the base's.
+_DELEGATING = {
+    "knowledge.connectors.checked_pages.CheckedPageText",  # a page's text is checked, then stored (#23753)
+}
+
+
+def _delegates_to_the_base(cls: type) -> bool:
+    """True if *cls* is a listed override whose every return is the base's own stored answer."""
+    if f"{cls.__module__}.{cls.__qualname__}" not in _DELEGATING:
+        return False
+    tree = ast.parse(textwrap.dedent(inspect.getsource(cls.__dict__["_ingest_content"])))
+    returned = [ast.unparse(node.value) for node in ast.walk(tree) if isinstance(node, ast.Return) and node.value]
+    return bool(returned) and set(returned) == {"await super()._ingest_content(content)"}
+
+
 def _overrides_ingest_content(cls: type, base: type) -> bool:
-    """True if *cls* defines its own _ingest_content instead of inheriting *base*'s."""
-    return cls._ingest_content is not base._ingest_content
+    """True if storing *cls*'s content runs an _ingest_content that does not end in *base*'s."""
+    before_base = cls.__mro__[: cls.__mro__.index(base)]
+    own = [owner for owner in before_base if "_ingest_content" in owner.__dict__]
+    return not all(_delegates_to_the_base(owner) for owner in own)
 
 
 def test_the_base_chokepoint_itself_reaches_store_fact():

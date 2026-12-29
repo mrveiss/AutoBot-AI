@@ -19,8 +19,8 @@ stored, and never with the firewall's data frame.
 
 from __future__ import annotations
 
+from autobot_shared.log_url import url_without_query
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.url_safety import url_without_query
 
 logger = get_logger(__name__)
 

@@ -42,10 +42,10 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Dict
 
+from autobot_shared.log_url import url_without_query
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from autobot_shared.time_utils import utc_timestamp
-from autobot_shared.url_safety import url_without_query
 
 try:
     # playwright is an optional runtime dep; the captcha-resolution flow only

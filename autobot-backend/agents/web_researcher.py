@@ -30,9 +30,11 @@ from agents.web_researcher_context import create_context, open_page, own_context
 from autobot_shared.browser.egress_launch import guarded_goto, guarded_launch_options
 from autobot_shared.circuit_breaker import CircuitBreaker, CircuitBreakerConfig
 from autobot_shared.env_utils import parse_int_or_default
+from autobot_shared.log_url import url_without_query
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.network_constants import NetworkConstants
 from autobot_shared.rate_limiter import RateLimiter as _SharedRateLimiter
-from autobot_shared.url_safety import host_matches, url_without_query
+from autobot_shared.url_safety import host_matches
 from constants.threshold_constants import CircuitBreakerDefaults, TimingConstants
 from services import web_research_policy as research_policy
 from services.captcha_human_loop import get_captcha_human_loop
@@ -128,8 +130,8 @@ class RecaptchaServiceClient:
         if not AIOHTTP_AVAILABLE:
             return None
 
-        submit_url = "https://2captcha.com/in.php"
-        result_url = "https://2captcha.com/res.php"
+        submit_url = f"{NetworkConstants.TWOCAPTCHA_BASE_URL}/in.php"
+        result_url = f"{NetworkConstants.TWOCAPTCHA_BASE_URL}/res.php"
         submit_data = {
             "key": self.api_key,
             "method": "userrecaptcha",

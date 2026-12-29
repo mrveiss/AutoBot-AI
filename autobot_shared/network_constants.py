@@ -220,6 +220,7 @@ class NetworkConstants(metaclass=_LazyConfigMeta):
     BING_SEARCH_BASE_URL: str = "https://www.bing.com/search"
     DUCKDUCKGO_SEARCH_BASE_URL: str = "https://duckduckgo.com/"
     DUCKDUCKGO_HTML_SEARCH_URL: str = "https://html.duckduckgo.com/html/"
+    TWOCAPTCHA_BASE_URL: str = "https://2captcha.com"
     APIVOID_DOMAIN_REPUTATION_URL: str = "https://api.apivoid.com/v2/domain-reputation"  # URLVoid moved here (#23063)
 
     # === Docker user/group IDs (static) ===
