@@ -135,12 +135,12 @@ onMounted(() => {
 
 .vbi-res--user_override {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .vbi-res--role_default {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .vbi-res--global_env {

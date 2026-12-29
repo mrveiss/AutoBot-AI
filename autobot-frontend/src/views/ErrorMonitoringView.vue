@@ -517,7 +517,7 @@ async function onResolve(errorId: string): Promise<void> {
 
 /* Health / severity colouring */
 .em-health-excellent .em-card-status,
-.em-health-healthy .em-card-status { color: var(--color-success); }
+.em-health-healthy .em-card-status { color: var(--ok-fg); }
 .em-health-warning .em-card-status  { color: var(--warn-fg); }
 .em-health-degraded .em-card-status { color: var(--warn-fg); }
 .em-health-critical .em-card-status { color: var(--alert-text); }

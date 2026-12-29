@@ -115,7 +115,7 @@ const statusTooltip = computed(() => {
 
 /* Status-specific styles */
 .status-sending {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .status-sent {
@@ -123,11 +123,11 @@ const statusTooltip = computed(() => {
 }
 
 .status-delivered {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-read {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-failed {
@@ -135,11 +135,11 @@ const statusTooltip = computed(() => {
 }
 
 .status-queued {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .status-retrying {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 /* Animation for status changes */

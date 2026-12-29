@@ -10,7 +10,7 @@
     <Icon
       v-if="node.is_dir"
       :name="expanded ? 'folder-open' : 'folder'"
-      :style="{ color: 'var(--color-warning-light)' }"
+      :style="{ color: 'var(--warn-fg)' }"
     />
     <Icon v-else name="file-alt" :style="{ color: 'var(--text-secondary)' }" />
     <span class="truncate">{{ node.name }}</span>
