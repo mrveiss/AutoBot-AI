@@ -32,8 +32,8 @@ WHY THE POLICY MODULES ARE LOADED BY PATH. ``phase_validation_system`` imports
 module scope, and importing the last of those WRITES secret key material when
 none is configured. A guard must not mutate the tree it guards, so the two
 stdlib-only modules are loaded by path and the heavy module is read as data with
-``ast`` -- the same division ``phase_validation_paths_and_skips_17089_test.py``
-already makes.
+``ast`` -- the same division ``phase_score_policy_test.py`` (by path) and
+``phase_validation_paths_and_skips_17089_test.py`` (as data) already make.
 """
 
 from __future__ import annotations
