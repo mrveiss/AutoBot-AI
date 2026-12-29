@@ -10,7 +10,9 @@ import aiohttp
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.requests import ClientDisconnect
 
+from api.voice import _framed_audio_chunks
 from api.voice import router as voice_router
 from api.voice_failures import SPEECH_UNAVAILABLE_CODE, with_first_chunk
 from auth_middleware import get_current_user
@@ -140,13 +142,34 @@ def test_creating_a_voice_while_the_worker_is_down_is_the_coded_503():
     assert _ERROR_TEXT not in response.text
 
 
+async def _stays() -> bool:
+    return False
+
+
+@pytest.mark.asyncio
+async def test_a_client_that_leaves_before_the_first_chunk_ends_the_synthesis(monkeypatch):
+    monkeypatch.setattr("api.voice_failures._CLIENT_CHECK_SECONDS", 0.01)
+    ended = asyncio.Event()
+
+    async def _chunks():
+        try:
+            await asyncio.Event().wait()
+            yield b"never"
+        finally:
+            ended.set()
+
+    with pytest.raises(ClientDisconnect):
+        await with_first_chunk(_chunks(), AsyncMock(side_effect=[False, True]))
+    assert ended.is_set()
+
+
 @pytest.mark.asyncio
 async def test_every_chunk_is_passed_on_in_order():
     async def _chunks():
         yield b"a"
         yield b"b"
 
-    assert [chunk async for chunk in await with_first_chunk(_chunks())] == [b"a", b"b"]
+    assert [chunk async for chunk in await with_first_chunk(_chunks(), _stays)] == [b"a", b"b"]
 
 
 @pytest.mark.asyncio
@@ -156,7 +179,20 @@ async def test_a_stream_with_no_audio_is_a_failure_not_an_empty_answer():
         yield b""
 
     with pytest.raises(TTSStreamFailed, match="no audio"):
-        await with_first_chunk(_chunks())
+        await with_first_chunk(_chunks(), _stays)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("clips", "framed"), [([b""], []), ([b"", b"ab"], [b"\0\0\0\2ab"])], ids=["none", "one"])
+async def test_an_empty_clip_is_not_framed_as_audio(clips, framed):
+    async def _stream(text, voice_id="", language=""):
+        for clip in clips:
+            yield clip
+
+    tts = create_autospec(TTSClient, instance=True, spec_set=True)
+    tts.stream_or_synthesize.side_effect = _stream
+    with patch("api.voice.resolve_tts_provider", return_value=tts):
+        assert [chunk async for chunk in _framed_audio_chunks("hi", "alba", "en")] == framed
 
 
 @pytest.mark.parametrize("stream", ["false", "true"], ids=["whole", "streamed"])

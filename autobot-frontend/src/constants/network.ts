@@ -15,7 +15,7 @@
  *     import { NetworkConstants, ServiceURLs } from '@/constants/network'
  *
  *     // Use VM IP addresses (no Redis URL: a browser never dials Redis, #19232)
- *     const redisHost = NetworkConstants.REDIS_VM_IP
+ *     const redisHost = getVmIp('redis')
  *
  *     // Use service URLs
  *     const backendUrl = ServiceURLs.BACKEND_API
@@ -47,16 +47,6 @@ export const INTERNAL_SERVICE_PROTOCOL = 'http' as const
  * - Browser role: Web automation (Playwright)
  */
 export const NetworkConstants = Object.freeze({
-  // Main machine (WSL) - from SSOT config
-  MAIN_MACHINE_IP: config.vm.main,
-
-  // VM Infrastructure IPs - from SSOT config
-  FRONTEND_VM_IP: config.vm.frontend,
-  NPU_WORKER_VM_IP: config.vm.npu,
-  REDIS_VM_IP: config.vm.redis,
-  AI_STACK_VM_IP: config.vm.aistack,
-  BROWSER_VM_IP: config.vm.browser,
-
   // Local/Localhost addresses - these are standard and don't need env vars
   LOCALHOST_IP: "127.0.0.1" as const,
   LOCALHOST_NAME: "localhost" as const,
@@ -162,20 +152,7 @@ export class NetworkConfig {
   }
 
   getVmIp(vmName: string): string | null {
-    // Use SSOT helper function
-    const ip = getVmIp(vmName)
-    if (ip) return ip
-
-    // Fallback for direct lookups
-    const vmMap: Record<string, string> = {
-      'main': NetworkConstants.MAIN_MACHINE_IP,
-      'frontend': NetworkConstants.FRONTEND_VM_IP,
-      'npu_worker': NetworkConstants.NPU_WORKER_VM_IP,
-      'redis': NetworkConstants.REDIS_VM_IP,
-      'ai_stack': NetworkConstants.AI_STACK_VM_IP,
-      'browser': NetworkConstants.BROWSER_VM_IP
-    }
-    return vmMap[vmName] || null
+    return getVmIp(vmName) || null
   }
 }
 
@@ -189,8 +166,6 @@ export const networkConfig = new NetworkConfig()
 // Legacy compatibility exports
 export const BACKEND_URL = ServiceURLs.BACKEND_API
 export const FRONTEND_URL = ServiceURLs.FRONTEND_VM
-export const REDIS_HOST = NetworkConstants.REDIS_VM_IP
-export const MAIN_MACHINE_IP = NetworkConstants.MAIN_MACHINE_IP
 export const LOCALHOST_IP = NetworkConstants.LOCALHOST_IP
 
 // Default export

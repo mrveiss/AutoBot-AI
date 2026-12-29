@@ -545,7 +545,7 @@ onMounted(load)
 }
 
 .text-warning {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-weight: var(--font-medium);
 }
 </style>

@@ -19,6 +19,8 @@ from pathlib import Path
 import pytest
 from repo_tests.uninstall_covers_role_components_18653_test import _INSTALL, _ROOT, _array, _docs, _resolve
 
+from tools.lint._comment_syntax import code_text
+
 _APT_MODULES = ("apt", "ansible.builtin.apt", "package", "ansible.builtin.package")
 #: Package expressions no role chooses: apply-system-updates.yml installs what the operator passes.
 #: Matched EXACTLY -- a substring test would also exempt `{{ other_specific_packages }}`.
@@ -36,6 +38,51 @@ def _var_maps(docs) -> list[dict]:
         elif isinstance(doc, list):
             maps += [p["vars"] for p in doc if isinstance(p, dict) and isinstance(p.get("vars"), dict)]
     return maps
+
+
+def _dicts(node):
+    """Every mapping anywhere inside *node*, itself included."""
+    if isinstance(node, dict):
+        yield node
+    for inner in node.values() if isinstance(node, dict) else node if isinstance(node, list) else ():
+        yield from _dicts(inner)
+
+
+#: The whole expression that adds a list file to a fact. One that adds anything else stays unresolved, and is reported.
+_ADDS_A_LIST_FILE = re.compile(
+    r"\{\{ (\w+) \| default\(\[\]\)\s+\+ \(lookup\('file', item\)\.splitlines\(\) \| map\('trim'\)"
+    r" \| reject\('match', '\^\(#\|\$\)'\) \| list\) \}\}"
+)
+
+
+def _packages_read_from_files(docs, maps: list[dict]) -> dict[str, list[str]]:
+    """{fact: package names} for each ``set_fact`` that reads the list files its loop variable names (#19866)."""
+    read: dict[str, list[str]] = {}
+    for path, doc in docs:
+        for task in _dicts(doc):
+            facts, loop = task.get("ansible.builtin.set_fact"), re.fullmatch(r"\{\{ (\w+) \}\}", str(task.get("loop")))
+            for fact, value in facts.items() if isinstance(facts, dict) and loop else ():
+                adds = _ADDS_A_LIST_FILE.fullmatch(str(value).strip())
+                if adds and adds[1] == fact:
+                    for file in [f for m in maps for f in m.get(loop[1], [])]:
+                        text = Path(file.replace("{{ role_path }}", str(path.parents[1]))).read_text(encoding="utf-8")
+                        read.setdefault(fact, []).extend(code_text(text, name=file).split())
+    return read
+
+
+def test_only_an_expression_read_as_a_whole_counts_as_resolved(tmp_path) -> None:
+    (tmp_path / "speech.txt").write_text("# a comment\nespeak-ng\n", encoding="utf-8")
+    lines = "lookup('file', item).splitlines() | map('trim') | reject('match', '^(#|$)') | list"
+    reads = "{{ found | default([])\n   + (" + lines + ") }}"
+
+    def packages(value: str) -> dict[str, list[str]]:
+        task = {"ansible.builtin.set_fact": {"found": value}, "loop": "{{ lists }}"}
+        return _packages_read_from_files(
+            [(tmp_path / "role/tasks/main.yml", [task])], [{"lists": [str(tmp_path / "speech.txt")]}]
+        )
+
+    assert packages(reads) == {"found": ["espeak-ng"]}
+    assert packages(reads.replace(" }}", " + ['contrast-hidden'] }}")) == {}
 
 
 def _strings_at(node, key: str) -> list[str]:
@@ -63,7 +110,8 @@ def _expand(value, loop, maps: list[dict], python: str) -> list[str]:
     expr = re.fullmatch(r"\{\{\s*(.*?)\s*\}\}", value.strip(), re.S)
     if not expr:  # a name with a template inside it, e.g. postgresql-{{ postgresql_version }}
         strings = {k: v for m in maps for k, v in m.items() if isinstance(v, str) and "{{" not in v}
-        return [_resolve(value, strings)]
+        name, _, version = (resolved := _resolve(value, strings)).partition("=")
+        return [name if "{{" in version else resolved]  # a pin is known by its name; its version may be a lookup
     inner = expr.group(1)
     if inner == "item":
         return _expand(loop, None, maps, python) if loop is not None else [value]
@@ -83,6 +131,7 @@ def _role_packages(docs=None) -> dict[str, str]:
     real = docs is None
     docs = _docs() if real else docs
     maps = _var_maps(docs)
+    maps.append(_packages_read_from_files(docs, maps))
     python = (_ROOT / ".python-version").read_text(encoding="utf-8").strip()
     found: dict[str, str] = {}
 
@@ -159,6 +208,18 @@ def test_a_new_role_package_in_no_list_is_caught() -> None:
     assert uncovered_packages({"autobot-new-daemon": "x", "nginx": "y"}, _removed_or_kept()) == ["autobot-new-daemon"]
 
 
+def test_a_pin_is_known_by_its_name_when_its_version_is_a_lookup() -> None:
+    """#19329: the Grafana version is read from the image list, which no vars mapping states."""
+    task_file = _ROOT / "autobot-slm-backend/ansible/roles/contrast/tasks/main.yml"
+    tasks = [
+        {"apt": {"name": "contrast={{ contrast_version }}"}},
+        {"apt": {"name": "{{ contrast_name }}-server={{ contrast_version }}"}},
+    ]
+    found = set(_role_packages([(task_file, tasks)]))
+    assert "contrast" in found
+    assert [n for n in found if "{{" in n], "a name that is a lookup itself stays unresolved"
+
+
 def test_role_package_discovery_contrast(tmp_path) -> None:
     """_role_packages() finds a present/latest apt install, looped or not, and ignores an absent one."""
     task_file = _ROOT / "autobot-slm-backend/ansible/roles/contrast/tasks/main.yml"
@@ -170,6 +231,23 @@ def test_role_package_discovery_contrast(tmp_path) -> None:
     ]
     found = _role_packages([(task_file, tasks)])
     assert set(found) == {"contrast-present", "contrast-looped"}
+
+
+def test_packages_a_role_reads_from_a_list_file_are_found(tmp_path) -> None:
+    listed = tmp_path / "lists" / "system-packages.txt"
+    listed.parent.mkdir()
+    listed.write_text("# a comment\ncontrast-listed\n", encoding="utf-8")
+    role = _ROOT / "autobot-slm-backend/ansible/roles/contrast"
+    defaults = {"contrast_lists": [str(listed)]}
+    tasks = [
+        {
+            "ansible.builtin.set_fact": {"_names": "{{ lookup('file', item).splitlines() }}"},
+            "loop": "{{ contrast_lists }}",
+        },
+        {"ansible.builtin.apt": {"name": "{{ _names }}"}},
+    ]
+    found = _role_packages([(role / "defaults/main.yml", defaults), (role / "tasks/main.yml", tasks)])
+    assert set(found) == {"contrast-listed"}
 
 
 def test_an_unresolved_expression_that_merely_contains_the_operator_name_is_not_exempt() -> None:

@@ -67,13 +67,14 @@ class AlertAnalyzer:
         if not npu:
             return
 
-        if npu["acceleration_ratio"] < self.baselines["npu_acceleration_target"]:
+        ratio = npu.get("acceleration_ratio")
+        if ratio is not None and ratio < self.baselines["npu_acceleration_target"]:
             alerts.append(
                 {
                     "category": "npu",
                     "severity": Severity.WARNING.value,
                     "message": (
-                        f"NPU acceleration ratio below target: {npu['acceleration_ratio']:.1f}x < "
+                        f"NPU acceleration ratio below target: {ratio:.1f}x < "
                         f"{self.baselines['npu_acceleration_target']}x"
                     ),
                     "recommendation": "Optimize NPU utilization or check driver status",
@@ -196,9 +197,9 @@ class RecommendationGenerator:
         if not latest_npu:
             return []
 
-        acceleration_ratio = getattr(latest_npu, "acceleration_ratio", 0)
+        acceleration_ratio = getattr(latest_npu, "acceleration_ratio", None)
 
-        if acceleration_ratio < 3.0:
+        if acceleration_ratio is not None and acceleration_ratio < 3.0:
             return [
                 {
                     "category": "npu",

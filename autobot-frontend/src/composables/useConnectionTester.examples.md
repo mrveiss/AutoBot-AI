@@ -68,7 +68,7 @@ const testConnection = async () => {
 
   try {
     const endpoint = props.backendSettings?.api_endpoint ||
-      `http://${NetworkConstants.MAIN_MACHINE_IP}:${NetworkConstants.BACKEND_PORT}`
+      `${NetworkConstants.getBackendUrl()}`
     const startTime = Date.now()
 
     const response = await fetch(`${endpoint}/health`, {
@@ -128,7 +128,7 @@ import { NetworkConstants } from '@/constants/network'
 const backendTest = useConnectionTester({
   endpoint: computed(() =>
     props.backendSettings?.api_endpoint ||
-    `http://${NetworkConstants.MAIN_MACHINE_IP}:${NetworkConstants.BACKEND_PORT}/health`
+    `${NetworkConstants.getBackendUrl()}/health`
   ).value,
   timeout: 5000,
   onSuccess: (responseTime) => {

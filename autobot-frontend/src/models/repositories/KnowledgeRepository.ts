@@ -218,9 +218,10 @@ function toSearchResult(result: BackendSearchResult, score: number): SearchResul
       tags: [],
       createdAt: new Date(),
       updatedAt: meta?.stored_at ? new Date(meta.stored_at) : new Date(),
-      metadata: { factType: meta?.type },
+      metadata: { factType: meta?.type, access_level: meta?.access_level },
     } as KnowledgeDocument,
     score,
+    also_in: meta?.also_in as SearchResult['also_in'],
     highlights: [result.content?.substring(0, 200) + '...' || ''],
   }
 }
@@ -249,8 +250,7 @@ export class KnowledgeRepository extends ApiRepository {
       ...(request.filters?.types && { types: request.filters.types })
     })
 
-    // Backend returns { results: [...], total_results: N, ... }
-    // Transform results to match expected SearchResult format
+    // The backend's { results: [...] } becomes the SearchResult shape
     const results = response.data.results || []
     return results.map(result => toSearchResult(result, result.score))
   }
@@ -263,7 +263,8 @@ export class KnowledgeRepository extends ApiRepository {
       enable_rag: true,
       reformulate_query: request.reformulate_query !== false
     })
-    return response.data
+    const hits = (response.data.results || []) as unknown as BackendSearchResult[]
+    return { ...response.data, results: hits.map(hit => toSearchResult(hit, hit.score)) } // #24174
   }
 
   // Legacy search method for backward compatibility
@@ -272,8 +273,7 @@ export class KnowledgeRepository extends ApiRepository {
       query,
       n_results: limit
     })
-    // Backend returns { results: [...], total_results: N, ... }
-    // Extract just the results array
+    // Backend returns { results: [...], total_results: N, ... }; extract just the array
     return response.data.results || []
   }
 

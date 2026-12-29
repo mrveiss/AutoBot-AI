@@ -59,7 +59,8 @@ def _upload() -> UploadFile:
 
 def _request():
     layer = types.SimpleNamespace(check_permission=lambda role, perm: True, audit_log=lambda *a: None)
-    return types.SimpleNamespace(app=types.SimpleNamespace(state=types.SimpleNamespace(security_layer=layer)))
+    app = types.SimpleNamespace(state=types.SimpleNamespace(security_layer=layer))
+    return types.SimpleNamespace(app=app, is_disconnected=AsyncMock(return_value=False))
 
 
 # ---------------------------------------------------------------- consent (AC1)
@@ -201,7 +202,8 @@ async def test_speak_and_synthesize_mark_their_audio(stream):
 
     tts = types.SimpleNamespace(synthesize=AsyncMock(return_value=_wav()), stream_or_synthesize=_stream)
     with patch("api.voice.resolve_tts_provider", return_value=tts):
-        response = await _synthesized_audio_response("hi", "alba", "", stream)  # an explicit voice: no profile lookup
+        # An explicit voice: no profile lookup.
+        response = await _synthesized_audio_response(_request(), "hi", "alba", "", stream)
     assert response.headers[SYNTHETIC_AUDIO_HEADER] == SYNTHETIC_AUDIO_VALUE
 
 

@@ -222,7 +222,7 @@ onMounted(load)
 .asr-selector-badge {
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   border: 1px solid var(--color-warning);
   border-radius: var(--radius-full, 9999px);
   padding: 0.05rem 0.5rem;

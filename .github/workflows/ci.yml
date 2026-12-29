@@ -1098,19 +1098,19 @@ jobs:
     # against 0.15 and could never fire. Every Python test passed, because they
     # asserted substrings of the expr strings. The promtool suite catches it.
     #
-    # Version: read from the monitoring role's prometheus_version, the one
-    # declaration of the Prometheus version (#18556), so CI and hosts cannot drift.
+    # Version: read from the Prometheus image in tool-images.yml, the one
+    # declaration of the Prometheus version (#19329), so CI and hosts cannot drift.
     # Cached: the tarball is ~95.7 MB and this job runs 8 shards, so an
     # uncached download is ~1.15 GB per run of which ~1.05 GB is waste — the
     # promtool tests collect into exactly one shard. Not gated on the shard
     # number: which shard they land in is a function of .test_durations and
     # moves silently.
-    - name: Resolve the Prometheus version from the monitoring role (#18556)
+    - name: Resolve the Prometheus version from its one home (#19329)
       timeout-minutes: 35
       id: promver
       run: |
         set -euo pipefail
-        V=$(sed -nE 's/^prometheus_version:[[:space:]]*"?([0-9][0-9.]*)"?.*/\1/p' autobot-slm-backend/ansible/roles/monitoring/defaults/main.yml)
+        V=$(sed -nE 's/^[[:space:]]*image:[[:space:]]*prom\/prometheus:v([0-9][0-9.]*)[[:space:]]*$/\1/p' autobot-slm-backend/ansible/roles/_shared/files/tool-images.yml)
         test -n "$V"
         echo "version=$V" >> "$GITHUB_OUTPUT"
 

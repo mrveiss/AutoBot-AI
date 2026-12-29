@@ -257,7 +257,8 @@ Expected response:
   "npu_available": true,
   "loaded_models": ["nomic-embed-text", "llama3.2:1b-instruct-q4_K_M"],
   "stats": { ... },
-  "npu_metrics": { ... }
+  "device": "NPU",
+  "measured": { ... }
 }
 ```
 

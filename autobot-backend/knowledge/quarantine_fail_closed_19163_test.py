@@ -78,6 +78,11 @@ async def test_backup_writes_no_file_when_the_audit_fails(tmp_path, failed_audit
 async def test_export_facts_and_export_all_data_serve_nothing_when_the_audit_fails(tmp_path, failed_audit):
     with pytest.raises(QuarantineAuditFailed):
         await _KB().export_facts()
+    chosen = _KB()
+    chosen.redis_client = MagicMock()
+    chosen.redis_client.hgetall.side_effect = chosen._rows.get
+    with pytest.raises(QuarantineAuditFailed):  # #24169
+        await chosen.export_facts(fact_ids=["held"])
     all_data = await _KB().export_all_data(str(tmp_path))
 
     assert all_data["status"] == "error" and not (tmp_path / "facts.json").exists()

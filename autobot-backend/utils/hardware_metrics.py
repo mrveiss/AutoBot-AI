@@ -37,6 +37,7 @@ from utils.performance_monitoring.metrics import (
     ServicePerformanceMetrics,
     SystemPerformanceMetrics,
 )
+from utils.performance_monitoring.npu_worker_stats import npu_metric_fields
 
 logger = get_logger(__name__)
 
@@ -76,7 +77,7 @@ class HardwarePerformanceMonitor:
         self.performance_alerts = deque(maxlen=100)
 
         # Hardware acceleration tracking
-        self.gpu_available = self._check_gpu_availability()
+        self.gpu_available = HardwareDetector.check_gpu_availability()
         self.npu_available = HardwareDetector.check_npu_availability()
 
         # Redis client for persistent storage
@@ -101,14 +102,6 @@ class HardwarePerformanceMonitor:
         except Exception as e:
             self.logger.warning(f"Could not initialize Redis for performance metrics: {e}")
             self.redis_client = None
-
-    def _check_gpu_availability(self) -> bool:
-        """Whether nvidia-smi reports any NVIDIA GPU (#16289).
-
-        It used to answer True only when the name contained "RTX 4070", so GPU
-        metrics were off on every other NVIDIA card.
-        """
-        return bool(query_nvidia_gpus(("name",)))
 
     def _gpu_metrics_from_row(self, row: Dict[str, str]) -> GPUMetrics | None:
         """One GPU's metrics from a METRICS_QUERY_FIELDS row; the mapping is gpu_telemetry's (#16289)."""
@@ -136,14 +129,7 @@ class HardwarePerformanceMonitor:
                 hardware_detected=self.npu_available,
                 driver_available=True,
                 openvino_support=True,
-                utilization_percent=npu_stats.get("utilization_percent", 0),
-                inference_count=npu_stats.get("inference_count", 0),
-                average_inference_time_ms=npu_stats.get("avg_inference_time_ms", 0),
-                model_cache_hits=npu_stats.get("cache_hits", 0),
-                model_cache_misses=npu_stats.get("cache_misses", 0),
-                thermal_state=npu_stats.get("thermal_state", "normal"),
-                power_efficiency_rating=npu_stats.get("power_efficiency", 90.0),
-                acceleration_ratio=npu_stats.get("acceleration_ratio", 5.42),  # From existing metrics
+                **npu_metric_fields(npu_stats),
                 wsl_limitation=HardwareDetector.check_wsl_environment(),
             )
 
@@ -164,7 +150,7 @@ class HardwarePerformanceMonitor:
             # into an empty result.
             async with get_http_client().tracked_request(
                 "GET",
-                f"http://{ssot_config.vm.npu}:8081/stats",
+                f"http://{ssot_config.vm.npu}:{ssot_config.port.npu}/health",
                 timeout=timeout,
                 suppress_error_log=True,
             ) as response:
@@ -807,13 +793,14 @@ class HardwarePerformanceMonitor:
         """Analyze NPU metrics and append alerts. Issue #620."""
         if not npu:
             return
-        if npu["acceleration_ratio"] < self.performance_baselines["npu_acceleration_target"]:
+        ratio = npu.get("acceleration_ratio")
+        if ratio is not None and ratio < self.performance_baselines["npu_acceleration_target"]:
             alerts.append(
                 {
                     "category": "npu",
                     "severity": Severity.WARNING.value,
                     "message": (
-                        f"NPU acceleration ratio below target: {npu['acceleration_ratio']:.1f}x "
+                        f"NPU acceleration ratio below target: {ratio:.1f}x "
                         f"< {self.performance_baselines['npu_acceleration_target']}x"
                     ),
                     "recommendation": "Optimize NPU utilization or check driver status",
@@ -896,9 +883,9 @@ class HardwarePerformanceMonitor:
                 summary_parts.append(f"GPU: {gpu['utilization_percent']:.0f}% util, {gpu['temperature_celsius']}°C")
 
             # NPU summary
-            if metrics.get("npu"):
-                npu = metrics["npu"]
-                summary_parts.append(f"NPU: {npu['acceleration_ratio']:.1f}x speedup")
+            ratio = (metrics.get("npu") or {}).get("acceleration_ratio")
+            if ratio is not None:
+                summary_parts.append(f"NPU: {ratio:.1f}x speedup")
 
             # System summary
             if metrics.get("system"):
@@ -1091,7 +1078,7 @@ class HardwarePerformanceMonitor:
 
         latest_npu = self.npu_metrics_buffer[-1]
 
-        if latest_npu.acceleration_ratio < 3.0:
+        if latest_npu.acceleration_ratio is not None and latest_npu.acceleration_ratio < 3.0:
             recommendations.append(
                 {
                     "category": "npu",

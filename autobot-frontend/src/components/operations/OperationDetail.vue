@@ -243,7 +243,7 @@ async function copyId() {
 
 .type-icon {
   font-size: var(--text-2xl);
-  color: var(--color-info);
+  color: var(--info-fg);
   margin-top: var(--spacing-0-5);
 }
 
@@ -307,7 +307,7 @@ async function copyId() {
 
 .priority-high {
   background-color: var(--color-warning-bg);
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
 }
 
 .priority-critical {
@@ -393,7 +393,7 @@ async function copyId() {
   display: flex;
   align-items: center;
   gap: var(--spacing-1);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .context-section {

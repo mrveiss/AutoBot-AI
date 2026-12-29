@@ -726,7 +726,6 @@ function generateArchitecture(serviceHealth: Record<string, unknown>) {
       width: 140,
       height: 80,
       status: getServiceStatus(serviceHealth, 'frontend'),
-      host: config.vm.frontend,
       port: config.port.frontendServed,
       description: 'Vue 3 + TypeScript web interface',
       metrics: 'Active',
@@ -743,7 +742,6 @@ function generateArchitecture(serviceHealth: Record<string, unknown>) {
       width: 140,
       height: 80,
       status: getServiceStatus(serviceHealth, 'vnc'),
-      host: config.vm.main,
       port: config.port.vnc,
       description: 'NoVNC web-based remote desktop',
       group: 'presentation'
@@ -761,7 +759,6 @@ function generateArchitecture(serviceHealth: Record<string, unknown>) {
       width: 140,
       height: 80,
       status: getServiceStatus(serviceHealth, 'backend'),
-      host: config.vm.main,
       port: config.port.backend,
       description: 'Main API server and orchestration',
       metrics: '8001',
@@ -792,7 +789,6 @@ function generateArchitecture(serviceHealth: Record<string, unknown>) {
       width: 140,
       height: 80,
       status: getServiceStatus(serviceHealth, 'playwright'),
-      host: config.vm.browser,
       port: config.port.browser,
       description: 'Headless browser automation via Playwright',
       group: 'services'
@@ -810,7 +806,6 @@ function generateArchitecture(serviceHealth: Record<string, unknown>) {
       width: 140,
       height: 80,
       status: getServiceStatus(serviceHealth, 'redis'),
-      host: config.vm.redis,
       port: config.port.redis,
       description: 'Multi-purpose cache, queues, and search',
       metrics: '6379',
@@ -871,7 +866,6 @@ function generateArchitecture(serviceHealth: Record<string, unknown>) {
       width: 140,
       height: 80,
       status: getServiceStatus(serviceHealth, 'npu'),
-      host: config.vm.npu,
       port: config.port.npu,
       description: 'Intel NPU acceleration via OpenVINO',
       group: 'ai'
@@ -887,7 +881,6 @@ function generateArchitecture(serviceHealth: Record<string, unknown>) {
       width: 140,
       height: 80,
       status: getServiceStatus(serviceHealth, 'ai_stack'),
-      host: config.vm.aistack,
       port: config.port.aistack,
       description: 'Advanced AI processing pipeline',
       group: 'ai'
@@ -1622,12 +1615,12 @@ watch(() => currentView.value, () => {
 
 .status-badge.status-healthy {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-badge.status-warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .status-badge.status-error {

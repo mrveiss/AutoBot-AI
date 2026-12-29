@@ -118,10 +118,11 @@ async def _framed_audio_chunks(text: str, voice_id: str, language: str) -> Async
     tts = resolve_tts_provider()
     async with aclosing(tts.stream_or_synthesize(text, voice_id=voice_id, language=language)) as stream:
         async for chunk in stream:
-            yield len(chunk).to_bytes(4, "big") + chunk
+            if chunk:  # an empty clip is no audio, and framed it would read as some (#19866)
+                yield len(chunk).to_bytes(4, "big") + chunk
 
 
-async def _synthesized_audio_response(text: str, voice_id: str, language: str, stream: bool) -> Response:
+async def _synthesized_audio_response(req: Request, text: str, voice_id: str, language: str, stream: bool) -> Response:
     """Return synthesized speech, chunk-by-chunk when the caller opts in (#13215).
 
     Without ``stream`` the response is the whole-utterance ``audio/wav`` blob
@@ -132,7 +133,7 @@ async def _synthesized_audio_response(text: str, voice_id: str, language: str, s
     with speech_failures():
         if stream:
             return StreamingResponse(
-                await with_first_chunk(_framed_audio_chunks(text, resolved_voice, language)),
+                await with_first_chunk(_framed_audio_chunks(text, resolved_voice, language), req.is_disconnected),
                 media_type=AUDIO_STREAM_MEDIA_TYPE,
                 headers=mark_synthetic({AUDIO_STREAM_FRAMING_HEADER: AUDIO_STREAM_FRAMING}),
             )
@@ -262,7 +263,7 @@ async def voice_speak_api(
 
     # Canonical TTS is the pocket-tts worker, always available and the only
     # synthesizer this route uses. Audit after synthesis — see voice_synthesize_api.
-    response = await _synthesized_audio_response(text, voice_id, language, stream)
+    response = await _synthesized_audio_response(request, text, voice_id, language, stream)
     playback = await _play_on_server(request, text, response.body) if play_locally else "not-requested"
     response.headers[SERVER_PLAYBACK_HEADER] = playback
     security_layer.audit_log(
@@ -310,7 +311,7 @@ async def voice_synthesize_api(
     # With stream=true the status is committed before the body is produced, so
     # the outcome is only ever "accepted" — a mid-stream worker failure cannot
     # be retracted once StreamingResponse has started.
-    response = await _synthesized_audio_response(text, voice_id, language, stream)
+    response = await _synthesized_audio_response(request, text, voice_id, language, stream)
     outcome = "accepted" if stream else "success"
     security_layer.audit_log("voice_synthesize", user_role, outcome, {"text_preview": text[:50]})
     return response

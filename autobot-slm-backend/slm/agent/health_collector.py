@@ -51,8 +51,7 @@ _STATE_CHANGE_CHANNEL_TEMPLATE = "autobot:services:{service}:state_change"
 _SERVICE_DISCOVERY_TTL = SERVICE_DISCOVERY_TTL_S
 
 # CPU-model string only, no vendor runtime import (#15495). autobot-backend/
-# utils/hardware_metrics.py's _check_npu_availability() confirms via
-# openvino.runtime.Core() too, but openvino is not an SLM-agent dependency --
+# utils/hardware_presence.py's usable_npus() asks OpenVINO, but openvino is not an SLM-agent dependency --
 # importing it here would add a heavy ML runtime to every fleet node just to
 # answer a presence question. False negative on non-Intel NPUs (AMD XDNA,
 # Qualcomm); "Ultra" branding is specific enough that a false positive isn't.

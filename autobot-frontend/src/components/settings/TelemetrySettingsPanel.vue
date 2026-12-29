@@ -313,7 +313,7 @@ input:checked + .toggle-slider:before {
 }
 
 .disclosure-summary .icon {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .disclosure-content {
