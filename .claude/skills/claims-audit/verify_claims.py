@@ -13,13 +13,13 @@ import json
 import logging
 import re
 import sys
-from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))  # the verifiers import autobot_shared
 
 from file_issues import load_inventory, save_inventory  # noqa: E402
+from generate_report import summarize  # noqa: E402
 from verifiers import (  # noqa: E402
     BaseVerifier,
     CodeVerifier,
@@ -35,7 +35,6 @@ from verifiers import (  # noqa: E402
 # Standalone CLI: these lines are its output for the person who runs it, so it sets up plain stdlib logging itself.
 logger = logging.getLogger(__name__)
 
-STATUSES = ("wired", "partial", "broken")
 #: The generated report repeats every claim, so its lines are not new claims.
 REPORT_PATH = "docs/verification.md"
 
@@ -78,12 +77,6 @@ def new_claims(claims: List[Dict[str, Any]], extracted: List[Dict[str, Any]]) ->
         if item["source"]["file"] != REPORT_PATH
         and not any(mentions(item["claim"], text) for text in known.get(item["source"]["file"], ()))
     ]
-
-
-def summarize(claims: List[Dict[str, Any]]) -> Dict[str, int]:
-    """Counts per status, in the shape generate_report.py reads."""
-    counts = Counter(claim["status"] for claim in claims)
-    return {"total": len(claims), **{status: counts[status] for status in STATUSES}}
 
 
 class ClaimsVerifier:

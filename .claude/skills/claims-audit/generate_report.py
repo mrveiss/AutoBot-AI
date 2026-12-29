@@ -11,9 +11,18 @@ Usage:
 import argparse
 import json
 import sys
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
+
+STATUSES = ("wired", "partial", "broken")
+
+
+def summarize(claims: List[Dict[str, Any]]) -> Dict[str, int]:
+    """Counts per status, in the shape of the inventory's summary."""
+    counts = Counter(claim["status"] for claim in claims)
+    return {"total": len(claims), **{status: counts[status] for status in STATUSES}}
 
 
 def load_inventory(path: Path) -> Dict[str, Any]:
@@ -259,6 +268,9 @@ def main():
 
     # Load inventory
     inventory = load_inventory(args.inventory)
+
+    # A person may have edited statuses since verify_claims.py counted them.
+    inventory["summary"] = summarize(inventory["claims"])
 
     # Generate report
     report = generate_report(inventory)

@@ -82,9 +82,9 @@ def search_tracked(
         )
     except (OSError, subprocess.TimeoutExpired) as e:
         raise SearchFailed(str(e)) from e
-    # 1 is "no match"; anything above it means git could not search.
-    if result.returncode > 1:
-        raise SearchFailed(result.stderr.strip())
+    # 1 is "no match"; anything else means git could not search, or was killed (a negative code).
+    if result.returncode not in (0, 1):
+        raise SearchFailed(result.stderr.strip() or f"git ended with {result.returncode}")
     # With -z the fields are NUL-separated, so a ":" in a file name or in the content cannot shift them.
     matches = (record.split("\0", 2) for record in result.stdout.split("\n") if "\0" in record)
     return [(file, int(number), content.strip()) for file, number, content in matches]

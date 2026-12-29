@@ -125,9 +125,10 @@ class ConfigVerifier(BaseVerifier):
         return None
 
     def _search_config(self, key: str, value: str) -> Optional[dict]:
-        """The first line in a tracked configuration file that holds both the key and the value."""
+        """The first line in a tracked configuration file that holds the key, and the value as a whole word."""
+        whole_value = re.compile(rf"(?<!\w){re.escape(value)}(?!\w)", re.IGNORECASE)
         pathspecs = [f":(glob)**/{name}" for name in self.CONFIG_FILES]
         for file, line, content in search_tracked(self.repo_root, key, pathspecs, ignore_case=True):
-            if value.lower() in content.lower():
+            if whole_value.search(content):
                 return {"file": f"{file}:{line}", "match": content[:200]}
         return None

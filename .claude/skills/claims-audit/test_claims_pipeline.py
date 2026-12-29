@@ -9,13 +9,14 @@ hand in the shape its own stage expected.
 import copy
 import json
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import file_issues
 import generate_report
 import pytest
 import verify_claims
 from extract_claims import ClaimExtractor
+from verifiers.base import search_tracked
 
 from autobot_shared.isolated_git import git, make_repo
 
@@ -138,6 +139,34 @@ def test_the_report_and_the_filing_read_the_verified_inventory(repo, monkeypatch
         assert file_issues.main() == 0
     titles = [line.strip() for line in capsys.readouterr().out.splitlines() if "Title:" in line]
     assert titles == ["Title: discovery(docs): POST /api/ghost/run starts a ghost not verified"]
+
+
+def test_the_report_counts_the_statuses_a_person_edited_after_the_check(repo, monkeypatch):
+    _verify(repo, monkeypatch)
+    inventory = _inventory(repo)
+    inventory["claims"][1]["status"] = "wired"
+    file_issues.save_inventory(inventory, repo / "docs/verification-inventory.json")
+
+    monkeypatch.setattr("sys.argv", ["generate_report.py"])
+    generate_report.main()
+
+    report = (repo / "docs/verification.md").read_text(encoding="utf-8")
+    assert "| ✅ wired | 3 |" in report
+
+
+def test_a_config_value_inside_a_longer_one_is_not_found(repo):
+    (repo / "config.yaml").write_text("workers: 40\n", encoding="utf-8")
+    git(repo, "add", ".")
+    verifier = verify_claims.ConfigVerifier(str(repo))
+
+    assert verifier._search_config("workers", "4") is None
+    assert verifier._search_config("workers", "40") is not None
+
+
+def test_a_search_that_was_killed_is_not_an_answer():
+    killed = MagicMock(returncode=-9, stdout="", stderr="")
+    with patch("verifiers.base.subprocess.run", return_value=killed), pytest.raises(verify_claims.SearchFailed):
+        search_tracked("/anywhere", "text", ["*.py"])
 
 
 def test_a_second_run_changes_nothing(repo, monkeypatch):
