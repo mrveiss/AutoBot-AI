@@ -52,6 +52,18 @@ describe('useKnowledgeSearch', () => {
     expect(s.searchResults.value.map(r => r.document?.id)).toEqual(['1'])
   })
 
+  it('enhanced results survive the category and access-level filters (#24174)', async () => {
+    const hit = (id: string, category: string) =>
+      ({ document: { id, category, metadata: { access_level: 'general' } } })
+    ragSearch.mockResolvedValue({ results: [hit('1', 'docs'), hit('2', 'other')] })
+    const s = useKnowledgeSearch(ref('docs'))
+    s.useRagSearch.value = true
+    s.selectedAccessLevel.value = 'general'
+    s.searchQuery.value = 'x'
+    await s.handleSearch()
+    expect(s.searchResults.value.map(r => r.document?.id)).toEqual(['1'])
+  })
+
   it('a search that completes after clearResults does not bring the results pane back', async () => {
     let release!: (r: unknown) => void
     searchKnowledge.mockReturnValueOnce(new Promise((resolve) => { release = resolve }))
