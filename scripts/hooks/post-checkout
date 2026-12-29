@@ -11,7 +11,7 @@
 #   4. Auto-install/sync pre-commit hook: branch-guard-only wrapper (Issue
 #      #1689) on an old checkout, or tools/git-hooks/pre-commit's branch
 #      guard + formatter dispatch (Issue #16923) when that template exists
-#   5. Inject flock wrapper into pre-commit hook (Issue #1684)
+#   5. Remove the old pre-commit lock from the installed hook (Issue #24335)
 #   6. Self-sync: keep .git/hooks/post-checkout in sync (Issue #1692)
 #   7. Link node_modules into a linked worktree (Issue #16912)
 
@@ -296,16 +296,12 @@ elif [ "$SYNC_OK" = 1 ] && [ -d "$HOOKS_DIR" ] && [ -f "$WRAPPER_SRC" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 5. Inject flock wrapper into pre-commit hook (Issue #1684)
+# 5. Inject flock wrapper: now removes the old lock (Issue #1684, #24335)
 # ---------------------------------------------------------------------------
-# Git worktrees share .git/refs/stash. When multiple worktrees run
-# pre-commit hooks in parallel, the stash push/pop operations collide
-# and commits leak across branches. This injects an exclusive flock
-# that serializes pre-commit across all worktrees.
-#
-# The lock file lives in git-common-dir (shared across worktrees).
-# The fd (200) is inherited by the exec'd pre-commit process and
-# auto-released when pre-commit exits.
+# The script no longer injects anything: it takes the old machine-wide lock out of
+# the installed hook (#24335). The lock guarded against `git stash` collisions, and
+# pre-commit uses no git stash. The name stays, so installed copies of this hook
+# that call it clean up too.
 #
 # #17921: gated. The script edits "$(git rev-parse --git-dir)/hooks/pre-commit",
 # which is the SHARED .git/hooks/pre-commit in the main checkout, and the script
@@ -339,11 +335,9 @@ fi
 # checkout than the one being pushed. Every "hooks green" claim made while that
 # was installed described a gate nobody could name.
 #
-# `pre-push` ONLY, deliberately. `pre-commit` is already kept in step above, by
-# a comparison that strips the separately-injected flock block -- pointing a
-# second mechanism at the same file is how two managers of one thing drift, and
-# it would re-copy the template on every checkout, stripping a flock that the
-# later step then re-injects.
+# `pre-push` ONLY, deliberately. `pre-commit` is already kept in step above (by
+# post-checkout), and pointing a second mechanism at the same file is how two
+# managers of one thing drift.
 #
 # The installer is reused rather than a third content-diff written here: it
 # skips a pre-commit-framework-generated hook, replaces a symlink with a real
