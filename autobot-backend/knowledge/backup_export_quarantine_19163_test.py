@@ -87,6 +87,16 @@ async def test_export_facts_keeps_the_marker_even_when_metadata_is_dropped(inclu
 
 
 @pytest.mark.asyncio
+async def test_csv_and_markdown_carry_the_marker_and_csv_brings_it_back():
+    with patch(_AUDIT, AsyncMock(return_value=True)):
+        as_csv = await _KB().export_facts(format="csv")
+        as_text = await _KB().export_facts(format="markdown")
+
+    assert _marked(_KB()._parse_import_csv(as_csv["data"])) == {"good": None, "held": _RESEARCH}
+    assert as_text["data"].count(f"**Collection**: {_RESEARCH}") == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("chosen, held", [(["good", "held"], ["held"]), (["good"], []), ([], [])])
 async def test_an_export_of_chosen_facts_keeps_the_marker_and_audits_once(chosen, held):
     """#24169: the facts are read one by one there, so ``get_all_facts`` does not write the entry for them."""

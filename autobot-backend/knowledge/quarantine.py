@@ -142,6 +142,7 @@ async def audit_quarantine_read(actor: str | None, surface: str, ids: Iterable[s
     """Write the one audit entry an opt-out read owes: who, which surface, how many, which ids (#19163).
 
     Goes through the canonical ``services.audit_logger.audit_log``; there is no second audit path.
+    The write is awaited until the row is committed (``durable``); a scheduled one can still fail unseen.
     Raises :class:`QuarantineAuditFailed` when the entry is not written -- the caller then serves nothing.
     """
     from services.audit.taxonomy import AuditAction
@@ -154,6 +155,7 @@ async def audit_quarantine_read(actor: str | None, surface: str, ids: Iterable[s
             user_id=actor,
             resource=surface,
             details={"surface": surface, "count": len(id_list), "ids": id_list},
+            durable=True,
         )
     except Exception as exc:
         raise QuarantineAuditFailed(surface) from exc

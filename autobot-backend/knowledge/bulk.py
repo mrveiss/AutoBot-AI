@@ -386,7 +386,7 @@ class BulkOperationsMixin:
         """Format facts as CSV"""
         output = StringIO()
         writer = csv.writer(output)
-        writer.writerow(["fact_id", "content", "category", "tags", "timestamp"])
+        writer.writerow(["fact_id", "content", "category", "tags", "timestamp", "collection"])
 
         for fact in facts:
             metadata = fact.get("metadata", {})
@@ -397,6 +397,7 @@ class BulkOperationsMixin:
                     metadata.get("category", ""),
                     ", ".join(metadata.get("tags", [])),
                     fact.get("timestamp", ""),
+                    metadata.get("collection") or "",  # the quarantine marker travels with the fact (#24169)
                 ]
             )
 
@@ -417,6 +418,8 @@ class BulkOperationsMixin:
             lines.append(f"**ID**: {fact.get('fact_id', '')}")
             lines.append(f"**Category**: {metadata.get('category', 'N/A')}")
             lines.append(f"**Tags**: {', '.join(metadata.get('tags', []))}")
+            if metadata.get("collection"):
+                lines.append(f"**Collection**: {metadata['collection']}")
             lines.append("")
             lines.append(fact.get("content", ""))
             lines.append("")
@@ -827,16 +830,13 @@ class BulkOperationsMixin:
         reader = csv.DictReader(StringIO(content))
         facts = []
         for row in reader:
-            facts.append(
-                {
-                    "fact_id": row.get("fact_id"),
-                    "content": row.get("content", ""),
-                    "metadata": {
-                        "category": row.get("category", CategoryDefaults.GENERAL),
-                        "tags": [t.strip() for t in row.get("tags", "").split(",") if t.strip()],
-                    },
-                }
-            )
+            metadata = {
+                "category": row.get("category", CategoryDefaults.GENERAL),
+                "tags": [t.strip() for t in row.get("tags", "").split(",") if t.strip()],
+            }
+            if row.get("collection"):  # a quarantined fact comes back quarantined
+                metadata["collection"] = row["collection"]
+            facts.append({"fact_id": row.get("fact_id"), "content": row.get("content", ""), "metadata": metadata})
         return facts
 
     def _build_empty_duplicates_result(self, use_embeddings: bool) -> Dict[str, Any]:
