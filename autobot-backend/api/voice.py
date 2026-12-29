@@ -480,12 +480,9 @@ def _whisper_sync(pipe, audio_bytes: bytes, mime: str, language: str = "") -> di
     * this route's result field names. Its 0.0 confidence floor for empty text
       is no longer a difference: the media pipeline has used the same 0.0 since
       #18236 removed its 0.5 (#17780).
+    Hence the shared inference and separate results.
 
-    Those differences are why the consolidation shares the inference and not the
-    result: collapsing them would have changed one feature's contract to match
-    the other's.
-
-    `language` is a BCP-47 hint; empty means auto-detect.
+    `language` is the spoken one (BCP-47); empty means auto-detect.
     """
     # Imported here, not at module scope: `repo_tests/import_hermeticity_test.py`
     # requires `api.voice` to import inertly, and reaching the media package at
@@ -511,18 +508,20 @@ def _whisper_sync(pipe, audio_bytes: bytes, mime: str, language: str = "") -> di
     }
 
 
-def _load_and_transcribe(audio_bytes: bytes, content_type: str, language: str) -> dict:
+def _load_and_transcribe(audio_bytes: bytes, content_type: str, language: str, picks: str = "") -> dict:
     """Load Whisper (first use) and transcribe. BLOCKING -- worker thread only (#17778)."""
     from media.audio.pipeline import get_whisper_pipeline  # noqa: PLC0415 -- see _whisper_sync
-    from media.audio.recorded_model import recorded_pipeline  # noqa: PLC0415
+    from media.audio.recorded_model import is_own_model, recorded_pipeline  # noqa: PLC0415
 
-    pipe, _choice = recorded_pipeline(get_whisper_pipeline, language)  # the language's own model (#20110)
+    pipe, _choice = recorded_pipeline(get_whisper_pipeline, picks or language)  # a language's own model (#20110)
     if not pipe:
         raise TranscriptionFailed("Speech recognition is unavailable: the Whisper model could not be loaded", 503)
-    return _whisper_sync(pipe, audio_bytes, content_type, language)
+    spoken = language or (picks if is_own_model(pipe, picks) else "")  # the default model identifies it itself
+    result = _whisper_sync(pipe, audio_bytes, content_type, spoken)
+    return result if spoken == language else {**result, "language": spoken}
 
 
-async def _transcribe_with_whisper(audio_bytes: bytes, content_type: str, language: str = "") -> dict:
+async def _transcribe_with_whisper(audio_bytes: bytes, content_type: str, language: str = "", hint: str = "") -> dict:
     """Run Whisper load + transcription in a background thread (#1030, #17778).
 
     The first call downloads and loads the model, so the load must not run on the loop.
@@ -533,11 +532,13 @@ async def _transcribe_with_whisper(audio_bytes: bytes, content_type: str, langua
     from media.audio.long_upload import transcribe_if_long  # noqa: PLC0415
     from media.audio.pipeline import TranscriptionEngineHung  # noqa: PLC0415
     from media.audio.recorded_model import run_live_inference  # noqa: PLC0415
+    from voice_processing.providers.unnamed_language import model_language  # noqa: PLC0415
 
     ct = content_type.split(";")[0].strip()
     try:
-        pieced = await transcribe_if_long(audio_bytes, language)
-        return pieced or await run_live_inference(language, _load_and_transcribe, audio_bytes, ct, language)
+        picks = await asyncio.to_thread(model_language, language, hint)  # a model's language (#24187)
+        pieced = await transcribe_if_long(audio_bytes, language, picks)
+        return pieced or await run_live_inference(picks, _load_and_transcribe, audio_bytes, ct, language, picks)
     except MediaLimitError as exc:
         raise TranscriptionFailed(str(exc), exc.status_code) from exc
     except (asyncio.TimeoutError, SpeechModelNotLoadedError) as exc:
@@ -556,9 +557,10 @@ async def voice_transcribe_api(
     request: Request,
     audio: UploadFile = File(...),
     language: str = Form(""),
+    language_hint: str = Form(""),  # the page's language: never the spoken one (providers/unnamed_language.py)
     current_user: dict = Depends(get_current_user),
 ):
-    """Transcribe audio to text by the chosen engine (#1030, #24187); *language* is a BCP-47 hint, empty = none."""
+    """Transcribe audio to text by the chosen engine (#1030, #24187); *language* is the spoken one, empty = none."""
     security_layer = request.app.state.security_layer
     user_role = role_value(current_user.get("role"))
     if not security_layer.check_permission(user_role, "allow_voice_listen"):
@@ -583,8 +585,8 @@ async def voice_transcribe_api(
     if queued := await queued_if_long(request, current_user, audio_bytes, audio.filename, language):
         return queued
     try:
-        result = await by_choice.clip_result(audio_bytes, language)  # None: this server is chosen
-        result = result or await _transcribe_with_whisper(audio_bytes, judged_mime(audio), language)
+        result = await by_choice.clip_result(audio_bytes, language, language_hint)  # None: this server is chosen
+        result = result or await _transcribe_with_whisper(audio_bytes, judged_mime(audio), language, language_hint)
     except TranscriptionFailed as exc:
         security_layer.audit_log("voice_transcribe", user_role, "failure", {"reason": str(exc)})
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

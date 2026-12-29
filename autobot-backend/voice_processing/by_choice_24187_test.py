@@ -5,23 +5,25 @@
 """#24187: the paths with their own local model follow the choice too, and never run it instead of a provider."""
 
 import contextlib
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import numpy as np
 import pytest
 
 from api import voice
+from autobot_shared.ssot_hf_models import language_speech_model
 from knowledge.connectors import audio_connector
-from media.audio import chunked_transcription, pipeline
+from media.audio import chunked_transcription, pipeline, recorded_model
 from voice_processing import by_choice
 from voice_processing import providers as speech
-from voice_processing.providers import selection
+from voice_processing.providers import selection, unnamed_language
 
 
 @pytest.fixture
 def chosen(monkeypatch):
     """Set the choice; decoding copies nothing and the registry is a recording stand-in."""
     registry = AsyncMock()
+    registry.get_all_providers = MagicMock(return_value=[])  # no provider that detects, unless a test says so
     registry.transcribe_with_fallback.return_value = speech.ProviderTranscription(
         None, [speech.TranscriptSegment("said", 0.0, 1.0, 0.9)]
     )
@@ -115,3 +117,101 @@ async def test_the_file_entry_of_the_pipeline_follows_the_choice(chosen, monkeyp
 
     assert await pipeline.transcribe_file("talk.wav", language="en") == "said"
     loaded.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("heard", "sent"), [("ru", "ru"), ("", speech.AUTO_LANGUAGE)])
+async def test_a_provider_that_detects_gets_what_was_heard_and_never_the_hint(chosen, monkeypatch, heard, sent):
+    registry = chosen("deepgram")
+    registry.get_all_providers.return_value = [object()]
+    monkeypatch.setattr(by_choice, "_heard_language", AsyncMock(return_value=heard))
+
+    await by_choice.clip_result(b"audio", "", "lv")
+
+    assert registry.transcribe_with_fallback.await_args.args[1] == sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("chosen_language", "heard", "setting", "hint", "sent"),
+    [
+        ("ru", "de", "en", "lv", "ru"),
+        ("", "de", "en", "lv", "de"),
+        ("", "", "en", "lv", "en"),
+        ("", "", None, "lv-LV", "lv"),
+        ("", "", None, "not a language", speech.AUTO_LANGUAGE),
+    ],
+)
+async def test_a_provider_that_needs_a_language_gets_the_hint_only_when_nothing_else_decides(
+    chosen, monkeypatch, chosen_language, heard, setting, hint, sent
+):
+    registry = chosen("tilde")
+    monkeypatch.setattr(by_choice, "_heard_language", AsyncMock(return_value=heard))
+    monkeypatch.setattr(unnamed_language, "configured_speech_language", lambda: setting)
+
+    await by_choice.clip_result(b"audio", chosen_language, hint)
+
+    assert registry.transcribe_with_fallback.await_args.args[1] == sent
+
+
+@pytest.mark.parametrize(
+    ("language", "setting", "hint", "here", "picks"),
+    [
+        ("", None, "lv", True, "lv"),
+        ("", None, "lv-LV", True, "lv"),
+        ("", None, "lv", False, ""),
+        ("", None, "en", True, ""),
+        ("", "en", "lv", True, ""),
+        ("", None, "not a language", True, ""),
+        ("ru", None, "lv", True, "ru"),
+    ],
+)
+def test_a_hint_picks_a_model_only_when_its_language_has_one_installed(
+    monkeypatch, language, setting, hint, here, picks
+):
+    monkeypatch.setattr(unnamed_language, "configured_speech_language", lambda: setting)
+    monkeypatch.setattr(recorded_model, "installed", lambda model_id: here)
+
+    assert unnamed_language.model_language(language, hint) == picks
+
+
+@pytest.fixture
+def models(monkeypatch):
+    """A loaded Latvian model and a default one; the hint names Latvian."""
+    own, default = object(), object()
+    monkeypatch.setattr(unnamed_language, "configured_speech_language", lambda: None)
+    monkeypatch.setattr(recorded_model, "installed", lambda model_id: True)
+    monkeypatch.setitem(recorded_model._loaded, language_speech_model("lv").model_id, own)
+    return own, default
+
+
+@pytest.mark.parametrize(("own_runs", "given"), [(True, "lv"), (False, "")])
+def test_the_hinted_language_reaches_the_own_model_and_not_the_default_one(monkeypatch, models, own_runs, given):
+    pipe = models[0] if own_runs else models[1]
+    asked = []
+    monkeypatch.setattr(recorded_model, "recorded_pipeline", lambda loader, language: (pipe, None))
+    monkeypatch.setattr(voice, "_whisper_sync", lambda *args: asked.append(args[3]) or {"language": "unknown"})
+
+    answer = voice._load_and_transcribe(b"audio", "audio/wav", "", "lv")
+
+    assert asked == [given]
+    assert answer["language"] == (given or "unknown")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("own_runs", "given"), [(True, "lv"), (False, "")])
+async def test_the_pieces_of_a_long_upload_follow_the_same_rule(monkeypatch, models, own_runs, given):
+    pipe = models[0] if own_runs else models[1]
+    piece = AsyncMock(return_value=("labdien", 0.5))
+    monkeypatch.setattr(chunked_transcription, "_load_model", AsyncMock(return_value=pipe))
+    monkeypatch.setattr(chunked_transcription, "_bounded_piece", piece)
+    monkeypatch.setattr(chunked_transcription, "plan_pieces", lambda energy: [(0, 1)])
+    monkeypatch.setattr(chunked_transcription, "holds_speech", lambda levels: True)
+    energy = MagicMock(window_seconds=1.0, levels=[1.0])
+
+    transcript = await chunked_transcription.transcribe_in_pieces(
+        "a.wav", energy, language="", piece_timeout=1.0, keep=lambda text, rms: text, model_language="lv"
+    )
+
+    assert piece.await_args.args[3] == given
+    assert transcript.given_language == given

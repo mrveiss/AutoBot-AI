@@ -6,8 +6,9 @@
 
 Each asks here first. ``None`` means this server is chosen and the caller does its own work. A chosen external
 provider gets the audio, as 16 kHz mono WAV, or the request is refused with the reason; this server never takes
-over. Audio whose language nobody named or could hear goes without one where the provider detects it, else under
-the language set for speech, or is refused (``providers/unnamed_language.py``).
+over. Where nobody chose a language, the one identified here is sent. When none can be identified, a provider that
+detects it gets none; the others get the one set for speech, else the page's hint, else the request is refused
+(``providers/unnamed_language.py``).
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import os
 import wave
-from typing import Optional
+from typing import Optional, Tuple
 
 import numpy as np
 from fastapi import HTTPException
@@ -23,6 +24,7 @@ from fastapi import HTTPException
 from autobot_shared.logging_manager import get_logger
 from voice_processing import providers as speech
 from voice_processing.providers import selection
+from voice_processing.providers.unnamed_language import language_to_send
 
 logger = get_logger(__name__)
 
@@ -77,13 +79,27 @@ async def _send_one(wav_path: str, code: str, session: speech.ExternalSession):
         raise _refusal_for(exc.code) from exc
 
 
-async def _send(wav_path: str, language: str) -> str:
-    """*wav_path* through the registry, which holds the chosen provider only."""
+async def _provider_language(wav_path: str, language: str, hint: str) -> str:
+    """What the provider is told: the chosen language, else the one heard; no hint where it detects."""
+    if chosen := language.split("-")[0].strip().lower():
+        return chosen
+    heard = await _heard_language(wav_path)
+    registry = speech.get_speech_provider_registry()
+    if await asyncio.to_thread(registry.get_all_providers, speech.AUTO_LANGUAGE):
+        return heard or speech.AUTO_LANGUAGE
+    code, source = await asyncio.to_thread(language_to_send, heard, hint)
+    if code:
+        logger.info("The speech provider is told %s, %s", code, source)
+    return code or speech.AUTO_LANGUAGE
+
+
+async def _send(wav_path: str, language: str, hint: str = "") -> Tuple[str, str]:
+    """``(text, language sent)`` of *wav_path* through the registry, which holds the chosen provider only."""
 
     await asyncio.to_thread(__import__, "voice_processing.providers.registry_init")  # importing registers
-    code = language.split("-")[0].strip().lower() or await _heard_language(wav_path) or speech.AUTO_LANGUAGE
+    code = await _provider_language(wav_path, language, hint)
     outcome = await _send_one(wav_path, code, speech.ExternalSession())
-    return " ".join(s.text.strip() for s in outcome.segments if s.text.strip())
+    return " ".join(s.text.strip() for s in outcome.segments if s.text.strip()), code
 
 
 async def file_text(path: str, language: str = "") -> Optional[str]:
@@ -100,7 +116,7 @@ async def file_text(path: str, language: str = "") -> Optional[str]:
         except (RuntimeError, asyncio.TimeoutError) as exc:
             logger.warning("Could not decode audio for the speech provider: %s", type(exc).__name__)
             raise RecognitionRefused(status_code=422, detail=_AUDIO_NOT_READ) from exc
-        return await _send(wav_path, language)
+        return (await _send(wav_path, language))[0]
 
 
 def _write_samples(path: str, samples: np.ndarray, rate: int) -> None:
@@ -111,20 +127,24 @@ def _write_samples(path: str, samples: np.ndarray, rate: int) -> None:
         out.writeframes((np.clip(samples, -1.0, 1.0) * 32767).astype("<i2").tobytes())
 
 
-async def samples_text(samples: np.ndarray, rate: int, language: str = "") -> Optional[str]:
-    """As :func:`file_text` for mono float *samples* at *rate*."""
-    if await chosen_provider() is None:
-        return None
+async def _samples(samples: np.ndarray, rate: int, language: str, hint: str = "") -> Tuple[str, str]:
     from media.audio.work_dir import decode_work_dir
 
     with decode_work_dir() as work_dir:
         path = os.path.join(work_dir, "speech.wav")
         await asyncio.to_thread(_write_samples, path, samples, rate)
-        return await _send(path, language)
+        return await _send(path, language, hint)
 
 
-async def upload_text(data: bytes, language: str = "") -> Optional[str]:
-    """As :func:`file_text` for the bytes of a file in any supported container."""
+async def samples_text(samples: np.ndarray, rate: int, language: str = "") -> Optional[str]:
+    """As :func:`file_text` for mono float *samples* at *rate*."""
+    if await chosen_provider() is None:
+        return None
+    return (await _samples(samples, rate, language))[0]
+
+
+async def upload_text(data: bytes, language: str = "", hint: str = "") -> Optional[Tuple[str, str]]:
+    """``(text, language sent)`` for the bytes of a file in any supported container; as :func:`file_text`."""
     if await chosen_provider() is None:
         return None
     from autobot_shared.audio_params import STT_SAMPLE_RATE
@@ -133,19 +153,21 @@ async def upload_text(data: bytes, language: str = "") -> Optional[str]:
     try:
         async with decoded_audio(data) as audio:
             if isinstance(audio, str):
-                return await _send(audio, language)
-            return await samples_text(audio, STT_SAMPLE_RATE, language)
+                return await _send(audio, language, hint)
+            return await _samples(audio, STT_SAMPLE_RATE, language, hint)
     except UndecodableAudioError as exc:
         raise RecognitionRefused(status_code=422, detail=_AUDIO_NOT_READ) from exc
 
 
-async def clip_result(audio: bytes, language: str) -> Optional[dict]:
+async def clip_result(audio: bytes, language: str, hint: str = "") -> Optional[dict]:
     """``/voice/transcribe``'s answer from the chosen provider; None when this server is chosen."""
-    text = await upload_text(audio, language)
-    if text is None:
+    heard = await upload_text(audio, language, hint)
+    if heard is None:
         return None
     from voice_processing.hallucination_filter import is_silence_hallucination
 
-    if text and is_silence_hallucination(text, language.split("-")[0] or None):
+    text, code = heard
+    used = language or ("" if code == speech.AUTO_LANGUAGE else code)
+    if text and is_silence_hallucination(text, used.split("-")[0] or None):
         text = ""
-    return {"text": text, "language": language or "unknown", "confidence": 0.9 if text else 0.0}
+    return {"text": text, "language": used or "unknown", "confidence": 0.9 if text else 0.0}

@@ -43429,6 +43429,11 @@ export interface components {
              * @default
              */
             language: string;
+            /**
+             * Language Hint
+             * @default
+             */
+            language_hint: string;
         } & {
             [key: string]: unknown;
         };

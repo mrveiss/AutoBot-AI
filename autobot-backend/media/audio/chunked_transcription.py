@@ -53,6 +53,8 @@ class PieceTranscript:
 
     text: str
     no_speech: tuple[tuple[float, float], ...] = ()
+    #: The language the model was given though nobody chose it: that of its own model, else "".
+    given_language: str = ""
 
     def no_speech_text(self) -> str:
         """``"12:30-13:00, ..."`` (no words, so every locale can show it); ``""`` when nothing is missing."""
@@ -185,28 +187,31 @@ async def _load_model(language: str = "") -> Any | None:
 
 
 async def transcribe_in_pieces(
-    wav_path: str, energy: AudioEnergy, *, language: str, piece_timeout: float, keep: Keep
+    wav_path: str, energy: AudioEnergy, *, language: str, piece_timeout: float, keep: Keep, model_language: str = ""
 ) -> PieceTranscript | None:
     """The transcript of *wav_path*, piece by piece; None when the model cannot load.
 
     Raises ``asyncio.TimeoutError`` when a piece overruns; no later piece is started then, or after a cancel.
     """
-    pipe = await _load_model(language)
+    pipe = await _load_model(model_language or language)
     if pipe is None:
         return None
+    from media.audio.recorded_model import is_own_model  # it loads the audio stack
+
+    given = model_language if not language and is_own_model(pipe, model_language) else ""
     texts, gaps = [], []
     for first, last in plan_pieces(energy):
         span = (first * energy.window_seconds, last * energy.window_seconds)
         text = ""
         if holds_speech(energy.levels[first:last]):
-            heard, rms = await _bounded_piece(pipe, wav_path, span, language, piece_timeout)
+            heard, rms = await _bounded_piece(pipe, wav_path, span, language or given, piece_timeout)
             text = keep(heard.strip(), rms)
         if text:
             texts.append(text)
         else:
             logger.info("No speech found between %.1fs and %.1fs", *span)
             _add_gap(gaps, span)
-    return PieceTranscript(" ".join(texts), tuple(gaps))
+    return PieceTranscript(" ".join(texts), tuple(gaps), given)
 
 
 def in_pieces(wav_path: str, hear: Callable[[Any], Any]) -> Any:
@@ -234,7 +239,9 @@ def _shifted(chunk: dict, start: float, end: float) -> dict:
     return {**chunk, "timestamp": times}
 
 
-async def transcribe_long_recording(wav_path: str, *, language: str) -> tuple[PieceTranscript, float]:
+async def transcribe_long_recording(
+    wav_path: str, *, language: str, model_language: str = ""
+) -> tuple[PieceTranscript, float]:
     """``(transcript, seconds)`` of the WAV of a long upload, silence hallucinations left out (#23731).
 
     No limit on the whole: each piece has its own inference budget.
@@ -244,6 +251,7 @@ async def transcribe_long_recording(wav_path: str, *, language: str) -> tuple[Pi
         wav_path,
         energy,
         language=language,
+        model_language=model_language,
         piece_timeout=pipeline.inference_budget_seconds(float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS"))),
         keep=lambda text, rms: "" if is_silence_hallucination(text, language or None, rms=rms) else text,
     )

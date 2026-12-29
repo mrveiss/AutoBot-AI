@@ -318,6 +318,12 @@ def _log_not_used(model_id: str, why: str) -> None:
     log_once(logger, logging.WARNING, f"{model_id}:{why}", message, model_id, why)
 
 
+def is_own_model(pipe: Any, language: str) -> bool:
+    """True when *pipe* is the loaded model of *language* itself, not one that stands in for it."""
+    own = language_speech_model(language)
+    return own is not None and pipe is not None and _loaded.get(own.model_id) is pipe
+
+
 def recorded_pipeline(
     default_loader, language: str = "", *, recording: bool | None = None
 ) -> tuple[Any | None, ModelChoice]:
