@@ -18,7 +18,7 @@ from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.partial_search import settle_search
 from knowledge.search_filters import KbPrincipal
 from knowledge.stale_filter import drop_stale
-from services.rag_visibility import VISIBILITY_OVERFETCH, filter_ranked
+from services.rag_visibility import VISIBILITY_OVERFETCH, filter_ranked, one_place_ranked
 from services.retrieval_contract import RetrievalPlan
 
 logger = get_llm_logger("rag_service")
@@ -61,7 +61,8 @@ class RAGLegsMixin:
                 self.optimizer.advanced_search(query=query, max_results=fetch_limit, enable_reranking=reranking),
                 timeout=timeout_seconds,
             )
-        return await filter_ranked(results, principal, self._ownership_manager()), metrics
+        results = await filter_ranked(results, principal, self._ownership_manager())
+        return await self._filter_stale_chunks(results), metrics  # before any fold: a stale copy must not win (#24060)
 
     def _apply_category_filter(
         self,
@@ -82,7 +83,7 @@ class RAGLegsMixin:
                     categories,
                     len(results),
                 )
-        results = results[:max_results]
+        results = one_place_ranked(results, max_results)
         metrics.final_results_count = len(results)
         return results
 
@@ -244,10 +245,8 @@ class RAGLegsMixin:
             search_results = await filter_ranked(search_results, principal, self._ownership_manager())
             if categories:
                 search_results = self._filter_by_categories(search_results, categories)
-            search_results = search_results[:max_results]
-
-            # Issue #4721: filter stale chunks on the fallback path too.
-            search_results = await self._filter_stale_chunks(search_results)
+            # Issue #4721: filter stale chunks on the fallback path too, before the cut (#24060).
+            search_results = one_place_ranked(await self._filter_stale_chunks(search_results), max_results)
 
             metrics.total_time = time.time() - start_time
             metrics.final_results_count = len(search_results)
@@ -298,13 +297,14 @@ class RAGLegsMixin:
                 return results
             doc_results = await doc_svc.search(query, n_results=max_results * VISIBILITY_OVERFETCH)
             # #16664: the docs carry the platform grant, so this keeps them for any signed-in user
+            doc_results = await self._filter_stale_chunks(doc_results)
             doc_results = await filter_ranked(doc_results, principal, self._ownership_manager())
             if not doc_results:
                 return results
             combined = results + doc_results
             combined.sort(key=lambda r: r.hybrid_score, reverse=True)
             logger.debug("autobot_docs merged %d result(s) into search", len(doc_results))
-            return combined[:max_results]
+            return one_place_ranked(combined, max_results)
         except Exception as _doc_exc:
             logger.debug("autobot_docs search skipped: %s", _doc_exc)
             return results
