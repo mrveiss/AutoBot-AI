@@ -31,7 +31,7 @@
     <span
       v-if="notApplied"
       :id="notAppliedId"
-      class="basis-full text-xs text-[var(--aui-color-warning)]"
+      class="basis-full text-xs text-[var(--aui-color-warning-text)]"
     >{{ $t('chat.modelPicker.notApplied') }}</span>
   </label>
 </template>

@@ -58,7 +58,7 @@
           :disabled="!steeringText.trim() || steeringSent"
           @click="sendSteering"
         >
-          {{ steeringSent ? 'Guidance sent' : 'Send guidance' }}
+          {{ $t(steeringSent ? 'agent.taskDetail.guidanceSent' : 'agent.taskDetail.sendGuidance') }}
         </button>
       </div>
       <p v-if="steeringAck" class="steering-ack">{{ steeringAck }}</p>

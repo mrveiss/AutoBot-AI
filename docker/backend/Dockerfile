@@ -111,9 +111,11 @@ ARG AUTOBOT_MEDIA_WORK_DIR=/app/media-work
 # redirect / symlink needed); the build-time `--version` checks prove both
 # resolve, so an install regression fails the build instead of silently
 # breaking LLC dispatch.
+# #19866: the run-time packages the speech code declares, the same list the ansible backend role installs
+COPY autobot-backend/media/audio/system-packages.txt /tmp/system-packages-speech.txt
 RUN apt-retry apt-get update && apt-retry apt-get install -y --no-install-recommends \
     curl ca-certificates \
-    ffmpeg libsndfile1 tesseract-ocr \
+    tesseract-ocr $(grep -vE '^[[:space:]]*(#|$)' /tmp/system-packages-speech.txt) \
     libjpeg62-turbo libwebp7 libwebpdemux2 libwebpmux3 libtiff6 libfreetype6 liblcms2-2 libopenjp2-7 \
     && install -m 0755 -d /etc/apt/keyrings \
     # gh — official GitHub signed apt repo

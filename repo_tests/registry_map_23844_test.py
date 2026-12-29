@@ -21,6 +21,8 @@ from tools.lint._scan_helpers import tracked_paths
 
 _ROOTS = ("autobot-backend", "autobot_shared")
 _TEST_FOLDERS = frozenset({"tests", "testkit"})
+#: 62 registries when this was written; far fewer means the scan lost a root.
+_MIN_REGISTRIES = 40
 _STORE_NAME = re.compile(r"(^|_)REGISTRY$|^_registry$")
 
 
@@ -105,7 +107,7 @@ def registries(root: Path) -> set[str]:
 def test_every_registry_is_in_the_map_and_the_map_names_no_other() -> None:
     found = registries(repo_root())
 
-    assert found, "no registry found at all, so the scan looked at nothing"
+    assert len(found) >= _MIN_REGISTRIES, f"found {len(found)} registries, below the floor of {_MIN_REGISTRIES}"
     assert sorted(found - set(POINTS) - set(EXCLUDED)) == [], "add each to repo_tests/_registry_map.py"
     assert sorted((set(POINTS) | set(EXCLUDED)) - found) == [], "delete the entries that are gone"
 

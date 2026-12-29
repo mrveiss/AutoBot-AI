@@ -18,16 +18,10 @@ import { z } from 'zod';
 import { BackgroundMonitor } from './background-monitor.js';
 import { KnowledgeIntegration } from './knowledge-integration.js';
 import { RealTimeIngestion } from './real-time-ingestion.js';
-import { NetworkConstants } from './constants/network.js';
+import { trackerRedisConfig, warnIfKeysNotMoved } from './redis-connection.js';
 
-// Redis configuration - using AutoBot's Redis instance
-const REDIS_CONFIG = {
-  socket: {
-    host: NetworkConstants.REDIS_VM_IP,
-    port: NetworkConstants.REDIS_PORT,
-  },
-  database: 10, // Using DB 10 for MCP tracking
-};
+// Endpoint and database come from the shared Redis settings (#19389)
+const REDIS_CONFIG = trackerRedisConfig();
 
 // Schema definitions
 const ChatMessageSchema = z.object({
@@ -74,7 +68,8 @@ class AutoBotTracker {
     this.redis = createClient(REDIS_CONFIG);
     this.redis.on('error', (err) => console.error('Redis Client Error', err));
     await this.redis.connect();
-    console.error('Connected to Redis DB 10 for MCP tracking');
+    console.error(`Connected to Redis DB ${REDIS_CONFIG.database} for MCP tracking`);
+    await warnIfKeysNotMoved();
   }
 
   async disconnect() {

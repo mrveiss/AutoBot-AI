@@ -344,13 +344,13 @@ onMounted(() => {
 
 .health-indicator.healthy {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .health-indicator.degraded,
 .health-indicator.unavailable {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .health-indicator.unhealthy {
@@ -586,12 +586,12 @@ onMounted(() => {
 
 .score-badge.semantic {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .score-badge.keyword {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .rank-badge {

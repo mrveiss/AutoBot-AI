@@ -39,13 +39,13 @@ const qualityClass = computed(() => {
 
 .quality-high {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
   border: 1px solid var(--color-success-border);
 }
 
 .quality-medium {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   border: 1px solid var(--color-warning-border);
 }
 

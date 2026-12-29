@@ -637,7 +637,7 @@ onMounted(() => {
   margin-top: var(--spacing-2);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
-  color: var(--color-info);
+  color: var(--info-fg);
   background: var(--color-info-bg);
   border: 1px solid var(--color-info);
   border-radius: var(--radius-md);

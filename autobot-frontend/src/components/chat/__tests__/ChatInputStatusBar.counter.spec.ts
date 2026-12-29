@@ -31,14 +31,14 @@ describe('ChatInputStatusBar', () => {
   it('shows count/limit, with no room-left text below the limit zone', () => {
     const w = render({ characterCount: 182 })
     expect(w.get('[data-testid="character-count"]').text()).toBe('182/4000')
-    expect(w.get('[data-testid="character-count"]').classes()).not.toContain('text-[var(--aui-color-warning)]')
+    expect(w.get('[data-testid="character-count"]').classes()).not.toContain('text-[var(--aui-color-warning-text)]')
   })
 
   it('names the room left and warns near the limit', () => {
     const w = render({ characterCount: 3870, nearLimit: true })
     const count = w.get('[data-testid="character-count"]')
     expect(count.text()).toBe('3870/4000 · 130 left')
-    expect(count.classes()).toContain('text-[var(--aui-color-warning)]')
+    expect(count.classes()).toContain('text-[var(--aui-color-warning-text)]')
   })
 
   it('names the hidden options that are active, in the Minimal-only note, and nothing when none is', () => {

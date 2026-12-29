@@ -384,11 +384,11 @@ const citationTitle = (citation: Citation): string => {
 }
 
 .score-good {
-  color: var(--color-success-light);
+  color: var(--ok-fg);
 }
 
 .score-acceptable {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .score-low {
@@ -432,7 +432,7 @@ const citationTitle = (citation: Citation): string => {
 
 .reliability-medium {
   background: color-mix(in srgb, var(--color-warning) 15%, transparent);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .reliability-low {

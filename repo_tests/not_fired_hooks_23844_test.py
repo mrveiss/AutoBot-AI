@@ -17,6 +17,9 @@ from autobot_shared.testfile_names import is_test_filename
 from tools.lint._parse_cache import parse
 from tools.lint._scan_helpers import tracked_paths
 
+#: 11 call sites when this was written; far fewer means the scan lost a root.
+_MIN_SITES = 6
+
 
 def _hook_name(node: ast.expr) -> str | None:
     """The hook a first argument names: a string, ``Hook.X`` or ``Hook.X.value``; None when it cannot be read."""
@@ -44,6 +47,6 @@ def _fired(root: Path) -> list[str | None]:
 def test_the_not_fired_list_is_every_hook_without_a_call_site() -> None:
     fired = _fired(repo_root())
 
-    assert fired, "no call_hook site found at all, so the scan looked at nothing"
+    assert len(fired) >= _MIN_SITES, f"read {len(fired)} call_hook sites, below the floor of {_MIN_SITES}"
     assert None not in fired, "a call_hook names its hook in a way this check cannot read"
     assert NOT_FIRED_HOOKS == set(HOOK_REGISTRY) - set(fired) - {"custom"}

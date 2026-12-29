@@ -44,7 +44,7 @@
           <label v-for="model in availableModels" :key="model" class="model-chip">
             <input type="checkbox" :value="model" v-model="selectedModels" />
             <span>{{ modelLabel(model) }}</span>
-            <span v-if="isUnavailable(model)" class="model-unavailable">{{ $t('chat.compare.unavailable') }}</span>
+            <span v-if="isUnavailable(model)" class="text-xs text-autobot-error">{{ $t('chat.compare.unavailable') }}</span>
           </label>
         </div>
       </div>
@@ -407,11 +407,6 @@ onMounted(() => {
   font-size: var(--text-sm);
   color: var(--text-primary);
   cursor: pointer;
-}
-
-.model-unavailable {
-  color: var(--alert-text);
-  font-size: var(--text-xs);
 }
 
 .actions {

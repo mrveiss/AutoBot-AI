@@ -18,7 +18,7 @@
             :aria-label="modelLabel(model)"
           />
           <span class="multi-model-chat__model-name">{{ modelLabel(model) }}</span>
-          <span v-if="isUnavailable(model)" class="multi-model-chat__model-unavailable">
+          <span v-if="isUnavailable(model)" class="text-xs text-autobot-error">
             {{ $t('chat.compare.unavailable') }}
           </span>
           <span
@@ -179,11 +179,6 @@ defineExpose({ reset })
 .multi-model-chat__model-name {
   font-family: ui-monospace, monospace;
   font-size: var(--text-xs);
-}
-
-.multi-model-chat__model-unavailable {
-  font-size: var(--text-xs);
-  color: var(--alert-text);
 }
 
 .multi-model-chat__model-ctx {
