@@ -154,7 +154,7 @@ export function getAdaptiveInterval(intervalName, currentHealthState = 'healthy'
     return ownValue(OPTIMIZED_PERFORMANCE.INTERVALS, intervalName, 0) || 60000; // 0 marks an event-driven one
   }
 
-  const baseInterval = OPTIMIZED_PERFORMANCE.INTERVALS[intervalName];
+  const baseInterval = ownValue(OPTIMIZED_PERFORMANCE.INTERVALS, intervalName, 0);
   if (!baseInterval) return 60000;
 
   // Adjust based on health state
@@ -181,7 +181,7 @@ export function isOptimizedFeatureEnabled(featureName) {
     return true; // All features enabled when optimization disabled
   }
 
-  const enabled = OPTIMIZED_PERFORMANCE.FEATURES[featureName];
+  const enabled = ownValue(OPTIMIZED_PERFORMANCE.FEATURES, featureName, true);
 
   if (OPTIMIZED_PERFORMANCE.DEBUG.LOG_ADAPTIVE_CHANGES && enabled === false) {
     logger.debug(`Feature "${featureName}" disabled`);
@@ -198,7 +198,7 @@ export function getPerformanceLimit(limitName, currentSystemLoad = 'normal') {
     return ownValue(OPTIMIZED_PERFORMANCE.PERFORMANCE, limitName, 100);
   }
 
-  let limit = OPTIMIZED_PERFORMANCE.PERFORMANCE[limitName];
+  let limit = ownValue(OPTIMIZED_PERFORMANCE.PERFORMANCE, limitName, 0);
   if (!limit) return 100;
 
   // Adjust limits based on system load
@@ -219,7 +219,7 @@ export function getAdaptiveTimeout(timeoutName, urgency = 'normal') {
     return ownValue(OPTIMIZED_PERFORMANCE.TIMEOUTS, timeoutName, 10000);
   }
 
-  let timeout = OPTIMIZED_PERFORMANCE.TIMEOUTS[timeoutName];
+  let timeout = ownValue(OPTIMIZED_PERFORMANCE.TIMEOUTS, timeoutName, 0);
   if (!timeout) return 10000;
 
   // Adjust timeouts based on urgency

@@ -488,7 +488,7 @@ const chartSegments = useGroupingMemo(
       documentation: '#10b981'
     }
 
-    const counts: Record<string, number> = {}
+    const counts: Record<string, number> = Object.create(null)
     issues.value.forEach(issue => {
       counts[issue.category] = ownValue(counts, issue.category, 0) + 1
     })
@@ -525,7 +525,7 @@ const legendItems = useGroupingMemo(
       documentation: '#10b981'
     }
 
-    const counts: Record<string, number> = {}
+    const counts: Record<string, number> = Object.create(null)
     issues.value.forEach(issue => {
       counts[issue.category] = ownValue(counts, issue.category, 0) + 1
     })
