@@ -94,6 +94,15 @@ SPEECH_CHOICE_FILE = "speech_recognition.json"
 SPEECH_TAKEN_OVER_FILE = "speech_recognition.taken_over"
 #: The same record beside the choice file; either one is enough.
 SPEECH_SAVED_FILE = "speech_recognition.saved"
+#: Held by whoever writes or removes a speech model's files in the model cache (#24022).
+SPEECH_MODEL_FILES_LOCK = ".autobot-files.lock"
+
+
+def hub_repo_folder(model_id: str) -> str:
+    """The model cache's folder name for *model_id*."""
+    return "models--" + model_id.replace("/", "--")
+
+
 #: What install fetches into the service user's cache, and checks is there afterwards. The speech model is among
 #: them only where recognition on this host is chosen (#24187).
 PREFETCHED_HF_MODELS: tuple[str, ...] = (SPEECH_TO_TEXT_MODEL, CODE_EMBEDDING_MODEL)

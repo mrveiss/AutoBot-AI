@@ -129,7 +129,7 @@ def test_a_name_that_is_no_providers_chooses_nothing(monkeypatch, saved, environ
     assert selection.recognition_choice() is None
 
 
-@pytest.mark.parametrize(("choice", "asked"), [("local", "openai/whisper-base"), ("deepgram", "/cache/snapshot")])
+@pytest.mark.parametrize(("choice", "asked"), [("local", "openai/whisper-small"), ("deepgram", "/cache/snapshot")])
 def test_only_a_chosen_server_engine_may_load_by_name(monkeypatch, choice, asked):
     """With a provider chosen the model loads from its cached directory, which asks the hub nothing."""
     from media.audio import pipeline
@@ -141,7 +141,7 @@ def test_only_a_chosen_server_engine_may_load_by_name(monkeypatch, choice, asked
     monkeypatch.setattr(pipeline.cpu_fallback, "build_with_fallback", lambda build, again: build())
     monkeypatch.setattr(pipeline, "hf_pipeline", lambda task, **kwargs: built.append(kwargs["model"]))
 
-    pipeline.build_speech_pipeline("openai/whisper-base", "a-revision")
+    pipeline.build_speech_pipeline("openai/whisper-small", "a-revision")
 
     assert built == [asked]
 

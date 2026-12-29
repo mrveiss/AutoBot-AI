@@ -123,7 +123,7 @@ def test_a_partly_downloaded_model_is_not_installed(monkeypatch, tmp_path):
     ("model_id", "source", "extra"),
     [
         (_LATVIAN, "/cache/snapshot", {"device": "cpu", "torch_dtype": "float32"}),
-        (SPEECH_TO_TEXT_MODEL, SPEECH_TO_TEXT_MODEL, {"device": "cpu"}),
+        (SPEECH_TO_TEXT_MODEL, "/cache/snapshot", {"device": "cpu"}),
     ],
 )
 def test_the_language_model_is_loaded_from_the_cached_directory_only(monkeypatch, model_id, source, extra):
@@ -135,12 +135,13 @@ def test_the_language_model_is_loaded_from_the_cached_directory_only(monkeypatch
     built.assert_called_once_with("automatic-speech-recognition", model=source, revision="rev", **extra)
 
 
-def test_without_a_complete_copy_the_language_model_is_never_asked_of_the_hub(monkeypatch):
+@pytest.mark.parametrize("model_id", [_LATVIAN, SPEECH_TO_TEXT_MODEL])
+def test_without_a_complete_copy_a_model_is_never_asked_of_the_hub(monkeypatch, model_id):
     built = MagicMock()
     monkeypatch.setattr(pipeline, "hf_pipeline", built)
     monkeypatch.setattr(pinned_model_registry, "cached_snapshot", lambda _id: None)
     with pytest.raises(FileNotFoundError):
-        pipeline.build_speech_pipeline(_LATVIAN, "rev")
+        pipeline.build_speech_pipeline(model_id, "rev")
     built.assert_not_called()
 
 
@@ -502,3 +503,15 @@ def test_a_load_that_meets_a_removal_reads_as_not_installed(host, monkeypatch, t
             os.close(lock)
     assert (pipe, choice.note) == ("live-pipe", "language_model_not_installed")
     assert not recorded_model._retry_at and not recorded_model._integrity_errors and not recorded_model._loaded
+
+
+def test_the_prefetch_leaves_a_model_to_the_download_that_holds_it(monkeypatch, tmp_path):
+    fetched = MagicMock()
+    monkeypatch.setattr(model_prefetch, "_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(model_prefetch, "_fetch_and_verify", fetched)
+
+    with model_prefetch._files_lock(SPEECH_TO_TEXT_MODEL) as mine:
+        lines = model_prefetch.run([SPEECH_TO_TEXT_MODEL], check_only=False, retries=0, delay=0)
+
+    assert mine and lines[0].startswith("SKIPPED ")
+    fetched.assert_not_called()

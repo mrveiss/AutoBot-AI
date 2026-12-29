@@ -2808,6 +2808,7 @@
         "modelsTitle": "Optional speech models",
         "modelsHint": "A model for one language, run on AutoBot's servers. It is downloaded only when you click.",
         "modelsFailed": "The speech models could not be read from AutoBot.",
+        "modelsUnsupported": "Optional speech models are not available from this AutoBot server.",
         "freeSpace": "Free disk space: {size}",
         "details": "Size {size}, licence {license}",
         "state": {

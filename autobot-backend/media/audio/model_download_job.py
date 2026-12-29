@@ -16,6 +16,7 @@ import contextlib
 import os
 import time
 import uuid
+from functools import partial
 from typing import Any
 
 from autobot_shared.async_compat import fire_and_forget
@@ -26,6 +27,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.slug import sanitize_token
 from media.audio.model_download import (
+    CHECKSUM,
     DISK_FULL,
     FAILED,
     NOT_WRITABLE,
@@ -33,7 +35,7 @@ from media.audio.model_download import (
     DownloadStopped,
     download_model,
 )
-from media.audio.recorded_model import installed
+from media.audio.recorded_model import damaged, installed, repaired
 from media.audio.speech_models import (
     FILES_LOCK,
     USE_LOCK,
@@ -115,7 +117,8 @@ async def _held(model_id: str) -> bool:
 
 async def status(model: SpeechModel) -> dict[str, Any]:
     """``state``, ``done_bytes`` and ``error`` of *model*, as the page shows them."""
-    if await asyncio.to_thread(installed, model.model_id):
+    broken = await asyncio.to_thread(damaged, model.model_id)
+    if not broken and await asyncio.to_thread(installed, model.model_id):
         return {"state": INSTALLED, "done_bytes": model.size_bytes, "error": ""}
     client = await _redis()
     record = dict(await client.hgetall(_STATE_KEY.format(model.model_id)) or {})
@@ -123,6 +126,8 @@ async def status(model: SpeechModel) -> dict[str, Any]:
     if state == DOWNLOADING and not await _held(model.model_id):
         state = STOPPED  # the process that was downloading is gone
     done = int(record.get("done", 0)) if state == DOWNLOADING else await asyncio.to_thread(present_bytes, model)
+    if broken and state not in (DOWNLOADING, FAILED_STATE):  # here, but it failed its check: download again
+        return {"state": FAILED_STATE, "done_bytes": done, "error": CHECKSUM}
     if state == ABSENT and done:
         state = STOPPED
     elif state == INSTALLED:
@@ -131,7 +136,8 @@ async def status(model: SpeechModel) -> dict[str, Any]:
 
 
 async def _check_can_download(model: SpeechModel) -> None:
-    if await asyncio.to_thread(installed, model.model_id):
+    broken = await asyncio.to_thread(damaged, model.model_id)
+    if not broken and await asyncio.to_thread(installed, model.model_id):
         raise Refused(INSTALLED)
     if not await asyncio.to_thread(cache_writable):
         raise Refused(NOT_WRITABLE)
@@ -153,6 +159,16 @@ def _lock_files(model_id: str, name: str) -> int:
     return lock
 
 
+async def _lock_off_loop(model_id: str, name: str) -> int:
+    """:func:`_lock_files` in a thread; a caller cancelled while it runs leaves no lock behind."""
+    taking = asyncio.ensure_future(asyncio.to_thread(_lock_files, model_id, name))
+    try:
+        return await asyncio.shield(taking)
+    except asyncio.CancelledError:
+        taking.add_done_callback(lambda done: done.exception() or os.close(done.result()))
+        raise
+
+
 async def start_download(model: SpeechModel) -> None:
     """Start or continue downloading *model* in the background."""
     await _check_can_download(model)
@@ -161,10 +177,10 @@ async def start_download(model: SpeechModel) -> None:
     key = _STATE_KEY.format(model.model_id)
     lock, handed_over = None, False
     try:
-        lock = _lock_files(model.model_id, FILES_LOCK)
+        lock = await _lock_off_loop(model.model_id, FILES_LOCK)
         done = await asyncio.to_thread(present_bytes, model)
         await client.delete(key)
-        await client.hset(key, mapping={"state": DOWNLOADING, "done": done, "error": ""})
+        await client.hset(key, mapping={"state": DOWNLOADING, "done": done, "error": "", "job": owner})
         fire_and_forget(_run(model, owner, lock), name="speech-model-download")
         handed_over = True
     finally:
@@ -177,9 +193,20 @@ async def start_download(model: SpeechModel) -> None:
 async def request_stop(model_id: str) -> None:
     client = await _redis()
     key = _STATE_KEY.format(model_id)
+    running = await client.hget(key, "job")  # read first: the stop names the download seen here, no later one
     if await client.hget(key, "state") != DOWNLOADING or not await _held(model_id):
         raise Refused("not_running")
-    await client.hset(key, "stop", "1")
+    await client.hset(key, "stop", running or "")
+
+
+async def _stop_asked(model: SpeechModel, owner: str) -> bool:
+    """The last look before the files are published: a stop may have come since the last beat."""
+    try:
+        client = await _redis()
+        return await client.hget(_STATE_KEY.format(model.model_id), "stop") == owner
+    except Exception as exc:
+        logger.warning("speech model %s: could not look for a stop: %s", model.model_id, type(exc).__name__)
+        return False
 
 
 class _Progress:
@@ -203,7 +230,7 @@ async def _renew(model: SpeechModel, owner: str, progress: _Progress) -> bool:
     client = await _redis()
     key = _STATE_KEY.format(model.model_id)
     await client.hset(key, "done", progress.done)
-    if await client.hget(key, "stop") == "1":
+    if await client.hget(key, "stop") == owner:
         progress.stop = True
     return True
 
@@ -228,9 +255,10 @@ async def _beat(model: SpeechModel, owner: str, progress: _Progress, download: a
     download.cancel()  # also while nothing arrives
 
 
-async def _outcome(model: SpeechModel, progress: _Progress) -> dict[str, str]:
+async def _outcome(model: SpeechModel, progress: _Progress, confirm) -> dict[str, str]:
     try:
-        await download_model(model, progress)
+        await download_model(model, progress, confirm)
+        await asyncio.to_thread(repaired, model.model_id)
         return {"state": INSTALLED, "error": ""}
     except DownloadStopped:
         return {"state": STOPPED, "error": ""}
@@ -252,7 +280,7 @@ async def _finish(model: SpeechModel, owner: str, progress: _Progress, outcome: 
 
 async def _run(model: SpeechModel, owner: str, lock: int) -> None:
     progress = _Progress()
-    download = asyncio.create_task(_outcome(model, progress))
+    download = asyncio.create_task(_outcome(model, progress, partial(_stop_asked, model, owner)))
     heartbeat = asyncio.create_task(_beat(model, owner, progress, download))
     outcome = {"state": STOPPED, "error": ""}  # what stays when the download is cancelled
     try:

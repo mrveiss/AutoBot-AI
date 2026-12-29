@@ -22,7 +22,12 @@ from autobot_shared.pinned_model_registry import (
     get_pinned_revision,
     pinned_license,
 )
-from autobot_shared.ssot_hf_models import LANGUAGE_SPEECH_MODELS, SPEECH_TO_TEXT_MODEL
+from autobot_shared.ssot_hf_models import (
+    LANGUAGE_SPEECH_MODELS,
+    SPEECH_MODEL_FILES_LOCK,
+    SPEECH_TO_TEXT_MODEL,
+    hub_repo_folder,
+)
 from llm_shared.torch_loader import modules_available
 
 _PARTIAL_DIR = ".autobot-partial"
@@ -83,21 +88,17 @@ def hub_endpoint() -> str:
     return constants.ENDPOINT.rstrip("/")
 
 
-def _repo_folder(model_id: str) -> str:
-    return "models--" + model_id.replace("/", "--")
-
-
 def snapshot_dir(model_id: str) -> Path:
-    return model_cache_root() / _repo_folder(model_id) / "snapshots" / get_pinned_revision(model_id)
+    return model_cache_root() / hub_repo_folder(model_id) / "snapshots" / get_pinned_revision(model_id)
 
 
 def partial_dir(model_id: str) -> Path:
     """Where unfinished files wait: outside every snapshot, so no load can see them."""
-    return model_cache_root() / _PARTIAL_DIR / _repo_folder(model_id) / get_pinned_revision(model_id)
+    return model_cache_root() / _PARTIAL_DIR / hub_repo_folder(model_id) / get_pinned_revision(model_id)
 
 
 def model_folder(model_id: str) -> Path:
-    return model_cache_root() / _repo_folder(model_id)
+    return model_cache_root() / hub_repo_folder(model_id)
 
 
 def try_model_lock(model_id: str, name: str, *, shared: bool = False) -> int | None:
@@ -119,7 +120,7 @@ def try_model_lock(model_id: str, name: str, *, shared: bool = False) -> int | N
 
 
 #: Held by whoever changes a model's files: a download for as long as it writes, or a removal.
-FILES_LOCK = ".autobot-files.lock"
+FILES_LOCK = SPEECH_MODEL_FILES_LOCK
 #: Held shared by every load and transcription; a removal takes it exclusively.
 USE_LOCK = ".autobot-use.lock"
 
@@ -140,11 +141,11 @@ def cache_writable() -> bool:
 
 
 def present_bytes(model: SpeechModel) -> int:
-    """How much of *model* is already on disk, finished or not. BLOCKING."""
+    """How much of *model* a download need not fetch again: whole files, and what it would continue. BLOCKING."""
     total = 0
     for item in model.files:
-        for path in (snapshot_dir(model.model_id) / item.name, partial_dir(model.model_id) / item.name):
-            if path.is_file():
-                total += min(path.stat().st_size, item.size)
-                break
+        final = snapshot_dir(model.model_id) / item.name
+        part = partial_dir(model.model_id) / item.name
+        whole = item.size if final.is_file() and final.stat().st_size == item.size else 0
+        total += max(whole, min(part.stat().st_size, item.size) if part.is_file() else 0)
     return total

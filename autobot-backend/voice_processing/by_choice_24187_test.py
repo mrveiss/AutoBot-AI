@@ -13,7 +13,7 @@ import pytest
 from api import voice
 from autobot_shared.ssot_hf_models import language_speech_model
 from knowledge.connectors import audio_connector
-from media.audio import chunked_transcription, pipeline, recorded_model
+from media.audio import chunked_transcription, long_upload, pipeline, recorded_model
 from voice_processing import by_choice
 from voice_processing import providers as speech
 from voice_processing.providers import selection, unnamed_language
@@ -23,7 +23,8 @@ from voice_processing.providers import selection, unnamed_language
 def chosen(monkeypatch):
     """Set the choice; decoding copies nothing and the registry is a recording stand-in."""
     registry = AsyncMock()
-    registry.get_all_providers = MagicMock(return_value=[])  # no provider that detects, unless a test says so
+    # a provider that needs a language and takes any named one, unless a test says otherwise
+    registry.get_all_providers = MagicMock(side_effect=lambda code: [] if code == speech.AUTO_LANGUAGE else [code])
     registry.transcribe_with_fallback.return_value = speech.ProviderTranscription(
         None, [speech.TranscriptSegment("said", 0.0, 1.0, 0.9)]
     )
@@ -87,14 +88,36 @@ async def test_a_failed_provider_is_an_error_and_no_local_model_runs(chosen, mon
     local.assert_not_awaited()
 
 
+class _NeedsALanguage(speech.SpeechProvider):
+    is_external = True
+    provider_name = property(lambda self: "needs one")
+    supported_languages = property(lambda self: ["en"])
+
+    def is_available(self) -> bool:
+        return True
+
+    async def transcribe(self, audio_path, language=None):
+        raise AssertionError("nothing may be sent")
+
+
 @pytest.mark.asyncio
-async def test_a_clip_nobody_could_name_is_sent_as_that_and_not_refused(chosen, monkeypatch):
-    registry = chosen("deepgram")
+@pytest.mark.parametrize("hint", ["", "lv"])  # "lv": the provider does not take it, and nobody said it
+async def test_a_clip_nobody_could_name_is_refused_as_language_not_set(chosen, monkeypatch, hint):
+    chosen("tilde")
+    registry = speech.SpeechProviderRegistry()
+    provider = _NeedsALanguage()
+    registry.register("en", provider)
+    registry.declare_opt_in(provider, lambda: True)
+    registry.declare_choice(lambda: "tilde")
+    monkeypatch.setattr(speech, "get_speech_provider_registry", lambda: registry)
     monkeypatch.setattr(by_choice, "_heard_language", AsyncMock(return_value=""))
+    monkeypatch.setattr(unnamed_language, "configured_speech_language", lambda: None)
+    monkeypatch.setattr("voice_processing.providers.configured_speech_language", lambda: None)
 
-    await by_choice.samples_text(np.zeros(160, dtype=np.float32), 16_000)
+    with pytest.raises(by_choice.RecognitionRefused) as refused:
+        await by_choice.clip_result(b"audio", "", hint)
 
-    assert registry.transcribe_with_fallback.await_args.args[1] == speech.AUTO_LANGUAGE
+    assert "stt_language" in refused.value.detail
 
 
 @pytest.mark.asyncio
@@ -123,7 +146,7 @@ async def test_the_file_entry_of_the_pipeline_follows_the_choice(chosen, monkeyp
 @pytest.mark.parametrize(("heard", "sent"), [("ru", "ru"), ("", speech.AUTO_LANGUAGE)])
 async def test_a_provider_that_detects_gets_what_was_heard_and_never_the_hint(chosen, monkeypatch, heard, sent):
     registry = chosen("deepgram")
-    registry.get_all_providers.return_value = [object()]
+    registry.get_all_providers.side_effect = lambda code: [object()]
     monkeypatch.setattr(by_choice, "_heard_language", AsyncMock(return_value=heard))
 
     await by_choice.clip_result(b"audio", "", "lv")
@@ -215,3 +238,15 @@ async def test_the_pieces_of_a_long_upload_follow_the_same_rule(monkeypatch, mod
 
     assert piece.await_args.args[3] == given
     assert transcript.given_language == given
+
+
+@pytest.mark.asyncio
+async def test_the_route_gives_the_picked_language_to_the_long_and_the_live_path(monkeypatch, models):
+    in_pieces, live = AsyncMock(return_value=None), AsyncMock(return_value={"text": "labdien"})
+    monkeypatch.setattr(long_upload, "transcribe_if_long", in_pieces)
+    monkeypatch.setattr(recorded_model, "run_live_inference", live)
+
+    await voice._transcribe_with_whisper(b"audio", "audio/wav", "", "lv")
+
+    assert in_pieces.await_args.args == (b"audio", "", "lv")
+    assert live.await_args.args == ("lv", voice._load_and_transcribe, b"audio", "audio/wav", "", "lv")

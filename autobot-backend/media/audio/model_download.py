@@ -15,7 +15,7 @@ import asyncio
 import errno
 import os
 from pathlib import Path
-from typing import Callable
+from typing import Awaitable, Callable
 
 import aiohttp
 
@@ -81,7 +81,8 @@ def _append(fh, part: Path, chunk: bytes) -> None:
 
 async def _write_body(resp, part: Path, offset: int, size: int, report: Checkpoint) -> None:
     """Append the body to *part* from *offset* (0 starts the file again)."""
-    with open(part, "ab" if offset else "wb", encoding=None) as fh:  # type: ignore[call-overload]
+    fh = await asyncio.to_thread(open, part, "ab" if offset else "wb")
+    try:
         async for chunk in resp.content.iter_chunked(_CHUNK):
             offset += len(chunk)
             if offset > size:
@@ -89,13 +90,32 @@ async def _write_body(resp, part: Path, offset: int, size: int, report: Checkpoi
             await asyncio.to_thread(_append, fh, part, chunk)
             if not report(offset):
                 raise DownloadStopped()
+    finally:
+        await asyncio.to_thread(fh.close)
+
+
+def _size(path: Path) -> int:
+    """The bytes of *path* on disk, 0 when there is none."""
+    return path.stat().st_size if path.exists() else 0
+
+
+def _resume_point(part: Path, etag_file: Path) -> tuple[int, str]:
+    offset = _size(part)
+    return offset, etag_file.read_text(encoding="utf-8") if offset and etag_file.exists() else ""
+
+
+def _clear_oversized(part: Path, size: int) -> int:
+    """The bytes to continue from, once the folder exists and a part that cannot be right is gone."""
+    part.parent.mkdir(parents=True, exist_ok=True)
+    if _size(part) > size:
+        part.unlink()
+    return _size(part)
 
 
 async def _fetch_once(url: str, part: Path, pinned: PinnedFile, report: Checkpoint) -> bool:
     """One request for the rest of *part*; False when the partial file was dropped and it must start again."""
     etag_file = part.with_name(part.name + ".etag")
-    offset = part.stat().st_size if part.exists() else 0
-    etag = await asyncio.to_thread(etag_file.read_text, encoding="utf-8") if offset and etag_file.exists() else ""
+    offset, etag = await asyncio.to_thread(_resume_point, part, etag_file)
     stall = float(env("AUTOBOT_STT_MODEL_DOWNLOAD_STALL_SECONDS"))
     timeout = aiohttp.ClientTimeout(total=None, sock_connect=_CONNECT_SECONDS, sock_read=stall)
     async with pinned_request_with_redirects(
@@ -104,7 +124,7 @@ async def _fetch_once(url: str, part: Path, pinned: PinnedFile, report: Checkpoi
         if offset and resp.status != 200 and not _continues(resp, offset, etag):
             if resp.status not in (206, 416):
                 raise DownloadError(SERVER)
-            part.unlink(missing_ok=True)  # the file changed, or our part no longer fits it
+            await asyncio.to_thread(part.unlink, missing_ok=True)  # the file changed, or our part no longer fits it
             return False
         if resp.status not in (200, 206):
             raise DownloadError(SERVER)
@@ -118,17 +138,14 @@ async def _fetch_once(url: str, part: Path, pinned: PinnedFile, report: Checkpoi
 async def _download_file(model_id: str, pinned: PinnedFile, report: Checkpoint) -> Path:
     """The checked partial file of *pinned*, fetching what is missing."""
     part = partial_dir(model_id) / pinned.name
-    part.parent.mkdir(parents=True, exist_ok=True)
-    if part.exists() and part.stat().st_size > pinned.size:
-        part.unlink()
-    if not part.exists() or part.stat().st_size < pinned.size:
+    if await asyncio.to_thread(_clear_oversized, part, pinned.size) < pinned.size:
         url = _url(model_id, pinned.name)
         if not await _fetch_once(url, part, pinned, report) and not await _fetch_once(url, part, pinned, report):
             raise DownloadError(SERVER)
-    if part.stat().st_size < pinned.size:
+    if await asyncio.to_thread(_size, part) < pinned.size:
         raise DownloadError(NO_NETWORK)  # the connection ended early; the part is kept
     if not await asyncio.to_thread(file_matches_pin, part, pinned):
-        part.unlink(missing_ok=True)
+        await asyncio.to_thread(part.unlink, missing_ok=True)
         raise DownloadError(CHECKSUM)
     return part
 
@@ -168,14 +185,20 @@ def _code_of(exc: BaseException) -> str:
     return FAILED
 
 
-async def download_model(model: SpeechModel, report: Checkpoint) -> None:
+async def download_model(
+    model: SpeechModel, report: Checkpoint, confirm: Callable[[], Awaitable[bool]] | None = None
+) -> None:
     """Bring *model* into the cache, continuing what is there.
 
+    *confirm* is asked once before anything is published; True stops the download.
     Raises :class:`DownloadStopped`, or :class:`DownloadError` naming why.
     """
     try:
         with full_disk_is_a_reserve_error():
-            _publish(await _ready_parts(model, report))
+            ready = await _ready_parts(model, report)
+            if confirm is not None and await confirm():
+                raise DownloadStopped()
+            await asyncio.to_thread(_publish, ready)
     except (DownloadError, DownloadStopped):
         raise
     except Exception as exc:

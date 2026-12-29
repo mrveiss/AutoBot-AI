@@ -87,7 +87,11 @@ async def _provider_language(wav_path: str, language: str, hint: str) -> str:
     registry = speech.get_speech_provider_registry()
     if await asyncio.to_thread(registry.get_all_providers, speech.AUTO_LANGUAGE):
         return heard or speech.AUTO_LANGUAGE
-    code, source = await asyncio.to_thread(language_to_send, heard, hint)
+
+    def takes(code: str) -> bool:
+        return bool(registry.get_all_providers(code))
+
+    code, source = await asyncio.to_thread(language_to_send, heard, hint, takes)
     if code:
         logger.info("The speech provider is told %s, %s", code, source)
     return code or speech.AUTO_LANGUAGE

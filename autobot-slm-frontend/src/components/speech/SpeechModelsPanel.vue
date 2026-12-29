@@ -32,6 +32,7 @@ const api = useSpeechSetupApi()
 const list = ref<SpeechModelList | null>(null)
 const refusal = ref('')
 const loadFailed = ref(false)
+const unsupported = ref(false) // this AutoBot has no model list: asking again changes nothing
 let timer: ReturnType<typeof setTimeout> | null = null
 let disposed = false
 
@@ -57,8 +58,9 @@ async function load(): Promise<void> {
   try {
     list.value = await api.listModels()
     loadFailed.value = false
-  } catch {
-    loadFailed.value = true
+  } catch (e: unknown) {
+    unsupported.value = isHttpError(e) && e.status === 404
+    loadFailed.value = !unsupported.value
   }
   schedule()
 }
@@ -83,6 +85,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <p v-if="unsupported" data-test="models-unsupported" class="text-sm text-autobot-text-secondary">
+    {{ t('settings.admin.speechRecognitionSettings.modelsUnsupported') }}
+  </p>
   <div v-if="loadFailed" data-test="models-unread" role="alert" class="space-y-2">
     <p class="text-sm text-autobot-text-secondary">{{ t('settings.admin.speechRecognitionSettings.modelsFailed') }}</p>
     <BaseButton data-test="models-retry" @click="load">{{ t('settings.admin.speechRecognitionSettings.retry') }}</BaseButton>

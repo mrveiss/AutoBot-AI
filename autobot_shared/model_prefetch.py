@@ -22,12 +22,15 @@ The speech model is fetched only where recognition on this host is chosen, on th
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
+import os
 import shutil
 import sys
 import time
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Iterator, Sequence
 
 from autobot_shared.env_utils import env_str
 from autobot_shared.pinned_model_registry import (
@@ -40,9 +43,11 @@ from autobot_shared.ssot_constants import PATH, RetryConfig
 from autobot_shared.ssot_hf_models import (
     PREFETCHED_HF_MODELS,
     SPEECH_CHOICE_FILE,
+    SPEECH_MODEL_FILES_LOCK,
     SPEECH_SAVED_FILE,
     SPEECH_TAKEN_OVER_FILE,
     SPEECH_TO_TEXT_MODEL,
+    hub_repo_folder,
     language_speech_model,
 )
 
@@ -101,6 +106,29 @@ def _snapshot(repo_id: str, revision: str, *, local_only: bool) -> None:
     snapshot_download(repo_id, revision=revision, allow_patterns=patterns, local_files_only=local_only)
 
 
+@contextlib.contextmanager
+def _files_lock(repo_id: str) -> Iterator[bool]:
+    """The lock the application's download writes under; False when another holds it (#24022)."""
+    folder = _cache_dir() / hub_repo_folder(repo_id)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(folder / SPEECH_MODEL_FILES_LOCK, os.O_RDWR | os.O_CREAT, 0o660)
+    except OSError:
+        descriptor = None  # a cache this process cannot write is not one it can fetch into either
+    if descriptor is None:
+        yield True
+        return
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            mine = True
+        except BlockingIOError:
+            mine = False
+        yield mine
+    finally:
+        os.close(descriptor)
+
+
 def _fetch_and_verify(repo_id: str, revision: str, retries: int, delay: float, sleep: Callable[[float], None]) -> None:
     attempts = retries + 1
     for attempt in range(1, attempts + 1):
@@ -129,7 +157,14 @@ def run(
     for repo_id in models:
         revision = get_pinned_revision(repo_id)
         try:
-            _check(repo_id, revision) if check_only else _fetch_and_verify(repo_id, revision, retries, delay, sleep)
+            if check_only:
+                _check(repo_id, revision)
+            else:
+                with _files_lock(repo_id) as mine:
+                    if not mine:
+                        lines.append(f"SKIPPED {repo_id} @ {revision}: a download in the application holds it")
+                        continue
+                    _fetch_and_verify(repo_id, revision, retries, delay, sleep)
             lines.append(f"OK {repo_id} @ {revision}")
         except Exception as exc:
             what = "is not in the cache" if check_only else f"could not be fetched after {retries + 1} attempts"

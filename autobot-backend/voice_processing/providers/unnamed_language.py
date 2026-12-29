@@ -12,7 +12,7 @@ ships as ``en``.
 """
 
 import re
-from typing import Optional
+from typing import Callable, Optional
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hf_models import language_speech_model
@@ -60,14 +60,15 @@ def model_language(language: str, hint: str = "") -> str:
     return code
 
 
-def language_to_send(heard: str, hint: str = "") -> tuple[str, str]:
+def language_to_send(heard: str, hint: str, takes: Callable[[str], bool]) -> tuple[str, str]:
     """``(code, where it came from)`` for a provider that needs a language; ``("", "")`` when nothing decides.
 
-    BLOCKING. *heard* is what was identified from the audio.
+    BLOCKING. *heard* is what was identified from the audio. The hint counts only when the provider *takes* it:
+    nobody said it, so a provider that lacks it is told nothing and the answer is that no language is set.
     """
     if heard:
         return heard, "identified from the audio"
     if configured := configured_speech_language():
         return configured, "the speech setting"
     code = hint_code(hint)
-    return (code, "the interface language") if code else ("", "")
+    return (code, "the interface language") if code and takes(code) else ("", "")

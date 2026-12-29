@@ -8,6 +8,7 @@ import asyncio
 import errno
 import hashlib
 import socket
+import threading
 from contextlib import asynccontextmanager
 
 import aiohttp
@@ -210,3 +211,29 @@ async def test_a_refused_address_is_not_called_a_network_fault(hub, why, code):
     with pytest.raises(model_download.DownloadError) as failed:
         await _download()
     assert failed.value.code == code
+
+
+@pytest.mark.asyncio
+async def test_a_stop_that_arrives_last_publishes_nothing(hub):
+    async def stop_asked() -> bool:
+        return True
+
+    with pytest.raises(model_download.DownloadStopped):
+        await model_download.download_model(_MODEL, lambda _got: True, stop_asked)
+
+    assert not _final("model.safetensors").exists() and _part("model.safetensors").exists()
+
+
+@pytest.mark.asyncio
+async def test_the_files_are_published_off_the_event_loop(hub, monkeypatch):
+    seen: list[int] = []
+    publish = model_download._publish
+
+    def recorded(ready):
+        seen.append(threading.get_ident())
+        publish(ready)
+
+    monkeypatch.setattr(model_download, "_publish", recorded)
+    await _download()
+
+    assert seen and threading.get_ident() not in seen

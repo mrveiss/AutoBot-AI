@@ -35,7 +35,7 @@ from media.audio.decode import UNDECODABLE_MESSAGE, NotPcmWavError, UndecodableA
 from media.audio.input_length import wav_seconds as _wav_seconds  # noqa: F401  (re-exported)
 from media.audio.mime_suffixes import WHISPER_MIME_SUFFIXES, suffix_for_mime  # noqa: F401  (re-exported)
 from media.audio.model_gate import may_load  # re-exported: callers ask the pipeline (#24187)
-from media.audio.speech_input import pcm_for_model
+from media.audio.speech_input import WhisperTranscription, pcm_for_model
 from media.audio.wav_reader import open_wav
 
 # Optional: transformers Whisper pipeline for transcription, resolved on first use. Importing transformers here
@@ -156,22 +156,6 @@ WHISPER_MODEL = SPEECH_TO_TEXT_MODEL  # the one definition: autobot_shared/ssot_
 WHISPER_LOAD_RETRY_SECONDS = env_float("AUTOBOT_WHISPER_LOAD_RETRY_SECONDS", 60.0)
 
 
-@dataclass(frozen=True)
-class WhisperTranscription:
-    """What Whisper returned, before any caller-specific shaping (#17780).
-
-    Deliberately NOT the result dict either caller returns: the two disagree on
-    field names, on the confidence floor for empty text, and on whether a
-    silence-hallucination filter applies. Those are real differences in what the
-    two features promise, so they stay with the callers; only the inference is
-    shared.
-    """
-
-    text: str
-    language: str
-    chunks: list
-
-
 def whisper_device_kwargs() -> dict:
     """Extra ``pipeline()`` kwargs for ``AUTOBOT_WHISPER_DEVICE`` (#17778).
 
@@ -253,8 +237,13 @@ def get_whisper_pipeline() -> Any | None:
         return None
     if _whisper_pipeline is not None:
         return _whisper_pipeline
+    global _whisper_integrity_error  # noqa: PLW0603
     model_load.needs(WHISPER_MODEL)
     with _whisper_pipeline_lock:
+        if _whisper_integrity_error is not None:  # replaced files are tried again
+            from media.audio import recorded_model  # it imports this module
+
+            _whisper_integrity_error = recorded_model.still_failing(WHISPER_MODEL, _whisper_integrity_error)
         if _whisper_integrity_error is not None:
             raise _whisper_integrity_error
         if _whisper_pipeline is None and time.monotonic() >= _whisper_retry_at:
@@ -271,7 +260,7 @@ def build_speech_pipeline(model_id: str, revision: str) -> Any:
         from voice_processing.providers import selection  # here: it loads the cloud providers
 
         language = is_language_speech_model(model_id)
-        if language or selection.recognition_choice() != selection.LOCAL:
+        if language or model_id == WHISPER_MODEL or selection.recognition_choice() != selection.LOCAL:
             model = _local_copy(model_id)  # then the hub is asked nothing (#24187)
         if language and kwargs["device"] == "cpu":
             kwargs = {**kwargs, "torch_dtype": "float32"}  # stored as float16, which a CPU computes badly
@@ -313,9 +302,9 @@ def _attempt_load() -> None:
     """One load attempt; the caller holds ``_whisper_pipeline_lock``. Records failure state."""
     global _whisper_pipeline, _whisper_retry_at, _whisper_integrity_error  # noqa: PLW0603
     try:
-        # #17780: pinned and verified through `load_verified`. #17124: assigning the model before it was
-        # verified left a tampered one reachable when a broad `except` swallowed `ModelIntegrityError`.
+        # #17780: verified by `load_verified`. #17124: assign only after, or a swallowed integrity error keeps it.
         from autobot_shared.pinned_model_registry import ModelIntegrityError, load_verified
+        from media.audio import recorded_model  # it imports this module
 
         (_whisper_pipeline,) = load_verified(
             WHISPER_MODEL, lambda revision: build_speech_pipeline(WHISPER_MODEL, revision)
@@ -324,8 +313,10 @@ def _attempt_load() -> None:
     except ModelIntegrityError as exc:
         logger.error("SECURITY: Whisper model failed its integrity check; refusing to serve: %s", exc)
         _whisper_integrity_error = exc
+        recorded_model.mark_damaged(WHISPER_MODEL)
         raise
     except Exception as exc:
+        recorded_model.check_after_failed_load(WHISPER_MODEL)
         logger.warning("Failed to load Whisper pipeline (retry in %.0fs): %s", WHISPER_LOAD_RETRY_SECONDS, exc)
         _whisper_pipeline = None
         _whisper_retry_at = time.monotonic() + WHISPER_LOAD_RETRY_SECONDS

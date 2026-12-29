@@ -16,6 +16,7 @@ a thread, while one loader thread per model loads it.
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import threading
@@ -33,6 +34,7 @@ from autobot_shared.pinned_model_registry import (
     cached_snapshot,
     get_pinned_revision,
     load_verified,
+    verify_cached_model,
 )
 from autobot_shared.ssot_hf_models import RECORDED_SPEECH_MODELS, LanguageSpeechModel, language_speech_model
 from llm_shared.torch_loader import lazy_torch
@@ -44,6 +46,7 @@ from media.audio.pipeline import (
     loaded_whisper_pipeline,
     whisper_device_kwargs,
 )
+from media.audio.speech_models import model_folder
 
 logger = get_logger(__name__)
 
@@ -184,8 +187,10 @@ def _load_if_it_fits(model_id: str, needed_mb: int, local: bool) -> tuple[Any | 
         return None, NOTE_NOT_INSTALLED  # half removed files are not a tampered model
     except ModelIntegrityError as exc:
         _integrity_errors[model_id] = exc
+        mark_damaged(model_id)
         raise
     except Exception as exc:
+        check_after_failed_load(model_id)
         logger.warning(
             "Could not load %s (retry in %.0fs): %s", model_id, WHISPER_LOAD_RETRY_SECONDS, type(exc).__name__
         )
@@ -218,6 +223,62 @@ def _file_stamp(model_id: str) -> tuple | None:
             return tuple(sorted((entry.name, entry.inode(), entry.stat().st_mtime_ns) for entry in entries))
     except OSError:  # removed or replaced while it was read
         return None
+
+
+#: Written in a model's folder when the files there failed their check, for every process to see.
+_DAMAGED_MARK = ".autobot-damaged"
+_failed_stamps: dict[str, tuple | None] = {}  # the files the last failed check in this process read
+_checked_stamps: dict[str, tuple] = {}  # so that a load that keeps failing does not hash the same files again
+
+
+def damaged(model_id: str) -> bool:
+    """True when the files that are here now failed their check at a load. BLOCKING; nothing is hashed."""
+    try:
+        mark = (model_folder(model_id) / _DAMAGED_MARK).read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return mark == json.dumps(_file_stamp(model_id))
+
+
+def mark_damaged(model_id: str) -> None:
+    """Record that the files now in the cache failed their check. BLOCKING."""
+    stamp = _failed_stamps[model_id] = _file_stamp(model_id)
+    if stamp is None:
+        return
+    try:
+        (model_folder(model_id) / _DAMAGED_MARK).write_text(json.dumps(stamp), encoding="utf-8")
+    except OSError as exc:
+        logger.warning("Cannot record that %s is damaged: %s", model_id, type(exc).__name__)
+
+
+def repaired(model_id: str) -> None:
+    """Drop the record after a download checked every file. BLOCKING."""
+    try:
+        (model_folder(model_id) / _DAMAGED_MARK).unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("Cannot clear the damaged record of %s: %s", model_id, type(exc).__name__)
+
+
+def check_after_failed_load(model_id: str) -> None:
+    """A load failed without naming the files: check them, once for each set of files. BLOCKING."""
+    stamp = _file_stamp(model_id)
+    if stamp is None or _checked_stamps.get(model_id) == stamp:
+        return
+    _checked_stamps[model_id] = stamp
+    try:
+        verify_cached_model(model_id)
+    except ModelIntegrityError:
+        mark_damaged(model_id)
+    except Exception as exc:
+        logger.warning("Could not check the files of %s: %s", model_id, type(exc).__name__)
+
+
+def still_failing(model_id: str, error: Exception) -> Exception | None:
+    """*error*, a failed check remembered for *model_id*; None once the files it was about changed. BLOCKING."""
+    if model_id in _failed_stamps and _failed_stamps[model_id] != _file_stamp(model_id):
+        del _failed_stamps[model_id]
+        return None
+    return error
 
 
 def _forget_if_changed(model_id: str) -> None:

@@ -104,3 +104,19 @@ describe('SpeechRecognitionSettings', () => {
     expect(wrapper.find('[data-test="refusal"]').text()).toBe('This sign-in has no account.')
   })
 })
+
+describe('SpeechRecognitionSettings on a server without the model list', () => {
+  it('says so once and does not ask again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) // flushPromises needs setImmediate
+    getSetup.mockReset().mockResolvedValue({ choice: null, providers: PROVIDERS })
+    listModels.mockReset().mockRejectedValue(new HttpError(404, 'Not Found'))
+
+    const wrapper = await mountView()
+    await vi.advanceTimersByTimeAsync(60000)
+
+    expect(wrapper.find('[data-test="models-unsupported"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="models-unread"]').exists()).toBe(false)
+    expect(listModels).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
+  })
+})
