@@ -32,7 +32,6 @@ Gaps (documented, not force-tested):
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import importlib
 import sys
 import types
@@ -40,7 +39,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from _real_orm_import import build_real_modules
+from _real_orm_import import build_real_modules, real_modules_swapped
 from fastapi import HTTPException
 
 _SLM_ROOT = Path(__file__).resolve().parents[2]
@@ -50,24 +49,9 @@ if str(_SLM_ROOT) not in sys.path:
 _REAL_MODULES = build_real_modules(("models.database", "models.schemas", "services.code_status"))
 
 
-@contextlib.contextmanager
-def _real_modules_swapped():
-    """Temporarily put the real sqlalchemy/models modules into sys.modules."""
-    saved = {name: sys.modules.get(name) for name in _REAL_MODULES}
-    sys.modules.update(_REAL_MODULES)
-    try:
-        yield
-    finally:
-        for name, mod in saved.items():
-            if mod is not None:
-                sys.modules[name] = mod
-            else:
-                sys.modules.pop(name, None)
-
-
 def _load_api_module(dotted: str):
     """Import a real ``api.*`` router module under the real-module swap."""
-    with _real_modules_swapped():
+    with real_modules_swapped(_REAL_MODULES):
         sys.modules.pop(dotted, None)
         sys.modules.pop("services.node_events", None)  # re-bind to the real models (#17856)
         return importlib.import_module(dotted)
@@ -94,7 +78,7 @@ BackupCreate = _schemas.BackupCreate
 ReplicationCreate = _schemas.ReplicationCreate
 DataVerifyRequest = _schemas.DataVerifyRequest
 
-with _real_modules_swapped():
+with real_modules_swapped(_REAL_MODULES):
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 # Any already-authenticated principal — the route functions only receive the
@@ -138,7 +122,7 @@ async def _close_session_and_engine(session, engine) -> None:
 @pytest.fixture
 async def db():
     """A fresh real in-memory SQLite AsyncSession per test."""
-    with _real_modules_swapped():
+    with real_modules_swapped(_REAL_MODULES):
         engine = create_async_engine("sqlite+aiosqlite:///:memory:")  # canonical: ignore py-adhoc-db-engine
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)

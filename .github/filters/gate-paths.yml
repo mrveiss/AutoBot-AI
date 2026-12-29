@@ -58,6 +58,7 @@ migrations:
   - 'autobot_shared/log_flood.py'  # #23781
   - 'autobot_shared/logging_manager.py'
   - 'autobot-backend/user_management/config.py'
+  - 'autobot-backend/user_management/services/organization_service.py'  # #24103
   - 'autobot-backend/user_management/services/user_service.py'  # #24104
   # #17219: the model and row builder the chain test inserts through
   - 'autobot_shared/user_management/**'
@@ -91,6 +92,7 @@ migrations:
   - 'autobot-backend/llc/services/company_os/**'
   - 'autobot-backend/llc/services/goal.py'
   - 'autobot-backend/llc/services/delete_guard.py' # #12695
+  - 'autobot-backend/llc/services/contact.py' # #24103
   # #20086: imported by plan_convert_lines.py, which that test runs
   - 'autobot-backend/services/ai_line_change_proposal.py'
   - 'autobot_shared/ai_lines.py'

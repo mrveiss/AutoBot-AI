@@ -13,7 +13,7 @@ Canonical Base SQLAlchemy Models and Mixins (#12647)
   free), ``eager_defaults=True`` (#12322), and ``AsyncAttrs`` (#11684) for
   greenlet-safe ``awaitable_attrs``. Backend's ``Base`` is also the
   declarative base for ~40 non-``user_management`` model files
-  (``llc/models/*``, ``models/*.py``, ``canvas/models.py``), so its
+  (``models/*.py``, ``canvas/models.py``, the modules' models), so its
   timestamp behaviour cannot change without touching all of them.
 - **SLM** — plain ``Base(DeclarativeBase)`` with a *separate*
   ``TimestampMixin`` that models opt into per-table, and
