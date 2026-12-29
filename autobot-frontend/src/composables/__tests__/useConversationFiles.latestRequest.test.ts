@@ -7,9 +7,10 @@ import { ref, nextTick } from 'vue'
 const get = vi.fn()
 const post = vi.fn()
 const rawRequest = vi.fn()
-vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, post, rawRequest }) }))
+vi.mock('@/plugins/api', () => ({ useApiClient: () => typedApiStub({ get, post, rawRequest }) }))
 vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
 
+import { typedApiStub } from '@/test/utils/typedApiStub'
 import { useConversationFiles } from '../useConversationFiles'
 
 const entry = (id: string, mime = 'text/plain') => ({

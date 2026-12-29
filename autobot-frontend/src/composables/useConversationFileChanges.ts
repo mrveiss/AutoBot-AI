@@ -15,8 +15,8 @@ export interface ChangeDeps {
 }
 
 interface FileChange {
-  /** Resolves to whether the server made the change. */
-  send: () => Promise<boolean>
+  /** Ask the server for the change in the conversation that wanted it; resolves to whether it was made. */
+  send: (session: string) => Promise<boolean>
   /** Bring the page up to date; not called when the user left the conversation meanwhile (#24258). */
   apply: () => Promise<void> | void
   /** The `chat.conversationFiles.*` key of the text for a failure without a reason from the server. */
@@ -31,7 +31,7 @@ async function runChange(ctx: ConversationFileContext, change: FileChange): Prom
   const inSession = (): boolean => ctx.currentSessionId() === session
   ctx.error.value = null
   try {
-    const done = await change.send()
+    const done = await change.send(session)
     // After a switch the list, the error and the preview are the new conversation's.
     if (!inSession()) return done
     if (done) await change.apply()
@@ -59,14 +59,20 @@ function useNewFiles(ctx: ConversationFileContext, { loadFiles }: ChangeDeps) {
       return false
     }
     const body = { filename, content, mime_type: mimeType }
-    const send = () => succeeded(ctx.api.post<ChangeAnswer>(`${ctx.conversationApi()}/files/create`, body))
+    const send = (session: string) => succeeded(
+      ctx.api.call('post', '/api/conversation-files/conversation/{session_id}/files/create', { path: { session_id: session }, body }),
+    )
     return ctx.wrap(() => runChange(ctx, { send, apply: loadFiles, failed: 'createFailed', name: 'Create file' }))
   }
 
   const copyFile = async (fileId: string, newFilename?: string): Promise<boolean> => {
     if (!hasTarget(ctx, fileId)) return false
     const body = { new_filename: newFilename || null }
-    const send = () => succeeded(ctx.api.post<ChangeAnswer>(`${ctx.conversationApi()}/files/${fileId}/copy`, body))
+    const send = (session: string) => succeeded(
+      ctx.api.call('post', '/api/conversation-files/conversation/{session_id}/files/{file_id}/copy', {
+        path: { session_id: session, file_id: fileId }, body,
+      }),
+    )
     return ctx.wrap(() => runChange(ctx, { send, apply: loadFiles, failed: 'copyFailed', name: 'Copy' }))
   }
 
@@ -78,7 +84,11 @@ function useFileEdits(ctx: ConversationFileContext, { loadFiles, dropPreviewOf }
   const renameFile = async (fileId: string, newFilename: string): Promise<boolean> => {
     if (!hasTarget(ctx, fileId)) return false
     const body = { new_filename: newFilename }
-    const send = () => succeeded(ctx.api.put<ChangeAnswer>(`${ctx.conversationApi()}/files/${fileId}/rename`, body))
+    const send = (session: string) => succeeded(
+      ctx.api.call('put', '/api/conversation-files/conversation/{session_id}/files/{file_id}/rename', {
+        path: { session_id: session, file_id: fileId }, body,
+      }),
+    )
     const apply = (): void => {
       const file = ctx.files.value.find((f) => f.file_id === fileId)
       if (file) file.filename = newFilename
@@ -89,12 +99,21 @@ function useFileEdits(ctx: ConversationFileContext, { loadFiles, dropPreviewOf }
 
   const updateFileContent = async (fileId: string, content: string): Promise<boolean> => {
     if (!hasTarget(ctx, fileId)) return false
-    const send = () => succeeded(ctx.api.put<ChangeAnswer>(`${ctx.conversationApi()}/files/${fileId}/content`, { content }))
+    const send = (session: string) => succeeded(
+      ctx.api.call('put', '/api/conversation-files/conversation/{session_id}/files/{file_id}/content', {
+        path: { session_id: session, file_id: fileId }, body: { content },
+      }),
+    )
     return runChange(ctx, { send, apply: loadFiles, failed: 'saveFailed', name: 'Update content' })
   }
 
   return { renameFile, updateFileContent }
 }
+
+const sendDelete = (ctx: ConversationFileContext, session: string, fileId: string): Promise<unknown> =>
+  ctx.api.call('delete', '/api/conversation-files/conversation/{session_id}/files/{file_id}', {
+    path: { session_id: session, file_id: fileId },
+  })
 
 /** Delete each id in the conversation that started the bulk delete; returns the deleted ids and the first failure (#21337). */
 async function deleteEach(
@@ -104,9 +123,7 @@ async function deleteEach(
   let failure: unknown = null
   for (const fid of ids) {
     try {
-      await ctx.api.call('delete', '/api/conversation-files/conversation/{session_id}/files/{file_id}', {
-        path: { session_id: session, file_id: fid },
-      })
+      await sendDelete(ctx, session, fid)
       deleted.push(fid)
     } catch (err: unknown) {
       failure ??= err
@@ -137,8 +154,8 @@ async function deleteFiles(
 function useFileDeletes(ctx: ConversationFileContext, deps: ChangeDeps) {
   const deleteFile = async (fileId: string): Promise<boolean> => {
     if (!hasTarget(ctx, fileId)) return false
-    const send = async (): Promise<boolean> => {
-      await ctx.api.delete<unknown>(`${ctx.conversationApi()}/files/${fileId}`)
+    const send = async (session: string): Promise<boolean> => {
+      await sendDelete(ctx, session, fileId)
       return true
     }
     const apply = async (): Promise<void> => {

@@ -31,7 +31,7 @@ class UploadFileFailure extends Error {
 interface UploadBatch {
   files: File[]
   /** Fixed at the start: the rest of a batch must not go into a conversation the user switched to meanwhile. */
-  address: string
+  session: string
   /** The reload and the error belong to the session that started the upload (#21159). */
   inSession: () => boolean
   /** The progress figure belongs to the newest upload of that session. */
@@ -41,12 +41,14 @@ interface UploadBatch {
 
 /** POST one file (the route takes one `file` per request, #22015); false when the server did not store it. */
 async function postFile(
-  ctx: ConversationFileContext, address: string, file: File, onProgress: (share: number) => void,
+  ctx: ConversationFileContext, session: string, file: File, onProgress: (share: number) => void,
 ): Promise<boolean> {
   const formData = new FormData()
   formData.append('file', file)
   try {
-    const data = await ctx.api.post<{ success: boolean }>(address, formData, {
+    const data = await ctx.api.call('post', '/api/conversation-files/conversation/{session_id}/upload', {
+      path: { session_id: session },
+      body: formData,
       headers: { 'Content-Type': 'multipart/form-data' },
       onUploadProgress: (event: UploadProgressEvent) => { if (event.total) onProgress(event.loaded / event.total) },
     })
@@ -59,7 +61,7 @@ async function postFile(
 /** Post the files one after the other; stops at the first one the server did not store. */
 async function postEach(ctx: ConversationFileContext, batch: UploadBatch, progress: Ref<number>): Promise<boolean> {
   for (const [index, file] of batch.files.entries()) {
-    const stored = await postFile(ctx, batch.address, file, (share) => {
+    const stored = await postFile(ctx, batch.session, file, (share) => {
       if (batch.owns()) progress.value = Math.round(((index + share) * COMPLETE_PERCENT) / batch.files.length)
     })
     if (!stored) return false
@@ -112,8 +114,7 @@ export function useConversationFileUpload(ctx: ConversationFileContext, loadFile
     const token = request.begin()
     const inSession = (): boolean => ctx.currentSessionId() === session
     const owns = (): boolean => request.isCurrent(token) && inSession()
-    const address = `${ctx.conversationApi()}/upload`
-    const batch = { files: Array.from(fileList), address, inSession, owns, stored: 0 }
+    const batch = { files: Array.from(fileList), session, inSession, owns, stored: 0 }
     return ctx.wrap(() => runUpload(ctx, batch, uploadProgress, loadFiles))
   }
 

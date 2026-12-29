@@ -5,7 +5,7 @@
 import { computed, ref, type Ref } from 'vue'
 import { createLogger } from '@/utils/debugUtils'
 import { formatFileSize } from '@/utils/formatHelpers'
-import { mapFileList, type BackendFileList } from '@/utils/conversationFileList'
+import { mapFileList } from '@/utils/conversationFileList'
 import {
   failureText, tr, type ConversationFile, type ConversationFileContext, type FileStats,
 } from './conversationFileContext'
@@ -16,10 +16,14 @@ const logger = createLogger('useConversationFileList')
 const emptyStats = (): FileStats => ({ total_files: 0, total_size_bytes: 0, uploads_count: 0, generated_count: 0 })
 
 /** Ask for the list and store the reply, as long as `owns()` says it is still wanted. */
-async function fetchList(ctx: ConversationFileContext, stats: Ref<FileStats>, owns: () => boolean): Promise<void> {
+async function fetchList(
+  ctx: ConversationFileContext, session: string, stats: Ref<FileStats>, owns: () => boolean,
+): Promise<void> {
   const base = ctx.conversationApi()
   try {
-    const data = await ctx.api.get<BackendFileList>(`${base}/list`)
+    const data = await ctx.api.call('get', '/api/conversation-files/conversation/{session_id}/list', {
+      path: { session_id: session },
+    })
     if (data && owns()) {
       const mapped = mapFileList(data, base)
       ctx.files.value = mapped.files
@@ -61,7 +65,7 @@ export function useConversationFileList(ctx: ConversationFileContext) {
     ctx.error.value = null
     const token = request.begin()
     listLoading.value = true
-    await fetchList(ctx, stats, () => request.isCurrent(token) && session === ctx.currentSessionId())
+    await fetchList(ctx, session, stats, () => request.isCurrent(token) && session === ctx.currentSessionId())
     if (request.isCurrent(token)) listLoading.value = false
   }
 

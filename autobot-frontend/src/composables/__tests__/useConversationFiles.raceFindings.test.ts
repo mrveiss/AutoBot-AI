@@ -7,15 +7,15 @@ import { ref } from 'vue'
 const rawRequest = vi.fn()
 const get = vi.fn()
 const del = vi.fn()
-const call = vi.fn()
 const post = vi.fn()
 const put = vi.fn()
-vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ rawRequest, get, delete: del, call, post, put }) }))
+vi.mock('@/plugins/api', () => ({ useApiClient: () => typedApiStub({ rawRequest, get, delete: del, post, put }) }))
 vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
 vi.mock('@/i18n', () => ({
   default: { global: { t: (key: string, params: Record<string, unknown> = {}) => `${key}|${JSON.stringify(params)}` } },
 }))
 
+import { typedApiStub } from '@/test/utils/typedApiStub'
 import { useConversationFiles } from '../useConversationFiles'
 
 const entry = (id: string, mime: string) => ({
@@ -111,7 +111,7 @@ describe('preview races (#21337)', () => {
 })
 
 describe('bulk delete (#21337)', () => {
-  beforeEach(() => { get.mockReset(); del.mockReset(); call.mockReset() })
+  beforeEach(() => { get.mockReset(); del.mockReset() })
 
   it('sends every id to the session that asked, even after a switch mid-loop', async () => {
     const session = ref('s1')
@@ -119,13 +119,10 @@ describe('bulk delete (#21337)', () => {
     const f = useConversationFiles(session)
     await f.loadFiles()
     f.toggleFileSelection('a'); f.toggleFileSelection('b')
-    call.mockImplementation(async () => { session.value = 's2' })
+    del.mockImplementation(async () => { session.value = 's2' })
     await f.deleteSelectedFiles()
-    const route = '/api/conversation-files/conversation/{session_id}/files/{file_id}'
-    expect(call.mock.calls).toEqual([
-      ['delete', route, { path: { session_id: 's1', file_id: 'a' } }],
-      ['delete', route, { path: { session_id: 's1', file_id: 'b' } }],
-    ])
+    const address = '/api/conversation-files/conversation/s1/files'
+    expect(del.mock.calls).toEqual([[`${address}/a`], [`${address}/b`]])
   })
 
   it('surfaces a failure instead of reporting success, and keeps the failed file selected', async () => {
@@ -133,7 +130,7 @@ describe('bulk delete (#21337)', () => {
     const f = useConversationFiles('s1')
     await f.loadFiles()
     f.toggleFileSelection('a'); f.toggleFileSelection('b')
-    call.mockRejectedValueOnce({ response: { status: 403, data: { detail: 'not yours' } } }).mockResolvedValueOnce({})
+    del.mockRejectedValueOnce({ response: { status: 403, data: { detail: 'not yours' } } }).mockResolvedValueOnce({})
     expect(await f.deleteSelectedFiles()).toBe(false)
     expect(f.error.value).toBe('not yours')
     expect(Array.from(f.selectedFileIds.value)).toEqual(['a'])
@@ -143,13 +140,13 @@ describe('bulk delete (#21337)', () => {
 describe('a search narrows what is selected (#24258)', () => {
   const open = async () => {
     get.mockImplementation(async () => listing(entry('report-1', 'text/plain'), entry('private', 'text/plain'), entry('report-2', 'text/plain')))
-    call.mockResolvedValue({})
+    del.mockResolvedValue({})
     const f = useConversationFiles('s1')
     await f.loadFiles()
     return f
   }
-  const deletedIds = () => call.mock.calls.map(([, , options]) => options.path.file_id)
-  beforeEach(() => { get.mockReset(); call.mockReset() })
+  const deletedIds = () => del.mock.calls.map(([url]) => String(url).split('/').pop())
+  beforeEach(() => { get.mockReset(); del.mockReset() })
 
   it('Select all takes only the files shown, and only those are deleted', async () => {
     const f = await open()
@@ -198,12 +195,12 @@ describe('a failure after a conversation switch stays out of the new conversatio
     const switchAndRelease = async () => { session.value = 's2'; f.resetForSession(); release(); await Promise.resolve() }
     return { f, session, switchAndRelease }
   }
-  beforeEach(() => { get.mockReset(); del.mockReset(); call.mockReset(); post.mockReset(); put.mockReset() })
+  beforeEach(() => { get.mockReset(); del.mockReset(); post.mockReset(); put.mockReset() })
 
   it('bulk delete: the reload outliving the conversation does not write the old failure', async () => {
     const { f, switchAndRelease } = await setup()
     f.toggleFileSelection('a'); f.toggleFileSelection('b')
-    call.mockRejectedValueOnce(failure).mockResolvedValueOnce({})
+    del.mockRejectedValueOnce(failure).mockResolvedValueOnce({})
     const pending = f.deleteSelectedFiles()
     await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2))
     await switchAndRelease()
