@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from api import knowledge_suggestions
 from auth_middleware import get_current_user
-from autobot_shared.embedding_model import SearchFailedError
+from autobot_shared.embedding_model import EmbeddingUnavailableError, SearchFailedError
 from initialization.search_handlers import register_search_handlers
 from knowledge import vector_search_engine as vse
 from knowledge.search import SearchMixin
@@ -107,6 +107,37 @@ def test_a_gpu_leg_without_a_store_and_a_failing_cpu_leg_answer_503():
 
 
 @pytest.mark.asyncio
+async def test_a_refused_embedding_space_does_not_build_the_shared_index():
+    build = AsyncMock()
+    refused = AsyncMock(side_effect=EmbeddingUnavailableError("not recorded"))
+
+    with (
+        patch("knowledge.index_embedding_space.embed_in_index_space", refused),
+        patch("utils.gpu_vector_search.get_hybrid_vector_search", build),
+        pytest.raises(EmbeddingUnavailableError),
+    ):
+        await vse._GPUBackend().search("q", 5, None)
+
+    build.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_shared_index_built_without_a_client_takes_the_first_one_given(monkeypatch):
+    from utils import gpu_vector_search as gpu
+
+    monkeypatch.setattr(gpu, "_hybrid_search", None)
+    monkeypatch.setattr(gpu.HybridVectorSearch, "initialize", AsyncMock(return_value=True))
+    first, second = object(), object()
+
+    built = await gpu.get_hybrid_vector_search()
+    assert built.chromadb is None
+    assert await gpu.get_hybrid_vector_search(chromadb_client=first) is built
+    await gpu.get_hybrid_vector_search(chromadb_client=second)
+
+    assert built.chromadb is first
+
+
+@pytest.mark.asyncio
 async def test_a_gpu_leg_that_searched_and_found_nothing_is_not_retried():
     engine = _gpu_engine(_hybrid())
 
@@ -118,11 +149,17 @@ async def test_a_gpu_leg_that_searched_and_found_nothing_is_not_retried():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "search, failed", [(AsyncMock(return_value=[]), False), (AsyncMock(side_effect=SearchFailedError("x")), True)]
+    "kb, failed",
+    [
+        ({"search": AsyncMock(return_value=[])}, False),
+        ({"search": AsyncMock(side_effect=SearchFailedError("x"))}, True),
+        ({"search": AsyncMock(return_value=None)}, True),
+        ({}, True),
+    ],
 )
-async def test_a_claim_whose_search_failed_is_marked_and_not_cached(monkeypatch, search, failed):
+async def test_a_claim_whose_search_failed_is_marked_and_not_cached(monkeypatch, kb, failed):
     monkeypatch.setattr("services.claim_classifier.trusted_acl_epoch", AsyncMock(return_value="e1"))
-    classifier = ClaimClassifier(SimpleNamespace(search=search))
+    classifier = ClaimClassifier(SimpleNamespace(**kb))
     classifier._initialized = True
     classifier._redis_client = SimpleNamespace(get=AsyncMock(return_value=None), setex=AsyncMock())
 

@@ -945,8 +945,8 @@ class HybridVectorSearch(AsyncInitializable):
         collection_name: str,
         metadata_filter: Dict[str, Any] | None = None,
     ) -> List[GpuSearchResult]:
-        """Fetch content and metadata from ChromaDB. Under a *metadata_filter* only a hit that was fetched and
-        matches is kept (fail closed, #19144). A failed lookup raises: it is not "no matches" (#23077)."""
+        """Fetch content and metadata from ChromaDB. Only a hit the store has, and that matches a given
+        *metadata_filter*, is kept (fail closed, #19144). A failed lookup raises: it is not "no matches" (#23077)."""
         try:
             collection: BaseCollection = await asyncio.to_thread(self.chromadb.get_collection, collection_name)
             doc_ids = [r.doc_id for r in results]
@@ -956,11 +956,12 @@ class HybridVectorSearch(AsyncInitializable):
             enriched = []
             for result in results:
                 data = doc_lookup.get(result.doc_id)
-                if metadata_filter and (data is None or not self._matches_filter(data["metadata"], metadata_filter)):
+                if data is None:  # the index still names a document the store no longer has
                     continue
-                if data is not None:
-                    result.content = data["content"]
-                    result.metadata = data["metadata"]
+                if metadata_filter and not self._matches_filter(data["metadata"], metadata_filter):
+                    continue
+                result.content = data["content"]
+                result.metadata = data["metadata"]
                 enriched.append(result)
             return enriched
 
@@ -1144,6 +1145,8 @@ async def get_hybrid_vector_search(
             if _hybrid_search is None:
                 _hybrid_search = HybridVectorSearch(chromadb_client=chromadb_client, config=config)
 
+    if _hybrid_search.chromadb is None:  # first built by a caller that had no client (#23077)
+        _hybrid_search.chromadb = chromadb_client
     await _hybrid_search.initialize()
     return _hybrid_search
 

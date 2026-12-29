@@ -385,10 +385,12 @@ class ClaimClassifier:
                 results = await self.kb.search(claim, top_k=5)  # the list of hits; limit= answers a dict
             else:
                 logger.warning("Knowledge base has no search method")
-                return []
+                return None
+            if results is None:  # the search did not answer: not "nothing found" (#23077)
+                return None
 
             manager = getattr(self.kb, "ownership_manager", None)
-            return await filter_for_principal(results or [], principal, manager)
+            return await filter_for_principal(results, principal, manager)
         except Exception as e:
             logger.error("KB search failed for a claim: %s", describe_failure(e))
             return None

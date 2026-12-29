@@ -80,13 +80,13 @@ def _hybrid(lookup: dict | Exception):
 
 
 @pytest.mark.asyncio
-async def test_gpu_enrich_drops_a_hit_it_cannot_check_under_a_filter():
+async def test_gpu_enrich_drops_a_hit_the_store_does_not_have():
     search, hits = _hybrid({"good": dict(_GOOD)})
     where = {"collection": {"$ne": config.research_quarantine_collection}}
 
     assert [r.doc_id for r in await search._enrich_from_chromadb(hits, "default", where)] == ["good"]
     search, hits = _hybrid({"good": dict(_GOOD)})
-    assert [r.doc_id for r in await search._enrich_from_chromadb(hits, "default", None)] == ["good", "unlooked"]
+    assert [r.doc_id for r in await search._enrich_from_chromadb(hits, "default", None)] == ["good"]
 
 
 @pytest.mark.asyncio
