@@ -12,6 +12,7 @@
  */
 import { ref } from 'vue'
 import { createLogger } from '@/utils/debugUtils'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('browserSpeech')
 
@@ -119,5 +120,5 @@ const BCP47_TAGS: Record<string, string> = {
 }
 
 export function browserLanguageTag(language: string): string {
-  return BCP47_TAGS[language] ?? language
+  return ownValue(BCP47_TAGS, language, language)
 }

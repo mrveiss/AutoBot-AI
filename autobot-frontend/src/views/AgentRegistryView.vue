@@ -14,7 +14,7 @@ import { ref, onMounted, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAgentRegistry, type SpecializedAgent } from '@/composables/useAgentRegistry'
 import { useAvailableModels } from '@/composables/useAvailableModels'
-import { BaseModal } from '@autobot/ui'
+import { BaseModal, ownValue } from '@autobot/ui'
 import AgentSettingsPanel from '@/components/agents/AgentSettingsPanel.vue'
 import { useUserStore } from '@/stores/useUserStore'
 import { createLogger } from '@/utils/debugUtils'
@@ -80,7 +80,7 @@ function tierLabel(tier: string): string {
 }
 
 function getColorClasses(color: string): string {
-  return colorMap[color] || colorMap.gray
+  return ownValue(colorMap, color, colorMap.gray)
 }
 
 
