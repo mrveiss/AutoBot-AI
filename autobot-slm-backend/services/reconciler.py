@@ -69,12 +69,14 @@ from services.remediation_pass import (
 from services.self_model_store import apply_heartbeat_extra_data
 from services.service_extra_data import engine_degraded_fields, is_managed_autobot_service
 from services.service_remediation_tracker import (
+    NOT_STARTED,
     attempts_after_failure,
     clear_service_remediation,
     log_restart_result,
     read_service_remediation,
     settle_remediation,
     tracker_after_restart,
+    which_attempt,
     write_service_remediation,
 )
 from services.service_upsert import load_node_services, remove_stale_services, upsert_service
@@ -957,7 +959,13 @@ class ReconcilerService:
         await db.commit()
 
     async def _record_remediation_result(
-        self, db: AsyncSession, node: Node, success: bool, tracker: dict, restarted: bool = True
+        self,
+        db: AsyncSession,
+        node: Node,
+        success: bool,
+        tracker: dict,
+        restarted: bool = True,
+        cause: str | None = None,
     ) -> None:
         """Create completion event and broadcast for remediation result.
 
@@ -993,7 +1001,7 @@ class ReconcilerService:
             # to restart" after the event learned to distinguish the stages.
             stage = "restart" if not restarted else "heartbeat"
             failure_message = (
-                f"Failed to restart SLM agent on {node.hostname}"
+                f"Failed to restart SLM agent on {node.hostname}" + (f": {cause}" if cause == NOT_STARTED else "")
                 if not restarted
                 else f"SLM agent on {node.hostname} restarted but did not resume heartbeating"
             )
@@ -1007,7 +1015,7 @@ class ReconcilerService:
                     "action": "restart_agent",
                     "success": False,
                     "failed_at": stage,
-                    "attempts_remaining": MAX_REMEDIATION_ATTEMPTS - tracker["count"] - 1,
+                    "attempts_remaining": MAX_REMEDIATION_ATTEMPTS - attempts_after_failure(tracker["count"], cause),
                 },
             )
             logger.warning("Remediation failed for node %s at the %s stage", node_id, stage)
@@ -1089,9 +1097,7 @@ class ReconcilerService:
 
         # Restart the SLM agent via Ansible. The run's inventory lists nodes by ID (#23972).
         restarted, cause = await self._restart_service_via_ansible(
-            node.node_id,
-            "slm-agent",
-            timeout_s=REMEDIATION_PLAYBOOK_TIMEOUT_S,
+            node.node_id, "slm-agent", address=node.ip_address, timeout_s=REMEDIATION_PLAYBOOK_TIMEOUT_S
         )
 
         # #14344: the restart exiting 0 is not remediation. A node whose agent
@@ -1109,7 +1115,7 @@ class ReconcilerService:
         }
 
         # Record result and broadcast
-        await self._record_remediation_result(db, node, success, tracker, restarted=restarted)
+        await self._record_remediation_result(db, node, success, tracker, restarted=restarted, cause=cause)
         return True
 
     async def _heartbeat_returned(self, node: Node, restarted_at: datetime) -> bool:
@@ -1151,13 +1157,14 @@ class ReconcilerService:
         hostname: str,
         service_name: str,
         timeout_s: int,
+        address: str | None = None,
     ) -> tuple[bool, str | None]:
         """Restart a systemd service on a remote node via Ansible playbook.
 
-        A timed-out run comes back `success=False` (#14524), so this always
-        returns False for it too -- what makes the timeout safe for both
-        callers (`_remediate_node`, `_remediate_failed_service`) to advance
-        their attempt counters toward escalation instead of resetting.
+        A timed-out run comes back `success=False` (#14524), so this returns False for it too, and both
+        callers (`_remediate_node`, `_remediate_failed_service`) advance their attempt counters toward
+        escalation instead of resetting. A restart refused because of a running copy never started (#23746), so
+        it does not count; `address` says whether the node is this machine, where such copies run.
 
         `timeout_s` is REQUIRED, not defaulted (review, round 2): the two
         callers restart very different shapes of unit -- `_remediate_node`
@@ -1169,22 +1176,20 @@ class ReconcilerService:
         """
         try:
             from services.playbook_executor import get_playbook_executor
+            from services.service_restart import agreed_action
 
-            executor = get_playbook_executor()
-            result = await executor.execute_playbook(
-                playbook_name="manage-service.yml",
-                limit=[hostname],
-                extra_vars={
-                    "service_name": service_name,
-                    "service_action": "restarted",
-                },
-                timeout_s=timeout_s,
-            )
+            with agreed_action(address, "restart", [service_name]):
+                result = await get_playbook_executor().execute_playbook(
+                    playbook_name="manage-service.yml",
+                    limit=[hostname],
+                    extra_vars={"service_name": service_name, "service_action": "restarted"},
+                    timeout_s=timeout_s,
+                )
             return log_restart_result(service_name, hostname, timeout_s, result)
 
         except Exception as e:
             logger.warning("Error restarting %s on %s: %s", service_name, hostname, e)
-            return False, str(e)
+            return False, NOT_STARTED if hasattr(e, "operator_message") else str(e)
 
     def reset_remediation_tracker(self, node_id: str) -> None:
         """Reset remediation tracker for a node (e.g., after manual intervention)."""
@@ -1330,6 +1335,7 @@ class ReconcilerService:
         service: Service,
         success: bool,
         tracker: dict,
+        cause: str | None = None,
     ) -> None:
         """Handle success/failure after service restart attempt.
 
@@ -1346,22 +1352,14 @@ class ReconcilerService:
                 message=f"Successfully restarted {service.service_name}",
             )
         else:
-            logger.warning(
-                "Failed to restart service %s on %s (attempt %d/%d)",
-                service.service_name,
-                node.node_id,
-                tracker["count"] + 1,
-                MAX_SERVICE_RESTART_ATTEMPTS,
-            )
+            which = which_attempt(tracker["count"], cause, MAX_SERVICE_RESTART_ATTEMPTS)
+            logger.warning("Failed to restart service %s on %s (%s)", service.service_name, node.node_id, which)
             await self._broadcast_service_remediation(
                 node.node_id,
                 service.service_name,
                 "completed",
                 success=False,
-                message=(
-                    f"Failed to restart {service.service_name} "
-                    f"(attempt {tracker['count'] + 1}/{MAX_SERVICE_RESTART_ATTEMPTS})"
-                ),
+                message=f"Failed to restart {service.service_name} ({which})",
             )
         await db.commit()
 
@@ -1409,6 +1407,7 @@ class ReconcilerService:
         success, cause = await self._restart_service_via_ansible(
             node.node_id,
             service.service_name,
+            address=node.ip_address,
             timeout_s=SERVICE_RESTART_PLAYBOOK_TIMEOUT_S,
         )
 
@@ -1421,7 +1420,7 @@ class ReconcilerService:
         # #20796: a start counts until it settles; #16712 AC: exhaustion names the cause.
         write_service_remediation(service, tracker_after_restart(fresh_tracker, success, cause))
 
-        await self._handle_service_restart_result(db, node, service, success, fresh_tracker)
+        await self._handle_service_restart_result(db, node, service, success, fresh_tracker, cause)
         return True
 
     async def _broadcast_service_remediation(

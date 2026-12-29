@@ -738,6 +738,7 @@
     "verifying": "Verifying…"
   },
   "fleet": {
+    "notReported": "Not reported",
     "assignNPURoleModal": {
       "afterAssigningTheRole": "After assigning the role, the system will automatically detect NPU capabilities\n                including device type, available models, and memory capacity.",
       "allAvailableNodesEither": "All available nodes either already have the NPU Worker role or are offline.\n                Ensure nodes are online before assigning roles.",
@@ -845,7 +846,8 @@
       "rebalanceFailed": "Rebalance failed",
       "highUtilizationSpread": "High utilization spread ({spread}%). Consider switching to \"least-loaded\" strategy.",
       "moderateUtilizationSpread": "Moderate utilization spread ({spread}%). Current strategy may be adequate.",
-      "loadWellDistributed": "Load is well distributed. No action needed."
+      "loadWellDistributed": "Load is well distributed. No action needed.",
+      "utilizationNotReported": "Fewer than two workers report their utilization, so their load cannot be compared."
     },
     "nPUDetailsPanel": {
       "alertOnly": "Alert Only",
@@ -870,10 +872,9 @@
       "memory": "Memory",
       "modelsCount": "Models ({count})",
       "noModelsDetected": "No models detected",
-      "notAvailable": "N/A",
       "pending": "Pending",
       "priority110": "Priority (1-10)",
-      "queueDepthValue0Requests": "Queue Depth: {value0} requests",
+      "queueDepthValue0": "Queue depth: {value0}",
       "refreshStatus": "Refresh Status",
       "refreshing": "Refreshing...",
       "removeNPURole": "Remove NPU Role",
@@ -899,7 +900,7 @@
       "modelsLoaded": "Models Loaded",
       "queueDepth": "Queue Depth",
       "utilization": "Utilization",
-      "value0GBMemoryMaxValue1Concurrent": "{value0} GB Memory · Max {value1} concurrent"
+      "value0GBMemory": "{value0} GB memory"
     },
     "nPUPerformanceMetrics": {
       "avgLatencyMs": "Avg Latency (ms)",
@@ -921,7 +922,8 @@
     },
     "nPUWorkerMonitor": {
       "avgUtilization": "Avg utilization:",
-      "currentTask": "Current Task",
+      "modelsLoaded": "Models loaded",
+      "none": "None",
       "noNPUWorkers": "No NPU Workers",
       "noNodesWithThe": "No nodes with the npu-worker role are registered in the fleet.",
       "online": "online",
@@ -1466,7 +1468,6 @@
       "loadError": "Failed to load logs: {error}"
     },
     "metricsDetailsView": {
-      "activeWorkers": "Active Workers",
       "avgResponseTime": "Avg Response Time",
       "avgUtilization": "Avg Utilization",
       "errorLoadingMetrics": "Error Loading Metrics",
@@ -1854,11 +1855,14 @@
       },
       "gpu": {
         "title": "GPU",
-        "absent": "The main backend reports no GPU on this install."
+        "absent": "The main backend reports no GPU on this install.",
+        "unknown": "The main backend could not find out whether this install has a GPU."
       },
       "npu": {
         "title": "NPU",
-        "absent": "The main backend reports no NPU on this install."
+        "absent": "The main backend reports no NPU on this install.",
+        "unusable": "This install has an NPU, but the main backend cannot use it: OpenVINO does not offer it.",
+        "unknown": "The main backend could not find out whether this install has an NPU."
       },
       "stat": {
         "cpu": "CPU",
@@ -2296,6 +2300,7 @@
     }
   },
   "performanceView": {
+    "noData": "No data",
     "avgLatency": "Avg Latency:",
     "errorRate": "Error Rate:",
     "performance": "Performance",
