@@ -487,8 +487,9 @@ async def stop_redis_dependent_loops(report: "_ShutdownReport") -> None:
     try:
         import services.npu_worker_manager as _npu_wm
 
-        if _npu_wm._worker_manager is not None:
-            await _npu_wm._worker_manager.stop_health_monitoring()
+        manager = _npu_wm.get_worker_manager.peek()
+        if manager is not None:
+            await manager.stop_health_monitoring()
             logger.info("✅ NPU worker manager monitoring stopped")
     except Exception as _npu_err:
         report.failed("NPU worker manager shutdown", _npu_err)

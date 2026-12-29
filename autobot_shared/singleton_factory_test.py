@@ -5,6 +5,7 @@
 """Tests for autobot_shared.singleton_factory."""
 
 import asyncio
+import inspect
 import threading
 
 import pytest
@@ -393,3 +394,29 @@ class TestAsyncLazySingletonSeams:
         get.set_for_test(sentinel)
         await get.reset()
         assert await get() is real
+
+
+class TestAsyncLazySingletonArguments:
+    """Getters that take arguments: the call that builds passes them on (#24257)."""
+
+    @pytest.mark.asyncio
+    async def test_only_the_building_call_is_heard(self):
+        async def factory(name="default"):
+            return [name]
+
+        get = async_lazy_singleton(factory)
+        first = await get("first")
+        assert first == ["first"]
+        assert await get("second") is first
+        assert await get() is first
+
+    def test_the_getter_shows_the_factory_signature_and_never_varargs(self):
+        async def with_args(client=None):
+            return client
+
+        class Service:
+            def __init__(self, path: str = "x"):
+                self.path = path
+
+        assert list(inspect.signature(async_lazy_singleton(with_args)).parameters) == ["client"]
+        assert list(inspect.signature(async_lazy_singleton(Service)).parameters) == []

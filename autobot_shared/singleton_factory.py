@@ -14,18 +14,21 @@ Issue #23426: every returned factory also carries ``peek()`` (cached instance
 or ``None``, never builds) and records its last build error class, so a health
 probe can report state without ever triggering a build.  ``async_lazy_singleton``
 is single-flight and cancellation-safe: one loop-owned task builds the instance
-and every caller shares it through ``autobot_shared.single_flight`` (#22597).
+and every caller shares it through ``autobot_shared.single_flight`` (#22597). It passes the arguments of the
+call that starts a build to the factory, for the getters that take them (#24257).
 """
 
 import asyncio
+import functools
 import importlib
 import inspect
 from threading import Lock
-from typing import Any, Awaitable, Callable, TypeVar
+from typing import Any, Awaitable, Callable, Protocol, TypeVar, cast, overload
 
 from autobot_shared.single_flight import SingleFlight
 
 T = TypeVar("T")
+T_co = TypeVar("T_co", covariant=True)
 
 _PEEK_MARKER = "_autobot_singleton_peek"
 
@@ -211,11 +214,12 @@ class _AsyncSlot:
         self._factory = factory
         self._errors = errors
 
-    async def _build(self) -> Any:
+    async def _build(self, args: tuple, kwargs: dict) -> Any:
         me = asyncio.current_task()
         try:
             factory = self._factory
-            value = await factory() if inspect.iscoroutinefunction(factory) else factory()
+            is_coroutine = inspect.iscoroutinefunction(factory)
+            value = await factory(*args, **kwargs) if is_coroutine else factory(*args, **kwargs)
         except Exception as exc:
             if self._flight.current(None) is me:  # a build dropped by reset()/set_for_test() records nothing
                 self._errors.record(exc)
@@ -225,10 +229,10 @@ class _AsyncSlot:
             self._errors.clear()
         return value
 
-    async def get(self) -> Any:
+    async def get(self, args: tuple, kwargs: dict) -> Any:
         if self.instance is not None:
             return self.instance
-        return await self._flight.run(None, self._build)
+        return await self._flight.run(None, functools.partial(self._build, args, kwargs))
 
     def drop(self, instance: Any = None) -> None:
         """Forget any in-flight build and set the cached instance (``None`` clears it)."""
@@ -236,13 +240,37 @@ class _AsyncSlot:
         self._flight.forget(None)
 
 
-def async_lazy_singleton(factory: Callable[..., Any]) -> Callable[[], Awaitable[T]]:
+class AsyncSingleton(Protocol[T_co]):
+    """What ``async_lazy_singleton`` returns: the getter and its seams."""
+
+    async def __call__(self, *args: Any, **kwargs: Any) -> T_co: ...
+
+    def peek(self) -> T_co | None: ...
+
+    async def reset(self) -> None: ...
+
+    def set_for_test(self, instance: Any) -> None: ...
+
+
+@overload
+def async_lazy_singleton(factory: Callable[..., Awaitable[T]]) -> AsyncSingleton[T]: ...
+
+
+@overload
+def async_lazy_singleton(factory: Callable[..., T]) -> AsyncSingleton[T]: ...
+
+
+def async_lazy_singleton(factory: Callable[..., Any]) -> AsyncSingleton[Any]:
     """Return an async factory that creates and caches a single-flight lazy singleton (#5632, #23426).
 
     The factory may be sync or ``async def``. The first ``await get()`` starts ONE loop-owned task that every
     caller shares (``SingleFlight``), so a cancelled waiter (e.g. a health-probe timeout) leaves the
-    build running instead of letting the next caller start another. A failed build is cleared so the next call
-    retries (#19156); its error class is recorded (``get.peek.last_error()``).
+    build running instead of letting the next caller start another. A caller gets the instance only once the
+    factory has returned; a failed build keeps nothing, so the next call retries (#19156, #24257), and its
+    error class is recorded (``get.peek.last_error()``).
+
+    Arguments of ``get()`` go to the factory of the build that call starts; once an instance exists they are
+    ignored. A factory function's parameters are the getter's signature.
 
     Exposes ``peek()`` (cached instance or ``None``; never builds), ``await reset()`` (a coroutine: MUST be
     awaited; drops the instance and any in-flight build) and ``set_for_test(instance)``. Test seams only.
@@ -250,14 +278,17 @@ def async_lazy_singleton(factory: Callable[..., Any]) -> Callable[[], Awaitable[
     errors = _LastError()
     flight = _AsyncSlot(factory, errors)
 
-    async def get() -> T:
-        return await flight.get()
+    async def get(*args: Any, **kwargs: Any) -> Any:
+        return await flight.get(args, kwargs)
 
     async def _reset() -> None:
         flight.drop()
         errors.clear()
 
+    # FastAPI reads the signature of a dependency: never show it ``*args``.
+    signature = inspect.signature(factory) if inspect.isfunction(factory) else inspect.Signature()
+    get.__signature__ = signature  # type: ignore[attr-defined]
     get.reset = _reset  # type: ignore[attr-defined]
     get.set_for_test = flight.drop  # type: ignore[attr-defined]
     get.peek = _mark_peek(lambda: flight.instance, errors)  # type: ignore[attr-defined]
-    return get
+    return cast("AsyncSingleton[Any]", get)

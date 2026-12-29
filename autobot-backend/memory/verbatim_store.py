@@ -28,6 +28,7 @@ from typing import Any, Dict, List
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.text_tokens import word_token_list
 from utils.chroma_paging import gather_pages
 
@@ -153,7 +154,7 @@ class VerbatimStore:
 
     def __init__(self) -> None:
         self._collection = None
-        self._init_lock = asyncio.Lock()
+        self._collection_flight: SingleFlight[None, Any] = SingleFlight()
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -164,19 +165,18 @@ class VerbatimStore:
         if self._collection is not None:
             return self._collection
 
-        async with self._init_lock:
-            if self._collection is not None:
-                return self._collection
+        return await self._collection_flight.run(None, self._open_collection)
 
-            from utils.async_chromadb_client import get_async_chromadb_client
+    async def _open_collection(self):
+        from utils.async_chromadb_client import get_async_chromadb_client
 
-            client = await get_async_chromadb_client()
-            self._collection = await client.get_or_create_collection(
-                name=_COLLECTION_NAME,
-                metadata={"hnsw:space": "cosine"},
-            )
-            logger.info("VerbatimStore: collection '%s' ready", _COLLECTION_NAME)
-            return self._collection
+        client = await get_async_chromadb_client()
+        self._collection = await client.get_or_create_collection(
+            name=_COLLECTION_NAME,
+            metadata={"hnsw:space": "cosine"},
+        )
+        logger.info("VerbatimStore: collection '%s' ready", _COLLECTION_NAME)
+        return self._collection
 
     # ------------------------------------------------------------------
     # Public API

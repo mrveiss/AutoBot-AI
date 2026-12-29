@@ -22,6 +22,7 @@ import yaml
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.npu.integration import NPU_WORKERS_CONFIG
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.singleton_factory import async_lazy_singleton
 from autobot_shared.time_utils import now_utc, utc_timestamp
 from constants.path_constants import PATH
 from constants.threshold_constants import RetryConfig, TimingConstants
@@ -1394,24 +1395,15 @@ class NPUWorkerManager(AsyncInitializable):
 
 
 # Global worker manager instance (thread-safe)
-import asyncio as _asyncio_lock
-
 from autobot_shared.ssot_constants import TTL_24_HOURS
 
-_worker_manager: NPUWorkerManager | None = None
-_worker_manager_lock = _asyncio_lock.Lock()
+
+async def _build_worker_manager(redis_client=None) -> NPUWorkerManager:
+    """One loaded and monitoring manager. Only the client of the call that builds it counts."""
+    manager = NPUWorkerManager(redis_client=redis_client)
+    await manager.ensure_initialized()
+    await manager.start_health_monitoring()
+    return manager
 
 
-async def get_worker_manager(redis_client=None) -> NPUWorkerManager:
-    """Get or create global worker manager instance (thread-safe)."""
-    global _worker_manager
-
-    if _worker_manager is None:
-        async with _worker_manager_lock:
-            # Double-check after acquiring lock
-            if _worker_manager is None:
-                _worker_manager = NPUWorkerManager(redis_client=redis_client)
-                await _worker_manager.initialize()
-                await _worker_manager.start_health_monitoring()
-
-    return _worker_manager
+get_worker_manager = async_lazy_singleton(_build_worker_manager)

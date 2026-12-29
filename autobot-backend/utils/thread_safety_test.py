@@ -59,39 +59,31 @@ class TestIntelligentAgentReloadThreadSafety:
     """Test thread-safe agent reload (Issue #481)"""
 
     @pytest.mark.asyncio
-    async def test_reload_uses_lock(self):
-        """Test that reload_agent uses the initialization lock"""
+    async def test_concurrent_reload_safety(self, monkeypatch):
+        """Concurrent reloads of the real endpoint leave one finished agent behind."""
         from api import intelligent_agent
 
-        # Verify lock exists
-        assert hasattr(intelligent_agent, "_agent_initialization_lock")
-        assert isinstance(intelligent_agent._agent_initialization_lock, asyncio.Lock)
+        class _Agent:
+            ready = False
 
-    @pytest.mark.asyncio
-    async def test_concurrent_reload_safety(self):
-        """Test that concurrent reloads don't cause race conditions"""
-        from api import intelligent_agent
+            async def initialize(self):
+                await asyncio.sleep(0)
+                self.ready = True
+                return {"status": "success"}
 
-        # Reset agent instance
-        intelligent_agent._agent_instance = None
+        async def _knowledge_base():
+            return object()
 
-        reload_count = {"count": 0}
-        errors = []
-
-        async def mock_reload():
-            try:
-                # Simulate what reload_agent does
-                async with intelligent_agent._agent_initialization_lock:
-                    intelligent_agent._agent_instance = None
-                reload_count["count"] += 1
-            except Exception as e:
-                errors.append(e)
-
-        # Run 10 concurrent reloads
-        await asyncio.gather(*[mock_reload() for _ in range(10)])
-
-        assert len(errors) == 0, f"Errors during concurrent reload: {errors}"
-        assert reload_count["count"] == 10
+        dependencies = (lambda *_: _Agent(), _knowledge_base, lambda: None, lambda: None, lambda: None)
+        monkeypatch.setattr(intelligent_agent, "get_lazy_dependencies", lambda: dependencies)
+        intelligent_agent._agent.set_for_test(None)
+        try:
+            await asyncio.gather(*[intelligent_agent.reload_agent(admin_check=True) for _ in range(10)])
+            first, second = await asyncio.gather(intelligent_agent.get_agent(), intelligent_agent.get_agent())
+            assert first is second
+            assert first.ready
+        finally:
+            intelligent_agent._agent.set_for_test(None)
 
 
 class TestConfigServiceFileLocking:

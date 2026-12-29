@@ -27,6 +27,8 @@ from fastapi.responses import JSONResponse
 from advanced_rag_optimizer import get_rag_optimizer
 from auth_middleware import check_admin_permission
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.singleton_factory import async_lazy_singleton
 from constants.threshold_constants import TimingConstants
 from knowledge_sync_incremental import IncrementalKnowledgeSync
 from utils.catalog_http_exceptions import raise_kb_error
@@ -74,8 +76,7 @@ class KnowledgeSyncService:
             self.incremental_sync = IncrementalKnowledgeSync()
             await self.incremental_sync.initialize()
 
-            # Initialize RAG optimizer
-            self.rag_optimizer = await get_rag_optimizer()
+            await self._attach_rag_optimizer()
 
             logger.info("Knowledge sync service initialized successfully")
             return True
@@ -83,6 +84,13 @@ class KnowledgeSyncService:
         except Exception as e:
             logger.error("Failed to initialize sync service: %s", e)
             return False
+
+    async def _attach_rag_optimizer(self) -> None:
+        """The sync service works without it, so a failed optimizer setup must not take it down."""
+        try:
+            self.rag_optimizer = await get_rag_optimizer()
+        except Exception as e:
+            logger.warning("RAG optimizer unavailable to the sync service: %s", describe_failure(e))
 
     async def start_daemon(self, interval_minutes: int = 15) -> None:
         """Start the background sync daemon."""
@@ -390,25 +398,16 @@ class KnowledgeSyncService:
             }
 
 
-# Global service instance (thread-safe)
-import asyncio as _asyncio_lock
+# Global service instance
+async def _build_sync_service() -> KnowledgeSyncService:
+    """One initialised sync service; a failed setup raises, so nothing is kept (#24257)."""
+    service = KnowledgeSyncService()
+    if not await service.initialize():
+        raise RuntimeError("Knowledge sync service setup failed")
+    return service
 
-_sync_service_instance = None
-_sync_service_lock = _asyncio_lock.Lock()
 
-
-async def get_sync_service() -> KnowledgeSyncService:
-    """Get the global sync service instance (thread-safe)."""
-    global _sync_service_instance
-
-    if _sync_service_instance is None:
-        async with _sync_service_lock:
-            # Double-check after acquiring lock
-            if _sync_service_instance is None:
-                _sync_service_instance = KnowledgeSyncService()
-                await _sync_service_instance.initialize()
-
-    return _sync_service_instance
+get_sync_service = async_lazy_singleton(_build_sync_service)
 
 
 # FastAPI router for REST API endpoints

@@ -11,6 +11,7 @@ Pool sizes are coordinated via SSOT config (#2860).
 """
 
 import asyncio
+import functools
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -21,6 +22,7 @@ import aiosqlite
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.sql_identifier import validate_sql_identifier
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.sqlite_connection import apply_sqlite_pragmas_async
 
 # Import shared database helpers (Issue #292 - Eliminate duplicate code)
@@ -74,6 +76,7 @@ class AsyncSQLiteConnectionPool:
         self.timeout = timeout
         self._pool = asyncio.Queue(maxsize=self.pool_size)
         self._lock = asyncio.Lock()
+        self._init_flight: SingleFlight[None, None] = SingleFlight()
         self._created_connections = 0
         self._stats = PoolStats()
         self._initialized = False
@@ -106,27 +109,21 @@ class AsyncSQLiteConnectionPool:
 
     async def _initialize_pool(self):
         """Initialize the connection pool with pre-created connections."""
-        if self._initialized:
-            return
+        if not self._initialized:
+            await self._init_flight.run(None, self._create_initial_connections)
 
-        async with self._lock:
-            if self._initialized:
-                return
+    async def _create_initial_connections(self) -> None:
+        # Not under self._lock: _create_connection takes it, and an asyncio.Lock is not reentrant.
+        initial_size = min(5, self.pool_size)  # Start with 5 connections
+        for _ in range(initial_size):
+            try:
+                conn = await self._create_connection()
+                await self._pool.put(conn)
+            except Exception as e:
+                logger.error("Failed to create initial async connection: %s", e)
 
-            # Pre-create initial connections
-            initial_size = min(5, self.pool_size)  # Start with 5 connections
-            for _ in range(initial_size):
-                try:
-                    conn = await self._create_connection()
-                    await self._pool.put(conn)
-                except Exception as e:
-                    logger.error("Failed to create initial async connection: %s", e)
-
-            self._initialized = True
-            logger.info(
-                "Async connection pool initialized with %s connections",
-                initial_size,
-            )
+        self._initialized = True
+        logger.info("Async connection pool initialized with %s connections", initial_size)
 
     async def _acquire_connection(self) -> aiosqlite.Connection:
         """Acquire a connection from pool or create new one (Issue #315: extracted).
@@ -249,6 +246,7 @@ class AsyncSQLiteConnectionPool:
 # Global async connection pools per database
 _async_connection_pools: Dict[str, AsyncSQLiteConnectionPool] = {}
 _async_pools_lock = asyncio.Lock()
+_pool_flight: SingleFlight[str, AsyncSQLiteConnectionPool] = SingleFlight()
 
 
 async def get_async_connection_pool(db_path: str, pool_size: int | None = None) -> AsyncSQLiteConnectionPool:
@@ -269,9 +267,12 @@ async def get_async_connection_pool(db_path: str, pool_size: int | None = None) 
     if db_path in _async_connection_pools:
         return _async_connection_pools[db_path]
 
-    # Create new pool with lock
-    async with _async_pools_lock:
-        # Double-check after acquiring lock
+    return await _pool_flight.run(db_path, functools.partial(_create_pool, db_path, pool_size))
+
+
+async def _create_pool(db_path: str, pool_size: int | None) -> AsyncSQLiteConnectionPool:
+    """Create and publish the pool of *db_path*; the size of the first caller counts."""
+    async with _async_pools_lock:  # close_all_async_pools() walks the dict under this lock
         if db_path in _async_connection_pools:
             return _async_connection_pools[db_path]
 

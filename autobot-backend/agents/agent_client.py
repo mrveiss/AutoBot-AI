@@ -17,6 +17,7 @@ import aiohttp
 from autobot_shared.agent_attributes import HEALTH_ATTR, get_agent_attribute_store
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import async_lazy_singleton
 from constants.threshold_constants import exponential_backoff_delay
 from utils.service_registry import get_service_url
 
@@ -425,30 +426,20 @@ class AgentClient:
         return discovered
 
 
-# Singleton instance for global access (thread-safe)
-_agent_client_instance: AgentClient | None = None
-_agent_client_lock = asyncio.Lock()
+# Singleton instance for global access
+async def _build_agent_client(config: AgentClientConfig | None = None) -> AgentClient:
+    """One initialised client. Only the config of the call that builds it counts."""
+    client = AgentClient(config)
+    await client.initialize()
+    return client
 
 
-async def get_agent_client(config: AgentClientConfig | None = None) -> AgentClient:
-    """Get or create the global agent client instance (thread-safe)"""
-    global _agent_client_instance
-
-    if _agent_client_instance is None:
-        async with _agent_client_lock:
-            # Double-check after acquiring lock
-            if _agent_client_instance is None:
-                _agent_client_instance = AgentClient(config)
-                await _agent_client_instance.initialize()
-
-    return _agent_client_instance
+get_agent_client = async_lazy_singleton(_build_agent_client)
 
 
 async def cleanup_agent_client():
-    """Cleanup the global agent client (thread-safe)"""
-    global _agent_client_instance
-
-    async with _agent_client_lock:
-        if _agent_client_instance:
-            await _agent_client_instance.cleanup()
-            _agent_client_instance = None
+    """Clean up the client if one was built; never builds one."""
+    client = get_agent_client.peek()
+    if client:
+        await client.cleanup()
+        await get_agent_client.reset()

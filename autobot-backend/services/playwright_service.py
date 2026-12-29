@@ -15,6 +15,7 @@ import aiohttp
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import async_lazy_singleton
 from autobot_shared.ssot_config import config
 from autobot_shared.url_safety import is_public_url_async
 from constants.network_constants import NetworkConstants, ServiceURLs
@@ -430,29 +431,19 @@ class PlaywrightService:
             }
 
 
-# Global service instance (thread-safe)
-import asyncio as _asyncio_lock
+# Global service instance
+async def _build_playwright_service() -> PlaywrightService:
+    """One initialised Playwright service."""
+    # Use correct Playwright container IP address
+    container_host = config.vm.browser
+    if not container_host:
+        raise ValueError("AUTOBOT_BROWSER_SERVICE_HOST environment variable must be set")
+    service = PlaywrightService(container_host=container_host)
+    await service.initialize()
+    return service
 
-_playwright_service: PlaywrightService | None = None
-_playwright_service_lock = _asyncio_lock.Lock()
 
-
-async def get_playwright_service() -> PlaywrightService:
-    """Get or create the global Playwright service instance (thread-safe)."""
-    global _playwright_service
-
-    if _playwright_service is None:
-        async with _playwright_service_lock:
-            # Double-check after acquiring lock
-            if _playwright_service is None:
-                # Use correct Playwright container IP address
-                container_host = config.vm.browser
-                if not container_host:
-                    raise ValueError("AUTOBOT_BROWSER_SERVICE_HOST environment variable must be set")
-                _playwright_service = PlaywrightService(container_host=container_host)
-                await _playwright_service.initialize()
-
-    return _playwright_service
+get_playwright_service = async_lazy_singleton(_build_playwright_service)
 
 
 @asynccontextmanager

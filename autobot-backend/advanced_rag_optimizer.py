@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Tuple
 from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.partial_search import PartialSearch
+from autobot_shared.singleton_factory import async_lazy_singleton
 from constants.model_constants import model_config
 from constants.threshold_constants import CategoryDefaults
 from constants.ttl_constants import TTL_5_MINUTES
@@ -1016,27 +1017,19 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
         return partial.settle(final_results), metrics, history
 
 
-# Global instance for system integration (thread-safe)
-import asyncio as _asyncio_lock
-
+# Global instance for system integration
 from autobot_shared.async_compat import run_or_schedule
 
-_rag_optimizer_instance = None
-_rag_optimizer_lock = _asyncio_lock.Lock()
+
+async def _build_rag_optimizer() -> AdvancedRAGOptimizer:
+    """One initialised optimizer; a failed setup raises, so nothing is kept (#24257)."""
+    optimizer = AdvancedRAGOptimizer()
+    if not await optimizer.initialize():
+        raise RuntimeError("RAG optimizer setup failed")
+    return optimizer
 
 
-async def get_rag_optimizer() -> AdvancedRAGOptimizer:
-    """Get the global RAG optimizer instance (thread-safe)."""
-    global _rag_optimizer_instance
-
-    if _rag_optimizer_instance is None:
-        async with _rag_optimizer_lock:
-            # Double-check after acquiring lock
-            if _rag_optimizer_instance is None:
-                _rag_optimizer_instance = AdvancedRAGOptimizer()
-                await _rag_optimizer_instance.initialize()
-
-    return _rag_optimizer_instance
+get_rag_optimizer = async_lazy_singleton(_build_rag_optimizer)
 
 
 # Convenience functions for integration

@@ -8,7 +8,6 @@ Intelligent Agent API Endpoints
 Provides REST and WebSocket endpoints for the intelligent agent system.
 """
 
-import asyncio
 import time
 from typing import TYPE_CHECKING
 
@@ -18,6 +17,7 @@ from api.system_health import ComponentHealth, KnownProbes, register_health_prob
 from api.ws_security import enforce_ws_origin
 from auth_middleware import authenticate_websocket, check_admin_permission, get_current_user
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import async_lazy_singleton
 from autobot_shared.websocket_subprotocol import accept_websocket
 
 if TYPE_CHECKING:
@@ -38,10 +38,6 @@ logger = get_logger(__name__)
 
 # Prometheus metrics instance
 prometheus_metrics = get_metrics_manager()
-
-# Global agent instance with module-level lock to prevent race condition on lock initialization
-_agent_instance = None
-_agent_initialization_lock = asyncio.Lock()  # Issue #395: Initialize at module level to prevent race
 
 
 def get_lazy_dependencies():
@@ -65,46 +61,38 @@ def get_lazy_dependencies():
         raise HTTPException(status_code=503, detail="Intelligent agent dependencies not available")
 
 
+async def _build_agent() -> "IntelligentAgent":
+    """One initialised agent; a failed setup raises, so nothing is kept (#24257)."""
+    logger.info("Lazy loading intelligent agent dependencies...")
+    (
+        IntelligentAgent,
+        get_knowledge_base_async,
+        get_llm_service,
+        CommandValidator,
+        WorkerNode,
+    ) = get_lazy_dependencies()
+
+    logger.info("Initializing intelligent agent with lazy-loaded dependencies...")
+    kb = await get_knowledge_base_async()
+    if kb is None:
+        raise RuntimeError("Knowledge base unavailable (init failed or cooling down)")
+    agent = IntelligentAgent(get_llm_service(), kb, WorkerNode(), CommandValidator())
+    if (await agent.initialize())["status"] == "initialization_failed":
+        raise RuntimeError("Intelligent agent setup failed")
+    logger.info("Intelligent agent initialized successfully with lazy loading")
+    return agent
+
+
+_agent = async_lazy_singleton(_build_agent)
+
+
 async def get_agent() -> "IntelligentAgent":
-    """Get or create the global intelligent agent instance with lazy loading.
-
-    Issue #395: Lock is now initialized at module level to prevent race condition.
-    """
-    global _agent_instance
-
-    if _agent_instance is not None:
-        return _agent_instance
-
-    # Use module-level lock for thread-safe initialization
-    async with _agent_initialization_lock:
-        if _agent_instance is not None:
-            return _agent_instance
-
-        try:
-            logger.info("Lazy loading intelligent agent dependencies...")
-            (
-                IntelligentAgent,
-                get_knowledge_base_async,
-                get_llm_service,
-                CommandValidator,
-                WorkerNode,
-            ) = get_lazy_dependencies()
-
-            logger.info("Initializing intelligent agent with lazy-loaded dependencies..."),
-            kb = await get_knowledge_base_async()
-            if kb is None:
-                raise RuntimeError("Knowledge base unavailable (init failed or cooling down)")
-            _agent_instance = IntelligentAgent(get_llm_service(), kb, WorkerNode(), CommandValidator())
-            await _agent_instance.initialize()
-            logger.info("✅ Intelligent agent initialized successfully with lazy loading")
-            return _agent_instance
-
-        except Exception as e:
-            logger.error("Failed to initialize intelligent agent: %s", e)
-            raise HTTPException(
-                status_code=503,
-                detail="Intelligent agent initialization failed",
-            )
+    """The shared intelligent agent, built on first use; 503 while it cannot be built."""
+    try:
+        return await _agent()
+    except Exception as e:
+        logger.error("Failed to initialize intelligent agent: %s", e)
+        raise HTTPException(status_code=503, detail="Intelligent agent initialization failed")
 
 
 # Router - no prefix needed as it's added when mounting
@@ -218,7 +206,7 @@ async def probe_intelligent_agent(
     initialized — a legitimate cold-start/not-yet-used state, not a failure.
     """
     try:
-        if _agent_instance is None:
+        if _agent.peek() is None:
             return ComponentHealth(
                 name="intelligent_agent",
                 status="idle",
@@ -247,10 +235,7 @@ async def reload_agent(
 
     Issue #744: Requires admin authentication.
     """
-    global _agent_instance
-    # Issue #481: Use lock when modifying global state to prevent race conditions
-    async with _agent_initialization_lock:
-        _agent_instance = None
+    await _agent.reset()
     await get_agent()
 
     return {"status": "reloaded", "message": "Agent reloaded successfully"}

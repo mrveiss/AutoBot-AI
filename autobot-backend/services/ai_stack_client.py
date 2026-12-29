@@ -23,6 +23,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY, EgressBlockedError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_tags_url
+from autobot_shared.singleton_factory import async_lazy_singleton
 from autobot_shared.ssot_config import config
 from autobot_shared.status_enums import ConnectionStatus
 from autobot_shared.time_utils import utc_timestamp
@@ -731,29 +732,20 @@ class AIStackClient:
         )
 
 
-# Global AI Stack client instance with thread-safe initialization (Issue #662)
-_ai_stack_client: AIStackClient | None = None
-_ai_stack_client_lock = asyncio.Lock()
+# Global AI Stack client instance (Issue #662)
+async def _connect_ai_stack_client() -> AIStackClient:
+    """One connected client."""
+    client = AIStackClient()
+    await client.connect()
+    return client
 
 
-async def get_ai_stack_client() -> AIStackClient:
-    """Get or create global AI Stack client instance (thread-safe)."""
-    global _ai_stack_client
-
-    if _ai_stack_client is None:
-        async with _ai_stack_client_lock:
-            # Double-check after acquiring lock
-            if _ai_stack_client is None:
-                _ai_stack_client = AIStackClient()
-                await _ai_stack_client.connect()
-
-    return _ai_stack_client
+get_ai_stack_client = async_lazy_singleton(_connect_ai_stack_client)
 
 
 async def close_ai_stack_client() -> None:
     """Close global AI Stack client."""
-    global _ai_stack_client
-
-    if _ai_stack_client:
-        await _ai_stack_client.close()
-        _ai_stack_client = None
+    client = get_ai_stack_client.peek()
+    if client:
+        await client.close()
+        await get_ai_stack_client.reset()
