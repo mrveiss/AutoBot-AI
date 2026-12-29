@@ -105,11 +105,11 @@ jobs:
 
       # Same promtool provisioning as ci.yml's python-shard, so the cold run collects the same
       # rule tests (the require step makes a missing binary an error, not a silent skip).
-      - name: Resolve the Prometheus version from the monitoring role (#18556)
+      - name: Resolve the Prometheus version from its one home (#19329)
         id: promver
         run: |
           set -euo pipefail
-          V=$(sed -nE 's/^prometheus_version:[[:space:]]*"?([0-9][0-9.]*)"?.*/\1/p' autobot-slm-backend/ansible/roles/monitoring/defaults/main.yml)
+          V=$(sed -nE 's/^[[:space:]]*image:[[:space:]]*prom\/prometheus:v([0-9][0-9.]*)[[:space:]]*$/\1/p' autobot-slm-backend/ansible/roles/_shared/files/tool-images.yml)
           test -n "$V"
           echo "version=$V" >> "$GITHUB_OUTPUT"
 

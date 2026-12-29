@@ -25,7 +25,7 @@ def manager(monkeypatch):
     ids = [{"id": sid} for sid in _OWNERS]
     chm = MagicMock()
     chm.list_sessions_fast = AsyncMock(return_value=ids)
-    chm.list_sessions = AsyncMock(return_value=ids)
+    chm.list_session_ids = AsyncMock(return_value=[{"chatId": sid} for sid in _OWNERS])
     chm.get_session_owner = AsyncMock(side_effect=lambda sid: _OWNERS[sid])
     chm.load_full_session = AsyncMock(
         side_effect=lambda sid: {"name": sid, "messages": [{"role": "user", "content": sid}]}
@@ -57,6 +57,13 @@ async def test_a_principal_with_no_username_exports_nothing(manager) -> None:
 @pytest.mark.asyncio
 async def test_the_instance_wide_export_holds_every_session(manager) -> None:
     assert await _exported_ids(manager, "root", all_users=True) == {"s-a", "s-b"}
+
+
+@pytest.mark.asyncio
+async def test_a_chat_that_cannot_be_read_is_named_in_the_archive(manager) -> None:
+    manager.load_full_session = AsyncMock(side_effect=lambda sid: {"messages": []} if sid == "s-a" else None)
+    archive = json.loads(await export_all_conversations_json(manager, "root", all_users=True))
+    assert archive["conversation_count"] == 1 and archive["unreadable_conversations"] == ["s-b"]
 
 
 def _request():

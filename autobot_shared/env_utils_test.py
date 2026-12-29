@@ -13,6 +13,7 @@ from autobot_shared.env_utils import (
     env_int,
     env_int_clamped,
     env_unit_interval,
+    parse_flag_or_default,
     truthy,
 )
 
@@ -369,3 +370,11 @@ def test_env_unit_interval_accepts_the_closed_interval(monkeypatch, raw, expecte
 def test_env_unit_interval_absent_is_the_default(monkeypatch):
     monkeypatch.delenv(_UNIT_VAR, raising=False)
     assert env_unit_interval(_UNIT_VAR, 0.3) == 0.3
+
+
+@pytest.mark.parametrize(
+    ("raw", "default", "expected"),
+    [(None, True, True), ("", True, True), ("  ", False, False), ("on", False, True), ("off", True, False)],
+)
+def test_parse_flag_or_default_reads_a_value_already_loaded(raw, default, expected) -> None:
+    assert parse_flag_or_default("X", raw, default) is expected

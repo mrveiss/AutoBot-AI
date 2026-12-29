@@ -1,0 +1,19 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+#
+# The ONE home of the monitoring and logging tool versions (#19329). Change a version here only.
+#
+# A compose service takes its image with `extends`. An Ansible role default, CI and
+# install-slm.sh read the image tag. It sits in the Ansible tree so that every place a
+# playbook runs from has it (code_source, the installed tree, the SLM image).
+services:
+  prometheus:
+    image: prom/prometheus:v2.53.0
+  grafana:
+    image: grafana/grafana:11.6.16
+  node_exporter:
+    image: prom/node-exporter:v1.7.0
+  loki:
+    image: grafana/loki:2.9.2
+  promtail:
+    image: grafana/promtail:2.9.2

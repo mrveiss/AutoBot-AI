@@ -45,7 +45,7 @@
           <p class="loading-message">{{ message || t('ui.unifiedLoading.loading') }}</p>
         </slot>
         <div v-if="hasTimedOut" class="timeout-warning">
-          <p style="color: var(--color-warning)">{{ t('ui.unifiedLoading.takingLonger') }}</p>
+          <p style="color: var(--warn-fg)">{{ t('ui.unifiedLoading.takingLonger') }}</p>
           <BaseButton variant="warning" @click="emit('loading-timeout')">
             {{ t('ui.unifiedLoading.cancelAndContinue') }}
           </BaseButton>

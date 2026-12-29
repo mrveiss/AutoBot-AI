@@ -42,6 +42,7 @@ async def test_audit_helper_writes_through_the_canonical_audit_log():
     assert audit_log.await_args.args == (AuditAction.KNOWLEDGE_QUARANTINE_READ.value,)
     kwargs = audit_log.await_args.kwargs
     assert kwargs["user_id"] == "admin"
+    assert kwargs["durable"] is True, "a scheduled write reports success before it is written (#24169)"
     assert kwargs["details"] == {"surface": "kb.search", "count": 2, "ids": ["a", "b"]}
 
 
