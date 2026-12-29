@@ -10,6 +10,7 @@ which ``flock`` treats as a different holder exactly as a second process would.
 
 import asyncio
 import fcntl
+import importlib.util
 import os
 import sys
 import threading
@@ -22,6 +23,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import services.slm_frontend_build as slm_frontend_build  # noqa: E402
+from autobot_shared.subprocess_reap import sudo_argv_within  # noqa: E402
 from services.deploy_artifacts import SLM_FRONTEND_PUBLISH_LOCK  # noqa: E402
 from services.slm_frontend_build import (  # noqa: E402
     PublishLockTimeout,
@@ -253,3 +255,16 @@ def test_an_interrupted_npm_process_group_is_reaped_before_the_lock_can_be_relea
         "bounded": True,
         "grace": slm_frontend_build.KILL_GRACE_S,
     }
+
+
+def test_a_limit_too_short_for_the_change_of_owner_is_refused_by_name(monkeypatch, caplog):
+    """#23744: root needs time to end its own command, so the log names the setting and the limit used instead."""
+    monkeypatch.setenv("SLM_FRONTEND_CHOWN_TIMEOUT_SECONDS", "5")
+    spec = importlib.util.spec_from_file_location("slm_frontend_build_short_limit", slm_frontend_build.__file__)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    with caplog.at_level("WARNING"):
+        spec.loader.exec_module(module)
+
+    assert "SLM_FRONTEND_CHOWN_TIMEOUT_SECONDS=5.0 is outside" in caplog.text
+    assert sudo_argv_within(module._CHOWN_TIMEOUT_SECONDS, "true")[:2] == ["sudo", "timeout"]

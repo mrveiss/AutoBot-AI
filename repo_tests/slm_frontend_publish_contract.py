@@ -60,7 +60,7 @@ class Clause:
 
 
 #: The known implementations. Adding a third in a third language is caught by
-#: `test_no_unlisted_publisher_exists` rather than silently accommodated: a new
+#: `test_the_tree_holds_no_other_publisher` rather than silently accommodated: a new
 #: publisher that nobody adds here is a fourth copy of the contract with no
 #: guard at all, which is the state #15557 was filed for.
 IMPLEMENTATIONS: Dict[str, Path] = {
@@ -69,10 +69,6 @@ IMPLEMENTATIONS: Dict[str, Path] = {
     "python": REPO_ROOT / "autobot-slm-backend/services/slm_frontend_build.py",
 }
 
-#: Below this the discovery sweep collapsed rather than the tree being clean.
-#: Bound to implementations *discovered*, never to clauses violated -- a floor
-#: that tracked findings would relax itself as the code improved (#15762).
-MIN_IMPLEMENTATIONS = 3
 
 _SED_ESCAPE = re.escape(r"sed 's/[][\.*^$+?(){}|]/\\&/g'")
 

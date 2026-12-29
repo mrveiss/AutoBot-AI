@@ -8786,23 +8786,16 @@ export interface components {
              * @default unknown
              */
             deviceType: string;
-            /**
-             * Maxconcurrent
-             * @default 1
-             */
-            maxConcurrent: number;
-            /**
-             * Memorygb
-             * @default 0
-             */
-            memoryGB: number;
+            /** Maxconcurrent */
+            maxConcurrent?: number | null;
+            /** Memorygb */
+            memoryGB?: number | null;
             /** Models */
             models?: string[];
-            /**
-             * Utilization
-             * @default 0
-             */
-            utilization: number;
+            /** Npuavailable */
+            npuAvailable?: boolean | null;
+            /** Utilization */
+            utilization?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -8835,16 +8828,10 @@ export interface components {
         NPUDeviceType: "intel-npu" | "nvidia-gpu" | "amd-gpu" | "unknown";
         /** NPUFleetMetricsResponse */
         NPUFleetMetricsResponse: {
-            /**
-             * Avg Latency Ms
-             * @default 0
-             */
-            avg_latency_ms: number;
-            /**
-             * Avg Utilization
-             * @default 0
-             */
-            avg_utilization: number;
+            /** Avg Latency Ms */
+            avg_latency_ms?: number | null;
+            /** Avg Utilization */
+            avg_utilization?: number | null;
             /** Node Metrics */
             node_metrics?: components["schemas"]["NPUWorkerMetrics"][];
             /**
@@ -8852,26 +8839,17 @@ export interface components {
              * @default 0
              */
             online_nodes: number;
-            /**
-             * Total Inference Count
-             * @default 0
-             */
-            total_inference_count: number;
+            /** Total Inference Count */
+            total_inference_count?: number | null;
             /**
              * Total Nodes
              * @default 0
              */
             total_nodes: number;
-            /**
-             * Total Queue Depth
-             * @default 0
-             */
-            total_queue_depth: number;
-            /**
-             * Total Throughput Rps
-             * @default 0
-             */
-            total_throughput_rps: number;
+            /** Total Queue Depth */
+            total_queue_depth?: number | null;
+            /** Total Throughput Rps */
+            total_throughput_rps?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -8914,11 +8892,8 @@ export interface components {
             loadedModels?: string[];
             /** Node Id */
             node_id: string;
-            /**
-             * Queuedepth
-             * @default 0
-             */
-            queueDepth: number;
+            /** Queuedepth */
+            queueDepth?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -8984,57 +8959,35 @@ export interface components {
         };
         /** NPUWorkerMetrics */
         NPUWorkerMetrics: {
-            /**
-             * Avg Latency Ms
-             * @default 0
-             */
-            avg_latency_ms: number;
-            /**
-             * Error Count
-             * @default 0
-             */
-            error_count: number;
-            /**
-             * Inference Count
-             * @default 0
-             */
-            inference_count: number;
-            /**
-             * Memory Total Gb
-             * @default 0
-             */
-            memory_total_gb: number;
-            /**
-             * Memory Used Gb
-             * @default 0
-             */
-            memory_used_gb: number;
+            /** Avg Latency Ms */
+            avg_latency_ms?: number | null;
+            /** Error Count */
+            error_count?: number | null;
+            /** Inference Count */
+            inference_count?: number | null;
+            /** Memory Total Gb */
+            memory_total_gb?: number | null;
+            /** Memory Used Gb */
+            memory_used_gb?: number | null;
             /** Node Id */
             node_id: string;
             /**
-             * Queue Depth
-             * @default 0
+             * Online
+             * @default false
              */
-            queue_depth: number;
+            online: boolean;
+            /** Queue Depth */
+            queue_depth?: number | null;
             /** Temperature Celsius */
             temperature_celsius?: number | null;
-            /**
-             * Throughput Rps
-             * @default 0
-             */
-            throughput_rps: number;
+            /** Throughput Rps */
+            throughput_rps?: number | null;
             /** Timestamp */
             timestamp?: string | null;
-            /**
-             * Uptime Seconds
-             * @default 0
-             */
-            uptime_seconds: number;
-            /**
-             * Utilization
-             * @default 0
-             */
-            utilization: number;
+            /** Uptime Seconds */
+            uptime_seconds?: number | null;
+            /** Utilization */
+            utilization?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -9829,7 +9782,7 @@ export interface components {
             /** P99 Latency Ms */
             p99_latency_ms: number;
             /** Slo Compliance Percent */
-            slo_compliance_percent: number;
+            slo_compliance_percent: number | null;
             /** Throughput Rpm */
             throughput_rpm: number;
             /** Top Slow Traces */
@@ -10745,16 +10698,22 @@ export interface components {
              * @default true
              */
             enabled: boolean;
-            /** Metric Type */
-            metric_type: string;
+            /**
+             * Metric Type
+             * @enum {string}
+             */
+            metric_type: "latency" | "error_rate" | "throughput" | "availability";
             /** Name */
             name: string;
             /** Node Id */
             node_id?: string | null;
             /** Target Percent */
             target_percent: number;
-            /** Threshold Unit */
-            threshold_unit: string;
+            /**
+             * Threshold Unit
+             * @enum {string}
+             */
+            threshold_unit: "ms" | "s" | "%" | "rpm";
             /** Threshold Value */
             threshold_value: number;
             /**

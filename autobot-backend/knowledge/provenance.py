@@ -38,6 +38,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from sqlalchemy import or_
+
 #: The leg names this module recognises. A metadata dict matching none of them
 #: yields ``leg=None``, which is a different answer from "no provenance".
 TRANSCRIPT = "transcript"
@@ -79,9 +81,30 @@ def _text(metadata: Mapping[str, Any], key: str) -> str | None:
     return text or None
 
 
+def connector_kind(metadata: Mapping[str, Any]) -> str | None:
+    """The type of the connector that wrote the fact, or the connector's id when no type was stored."""
+    return _text(metadata, "connector_type") or _text(metadata, "source_connector_id")
+
+
+def is_from_connector(metadata: Mapping[str, Any]) -> bool:
+    """Whether a connector wrote the fact, also one that kept only the connector's id.
+
+    From September to December 2026 a page crawled for an ordinary user was stored without its ``source_type``.
+    :func:`document_origin` does not know such a fact's leg; a search that must not miss one asks here.
+    """
+    return _text(metadata, "source_type") == CONNECTOR or metadata.get("source_connector_id") is not None
+
+
+def came_from_connector(metadata_column: Any) -> Any:
+    """:func:`is_from_connector` as a SQL condition on a JSONB metadata column."""
+    return or_(
+        metadata_column["source_type"].astext == CONNECTOR, metadata_column["source_connector_id"].astext.isnot(None)
+    )
+
+
 def _connector_origin(metadata: Mapping[str, Any]) -> DocumentOrigin:
     """The only leg that writes no `source`: connector plus the id it gave the item."""
-    connector = _text(metadata, "connector_type") or _text(metadata, "source_connector_id")
+    connector = connector_kind(metadata)
     item = _text(metadata, "source_id")
     parts = [p for p in (connector, item) if p]
     return DocumentOrigin(leg=CONNECTOR, reference=f"connector:{':'.join(parts)}" if parts else None)
@@ -107,7 +130,7 @@ def document_origin(metadata: Mapping[str, Any] | None) -> DocumentOrigin:
     if not metadata:
         return _UNKNOWN
     source_type = _text(metadata, "source_type")
-    if source_type == "connector":
+    if source_type == CONNECTOR:
         return _connector_origin(metadata)
     if source_type == "transcript":
         # Already a URN: `recording:<id>`.

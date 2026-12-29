@@ -78,7 +78,7 @@ from typing import NamedTuple
 import pytest
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
+from tools.lint._scan_helpers import tracked_paths
 
 _REPO_ROOT = repo_root()
 
@@ -203,14 +203,8 @@ def _tracked(pathspecs: tuple[str, ...]) -> list[str]:
     picks up whatever sits beside it, and a sibling checkout's declarations
     belong to another branch.
     """
-    out = subprocess.run(  # nosec B603  # fixed argv, no shell
-        ["git", "-C", str(_REPO_ROOT), "ls-files", "-z", "--", *pathspecs],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    ).stdout
-    return [rel for rel in out.split("\0") if rel and not any(part in _SKIP_PARTS for part in Path(rel).parts)]
+    paths = tracked_paths(_REPO_ROOT, *pathspecs)
+    return [rel for rel in paths if not any(part in _SKIP_PARTS for part in Path(rel).parts)]
 
 
 def versions_in_text(text: str, pattern: re.Pattern[str]) -> list[tuple[int, str]]:

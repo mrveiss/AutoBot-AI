@@ -24,7 +24,7 @@ root, run with a real environment -- untested. The checkers resolve their root
 from ``__file__``, so the tree is copied to the same relative depth and the
 copies answer with the throwaway root.
 
-Every git call here runs under ``isolated_git_env()``. The pre-push hook runs
+Fixture writes run under ``isolated_git_env()``. The pre-push hook runs
 this suite with ``GIT_DIR`` pointing at the worktree being pushed, and an
 unscrubbed ``git init``/``git add`` in a fixture then operates on THAT
 repository rather than ``tmp_path`` -- measured, twice, in #15490.
@@ -41,6 +41,7 @@ import pytest
 from repo_tests._paths import repo_root
 
 from autobot_shared.isolated_git import git, isolated_git_env, make_repo
+from tools.lint._scan_helpers import tracked_paths as repo_tracked_paths
 
 _REPO_ROOT = repo_root()
 
@@ -161,16 +162,7 @@ def _run(repo: Path, checker: str, *args: str) -> subprocess.CompletedProcess:
 def test_the_throwaway_repo_is_actually_a_repo(thin_repo: Path) -> None:
     """Guards every assertion below: a fixture that failed to initialise would
     make each checker fail for the wrong reason and still look green."""
-    listing = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
-        ["git", "ls-files", "*.py"],
-        cwd=thin_repo,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-        env=isolated_git_env(),
-    )
-    tracked = [line for line in listing.stdout.splitlines() if line]
+    tracked = repo_tracked_paths(thin_repo, "*.py")
 
     assert tracked, "the fixture tracked nothing — the floor tests below would pass vacuously"
     assert (thin_repo / "sample.py").is_file()
@@ -509,8 +501,8 @@ def test_nosec_format_does_not_pass_when_git_exits_nonzero(monkeypatch: pytest.M
 
     class _Failed:
         returncode = 128
-        stdout = ""
-        stderr = "fatal: not a git repository"
+        stdout = b""
+        stderr = b"fatal: not a git repository"
 
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Failed())
 
@@ -522,8 +514,8 @@ def test_script_exec_bits_does_not_pass_when_git_exits_nonzero(monkeypatch: pyte
 
     class _Failed:
         returncode = 128
-        stdout = ""
-        stderr = "fatal: not a git repository"
+        stdout = b""
+        stderr = b"fatal: not a git repository"
 
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Failed())
 

@@ -90,6 +90,7 @@ from dependencies import provide_config_manager, provide_knowledge_base
 
 # Import shared exception classes (Issue #292 - Eliminate duplicate code)
 from exceptions import get_exceptions_lazy
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.search_filters import filter_for_user_id
 from llm_shared.run_credentials import llm_principal_scope_for
@@ -498,10 +499,7 @@ async def _store_and_log_user_message(
 
 
 async def _get_chat_context(chat_history_manager, session_id: str, model_name: str | None) -> List[Dict]:
-    """
-    Get chat context from history with model-aware retrieval.
-
-    Issue #281: Extracted helper for context retrieval.
+    """Get chat context from history with model-aware retrieval (#281).
 
     Args:
         chat_history_manager: Chat history manager instance
@@ -530,10 +528,7 @@ def _build_llm_context(
     chat_history_manager,
     model_name: str | None,
 ) -> List[Dict]:
-    """
-    Build LLM context with model-aware message limits.
-
-    Issue #281: Extracted helper for LLM context building.
+    """Build LLM context with model-aware message limits (#281).
 
     Args:
         chat_context: Chat history context
@@ -1862,8 +1857,10 @@ async def _enhance_with_knowledge_base(
     if message.use_knowledge_base and knowledge_base:
         try:
             # Issue #13009: exclude quarantined research facts (#12622).
-            kb_results = await knowledge_base.search(query=message.content, top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
-            kb_results = await filter_for_user_id(kb_results, knowledge_base, author_id)  # #16665
+            fetch = 5 * VISIBILITY_OVERFETCH
+            found = await knowledge_base.search(query=message.content, top_k=fetch, filters=RESEARCH_QUARANTINE_FILTER)
+            found = await filter_for_user_id(found, knowledge_base, author_id)  # #16665
+            kb_results = one_place_per_text(found, 5)
             if kb_results:
                 knowledge_sources = kb_results
                 kb_summary = "\n".join([f"- {item.get('content', '')[:300]}..." for item in kb_results[:3]])
