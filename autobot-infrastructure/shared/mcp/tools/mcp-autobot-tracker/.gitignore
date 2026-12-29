@@ -19,6 +19,7 @@ config.json
 .env
 .env.local
 .env.production
+redis.env
 
 # OS generated files
 .DS_Store

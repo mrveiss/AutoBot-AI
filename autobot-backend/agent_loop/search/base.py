@@ -67,6 +67,10 @@ class WebSearchProvider(ABC):
     # not the pre-existing query-category hint).
     supported_categories: tuple[str, ...] = ()
 
+    # Whether ``search`` keeps adult results out while ``filter_adult_content`` is on. A provider that
+    # does not say so gets no query while the filter is on (#19225).
+    filters_adult_content: bool = False
+
     def __init__(self, settings: Optional[Dict[str, Any]] = None) -> None:
         """Store provider settings (credentials, instance URL, options)."""
         self.settings: Dict[str, Any] = settings or {}

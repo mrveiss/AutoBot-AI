@@ -467,7 +467,8 @@ _KNOWN_PREFIX_RE = re.compile(
 # userinfo components stop at '?' and '#' too, not just '/' and '@' -- without
 # that, "https://example.com?next=user:pass@example.org" reads its query
 # string as a username and wrongly redacts ordinary URL content (review).
-_BASIC_AUTH_URL_RE = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@?#]+:[^\s/@?#]+@[^\s]+")
+# The scheme is bounded: unbounded, dotted text is retried from every word boundary (quadratic).
+_BASIC_AUTH_URL_RE = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]{0,31}://[^\s/:@?#]+:[^\s/@?#]+@[^\s]+")
 
 # "your password is X", "here is your api key: Y" -- a notification's own words pointing at the value
 # that follows.  The value must still look credential-shaped (checked in code): a plain identifier like

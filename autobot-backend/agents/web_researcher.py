@@ -16,24 +16,29 @@ import logging
 import random
 import threading
 import time
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, FrozenSet, List
+from typing import Any, AsyncIterator, Dict, FrozenSet, List
 from urllib.parse import urlparse
-
-from pydantic import BaseModel
 
 from agents.browser.captcha_page_actions import inject_recaptcha_token
 from agents.browser_fingerprint import BrowserFingerprint
+from agents.web_research_types import _TOOL_REFERENCE_DATA, WebResearchRequest, WebResearchResponse, WebSearchHit
+from agents.web_researcher_context import create_context, open_page, own_context
 from autobot_shared.browser.egress_launch import guarded_goto, guarded_launch_options
 from autobot_shared.circuit_breaker import CircuitBreaker, CircuitBreakerConfig
 from autobot_shared.env_utils import parse_int_or_default
+from autobot_shared.log_url import url_without_query
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.network_constants import NetworkConstants
 from autobot_shared.rate_limiter import RateLimiter as _SharedRateLimiter
 from autobot_shared.url_safety import host_matches
-from constants.threshold_constants import AgentThresholds, CircuitBreakerDefaults, TimingConstants
+from constants.threshold_constants import CircuitBreakerDefaults, TimingConstants
+from services import web_research_policy as research_policy
 from services.captcha_human_loop import get_captcha_human_loop
+from services.web_research_config import DEFAULTS
 
 # Issue #380: Module-level frozenset for CAPTCHA detection keywords
 _CAPTCHA_KEYWORDS: FrozenSet[str] = frozenset({"captcha", "challenge", "verification"})
@@ -67,30 +72,6 @@ logger = get_logger(__name__)
 # ---------------------------------------------------------------------------
 
 
-class WebResearchRequest(BaseModel):
-    query: str
-    focus: str = "general"
-    max_results: int = 5
-    include_installation: bool = False
-
-
-class WebSearchHit(BaseModel):
-    title: str
-    url: str
-    content: str
-    relevance_score: float
-    source_type: str  # "documentation", "tutorial", "forum", "official"
-
-
-class WebResearchResponse(BaseModel):
-    success: bool
-    query: str
-    results: List[WebSearchHit]
-    summary: str
-    execution_time: float
-    sources_count: int
-
-
 @dataclass
 class WebPage:
     url: str
@@ -111,38 +92,6 @@ class ResearchType(Enum):
     BASIC = "basic"
     ADVANCED = "advanced"
     API_BASED = "api_based"
-
-
-# ---------------------------------------------------------------------------
-# Tool reference data (from research_agent.py)
-# ---------------------------------------------------------------------------
-
-_TOOL_REFERENCE_DATA: Dict[str, Dict[str, Any]] = {
-    "nmap": {
-        "installation": "sudo apt-get install nmap",
-        "usage": "nmap -sS -O target_ip",
-        "verification": "nmap --version",
-        "prerequisites": ["sudo privileges", "network access"],
-    },
-    "masscan": {
-        "installation": "sudo apt-get install masscan",
-        "usage": "masscan -p1-65535 <target_network> --rate=1000",
-        "verification": "masscan --version",
-        "prerequisites": [
-            "sudo privileges",
-            "build-essential (if compiling from source)",
-        ],
-    },
-    "zmap": {
-        "installation": "sudo apt-get install zmap",
-        "usage": "zmap -p 443 -o results.txt",
-        "verification": "zmap --version",
-        "prerequisites": [
-            "sudo privileges",
-            "libgmp3-dev libpcap-dev",
-        ],
-    },
-}
 
 
 # ---------------------------------------------------------------------------
@@ -181,8 +130,8 @@ class RecaptchaServiceClient:
         if not AIOHTTP_AVAILABLE:
             return None
 
-        submit_url = "http://2captcha.com/in.php"
-        result_url = "http://2captcha.com/res.php"
+        submit_url = f"{NetworkConstants.TWOCAPTCHA_BASE_URL}/in.php"
+        result_url = f"{NetworkConstants.TWOCAPTCHA_BASE_URL}/res.php"
         submit_data = {
             "key": self.api_key,
             "method": "userrecaptcha",
@@ -224,6 +173,13 @@ class RecaptchaServiceClient:
         return None
 
 
+def _search_problem(search_results: Dict[str, Any]) -> str | None:
+    """Why a search gave no answer (refused or failed), or None when it succeeded."""
+    if search_results.get("status") == "success":
+        return None
+    return search_results.get("message") or search_results.get("error") or "Web search failed"
+
+
 # ---------------------------------------------------------------------------
 # Main class
 # ---------------------------------------------------------------------------
@@ -239,14 +195,19 @@ class WebResearcher:
     """
 
     def __init__(self, config: Dict[str, Any] | None = None):
-        """Initialize web researcher with all subsystems."""
-        self.config = config or {}
+        """Initialize web researcher with all subsystems.
+
+        With no *config*, the instance follows the saved settings, read at each use (#19225).
+        """
+        self._follows_saved = config is None
+        self.config = _load_web_research_config() if config is None else config
 
         # Browser engine
         self.fingerprint = BrowserFingerprint()
         self.captcha_solver = RecaptchaServiceClient(self.config.get("captcha", {}))
         self.browser: Browser | None = None
         self.context: BrowserContext | None = None
+        self._start_lock = asyncio.Lock()  # two first searches start one browser
         self._domain_rate_limiter: Dict[str, float] = {}
         self._domain_rate_lock = asyncio.Lock()
 
@@ -271,16 +232,28 @@ class WebResearcher:
         self._cache_lock = asyncio.Lock()
 
         self.apply_settings(self.config)
-        self.quality_threshold = AgentThresholds.QUALITY_THRESHOLD
 
     def apply_settings(self, config: Dict[str, Any]) -> None:
         """Take saved web research settings on this running instance, no restart (#19226)."""
+        shaped = self._shaping_settings()
         self.config.update(config)
+        if shaped != self._shaping_settings():
+            self._cache.clear()  # an answer made under other settings is not served again
+        self.quality_threshold = self.config.get("min_result_quality", DEFAULTS["quality_threshold"])
         self.enabled = self.config.get("enabled", False)
         self.timeout_seconds = self.config.get("timeout_seconds", 30)
         self.max_results_default = self.config.get("max_results", 5)
         self._rl_max_requests = max(1, parse_int_or_default("rate_limit", self.config.get("rate_limit_requests"), 5))
         self._rl_window_seconds = self.config.get("rate_limit_window", 60)
+
+    def _shaping_settings(self) -> str:
+        """The settings an answer was made under; part of its cache key, so a late answer is not served later."""
+        return repr([self.config.get(key) for key in research_policy.RESULT_SHAPING_KEYS])
+
+    def refresh_settings(self) -> None:
+        """Take what is saved now; another worker's save is seen within the config cache time."""
+        if self._follows_saved:
+            self.apply_settings(_load_web_research_config())
 
     # -------------------------------------------------------------------
     # Browser lifecycle
@@ -294,7 +267,7 @@ class WebResearcher:
         self.browser = await playwright.chromium.launch(
             **await guarded_launch_options(self._get_browser_args(), headless=self.config.get("headless", True))
         )
-        await self._create_context()
+        self.context = await create_context(self.browser, self.fingerprint.get_fingerprint())
 
     def _get_browser_args(self) -> List[str]:
         """Get anti-detection browser launch args."""
@@ -320,45 +293,6 @@ class WebResearcher:
             "--mute-audio",
         ]
 
-    async def _create_context(self):
-        """Create browser context with anti-detection."""
-        fp = self.fingerprint.get_fingerprint()
-        self.context = await self.browser.new_context(
-            user_agent=fp["user_agent"],
-            viewport=fp["viewport"],
-            timezone_id=fp["timezone"],
-            locale=fp["language"].split(",")[0],
-            extra_http_headers={
-                "Accept-Language": fp["language"],
-                "Accept-Encoding": "gzip, deflate, br",
-                "Accept": ("text/html,application/xhtml+xml," "application/xml;q=0.9,image/webp,*/*;q=0.8"),
-                "DNT": "1",
-                "Connection": "keep-alive",
-                "Upgrade-Insecure-Requests": "1",
-            },
-        )
-        await self.context.add_init_script(self._stealth_script())
-
-    def _stealth_script(self) -> str:
-        """Return JS stealth script for anti-detection."""
-        return """
-            Object.defineProperty(navigator, 'webdriver', {
-                get: () => undefined,
-            });
-            Object.defineProperty(navigator, 'plugins', {
-                get: () => [1, 2, 3, 4, 5],
-            });
-            Object.defineProperty(navigator, 'languages', {
-                get: () => ['en-US', 'en'],
-            });
-            const originalQuery = window.navigator.permissions.query;
-            window.navigator.permissions.query = (parameters) => (
-                parameters.name === 'notifications' ?
-                Promise.resolve({ state: Notification.permission }) :
-                originalQuery(parameters)
-            );
-        """
-
     async def close(self):
         """Clean up browser resources."""
         if self.context:
@@ -379,19 +313,29 @@ class WebResearcher:
     # Web search (core engine)
     # -------------------------------------------------------------------
 
-    async def search_web(self, query: str, max_results: int = 5) -> Dict[str, Any]:
-        """Perform web search with anti-detection. Issue #620."""
-        logger.info("Starting web search for: %s", query)
-        if not self.browser:
-            await self.initialize()
+    async def search_web(
+        self, query: str, max_results: int = 5, store: bool = True, counted: bool = True
+    ) -> Dict[str, Any]:
+        """Perform web search with anti-detection. Issue #620.
+
+        Every research method searches through here, so the saved settings apply here (#19225).
+        """
+        self.refresh_settings()
+        anonymize = self.config.get("anonymize_requests", DEFAULTS["anonymize_requests"])  # as saved at the start
+        outbound, refusal = await research_policy.admit_search(query, self.enabled, self.config, counted)
+        if refusal:
+            return refusal
+        logger.info("Starting web search, query of %d characters", len(outbound))
         try:
-            all_results = await self._search_all_engines(query, max_results)
-            unique = self._deduplicate_results(all_results)
-            ranked = self._rank_results(unique, query)[:max_results]
-            enhanced = await self._enhance_results_with_content(ranked)
-            return self._build_search_response(query, enhanced, len(all_results), len(unique), 3)
+            async with self._search_session(anonymize):
+                all_results = await self._search_all_engines(outbound, max_results)
+                unique = self._deduplicate_results(all_results)
+                ranked = self._rank_results(unique, outbound)[:max_results]
+                enhanced = await self._enhance_results_with_content(ranked)
+            kept = [r for r in enhanced if r["quality_score"] >= self.quality_threshold]
+            response = self._build_search_response(query, kept, len(all_results), len(unique), 3)
         except Exception as e:
-            logger.error("Web search failed: %s", str(e))
+            logger.error("Web search failed: %s", type(e).__name__)
             return {
                 "status": "error",
                 "query": query,
@@ -399,6 +343,33 @@ class WebResearcher:
                 "results": [],
                 "timestamp": datetime.now(tz=timezone.utc).isoformat(),
             }
+        if store:
+            await self._store_in_kb(response)
+        return response
+
+    @asynccontextmanager
+    async def _search_session(self, anonymize: bool) -> AsyncIterator[None]:
+        """The browser for one search; when anonymizing, in a context that no other search shares."""
+        async with self._start_lock:
+            if not self.browser:
+                await self.initialize()
+        if anonymize:
+            # Trade-off: consent cookies go too, so an engine may ask again on each anonymized search.
+            async with own_context(self.browser, self.fingerprint.get_fingerprint()):
+                yield
+        else:
+            yield
+
+    async def _store_in_kb(self, response: Dict[str, Any]) -> None:
+        """Save the result pages when ``store_results_in_kb`` is on and the requester may (#19225)."""
+        if response.get("status") == "success" and self.config.get(
+            "store_results_in_kb", DEFAULTS["store_results_in_kb"]
+        ):
+            response["kb_storage_count"] = await research_policy.store_results(response["results"])
+
+    def _results_url(self, engine: str, query: str) -> str:
+        filter_adult = self.config.get("filter_adult_content", DEFAULTS["filter_adult_content"])
+        return research_policy.search_url(engine, query, filter_adult)
 
     async def _search_all_engines(self, query: str, max_results: int) -> List[Dict[str, Any]]:
         """Execute search across all configured engines. Issue #620."""
@@ -412,7 +383,7 @@ class WebResearcher:
 
         for name, func in engines:
             try:
-                logger.info("Searching %s for: %s", name, query)
+                logger.info("Searching %s", name)
                 results = await func(query, per_engine)
                 for r in results:
                     r["search_engine"] = name
@@ -420,7 +391,7 @@ class WebResearcher:
                 all_results.extend(results)
                 await self._random_delay(2, 5)
             except Exception as e:
-                logger.error("Search engine %s failed: %s", name, e)
+                logger.error("Search engine %s failed: %s", name, type(e).__name__)
                 continue
         return all_results
 
@@ -449,18 +420,14 @@ class WebResearcher:
 
     async def _search_duckduckgo(self, query: str, max_results: int) -> List[Dict[str, Any]]:
         """Search DuckDuckGo with anti-detection."""
-        page = await self.context.new_page()
+        page = await open_page(self.context)
         results: List[Dict[str, Any]] = []
         try:
-            await guarded_goto(page, "https://duckduckgo.com/", wait_until="networkidle")
-            if await self._detect_captcha(page):
+            await guarded_goto(page, self._results_url("duckduckgo", query), wait_until="networkidle")
+            if await self._detect_captcha(page, query):
                 if not await self._handle_captcha(page):
                     logger.warning("CAPTCHA not solved, skipping DDG")
                     return results
-            await page.fill('[name="q"]', query)
-            await page.press('[name="q"]', "Enter")
-            await page.wait_for_load_state("networkidle")
-
             elements = await page.query_selector_all('[data-result="result"]')
             for el in elements[:max_results]:
                 result = await self._extract_ddg_result(el)
@@ -492,18 +459,14 @@ class WebResearcher:
 
     async def _search_bing(self, query: str, max_results: int) -> List[Dict[str, Any]]:
         """Search Bing with anti-detection."""
-        page = await self.context.new_page()
+        page = await open_page(self.context)
         results: List[Dict[str, Any]] = []
         try:
-            await guarded_goto(page, "https://www.bing.com/", wait_until="networkidle")
-            if await self._detect_captcha(page):
+            await guarded_goto(page, self._results_url("bing", query), wait_until="networkidle")
+            if await self._detect_captcha(page, query):
                 if not await self._handle_captcha(page):
                     logger.warning("CAPTCHA not solved, skipping Bing")
                     return results
-            await page.fill('[name="q"]', query)
-            await page.press('[name="q"]', "Enter")
-            await page.wait_for_load_state("networkidle")
-
             elements = await page.query_selector_all(".b_algo")
             for el in elements[:max_results]:
                 result = await self._extract_bing_result(el)
@@ -539,7 +502,7 @@ class WebResearcher:
             btn = await page.query_selector('button[id*="accept"], button[id*="agree"]')
             if btn:
                 await btn.click()
-                await page.wait_for_timeout(1000)
+                await page.wait_for_load_state("networkidle")  # the consent page may navigate
         except Exception as e:
             logger.debug("Cookie dialog not found: %s", e)
 
@@ -565,22 +528,15 @@ class WebResearcher:
 
     async def _search_google(self, query: str, max_results: int) -> List[Dict[str, Any]]:
         """Search Google with anti-detection."""
-        page = await self.context.new_page()
+        page = await open_page(self.context)
         results: List[Dict[str, Any]] = []
         try:
-            await guarded_goto(page, "https://www.google.com/", wait_until="networkidle")
-            if await self._detect_captcha(page):
+            await guarded_goto(page, self._results_url("google", query), wait_until="networkidle")
+            if await self._detect_captcha(page, query):
                 if not await self._handle_captcha(page):
                     logger.warning("CAPTCHA not solved, skipping Google")
                     return results
             await self._accept_cookies(page)
-
-            search_box = await page.query_selector('[name="q"], [title="Search"]')
-            if not search_box:
-                return results
-            await search_box.fill(query)
-            await search_box.press("Enter")
-            await page.wait_for_load_state("networkidle")
 
             elements = await page.query_selector_all("[data-ved] h3")
             for el in elements[:max_results]:
@@ -598,8 +554,8 @@ class WebResearcher:
     # CAPTCHA handling
     # -------------------------------------------------------------------
 
-    async def _detect_captcha(self, page: Page) -> bool:
-        """Detect if CAPTCHA is present on page."""
+    async def _detect_captcha(self, page: Page, query: str = "") -> bool:
+        """Detect if CAPTCHA is present on page; a results page repeats *query* in its title."""
         selectors = [
             ".g-recaptcha",
             ".h-captcha",
@@ -616,8 +572,8 @@ class WebResearcher:
                 return True
 
         title = await page.title()
-        if any(kw in title.lower() for kw in _CAPTCHA_KEYWORDS):
-            logger.info("CAPTCHA detected in title: %s", title)
+        if any(kw in title.lower() and kw not in query.lower() for kw in _CAPTCHA_KEYWORDS):
+            logger.info("CAPTCHA detected in the page title")
             return True
         return False
 
@@ -685,32 +641,37 @@ class WebResearcher:
                 domain = result["domain"]
                 await self._respect_rate_limit(domain)
                 content = await self._scrape_page_content(result["url"])
+                if content is None:  # filtered out: the page rates itself adult
+                    continue
                 result["content"] = content
                 result["content_length"] = len(content)
                 result["quality_score"] = self._calculate_quality_score(result)
                 enhanced.append(result)
                 await self._random_delay(1, 3)
             except Exception as e:
-                logger.error("Failed to enhance %s: %s", result["url"], e)
+                logger.error("Failed to enhance %s: %s", url_without_query(result["url"]), type(e).__name__)
                 result["content"] = result.get("snippet", "")
                 result["content_length"] = len(result["content"])
                 result["quality_score"] = 0.5
                 enhanced.append(result)
         return enhanced
 
-    async def _scrape_page_content(self, url: str) -> str:
-        """Scrape content from a web page."""
-        page = await self.context.new_page()
+    async def _scrape_page_content(self, url: str) -> str | None:
+        """Scrape content from a web page; None for an adult-rated page while filtering."""
+        page = await open_page(self.context)
         try:
             await guarded_goto(page, url, wait_until="networkidle", timeout=30000)
             if await self._detect_captcha(page):
-                logger.warning("CAPTCHA on %s, skipping scrape", url)
+                logger.warning("CAPTCHA on %s, skipping scrape", url_without_query(url))
                 return ""
+            if self.config.get("filter_adult_content", DEFAULTS["filter_adult_content"]):
+                if await research_policy.page_is_labelled_adult(page):
+                    return None
             content = await self._extract_main_content(page)
             content = self._clean_content(content)
             return content[:5000]
         except Exception as e:
-            logger.error("Failed to scrape %s: %s", url, e)
+            logger.error("Failed to scrape %s: %s", url_without_query(url), type(e).__name__)
             return ""
         finally:
             await page.close()
@@ -872,18 +833,22 @@ class WebResearcher:
         research_type: ResearchType | None = None,
         max_results: int | None = None,
         timeout: int | None = None,
+        connection_test: bool = False,
     ) -> Dict[str, Any]:
         """
         Conduct web research with circuit breaker, rate limiting,
         and caching. Primary orchestration entry point.
+
+        A *connection_test* really goes out: no cached answer, nothing saved, no daily count.
         """
+        self.refresh_settings()
         if not self.enabled:
             return self._build_disabled_response(query)
 
         cache_key = self._generate_cache_key(query, research_type, max_results)
-        cached = self._get_cached_result(cache_key)
+        cached = None if connection_test else self._get_cached_result(cache_key)
         if cached:
-            logger.info("Returning cached result for: %s...", query[:50])
+            logger.info("Returning a cached result")
             cached["from_cache"] = True
             return cached
 
@@ -904,12 +869,15 @@ class WebResearcher:
 
         _start = time.time()
         try:
-            task = asyncio.create_task(self.search_web(query, max_res))
+            search = self.search_web(query, max_res, store=False, counted=not connection_test)
+            task = asyncio.create_task(search)
             result = await asyncio.wait_for(task, timeout=timeout_secs)
             self.circuit_breaker._record_success(time.time() - _start)
+            if not connection_test:
+                await self._store_in_kb(result)  # outside the research timeout
             result["method_used"] = "web_search"
             result["timestamp"] = datetime.now(tz=timezone.utc).isoformat()
-            if result.get("status") == "success":
+            if result.get("status") == "success" and not connection_test:
                 self._cache_result(cache_key, result)
             return result
         except asyncio.TimeoutError:
@@ -917,7 +885,7 @@ class WebResearcher:
             self.circuit_breaker._record_failure(time.time() - _start, TimeoutError("web research timed out"))
             return self._build_failure_response(query)
         except Exception as e:
-            logger.error("Research failed: %s", e)
+            logger.error("Research failed: %s", type(e).__name__)
             self.circuit_breaker._record_failure(time.time() - _start, e)
             return self._build_failure_response(query)
 
@@ -958,17 +926,14 @@ class WebResearcher:
     async def perform_research(self, request: WebResearchRequest) -> WebResearchResponse:
         """Perform web research and return structured response."""
         start_time = time.time()
-        logger.info(
-            "Research for: '%s' focus: '%s'",
-            request.query,
-            request.focus,
-        )
+        logger.info("Research for a query of %d characters, focus '%s'", len(request.query), request.focus)
         try:
             search_results = await self.search_web(request.query, request.max_results)
             results = self._convert_to_research_results(search_results)
-            summary = self._generate_research_summary(results, request.query)
+            problem = _search_problem(search_results)
+            summary = problem or self._generate_research_summary(results, request.query)
             return WebResearchResponse(
-                success=True,
+                success=problem is None,
                 query=request.query,
                 results=results,
                 summary=summary,
@@ -976,7 +941,7 @@ class WebResearcher:
                 sources_count=len(results),
             )
         except Exception as e:
-            logger.error("Research failed for '%s': %s", request.query, e)
+            logger.error("Research failed: %s", type(e).__name__)
             return WebResearchResponse(
                 success=False,
                 query=request.query,
@@ -1009,6 +974,7 @@ class WebResearcher:
         try:
             search_results = await self.search_web(request.query, request.max_results)
             research_results = self._convert_to_research_results(search_results)
+            problem = _search_problem(search_results)
 
             tools_found = []
             detailed_info: Dict[str, Any] = {}
@@ -1018,29 +984,27 @@ class WebResearcher:
                     detailed_info[name] = info
 
             return {
-                "success": True,
+                "success": problem is None,
                 "tools_found": tools_found,
                 "detailed_info": detailed_info,
                 "research_results": [r.model_dump() for r in research_results],
                 "web_search_results": search_results.get("results", []),
-                "summary": self._generate_research_summary(research_results, request.query),
+                "summary": problem or self._generate_research_summary(research_results, request.query),
             }
         except Exception as e:
             logger.error("Tool research failed: %s", e)
             return await self.perform_research(request)
 
-    async def _fetch_web_resources(self, tool_name: str, max_results: int = 3) -> list:
-        """Fetch web resources for tool installation. Issue #620."""
+    async def _fetch_web_resources(self, tool_name: str, max_results: int = 3) -> tuple[list, str | None]:
+        """``(web resources, None)``, or ``([], why the search was refused)``. Issue #620."""
         try:
-            results = await self.search_web(
-                f"{tool_name} installation guide",
-                max_results=max_results,
-            )
+            results = await self.search_web(f"{tool_name} installation guide", max_results=max_results)
             if results.get("status") == "success":
-                return results.get("results", [])
+                return results.get("results", []), None
+            return [], _search_problem(results)
         except Exception as e:
-            logger.warning("Web search for %s failed: %s", tool_name, e)
-        return []
+            logger.warning("Tool resource search failed: %s", type(e).__name__)
+        return [], None
 
     def _build_guide_from_reference(
         self,
@@ -1065,10 +1029,11 @@ class WebResearcher:
 
         if tool_lower in _TOOL_REFERENCE_DATA:
             info = _TOOL_REFERENCE_DATA[tool_lower]
-            web = await self._fetch_web_resources(tool_name, 3)
-            return self._build_guide_from_reference(tool_name, info, web)
+            web, refusal = await self._fetch_web_resources(tool_name, 3)
+            guide = self._build_guide_from_reference(tool_name, info, web)
+            return {**guide, "success": False, "error": refusal} if refusal else guide
 
-        web = await self._fetch_web_resources(tool_name, 5)
+        web, refusal = await self._fetch_web_resources(tool_name, 5)
         if web:
             return {
                 "success": True,
@@ -1084,7 +1049,7 @@ class WebResearcher:
         return {
             "success": False,
             "tool_name": tool_name,
-            "error": "Tool info not available, web search failed",
+            "error": refusal or "Tool info not available, web search failed",
         }
 
     def _get_verification_command(self, tool_name: str) -> str:
@@ -1140,19 +1105,20 @@ class WebResearcher:
 
         Compatible with WebResearchAssistant interface for librarian.
         """
-        logger.info("Starting research for query: %s", query)
+        logger.info("Starting research for a query of %d characters", len(query))
 
-        cache_key = f"rq:{hash(query)}"
+        self.refresh_settings()
+        cache_key = f"rq:{hash(query)}:{self._shaping_settings()}"
         cached = self._get_cached_result(cache_key)
         if cached:
-            logger.info("Returning cached results for: %s", query)
+            logger.info("Returning cached results")
             cached["from_cache"] = True
             return cached
 
         try:
             search_results = await self.search_web(query, 8)
             if search_results.get("status") != "success":
-                return self._build_rq_error(query, "Search failed")
+                return self._build_rq_error(query, search_results.get("message") or "Search failed")
 
             sources = self._convert_to_sources(search_results)
             summary = self._generate_source_summary(sources, query)
@@ -1173,7 +1139,7 @@ class WebResearcher:
             self._cache_result(cache_key, result)
             return result
         except Exception as e:
-            logger.error("Research failed for %s: %s", query, e)
+            logger.error("Research query failed: %s", type(e).__name__)
             return self._build_rq_error(query, "Research query failed")
 
     def _build_rq_error(self, query: str, error: str) -> Dict[str, Any]:
@@ -1208,6 +1174,8 @@ class WebResearcher:
 
     async def search_and_store_knowledge(self, query: str, knowledge_base) -> Dict[str, Any]:
         """Research query and store high-quality results in KB."""
+        from web_fetch.ingest import storable_page_text  # lazy: loads the content firewall
+
         research_results = await self.research_query(query)
         if research_results.get("status") != "success":
             return research_results
@@ -1215,7 +1183,9 @@ class WebResearcher:
         stored_count = 0
         for source in research_results.get("stored_in_kb", []):
             try:
-                kb_content = self._format_for_kb(source, query)
+                kb_content = await storable_page_text(self._format_for_kb(source, query), source["url"])
+                if kb_content is None:
+                    continue
                 await knowledge_base.add_document(
                     content=kb_content,
                     metadata={
@@ -1259,7 +1229,7 @@ class WebResearcher:
         """Generate cache key for research result."""
         method = research_type.value if research_type else "default"
         results = max_results or self.max_results_default
-        return f"research:{hash(query)}:{method}:{results}"
+        return f"research:{hash(query)}:{method}:{results}:{self._shaping_settings()}"
 
     def _get_cached_result(self, cache_key: str) -> Dict[str, Any] | None:
         """Get cached research result if still valid."""
@@ -1324,6 +1294,7 @@ class WebResearcher:
 
     async def health_check(self) -> Dict[str, Any]:
         """Perform health check on research integration."""
+        self.refresh_settings()
         return {
             "enabled": self.enabled,
             "circuit_breaker": self.get_circuit_breaker_status(),
@@ -1363,8 +1334,6 @@ def get_web_researcher(
 
     with _global_researcher_lock:
         if _global_researcher is None:
-            if config is None:
-                config = _load_web_research_config()
             _global_researcher = WebResearcher(config)
 
     return _global_researcher

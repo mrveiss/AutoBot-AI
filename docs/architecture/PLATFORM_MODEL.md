@@ -46,6 +46,20 @@ AutoBot is a small, reusable **base**, and everything else is an installable pac
 called **hook middleware**. Their manifests still carry the older stored value `"kind": "extension"`, and
 the class is still named `Extension`; neither name says which level a package is.
 
+### How a package states its level
+
+One manifest, `plugin.json` (`PluginManifest` in `autobot_shared/plugin_sdk/base.py`), describes all three:
+`level` (`module`, `extension` or `plugin`; `plugin` when absent), `extends` (the parent package, or `base`),
+`base_version` (the plugin SDK contract it was written for, not the product release) and `owns` (what it declares
+as its own; two enabled packages that claim one entry are both refused). A module extends only the base, an
+extension names a parent package, a plugin may extend either. A package's `kind` is `"plugin"` whatever its level;
+`"kind": "extension"` still means hook middleware, and the loader skips it before the level matters. A parent loads
+before its children, and a child is on only while its parent is.
+
+Today a module's connection points are declared in a second file, `connection_points.json`: the two packages that
+use it have no `plugin.json`, this loader does not load them, and the points are read by processes that have no
+loader. The target is one declaration per package ([#23844](https://github.com/mrveiss/AutoBot-AI/issues/23844)).
+
 ### The dependency rule
 
 **Dependencies point only towards the base. The base never imports a module**, extension or plugin. A

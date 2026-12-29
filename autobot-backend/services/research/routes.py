@@ -17,6 +17,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.pass_through import PassThroughError
 from knowledge.search_filters import scoped_reader
 from llm_shared.run_credentials import llm_principal_scope_for
+from services.web_search_privacy import BLOCKED_MESSAGE, QueryBlocked
 
 from .models import ResearchRequest, ResearchResponse
 from .orchestrator import ResearchOrchestrator
@@ -59,6 +60,8 @@ async def run_research(
             return await orchestrator.research(body.question, body.options, user_id=scoped_reader(_user))
     except (HTTPException, PassThroughError):
         raise  # incl. the 402 a spent budget raises: the caller is told why, not "Research request failed"
+    except QueryBlocked:
+        raise HTTPException(status_code=400, detail=BLOCKED_MESSAGE) from None
     except Exception as exc:  # noqa: BLE001 — user-facing 500, never a bare stack trace
-        logger.error("POST /research failed for question %.80s: %s", body.question, exc)
+        logger.error("POST /research failed, question of %d characters: %s", len(body.question), type(exc).__name__)
         raise HTTPException(status_code=500, detail="Research request failed") from exc

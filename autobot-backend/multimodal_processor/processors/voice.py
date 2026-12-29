@@ -23,6 +23,7 @@ from autobot_shared.logging_manager import get_logger
 from config import get_config_section
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available
 from media.audio.chunked_transcription import transcribe_long_recording
+from media.audio.cpu_fallback import release_cached_memory
 from media.audio.decode import UndecodableAudioError, decode_audio_bytes, decoded_audio
 from media.audio.disk_reserve import MediaLimitError
 from media.audio.pipeline import (
@@ -48,6 +49,7 @@ from ..types import (
     TEXT_INPUT_COMMAND_WORDS,
     ModalityType,
 )
+from .voice_embedding import VoiceEmbedder
 
 # Issue #3016: lazy module-level import for torch
 # Issue #12714: torch loader unified onto the shared thread-safe llm_shared.torch_loader.
@@ -110,6 +112,7 @@ class VoiceProcessor(BaseModalProcessor):
         # Initialize audio models if available
         self.wav2vec_model = None
         self.wav2vec_processor = None
+        self._embedder: VoiceEmbedder | None = None
 
         if AUDIO_MODELS_AVAILABLE and self.enabled:
             self._load_models()
@@ -117,46 +120,27 @@ class VoiceProcessor(BaseModalProcessor):
     def _load_models(self):
         """Load the Wav2Vec2 model for audio embeddings; its text is never used (#23689).
 
-        #13034: pinned to an exact, integrity-verified revision instead of the
-        mutable default branch -- see autobot_shared/pinned_model_registry.py.
-        Whisper is no longer loaded here (#17778): transcription goes through the
-        one pinned pipeline, ``media.audio.pipeline.get_whisper_pipeline``.
+        #13034: pinned to an exact, integrity-verified revision. Whisper is not loaded here (#17778):
+        transcription goes through ``media.audio.pipeline.get_whisper_pipeline``. Without this model the
+        processor still transcribes; only the embedding is missing (#24181).
         """
-        from autobot_shared.pinned_model_registry import get_pinned_revision, verify_cached_model
-
-        torch = _get_torch()
-        wav2vec_repo_id = "facebook/wav2vec2-base-960h"
-        wav2vec_revision = get_pinned_revision(wav2vec_repo_id)
-
         from autobot_shared.pinned_model_registry import ModelIntegrityError
 
         try:
-            # #17124: load into locals and verify BEFORE assigning to self.* (fail-open otherwise).
             self.logger.info("Loading Wav2Vec2 model...")
-            wav2vec_processor = Wav2Vec2Processor.from_pretrained(
-                wav2vec_repo_id, revision=wav2vec_revision, use_fast=True
+            embedder = VoiceEmbedder(
+                Wav2Vec2Processor,
+                Wav2Vec2ForCTC,
+                card=str(self.device).startswith("cuda"),
             )
-            wav2vec_model = Wav2Vec2ForCTC.from_pretrained(
-                wav2vec_repo_id,
-                revision=wav2vec_revision,
-                torch_dtype=(torch.float16 if torch.cuda.is_available() else torch.float32),
-            ).to(self.device)
-            verify_cached_model(wav2vec_repo_id)
-            wav2vec_model.eval()
-            self.wav2vec_processor = wav2vec_processor
-            self.wav2vec_model = wav2vec_model
-
-            self.logger.info("Wav2Vec2 model loaded successfully")
-        except ModelIntegrityError as e:
-            # #17124: named, distinct from a generic load failure -- a tampered
-            # cached model was detected. The model's verify raised before its
-            # self.* attributes were assigned.
+        except ModelIntegrityError as e:  # #17124: a tampered cached model is refused, and says so
             self.logger.error("SECURITY: audio model integrity check failed, refusing to serve: %s", e)
-            self.logger.warning("VoiceProcessor will raise errors when processing - models unavailable")
         except Exception as e:
-            self.logger.error("Failed to load audio models: %s", e)
-            # Issue #466: Will raise error on process() - no placeholder fallback
-            self.logger.warning("VoiceProcessor will raise errors when processing - models unavailable")
+            self.logger.error("Failed to load the voice embedding model: %s", e)
+        else:
+            self._embedder = embedder
+            self.wav2vec_processor, self.wav2vec_model = embedder.processor, embedder.model
+            self.logger.info("Wav2Vec2 model loaded successfully")
 
     def __del__(self):
         """Clean up GPU resources when processor is destroyed"""
@@ -351,37 +335,40 @@ class VoiceProcessor(BaseModalProcessor):
             raise RuntimeError("Voice processing unavailable: the Whisper pipeline could not be loaded.")
         return transcribe_array(pipe, audio_array, sampling_rate, generate_kwargs=WHISPER_GENERATE_KWARGS).text
 
-    def _process_wav2vec_embeddings(self, audio_array: np.ndarray, sampling_rate: int) -> Any:
-        """Process audio with Wav2Vec2 for embeddings (Issue #315 - extracted method)"""
-        torch = _get_torch()
+    def _process_wav2vec_embeddings(self, audio_array: np.ndarray, sampling_rate: int, wait_seconds: float) -> Any:
+        """The clip's embedding, None without the model. BLOCKING: the caller uses a thread."""
+        if self._embedder is None:
+            return None
+        embedding = self._embedder.embed(audio_array, sampling_rate, wait_seconds)
+        self.wav2vec_model = self._embedder.model  # it may have been built again
+        return embedding
 
-        if not self.wav2vec_model or not self.wav2vec_processor:
+    async def _embedding_or_none(self, audio_array: np.ndarray, sampling_rate: int, deadline: float) -> Any:
+        """The embedding, made off the event loop; None when it cannot be made by *deadline* (#24181).
+
+        The text is recognised by then, so nothing that goes wrong here may lose it.
+        """
+        wait = deadline - asyncio.get_running_loop().time()
+        if wait <= 0:  # a thread started now would use the card for a result nobody waits for
+            self.logger.warning("No voice embedding for this clip: no time left")
+            return None
+        work = asyncio.to_thread(self._process_wav2vec_embeddings, audio_array, sampling_rate, wait)
+        try:
+            return await asyncio.wait_for(work, wait)
+        except Exception as e:
+            self.logger.error("No voice embedding for this clip: %s", type(e).__name__)
             return None
 
-        with torch.no_grad():
-            wav2vec_inputs = self.wav2vec_processor(
-                audio_array,
-                sampling_rate=sampling_rate,
-                return_tensors="pt",
-                padding=True,
-            )
-
-            # Use CUDA with autocast if available
-            use_cuda = torch.cuda.is_available()
-            if use_cuda:
-                wav2vec_inputs = {k: v.to(self.device) for k, v in wav2vec_inputs.items()}
-
-            with torch.autocast(device_type="cuda", dtype=torch.float16, enabled=use_cuda):
-                hidden_states = self.wav2vec_model.wav2vec2(**wav2vec_inputs).last_hidden_state
-                audio_embedding = torch.mean(hidden_states, dim=1).cpu().numpy()
-
-            return audio_embedding
+    @staticmethod
+    def _release_card_memory() -> None:
+        """Hand cached card memory back without waiting: a stalled card must not cost the text (#24181)."""
+        asyncio.get_running_loop().run_in_executor(None, release_cached_memory)
 
     async def _process_audio(self, input_data: MultiModalInput) -> Dict[str, Any]:
         """Process audio input with GPU-accelerated Whisper and Wav2Vec2 models. Issue #620."""
-        torch = _get_torch()
-
         self._validate_audio_models_available()
+        # leaves the rest of processing_timeout to answer in, should the embedding stall
+        deadline = asyncio.get_running_loop().time() + self.processing_timeout * 0.9
 
         try:
             # Prepare audio data (Issue #315 - extracted method)
@@ -396,15 +383,12 @@ class VoiceProcessor(BaseModalProcessor):
             # phrase; drop it here so it never becomes a user turn downstream.
             transcribed_text = self._reject_silence_hallucination(transcribed_text, audio_array, sampling_rate)
 
-            # Process with Wav2Vec2 for embeddings (Issue #315 - extracted method)
-            audio_embedding = self._process_wav2vec_embeddings(audio_array, sampling_rate)
+            audio_embedding = await self._embedding_or_none(audio_array, sampling_rate, deadline)
 
             # Determine command type from transcription
             command_type = self._classify_command(transcribed_text)
 
-            # Clear GPU cache if using CUDA
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            self._release_card_memory()
 
             # Build and return result (Issue #620 - extracted method)
             return self._build_voice_result(
@@ -419,9 +403,7 @@ class VoiceProcessor(BaseModalProcessor):
             raise  # process() answers it in its own words
         except Exception as e:
             self.logger.error("Error during GPU-accelerated audio processing: %s", e)
-            # Clear GPU cache on error
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            self._release_card_memory()
             # Return error result (Issue #620 - extracted method)
             return self._build_error_result(e)
 
@@ -462,12 +444,11 @@ class VoiceProcessor(BaseModalProcessor):
 
     def _validate_audio_models_available(self) -> None:
         """Validate that audio models are loaded and available. Issue #620."""
-        if not AUDIO_MODELS_AVAILABLE or not self.whisper_available() or self.wav2vec_model is None:
+        if not AUDIO_MODELS_AVAILABLE or not self.whisper_available():
             self.logger.error("Audio models not available - cannot process voice")
             raise RuntimeError(
-                "Voice processing unavailable: Required models (Whisper, Wav2Vec2) "
-                "are not loaded. Ensure audio models are installed and GPU/NPU "
-                "resources are available."
+                "Voice processing unavailable: the Whisper model is not loaded. Ensure audio "
+                "models are installed and GPU/NPU resources are available."
             )
 
     def _build_voice_result(
@@ -487,19 +468,23 @@ class VoiceProcessor(BaseModalProcessor):
             "command_type": command_type,
             "confidence": 0.9 if transcribed_text else 0.0,
             "processing_device": whisper_device(),
-            "wav2vec_device": str(self.device),
+            "wav2vec_device": self.wav2vec_device() or str(self.device),
             "audio_duration_seconds": len(audio_array) / sampling_rate,
         }
 
-        # Add audio embeddings if available
         if audio_embedding is not None:
             result["audio_embedding"] = audio_embedding.tolist()
             result["audio_embedding_shape"] = list(audio_embedding.shape)
+        else:  # the text stands; what is missing is named, as ``no_speech`` does for a recording
+            result["audio_embedding_missing"] = True
 
         # Add GPU memory usage if CUDA is available
-        if torch.cuda.is_available():
-            result["gpu_memory_used_mb"] = torch.cuda.memory_allocated() / 1024 / 1024
-            result["gpu_memory_cached_mb"] = torch.cuda.memory_reserved() / 1024 / 1024
+        try:
+            if torch.cuda.is_available():
+                result["gpu_memory_used_mb"] = torch.cuda.memory_allocated() / 1024 / 1024
+                result["gpu_memory_cached_mb"] = torch.cuda.memory_reserved() / 1024 / 1024
+        except Exception as e:  # status figures only: the text is worth more than they are
+            self.logger.warning("No graphics memory figures for this clip: %s", type(e).__name__)
 
         return result
 

@@ -1837,7 +1837,7 @@ onUnmounted(() => {
             <td class="px-6 py-4 whitespace-nowrap">
               <div class="text-sm font-medium text-autobot-text-primary">{{ schedule.name }}</div>
               <div class="text-xs text-autobot-text-tertiary">
-                {{ schedule.target_type === 'all' ? $t('codeSyncView.allOutdatedNodes') : `${schedule.target_nodes?.length || 0} specific nodes` }}
+                {{ schedule.target_type === 'all' ? $t('codeSyncView.allOutdatedNodes') : $t('codeSyncView.specificNodes', { count: schedule.target_nodes?.length || 0 }, schedule.target_nodes?.length || 0) }}
               </div>
             </td>
             <td class="px-6 py-4 whitespace-nowrap">

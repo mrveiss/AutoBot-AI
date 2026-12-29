@@ -104,6 +104,11 @@ configuration.
 4. Secrets are encrypted and stored securely. Only you and authorized agents
    can access them.
 
+`/secrets` is the place where secrets are managed. Links on other pages open
+the matching part of it. The secrets of a company in Company OS are here
+too: open **Secrets** in the company's menu, or the **Company secrets** tab.
+Their values can be replaced but never shown again.
+
 <!-- Screenshot: Secrets Manager with an example entry -->
 
 ### Integration secrets and their host

@@ -720,6 +720,9 @@
       "deletedWithFactsMixed": "Deleted {count} chats (facts removed from some, preserved in others)",
       "deletedWithFactsRemoved": "Deleted {count} chats and removed associated facts",
       "deletedSuccess": "Deleted {count} chats",
+      "filesKept": "چیٹ حذف نہیں ہوئی، کیونکہ کچھ فائلیں منتقل نہیں ہو سکیں۔ اگر دوبارہ کوشش سے مدد نہ ملے تو دوسرا فولڈر یا دوسرا اختیار چنیں۔",
+      "filesNotMoved": "منتقل نہیں ہوئیں: {files}۔",
+      "filesCopiedKept": "نقل ہو گئیں، مگر اصل باقی رہی: {files}۔",
       "showFallbackChip": "متبادل بیج دکھائیں"
     },
     "overseer": {

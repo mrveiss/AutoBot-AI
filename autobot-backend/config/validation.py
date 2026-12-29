@@ -15,6 +15,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
+from config.config_removal import is_secret_setting
 from config.loader import ENV_VAR_MAPPINGS
 from config.model_drift import warn_on_selected_model_drift
 
@@ -72,9 +73,9 @@ class ConfigValidationResult:
         """Record a non-fatal validation warning."""
         self.warnings.append(message)
 
-    def add_override(self, env_var: str, file_value: Any, env_value: Any) -> None:
-        """Record that an env var overrides the file-based value."""
-        self.overrides[env_var] = {"file_value": file_value, "env_value": env_value}
+    def add_override(self, env_var: str, key: str, values: Dict[str, Any]) -> None:
+        """Record that an env var overrides the file-based value of *key*; *values* is empty for a credential."""
+        self.overrides[env_var] = {"key": key, **values}
 
 
 def _get_nested_value(config: Dict[str, Any], path: List[str]) -> Any:
@@ -87,12 +88,18 @@ def _get_nested_value(config: Dict[str, Any], path: List[str]) -> Any:
     return current
 
 
+def _shown(value: Any, path: List[str]) -> str:
+    """*value* as a message may carry it: never a credential's (#23716)."""
+    return "a value not shown" if is_secret_setting(tuple(path), value) else repr(value)
+
+
 def _validate_port(value: Any, label: str, result: ConfigValidationResult) -> None:
     """Fail fast when *value* is not a valid TCP port number."""
     try:
         port = int(value)
     except (TypeError, ValueError):
-        result.add_error(f"Config key '{label}' is not a valid integer (got {value!r})")
+        shown = _shown(value, label.split("."))
+        result.add_error(f"Config key '{label}' is not a valid integer (got {shown})")
         return
     if not (_PORT_MIN <= port <= _PORT_MAX):
         result.add_error(f"Config key '{label}' has invalid port value {port} " f"(must be {_PORT_MIN}–{_PORT_MAX})")
@@ -143,7 +150,8 @@ def _validate_choice(value: Any, label: str, allowed: tuple, result: ConfigValid
     """
     candidate = value.casefold() if isinstance(value, str) else value
     if candidate not in {choice.casefold() for choice in allowed}:
-        result.add_error(f"Config key '{label}' has invalid value {value!r} " f"(must be one of: {list(allowed)})")
+        shown = _shown(value, label.split("."))
+        result.add_error(f"Config key '{label}' has invalid value {shown} (must be one of: {list(allowed)})")
 
 
 def _validate_enums(raw_config: Dict[str, Any], result: ConfigValidationResult) -> None:
@@ -166,6 +174,33 @@ def _require_root_key(result: ConfigValidationResult) -> None:
         load_root_key()
     except RuntimeError as exc:
         result.add_error(str(exc))
+
+
+def _env_typed(raw: str) -> Any:
+    """The raw env string as a comparable Python type."""
+    if raw.lower() in ("true", "false"):
+        return raw.lower() == "true"
+    return int(raw) if raw.isdigit() else raw
+
+
+def _report_env_overrides(raw_config: Dict[str, Any], result: ConfigValidationResult) -> None:
+    """Warn for each set env var that differs from the file; a credential is named, its values never (#23716)."""
+    for env_var, config_path in ENV_VAR_MAPPINGS.items():
+        env_value_raw = os.getenv(env_var)  # ssot-config-exempt: dynamic config key mapped from ENV_VAR_MAPPINGS
+        if env_value_raw is None:
+            continue  # env var not set — no override
+        file_value = _get_nested_value(raw_config, config_path)
+        env_value = _env_typed(env_value_raw)
+        if file_value is None or file_value == env_value:
+            continue
+        key_label = ".".join(config_path)
+        warning = f"Config override: env var {env_var} overrides file value for '{key_label}'"
+        if is_secret_setting(tuple(config_path), file_value, env_value):
+            result.add_warning(warning)
+            result.add_override(env_var, key_label, {})
+        else:
+            result.add_warning(f"{warning} (file={file_value!r}, env={env_value!r})")
+            result.add_override(env_var, key_label, {"file_value": file_value, "env_value": env_value})
 
 
 def validate_startup_config(raw_config: Dict[str, Any]) -> ConfigValidationResult:
@@ -196,31 +231,15 @@ def validate_startup_config(raw_config: Dict[str, Any]) -> ConfigValidationResul
     _validate_enums(raw_config, result)
 
     # --- 3. Env-var override conflict detection ---
-    # Build a snapshot of what the file-based config would look like *without*
-    # applying env overrides so we can compare.
-    for env_var, config_path in ENV_VAR_MAPPINGS.items():
-        env_value_raw = os.getenv(env_var)  # ssot-config-exempt: dynamic config key mapped from ENV_VAR_MAPPINGS
-        if env_value_raw is None:
-            continue  # env var not set — no override
-
-        file_value = _get_nested_value(raw_config, config_path)
-        # Convert the raw env string to a comparable Python type.
-        if env_value_raw.lower() in ("true", "false"):
-            env_value: Any = env_value_raw.lower() == "true"
-        elif env_value_raw.isdigit():
-            env_value = int(env_value_raw)
-        else:
-            env_value = env_value_raw
-
-        if file_value is not None and file_value != env_value:
-            key_label = ".".join(config_path)
-            result.add_warning(
-                f"Config override: env var {env_var} overrides file value for "
-                f"'{key_label}' (file={file_value!r}, env={env_value!r})"
-            )
-            result.add_override(env_var, file_value, env_value)
+    _report_env_overrides(raw_config, result)
 
     return result
+
+
+def _summary_value(raw_config: Dict[str, Any], path: List[str]) -> Any:
+    """The configured value for the summary line, or a marker where it is a credential."""
+    value = _get_nested_value(raw_config, path)
+    return "(not shown)" if is_secret_setting(tuple(path), value) else value
 
 
 def log_startup_config_summary(raw_config: Dict[str, Any]) -> None:
@@ -229,29 +248,19 @@ def log_startup_config_summary(raw_config: Dict[str, Any]) -> None:
     Logs at INFO level so operators have a single, scannable record of what
     the backend is actually using (Issue #3398).
     """
-    redis_host = _get_nested_value(raw_config, ["memory", "redis", "host"])
-    redis_port = _get_nested_value(raw_config, ["memory", "redis", "port"])
-    backend_host = _get_nested_value(raw_config, ["backend", "server_host"])
-    backend_port = _get_nested_value(raw_config, ["backend", "server_port"])
-    ollama_host = _get_nested_value(
-        raw_config,
-        ["backend", "llm", "local", "providers", "ollama", "host"],
+    ollama = ["backend", "llm", "local", "providers", "ollama"]
+    paths = (
+        ["backend", "server_host"],
+        ["backend", "server_port"],
+        ["memory", "redis", "host"],
+        ["memory", "redis", "port"],
+        [*ollama, "host"],
+        [*ollama, "selected_model"],
+        ["logging", "log_level"],
     )
-    selected_model = _get_nested_value(
-        raw_config,
-        ["backend", "llm", "local", "providers", "ollama", "selected_model"],
-    )
-    log_level = _get_nested_value(raw_config, ["logging", "log_level"])
-
     logger.info(
-        "Config summary — backend=%s:%s  redis=%s:%s  ollama=%s  " "model=%s  log_level=%s",
-        backend_host,
-        backend_port,
-        redis_host,
-        redis_port,
-        ollama_host,
-        selected_model,
-        log_level,
+        "Config summary — backend=%s:%s  redis=%s:%s  ollama=%s  model=%s  log_level=%s",
+        *(_summary_value(raw_config, path) for path in paths),
     )
 
 
