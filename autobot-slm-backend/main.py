@@ -691,8 +691,7 @@ if __name__ == "__main__":
 
     # TLS Configuration - Issue #725 Phase 5
     tls_enabled = env_flag("SLM_TLS_ENABLED")
-    ssl_keyfile = None
-    ssl_certfile = None
+    ssl_keyfile = ssl_certfile = None
     port = settings.port
 
     if tls_enabled:

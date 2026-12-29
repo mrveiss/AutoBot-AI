@@ -49,7 +49,7 @@ class RemoteNodeSettings:
     host: str
     user: str
     key: str
-    port: str
+    port: int
     slots: int
     timeout: int
     connect_timeout: int
@@ -87,7 +87,7 @@ def load_config(env: "os._Environ[str] | dict[str, str]") -> "RemoteNodeSettings
         host=host,
         user=user,
         key=get("AUTOBOT_TEST_NODE_SSH_KEY", ""),
-        port=get("AUTOBOT_TEST_NODE_PORT", "22"),
+        port=_int_setting(env, "AUTOBOT_TEST_NODE_PORT"),
         slots=_int_setting(env, "AUTOBOT_TEST_NODE_SLOTS"),
         timeout=_int_setting(env, "AUTOBOT_TEST_NODE_TIMEOUT"),
         connect_timeout=_int_setting(env, "AUTOBOT_TEST_NODE_CONNECT_TIMEOUT"),
@@ -102,7 +102,7 @@ def node_ssh_options(cfg: RemoteNodeSettings) -> list[str]:
     argv = [
         cfg.ssh_bin,
         "-p",
-        cfg.port,
+        str(cfg.port),
         "-o",
         "BatchMode=yes",
         "-o",

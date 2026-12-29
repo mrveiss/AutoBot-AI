@@ -32,6 +32,12 @@ _COMPANY_ID = str(uuid.uuid4())
 _SLUG = "ceo-acme"
 
 
+@pytest.fixture(autouse=True)
+def _organization_is_on(monkeypatch):
+    """The sessions here have no organizations; what a deactivated one means is tested with #24103."""
+    monkeypatch.setattr(f"{_GATE}._organization_off_reason", AsyncMock(return_value=None))
+
+
 def _redis(*paused_keys: str) -> AsyncMock:
     redis = AsyncMock()
     redis.exists = AsyncMock(side_effect=lambda key: key in paused_keys)

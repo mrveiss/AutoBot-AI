@@ -319,8 +319,7 @@ def _process_streaming_groups(merged: List[Dict]) -> List[Dict]:
 # Router Configuration
 # ====================================================================
 
-# Phase 4 (#7590): feature flag — default-off; enable in staging then flip to default-on.
-# Reads env at import time (process restart required to change).
+# Phase 4 (#7590): feature flag, off by default. Read at import: a change needs a process restart.
 _CHAT_SSOT_STRICT = truthy(config.chat_ssot_strict)
 
 router = APIRouter(tags=["chat"])

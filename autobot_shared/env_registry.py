@@ -51,6 +51,7 @@ from autobot_shared import (  # noqa: F401
     env_registry_rum,
     env_registry_security,
     env_registry_self_model,
+    env_registry_service_endpoints,
     env_registry_slm,
     env_registry_slm_client,
     env_registry_slm_code_sync,
@@ -69,11 +70,11 @@ from autobot_shared import (  # noqa: F401
     env_registry_workspaces,
 )
 from autobot_shared.env_registry_core import REGISTRY, EnvVarSpec, register_env_var
-from autobot_shared.env_utils import parse_flag_or_default, within_range
+from autobot_shared.env_utils import parse_flag_or_default, within_choices, within_range
 
 
 def env(name: str, default: Any = None) -> Any:
-    """Type-safe env var accessor; KeyError if *name* is unregistered (intentional); enforces ``range``."""
+    """Type-safe env var accessor; KeyError if *name* is unregistered; enforces ``range`` and ``choices``."""
     spec = REGISTRY.get(name)
     if spec is None:
         raise KeyError(f"Unregistered env var: {name}. " f"Add it to autobot_shared/env_registry.py before use.")
@@ -84,8 +85,7 @@ def env(name: str, default: Any = None) -> Any:
         value = parse_flag_or_default(name, raw, fallback) if spec.type is bool else spec.type(raw)
     except (ValueError, TypeError):
         return fallback
-
-    return value if within_range(name, value, spec.range) else fallback
+    return value if within_range(name, value, spec.range) and within_choices(name, value, spec.choices) else fallback
 
 
 # --- backend: env_registry_backend.py (#22030: folded to make room for the slm_client import) --- chat ---
@@ -652,24 +652,22 @@ register_env_var(
 register_env_var(
     EnvVarSpec(
         name="AUTOBOT_GRAFANA_PORT",
-        type=str,
-        default="3000",
-        description=(
-            "TCP port of the Grafana instance. Also declared in ssot_config.py; "
-            "3000 is Grafana's own default and is NOT the browser service, which "
-            "is 9001 (#4052, #14198)."
-        ),
+        type=int,
+        default=3000,
+        description="TCP port of the Grafana instance; NOT the browser service, which is 9001 (#4052, #14198).",
         component="monitoring",
+        range=(1, 65535),
     )
 )
 
 register_env_var(
     EnvVarSpec(
         name="AUTOBOT_PROMETHEUS_PORT",
-        type=str,
-        default="9090",
+        type=int,
+        default=9090,
         description=("TCP port of the Prometheus instance. Also declared in ssot_config.py."),
         component="monitoring",
+        range=(1, 65535),
     )
 )
 
