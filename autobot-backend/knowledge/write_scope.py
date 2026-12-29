@@ -41,6 +41,7 @@ from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.principal import resolve_principal_id
+from knowledge.identical_passages import ALSO_IN
 from knowledge.ownership_index import OWNERSHIP_KEYS, drop_ownership_unless_admin
 from knowledge.provenance import CLAUDE_MEMORY_CATEGORY, reserved_provenance_keys
 from llm_shared.run_credentials import get_llm_principal
@@ -232,7 +233,10 @@ def guard_caller_metadata(metadata: Optional[Dict[str, Any]], *, stamp: bool = T
 
     ``stamp=False`` is for an update, which edits fields and must not re-own the fact.
     """
-    return _drop_reserved_provenance(_guard_ownership(metadata, stamp))
+    guarded = _drop_reserved_provenance(_guard_ownership(metadata, stamp))
+    if guarded and ALSO_IN in guarded:  # a search answer works it out per reader; never stored (#24060)
+        guarded = {key: value for key, value in guarded.items() if key != ALSO_IN}
+    return guarded
 
 
 def _guard_ownership(metadata: Optional[Dict[str, Any]], stamp: bool) -> Optional[Dict[str, Any]]:
