@@ -239,9 +239,11 @@ def test_packages_a_role_reads_from_a_list_file_are_found(tmp_path) -> None:
     listed.write_text("# a comment\ncontrast-listed\n", encoding="utf-8")
     role = _ROOT / "autobot-slm-backend/ansible/roles/contrast"
     defaults = {"contrast_lists": [str(listed)]}
+    lines = "lookup('file', item).splitlines() | map('trim') | reject('match', '^(#|$)') | list"
+    reads = "{{ _names | default([]) + (" + lines + ") }}"  # the one shape that is read, as the roles write it
     tasks = [
         {
-            "ansible.builtin.set_fact": {"_names": "{{ lookup('file', item).splitlines() }}"},
+            "ansible.builtin.set_fact": {"_names": reads},
             "loop": "{{ contrast_lists }}",
         },
         {"ansible.builtin.apt": {"name": "{{ _names }}"}},
