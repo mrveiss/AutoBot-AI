@@ -178,6 +178,13 @@ status pill `bg-autobot-pill-bad-bg` with `text-autobot-pill-bad-fg`; on the con
 `card` (it paints its own background in High Contrast), takes the tint `bg-autobot-error-bg` instead. A theme
 with its own surfaces must set `--alert-text`.
 
+The status green, amber and blue are the same case (as little as 1.9:1 on a light card), and `ds-status-colour-text`
+(`rules/ds_status_colour_text.mjs`, #24016) refuses them. Good, warning and info words are `text-autobot-success`,
+`text-autobot-warning` and `text-autobot-info`, or `var(--ok-fg)`, `var(--warn-fg)` and `var(--info-fg)`; in the kit
+`--aui-color-success-text` and its kind. They read on every surface and on a tint of their own colour of up to 20 %.
+On a ground that is dark in every theme they don't: use a colour made for it, such as `--slm-bar-ok` or
+`--terminal-log-ok`.
+
 Two more checks came from the code analysis panels. `ds-fixed-dark-surface` (`rules/ds_fixed_dark_surface.mjs`,
 #24014) refuses a background in one of the old dark theme's slate colours: it stays dark in the light themes while
 the text on it follows the theme. Use `var(--bg-card)`, and `var(--bg-tertiary)` for a second level. Good, warning
@@ -425,7 +432,8 @@ other name that exists only in the SLM, and on a name here that no longer exists
 
 | Name | Why it is not shared |
 |---|---|
-| `--slm-bar`, `--slm-bar-fg`, `--slm-bar-muted`, `--slm-bar-hover`, `--slm-bar-line`, `--slm-bar-on`, `--slm-bar-alert` | The SLM control plane always wears a dark identity bar in every theme so it is told apart from the user frontend. The user frontend has no such surface, so there is nothing to share. Read by `Sidebar.vue` and the language picker. `--slm-bar-alert` is the colour of error words on that bar, where the themes' error colour cannot be read. |
+| `--slm-bar`, `--slm-bar-fg`, `--slm-bar-muted`, `--slm-bar-hover`, `--slm-bar-line`, `--slm-bar-on`, `--slm-bar-alert`, `--slm-bar-ok`, `--slm-bar-warn` | The SLM control plane always wears a dark identity bar in every theme so it is told apart from the user frontend. The user frontend has no such surface, so there is nothing to share. Read by `Sidebar.vue` and the language picker. The last three are the colours of error, good and warning words on that bar, where the themes' own cannot be read. |
+| `--terminal-log-task`, `--terminal-log-ok`, `--terminal-log-warn` | The words of the setup wizard's provision log, which is dark in every theme. The user frontend has no such log. |
 | `--slm-stripe`, `--slm-badge-bg`, `--slm-badge-fg` | The same identity: stripe and badge accents of that bar. Declared per scheme and not yet read by a component; kept, not deleted, because the SLM identity bar that applies them is deferred to Refined UI step 5f. |
 | `--color-white`, `--color-black` | Tailwind's own theme variables, restated so the scheme has them when the build tree-shakes the theme. Framework names, not tokens. |
 

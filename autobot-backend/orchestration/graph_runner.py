@@ -63,6 +63,7 @@ Public surface
 from __future__ import annotations
 
 import asyncio
+import itertools
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -75,13 +76,14 @@ from typing import (
     List,
     Protocol,
     Set,
-    Tuple,
     Type,
     TypeVar,
     runtime_checkable,
 )
 
 from autobot_shared.logging_manager import get_logger
+from orchestration.graph_node_retry import BackoffMode, NodeRetryConfig  # noqa: F401  (BackoffMode re-export)
+from orchestration.primitives.retry import retry_with_backoff
 
 logger = get_logger(__name__)
 
@@ -195,58 +197,6 @@ class StepEventEmitter:
         for result in results:
             if isinstance(result, Exception):
                 logger.warning("StepEventSink raised (suppressed): %s", result)
-
-
-# ---------------------------------------------------------------------------
-# Retry configuration
-# ---------------------------------------------------------------------------
-
-
-class BackoffMode(str, Enum):
-    """Back-off strategy for node retries."""
-
-    FIXED = "fixed"
-    LINEAR = "linear"
-    EXPONENTIAL = "exponential"
-
-
-@dataclass
-class NodeRetryConfig:
-    """Per-node retry configuration.
-
-    Attributes:
-        max_retries: Maximum number of retry attempts (0 = no retry).
-        backoff_mode: Delay growth strategy.
-        base_delay_s: Base delay in seconds before the first retry.
-        max_delay_s: Upper bound on retry delay (prevents unbounded waits).
-        retryable_exceptions: Only retry on these exception types.
-                              Empty tuple means retry on any ``Exception``.
-    """
-
-    max_retries: int = 0
-    backoff_mode: BackoffMode = BackoffMode.FIXED
-    base_delay_s: float = 1.0
-    max_delay_s: float = 60.0
-    retryable_exceptions: Tuple[Type[Exception], ...] = field(default_factory=tuple)
-
-    def delay_for(self, attempt: int) -> float:
-        """Return the delay (seconds) before *attempt* (1-indexed)."""
-        if attempt <= 1:
-            return 0.0
-        n = attempt - 1  # number of failures so far
-        if self.backoff_mode == BackoffMode.EXPONENTIAL:
-            delay = self.base_delay_s * (2 ** (n - 1))
-        elif self.backoff_mode == BackoffMode.LINEAR:
-            delay = self.base_delay_s * n
-        else:
-            delay = self.base_delay_s
-        return min(delay, self.max_delay_s)
-
-    def is_retryable(self, exc: Exception) -> bool:
-        """Return True when *exc* qualifies for a retry."""
-        if not self.retryable_exceptions:
-            return True
-        return isinstance(exc, self.retryable_exceptions)
 
 
 # ---------------------------------------------------------------------------
@@ -647,75 +597,70 @@ class GraphRunner(Generic[StateT]):
     ) -> Dict[str, Any]:
         """Execute *entry.fn* with retry.  Emits step events."""
         retry = entry.retry
-        attempt = 1
         config = {"configurable": dict(self._configurable)}
+        attempts = itertools.count(1)
 
-        while True:
-            t0 = time.monotonic()
-            await self._emitter.emit(
-                GraphStepEvent(
-                    event_type=StepEventType.NODE_START,
-                    node_name=entry.name,
-                    graph_id=self._graph_id,
-                    attempt=attempt,
-                )
+        async def _one_attempt() -> Dict[str, Any]:
+            return await self._attempt_node(entry, state, config, next(attempts))
+
+        return await retry_with_backoff(
+            _one_attempt,
+            max_retries=max(0, retry.max_retries),
+            base_delay_s=retry.base_delay_s,
+            max_delay_s=retry.max_delay_s,
+            retryable_exceptions=retry.retryable_exceptions or (Exception,),
+            label=f"graph node {entry.name}",
+            strategy=retry.strategy,
+        )
+
+    async def _attempt_node(
+        self,
+        entry: _NodeEntry,
+        state: Dict[str, Any],
+        config: Dict[str, Any],
+        attempt: int,
+    ) -> Dict[str, Any]:
+        """One run of *entry.fn*, with its step events."""
+        t0 = time.monotonic()
+        await self._emit_node_event(StepEventType.NODE_START, entry, attempt)
+        try:
+            result = await entry.fn(state, config=config)
+        except Exception as exc:
+            await self._report_node_error(entry, attempt, exc, (time.monotonic() - t0) * 1000)
+            raise
+        elapsed = (time.monotonic() - t0) * 1000
+        await self._emit_node_event(StepEventType.NODE_END, entry, attempt, elapsed_ms=elapsed)
+        logger.debug(
+            "GraphRunner %s: node '%s' completed in %.1f ms (attempt %d)",
+            self._graph_id,
+            entry.name,
+            elapsed,
+            attempt,
+        )
+        return result or {}
+
+    async def _report_node_error(self, entry: _NodeEntry, attempt: int, exc: Exception, elapsed_ms: float) -> None:
+        """Emit NODE_ERROR for a failed attempt, and NODE_RETRY when another one follows."""
+        await self._emit_node_event(StepEventType.NODE_ERROR, entry, attempt, elapsed_ms=elapsed_ms, error=str(exc))
+        logger.warning("GraphRunner %s: node '%s' raised on attempt %d: %s", self._graph_id, entry.name, attempt, exc)
+        retry = entry.retry
+        if attempt <= retry.max_retries and retry.is_retryable(exc):
+            delay = retry.delay_for(attempt + 1)
+            await self._emit_node_event(StepEventType.NODE_RETRY, entry, attempt, metadata={"delay_s": delay})
+
+    async def _emit_node_event(
+        self, event_type: StepEventType, entry: _NodeEntry, attempt: int, **details: Any
+    ) -> None:
+        """Emit one step event of *entry*'s *attempt*."""
+        await self._emitter.emit(
+            GraphStepEvent(
+                event_type=event_type,
+                node_name=entry.name,
+                graph_id=self._graph_id,
+                attempt=attempt,
+                **details,
             )
-            try:
-                result = await entry.fn(state, config=config)
-                elapsed = (time.monotonic() - t0) * 1000
-                await self._emitter.emit(
-                    GraphStepEvent(
-                        event_type=StepEventType.NODE_END,
-                        node_name=entry.name,
-                        graph_id=self._graph_id,
-                        attempt=attempt,
-                        elapsed_ms=elapsed,
-                    )
-                )
-                logger.debug(
-                    "GraphRunner %s: node '%s' completed in %.1f ms (attempt %d)",
-                    self._graph_id,
-                    entry.name,
-                    elapsed,
-                    attempt,
-                )
-                return result or {}
-            except Exception as exc:
-                elapsed = (time.monotonic() - t0) * 1000
-                await self._emitter.emit(
-                    GraphStepEvent(
-                        event_type=StepEventType.NODE_ERROR,
-                        node_name=entry.name,
-                        graph_id=self._graph_id,
-                        attempt=attempt,
-                        elapsed_ms=elapsed,
-                        error=str(exc),
-                    )
-                )
-                logger.warning(
-                    "GraphRunner %s: node '%s' raised on attempt %d: %s",
-                    self._graph_id,
-                    entry.name,
-                    attempt,
-                    exc,
-                )
-                if attempt <= retry.max_retries and retry.is_retryable(exc):
-                    delay = retry.delay_for(attempt + 1)
-                    await self._emitter.emit(
-                        GraphStepEvent(
-                            event_type=StepEventType.NODE_RETRY,
-                            node_name=entry.name,
-                            graph_id=self._graph_id,
-                            attempt=attempt,
-                            metadata={"delay_s": delay},
-                        )
-                    )
-                    if delay > 0:
-                        await asyncio.sleep(delay)
-                    attempt += 1
-                    continue
-                # Exhausted retries — propagate.
-                raise
+        )
 
     async def _resolve_next(
         self,

@@ -418,9 +418,9 @@ const formatTime = createDateFormatter({ emptyText: '—' })
 .status-badge { font-size: 10px; padding: 2px var(--spacing-2); border-radius: var(--radius-default); font-weight: 600; text-transform: uppercase; }
 .badge-gray { background: var(--bg-tertiary); color: var(--muted); }
 .badge-blue { background: var(--info-bg); color: var(--info-fg); }
-.badge-green { background: var(--color-success-bg); color: var(--color-success-hover); }
+.badge-green { background: var(--color-success-bg); color: var(--ok-fg); }
 .badge-red { background: var(--color-error-bg); color: var(--alert-text); }
-.badge-orange { background: var(--color-warning-bg); color: var(--color-warning-hover); }
+.badge-orange { background: var(--color-warning-bg); color: var(--warn-fg); }
 .badge-pulse { animation: pulse 2s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
 .kill-confirm { display: flex; gap: var(--spacing-1); align-items: center; }

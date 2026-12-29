@@ -339,7 +339,7 @@ function canResumeOperation(operation: Operation): boolean {
 
 .resume-btn {
   background-color: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .view-btn {

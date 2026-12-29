@@ -17,13 +17,14 @@ when the main asyncio thread pool is saturated by indexing operations.
 import json
 import os
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List
+from typing import Any, Dict, List
 
 import aiofiles
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_relative_path
 from chat_history.file_io import run_in_chat_io_executor
+from chat_history.manager_interface import ChatManagerInterface
 from chat_history.message_times import parse_message_timestamp
 from chat_history.session_lease import LeaseBudget, SessionLeaseTimeout, session_lease
 
@@ -81,11 +82,25 @@ def _extract_chat_id_from_filename(filename: str) -> str | None:
     Returns:
         Chat ID string or None if not a valid chat file
     """
+    if filename.endswith("_chat.json"):  # the current naming first: an id may begin with "chat_" itself
+        return filename.removesuffix("_chat.json")
     if filename.startswith("chat_") and filename.endswith(".json"):
-        return filename.replace("chat_", "").replace(".json", "")
-    if filename.endswith("_chat.json"):
-        return filename.replace("_chat.json", "")
+        return filename.removeprefix("chat_").removesuffix(".json")
     return None
+
+
+def _one_file_per_chat(filenames: List[str]) -> List[tuple[str, str]]:
+    """``(chat id, filename)`` for each stored chat, once.
+
+    Saving a chat of the old naming writes ``<id>_chat.json`` and leaves ``chat_<id>.json`` in place. The current
+    file is the chat, as it is for ``SessionMixin``'s loading: the old one may name another title or no company.
+    """
+    chosen: Dict[str, str] = {}
+    for filename in sorted(filenames, key=lambda name: not name.endswith("_chat.json")):
+        chat_id = _extract_chat_id_from_filename(filename)
+        if chat_id:
+            chosen.setdefault(chat_id, filename)
+    return list(chosen.items())
 
 
 def _extract_session_scope(chat_data: Dict[str, Any]) -> tuple[str, str]:
@@ -127,37 +142,12 @@ def _generate_chat_name(chat_id: str) -> str:
     return f"Chat {chat_id}"
 
 
-class SessionListingMixin:
+class SessionListingMixin(ChatManagerInterface):
     """
     Mixin providing session listing operations for chat history.
 
-    Requires base class to have:
-    - self._get_chats_directory(): method
-    - self._decrypt_data(): method
-    - self._cleanup_old_session_files(): method
-    - self._write_session_to_storage(): method (SessionMixin)
+    What it uses from the other parts is declared in ``ChatManagerInterface``.
     """
-
-    if TYPE_CHECKING:  # the host interface the orphan import calls, declared like SessionLockMixin does
-
-        async def _write_session_to_storage(
-            self, chat_file: str, chat_data: Dict[str, Any], before_replace: Callable[[], Awaitable[None]] | None = None
-        ) -> None: ...
-
-    async def _ensure_chats_directory_exists(self, chats_directory: str) -> bool:
-        """Ensure chats directory exists, creating if necessary. Issue #620.
-
-        Args:
-            chats_directory: Path to the chats directory
-
-        Returns:
-            True if directory existed or was created, False if newly created
-        """
-        dir_exists = await run_in_chat_io_executor(os.path.exists, chats_directory)
-        if not dir_exists:
-            await run_in_chat_io_executor(os.makedirs, chats_directory, exist_ok=True)
-            return False
-        return True
 
     async def _process_chat_file_for_listing(
         self, chat_path: str, chat_id: str, filename: str
@@ -181,7 +171,7 @@ class SessionListingMixin:
                 return {
                     "chatId": chat_id,
                     "name": chat_data.get("name", ""),
-                    "messageCount": len(chat_data.get("messages", [])),
+                    "messageCount": len(chat_data.get("messages") or []),
                     "createdTime": chat_data.get("created_time", ""),
                     "lastModified": chat_data.get("last_modified", ""),
                     # #12685: first-class tenancy scoping, not a title parse.
@@ -195,26 +185,21 @@ class SessionListingMixin:
     async def list_sessions(self) -> List[Dict[str, Any]]:
         """List available chat sessions with their metadata."""
         try:
-            sessions = []
+            sessions: List[Dict[str, Any]] = []
             chats_directory = self._get_chats_directory()
 
-            if not await self._ensure_chats_directory_exists(chats_directory):
-                return sessions
-
-            await self._cleanup_old_session_files()
+            # Reading a list deletes nothing: old files are cleaned up on save (``_handle_periodic_cleanup``).
+            await self._ensure_chats_directory_exists(chats_directory)
 
             filenames = await run_in_chat_io_executor(os.listdir, chats_directory)
-            for filename in filenames:
-                chat_id = _extract_chat_id_from_filename(filename)
-                if not chat_id:
-                    continue
-
+            for chat_id, filename in _one_file_per_chat(filenames):
                 chat_path = os.path.join(chats_directory, filename)
                 session = await self._process_chat_file_for_listing(chat_path, chat_id, filename)
                 if session:
                     sessions.append(session)
 
-            sessions.sort(key=lambda x: x.get("lastModified", ""), reverse=True)
+            # As text: one file with a null or a number here must not empty the whole list.
+            sessions.sort(key=lambda x: str(x.get("lastModified") or ""), reverse=True)
             return sessions
 
         except Exception as e:
@@ -224,16 +209,15 @@ class SessionListingMixin:
     async def list_session_ids(self) -> List[Dict[str, Any]]:
         """Read only: one ``{"chatId": id}`` per chat file, whether or not it can be read (#20030).
 
-        Unlike :meth:`list_sessions` this never runs the old-file cleanup (a report must not delete
-        conversations), never creates the chats directory, and does not drop a file whose content cannot be
-        decrypted: the caller learns that from ``get_session_owner``. An absent directory lists nothing.
+        Unlike :meth:`list_sessions` this never creates the chats directory, and does not drop a file whose
+        content cannot be decrypted: the caller learns that from ``get_session_owner``. An absent directory lists
+        nothing. Neither of them runs the old-file cleanup: a report must not delete conversations.
         """
         chats_directory = self._get_chats_directory()
         if not await run_in_chat_io_executor(os.path.isdir, chats_directory):
             return []
         filenames = await run_in_chat_io_executor(os.listdir, chats_directory)
-        chat_ids = {chat_id for chat_id in map(_extract_chat_id_from_filename, filenames) if chat_id}
-        return [{"chatId": chat_id} for chat_id in sorted(chat_ids)]
+        return [{"chatId": chat_id} for chat_id in sorted(chat_id for chat_id, _ in _one_file_per_chat(filenames))]
 
     async def _read_chat_file_metadata(self, chat_path: str) -> tuple[str | None, int, str, str, str | None]:
         """Read chat name, message count, tenancy scope and stored created time from file.
@@ -345,7 +329,7 @@ class SessionListingMixin:
         Issue #315: Refactored to use helper methods for reduced nesting.
         """
         try:
-            sessions = []
+            sessions: List[Dict[str, Any]] = []
             chats_directory = self._get_chats_directory()
 
             # Ensure chats directory exists
@@ -356,11 +340,7 @@ class SessionListingMixin:
 
             # Process each chat file
             filenames = await run_in_chat_io_executor(os.listdir, chats_directory)
-            for filename in filenames:
-                chat_id = _extract_chat_id_from_filename(filename)
-                if not chat_id:
-                    continue
-
+            for chat_id, filename in _one_file_per_chat(filenames):
                 chat_path = os.path.join(chats_directory, filename)
                 session = await self._build_session_entry(chat_id, chat_path, filename)
                 if session:
