@@ -79,4 +79,5 @@ async def propose_company_assignments(chat_mgr) -> Dict[str, Any]:
         "already_proposed": len(plan.taggable) - len(created),
         "already_tagged": len(plan.already_tagged),
         "unclassified": len(plan.unclassified),
+        "unreadable": len(plan.unreadable),
     }

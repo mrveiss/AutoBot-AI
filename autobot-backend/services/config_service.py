@@ -354,8 +354,8 @@ class ConfigService:
             return ConfigService._cached_config
 
         logger.debug("Refreshing configuration cache")
-
         try:
+            config_manager.get("llm")  # loads a stale configuration now, not after its load number is read
             generation = getattr(config_manager, "_load_generation", None)  # first: a reload in between rebuilds
             full_config = config_manager.to_dict()
             llm_config = config_manager.get_llm_config()

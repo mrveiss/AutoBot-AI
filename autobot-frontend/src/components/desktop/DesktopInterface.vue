@@ -657,7 +657,7 @@ onUnmounted(() => {
 }
 
 .control-lock-mine .control-lock-owner {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-weight: 500;
 }
 

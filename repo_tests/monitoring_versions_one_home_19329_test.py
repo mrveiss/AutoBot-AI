@@ -2,66 +2,80 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Prometheus, Grafana and node_exporter versions have ONE home: the monitoring role's defaults (#19329).
+"""The monitoring and logging tool versions have ONE home, and every reader derives from it (#19329).
 
-Maintainer decision 2026-10-26: the compose values win -- Prometheus 2.53.0, Grafana 11.1.0.
-Before, the VM fleet ran 2.48.0 / 10.2.0, compose ran 2.53.0 / 11.1.0, and two Ansible paths
-installed Grafana ``latest``. CI already reads ``prometheus_version`` from the home to pin promtool.
+The home is ``autobot-slm-backend/ansible/roles/_shared/files/tool-images.yml``. Compose services
+``extends`` it, Ansible role defaults look it up, CI reads it with ``sed``, and ``install-slm.sh`` through
+``lib/tool-image-version.sh``.
+It holds the versions decided on 2026-10-26 (#19329) and later (#19804).
 
-node_exporter (one version in both places) is also stated by the slm_agent role, which installs it on nodes.
+Known exceptions, which name no version: ``autobot-slm-backend/ansible/playbooks/deploy-base.yml`` installs the
+distribution's ``prometheus-node-exporter`` apt package, and ``install-slm.sh`` its ``prometheus`` package.
 
-Known exception, not read by this guard: ``autobot-slm-backend/ansible/playbooks/deploy-base.yml`` installs the
-distribution's ``prometheus-node-exporter`` apt package when ``monitoring.enabled``. It names no version, so the
-host gets whatever its apt sources offer, which need not be the home's; ``state: present`` never upgrades an
-installed one.
-
-Consumers that cannot read an Ansible role default -- the two compose stacks' image tags -- carry
-ONE pinned copy each; every Ansible Grafana install includes the monitoring role's (#19661). This guard fails
-when a copy differs from the home, when a version literal appears anywhere else in the compose,
-infrastructure and Ansible trees, or when ``latest`` (or an untagged image) comes back.
+This guard fails when a version literal appears anywhere else in the compose, infrastructure and Ansible
+trees, when a reader stops deriving (a literal or a fallback in its place), or when ``latest`` comes back.
 """
 
 from __future__ import annotations
 
 import re
+import subprocess
 from collections import Counter
 from pathlib import Path
 
+import jinja2
 import pytest
+import yaml
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
 _ROOT = repo_root()
-_HOME = "autobot-slm-backend/ansible/roles/monitoring/defaults/main.yml"
+_HOME = "autobot-slm-backend/ansible/roles/_shared/files/tool-images.yml"
 _ROOTS = ("docker-compose.yml", "autobot-infrastructure", "autobot-slm-backend/ansible")
 _SUFFIXES = (".yml", ".yaml", ".ini", ".sh")
 #: Each shape that states a version. An image may carry a registry prefix, quotes, a digest or a
 #: trailing comment; its tag is read whole (``${X:-10}`` or ``-ubuntu`` stays in and fails equality).
 #: An untagged image, an unpinned ``apt-get install`` and ``latest`` read as ``latest``.
 _SITE = re.compile(
-    r"\$\{(?P<stool>PROMETHEUS|GRAFANA|NODE_EXPORTER)_VERSION:[-=](?P<sv>[^}\s]+)\}"
-    r"|(?P<etool>PROMETHEUS|GRAFANA|NODE_EXPORTER)_VERSION\s*=\s*[\"']?(?P<ev>[^\s\"'#]+)"
-    r"|(?P<tool>prometheus|grafana|node[_-]exporter)_version\s*[:=]\s*[\"']?(?P<v>[\w.{}\s|-]+?)[\"']?\s*(?:#.*)?$"
+    r"\$\{(?P<stool>PROMETHEUS|GRAFANA|NODE_EXPORTER|LOKI|PROMTAIL)_VERSION:[-=](?P<sv>[^}\s]+)\}"
+    r"|(?P<etool>PROMETHEUS|GRAFANA|NODE_EXPORTER|LOKI|PROMTAIL)_VERSION\s*=\s*[\"']?(?P<ev>[^\s\"'#$][^\s\"'#]*)"
+    r"|(?P<tool>prometheus|grafana|node[_-]exporter|loki|promtail)_version\s*[:=]\s*[\"']?(?P<v>[\w.{}\s|-]+?)[\"']?\s*(?:#.*)?$"
     r"|image:\s*[\"']?(?:[\w.-]+(?::\d+)?/)*"
-    r"(?:prom(?:etheus)?/(?P<itool>prometheus|node-exporter)|grafana/(?P<gtool>grafana)(?:-oss)?)"
+    r"(?:prom(?:etheus)?/(?P<itool>prometheus|node-exporter)|grafana/(?P<gtool>grafana|loki|promtail)(?:-oss)?)"
     r"(?::v?(?P<iv>[^\s@\"'#]+))?(?:@\S+?)?[\"']?\s*(?:#.*)?$"
     r"|apt-get\s+install\b[^\n]*?\s[\"']?(?P<atool>prometheus|grafana)"
     r"(?:=(?P<av>[^\s\"'$][^\s\"']*))?[\"']?(?=\s|$)",
     re.MULTILINE,
 )
 
+_TOOLS = ("prometheus", "grafana", "node_exporter", "loki", "promtail")
+
 #: Every file allowed to state a version, and how many statements it holds.
 _PINNED = {
-    (_HOME, "prometheus"): 1,
-    (_HOME, "grafana"): 1,
-    (_HOME, "node_exporter"): 1,
-    ("autobot-slm-backend/ansible/roles/slm_agent/defaults/main.yml", "node_exporter"): 1,
-    ("docker-compose.yml", "prometheus"): 1,
-    ("docker-compose.yml", "grafana"): 1,
-    ("autobot-infrastructure/shared/config/logging/loki/docker-compose-loki.yml", "grafana"): 1,
+    **{(_HOME, tool): 1 for tool in _TOOLS},
     ("autobot-infrastructure/shared/scripts/install-slm.sh", "prometheus"): 1,
-    ("autobot-infrastructure/shared/scripts/install-slm.sh", "grafana"): 1,
 }
+
+#: Each Ansible role default that reads a version from the home.
+_ROLE_READERS = (
+    ("monitoring", "prometheus"),
+    ("monitoring", "grafana"),
+    ("monitoring", "node_exporter"),
+    ("slm_agent", "node_exporter"),
+    ("centralized_logging", "loki"),
+    ("centralized_logging", "promtail"),
+)
+#: Each compose service that takes its image from the home.
+_LOKI_COMPOSE = "autobot-infrastructure/shared/config/logging/loki/docker-compose-loki.yml"
+_COMPOSE_READERS = (
+    ("docker-compose.yml", "autobot-prometheus", "prometheus"),
+    ("docker-compose.yml", "autobot-grafana", "grafana"),
+    (_LOKI_COMPOSE, "loki", "loki"),
+    (_LOKI_COMPOSE, "grafana", "grafana"),
+)
+#: Each workflow whose ``promver`` step reads the Prometheus version from the home.
+_WORKFLOW_READERS = (".github/workflows/ci.yml", ".github/workflows/scheduled-cold-cache-canary.yml")
+_SCRIPTS = "autobot-infrastructure/shared/scripts"
 
 #: A statement that may differ from the home, and the issue that owns it. install-slm.sh installs the
 #: distribution's Prometheus package (no version to pin); whether that installer is still supported
@@ -109,7 +123,64 @@ def test_the_home_holds_the_decided_versions() -> None:
         "prometheus": "2.53.0",
         "grafana": "11.6.16",
         "node_exporter": "1.7.0",
-    }, "maintainer decisions 2026-10-26, #19804; was (#19329)"
+        "loki": "2.9.2",
+        "promtail": "2.9.2",
+    }, "maintainer decisions 2026-10-26, #19804 (#19329)"
+
+
+@pytest.mark.parametrize("role,tool", _ROLE_READERS)
+def test_a_role_default_looks_its_version_up_in_the_home(role: str, tool: str) -> None:
+    roles = _ROOT / "autobot-slm-backend/ansible/roles"
+    value = yaml.safe_load((roles / role / "defaults/main.yml").read_text(encoding="utf-8"))[f"{tool}_version"]
+    assert value == (
+        "{{ (lookup('file', role_path ~ '/../_shared/files/tool-images.yml') | from_yaml)"
+        f".services.{tool}.image.split(':')[-1].lstrip('v') }}}}"
+    )
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    env.filters["from_yaml"] = yaml.safe_load
+    env.globals["lookup"] = lambda _plugin, path: Path(path).read_text(encoding="utf-8")
+    assert env.from_string(value).render(role_path=str(roles / role)) == home()[tool]
+
+
+@pytest.mark.parametrize("compose,service,tool", _COMPOSE_READERS)
+def test_a_compose_service_extends_the_home(compose: str, service: str, tool: str) -> None:
+    path = _ROOT / compose
+    spec = yaml.safe_load(path.read_text(encoding="utf-8"))["services"][service]
+    assert "image" not in spec, f"{compose}: {service} states its own image (#19329)"
+    assert spec["extends"]["service"] == tool
+    assert (path.parent / spec["extends"]["file"]).resolve() == (_ROOT / _HOME).resolve()
+
+
+@pytest.mark.parametrize("workflow", _WORKFLOW_READERS)
+def test_a_workflow_step_gets_the_version_from_the_home(workflow: str) -> None:
+    """The whole step is compared, so a literal or a fallback added to it fails too."""
+    jobs = yaml.safe_load((_ROOT / workflow).read_text(encoding="utf-8"))["jobs"].values()
+    steps = [step for job in jobs for step in job.get("steps", []) if step.get("id") == "promver"]
+    assert steps, f"{workflow}: no step resolves the Prometheus version (#19329)"
+    for step in steps:
+        lines = step["run"].strip().splitlines()
+        read = re.fullmatch(r"V=\$\(sed -nE '([^']+)' (\S+)\)", lines[1])
+        assert read and read[2] == _HOME, f"{workflow}: the version is not read from the home (#19329)"
+        assert [lines[0], *lines[2:]] == [
+            "set -euo pipefail",
+            'test -n "$V"',
+            'echo "version=$V" >> "$GITHUB_OUTPUT"',
+        ]
+        out = subprocess.run(["sed", "-nE", read[1], str(_ROOT / _HOME)], capture_output=True, text=True, check=True)
+        assert out.stdout.strip() == home()["prometheus"]
+
+
+def test_the_installer_gets_the_grafana_version_from_the_home() -> None:
+    script = (_ROOT / _SCRIPTS / "install-slm.sh").read_text(encoding="utf-8")
+    assert '${GRAFANA_VERSION:-$(bash "${SCRIPT_DIR}/lib/tool-image-version.sh" grafana/grafana)}' in script
+
+    def ask(image: str) -> subprocess.CompletedProcess[str]:
+        helper = str(_ROOT / _SCRIPTS / "lib" / "tool-image-version.sh")
+        return subprocess.run(["bash", helper, image], capture_output=True, text=True, check=False)
+
+    assert ask("grafana/grafana").stdout.strip() == home()["grafana"]
+    unknown = ask("grafana/unknown")
+    assert (unknown.returncode, unknown.stdout) == (1, "") and "FATAL" in unknown.stderr
 
 
 def test_every_statement_is_a_pinned_copy_equal_to_the_home() -> None:
@@ -157,6 +228,9 @@ def test_every_statement_is_a_pinned_copy_equal_to_the_home() -> None:
         ("apt-get install -y grafana=10.2.0\n", [("grafana", "10.2.0")]),
         ("    apt-get install -y -qq grafana\n", [("grafana", "latest")]),
         ("    apt-get install -y -qq prometheus\n", [("prometheus", "latest")]),
+        ('loki_version: "2.9.2"\n', [("loki", "2.9.2")]),
+        ("    image: grafana/loki:2.9.2\n", [("loki", "2.9.2")]),
+        ("    image: grafana/promtail:2.9.2\n", [("promtail", "2.9.2")]),
     ],
 )
 def test_each_statement_shape_is_read(text: str, expected: list[tuple[str, str]]) -> None:
@@ -164,4 +238,5 @@ def test_each_statement_shape_is_read(text: str, expected: list[tuple[str, str]]
 
 
 def test_references_are_not_statements() -> None:
+    assert not sites('GRAFANA_VERSION="$(sed -n p x)"\napt-get install -y "grafana=${GRAFANA_VERSION}"\n')
     assert not sites('    name: "grafana={{ grafana_version }}"\n    release_version: "{{ prometheus_version }}"\n')

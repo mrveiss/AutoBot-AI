@@ -138,12 +138,12 @@ const osBadgeClass = computed(() => {
 
 .badge-linux {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .badge-windows {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .badge-macos {
@@ -162,11 +162,11 @@ const osBadgeClass = computed(() => {
 .no-data {
   @apply flex items-center gap-3 p-4 rounded-lg;
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .loading {
   @apply flex items-center gap-2 p-4;
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 </style>

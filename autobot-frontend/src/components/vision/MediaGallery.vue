@@ -682,7 +682,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-size: var(--text-xl);
 }
 

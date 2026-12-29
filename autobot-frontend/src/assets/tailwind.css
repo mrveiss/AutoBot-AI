@@ -155,6 +155,10 @@
   --text-color-inverse: var(--text-inverse);
   /* Error words are --alert-text, which reads on every surface; the status red is for fills and borders (#23967). */
   --text-color-autobot-error: var(--alert-text);
+  /* The same for good, warning and info words (#24016). */
+  --text-color-autobot-success: var(--ok-fg);
+  --text-color-autobot-warning: var(--warn-fg);
+  --text-color-autobot-info: var(--info-fg);
 
   --border-color-default: var(--border-default);
   --border-color-subtle: var(--border-subtle);

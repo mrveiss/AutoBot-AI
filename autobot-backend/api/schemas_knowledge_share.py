@@ -10,18 +10,30 @@ characters, and at least one id across ``user_ids`` and ``group_ids``. Re-export
 """
 
 from typing import Annotated, List
+from uuid import UUID
 
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, model_validator
 
 MAX_SHARE_IDS = 50
 ShareId = Annotated[str, StringConstraints(min_length=1, max_length=100)]
+
+
+def _as_compared(team_id: str) -> str:
+    """A team id in the one spelling memberships are compared in; what is no UUID stays, and is no known team."""
+    try:
+        return str(UUID(team_id))
+    except ValueError:
+        return team_id
+
+
+TeamId = Annotated[ShareId, AfterValidator(_as_compared)]
 
 
 class ShareKnowledgeRequest(BaseModel):
     """Request to share knowledge with users or groups."""
 
     user_ids: List[ShareId] | None = Field(default=None, max_length=MAX_SHARE_IDS, description="User IDs to share with")
-    group_ids: List[ShareId] | None = Field(
+    group_ids: List[TeamId] | None = Field(
         default=None, max_length=MAX_SHARE_IDS, description="Group IDs to share with"
     )
 

@@ -112,7 +112,7 @@ defineEmits<Emits>()
 
 .section-header h3 .icon {
   margin-right: var(--spacing-2-5);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .action-buttons {

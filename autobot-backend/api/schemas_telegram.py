@@ -24,9 +24,12 @@ class TelegramBotConfigRequest(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _polling_takes_no_webhook(self) -> "TelegramBotConfigRequest":
+    def _the_address_fits_the_mode(self) -> "TelegramBotConfigRequest":
         if self.ingest_mode == "polling" and self.webhook_url:
             raise ValueError("webhook_url must be empty in polling ingest mode")
+        if self.ingest_mode == "webhook" and not (self.webhook_url or "").strip():
+            # Telegram would get no address, and the poller stops: the bot received nothing (#24134).
+            raise ValueError("webhook_url is required in webhook ingest mode")
         return self
 
 
