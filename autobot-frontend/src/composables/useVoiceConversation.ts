@@ -828,8 +828,8 @@ export function useVoiceConversation() {
       _handleBargeIn()
       return
     }
-    // Realtime has a live connection of its own: a recording beside it would be answered twice (#20094).
-    if (state.value !== 'idle' || mode.value === 'realtime-webrtc') return
+    if (mode.value === 'realtime-webrtc') _realtimeVoice.connectIfClosed(() => { errorMessage.value = '' }) // #9025
+    if (state.value !== 'idle' || mode.value === 'realtime-webrtc') return // never a recording beside it (#20094)
     unlockAudio()
     if (mode.value === 'hands-free') {
       _startSpeechDetector()
