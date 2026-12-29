@@ -3,7 +3,6 @@
 """Code existence verifier for claims-audit system."""
 
 import re
-import subprocess
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -12,6 +11,7 @@ from .base import (
     VerificationConfidence,
     VerificationResult,
     VerificationStatus,
+    search_tracked,
 )
 
 
@@ -28,7 +28,7 @@ class CodeVerifier(BaseVerifier):
 
     def can_verify(self, claim: dict) -> bool:
         """Check if claim mentions code entities."""
-        text = claim.get("text", "")
+        text = claim.get("claim", "")
         category = claim.get("category", "")
 
         # Check if it's explicitly categorized as code. `infrastructure` is one
@@ -37,7 +37,7 @@ class CodeVerifier(BaseVerifier):
         # it and it went to MANUAL unread (#14986). CodeVerifier runs last in
         # ClaimsVerifier's chain, so this only picks up what Endpoint, Test and
         # Config declined.
-        if category in ("feature", "architecture", "infrastructure"):
+        if category in ("features", "architecture", "infrastructure"):
             return True
 
         # Check if text mentions code-like entities
@@ -45,7 +45,7 @@ class CodeVerifier(BaseVerifier):
 
     def verify(self, claim: dict) -> VerificationResult:
         """Verify code claim by searching for code entities."""
-        text = claim.get("text", "")
+        text = claim.get("claim", "")
 
         # Extract code entity from claim
         entities = self._extract_code_entities(text)
@@ -68,7 +68,7 @@ class CodeVerifier(BaseVerifier):
                 confidence=VerificationConfidence.HIGH,
                 evidence_path=search_results.get("file"),
                 evidence_content=f"Found {search_results['count']} reference(s)",
-                method=f"grep -r '{entity}' in codebase",
+                method=f"git grep '{entity}' in codebase",
                 notes=f"Code entity '{entity}' found",
                 last_verified=datetime.now(timezone.utc),
             )
@@ -77,7 +77,7 @@ class CodeVerifier(BaseVerifier):
             return VerificationResult(
                 status=VerificationStatus.BROKEN,
                 confidence=VerificationConfidence.MEDIUM,
-                method=f"grep -r '{entity}' in codebase",
+                method=f"git grep '{entity}' in codebase",
                 notes=f"Code entity '{entity}' not found",
                 last_verified=datetime.now(timezone.utc),
             )
@@ -119,39 +119,6 @@ class CodeVerifier(BaseVerifier):
         return list(dict.fromkeys(entities))  # Remove duplicates, preserve order
 
     def _search_code(self, entity: str) -> Optional[dict]:
-        """Search for code entity in codebase."""
-        try:
-            # Search in Python/TypeScript files
-            result = subprocess.run(
-                [
-                    "grep",
-                    "-r",
-                    "-n",
-                    "--include=*.py",
-                    "--include=*.ts",
-                    "--include=*.tsx",
-                    "--include=*.js",
-                    "--include=*.jsx",
-                    entity,
-                    self.repo_root,
-                ],
-                capture_output=True,
-                text=True,
-                timeout=15,
-            )
-
-            if result.returncode == 0 and result.stdout:
-                lines = result.stdout.strip().split("\n")
-                first_match = lines[0]
-                parts = first_match.split(":", 2)
-                if len(parts) >= 3:
-                    file_path = parts[0].replace(self.repo_root + "/", "")
-                    return {
-                        "file": file_path,
-                        "count": len(lines),
-                    }
-
-            return None
-
-        except (subprocess.TimeoutExpired, Exception):
-            return None
+        """The first source file that names the entity, and how many lines do."""
+        matches = search_tracked(self.repo_root, entity, ["*.py", "*.ts", "*.tsx", "*.js", "*.jsx", "*.vue"])
+        return {"file": matches[0][0], "count": len(matches)} if matches else None
