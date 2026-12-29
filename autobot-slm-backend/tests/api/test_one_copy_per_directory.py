@@ -298,7 +298,7 @@ def _action_guard(monkeypatch):
     monkeypatch.setattr(_tree_copies, "guard_service_actions_with", registered.append)
     monkeypatch.setattr(_tree_copies, "ServiceActionRefused", _Refused)
     monkeypatch.setattr(_tree_copies, "is_local_ip", lambda host: host == "here")
-    monkeypatch.setattr(_tree_copies, "get_local_ips", lambda: {"overlay"})
+    monkeypatch.setattr(_tree_copies, "get_local_ips", lambda: {"overlay", "192.0.2.7"})
     _tree_copies.refuse_actions_during_copies(_UNITS, ("own-unit", "own-alias"))
     (guard,) = registered
     return guard

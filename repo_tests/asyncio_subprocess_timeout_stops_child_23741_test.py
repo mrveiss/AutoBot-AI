@@ -136,6 +136,13 @@ _ALLOWED_ROWS = (
         _EVENT,
     ),
     (
+        "autobot-slm-backend/api/_tree_copies.py",
+        "_start_writing",
+        "await asyncio.wait_for(uses[0].ended.wait(), timeout=deadline - asyncio.get_running_loop().time())",
+        1,
+        _EVENT,
+    ),
+    (
         "autobot_shared/subprocess_reap.py",
         "_wait_leader",
         "await asyncio.wait_for(process.wait(), timeout=grace)",

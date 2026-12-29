@@ -41,10 +41,10 @@ _NOT_CODE = {"data-migration.yml"}
 
 
 def _rsync_lists(source: str) -> list[list[ast.expr]]:
-    """Argument lists of every rsync command, as list literals or subprocess calls."""
+    """Argument lists of every rsync command, as list or tuple literals or subprocess calls."""
     found = []
     for node in ast.walk(parse_cache.parse(source)):
-        args = node.elts if isinstance(node, ast.List) else node.args if isinstance(node, ast.Call) else []
+        args = node.elts if isinstance(node, (ast.List, ast.Tuple)) else node.args if isinstance(node, ast.Call) else []
         if args and isinstance(args[0], ast.Constant) and args[0].value == "rsync":
             found.append(args)
     return found
@@ -135,6 +135,7 @@ def test_every_shell_rsync_sets_the_mode_or_is_exempt() -> None:
 
 def test_contrast_a_bare_rsync_is_caught() -> None:
     assert not all(_sets_mode(args) for args in _rsync_lists('cmd = ["rsync", "-a", src, dst]\n'))
+    assert not all(_sets_mode(args) for args in _rsync_lists('cmd = ("rsync", "-a", src, dst)\n'))
     assert _synchronize_tasks([{"tasks": [{"ansible.posix.synchronize": {"dest": "x"}}]}]) == [{"dest": "x"}]
     assert _loose_copies('    rsync -avz --delete "$a" "$b"\n') and _loose_copies('local cmd="rsync -a"\n')
     assert not _loose_copies(f'rsync -avz {_FLAG} "$a" "$b"\n# rsync -a\nrsync --version\n')

@@ -1742,7 +1742,7 @@ def _restart_is_pending() -> bool:
 #: #16025: read from the role manifests; services/manifest_units.py holds which roles each component restarts, in order.
 #: Restarts tolerate a unit the node does not have. The second table: roles whose units no loaded manifest names.
 _COMPONENT_SERVICES, _COMPONENT_UNIT_GAPS = component_restart_table(_SELF_SERVICE_NAME)
-refuse_actions_during_copies(_COMPONENT_SERVICES, (_SELF_SERVICE_NAME, "slm-backend"))
+refuse_actions_during_copies(_COMPONENT_SERVICES, (_SELF_SERVICE_NAME, "slm-backend"), _COMPONENT_UNIT_GAPS)
 
 
 # _deploy_constraints_dir and _deploy_repo_root_requirements live in
@@ -2381,8 +2381,8 @@ async def _rollback_component(
     snapshot: Optional[str],
     steps: List[str],
     dump_path: Optional[str] = None,
-) -> None:
-    """Restore *component* from its filesystem snapshot after a failed post-sync step (#11404).
+) -> bool:
+    """Restore *component* from its filesystem snapshot after a failed post-sync step (#11404); whether it did.
 
     #15323: the restart below is now UNCONDITIONAL. The previous version
     returned early — without restarting — whenever the revert itself could
@@ -2394,19 +2394,20 @@ async def _rollback_component(
     loads the reverted, last-known-good tree (silent recovery); when it did
     not, the restart instead loads the still-broken post-sync tree, and the
     resulting crash or failed health poll is the loud signal that replaces
-    the previous silence. Does NOT restore the DB — operators use the
-    pg_dump at *dump_path*.
+    the previous silence. Does NOT restore the DB — operators use *dump_path*.
     """
+    restored = False
     steps.append(ROLLBACK_STARTED)
     if snapshot is None:
         steps.append("rollback: no snapshot available — restarting onto the post-sync tree instead (#15323)")
         logger.warning("rollback: no snapshot for %s — restarting without revert", component)
     else:
-        await _restore_component_snapshot(component, snapshot, steps)
+        restored = await _restore_component_snapshot(component, snapshot, steps)
 
     await _restart_component_services(component, steps)
     if dump_path and dump_path != "NO_BACKUP":
         steps.append(f"rollback: DB backup available at {dump_path} for manual restore")
+    return restored
 
 
 # =============================================================================
@@ -2541,8 +2542,8 @@ async def _restart_dependents_with_health(component: str, snapshot: Optional[str
     unhealthy = [dep for dep, ok in zip(others, checks) if not ok]
     if unhealthy:
         steps.append(f"post-sync: unhealthy dependents after {component} restart: {', '.join(unhealthy)}")
-        await _rollback_component(component, snapshot, steps, None)
-        steps.append("post-sync: rolled back to last-known-good")
+        if await _rollback_component(component, snapshot, steps, None):
+            steps.append("post-sync: rolled back to last-known-good")
         # Still alive ⇒ no self-restart landed (the rollback's failed, or it errored before it). Disarm, so
         # recovery resolves aren't 409-blocked forever (#11460).
         _restart_pending = False
@@ -2734,8 +2735,8 @@ async def _run_post_sync_backend_branch(
     # window; a warm restart uses the shorter fast window.
     healthy = await _wait_component_healthy(component, steps, slow_start=venv_recreated)
     if not healthy:
-        await _rollback_component(component, snapshot, steps, last_dump_path)
-        steps.append("post-sync: rolled back to last-known-good due to unhealthy post-restart")
+        if await _rollback_component(component, snapshot, steps, last_dump_path):
+            steps.append("post-sync: rolled back to last-known-good due to unhealthy post-restart")
         return False
     return True
 
@@ -2759,8 +2760,8 @@ async def _run_post_sync_frontend_branch(
     # avoids logging an otherwise-healthy frontend as "check manually".
     healthy = await _wait_component_healthy(component, steps, slow_start=True)
     if not healthy:
-        await _rollback_component(component, snapshot, steps, None)
-        steps.append("post-sync: rolled back to last-known-good due to unhealthy post-restart")
+        if await _rollback_component(component, snapshot, steps, None):
+            steps.append("post-sync: rolled back to last-known-good due to unhealthy post-restart")
         return False
     return True
 
@@ -2787,8 +2788,8 @@ async def _run_post_sync_worker_branch(
     # settle time (#24021), and only a unit in the 'failed' state rolls back.
     healthy = await _wait_component_healthy(component, steps, slow_start=True)
     if not healthy:
-        await _rollback_component(component, snapshot, steps, None)
-        steps.append("post-sync: rolled back to last-known-good due to unhealthy post-restart")
+        if await _rollback_component(component, snapshot, steps, None):
+            steps.append("post-sync: rolled back to last-known-good due to unhealthy post-restart")
         return False
     return True
 
