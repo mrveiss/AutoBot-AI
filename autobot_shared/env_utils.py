@@ -176,6 +176,14 @@ def within_range(name: str, value, bounds: tuple | None) -> bool:
     return False
 
 
+def within_choices(name: str, value, choices: tuple | None) -> bool:
+    """True when *value* is one of *choices* (``None`` = anything goes); a refusal names the variable, not the value."""
+    if choices is None or value in choices:
+        return True
+    logger.warning("%s is none of %s; using the default", name, ", ".join(map(str, choices)))
+    return False
+
+
 def env_float_clamped(
     name: str,
     default: float,

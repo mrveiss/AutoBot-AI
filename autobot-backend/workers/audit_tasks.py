@@ -19,7 +19,6 @@ Beat pidfile MUST NOT reside on tmpfs (/run/autobot/ is wiped on reboot).
 import json
 import os
 import re
-import subprocess  # nosec B404  # internal gh CLI calls only; git goes through run_git
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,6 +40,7 @@ from services.github_service_credential import resolve_service_token as _resolve
 from services.github_service_credential import (
     vault_backed_now,
 )
+from utils.command_utils import execute_command_sync
 from workers.audit_queries import MAX_LOG_CHARS, list_open_issue_titles, vulture_scan
 
 logger = get_logger(__name__)
@@ -239,18 +239,13 @@ def _redis_set(redis, key: str, value: Any, ttl: int | None = 86400 * 14) -> boo
 
 def _run(cmd: list[str], cwd: str | None = None, env: dict[str, str] | None = None) -> tuple[int, str, str]:
     """Run *cmd*, return (returncode, stdout, stderr). Never raises."""
-    try:
-        result = subprocess.run(  # nosec B603
-            cmd,
-            capture_output=True,
-            text=True,
-            cwd=cwd,
-            env=env,
-            timeout=60,
-        )
-        return result.returncode, result.stdout, result.stderr
-    except Exception as exc:
-        return 1, "", str(exc)
+    # Redacted: the environment may carry the filing token.
+    result = execute_command_sync(
+        cmd, timeout=60, cwd=cwd, env=env, env_replace=True, raw_output=True, redact_errors=True
+    )
+    if result.error_type:
+        return 1, "", result.stderr
+    return result.return_code, result.stdout, result.stderr
 
 
 def _repo_root() -> Path:

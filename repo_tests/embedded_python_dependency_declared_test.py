@@ -45,7 +45,6 @@ executing package ``__init__`` side effects.
 from __future__ import annotations
 
 import re
-import subprocess  # nosec B404  # fixed argv, no shell, no caller input
 import sys
 from pathlib import Path
 
@@ -53,7 +52,7 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests.declared_distributions import SKIP_PARTS, declared_distributions
 
-from autobot_shared.paths import scrubbed_git_env
+from tools.lint._scan_helpers import tracked_paths
 
 _REPO_ROOT = repo_root()
 
@@ -105,14 +104,7 @@ def _tracked_shell_scripts() -> list[Path]:
     under ``.worktrees/``, whose requirements files belong to other branches and
     whose scripts are not this branch's problem.
     """
-    out = subprocess.run(  # nosec B603  # fixed argv
-        ["git", "-C", str(_REPO_ROOT), "ls-files", "*.sh"],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    ).stdout
-    return [_REPO_ROOT / line for line in out.splitlines() if line]
+    return [_REPO_ROOT / line for line in tracked_paths(_REPO_ROOT, "*.sh")]
 
 
 _DECLARED, _REQUIREMENTS_FILES = declared_distributions(_REPO_ROOT)

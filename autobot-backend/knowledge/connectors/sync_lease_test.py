@@ -244,7 +244,7 @@ def _three_source_connector(concurrency: int):
 
     connector = _Three(ConnectorConfig(connector_id="a", connector_type="lease-test", name="a", config={}))
     for name in ("_read_checkpoint", "_write_checkpoint", "_clear_checkpoint"):
-        setattr(connector, name, AsyncMock(return_value=set()))
+        setattr(connector, name, AsyncMock(return_value={}))
     return connector
 
 

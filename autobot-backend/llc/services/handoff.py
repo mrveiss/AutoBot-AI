@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.redis_client import get_async_redis_client
-from autobot_shared.redis_utils import delete_if_value
+from autobot_shared.redis_utils import delete_if_holder, delete_if_value
 from autobot_shared.time_utils import utc_timestamp
 
 from ..exceptions import PublicMessageMixin
@@ -374,9 +374,10 @@ class HandoffService(PersonReviewHandoff, LLCServiceBase):
         if redis is None:
             return
         key = checkout_fence_key(work_item_id)
-        # Two atomic compare-and-deletes, never a client-side GET then DEL: a fence re-taken in that gap would
-        # be deleted. ``user:<id>`` is what claim_human writes, so it goes first; the bare ``<id>`` is the legacy form.
-        if not await delete_if_value(redis, key, f"user:{user_id}"):
+        # Two atomic compare-and-deletes, never a client-side GET then DEL: a fence re-taken in that gap would be
+        # deleted. ``user:<id>`` is what claim_human writes, so it goes first. The bare ``<id>`` is the legacy form,
+        # matched exactly: a tagged ``<id>#<run>`` is an agent's checkout, never this person's.
+        if not await delete_if_holder(redis, key, f"user:{user_id}"):
             await delete_if_value(redis, key, user_id)
 
     async def _publish_h2a_notification(

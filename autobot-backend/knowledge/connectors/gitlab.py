@@ -106,8 +106,33 @@ def _file_to_text(path: str, raw_content: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+class _ClassifiedByUpdateTime(AbstractConnector):
+    """Both connectors tell a changed issue or merge request by its ``updated_at``."""
+
+    async def _classify(self, source_id: str, updated_at: str, since: Optional[datetime]) -> Optional[ChangeInfo]:
+        if since is None:
+            return ChangeInfo(
+                source_id=source_id,
+                change_type="added",
+                timestamp=now_utc(),
+                details={"updated_at": updated_at},
+                version=updated_at,
+            )
+        stored = await self._load_ts(source_id)
+        if stored is None or updated_at > stored:
+            change_type = "added" if stored is None else "modified"
+            return ChangeInfo(
+                source_id=source_id,
+                change_type=change_type,
+                timestamp=now_utc(),
+                details={"updated_at": updated_at},
+                version=updated_at,
+            )
+        return None
+
+
 @ConnectorRegistry.register("gitlab")
-class GitLabConnector(AbstractConnector):
+class GitLabConnector(_ClassifiedByUpdateTime):
     """Knowledge connector for GitLab instances.
 
     Indexes issues and merge requests (and optionally repository files) from
@@ -302,29 +327,10 @@ class GitLabConnector(AbstractConnector):
                     change_type=change_type,
                     timestamp=now_utc(),
                     details={"path": path},
+                    version=item.get("id", ""),  # the hash of the content
                 )
             )
         return changes
-
-    async def _classify(self, source_id: str, updated_at: str, since: Optional[datetime]) -> Optional[ChangeInfo]:
-        if since is None:
-            return ChangeInfo(
-                source_id=source_id,
-                change_type="added",
-                timestamp=now_utc(),
-                details={"updated_at": updated_at},
-            )
-        stored = await self._load_ts(source_id)
-        if stored is None or updated_at > stored:
-            change_type = "added" if stored is None else "modified"
-            await self._store_ts(source_id, updated_at)
-            return ChangeInfo(
-                source_id=source_id,
-                change_type=change_type,
-                timestamp=now_utc(),
-                details={"updated_at": updated_at},
-            )
-        return None
 
     # ------------------------------------------------------------------
     # Content fetch
@@ -463,7 +469,7 @@ class GitLabConnector(AbstractConnector):
 
 @ConnectorRegistry.register("gitea")
 @ConnectorRegistry.register("forgejo")
-class GiteaConnector(AbstractConnector):
+class GiteaConnector(_ClassifiedByUpdateTime):
     """Knowledge connector for Gitea and Forgejo instances.
 
     Gitea and Forgejo share identical REST APIs (``/api/v1``), so one connector
@@ -665,29 +671,10 @@ class GiteaConnector(AbstractConnector):
                     change_type=change_type,
                     timestamp=now_utc(),
                     details={"path": path},
+                    version=item.get("sha", ""),  # the hash of the content
                 )
             )
         return changes
-
-    async def _classify(self, source_id: str, updated_at: str, since: Optional[datetime]) -> Optional[ChangeInfo]:
-        if since is None:
-            return ChangeInfo(
-                source_id=source_id,
-                change_type="added",
-                timestamp=now_utc(),
-                details={"updated_at": updated_at},
-            )
-        stored = await self._load_ts(source_id)
-        if stored is None or updated_at > stored:
-            change_type = "added" if stored is None else "modified"
-            await self._store_ts(source_id, updated_at)
-            return ChangeInfo(
-                source_id=source_id,
-                change_type=change_type,
-                timestamp=now_utc(),
-                details={"updated_at": updated_at},
-            )
-        return None
 
     # ------------------------------------------------------------------
     # Content fetch

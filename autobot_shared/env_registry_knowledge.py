@@ -12,6 +12,10 @@ from __future__ import annotations
 
 from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
+#: The ONE default for ``AUTOBOT_DOC_SYNC_LEASE_S`` and what the queue accepts of it (#24148).
+DOC_SYNC_LEASE_DEFAULT_S = 300
+DOC_SYNC_LEASE_BOUNDS_S = (30, 86400)
+
 register_env_var(
     EnvVarSpec(
         name="AUTOBOT_KB_UPLOAD_MAX_MB",
@@ -525,6 +529,20 @@ register_env_var(
         description="Seconds one team-membership lookup may take before it counts as failed.",
         component="knowledge",
         range=(0.1, 30.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DOC_SYNC_LEASE_S",
+        type=int,
+        default=DOC_SYNC_LEASE_DEFAULT_S,
+        description=(
+            "Seconds a document stays with the worker that indexes it without a sign of life from that worker; "
+            "after that it is queued again (services/knowledge/sync_queue_in_work.py, #24148)."
+        ),
+        component="knowledge",
+        range=DOC_SYNC_LEASE_BOUNDS_S,
     )
 )
 

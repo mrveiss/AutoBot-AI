@@ -76,13 +76,6 @@ logger = get_logger(__name__)
 _RATE_LIMIT = env_int_clamped("AUTOBOT_MCP_SERVER_RATE_LIMIT", 50, min_v=1, max_v=1_000_000)  # per window, per token
 _WINDOW_SECONDS = 60
 
-# Legacy scope → tool prefix (simple token format "secret:kb,memory,agents")
-_SCOPE_MAP: Dict[str, str] = {
-    "kb": "kb.",
-    "memory": "memory.",
-    "agents": "agents.",
-}
-
 # Run JWT scope → tool prefixes (SEC-2 Phase 2, #6473)
 _RUN_JWT_SCOPE_TO_PREFIXES: Dict[str, List[str]] = {
     "mcp:knowledge": ["kb", "memory"],

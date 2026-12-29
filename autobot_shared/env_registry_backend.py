@@ -34,10 +34,11 @@ register_env_var(
 register_env_var(
     EnvVarSpec(
         name="AUTOBOT_BACKEND_PORT",
-        type=str,
-        default="8001",
+        type=int,
+        default=8001,
         description="TCP port of the AutoBot backend service.",
         component="backend",
+        range=(1, 65535),
     )
 )
 

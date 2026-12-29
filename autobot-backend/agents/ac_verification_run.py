@@ -17,6 +17,7 @@ prove the ordering is right.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional, Sequence
@@ -71,7 +72,7 @@ async def verify_and_post(
     # inherited the cache and not the reset (review finding on merged #17090).
     reset_env_cache()
 
-    body, comments = fetch_issue(issue_number, repo_root=repo_root)
+    body, comments = await asyncio.to_thread(fetch_issue, issue_number, repo_root=repo_root)
 
     # `gh issue comment` is not idempotent: every call adds a comment. A caller
     # retrying after a reported failure -- which cannot distinguish "never sent"
@@ -101,7 +102,7 @@ async def verify_and_post(
             post=PostOutcome(posted=False, reason="publish=False: this run was a preview"),
         )
 
-    outcome = post_verification(issue_number, comment, repo_root=repo_root)
+    outcome = await asyncio.to_thread(post_verification, issue_number, comment, repo_root=repo_root)
     logger.info(
         "ac verification on #%s: %s, posted=%s",
         issue_number,
