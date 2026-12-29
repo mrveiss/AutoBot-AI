@@ -14,7 +14,7 @@
       <ul v-else class="m-0 flex list-none flex-col gap-3 p-0">
         <li v-for="(a, i) in alerts" :key="`${a.level}:${a.title}:${i}`" class="flex flex-col gap-1" data-testid="slm-validation-alert">
           <span class="flex items-center gap-2">
-            <BaseBadge :variant="ALERT_VARIANT[a.level] ?? 'neutral'" size="sm" tone="solid">{{ level(`alerts.level`, a.level) }}</BaseBadge>
+            <BaseBadge :variant="ownValue(ALERT_VARIANT, a.level, 'neutral')" size="sm" tone="solid">{{ level(`alerts.level`, a.level) }}</BaseBadge>
             <strong>{{ a.title }}</strong>
           </span>
           <span class="text-(--aui-color-text-muted)">{{ a.message }}</span>
@@ -29,7 +29,7 @@
       <ul v-else class="m-0 flex list-none flex-col gap-3 p-0">
         <li v-for="(r, i) in recommendations" :key="`${r.type}:${r.title}:${i}`" class="flex flex-col gap-1" data-testid="slm-validation-recommendation">
           <span class="flex items-center gap-2">
-            <BaseBadge :variant="URGENCY_VARIANT[r.urgency] ?? 'neutral'" size="sm" tone="solid">{{ level(`recommendations.urgency`, r.urgency) }}</BaseBadge>
+            <BaseBadge :variant="ownValue(URGENCY_VARIANT, r.urgency, 'neutral')" size="sm" tone="solid">{{ level(`recommendations.urgency`, r.urgency) }}</BaseBadge>
             <strong>{{ r.title }}</strong>
           </span>
           <span class="text-(--aui-color-text-muted)">{{ r.description }}</span>
@@ -42,7 +42,7 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { BaseBadge, BaseCard, type BadgeVariant } from '@autobot/ui'
+import { BaseBadge, BaseCard, type BadgeVariant, ownValue } from '@autobot/ui'
 import type { ValidationAlert, ValidationRecommendation } from '@/composables/useValidationDashboardApi'
 
 defineProps<{ alerts: ValidationAlert[]; recommendations: ValidationRecommendation[] }>()

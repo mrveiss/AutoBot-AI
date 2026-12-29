@@ -21,6 +21,7 @@ import type {
   TopRiskFactor,
 } from './codeIntelTypes'
 import { getApiBase } from '@/config/ssot-config'
+import { ownValue } from '@autobot/ui'
 
 export function useBugPrediction(deps: UseCodeIntelAnalysisDeps) {
   const { t } = deps
@@ -174,7 +175,7 @@ export function useBugPrediction(deps: UseCodeIntelAnalysisDeps) {
       test_coverage: 'fas fa-vial',
       dependency_count: 'fas fa-sitemap',
     }
-    return icons[factor] || 'fas fa-exclamation-circle'
+    return ownValue(icons, factor, 'fas fa-exclamation-circle')
   }
 
   function getRiskFactorDescription(factor: string): string {
@@ -198,10 +199,7 @@ export function useBugPrediction(deps: UseCodeIntelAnalysisDeps) {
         'analytics.codebase.bugPrediction.factors.dependencyCount',
       ),
     }
-    return (
-      descriptions[factor] ||
-      t('analytics.codebase.bugPrediction.factors.default')
-    )
+    return ownValue(descriptions, factor, t('analytics.codebase.bugPrediction.factors.default'))
   }
 
   function getFactorBarClass(value: number): string {
