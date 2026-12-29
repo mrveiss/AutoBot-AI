@@ -110,7 +110,7 @@ def _grouped_answer() -> dict:
         fact("mine-2", "u1", "firewall two", 0.4),
         fact("hidden-1", "u99", "firewall hidden", 0.9),
         fact("hidden-2", "u99", "docker hidden", 0.9),
-        fact("hidden-3", "u99", "docker hidden", 0.9),
+        fact("hidden-3", "u99", "docker hidden twice", 0.9),
         fact("hidden-4", "u99", "plain hidden", 0.9),
         fact("mine-3", "u1", "plain", 0.5),
     ]
