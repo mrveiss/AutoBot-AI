@@ -34,6 +34,8 @@ class WorkerRoutesMixin:
     """Route registration and handlers for :class:`WindowsNPUWorker`."""
 
     _preload_failed: bool
+    #: Whether OpenVINO listed an NPU; None while it was not asked or gave no list. ``npu_available`` counts a GPU too.
+    npu_present: bool | None = None
 
     def setup_routes(self):
         """Register all API routes. Issue #2346: decomposed from monolithic method."""

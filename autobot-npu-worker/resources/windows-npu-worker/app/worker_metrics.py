@@ -32,9 +32,6 @@ logger = logging.getLogger(__name__)
 class WorkerMetricsMixin:
     """Metrics, status and benchmark reporting for :class:`WindowsNPUWorker`."""
 
-    #: Whether OpenVINO listed an NPU; None while it was not asked or gave no list. ``npu_available`` counts a GPU too.
-    npu_present: bool | None = None
-
     async def measured(self) -> Dict[str, float]:
         """Only what this process counted or timed; what it cannot measure is left out (#24126).
 
