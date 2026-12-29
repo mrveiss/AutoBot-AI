@@ -899,7 +899,7 @@ async function _synthesizeAndPlay(text: string, signal: AbortSignal): Promise<vo
   if (!response.ok) {
     logger.warn('TTS synthesize failed:', response.status)
     // #9999: 404/503 here means no TTS service/voices, except a 404 that names one unknown voice (#19866).
-    if (response.status === 503 || (response.status === 404 && !(await response.text().catch(() => '')).includes('voice.not_found'))) {
+    if (response.status === 503 || (response.status === 404 && !(await response.text()).includes('voice.not_found'))) {
       _notifyNoVoices()
     }
     return

@@ -8,11 +8,12 @@ Every answer carries a fixed code and message: a worker's or a socket's error te
 """
 
 import asyncio
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import aclosing, contextmanager
 
 import aiohttp
 from fastapi import HTTPException
+from starlette.requests import ClientDisconnect
 
 from autobot_shared.logging_manager import get_logger
 from services.tts_client import TTSReferenceAudioRejected, TTSVoiceNotFound, TTSWorkerUnavailable
@@ -21,6 +22,8 @@ from services.tts_stream_framing import STREAM_VOICE_NOT_FOUND_CODE, TTSStreamFa
 logger = get_logger(__name__)
 
 SPEECH_UNAVAILABLE_CODE = "voice.speech_unavailable"
+#: How often a request that waits for its first audio is asked whether its client is still there.
+_CLIENT_CHECK_SECONDS = 0.5
 
 #: The speech service cannot answer: none is installed, it is not reachable, it is too slow, or it failed itself.
 #: A request it refused is not one of these.
@@ -68,13 +71,31 @@ def speech_failures() -> Iterator[None]:
         raise speech_unavailable(exc) from exc
 
 
-async def with_first_chunk(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+async def _first_chunk(chunks: AsyncIterator[bytes], client_left: Callable[[], Awaitable[bool]]) -> bytes | None:
+    """The first of *chunks*, None when it holds none; ``ClientDisconnect`` once nobody waits for it any more."""
+    pulling = asyncio.ensure_future(anext(chunks, None))
+    try:
+        while not pulling.done():
+            await asyncio.wait({pulling}, timeout=_CLIENT_CHECK_SECONDS)
+            if not pulling.done() and await client_left():
+                raise ClientDisconnect()
+        return pulling.result()
+    finally:
+        if not pulling.done():  # ends the synthesis: the cancelled generator closes its request to the worker
+            pulling.cancel()
+            await asyncio.wait({pulling})
+
+
+async def with_first_chunk(
+    chunks: AsyncIterator[bytes], client_left: Callable[[], Awaitable[bool]]
+) -> AsyncIterator[bytes]:
     """*chunks* again, with the first one already pulled; a stream that holds none raises ``TTSStreamFailed``.
 
     A streamed response commits its status before its body, so a service that is down, or one that answers with no
-    audio, has to fail here to be answered with a status at all (#19866).
+    audio, has to fail here to be answered with a status at all (#19866). Nothing watches the client before that body
+    begins, so *client_left* is asked here.
     """
-    first = await anext(chunks, None)
+    first = await _first_chunk(chunks, client_left)
     if first is None:
         raise TTSStreamFailed("TTS stream held no audio")
 

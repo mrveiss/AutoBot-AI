@@ -198,6 +198,56 @@ def test_the_transcriber_places_with_a_setting_of_their_own_are_copied_too(tmp_p
     assert _rows(out / "backend-database" / "transcriber.db") == [("elsewhere",)]
 
 
+def test_the_configured_database_in_a_store_elsewhere_is_copied_as_a_database(tmp_path: Path) -> None:
+    data, store, out = tmp_path / "state", tmp_path / "calls", tmp_path / "backup"
+    data.mkdir()
+    database = store / "workspaces" / "chat.db"
+    _database(database, "old")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"TRANSCRIBER_DATA_DIR={store}", f"AUTOBOT_DB_PATH={database}")
+    with contextlib.closing(sqlite3.connect(database)) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("INSERT INTO entry VALUES ('new')")
+        db.commit()
+        result = _run(tmp_path, "backup_backend_data", out)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    copy = out / "backend-transcriber" / "workspaces" / "chat.db"
+    # Before the copy is opened: closing it removes a log beside it.
+    assert not copy.with_name("chat.db-wal").exists()
+    assert _rows(copy) == [("old",), ("new",)]
+
+
+def test_a_parent_step_after_a_link_is_followed_as_the_backend_does(tmp_path: Path) -> None:
+    data, out = tmp_path / "state", tmp_path / "backup"
+    (tmp_path / "disk" / "inner").mkdir(parents=True)
+    data.mkdir()
+    (tmp_path / "alias").symlink_to(tmp_path / "disk" / "inner")
+    for folder, text in ((tmp_path / "disk" / "calls", "right"), (tmp_path / "calls", "wrong")):
+        folder.mkdir()
+        (folder / "a.txt").write_text(text, encoding="utf-8")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"TRANSCRIBER_DATA_DIR={tmp_path}/alias/../calls")
+
+    result = _run(tmp_path, "backup_backend_data", out)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (out / "backend-transcriber" / "a.txt").read_text(encoding="utf-8") == "right"
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_a_place_in_the_data_folder_that_is_not_there_is_said(tmp_path: Path, there: bool) -> None:
+    """Said, not failed: the role names places there that are made at their first use."""
+    data = tmp_path / "state"
+    data.mkdir()
+    if there:
+        _database(data / "chat.db", "row")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"AUTOBOT_DB_PATH={data / 'chat.db'}")
+
+    result = _run(tmp_path, "backup_backend_data", tmp_path / "backup")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert ("AUTOBOT_DB_PATH is" in result.stdout and "was not found" in result.stdout) is not there
+
+
 def test_the_chats_and_databases_beside_the_code_are_copied_too(tmp_path: Path) -> None:
     """Their paths are relative (``data/chats``), so they are under the service's working directory."""
     data, out = tmp_path / "state", tmp_path / "backup"

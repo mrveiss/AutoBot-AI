@@ -1073,6 +1073,34 @@
       when: "'backend' in group_names"
       tags: [always]
 
+    # The copy is the venv as it was, which may have been broken: that can be what the interrupted install repaired.
+    # The GPU torch step asks again after it, but not under `--tags restart` or `--skip-tags deps`.
+    - name: "[PLAY 2] Backend | See that the venv put back imports torch (#23757)"
+      ansible.builtin.command:
+        argv:
+          - "{{ autobot.base_dir }}/autobot-backend/venv/bin/python"
+          - -c
+          - "import importlib.util as u, torch; [__import__(n) for n in ('torchvision', 'torchaudio') if u.find_spec(n)]"
+      register: _backend_venv_after_put_back
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      become: true
+      become_user: autobot
+      when: "'backend' in group_names and backend_venv_put_back | bool"
+      tags: [always]
+
+    - name: "[PLAY 2] Backend | Keep a backend from restarting on a venv that does not import (#23757)"
+      ansible.builtin.set_fact:
+        backend_venv_imports: false
+        gpu_torch_report: >-
+          {{ inventory_hostname }}: the venv put back after an interrupted install does not import torch; until it
+          does, the backend is not restarted and its database not migrated
+      when:
+        - "'backend' in group_names and backend_venv_put_back | bool"
+        - _backend_venv_after_put_back.rc | default(1) != 0
+      tags: [always]
+
     - name: "[PLAY 2] Backend | Deploy autobot-backend"
       unarchive:
         src: "{{ deploy_tmp }}/backend.tar.gz"

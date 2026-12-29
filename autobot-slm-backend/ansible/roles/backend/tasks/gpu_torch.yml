@@ -128,7 +128,7 @@
             backend_venv_imports: >-
               {{ venv_imports | bool and (venv_install_error | length == 0 or backend_venv_imports | bool) }}
 
-        # An import refusal only: a download or a full disk is tried again by the next update.
+        # Builds that do not import or do not fit: a download or a full disk is tried again by the next update.
         - name: "Backend | Remember a build that was refused"
           ansible.builtin.command:
             argv:
@@ -143,7 +143,7 @@
           failed_when: false
           become: true
           become_user: "{{ backend_user }}"
-          when: "'| Import ' in venv_install_error"
+          when: "'| Import ' in venv_install_error or '| See that the new builds fit' in venv_install_error"
 
         - name: "Backend | Forget a refused build once an install has worked"
           ansible.builtin.file:
