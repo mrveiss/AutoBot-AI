@@ -310,14 +310,14 @@ def run_dependency_analysis(self, source_id: "str | None" = None) -> dict:
         # scanned the wrong tree in
         # production independently of any scoping question.
         project_root = root
-        await _scan_filesystem_imports(project_root, modules, import_relationships, external_deps, runtime_rels)
+        tree = await _scan_filesystem_imports(project_root, modules, import_relationships, external_deps, runtime_rels)
 
         _progress(self, "Detecting circular dependencies", 70.0, started)
         module_index = _build_module_index(modules)
         circular_deps = _detect_circular_deps(runtime_rels, module_index)
 
         _progress(self, "Building visualization", 90.0, started)
-        return _build_visualization_graph(modules, import_relationships, external_deps, circular_deps)
+        return _build_visualization_graph(modules, import_relationships, external_deps, circular_deps, tree)
 
     return _wrap(_run_async(_work()), started)
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BaseButton, BaseTimeline, createDateFormatter } from '@autobot/ui'
+import { BaseButton, BaseTimeline, createDateFormatter, ownValue } from '@autobot/ui'
 import type { TimelineStatus } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
@@ -83,7 +83,7 @@ const timelineItems = computed(() =>
   revisions.value.map((rev) => ({
     ...rev,
     timestamp: rev.created_at,
-    status: SOURCE_STATUS[rev.source] ?? ('neutral' as TimelineStatus),
+    status: ownValue(SOURCE_STATUS, rev.source, 'neutral'),
   })),
 )
 

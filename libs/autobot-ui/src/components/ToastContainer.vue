@@ -17,6 +17,7 @@
 -->
 <script setup lang="ts">
 import { useToast, type ToastType } from '../composables/useToast'
+import { ownValue } from '../utils/ownValue'
 
 export interface ToastContainerProps {
   /** Accessible name of the notifications region. */
@@ -60,7 +61,7 @@ const CLOSE_PATH = 'M6 18L18 6M6 6l12 12'
             stroke-linejoin="round"
             aria-hidden="true"
           >
-            <path :d="ICON_PATHS[toast.type] ?? ICON_PATHS.info" />
+            <path :d="ownValue(ICON_PATHS, toast.type, ICON_PATHS.info)" />
           </svg>
           <span class="aui-toast__message">{{ toast.message }}</span>
           <button

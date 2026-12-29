@@ -7,6 +7,8 @@
  * background run (202), or it is refused. The user is told in their own language; the server's text is never shown.
  */
 
+import { ownValue } from '@autobot/ui'
+
 /** The 202 body: the recording that will hold the transcript. */
 export interface QueuedAnswer {
   recording_id: number
@@ -43,7 +45,7 @@ export function refusalNotice(status: number, body: unknown): TranscriptionNotic
     const recordingId = typeof detail.recording_id === 'number' ? detail.recording_id : null
     return { tone: 'error', messageKey: 'transcriber.queued.queueUnavailable', recordingId }
   }
-  return { tone: 'error', messageKey: REFUSALS[status] ?? 'transcriber.queued.failed', recordingId: null }
+  return { tone: 'error', messageKey: ownValue(REFUSALS, status, 'transcriber.queued.failed'), recordingId: null }
 }
 
 /** Where a recording is followed and read, when only its id is known. */

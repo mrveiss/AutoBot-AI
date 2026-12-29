@@ -483,3 +483,24 @@ async def test_generate_serves_a_fresh_story_without_scanning_the_store():
     ):
         assert await gen.generate("default", principal=ALICE) == "## Essential Context\n[x] y"
     scan.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_caller_leaves_the_rebuild_to_the_others(story_cache):
+    """#22597: one caller's cancel neither stops the shared rebuild nor starts a second one."""
+    gen = EssentialStoryGenerator()
+    gate = asyncio.Event()
+
+    async def _slow(*_a, **_k):
+        await gate.wait()
+        return [_fact("x", 0.5)]
+
+    fetch = AsyncMock(side_effect=_slow)
+    with patch.object(gen, "_fetch_top_facts", fetch):
+        first, second = (asyncio.ensure_future(gen.generate("default", principal=ALICE)) for _ in range(2))
+        for _ in range(3):
+            await asyncio.sleep(0)
+        first.cancel()
+        gate.set()
+        story = await asyncio.wait_for(second, 5)
+    assert first.cancelled() and "content-x" in story and fetch.await_count == 1

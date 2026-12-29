@@ -1,5 +1,8 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
+
+import { ownValue } from '@autobot/ui'
+
 /**
  * Shared CSS variable accessor for JavaScript-side color/font values.
  * Issue #704: CSS-to-JS bridge used by charts, Cytoscape, D3, etc.
@@ -54,7 +57,7 @@ export function getSeverityColors(severities: string[]): string[] {
 
   return severities.map((s) => {
     const key = s.toLowerCase()
-    return severityColors[key] || getCssVar('--chart-indigo', '#6366f1')
+    return ownValue(severityColors, key, getCssVar('--chart-indigo', '#6366f1'))
   })
 }
 
@@ -107,8 +110,8 @@ const _NOTIFICATION_FALLBACKS: Record<NotificationKind, readonly [string, string
  * instead of choosing colours: that is the whole point of it existing.
  */
 export function getNotificationColors(kind: NotificationKind): NotificationColors {
-  const tokens = _NOTIFICATION_TOKENS[kind] ?? _NOTIFICATION_TOKENS.info
-  const fallbacks = _NOTIFICATION_FALLBACKS[kind] ?? _NOTIFICATION_FALLBACKS.info
+  const tokens = ownValue(_NOTIFICATION_TOKENS, kind, _NOTIFICATION_TOKENS.info)
+  const fallbacks = ownValue(_NOTIFICATION_FALLBACKS, kind, _NOTIFICATION_FALLBACKS.info)
   return {
     background: getCssVar(tokens[0], fallbacks[0]),
     border: getCssVar(tokens[1], fallbacks[1]),

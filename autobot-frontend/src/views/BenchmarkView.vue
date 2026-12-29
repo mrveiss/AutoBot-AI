@@ -154,7 +154,7 @@ import { createLogger } from '@/utils/debugUtils'
 import { useMultiModelCompare } from '@/composables/useMultiModelCompare'
 import { useModelPicker } from '@/composables/useModelPicker'
 import BaseChart from '@/components/charts/BaseChart.vue'
-import { BaseTable, type BaseTableColumn, saveTextFile } from '@autobot/ui'
+import { BaseTable, type BaseTableColumn, saveTextFile, ownValue } from '@autobot/ui'
 import {
   type BenchmarkResultRow,
   type BenchmarkRun,
@@ -215,7 +215,7 @@ const resultRows = computed<BenchmarkResultRow[]>(() => {
       model,
       content: resp.content,
       error: resp.error,
-      rating: ratings.value[model] ?? 0,
+      rating: ownValue(ratings.value, model, 0),
       costUsd: estimateCostUsd(model, promptText.value, resp.content),
       latencyMs: 0,
     })
