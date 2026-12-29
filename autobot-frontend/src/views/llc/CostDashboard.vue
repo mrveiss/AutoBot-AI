@@ -664,7 +664,7 @@ onMounted(loadAll)
   font-size: 0.8rem;
 }
 
-.text-warn { color: var(--color-warning); font-weight: 600; }
+.text-warn { color: var(--warn-fg); font-weight: 600; }
 
 .budget-amounts {
   min-width: 12rem;

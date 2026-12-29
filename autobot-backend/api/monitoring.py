@@ -649,7 +649,7 @@ async def get_monitoring_status(
         active=performance_monitor.monitoring_active,
         uptime_seconds=uptime_seconds,
         collection_interval=performance_monitor.collection_interval,
-        hardware_acceleration=dashboard.get("hardware_acceleration", {}),
+        hardware_acceleration={k: v for k, v in dashboard.get("hardware_acceleration", {}).items() if v is not None},
         metrics_collected=metrics_collected,
         alerts_count=len(performance_monitor.performance_alerts),
     )

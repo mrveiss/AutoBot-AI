@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import gc
 import re
+import threading
 import time
 from typing import Any, Callable
 
@@ -37,6 +38,7 @@ _RETURN = "autobot_card_return"
 _REBUILD, _REPLACED = "autobot_rebuild", "autobot_replaced_by"
 
 _rest_until = 0.0
+_releasing = threading.Lock()
 _replacers: list[Callable[[Any, Any], None]] = []
 
 
@@ -107,12 +109,21 @@ def _come_back(pipe: Any, device: str, dtype: Any) -> None:
     setattr(pipe, _RETURN, (time.monotonic() + COOL_DOWN_SECONDS, device, dtype))
 
 
-def _free_gpu_memory() -> None:
-    gc.collect()
+def release_cached_memory() -> None:
+    """Give memory torch keeps for later back to the card. BLOCKING; never raises, and never waits for another call."""
+    if not _releasing.acquire(blocking=False):  # one stuck in the driver must not hold up a thread per clip
+        return
     try:
         lazy_torch().cuda.empty_cache()
     except Exception as exc:  # a broken driver must not stop the retry on the processor
         logger.warning("Could not release graphics memory: %s", type(exc).__name__)
+    finally:
+        _releasing.release()
+
+
+def _free_gpu_memory() -> None:
+    gc.collect()
+    release_cached_memory()
 
 
 def _move(pipe: Any, device: str, dtype: Any) -> None:

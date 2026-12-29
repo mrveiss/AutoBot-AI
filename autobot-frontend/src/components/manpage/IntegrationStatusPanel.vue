@@ -142,7 +142,7 @@ defineEmits<Emits>()
 }
 
 .not-integrated .icon {
-  color: var(--color-info);
+  color: var(--info-fg);
   width: var(--text-2xl);
   height: var(--text-2xl);
 }

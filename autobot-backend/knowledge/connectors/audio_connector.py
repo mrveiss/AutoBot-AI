@@ -102,7 +102,7 @@ async def _transcribe_with_pipeline(audio_path: str, language: str | None, timeo
     """
     # Imported here, not at module level: the registry loads this module for every connector-type listing, and the
     # media.audio and voice_processing package __init__s pull the decode and speech stacks (#17138).
-    from media.audio.chunked_transcription import transcribe_in_pieces
+    from media.audio.chunked_transcription import piece_seconds, transcribe_in_pieces
     from media.audio.pipeline import TranscriptionEngineHung
     from media.audio.recording_energy import decode_and_measure
     from media.audio.work_dir import decode_work_dir
@@ -114,7 +114,7 @@ async def _transcribe_with_pipeline(audio_path: str, language: str | None, timeo
                 wav_path,
                 energy,
                 language=language or "",
-                piece_timeout=max(timeout, float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS"))),
+                piece_timeout=max(timeout, piece_seconds()),
                 keep=lambda piece, rms: _reject_hallucinated_transcript(piece, language, rms),
             )
         except TranscriptionEngineHung as exc:  # #23121

@@ -53,6 +53,9 @@ def test_unavailable_inference_fails_when_mock_mode_is_disabled():
 
 
 class RouteHarness(WorkerRoutesMixin):
+    def __init__(self):
+        self.task_stats = ThreadSafeStats()
+
     async def _generate_npu_embeddings_with_origin(self, *args):
         raise RuntimeError("model is not loaded")
 
@@ -93,9 +96,6 @@ class HTTPHarness(WorkerInferenceMixin, WorkerRoutesMixin):
         self.npu_optimization = {}
         self.npu_available = False
         self._register_inference_routes()
-
-    async def get_npu_utilization(self):
-        return 0
 
 
 @pytest.mark.parametrize("error", [KeyError("missing model"), RuntimeError("private inference failure")])
@@ -163,8 +163,11 @@ def test_failed_preload_is_unhealthy_until_a_model_loads(monkeypatch):
             self.pairing_status = {}
             self._register_health_routes()
 
-        async def get_npu_metrics(self):
+        async def measured(self):
             return {}
+
+        def device_in_use(self):
+            return None
 
         async def load_and_optimize_model(self, name, optimization_level):
             raise RuntimeError("load failed")

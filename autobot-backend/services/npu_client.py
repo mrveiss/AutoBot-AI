@@ -39,6 +39,7 @@ from autobot_shared.ollama_urls import ollama_api_url
 from autobot_shared.ssot_config import config, get_config
 from autobot_shared.ssot_constants import PATH_OLLAMA_EMBEDDINGS
 from services.npu_worker_routing import npu_worker_urls, worker_attempts
+from services.retry_rounds import retry_rounds
 
 logger = get_logger(__name__)
 
@@ -473,6 +474,27 @@ async def _try_ollama_embedding(text: str, model_name: str, ollama_url: str) -> 
         return None, TransientEmbeddingError(f"Ollama request error: {e}")
 
 
+async def _embedding_round(
+    client: "NPUClient", text: str, model_name: str, ollama_url: str, label: str
+) -> Tuple[List[float] | None, Exception | None]:
+    """One try of every method: NPU worker, then Ollama. ``(vector, None)`` or ``(None, why)``."""
+    if await client.is_available():
+        embedding = await client.generate_embedding(text, model_name)
+        if embedding:
+            logger.debug(f"Generated embedding via NPU worker ({model_name})")
+            _embedding_generated.labels(backend="npu", status="success").inc()
+            return embedding, None
+        logger.warning("Attempt %s: empty NPU embedding (model=%s)", label, model_name)
+
+    embedding, failed = await _try_ollama_embedding(text, model_name, ollama_url)
+    if embedding:
+        logger.debug(f"Generated embedding via Ollama ({model_name})")
+        _embedding_generated.labels(backend="ollama", status="success").inc()
+        return embedding, None
+    logger.warning("Embedding attempt %s failed: %s (model=%s)", label, failed, model_name)
+    return None, failed
+
+
 async def generate_embedding_with_fallback(
     text: str,
     model_name: str | None = None,
@@ -517,35 +539,17 @@ async def generate_embedding_with_fallback(
         base_url = f"http://{ollama_host or config.vm.ollama}:{ollama_port or config.port.ollama}"
     ollama_url = ollama_api_url(base_url, PATH_OLLAMA_EMBEDDINGS)
 
-    failure: Exception = TransientEmbeddingError("no attempts made")
-    for attempt in range(1, max_attempts + 1):
-        if await client.is_available():
-            embedding = await client.generate_embedding(text, model_name)
-            if embedding:
-                logger.debug(f"Generated embedding via NPU worker ({model_name})")
-                _embedding_generated.labels(backend="npu", status="success").inc()
-                return embedding
-            logger.warning("Attempt %d/%d: empty NPU embedding (model=%s)", attempt, max_attempts, model_name)
-
-        # Fallback to Ollama
-        embedding, failed = await _try_ollama_embedding(text, model_name, ollama_url)
-        if embedding:
-            logger.debug(f"Generated embedding via Ollama ({model_name})")
-            _embedding_generated.labels(backend="ollama", status="success").inc()
-            return embedding
-        failure = failed
-        logger.warning("Embedding attempt %d/%d failed: %s (model=%s)", attempt, max_attempts, failure, model_name)
-
-        if attempt < max_attempts and EMBEDDING_RETRY_BASE_DELAY > 0:
-            await asyncio.sleep(EMBEDDING_RETRY_BASE_DELAY * (2 ** (attempt - 1)))
+    embedding, failure = await retry_rounds(
+        lambda n: _embedding_round(client, text, model_name, ollama_url, f"{n}/{max_attempts}"),
+        max_attempts=max_attempts,
+        base_delay_s=EMBEDDING_RETRY_BASE_DELAY,
+        label="embedding generation",
+    )
+    if embedding:
+        return embedding
 
     _embedding_generated.labels(backend="none", status="failure").inc()
-    # Issue: CodeQL py/clear-text-logging-sensitive-data. ``text`` is caller-supplied
-    # and this function has no guarantee it was pre-sanitized (several callers embed
-    # raw chat/query/code content, not just the fact-content path that redacts before
-    # calling). CodeQL does not model redact_content() as a sanitizer, so a redacted
-    # excerpt still trips the query -- log only its length. No hash either:
-    # a short text can be guessed back from one, truncated or not.
+    # ``text`` may be unredacted (CodeQL py/clear-text-logging-sensitive-data): log its length only, never a hash.
     logger.error(
         "Embedding generation FAILED after %d attempt(s) — caller must handle the "
         "missing vector (do NOT silently drop). model=%s, last_reason=%s, "

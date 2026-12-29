@@ -82,13 +82,44 @@ def test_a_source_counts_only_while_its_package_is_enabled(package):
 @pytest.mark.asyncio
 async def test_a_provider_is_not_asked_while_its_package_is_disabled(package):
     async def provider():
-        return [ADDED]
+        pytest.fail("a provider of a disabled package was asked")
 
     with registering_for_plugin(PACKAGE):
         al.register_internal_origin_provider(provider)
     package.status = PluginStatus.DISABLED
 
     assert ADDED not in await al.internal_origins()
+
+
+@pytest.mark.asyncio
+async def test_a_cached_answer_counts_only_while_its_package_is_enabled(package):
+    async def provider():
+        return [ADDED]
+
+    with registering_for_plugin(PACKAGE):
+        al.register_internal_origin_provider(provider)
+    assert ADDED in await al.internal_origins()
+    assert ADDED in al.internal_origins_snapshot()
+
+    package.status = PluginStatus.DISABLED
+
+    assert ADDED not in al.internal_origins_snapshot()
+    assert ADDED not in (al.internal_origins_snapshot_if_complete() or ())
+    assert ADDED not in await al.internal_origins()
+    assert al.internal_origin_cache_warm(), "the providers still in force have answered"
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_comes_after_its_package_was_disabled_does_not_count(package):
+    async def provider():
+        package.status = PluginStatus.DISABLED
+        return [ADDED]
+
+    with registering_for_plugin(PACKAGE):
+        al.register_internal_origin_provider(provider)
+
+    assert ADDED not in await al.internal_origins()
+    assert ADDED not in al.internal_origins_snapshot()
 
 
 def test_a_source_the_base_adds_after_a_package_is_the_bases(package):

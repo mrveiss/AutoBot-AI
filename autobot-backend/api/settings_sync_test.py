@@ -6,31 +6,21 @@
 """
 Unit tests for the config-sync helpers in api/settings.py.
 
-Covers Issues #3881 (allowlist + depth guard) and #3882 (async file ops).
+Covers Issue #3881 (allowlist + depth guard).
 
 The endpoint itself (sync_config) requires live DB/auth/ConfigService
 dependencies so it is tested via the helper functions:
   - _exceeds_depth       (#3881 depth guard)
   - _SYNC_ALLOWED_TOP_LEVEL_KEYS / _SYNC_MAX_DEPTH / _SYNC_MAX_PAYLOAD_BYTES
-  - _atomic_write_json   (#3882 asyncio.to_thread usage)
   - _compute_flat_diff   (regression guard)
   - _count_unchanged_keys
 """
 
-import asyncio
-import json
-import os
-import tempfile
-from pathlib import Path
-from unittest.mock import patch
-
-import pytest
-
+from api import settings as settings_api
 from api.settings import (
     _SYNC_ALLOWED_TOP_LEVEL_KEYS,
     _SYNC_MAX_DEPTH,
     _SYNC_MAX_PAYLOAD_BYTES,
-    _atomic_write_json,
     _compute_flat_diff,
     _count_unchanged_keys,
     _exceeds_depth,
@@ -101,80 +91,6 @@ class TestAllowlistConstants:
 
 
 # ---------------------------------------------------------------------------
-# _atomic_write_json — Issue #3882 (asyncio.to_thread for blocking calls)
-# ---------------------------------------------------------------------------
-
-
-class TestAtomicWriteJson:
-    """_atomic_write_json() must use asyncio.to_thread for os.replace/os.unlink."""
-
-    @pytest.mark.asyncio
-    async def test_writes_valid_json_to_target(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            target = Path(tmpdir) / "settings.json"
-            data = {
-                "backend": {
-                    # Intentional bind to all interfaces for service/test.
-                    "server_host": "0.0.0.0"  # nosec B104
-                }
-            }
-            await _atomic_write_json(target, data)
-            assert target.exists()
-            written = json.loads(target.read_text(encoding="utf-8"))
-            assert written == data
-
-    @pytest.mark.asyncio
-    async def test_os_replace_called_via_to_thread(self):
-        """Verify asyncio.to_thread is used for os.replace — not a bare call."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            target = Path(tmpdir) / "out.json"
-            calls_recorded: list = []
-
-            original_to_thread = asyncio.to_thread
-
-            async def spy_to_thread(fn, *args, **kwargs):
-                calls_recorded.append((fn, args))
-                return await original_to_thread(fn, *args, **kwargs)
-
-            with patch("api.settings.asyncio.to_thread", side_effect=spy_to_thread):
-                await _atomic_write_json(target, {"k": "v"})
-
-            fns_called = [fn for fn, _ in calls_recorded]
-            assert os.replace in fns_called, "os.replace must be dispatched via asyncio.to_thread"
-
-    @pytest.mark.asyncio
-    async def test_cleanup_via_to_thread_on_failure(self):
-        """On write failure, cleanup (os.unlink) must also use asyncio.to_thread."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            target = Path(tmpdir) / "out.json"
-            cleanup_calls: list = []
-
-            original_to_thread = asyncio.to_thread
-
-            async def spy_to_thread(fn, *args, **kwargs):
-                if fn is os.replace:
-                    raise OSError("simulated rename failure")
-                if fn is os.unlink:
-                    cleanup_calls.append(args)
-                    # Actually do the unlink so we don't leak temp files.
-                    return await original_to_thread(fn, *args, **kwargs)
-                return await original_to_thread(fn, *args, **kwargs)
-
-            with patch("api.settings.asyncio.to_thread", side_effect=spy_to_thread):
-                with pytest.raises(OSError, match="simulated rename failure"):
-                    await _atomic_write_json(target, {"k": "v"})
-
-            assert len(cleanup_calls) == 1, "os.unlink must be called exactly once via asyncio.to_thread on failure"
-
-    @pytest.mark.asyncio
-    async def test_creates_parent_dirs_if_needed(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            target = Path(tmpdir) / "nested" / "deep" / "settings.json"
-            await _atomic_write_json(target, {"x": 1})
-            assert target.exists()
-
-
-# ---------------------------------------------------------------------------
 # _compute_flat_diff — regression guard
 # ---------------------------------------------------------------------------
 
@@ -229,3 +145,8 @@ class TestCountUnchangedKeys:
         result = _count_unchanged_keys(incoming, changed)
         # 3 total leaf keys, 1 changed → 2 unchanged
         assert result == 2
+
+
+def test_the_sync_endpoint_has_no_writer_of_its_own():
+    """#23717: ``settings.json`` is written under its lock by ``config.settings_merge``, never from here."""
+    assert not hasattr(settings_api, "_atomic_write_json")
