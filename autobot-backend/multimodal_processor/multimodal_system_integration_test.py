@@ -421,13 +421,11 @@ class TestUnifiedMultiModalSystem:
         assert result.modality_type == ModalityType.AUDIO
         assert isinstance(result.processing_time, float)
 
-        if voice.AUDIO_MODELS_AVAILABLE and voice.get_whisper_pipeline():
-            assert result.success is True
-            assert result.error_message is None
-        else:
-            assert result.success is False
-            assert result.result_data is None
-            assert "Voice processing unavailable" in result.error_message
+        assert result.success is False
+        assert result.result_data is None
+        # with the model the bytes are read, and they are no audio
+        ready = voice.AUDIO_MODELS_AVAILABLE and voice.get_whisper_pipeline()
+        assert ("unreadable audio" if ready else "Voice processing unavailable") in result.error_message
 
     @pytest.mark.asyncio
     async def test_context_processor_decision_making(self):
