@@ -14,6 +14,9 @@ _BACKEND_CODE_DATA_DIR="$_BACKEND_DIR/data"
 # The data folder of a host whose settings name none.
 _BACKEND_DATA_DIR="$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1], encoding="utf-8"))["backend_data_dir"])' "$ANSIBLE_DIR/roles/backend/defaults/main.yml")"
 
+# The folders that hold keys, wherever they lie; backup_backend_data sets them from the settings.
+_BACKEND_DATA_FOLDERS=("$_BACKEND_DATA_DIR" "$_BACKEND_CODE_DATA_DIR")
+
 # Decided in #24204: no key is copied. A backup that held secrets.db together with its key would hand every stored
 # secret to whoever gets the backup. The sign-in key is made again; secrets.key must be kept somewhere else.
 _BACKEND_KEYS=(service-keys secrets.key security/sso_keys)
@@ -52,16 +55,17 @@ _backend_setting() {
 }
 
 # Looks through the backend folder $1 and prints a line for each file that needs care: "database PATH" for a SQLite
-# file, told by its first bytes and not by its name, and "link PATH" for a link that leaves the folder. Of the entries
-# $2 (separated by commas) only the entry itself is looked at, and the entries $3... are not looked at at all.
-# Fails when the folder cannot be read.
+# file, told by its first bytes and not by its name, and "link PATH" for a link that leaves the folder. Of the first $2
+# entries that follow only the entry itself is looked at, and the rest of them are not looked at at all. Entries are
+# paths relative to the folder. Fails when the folder cannot be read.
 _remote_special_files() {
     local arguments
     printf -v arguments ' %q' "$@"
     ssh "autobot@$BACKEND_HOST" "python3 -$arguments" <<'PY'
 import os, sys
 
-root, not_opened, left_out = sys.argv[1], set(sys.argv[2].split(",")), set(sys.argv[3:])
+root, count, entries = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
+not_opened, left_out = set(entries[:count]), set(entries[count:])
 inside = os.path.join(os.path.realpath(root), "")
 
 
@@ -75,12 +79,11 @@ def say(kind, path):
 
 
 for folder, folders, files in os.walk(root, onerror=stop_at_the_root):
-    if folder == root:
-        folders[:] = [name for name in folders if name not in left_out]
-        files = [name for name in files if name not in left_out]
+    inner = "" if folder == root else os.path.relpath(folder, root) + "/"
+    folders[:] = [name for name in folders if inner + name not in left_out]
+    files = [name for name in files if inner + name not in left_out]
     found = [os.path.join(folder, name) for name in folders + files]
-    if folder == root:
-        folders[:] = [name for name in folders if name not in not_opened]
+    folders[:] = [name for name in folders if inner + name not in not_opened]
     for path in found:
         if os.path.islink(path):
             if not os.path.realpath(path).startswith(inside):
@@ -183,26 +186,50 @@ _copy_backend_files() {
     return 1
 }
 
+# Prints the entries $2... of the folder $1, and of each data folder inside it, as paths relative to $1.
+_entries_in() {
+    local folder="$1" place inner name
+    shift
+    for place in "$folder" "${_BACKEND_DATA_FOLDERS[@]}"; do
+        _lies_in "$place" "$folder" || continue
+        inner="${place#"$folder"}"
+        inner="${inner#/}"
+        for name in "$@"; do
+            echo "${inner:+$inner/}$name"
+        done
+    done | sort -u
+}
+
+# Prints what a copy of the folder $1 leaves out, as paths relative to it.
+_left_out_of() {
+    _entries_in "$1" "${_BACKEND_KEYS[@]}" "${_BACKEND_RECREATED[@]}" || return 1
+    ! _lies_in "$_BACKEND_ENV_FILE" "$1" || echo "${_BACKEND_ENV_FILE#"$1"/}"
+    # On one machine the models are in the default folder too, and backup_models copies them from there.
+    [[ "$BACKEND_HOST" != "$AIML_HOST" || "$1" != "$_BACKEND_DATA_DIR" ]] || echo models
+}
+
 # Copies the backend's data folder $1 into the local folder $2. $3 holds the databases the settings name, one per line:
 # in a folder of users, where no file is opened, they are known by that name only.
 _backup_backend_folder() {
-    local source="$1" target="$2" databases="$3" database special kind name pattern not_opened failed=0
-    local -a left_out=("${_BACKEND_KEYS[@]}" "${_BACKEND_RECREATED[@]}") excludes=()
-    # On one machine the models are in the default folder too, and backup_models copies them from there.
-    if [[ "$BACKEND_HOST" == "$AIML_HOST" && "$source" == "$_BACKEND_DATA_DIR" ]]; then
-        left_out+=(models)
+    local source="$1" target="$2" databases="$3" database special kind name pattern listed failed=0
+    local -a left_out not_opened excludes=()
+    # Checked before it is used: with an empty list the keys would be copied.
+    listed=$(_left_out_of "$source") && [[ -n "$listed" ]] || return 1
+    mapfile -t left_out <<<"$listed"
+    listed=$(_entries_in "$source" "${_BACKEND_USER_FILES[@]}") || return 1
+    mapfile -t not_opened <<<"$listed"
+    if [[ " ${left_out[*]} " == *" models "* ]]; then
         log "INFO" "$source/models is not copied with the data: --models and --full copy it"
     fi
-    not_opened=$(IFS=,; echo "${_BACKEND_USER_FILES[*]}")
-    if ! special=$(_remote_special_files "$source" "$not_opened" "${left_out[@]}"); then
+    if ! special=$(_remote_special_files "$source" "${#not_opened[@]}" "${not_opened[@]}" "${left_out[@]}"); then
         log "ERROR" "❌ The backend's data folder $source was not found or cannot be read"
         return 1
     fi
 
     for name in "${left_out[@]}"; do
-        excludes+=("--exclude=/$name")
+        excludes+=("--exclude=$(_rsync_pattern "/$name")")
     done
-    for name in "${_BACKEND_USER_FILES[@]}"; do
+    for name in "${not_opened[@]}"; do
         while IFS= read -r database; do
             [[ "$database" != "$source/$name"/* ]] || special+=$'\n'"database ${database#"$source"/}"
         done <<<"$databases"
@@ -242,17 +269,18 @@ _lies_in() {
 
 # Fails when a setting in $1 names a place inside the folders $2... that their copy leaves out.
 _no_setting_names_a_place_left_out() {
-    local settings="$1" setting path folder name failed=0
+    local settings="$1" setting path folder name left_out failed=0
     shift
     for setting in "${_BACKEND_PLACES[@]%%:*}" "${_BACKEND_DATABASES[@]%%:*}"; do
         path=$(_backend_setting "$settings" "$setting")
         [[ -n "$path" ]] || continue
         for folder in "$@"; do
-            for name in "${_BACKEND_KEYS[@]}" "${_BACKEND_RECREATED[@]}"; do
+            left_out=$(_left_out_of "$folder") || return 1
+            while IFS= read -r name; do
                 _lies_in "$path" "$folder/$name" || continue
-                log "ERROR" "❌ $setting is $path, inside $folder/$name, which is never copied"
+                log "ERROR" "❌ $setting is $path, inside $folder/$name, which is not copied with the data"
                 failed=1
-            done
+            done <<<"$left_out"
         done
     done
     return "$failed"
@@ -299,6 +327,7 @@ backup_backend_data() {
 
     data_dir=$(_backend_setting "$settings" AUTOBOT_DATA_DIR)
     data_dir="${data_dir:-$_BACKEND_DATA_DIR}"
+    _BACKEND_DATA_FOLDERS=("$data_dir" "$_BACKEND_CODE_DATA_DIR")
     databases=$(for place in "${_BACKEND_DATABASES[@]}"; do _backend_setting "$settings" "${place%%:*}"; done)
     _backup_backend_folder "$data_dir" "$out/backend" "$databases" || failed=1
     if ! _lies_in "$_BACKEND_CODE_DATA_DIR" "$data_dir"; then

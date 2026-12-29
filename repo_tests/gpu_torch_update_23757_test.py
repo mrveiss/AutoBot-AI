@@ -40,6 +40,7 @@ def _answer(tmp_path: Path, versions: dict[str, str], index: str = _INDEX, broke
     args = [sys.executable, "-S", str(_CHECK), str(constraints), index, str(tmp_path / "refused"), reason]
     args = args if reason else args[:-1]
     env = {**os.environ, "PYTHONPATH": str(site)}
+    # Fixed arguments, no shell.
     done = subprocess.run(args, check=True, capture_output=True, text=True, env=env)  # nosec B603
     return done.stdout.strip()
 
@@ -103,6 +104,7 @@ def _play(tmp_path: Path, tasks: list[dict], facts: dict) -> str:
     file = tmp_path / "expressions.yml"
     file.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False, "tasks": tasks}]), encoding="utf-8")
     args = [_PLAYBOOK, "-i", "localhost,", "-c", "local", str(file), "-e", json.dumps(facts)]
+    # Fixed arguments, no shell.
     done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
     assert done.returncode == 0, done.stdout[-1500:]
     return done.stdout
@@ -362,7 +364,7 @@ def test_pip_replaces_files_and_so_leaves_the_hard_linked_copy_as_it_was(tmp_pat
         return path
 
     def run(*args: str) -> None:
-        subprocess.run(args, check=True, capture_output=True, timeout=120)  # nosec B603
+        subprocess.run(args, check=True, capture_output=True, timeout=120)  # nosec B603  # fixed arguments, no shell
 
     venv = tmp_path / "venv"
     run(sys.executable, "-m", "venv", str(venv))
@@ -433,6 +435,7 @@ def test_a_failed_install_puts_the_venv_back_and_the_play_goes_on(tmp_path: Path
         "ansible_become": False,
     }
     args = [_PLAYBOOK, "-i", "localhost,", "-c", "local", str(file), "-e", json.dumps(extra)]
+    # Fixed arguments, no shell.
     done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
 
     assert done.returncode == 0, done.stdout[-1500:]
@@ -468,6 +471,7 @@ def test_every_interrupted_state_ends_with_the_venv_that_worked(tmp_path: Path, 
     extra = {"venv_path": str(tmp_path / "venv"), "ansible_become": False}
 
     args = [_PLAYBOOK, "-i", "localhost,", "-c", "local", str(file), "-e", json.dumps(extra)]
+    # Fixed arguments, no shell.
     done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
 
     assert done.returncode == 0, done.stdout[-1500:]

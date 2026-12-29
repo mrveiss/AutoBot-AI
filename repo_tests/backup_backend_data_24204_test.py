@@ -259,8 +259,29 @@ def test_the_configured_database_in_a_folder_of_users_is_copied_as_a_database(tm
         result = _run(tmp_path, "backup_backend_data", out)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert _rows(out / "backend" / "workspaces" / "chat.db") == [("old",), ("new",)]
+    # Before the copy is opened: closing it removes a log beside it.
     assert not (out / "backend" / "workspaces" / "chat.db-wal").exists()
+    assert _rows(out / "backend" / "workspaces" / "chat.db") == [("old",), ("new",)]
+
+
+@pytest.mark.parametrize("where", [".", "data/state"], ids=["above the code data", "inside the code data"])
+def test_what_is_left_out_is_left_out_at_every_place(tmp_path: Path, where: str) -> None:
+    backend, out = tmp_path / "install" / "autobot-backend", tmp_path / "backup"
+    data = backend / where
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}")
+    left_out = ("service-keys", "security/sso_keys", "cores")
+    for folder in {data, backend / "data"}:
+        for name in (*left_out, "chats"):
+            (folder / name).mkdir(parents=True)
+            (folder / name / "a.txt").write_text("a", encoding="utf-8")
+        (folder / "secrets.key").write_text("not a real one", encoding="utf-8")
+
+    result = _run(tmp_path, "backup_backend_data", out)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    copied = {path.name for path in out.rglob("*")}
+    assert "chats" in copied
+    assert not copied & {"service-keys", "sso_keys", "cores", "secrets.key", ".env"}
 
 
 def test_a_setting_that_names_a_place_left_out_fails_the_backup(tmp_path: Path) -> None:
@@ -271,7 +292,7 @@ def test_a_setting_that_names_a_place_left_out_fails_the_backup(tmp_path: Path) 
     result = _run(tmp_path, "backup_backend_data", tmp_path / "backup")
 
     assert result.returncode == 1, result.stdout + result.stderr
-    assert "AUTOBOT_UPLOAD_DIR is" in result.stdout and "never copied" in result.stdout
+    assert "AUTOBOT_UPLOAD_DIR is" in result.stdout and "not copied with the data" in result.stdout
 
 
 @pytest.mark.parametrize("aiml", ["same", "other"])
