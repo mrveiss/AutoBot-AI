@@ -6,6 +6,7 @@
 
 import ast
 import importlib.util
+import os
 import re
 import stat
 import subprocess
@@ -284,5 +285,5 @@ def test_the_docker_seed_is_copied_only_where_the_volume_has_no_list(tmp_path, o
     subprocess.run(["sh", "-euc", step.group(0).replace("/app/", f"{tmp_path}/")], check=True)
 
     assert _text(volume / "npu_workers.yaml") == expected
-    assert [path.name for path in volume.iterdir()] == ["npu_workers.yaml"]
+    assert os.listdir(volume) == ["npu_workers.yaml"]
     assert "/app/npu_workers.seed.yaml" in _text(ROOT / "docker" / "backend" / "Dockerfile")
