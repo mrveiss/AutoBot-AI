@@ -181,7 +181,7 @@ def _render_messages(defined: dict) -> list[str]:
     ]
 
 
-@pytest.mark.parametrize("defined", [{}, {"backend_embedding_model": "canonical-embed"}])
+@pytest.mark.parametrize("defined", [{}, {"backend_embedding_model": "canonical:embed"}])
 def test_the_messages_render_where_the_role_never_defines_the_variable(defined: dict) -> None:
     # Three of the four include sites are roles that never set backend_embedding_model; the
     # template falls back to its own default there. A message that needs it would fail the update.
@@ -206,10 +206,12 @@ def test_a_replacement_is_recorded_and_the_template_then_ignores_a_predefined_va
         for ln in template.splitlines()
         if ln.startswith("AUTOBOT_EMBEDDING_MODEL=") or "embedding_model_replaced" in ln
     )
-    render = jinja2.Environment(trim_blocks=True).from_string(line).render
+    env = jinja2.Environment(trim_blocks=True)
+    env.globals["ollama_default_embedding_model"] = "canonical:embed"
+    render = env.from_string(line).render
     assert render(backend_embedding_model="phi3:mini").strip() == "AUTOBOT_EMBEDDING_MODEL=phi3:mini"
     replaced = render(backend_embedding_model="phi3:mini", embedding_model_replaced=True).strip()
-    assert "phi3:mini" not in replaced and replaced != "AUTOBOT_EMBEDDING_MODEL="
+    assert replaced == "AUTOBOT_EMBEDDING_MODEL=canonical:embed"
     assert render().strip() == replaced
 
 

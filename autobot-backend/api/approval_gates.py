@@ -70,11 +70,14 @@ register_conversation_file_cleanup_action()  # approving a pending file cleanup 
 register_source_run_record_cleanup_action()  # same, for a deleted source's run record (#21417)
 register_source_code_graph_cleanup_action()  # same, for a deleted source's orphaned code graph (#23514)
 register_claude_md_reindex_action()  # #21383: approving the CLAUDE.md chunk deletion after a restart needs its handler
+register_key_removal()  # #24170: approving the removal of stored private keys after a restart needs its handler
 register_collection_delete_actions()  # #21383: approving a collection delete after a restart needs its handlers
 register_legacy_email_rewrite_action()  # #18395: approving the legacy email rewrite after a restart needs its handler
 register_log_env_override_purge_action()  # #23456: approving the log purge after a restart needs its handler
-register_key_removal()  # #24170: approving the removal of stored private keys after a restart needs its handler
 register_workflow_step_resume()  # #20917: a person's approval is what releases a waiting workflow step
+
+
+# -- Helpers -----------------------------------------------------------
 
 
 def _build_comments(approval) -> List[ApprovalCommentResponse]:
@@ -229,9 +232,6 @@ async def _require_visible(svc: ApprovalGateService, approval_id: uuid.UUID, cur
     if visible is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Approval {approval_id} not found")
     return visible
-
-
-# -- Endpoints ---------------------------------------------------------
 
 
 @router.post(

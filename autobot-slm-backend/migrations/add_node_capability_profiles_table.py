@@ -16,7 +16,7 @@ import logging
 import sys
 
 from autobot_shared.secret_redaction import redact_url_credentials
-from migrations.utils import get_connection, table_exists
+from migrations.utils import defer, get_connection, table_exists
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +32,7 @@ def migrate(db_url: str) -> None:
         return
 
     if not table_exists(cursor, "nodes"):
+        defer("nodes")  # not done: the runner tries it again (#14654)
         logger.error("nodes table does not exist. Database may not be initialized.")
         conn.close()
         return
