@@ -69,6 +69,7 @@ from autobot_shared import (  # noqa: F401
     env_registry_workspaces,
 )
 from autobot_shared.env_registry_core import REGISTRY, EnvVarSpec, register_env_var
+from autobot_shared.env_utils import parse_flag_or_default, within_range
 
 
 def env(name: str, default: Any = None) -> Any:
@@ -80,10 +81,9 @@ def env(name: str, default: Any = None) -> Any:
     if raw is None:
         return fallback
     try:
-        value = raw.lower() in ("1", "true", "yes", "on") if spec.type is bool else spec.type(raw)
+        value = parse_flag_or_default(name, raw, fallback) if spec.type is bool else spec.type(raw)
     except (ValueError, TypeError):
         return fallback
-    from autobot_shared.env_utils import within_range  # lazy: import block untouched (#20722)
 
     return value if within_range(name, value, spec.range) else fallback
 

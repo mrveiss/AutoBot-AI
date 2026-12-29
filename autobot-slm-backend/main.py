@@ -72,6 +72,7 @@ from api.performance import router as performance_router
 from api.personality_proxy import router as personality_proxy_router
 from api.voice_proxy import router as voice_proxy_router
 from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.env_utils import env_flag
 from autobot_shared.fastapi_validation_handlers import register_validation_error_handlers
 from autobot_shared.integrity_manifest import verify_integrity_at_startup
 from autobot_shared.logging_manager import setup_logging
@@ -689,7 +690,7 @@ if __name__ == "__main__":
     from autobot_shared.env_registry_tls import DEFAULT_TLS_REMOTE_CERT_DIR
 
     # TLS Configuration - Issue #725 Phase 5
-    tls_enabled = os.getenv("SLM_TLS_ENABLED", "false").lower() == "true"
+    tls_enabled = env_flag("SLM_TLS_ENABLED")
     ssl_keyfile = None
     ssl_certfile = None
     port = settings.port

@@ -261,10 +261,14 @@ def env_flag(name: str, default: bool = False, *, on_invalid: str = "default") -
       defaults True (an auto-approve switch): a typo must not widen what it permits.
     * ``"raise"`` -- ``ValueError``, for flags where guessing is worse than refusing to start.
     """
+    return parse_flag_or_default(name, env_raw(name), default, on_invalid=on_invalid)
+
+
+def parse_flag_or_default(name: str, raw: str | None, default: bool, *, on_invalid: str = "default") -> bool:
+    """The rules of :func:`env_flag` for a value already read, such as an ``ssot_config`` string field (#17855)."""
     if on_invalid not in ON_INVALID_MODES:
         raise ValueError(f"on_invalid must be one of {ON_INVALID_MODES}, got {on_invalid!r}")
-    raw = env_raw(name)
-    if raw is None:
+    if raw is None or blank_to_none(raw) is None:
         return default
     if truthy(raw):
         return True

@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 
+from autobot_shared.env_utils import truthy
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
@@ -22,7 +23,7 @@ from autobot_shared.ssot_config import config as ssot_config
 # TLS verification for outbound calls to internal vision/browser services.
 # Set AUTOBOT_SKIP_TLS_VERIFY=true ONLY in dev/test environments that use
 # self-signed certificates.  Production must leave this unset (#2852).
-_VERIFY_TLS = config.skip_tls_verify.lower() != "true"
+_VERIFY_TLS = not truthy(config.skip_tls_verify)
 
 logger = get_logger(__name__)
 

@@ -36,7 +36,7 @@ redis_save_enabled: true
 redis_appendonly: true
 
 # TLS Configuration (Issue #725: mTLS support)
-redis_tls_enabled: "{{ lookup('env', 'AUTOBOT_REDIS_TLS_ENABLED') | default('false', true) | lower == 'true' }}"
+redis_tls_enabled: "{{ lookup('env', 'AUTOBOT_REDIS_TLS_ENABLED') | default('false', true) | bool }}"
 redis_tls_port: "{{ lookup('env', 'AUTOBOT_REDIS_TLS_PORT') | default(6380, true) }}"
 redis_tls_auth_clients: "{{ lookup('env', 'AUTOBOT_REDIS_TLS_AUTH_CLIENTS') | default('optional', true) }}"
 redis_tls_disable_plain_port: "{{ lookup('env', 'AUTOBOT_REDIS_TLS_DISABLE_PLAIN') | default('false', true) | lower == 'true' }}"

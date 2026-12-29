@@ -120,3 +120,16 @@ register_env_var(
         range=(1, 65535),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SKIP_TLS_VERIFY",
+        type=str,
+        default=None,
+        description=(
+            "A true value turns off verification of internal TLS certificates, for development only "
+            "(autobot_shared/tls.py, #2852). Unset: verification is on."
+        ),
+        component="network",
+    )
+)
