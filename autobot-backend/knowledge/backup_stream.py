@@ -14,10 +14,10 @@ import asyncio
 import gzip
 import json
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
-from knowledge.backup_embeddings import EXPORT_BATCH_SIZE
+from knowledge.backup_embeddings import EXPORT_BATCH_SIZE, has_embedding
 
 logger = get_logger(__name__)
 
@@ -54,32 +54,38 @@ def _document_head(backup_data: Dict[str, Any]) -> str:
     return json.dumps(header, ensure_ascii=False, indent=2)[:-2] + ',\n  "facts": ['
 
 
-async def _batch_text(kb, batch: List[Dict[str, Any]], with_vectors: bool, first: bool) -> str:
-    """One batch of the facts array, its vectors read here and dropped once written."""
+async def _batch_text(kb, batch: List[Dict[str, Any]], with_vectors: bool, first: bool) -> Tuple[str, int]:
+    """One batch of the facts array and how many of its facts have their vector, which is dropped once written."""
     vectors: Dict[str, Dict[str, Any]] = {}
     if with_vectors:
         try:
             vectors = await kb._fetch_embeddings_from_vector_store([f["fact_id"] for f in batch if f.get("fact_id")])
         except Exception as e:
-            logger.warning("Could not retrieve embeddings: %s", e)
+            logger.warning("Could not retrieve the embeddings of %d facts: %s", len(batch), e)
     merged = [{**fact, **vectors.get(fact.get("fact_id"), {})} for fact in batch]
     text = await asyncio.to_thread(lambda: ",\n".join(json.dumps(f, ensure_ascii=False) for f in merged))
-    return ("\n" if first else ",\n") + text
+    return ("\n" if first else ",\n") + text, sum(has_embedding(fact) for fact in merged)
 
 
-async def write_backup(kb, backup_file: str, backup_data: Dict[str, Any], compression: bool) -> None:
-    """Write *backup_data* to *backup_file*; its facts gain their vectors only as each batch is written."""
+async def write_backup(kb, backup_file: str, backup_data: Dict[str, Any], compression: bool) -> int:
+    """Write *backup_data* to *backup_file*; its facts gain their vectors only as each batch is written.
+
+    Returns how many facts have their vector in the file. The file says so at its end, where it is known (#24132).
+    """
     facts = backup_data["facts"]
     with_vectors = backup_data["include_embeddings"] and getattr(kb, "vector_store", None) is not None
     partial = f"{backup_file}.partial"
     out = await asyncio.to_thread(_open_for_write, partial, compression)
+    embedded = 0
     try:
         await asyncio.to_thread(out.write, _document_head(backup_data))
         for start in range(0, len(facts), EXPORT_BATCH_SIZE):
-            text = await _batch_text(kb, facts[start : start + EXPORT_BATCH_SIZE], with_vectors, start == 0)
+            text, vectors = await _batch_text(kb, facts[start : start + EXPORT_BATCH_SIZE], with_vectors, start == 0)
             await asyncio.to_thread(out.write, text)
-        await asyncio.to_thread(out.write, "\n  ]\n}\n")
+            embedded += vectors
+        await asyncio.to_thread(out.write, f'\n  ],\n  "embeddings_count": {embedded}\n}}\n')
         await asyncio.to_thread(_commit, out, partial, backup_file)
+        return embedded
     except BaseException:
         await asyncio.to_thread(_discard, out, partial)
         raise

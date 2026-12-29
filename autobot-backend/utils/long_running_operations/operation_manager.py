@@ -24,6 +24,7 @@ from constants.threshold_constants import TimingConstants
 from .checkpoint_manager import OperationCheckpointManager
 from .progress_tracker import OperationProgressTracker
 from .types import (
+    TERMINAL_OPERATION_STATUSES,
     LongRunningOperation,
     OperationCheckpoint,
     OperationPriority,
@@ -162,7 +163,7 @@ class LongRunningOperationManager:
                 async with self._lock:
                     operation = self.operations.get(operation_id)
 
-                if operation and operation.status == OperationStatus.QUEUED:
+                if operation and operation.status in (OperationStatus.QUEUED, OperationStatus.RESUMING):
                     async with self._lock:
                         self.active_operations += 1
 
@@ -265,11 +266,13 @@ class LongRunningOperationManager:
 
         except asyncio.TimeoutError:
             operation.mark_timeout(timeout_seconds)
+            await self.progress_tracker.notify_subscribers(operation)
             logger.warning("Operation %s timed out", operation.operation_id)
             raise
 
         except Exception as e:
             operation.mark_failed(str(e))
+            await self.progress_tracker.notify_subscribers(operation)
             logger.error("Operation %s failed: %s", operation.operation_id, e)
             raise
 
@@ -473,10 +476,10 @@ class LongRunningOperationManager:
         return operations
 
     async def cancel_operation(self, operation_id: str) -> bool:
-        """Cancel a running operation."""
+        """Cancel a queued or running operation; False for an unknown one or one that has ended."""
         async with self._lock:
             operation = self.operations.get(operation_id)
-            if not operation:
+            if not operation or operation.status in TERMINAL_OPERATION_STATUSES:
                 return False
 
             task = self.operation_tasks.get(operation_id)
@@ -485,5 +488,6 @@ class LongRunningOperationManager:
                 del self.operation_tasks[operation_id]
 
         operation.mark_cancelled()
+        await self.progress_tracker.notify_subscribers(operation)
         logger.info("Cancelled operation %s", operation_id)
         return True

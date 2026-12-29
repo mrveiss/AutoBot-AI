@@ -124,6 +124,7 @@ REACH_ROOTS = {
     ),
     "repo_tests/concept_forks_17856_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "repo_tests/config_manager_dotted_get_23767_test.py": ("autobot-backend",),
+    "repo_tests/config_writers_gate_23908_test.py": ("autobot-backend",),
     "repo_tests/conftest_stubset_primitives_13596_test.py": (
         "autobot-backend",
         "autobot-infrastructure",
@@ -231,6 +232,7 @@ REACH_ROOTS = {
         "tools/lint",
     ),
     "repo_tests/file_type_sets_one_home_19339_test.py": ("autobot-backend",),
+    "repo_tests/file_type_sites_23845_test.py": ("autobot-backend", "autobot_shared"),
     "repo_tests/frontend_backend_origin_one_home_19821_test.py": ("autobot-frontend/src",),
     "repo_tests/frontend_hand_built_relative_time_19606_test.py": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "repo_tests/frontend_hand_rolled_file_save_ratchet_20770_test.py": (

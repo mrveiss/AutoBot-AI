@@ -691,7 +691,7 @@ onMounted(() => {
 }
 
 .trend-up {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .trend-down {
@@ -741,7 +741,7 @@ onMounted(() => {
 }
 
 .error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .mt-4 {
@@ -764,7 +764,7 @@ onMounted(() => {
 }
 
 .severity-high {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .severity-medium {

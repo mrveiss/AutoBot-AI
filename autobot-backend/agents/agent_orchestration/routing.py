@@ -12,12 +12,12 @@ Issue #2092: Added Q-learning RL router between pattern-match and LLM fallback.
 
 import asyncio
 import json
-import os
 import re
 import time
 from functools import lru_cache
 from typing import AbstractSet, Any, Dict, FrozenSet, List
 
+from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import LLMDefaults
 from llm_shared.types import LLMType
@@ -92,11 +92,7 @@ class AgentRouter:
         # Issue #6821: topology-aware router (lazy-initialised on first use).
         # Gated by env var TOPOLOGY_ROUTING_ENABLED (default: False).
         self._topology_router: TopologyAwareRouter | None = None
-        self.topology_routing_enabled: bool = os.environ.get("TOPOLOGY_ROUTING_ENABLED", "false").lower() in {
-            "1",
-            "true",
-            "yes",
-        }
+        self.topology_routing_enabled: bool = env_flag("TOPOLOGY_ROUTING_ENABLED")
 
     async def _check_learned_strategy(
         self, request: str, context: Dict[str, Any] | None = None

@@ -14,7 +14,6 @@ Issue #9049 - Plugin capability manifest system.
 from .base import BasePlugin, PluginLoadError, PluginManifest, PluginRegistry
 from .capabilities import (
     CapabilityChecker,
-    CapabilityContext,
     CapabilityError,
     PluginCapability,
     TrustTier,
@@ -30,7 +29,6 @@ __all__ = [
     "BasePlugin",
     "PluginCapability",
     "CapabilityChecker",
-    "CapabilityContext",
     "CapabilityError",
     "ExtensionManifest",
     "HOOK_REGISTRY",

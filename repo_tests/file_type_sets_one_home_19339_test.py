@@ -5,8 +5,8 @@
 """File-type extension sets and skip-dir sets have ONE home (#19339).
 
 ``utils/file_categorization.py`` owns ``HTML_EXTENSIONS``, ``ALL_CODE_EXTENSIONS`` and ``SKIP_DIRS``;
-``utils/file_types.py`` owns ``TEXT_FILE_EXTENSIONS`` and ``DOCX_EXTENSIONS`` (the first file is over the
-size ceiling and may not grow). Before this guard the same concept was spelled out as a literal in three
+``utils/file_types.py`` owns ``TEXT_FILE_EXTENSIONS`` (the first file is over the size ceiling and may not
+grow). Which extensions a document type has is the file type registry's to say (#23845). Before this guard the same concept was spelled out as a literal in three
 text-extension copies, three HTML copies, two DOCX copies and ten skip-dir lists that had drifted apart --
 ``.doc`` passed one DOCX gate and then failed inside python-docx; ``.worktrees`` was skipped by only some
 scanners. A scanner that needs more than the canonical set writes ``SKIP_DIRS | {"its", "own"}``.
@@ -119,7 +119,7 @@ def test_extension_and_skip_dir_sets_have_one_home_on_the_live_tree() -> None:
         found.extend(literal_copies(path.read_text(encoding="utf-8"), rel))
     REACH.completed(files)
     assert not found, (
-        "import TEXT_FILE_EXTENSIONS/DOCX_EXTENSIONS from utils.file_types, or HTML_EXTENSIONS/SKIP_DIRS from "
+        "import TEXT_FILE_EXTENSIONS from utils.file_types, or HTML_EXTENSIONS/SKIP_DIRS from "
         f"utils.file_categorization (extend with `SKIP_DIRS | {{...}}`), instead of re-declaring: {found}"
     )
 
@@ -151,7 +151,7 @@ def test_the_homes_exist_and_export_the_canonical_names() -> None:
     root = repo_root()
     names = {
         "autobot-backend/utils/file_categorization.py": {"HTML_EXTENSIONS", "ALL_CODE_EXTENSIONS", "SKIP_DIRS"},
-        "autobot-backend/utils/file_types.py": {"TEXT_FILE_EXTENSIONS", "DOCX_EXTENSIONS"},
+        "autobot-backend/utils/file_types.py": {"TEXT_FILE_EXTENSIONS"},
     }
     for rel, expected in names.items():
         tree = parse_cache.parse((root / rel).read_text(encoding="utf-8"))

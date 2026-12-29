@@ -12,6 +12,7 @@ import pytest
 
 from autobot_shared.embedding_model import EmbeddingUnavailableError
 from computer_vision.screen_analyzer import ScreenAnalyzer
+from knowledge.search_filters import SYSTEM_SCOPE
 
 
 @pytest.mark.asyncio
@@ -34,6 +35,7 @@ async def test_voice_search_uses_initialized_engine_singleton(monkeypatch):
         target_modalities=["image"],
         limit=10,
         similarity_threshold=0.7,
+        principal=SYSTEM_SCOPE,
     )
     analyzer._map_search_to_ui_elements.assert_awaited_once_with({"image": []}, screenshot)
 

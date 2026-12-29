@@ -71,6 +71,8 @@ from api.performance import metrics_router as performance_metrics_router
 from api.performance import router as performance_router
 from api.personality_proxy import router as personality_proxy_router
 from api.voice_proxy import router as voice_proxy_router
+from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.env_utils import env_flag
 from autobot_shared.fastapi_validation_handlers import register_validation_error_handlers
 from autobot_shared.integrity_manifest import verify_integrity_at_startup
 from autobot_shared.logging_manager import setup_logging
@@ -152,12 +154,11 @@ async def _init_user_management_tables() -> None:
     try:
         # Import all models so they register with the Base metadata
         import user_management.models  # noqa: F401  (registers all UM models)
-        from user_management.database import get_slm_engine
+        from user_management.database import prepare_slm_users_database, verify_autobot_users_database
         from user_management.models.base import Base as UMBase
 
-        engine = get_slm_engine()
-        async with engine.begin() as conn:
-            await conn.run_sync(UMBase.metadata.create_all)
+        await prepare_slm_users_database(UMBase.metadata)
+        fire_and_forget(verify_autobot_users_database(), name="verify-autobot-users-database")
         logger.info("User management tables initialised")
     except Exception as exc:
         logger.error("User management table init failed: %s", exc)
@@ -689,9 +690,8 @@ if __name__ == "__main__":
     from autobot_shared.env_registry_tls import DEFAULT_TLS_REMOTE_CERT_DIR
 
     # TLS Configuration - Issue #725 Phase 5
-    tls_enabled = os.getenv("SLM_TLS_ENABLED", "false").lower() == "true"
-    ssl_keyfile = None
-    ssl_certfile = None
+    tls_enabled = env_flag("SLM_TLS_ENABLED")
+    ssl_keyfile = ssl_certfile = None
     port = settings.port
 
     if tls_enabled:

@@ -22,7 +22,8 @@ WHAT A CALLER IS
 * a production non-Python file (shell, YAML, systemd unit, Jinja, TOML, Dockerfile, Makefile)
   that names the dotted module (``python -m a.b``, ``uvicorn a.b:app``, a celery ``include``) or
   its path (``autobot-backend/a/b.py``, ``a/b.py``);
-* a package's own ``connection_points.json`` (#23842) that names a member of the module (``"point": "a.b:attr"``),
+* a package's own ``plugin.json`` ``provides`` (#23842, #23844) that names a member of the module
+  (``"target": "a.b:attr"``),
   when the module lies inside that package and production Python names the point. A declaration of a point nobody
   asks for, or of another package's module, connects nothing: the loader refuses the second as well.
 
@@ -80,6 +81,7 @@ _LAUNCHER_SUFFIXES = (
 
 _FROM_RE = re.compile(r"from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+(.*)", re.DOTALL)
 _DOTTED_STR_RE = re.compile(r"""["']([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)["']""")
+_QUOTED_RE = re.compile(r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""")
 _TOKEN_RE = re.compile(r"[\w./\-]+")
 
 
@@ -97,21 +99,30 @@ def _package_parts(rel: str) -> list[str]:
     return parts[1:] if parts and parts[0] in _NON_PACKAGE_ROOTS else parts
 
 
-def _statements(text: str):
-    """Import statements of *text*, one string each; a parenthesised list is joined across its lines.
+def _without_texts(line: str) -> str:
+    """*line* without its comment and with every quoted text empty: a ``#``, ``;`` or ``,`` in a text ends nothing."""
+    return _QUOTED_RE.sub("''", line).split("#", 1)[0].strip()
 
-    A trailing comment on any line of the list (``from a import (  # noqa``) is cut before joining, so
-    it never swallows the names after it when ``import_refs`` cuts the joined string at ``#``.
+
+def _statements(text: str):
+    """The statements of every line of *text* that begins with an import, one string each.
+
+    What follows on the line counts too (``import os; x = "#"; import a.b``, #21146). A parenthesised list is
+    joined across its lines, and what follows its bracket is read as well. A trailing comment on any line of the
+    list (``from a import (  # noqa``) is cut before joining, so it never swallows the names after it.
+
+    Limit: a line is read by itself, so a triple-quoted text that begins on such a line is not seen as one, and a
+    ``; import a.b`` inside it counts as an import.
     """
     lines = iter(text.split("\n"))
     for line in lines:
         stripped = line.lstrip()
         if not stripped.startswith(("from ", "import ")):
             continue
-        stripped = stripped.split("#", 1)[0].strip()
-        while "(" in stripped and ")" not in stripped:
-            stripped += " " + next(lines, ")").split("#", 1)[0].strip()
-        yield stripped
+        joined = _without_texts(stripped)
+        while "(" in (last := joined.rpartition(";")[2]) and ")" not in last:
+            joined += " " + _without_texts(next(lines, ")"))
+        yield from (statement.strip() for statement in joined.split(";"))
 
 
 def _is_script_dir(rel: str) -> bool:
@@ -217,15 +228,16 @@ def _asked_for(tree: Tree, point: str) -> bool:
 
 
 def _provided(tree: Tree, wanted: dict[str, str]) -> set[str]:
-    """Candidate names their own package's ``connection_points.json`` offers for a point the code asks for (#23842)."""
+    """Candidate names their own package's ``plugin.json`` ``provides`` for a point the code asks for (#23842)."""
     out = set()
     for rel in tree.select(f"/{DECLARATION_FILE}", under=BACKEND_ROOTS):
         package = ".".join(_package_parts(rel))
         try:
-            entries = dict(json.loads(tree.text(rel)))
+            entries = dict(dict(json.loads(tree.text(rel))).get("provides") or {})
         except (ValueError, TypeError):
             continue  # the loader refuses an unreadable file too, so it connects nothing
-        for point, target in entries.items():
+        for point, entry in entries.items():
+            target = entry.get("target") if isinstance(entry, dict) else None
             name = str(target).partition(":")[0]
             if name in wanted and name.startswith(f"{package}.") and _asked_for(tree, point):
                 out.add(name)

@@ -49,13 +49,28 @@ from type_defs.common import Metadata
 
 logger = get_logger(__name__)
 
+#: Words of ``PolicyEnforcementMode`` (security/enterprise) that are no mode here.
+_SECURITY_POLICY_WORDS = frozenset({"enforce", "warn", "monitor"})
+
 
 class EnforcementMode(str, Enum):
-    """Access control enforcement modes for gradual rollout"""
+    """Access control modes for gradual rollout; ``PolicyEnforcementMode`` says how the two relate (#14882)."""
 
     DISABLED = "disabled"  # No enforcement, no logging
     LOG_ONLY = "log_only"  # Log violations but don't block
     ENFORCED = "enforced"  # Full enforcement, block violations
+
+    def __eq__(self, other: object) -> bool:
+        """As for any string, but a security policy's word is refused: ``"enforce"`` would read as not enforced."""
+        if isinstance(other, str) and str.__str__(other) in _SECURITY_POLICY_WORDS:
+            raise TypeError(f"{self!r} cannot be compared with {other!r}, a word of PolicyEnforcementMode")
+        return str.__eq__(self, other)
+
+    def __ne__(self, other: object) -> bool:
+        """``str`` has its own, which would skip the check above."""
+        return NotImplemented if (equal := self.__eq__(other)) is NotImplemented else not equal
+
+    __hash__ = str.__hash__
 
 
 class EnforcementModeUnavailable(RuntimeError):

@@ -452,3 +452,8 @@ export interface ConnectorHistoryEntry {
 export interface ConnectorLeaderState {
   leader: string | null
 }
+
+/** The other documents that hold the same text as a search hit (#24060). */
+export interface SearchCopies {
+  also_in?: { id: string; title: string }[]
+}

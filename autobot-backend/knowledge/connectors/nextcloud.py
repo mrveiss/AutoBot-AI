@@ -24,9 +24,11 @@ Config keys:
 Nextcloud WebDAV endpoint: {nextcloud_url}/remote.php/dav/files/{username}/
 """
 
+import asyncio
 from datetime import datetime
+from pathlib import PurePosixPath
 from typing import List, Optional
-from urllib.parse import quote, urljoin, urlparse
+from urllib.parse import quote, unquote, urljoin, urlparse
 
 import aiohttp
 import defusedxml.ElementTree as ET
@@ -35,14 +37,18 @@ from autobot_shared.auth import BasicAuth
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
+from file_type_registry import file_types
 from knowledge.connectors.base import AbstractConnector, RetryableError, instance_host_egress
+from knowledge.connectors.content_extraction import extract_typed_text
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
     ContentResult,
     SourceInfo,
+    SourceSkipped,
 )
 from knowledge.connectors.registry import ConnectorRegistry
+from media.document.extraction import DocumentExtractionError
 
 logger = get_logger(__name__)
 
@@ -153,6 +159,25 @@ class NextcloudConnector(AbstractConnector):
         self.logger.info("Discovered %d sources from Nextcloud %s", len(sources), self._base_url)
         return sources
 
+    def _decode(self, source_id: str, content_bytes: bytes, extension: str) -> str | None:
+        """A document or added type by its reader; anything else as text. None when the reader failed."""
+        try:
+            typed = extract_typed_text(content_bytes, extension, documents=True)
+        except DocumentExtractionError:
+            return None
+        if typed is not None:
+            if not typed.strip():
+                self.logger.warning("Nothing to index in %s: it has no text", source_id)
+            return typed
+        reason = file_types.unavailable_reason(extension)
+        if reason:  # closed while the file was downloading: never read as plain text (#23845)
+            raise SourceSkipped(f"{source_id}: {reason}")
+        try:
+            return content_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            self.logger.warning("Undecodable bytes in %s replaced", source_id)
+            return content_bytes.decode("utf-8", errors="replace")
+
     async def fetch_content(self, source_id: str) -> Optional[ContentResult]:
         """Fetch file content via WebDAV GET."""
         # source_id format: nextcloud:{connector_id}:file:{url_encoded_path}
@@ -172,6 +197,12 @@ class NextcloudConnector(AbstractConnector):
             self.logger.error("Refusing a file path that escapes the configured instance: %s", source_id)
             return None
 
+        extension = PurePosixPath(unquote(encoded_path)).suffix.lower()
+        await file_types.refresh()
+        reason = file_types.unavailable_reason(extension)
+        if reason:  # reported as skipped, not failed (#23845)
+            raise SourceSkipped(f"{source_id}: {reason}")
+
         try:
             auth = aiohttp.BasicAuth(self._username, self._password)
             timeout = aiohttp.ClientTimeout(total=300.0)
@@ -181,20 +212,15 @@ class NextcloudConnector(AbstractConnector):
             ) as resp:
                 if resp.status == 200:
                     content_bytes = await resp.read()
+                    await file_types.refresh()  # a long download
                     content_type = resp.headers.get("Content-Type", "application/octet-stream")
 
-                    # Decode text content
-                    try:
-                        content = content_bytes.decode("utf-8")
-                    except UnicodeDecodeError:
-                        # For binary files (PDF, DOCX), return as base64 or skip
-                        self.logger.warning("Binary content for %s - may need extraction", source_id)
-                        content = content_bytes.decode("utf-8", errors="replace")
+                    content = await asyncio.to_thread(self._decode, source_id, content_bytes, extension)
+                    if content is None:
+                        return None
 
-                    await self._store_ts(
-                        source_id,
-                        resp.headers.get("Last-Modified", ""),
-                    )
+                    if modified := resp.headers.get("Last-Modified", ""):  # in the form detect_changes compares
+                        await self._store_ts(source_id, self._parse_http_date(modified).isoformat())
 
                     return ContentResult(
                         source_id=source_id,
@@ -229,6 +255,7 @@ class NextcloudConnector(AbstractConnector):
                         change_type="added",
                         timestamp=src.last_modified,
                         details={"path": src.path},
+                        version=current_ts,
                     )
                 )
             elif stored_ts != current_ts:
@@ -239,6 +266,7 @@ class NextcloudConnector(AbstractConnector):
                         change_type="modified",
                         timestamp=src.last_modified,
                         details={"path": src.path},
+                        version=current_ts,
                     )
                 )
 

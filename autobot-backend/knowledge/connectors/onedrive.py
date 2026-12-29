@@ -38,7 +38,6 @@ import aiohttp
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
-from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 from knowledge.connectors.base import VENDOR_API_EGRESS
 from knowledge.connectors.content_extraction import extract_pdf_document as _extract_pdf_document
@@ -48,7 +47,6 @@ from knowledge.connectors.egress import next_link_on_base
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
-    ContentResult,
     SourceInfo,
 )
 from knowledge.connectors.registry import ConnectorRegistry
@@ -56,7 +54,7 @@ from knowledge.connectors.registry import ConnectorRegistry
 logger = get_logger(__name__)
 
 _GRAPH_API_BASE = "https://graph.microsoft.com/v1.0"
-# Issue #12659: TTL for the connector-specific _load_ts()/_store_ts()
+# Issue #12659: TTL for the connector-specific _load_ts()/_write_ts()
 # override below (key prefix now derives from AbstractConnector._ts_redis_key()).
 _REDIS_TS_TTL = 86400 * 30  # 30 days
 
@@ -67,7 +65,7 @@ _DEFAULT_EXTENSIONS = [".docx", ".xlsx", ".pdf", ".pptx", ".md", ".txt"]
 _DEFAULT_MAX_FILE_SIZE = 100 * 1024 * 1024
 
 
-def _extract_text_from_xlsx(content_bytes: bytes) -> str:
+def _extract_text_from_xlsx(content_bytes: bytes) -> str | None:
     """Extract text from Excel .xlsx file (all sheets as text)."""
     try:
         from openpyxl import load_workbook
@@ -84,10 +82,10 @@ def _extract_text_from_xlsx(content_bytes: bytes) -> str:
         return "\n\n".join(sheets_text)
     except Exception as exc:
         logger.warning("Failed to extract text from XLSX: %s", exc)
-        return ""
+        return None
 
 
-def _extract_text_from_pptx(content_bytes: bytes) -> str:
+def _extract_text_from_pptx(content_bytes: bytes) -> str | None:
     """Extract text from PowerPoint .pptx file."""
     try:
         from pptx import Presentation
@@ -104,11 +102,11 @@ def _extract_text_from_pptx(content_bytes: bytes) -> str:
         return "\n\n".join(slides_text)
     except Exception as exc:
         logger.warning("Failed to extract text from PPTX: %s", exc)
-        return ""
+        return None
 
 
 # Issue #12659: detect_changes()/_classify_change() live on AbstractConnector
-# (_detect_changes_via_file_listing()). _load_ts()/_store_ts() stay as overrides below:
+# (_detect_changes_via_file_listing()). _load_ts()/_write_ts() stay as overrides below:
 # this connector's `redis is None` guard and strict `isinstance(value, str)` check
 # differ from the other connectors' copies and the base would drop them.
 
@@ -128,6 +126,8 @@ class OneDriveConnector(DriveConnector):
     # Issue #4421: needs OAuth2 access token (tier 2 = credentials/OAuth)
     tier = 2
     drive_label = "OneDrive"
+    _modified_key = "lastModifiedDateTime"
+    _link_key = "webUrl"
     _default_extensions = _DEFAULT_EXTENSIONS
     _extra_output_properties = {
         "site_id": {"type": "string", "description": "SharePoint site ID (if applicable)"},
@@ -164,118 +164,37 @@ class OneDriveConnector(DriveConnector):
             self.logger.error("OneDrive test_connection raised: %s", exc)
             return False
 
-    async def fetch_content(self, source_id: str) -> ContentResult | None:
-        """Fetch and extract text content for a OneDrive file by ID."""
-        # source_id format: "onedrive:{connector_id}:file:{file_id}"
-        parts = source_id.split(":")
-        if len(parts) != 4 or parts[0] != "onedrive" or parts[2] != "file":
-            self.logger.error("Invalid source_id format: %s", source_id)
-            return None
+    async def _file_url(self, file_id: str) -> str:
+        return f"{await self._get_drive_url()}/items/{file_id}"
 
-        file_id = parts[3]
+    async def _file_metadata(self, file_id: str) -> Dict[str, Any] | None:
+        """The Graph metadata of a file, or None when Graph did not answer."""
+        url = await self._file_url(file_id)
+        answer = await self._answered(self._graph_request, url, "fetch %s file metadata", file_id)
+        return None if answer is None else answer.get("body", {})
 
-        # Get file metadata first
-        drive_url = await self._get_drive_url()
-        metadata_url = f"{drive_url}/items/{file_id}"
-        metadata_result = await self._graph_request("GET", metadata_url)
+    def _extension_of(self, file_meta: Dict[str, Any]) -> str:
+        return self._get_file_extension(file_meta.get("name", "")).lower()
 
-        if metadata_result.get("status_code") != 200:
-            self.logger.error(
-                "Failed to fetch OneDrive file metadata %s: HTTP %s",
-                file_id,
-                metadata_result.get("status_code"),
-            )
-            return None
+    def _readers(self) -> Dict[str, Any]:
+        return {
+            ".docx": _extract_text_from_docx,
+            ".xlsx": _extract_text_from_xlsx,
+            ".pdf": _extract_pdf_document,
+            ".pptx": _extract_text_from_pptx,
+        }
 
-        file_meta = metadata_result.get("body", {})
-        file_name = file_meta.get("name", "")
-        file_ext = self._get_file_extension(file_name).lower()
+    async def _file_text(self, file_meta: Dict[str, Any], file_id: str, extension: str) -> str | None:
+        url = f"{await self._file_url(file_id)}/content"
+        return await self._downloaded_text(self._graph_request, url, file_meta, file_id, extension)
 
-        # Download file content
-        download_url = f"{metadata_url}/content"
-        download_result = await self._graph_request("GET", download_url, raw_content=True)
-
-        if download_result.get("status_code") != 200:
-            self.logger.error(
-                "Failed to download OneDrive file %s: HTTP %s",
-                file_id,
-                download_result.get("status_code"),
-            )
-            return None
-
-        content_bytes = download_result.get("content", b"")
-
-        # Extract text based on file type
-        text = ""
-        extracted_pdf = None
-        if file_ext == ".docx":
-            text = _extract_text_from_docx(content_bytes)
-        elif file_ext == ".xlsx":
-            text = _extract_text_from_xlsx(content_bytes)
-        elif file_ext == ".pdf":
-            extracted_pdf = _extract_pdf_document(content_bytes)
-            text = extracted_pdf.text if extracted_pdf else ""
-        elif file_ext == ".pptx":
-            text = _extract_text_from_pptx(content_bytes)
-        elif file_ext in [".md", ".txt"]:
-            try:
-                text = content_bytes.decode("utf-8")
-            except UnicodeDecodeError:
-                self.logger.warning("Failed to decode text file %s as UTF-8", file_id)
-                text = content_bytes.decode("utf-8", errors="replace")
-        else:
-            self.logger.warning("Unsupported file extension for %s: %s", file_id, file_ext)
-            return None
-
-        if extracted_pdf is not None and not extracted_pdf.has_usable_text_layer:
-            # #13884 finding 1: a page-number stamp or Bates number on every
-            # page passes the ``not text.strip()`` check below, so the scan
-            # would otherwise reach the KB as an unsearchable document.
-            self.logger.warning(
-                "Skipping %s (%s): no usable text layer — the document is scanned or " "image-only and needs OCR.",
-                file_name,
-                file_id,
-            )
-            return None
-
-        if not text.strip():
-            # #13884: this was logger.debug, so a sync over a folder of scanned
-            # PDFs skipped every file and reported nothing at all. The skip is
-            # correct; its invisibility was not. Kept format-agnostic here —
-            # OCR is only the fix for a scan, not for a blank .md (#13884).
-            self.logger.warning(
-                "Skipping %s (%s): no text could be extracted.",
-                file_name,
-                file_id,
-            )
-            return None
-
-        # Add file header (redact_content is idempotent -- extract_text_from_docx already redacts its branch, #13708)
-        header = f"# {file_name}\n\nFile: {file_meta.get('webUrl', '')}\n\n"
-        text = header + redact_content(text)
-
-        # Update stored timestamp
-        last_modified = file_meta.get("lastModifiedDateTime", "")
-        if last_modified:
-            await self._store_ts(source_id, last_modified)
-
-        return ContentResult(
-            source_id=source_id,
-            content=text,
-            content_type="text/plain",
-            metadata={
-                "file_id": file_id,
-                "file_name": file_name,
-                "file_extension": file_ext,
-                "file_path": file_meta.get("parentReference", {}).get("path", ""),
-                "file_size": file_meta.get("size", 0),
-                "last_modified": last_modified,
-                "web_url": file_meta.get("webUrl", ""),
-                "drive_id": file_meta.get("parentReference", {}).get("driveId", ""),
-                "site_id": self._site_id or "",
-                "connector_id": self.config.connector_id,
-            },
-        )
+    async def _provider_metadata(self, file_meta: Dict[str, Any]) -> Dict[str, Any]:
+        parent = file_meta.get("parentReference", {})
+        return {
+            "file_path": parent.get("path", ""),
+            "drive_id": parent.get("driveId", ""),
+            "site_id": self._site_id or "",
+        }
 
     async def detect_changes(self, since: datetime | None = None) -> List[ChangeInfo]:
         """Return ChangeInfo for files added or modified since *since*.
@@ -311,7 +230,7 @@ class OneDriveConnector(DriveConnector):
             self.logger.warning("Redis load_ts failed for %s: %s", source_id, exc)
             return None
 
-    async def _store_ts(self, source_id: str, ts: str) -> None:
+    async def _write_ts(self, source_id: str, ts: str) -> None:
         """Store last-modified timestamp for a source in Redis (Issue #12659 override)."""
         try:
             from autobot_shared.redis_client import get_redis_client
@@ -477,7 +396,7 @@ class OneDriveConnector(DriveConnector):
             source_id=source_id,
             name=file_name,
             path=full_path,
-            content_type=self._get_content_type(file_ext),
+            content_type=self._get_content_type(file_ext, file_item.get("file", {}).get("mimeType", "")),
             size_bytes=file_item.get("size", 0),
             last_modified=last_modified,
             metadata={
@@ -498,17 +417,17 @@ class OneDriveConnector(DriveConnector):
         return ""
 
     @staticmethod
-    def _get_content_type(file_ext: str) -> str:
+    def _get_content_type(file_ext: str, mime_type: str = "") -> str:
         """Map file extension to MIME type."""
         content_type_map = {
-            ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             ".pdf": "application/pdf",
             ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
             ".md": "text/markdown",
             ".txt": "text/plain",
         }
-        return content_type_map.get(file_ext.lower(), "application/octet-stream")
+        fallback = mime_type or DriveConnector._registry_media_type(file_ext, "application/octet-stream")
+        return content_type_map.get(file_ext.lower(), fallback)
 
     async def _graph_request(
         self,

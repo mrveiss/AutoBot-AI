@@ -52,11 +52,12 @@ from api.knowledge_audio import (
     audio_ingest_result,
     fetch_transcript,
     form_whisper_model,
+    require_audio_content,
     temp_media_file,
 )
 from api.knowledge_chunked_upload import router as chunked_upload_router
 from api.knowledge_docs_filter import _filter_docs, _paginate_docs, _sort_docs
-from api.knowledge_office_upload import OFFICE_EXTENSIONS, extract_office_upload, verified_upload_extension
+from api.knowledge_office_upload import extract_office_upload, upload_type, verified_upload_extension
 from api.knowledge_upload_limit import router as upload_limit_router
 from api.queued_transcription import QUEUED_RESPONSES, queued_knowledge_link, queued_knowledge_upload
 from api.schemas_knowledge import (
@@ -64,6 +65,7 @@ from api.schemas_knowledge import (
     AddUrlRequest,
     DocsBrowseRequest,
     OrgKnowledgeConfigPayload,
+    SearchRequest,
     WatchFolderControlRequest,
     WatchFolderCreateRequest,
     WatchFolderListResponse,
@@ -74,6 +76,7 @@ from api.system_health import ComponentHealth, KnownProbes, register_health_prob
 from api.user_management.dependencies import get_db_session
 from auth_middleware import check_admin_permission, get_auth_middleware, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.file_types_contract import TEXT_CATEGORIES
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import require_principal_id
 from autobot_shared.redis_utils import decode_redis_value
@@ -81,11 +84,13 @@ from autobot_shared.secret_redaction import redact_content
 from autobot_shared.ssot_constants import SecurityConstants
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from exceptions import InternalError
+from file_type_registry import file_types
 from knowledge.entry_access import contradictory_access, default_visibility, entry_write_scope, with_owner
 from knowledge.fact_aggregate import fact_rows
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
-from knowledge.kb_ingest_result import ingest_in_kb, ingest_whole_in_kb, partial_note
+from knowledge.kb_ingest_result import ingest_upload, ingest_whole_in_kb, partial_note, stored_or_refused
+from knowledge.organization_write import CROSS_ORG_KB_ROLES, require_writable_organization
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.schemas.documents import (
     DocsBrowseResponse,
@@ -127,6 +132,7 @@ from knowledge.schemas.stats import (
     KnowledgeMainCategoriesResponse,
     KnowledgeStatsBasic,
 )
+from knowledge.search_filters import filter_for_caller
 from knowledge.upload_limit import MAX_FILE_SIZE_BYTES, MAX_FILE_SIZE_MB, reject_oversize_file, reject_oversize_request
 from knowledge.upload_pages import clean_upload_text
 from knowledge.upload_rejections import (
@@ -146,13 +152,12 @@ from services.kb_wipe_request import request_kb_wipe
 from services.knowledge.stats_service import fetch_kb_core_stats  # Issue #11554 canonical stats
 from utils.kb_validation import KB_READ_ERRORS, raise_kb_unavailable
 from utils.path_validation import contains_path_traversal
+from utils.text_decoding import sanitize_html_content as _sanitize_html_content
 
 # =============================================================================
 # Issue #549: Pydantic Models for Knowledge Ingestion Endpoints
 # =============================================================================
 
-
-ALLOWED_EXTENSIONS = {".txt", ".md", ".pdf", ".docx", ".json", ".csv", ".html"} | OFFICE_EXTENSIONS  # #16775
 
 # Import RAG Agent for enhanced search capabilities
 try:
@@ -638,18 +643,8 @@ async def add_text_to_knowledge(
         board_id,
     ) = _extract_add_text_fields(request)
 
-    # GH#8598: block sub-company agents from writing to parent-company KB
-    if organization_id:
-        from llc.kb.write_guard import CROSS_ORG_KB_ROLES, assert_not_writing_to_ancestor_kb
-        from user_management.database import get_async_session_factory
-
-        _requester = get_auth_middleware().get_user_from_request(req)
-        _requester_role = (_requester or {}).get("role", "")
-        if _requester_role not in CROSS_ORG_KB_ROLES:  # #12786: the guard's own set, not a third copy
-            _requester_org_id = (_requester or {}).get("org_id")
-            _session_factory = get_async_session_factory()
-            async with _session_factory() as _session:
-                await assert_not_writing_to_ancestor_kb(_requester_org_id, organization_id, _session)
+    if organization_id:  # GH#8598, #24050
+        await require_writable_organization(get_auth_middleware().get_user_from_request(req), organization_id)
 
     metadata = _build_ownership_metadata(
         title,
@@ -694,159 +689,33 @@ async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict,
     user = user or get_auth_middleware().get_user_from_request(req)
     owned = with_owner(metadata, user)
     with entry_write_scope(owned, user):
-        fact_id = await _store_fact_in_kb(kb, content, owned)
+        fact_id, refused = await stored_or_refused(_store_fact_in_kb(kb, content, owned))
     audit_record(
         user_id=require_principal_id(user),
         action=AuditAction.KNOWLEDGE_ADD,
         resource_type="knowledge_doc",
         resource_id=fact_id,
         ip_address=req.client.host if req and req.client else "unknown",
-        session_id=None,
-        outcome="success",
+        outcome="partial" if refused else "success",
     )
+    if refused:
+        raise refused
     return fact_id
-
-
-def _fallback_html_strip(html_content: str) -> tuple:
-    """
-    Fallback HTML stripping using HTMLParser when _HtmlTextExtractor fails.
-
-    Uses the same _in_script/_in_style suppression pattern as
-    _HtmlTextExtractor so script/style content never leaks into output.
-    Avoids bare ``<[^>]+>`` regex (CodeQL py/bad-tag-filter).
-
-    Issue #3214.
-
-    Args:
-        html_content: Raw HTML content
-
-    Returns:
-        Tuple of (plain_text, empty_title)
-    """
-    import re
-    from html import unescape
-    from html.parser import HTMLParser
-
-    class _TagStripper(HTMLParser):
-        def __init__(self):
-            super().__init__()
-            self._parts: list[str] = []
-            self._in_script = False
-            self._in_style = False
-
-        def handle_starttag(self, tag, attrs):
-            tag_lower = tag.lower()
-            if tag_lower == "script":
-                self._in_script = True
-            elif tag_lower == "style":
-                self._in_style = True
-
-        def handle_endtag(self, tag):
-            tag_lower = tag.lower()
-            if tag_lower == "script":
-                self._in_script = False
-            elif tag_lower == "style":
-                self._in_style = False
-
-        def handle_data(self, data: str):
-            if not self._in_script and not self._in_style:
-                self._parts.append(data)
-
-        def get_text(self) -> str:
-            return " ".join(self._parts)
-
-    stripper = _TagStripper()
-    stripper.feed(html_content)
-    text = unescape(stripper.get_text())
-    return re.sub(r"\s+", " ", text).strip(), ""
-
-
-class _HtmlTextExtractor:
-    """
-    HTML parser that extracts text content and title.
-
-    Skips script and style tag content for safe text extraction.
-    Issue #620.
-    """
-
-    def __init__(self):
-        from html.parser import HTMLParser
-
-        self._parser = HTMLParser()
-        self._parser.handle_starttag = self._handle_starttag
-        self._parser.handle_endtag = self._handle_endtag
-        self._parser.handle_data = self._handle_data
-        self.text_parts = []
-        self.title = ""
-        self._in_script = False
-        self._in_style = False
-        self._in_title = False
-
-    def _handle_starttag(self, tag, attrs):
-        tag_lower = tag.lower()
-        if tag_lower == "script":
-            self._in_script = True
-        elif tag_lower == "style":
-            self._in_style = True
-        elif tag_lower == "title":
-            self._in_title = True
-
-    def _handle_endtag(self, tag):
-        tag_lower = tag.lower()
-        if tag_lower == "script":
-            self._in_script = False
-        elif tag_lower == "style":
-            self._in_style = False
-        elif tag_lower == "title":
-            self._in_title = False
-
-    def _handle_data(self, data):
-        if self._in_title:
-            self.title = data.strip()
-        elif not self._in_script and not self._in_style:
-            text = data.strip()
-            if text:
-                self.text_parts.append(text)
-
-    def feed(self, html_content: str):
-        """Feed HTML content to the parser. Issue #620."""
-        self._parser.feed(html_content)
-
-
-def _sanitize_html_content(html_content: str) -> tuple:
-    """
-    Safely extract text and title from HTML content.
-
-    Uses html.parser for safe HTML processing instead of regex.
-    Issue #549 Code Review: Security fix.
-
-    Args:
-        html_content: Raw HTML content
-
-    Returns:
-        Tuple of (plain_text, extracted_title)
-    """
-    extractor = _HtmlTextExtractor()
-    try:
-        extractor.feed(html_content)
-    except Exception:
-        return _fallback_html_strip(html_content)
-
-    plain_text = " ".join(extractor.text_parts)
-    return plain_text, extractor.title
 
 
 def require_safe_kb_name(filename: str) -> None:
     """The one KB upload-name gate: the canonical policy, with the KB's own stable rejection codes (#19088)."""
     import os
 
-    if is_safe_file(filename, ALLOWED_EXTENSIONS):
+    accepted = file_types.upload_extensions()  # #23845: what the file type registry reads now
+    if is_safe_file(filename, accepted):
         return
-    if os.path.splitext(filename.lower())[1] not in ALLOWED_EXTENSIONS:
-        allowed = sorted(ALLOWED_EXTENSIONS)
+    extension = os.path.splitext(filename.lower())[1]
+    if extension not in accepted:
+        allowed = sorted(accepted)
         raise UploadRejection(
             UploadRejectionCode.UNSUPPORTED_TYPE,
-            f"File type not allowed. Allowed: {', '.join(allowed)}",
+            f"{file_types.unavailable_reason(extension) or 'File type not allowed.'} Allowed: {', '.join(allowed)}",
             allowed=allowed,
         )
     raise UploadRejection(UploadRejectionCode.INVALID_FILENAME, "Invalid filename")
@@ -1064,10 +933,10 @@ def _extract_docx_document(filename: str, file_content: bytes) -> "ExtractedDocu
     Raises:
         HTTPException: If python-docx library is missing or parsing fails
     """
-    from media.document.extraction import DocumentDependencyError, DocumentExtractionError, extract_docx
+    from media.document.extraction import DocumentDependencyError, DocumentExtractionError
 
     try:
-        return extract_docx(file_content)
+        return file_types.require_named("docx").read(file_content, filename)
     except DocumentDependencyError as e:
         logger.error("DOCX support unavailable for %s: %s", filename, e)
         raise UploadRejection(
@@ -1098,18 +967,20 @@ def _extract_file_content(filename: str, file_content: bytes) -> "tuple[str, Ext
 
     ext = verified_upload_extension(filename, file_content)  # #16773: the bytes outrank the name
 
-    if ext in OFFICE_EXTENSIONS:
+    category = upload_type(ext).category  # refused here when the type may not be read (#23845)
+
+    if category not in TEXT_CATEGORIES and ext not in {".pdf", ".docx"}:  # no page or table structure
         return extract_office_upload(filename, file_content, ext), None
 
-    if ext in {".txt", ".md", ".csv"}:
+    if category == "text":
         return file_content.decode("utf-8", errors="replace"), None
 
-    if ext == ".html":
+    if category == "markup":
         html_text = file_content.decode("utf-8", errors="replace")
         content, _ = _sanitize_html_content(html_text)
         return content, None
 
-    if ext == ".json":
+    if category == "data":
         try:
             data = json.loads(file_content.decode("utf-8"))
             return json.dumps(data, indent=2), None
@@ -1124,13 +995,16 @@ def _extract_file_content(filename: str, file_content: bytes) -> "tuple[str, Ext
         # see page_provenance_metadata, which derives its offsets from the same
         # pure render of the same pages, so they always index this exact string.
         from media.document.extraction import render_plain
+        from media.document.ingest_text import with_tables_on_pages
 
-        plain_text, _spans = render_plain(extracted.pages)
-        return plain_text, extracted
+        plain_text, _spans = render_plain(with_tables_on_pages(extracted).pages)
+        return plain_text, extracted  # as read: the table text must not count as a page's own (#13884)
 
     if ext == ".docx":
+        from media.document.ingest_text import render_text_and_tables
+
         extracted = _extract_docx_document(filename, file_content)
-        return extracted.text, extracted
+        return render_text_and_tables(extracted), extracted
 
     # Default: treat as text
     return file_content.decode("utf-8", errors="replace"), None
@@ -1142,15 +1016,10 @@ def _has_usable_content(content: str, extracted: "ExtractedDocument | None") -> 
     A page-number/Bates stamp on every page of a scan passes ``content.strip()``
     — every page technically "has text". For pdf/docx, consult the structured
     extraction's ratio + per-page character floor instead of the flattened
-    string; other formats (no structure available) keep the plain check. Kept
-    to ``has_usable_text_layer`` rather than ``has_usable_content``: this
-    endpoint only ever stores the flattened text, so a table-only DOCX is
-    correctly rejected here even though its data is real — there is nowhere
-    for that data to go through this path.
+    string; other formats (no structure available) keep the plain check. Tables
+    count too: the stored text carries them (#15370).
     """
-    if extracted is not None:
-        return extracted.has_usable_text_layer
-    return bool(content.strip())
+    return bool(content.strip()) and (extracted is None or extracted.has_usable_content)
 
 
 def _parse_upload_tags(tags_str) -> list:
@@ -1198,6 +1067,7 @@ async def upload_file_to_knowledge(
         raise UploadRejection(UploadRejectionCode.FILE_REQUIRED, "File is required")
 
     filename = getattr(file, "filename", None) or ""
+    await file_types.refresh()
     require_safe_kb_name(filename)  # #19088: name and type gate BEFORE the body is read
     reject_oversize_file(getattr(file, "size", None))
     file_content = await file.read()
@@ -1211,11 +1081,12 @@ async def upload_file_to_knowledge(
 
 
 async def ingest_uploaded_document(
-    kb_to_use, req: Request, filename: str, file_content: bytes, title: str, category: str, tags: list
+    kb_to_use, req, filename: str, file_content: bytes, title: str, category: str, tags: list, user=None, whole=False
 ) -> UploadFileResponse:
-    """Extract, clean and store a document whose bytes have passed the size gate of the way they arrived."""
+    """Extract, clean and store a document whose bytes have passed the size gate; *whole* as in ``ingest_upload``."""
+    await file_types.refresh()
     content, extracted_doc = await extract_within_deadline(_extract_file_content, filename, file_content)
-    if not _has_usable_content(content, extracted_doc):
+    if not await asyncio.to_thread(_has_usable_content, content, extracted_doc):
         # #13884: "could not read it" isn't "it is empty". A scanned PDF parses fine and yields nothing,
         # and a generic message left the user no way to tell that OCR, not another file, is what's needed.
         raise _no_text_rejection(extracted_doc)
@@ -1223,7 +1094,8 @@ async def ingest_uploaded_document(
     # Issue #5064: sanitize against prompt injection; #13708: also the redact_content chokepoint,
     # since this endpoint's own extraction path skips content_extraction.py's redacted wrappers.
     # Cleaned page by page for a paginated document, so page_spans index the text that is finally stored (#18407).
-    content, page_metadata = clean_upload_text(
+    content, page_metadata = await asyncio.to_thread(
+        clean_upload_text,
         content,
         extracted_doc,
         lambda text: redact_content(_sanitize_document(text, source="file_upload").sanitized_text),
@@ -1241,20 +1113,19 @@ async def ingest_uploaded_document(
     }
     fact_metadata.update(page_metadata)
 
-    ingested = await ingest_in_kb(kb_to_use, content, fact_metadata)
+    ingested, refused = await ingest_upload(kb_to_use, content, fact_metadata, whole)
     fact_id = ingested["fact_id"]
-
-    _user = get_auth_middleware().get_user_from_request(req)
+    user = user or get_auth_middleware().get_user_from_request(req)
     audit_record(
-        user_id=str((_user or {}).get("user_id", "unknown")),
+        user_id=str((user or {}).get("user_id", "unknown")),
         action=AuditAction.KNOWLEDGE_ADD,
         resource_type="knowledge_doc",
         resource_id=fact_id,
         ip_address=req.client.host if req and req.client else "unknown",
-        session_id=None,
-        outcome="success",
+        outcome="partial" if ingested["status"] == "partial" else "success",
     )
-
+    if refused:
+        raise refused
     word_count = len(content.split())
     return UploadFileResponse(
         success=True,
@@ -1407,8 +1278,6 @@ async def upload_audio_file(
         whisper_model: Whisper model size (default: the pinned pipeline size).
         language:      ISO-639-1 language hint (optional).
     """
-    import os as _os
-
     kb_to_use = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb_to_use is None:
         # Issue #5407: KB instance not initialized - emit counter before 500.
@@ -1424,11 +1293,10 @@ async def upload_audio_file(
         raise HTTPException(status_code=400, detail="Audio file is required")
 
     filename = require_safe_upload(getattr(file, "filename", None), _AUDIO_ALLOWED_EXTS)  # #19088: before the read
-    ext = _os.path.splitext(filename.lower())[1]
-
     file_bytes = await file.read()
     if len(file_bytes) > _AUDIO_MAX_BYTES:
         raise HTTPException(status_code=400, detail="Audio file exceeds 200 MB limit")
+    ext = await asyncio.to_thread(require_audio_content, file_bytes, filename)  # #17993: content, not only name
 
     title = form.get("title", "") or filename
     category = form.get("category", "audio")
@@ -1857,6 +1725,7 @@ async def search_man_pages(
     req: Request = None,
     query: str = None,
     limit: int = QueryDefaults.DEFAULT_SEARCH_LIMIT,
+    current_user: dict = Depends(get_current_user),
 ):
     """Search specifically for man pages in knowledge base
 
@@ -1883,11 +1752,8 @@ async def search_man_pages(
         results = await kb_to_use.search(query=query, similarity_top_k=limit)
 
     # Filter for man pages only
-    man_page_results = []
-    for result in results:
-        metadata = result.get("metadata", {})
-        if metadata.get("type") in MANUAL_PAGE_TYPES:  # Issue #326
-            man_page_results.append(result)
+    man_page_results = [r for r in results if r.get("metadata", {}).get("type") in MANUAL_PAGE_TYPES]  # Issue #326
+    man_page_results = await filter_for_caller(man_page_results, kb_to_use, current_user)  # #16654
 
     return {
         "results": man_page_results,
@@ -1944,18 +1810,18 @@ async def add_document_to_knowledge(
     error_code_prefix="KNOWLEDGE",
 )
 async def query_knowledge(
+    request: SearchRequest,
+    req: Request,
     admin_check: bool = Depends(check_admin_permission),
-    request: dict = None,
-    req: Request = None,
+    current_user: dict = Depends(get_current_user),
 ):
     """Legacy endpoint - redirects to search (now in knowledge_search.py)
 
     Issue #744: Requires admin authentication.
     """
-    # Import search function from knowledge_search module
-    from api.knowledge_search import search_knowledge
+    from api.knowledge_search import search as search_knowledge
 
-    return await search_knowledge(request, req)
+    return await search_knowledge(request, req, current_user)
 
 
 # NOTE: _enhance_search_with_rag helper moved to knowledge_search.py (Issue #209)
@@ -2776,7 +2642,6 @@ def _resolve_target_org_id(current_user: dict, override_org_id: str | None) -> s
     """
     if override_org_id:
         from autobot_shared.auth.permissions import is_admin_role  # noqa: PLC0415
-        from llc.kb.write_guard import CROSS_ORG_KB_ROLES  # noqa: PLC0415
 
         role = (current_user or {}).get("role", "")
         # #12786: the same two sets this file already depends on, unioned

@@ -36,6 +36,7 @@ from autobot_shared.egress_allowlist import register_internal_origin_provider
 from autobot_shared.env_utils import env_int_clamped, env_str
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.plugin_attribution import registering_for_host
 
 logger = get_logger(__name__)
 
@@ -105,7 +106,8 @@ async def checked_url(path: str) -> str:
     """The full URL for *path*, once transport security and the egress policy allow it."""
     base = api_base_url()
     normalised_base_url(base)
-    register_internal_origin_provider(_configured_origin)
+    with registering_for_host():  # the base's origin, whichever code asked first (#17459)
+        register_internal_origin_provider(_configured_origin)
     url = f"{base}{path}"
     await assert_egress_policy(url)
     return url

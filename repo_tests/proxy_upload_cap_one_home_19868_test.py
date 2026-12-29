@@ -56,10 +56,11 @@ def test_the_lookup_path_reaches_the_home_from_each_role(role: str) -> None:
     assert (repo_root() / _ANSIBLE / "roles" / role / "../../_shared/files/upload-cap.conf").resolve().is_file()
 
 
-@pytest.mark.parametrize("template", _TEMPLATES)
-def test_each_fleet_upload_location_reads_the_home(template: str) -> None:
+# The frontend proxies the user backend at /api/ and at /api/packages/ (#18015), so it reads the home twice.
+@pytest.mark.parametrize("template, locations", list(zip(_TEMPLATES, (2, 1))))
+def test_each_fleet_upload_location_reads_the_home(template: str, locations: int) -> None:
     text = _read(template)
-    assert text.count(_LOOKUP) == 1
+    assert text.count(_LOOKUP) == locations
     assert not _location_cap_lines(template)
 
 

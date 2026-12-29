@@ -178,6 +178,13 @@ status pill `bg-autobot-pill-bad-bg` with `text-autobot-pill-bad-fg`; on the con
 `card` (it paints its own background in High Contrast), takes the tint `bg-autobot-error-bg` instead. A theme
 with its own surfaces must set `--alert-text`.
 
+The status green, amber and blue are the same case (as little as 1.9:1 on a light card), and `ds-status-colour-text`
+(`rules/ds_status_colour_text.mjs`, #24016) refuses them. Good, warning and info words are `text-autobot-success`,
+`text-autobot-warning` and `text-autobot-info`, or `var(--ok-fg)`, `var(--warn-fg)` and `var(--info-fg)`; in the kit
+`--aui-color-success-text` and its kind. They read on every surface and on a tint of their own colour of up to 20 %.
+On a ground that is dark in every theme they don't: use a colour made for it, such as `--slm-bar-ok` or
+`--terminal-log-ok`.
+
 Two more checks came from the code analysis panels. `ds-fixed-dark-surface` (`rules/ds_fixed_dark_surface.mjs`,
 #24014) refuses a background in one of the old dark theme's slate colours: it stays dark in the light themes while
 the text on it follows the theme. Use `var(--bg-card)`, and `var(--bg-tertiary)` for a second level. Good, warning
@@ -189,6 +196,9 @@ or styling the class itself.
 A token redefined inside a component's `<style>` is not on this list on purpose: #17567 measured
 it and found zero (the component-local custom properties are aliases assigned *from* tokens, the
 pattern the system is for).
+
+`--text-on-primary` is for text on a filled button. `ds-button-text-on-surface` refuses it in a rule that paints a
+surface of the theme behind it (#24096); it doesn't see a surface that another rule paints.
 
 Each ratchet freezes the measured population in a baseline module and fails only on growth, with
 a message that names the token to use. Baselines move one way: when a count falls, lower its
@@ -221,11 +231,40 @@ table exists in both files; none is invented. Token meanings: [REFINED_TOKEN_MAP
 (`repo_tests/_raw_palette_detect.py`, `<style>` blocks excluded, opacity suffix `/NN` folded into its step):
 
 ```python
+# python -I <this file>, from the repository root, with the python-suite venv's interpreter
+import sys
+from collections import Counter
 from pathlib import Path
-from repo_tests._raw_palette_detect import scan_tree
-c = scan_tree(Path("autobot-slm-frontend/src"))   # run with the python-suite venv's interpreter: python -I
-sum(c.values())  # 5300 occurrences, 195 distinct classes, 103 of 113 .vue files, 105 family-step pairs
+
+sys.path.insert(0, ".")  # -I leaves the current folder out, and repo_tests is imported from it
+from repo_tests._raw_palette_detect import RAW_PALETTE_CLASS, scan_tree
+
+app = Path("autobot-slm-frontend/src")
+classes = scan_tree(app)
+steps: dict[str, Counter] = {}
+for name, count in classes.items():
+    role, family, step = name.split("/")[0].rsplit("-", 2)
+    steps.setdefault(f"{family}-{step}", Counter())[role] += count
+for step, roles in sorted(steps.items(), key=lambda row: (row[0].rsplit("-", 1)[0], int(row[0].rsplit("-", 1)[1]))):
+    print(f"| `{step}` | {sum(roles.values())} |", "; ".join(f"{role} ({n})" for role, n in roles.most_common()))
+files = [f for f in app.rglob("*.vue") if RAW_PALETTE_CLASS.search(f.read_text(encoding="utf-8"))]
+print(sum(classes.values()), "occurrences,", len(classes), "classes,", len(steps), "steps,", len(files), "files at most")
 ```
+
+At `250ddc4554` that was 5300 occurrences, 195 distinct classes, 105 family-step pairs, in 103 of 113 `.vue` files.
+The file count reads whole files, `<style>` blocks included, so it can be a little higher than the files behind the
+table.
+
+The sweep has since brought the SLM to 0, so the counts in the table are a record and are not taken again. Its
+utilities stay in use for what is left, which is in the main frontend. To rebuild the list of what is left, and to
+extend the table for it:
+
+1. Point `app` at `autobot-frontend/src` and run the snippet. It prints one line per step, with the count of each role.
+2. For each line, look up the step and the role in the table. The utility there replaces the class.
+3. A step or role that the table lacks gets a row, or a place in its row, with the count 0 and the utility that its
+   neighbours in the same family have for that role. If no `--color-autobot-*` token fits, write **no token yet** with
+   the reason; do not invent a name.
+4. Check that every utility you add is declared in both theme files.
 
 Control: `RAW_PALETTE_CLASS.search("bg-gray-800")` matches, and `raw_palette_class_ratchet_14580_test.py`
 plants a class in a temporary SLM tree and sees it under the `slm:` key. The ratchet in
@@ -244,6 +283,12 @@ Judgement calls, stated once:
 - Status hues fold onto the four semantic variants: `red` is error, `green` and `emerald` success, `amber`,
   `yellow` and `orange` warning, `blue` and `cyan` info. `orange` has no variant of its own; folding it into
   warning is a decision the sweep PR should confirm.
+- A filled background and the text on it are chosen together. `bg-yellow-500 text-yellow-800` would become
+  `bg-autobot-warning text-autobot-warning`, one colour on itself, and vanish. On a filled status background use the
+  token made for text on it: `bg-autobot-warning text-(--text-on-warning)` and `bg-autobot-success
+  text-(--text-on-success)`. Error and info carry their text on the darker solid shade only:
+  `bg-autobot-error-solid text-(--text-on-error)` and `bg-autobot-info-solid text-(--text-on-info)`.
+  `text-autobot-<status>` belongs on `bg-autobot-<status>-bg`, or on a surface.
 - Contrast is not verified by this table. A step 700/800 text becomes the one `text-autobot-<status>` colour, so each
   sweep batch carries the screenshot pair #17566 asks for.
 - **no token yet** means no existing `--color-autobot-*` fits the role. It is a gap to decide, never a licence to keep the
@@ -359,7 +404,7 @@ Judgement calls, stated once:
 
 Totals: 105 rows; 14 rows have no token for any of their roles (every `pink` and `purple` step, plus the
 dark status fills `amber-900` and `red-900`); 6 more have no token for one role (the solid mid-grey fills
-`gray-400` to `gray-700`, and the dark fills of `blue-900` and `red-800`). Rebuild the table with the snippet above when the baseline moves.
+`gray-400` to `gray-700`, and the dark fills of `blue-900` and `red-800`). How to rebuild it is described above the table.
 
 ## SLM token vocabulary (#17566)
 
@@ -387,7 +432,8 @@ other name that exists only in the SLM, and on a name here that no longer exists
 
 | Name | Why it is not shared |
 |---|---|
-| `--slm-bar`, `--slm-bar-fg`, `--slm-bar-muted`, `--slm-bar-hover`, `--slm-bar-line`, `--slm-bar-on`, `--slm-bar-alert` | The SLM control plane always wears a dark identity bar in every theme so it is told apart from the user frontend. The user frontend has no such surface, so there is nothing to share. Read by `Sidebar.vue` and the language picker. `--slm-bar-alert` is the colour of error words on that bar, where the themes' error colour cannot be read. |
+| `--slm-bar`, `--slm-bar-fg`, `--slm-bar-muted`, `--slm-bar-hover`, `--slm-bar-line`, `--slm-bar-on`, `--slm-bar-alert`, `--slm-bar-ok`, `--slm-bar-warn` | The SLM control plane always wears a dark identity bar in every theme so it is told apart from the user frontend. The user frontend has no such surface, so there is nothing to share. Read by `Sidebar.vue` and the language picker. The last three are the colours of error, good and warning words on that bar, where the themes' own cannot be read. |
+| `--terminal-log-task`, `--terminal-log-ok`, `--terminal-log-warn` | The words of the setup wizard's provision log, which is dark in every theme. The user frontend has no such log. |
 | `--slm-stripe`, `--slm-badge-bg`, `--slm-badge-fg` | The same identity: stripe and badge accents of that bar. Declared per scheme and not yet read by a component; kept, not deleted, because the SLM identity bar that applies them is deferred to Refined UI step 5f. |
 | `--color-white`, `--color-black` | Tailwind's own theme variables, restated so the scheme has them when the build tree-shakes the theme. Framework names, not tokens. |
 

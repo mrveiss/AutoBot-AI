@@ -1,0 +1,40 @@
+{
+  "name": "file-reader-office",
+  "version": "1.0.0",
+  "display_name": "Legacy Word, spreadsheets, presentations and OpenDocument",
+  "description": "Reads legacy Word, spreadsheets, presentations and OpenDocument.",
+  "author": "mrveiss",
+  "level": "plugin",
+  "extends": "base",
+  "base_version": "1.0",
+  "provides": {
+    "knowledge.file_type": {
+      "target": "file_readers.office.reader:FILE_TYPES",
+      "contract": "1.0",
+      "holds": {
+        "doc": [
+          ".doc"
+        ],
+        "xlsx": [
+          ".xlsx"
+        ],
+        "pptx": [
+          ".pptx",
+          ".ppt"
+        ],
+        "odt": [
+          ".odt"
+        ],
+        "ods": [
+          ".ods"
+        ],
+        "odp": [
+          ".odp"
+        ],
+        "odg": [
+          ".odg"
+        ]
+      }
+    }
+  }
+}

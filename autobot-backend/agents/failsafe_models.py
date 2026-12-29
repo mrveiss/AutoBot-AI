@@ -8,8 +8,11 @@ import os
 
 from autobot_shared.agent_model_tiers import AGENT_TIERS, TIER_MODELS
 from autobot_shared.local_models import is_local_model
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import AgentConfigurationError
 from llm_shared.types import LLMType
+
+logger = get_logger(__name__)
 
 
 def failsafe_answer(response) -> str:
@@ -34,8 +37,23 @@ def failsafe_provider(model: str, configured: str) -> str:
 
 
 def failsafe_call(model: str, configured: str) -> dict:
-    """The ``llm.chat`` arguments of one failsafe attempt."""
-    return {"provider_name": failsafe_provider(model, configured), "model_name": model, "llm_type": LLMType.TASK}
+    """The ``llm.chat`` arguments of one failsafe attempt.
+
+    A configured provider that cannot be had is not named: the failsafe exists to get an answer when
+    configuration has gone wrong, so it lets the default selection take the request (#23844). A held one (its
+    package is not running) stays named and is refused: nothing else may take its prompts.
+    """
+    from llm_shared import get_provider_registry
+    from services.llm_default_route import OLLAMA_ONLY
+
+    provider = failsafe_provider(model, configured)
+    if provider != OLLAMA_ONLY:
+        registry = get_provider_registry()
+        why = registry.refusal_for(provider)
+        if why and not registry.held_reason(registry.current_name(provider)):
+            logger.warning("Failsafe asks without naming a provider. %s", why)
+            provider = None
+    return {"provider_name": provider, "model_name": model, "llm_type": LLMType.TASK}
 
 
 def failsafe_primary_model() -> str:

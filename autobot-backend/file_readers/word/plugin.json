@@ -1,0 +1,21 @@
+{
+  "name": "file-reader-word",
+  "version": "1.0.0",
+  "display_name": "Word documents",
+  "description": "Reads Word documents.",
+  "author": "mrveiss",
+  "level": "plugin",
+  "extends": "base",
+  "base_version": "1.0",
+  "provides": {
+    "knowledge.file_type": {
+      "target": "file_readers.word.reader:FILE_TYPES",
+      "contract": "1.0",
+      "holds": {
+        "docx": [
+          ".docx"
+        ]
+      }
+    }
+  }
+}

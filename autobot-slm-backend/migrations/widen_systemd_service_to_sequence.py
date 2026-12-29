@@ -15,7 +15,7 @@ refreshes it to whatever the manifest-derived registry declares.
 
 import logging
 
-from migrations.utils import get_connection, get_table_columns, table_exists
+from migrations.utils import defer, get_connection, get_table_columns, table_exists
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,7 @@ def migrate(db_url: str) -> None:
     cursor = conn.cursor()
 
     if not table_exists(cursor, "roles"):
+        defer("roles")  # not done: the runner tries it again (#14654)
         logger.info("roles table does not exist yet -- nothing to widen.")
         conn.close()
         return

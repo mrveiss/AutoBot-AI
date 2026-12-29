@@ -43,15 +43,14 @@ disagreement about what the system accepts.
 from __future__ import annotations
 
 import ast
-import subprocess  # nosec B404  # fixed argv, no shell, no caller input
 from pathlib import Path
 
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
-from autobot_shared.paths import scrubbed_git_env
 from autobot_shared.ssot_constants import SecurityConstants
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import tracked_paths_if_any
 
 REPO_ROOT = repo_root()
 
@@ -125,10 +124,7 @@ def _tracked_python_files(root: Path = REPO_ROOT) -> list[Path]:
     directory by ``reach_declarations_test``; without that, nothing can prove
     the floor fires (#15826).
     """
-    result = subprocess.run(  # nosec B603 B607
-        ["git", "ls-files", "*.py"], cwd=root, capture_output=True, text=True, check=False, env=scrubbed_git_env()
-    )
-    return [root / line for line in result.stdout.splitlines() if line]
+    return [root / relative for relative in tracked_paths_if_any(root, "*.py")]
 
 
 def _swept_python_files(root: Path = REPO_ROOT) -> list[Path]:

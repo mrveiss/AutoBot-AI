@@ -84,9 +84,9 @@ def _calculate_performance_score(dashboard: Metadata) -> float:
             scores.append(gpu_score)
 
         # NPU performance score
-        if dashboard.get("npu"):
-            npu = dashboard["npu"]
-            npu_score = min(100, npu.get("acceleration_ratio", 0) * 20)  # Target 5x = 100%
+        npu_ratio = (dashboard.get("npu") or {}).get("acceleration_ratio")
+        if npu_ratio is not None:  # nobody measured it: no part of the score (#24111)
+            npu_score = min(100, npu_ratio * 20)  # Target 5x = 100%
             scores.append(npu_score)
 
         # System performance score
@@ -148,8 +148,9 @@ def _analyze_resource_utilization(dashboard: Metadata) -> Dict[str, float]:
         if dashboard.get("gpu"):
             utilization["gpu"] = dashboard["gpu"].get("utilization_percent", 0)
 
-        if dashboard.get("npu"):
-            utilization["npu"] = dashboard["npu"].get("utilization_percent", 0)
+        npu_utilization = (dashboard.get("npu") or {}).get("utilization_percent")
+        if npu_utilization is not None:
+            utilization["npu"] = npu_utilization
 
         if dashboard.get("system"):
             utilization["cpu"] = dashboard["system"].get("cpu_usage_percent", 0)

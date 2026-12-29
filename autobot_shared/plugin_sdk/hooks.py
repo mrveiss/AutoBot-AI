@@ -24,6 +24,7 @@ from typing import Any, Awaitable, Callable, Dict, List
 from autobot_shared.plugin_attribution import resolve_owner, scope_for
 
 from .base import PluginRegistry, PluginStatus
+from .capabilities import CapabilityChecker, PluginCapability
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,7 @@ class Hook(str, Enum):
     # System lifecycle hooks
     ON_STARTUP = "on_startup"
     ON_SHUTDOWN = "on_shutdown"
-    ON_CONFIG_CHANGE = "on_config_change"
+    ON_CONFIG_CHANGE = "on_config_change"  # not fired: nothing calls it
 
     # Agent execution hooks
     ON_AGENT_EXECUTE = "on_agent_execute"
@@ -44,21 +45,21 @@ class Hook(str, Enum):
     # Tool execution hooks
     ON_TOOL_CALL = "on_tool_call"
     ON_TOOL_COMPLETE = "on_tool_complete"
-    ON_TOOL_ERROR = "on_tool_error"
+    ON_TOOL_ERROR = "on_tool_error"  # not fired: nothing calls it
 
     # Chat hooks
     ON_MESSAGE_RECEIVED = "on_message_received"
-    ON_MESSAGE_SENT = "on_message_sent"
+    ON_MESSAGE_SENT = "on_message_sent"  # not fired: nothing calls it
 
     # Knowledge base hooks (Issue #3278)
     ON_KB_SEARCH = "on_kb_search"
-    ON_KB_DOCUMENT_ADDED = "on_kb_document_added"
-    ON_KB_DOCUMENT_REMOVED = "on_kb_document_removed"
+    ON_KB_DOCUMENT_ADDED = "on_kb_document_added"  # not fired: nothing calls it
+    ON_KB_DOCUMENT_REMOVED = "on_kb_document_removed"  # not fired: nothing calls it
 
     # Workflow hooks (Issue #3278)
-    ON_WORKFLOW_START = "on_workflow_start"
-    ON_WORKFLOW_COMPLETE = "on_workflow_complete"
-    ON_WORKFLOW_ERROR = "on_workflow_error"
+    ON_WORKFLOW_START = "on_workflow_start"  # not fired: nothing calls it
+    ON_WORKFLOW_COMPLETE = "on_workflow_complete"  # not fired: nothing calls it
+    ON_WORKFLOW_ERROR = "on_workflow_error"  # not fired: nothing calls it
 
     # Custom hooks (plugins can define their own)
     CUSTOM = "custom"
@@ -178,6 +179,37 @@ HOOK_REGISTRY: Dict[str, HookSignature] = {
 }
 
 
+#: What a package needs to receive a hook, by what the hook carries (#17459); None carries nothing of ours.
+HOOK_CAPABILITIES: Dict[str, PluginCapability | None] = {
+    Hook.ON_STARTUP.value: None,
+    Hook.ON_SHUTDOWN.value: None,
+    Hook.CUSTOM.value: None,  # the caller of a custom hook chooses what it passes
+    Hook.ON_CONFIG_CHANGE.value: PluginCapability.SYSTEM_ENV,
+    Hook.ON_AGENT_EXECUTE.value: PluginCapability.AGENT_READ,
+    Hook.ON_AGENT_COMPLETE.value: PluginCapability.AGENT_READ,
+    Hook.ON_AGENT_ERROR.value: PluginCapability.AGENT_READ,
+    Hook.ON_TOOL_CALL.value: PluginCapability.AGENT_READ,
+    Hook.ON_TOOL_COMPLETE.value: PluginCapability.AGENT_READ,
+    Hook.ON_TOOL_ERROR.value: PluginCapability.AGENT_READ,
+    Hook.ON_MESSAGE_RECEIVED.value: PluginCapability.AGENT_READ,
+    Hook.ON_MESSAGE_SENT.value: PluginCapability.AGENT_READ,
+    Hook.ON_KB_SEARCH.value: PluginCapability.KB_READ,
+    Hook.ON_KB_DOCUMENT_ADDED.value: PluginCapability.KB_READ,
+    Hook.ON_KB_DOCUMENT_REMOVED.value: PluginCapability.KB_READ,
+    Hook.ON_WORKFLOW_START.value: PluginCapability.WORKFLOW_READ,
+    Hook.ON_WORKFLOW_COMPLETE.value: PluginCapability.WORKFLOW_READ,
+    Hook.ON_WORKFLOW_ERROR.value: PluginCapability.WORKFLOW_READ,
+}
+
+
+def _may_receive(plugin_name: str | None, hook_name: str) -> bool:
+    """A package receives a hook only when granted what the hook carries; the refusal is recorded."""
+    needed = HOOK_CAPABILITIES.get(hook_name)
+    if plugin_name is None or needed is None:
+        return True
+    return CapabilityChecker().permits(plugin_name, needed, f"hook {hook_name}")
+
+
 def validate_hook_names(hook_names: List[str], plugin_name: str = "unknown") -> None:
     """Emit a DeprecationWarning for any hook name not in HOOK_REGISTRY.
 
@@ -213,6 +245,16 @@ def is_plugin_active(plugin_name: str | None) -> bool:
     return plugin is None or plugin.status == PluginStatus.ENABLED
 
 
+def is_package_running(plugin_name: str) -> bool:
+    """For an entry recorded as a package's: whether that package is loaded and ENABLED (#23844).
+
+    Unlike :func:`is_plugin_active`, a name the plugin registry does not know is no: an entry that outlived its
+    package, because removing it failed, must not look active.
+    """
+    plugin = PluginRegistry().get_plugin(plugin_name)
+    return plugin is not None and plugin.status == PluginStatus.ENABLED
+
+
 ActivityRefresher = Callable[[], Awaitable[None]]
 _activity_refresher: ActivityRefresher | None = None
 
@@ -224,7 +266,8 @@ def set_activity_refresher(refresher: ActivityRefresher | None) -> None:
 
 
 async def refresh_plugin_activity() -> None:
-    """Run the host's refresher, if any; a failing refresher keeps current statuses (fail static)."""
+    """Run the host's refreshers: approvals, then statuses; a failing one keeps what is held (fail static)."""
+    await CapabilityChecker().refresh_all()
     if _activity_refresher is None:
         return
     try:
@@ -260,6 +303,8 @@ class HookRegistry:
     ) -> None:
         """
         Register a callback for a hook.
+
+        A callback on a hook marked "not fired" on :class:`Hook` never runs.
 
         Args:
             hook_name: Hook name (use Hook enum values)
@@ -350,7 +395,7 @@ class HookRegistry:
         for callback_info in self._hooks[hook_name]:
             callback = callback_info["callback"]
             plugin_name = callback_info["plugin_name"]
-            if not is_plugin_active(plugin_name):
+            if not is_plugin_active(plugin_name) or not _may_receive(plugin_name, hook_name):
                 continue
 
             try:
@@ -374,6 +419,15 @@ class HookRegistry:
 
         logger.debug("Called hook '%s' with %d callbacks", hook_name, len(results))
         return results
+
+    def subscriptions(self, plugin_name: str) -> List[tuple[str, Callable]]:
+        """``(hook name, callback)`` for everything *plugin_name* registered (#24017)."""
+        return [
+            (hook, entry["callback"])
+            for hook, entries in self._hooks.items()
+            for entry in entries
+            if entry["plugin_name"] == plugin_name
+        ]
 
     def get_hook_count(self, hook_name: str) -> int:
         """Get number of callbacks registered for a hook."""

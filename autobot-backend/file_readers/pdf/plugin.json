@@ -1,0 +1,21 @@
+{
+  "name": "file-reader-pdf",
+  "version": "1.0.0",
+  "display_name": "PDF documents",
+  "description": "Reads PDF documents.",
+  "author": "mrveiss",
+  "level": "plugin",
+  "extends": "base",
+  "base_version": "1.0",
+  "provides": {
+    "knowledge.file_type": {
+      "target": "file_readers.pdf.reader:FILE_TYPES",
+      "contract": "1.0",
+      "holds": {
+        "pdf": [
+          ".pdf"
+        ]
+      }
+    }
+  }
+}

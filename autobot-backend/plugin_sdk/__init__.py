@@ -23,7 +23,6 @@ from autobot_shared.plugin_sdk.base import (
 )
 from autobot_shared.plugin_sdk.capabilities import (
     CapabilityChecker,
-    CapabilityContext,
     CapabilityError,
     PluginCapability,
     TrustTier,
@@ -42,7 +41,6 @@ __all__ = [
     "validate_plugin_config",
     "PluginCapability",
     "CapabilityChecker",
-    "CapabilityContext",
     "CapabilityError",
     "TrustTier",
     "Hook",

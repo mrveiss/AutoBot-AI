@@ -195,5 +195,6 @@ async def test_the_backfill_runs_after_legacy_adoption():
     kb.redis.return_value = AsyncMock(get=AsyncMock(return_value="1"))  # #21957: the rebuild finds its marker current
     kb.adopt_legacy_facts = AsyncMock(side_effect=lambda: order.append("adopt"))
     kb.backfill_document_visibility = AsyncMock(side_effect=lambda: order.append("backfill"))
-    await _adopt_then_backfill(kb)
+    with patch("knowledge_factory.propose_key_removal", AsyncMock()):  # #24170: it walks the durable rows itself
+        await _adopt_then_backfill(kb)
     assert order == ["adopt", "backfill"]

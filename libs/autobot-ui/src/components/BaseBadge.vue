@@ -154,19 +154,19 @@ function onRemove(event: MouseEvent): void {
   background-color: var(--aui-color-surface-sunken);
   color: var(--aui-color-text-muted);
 }
-/* Only the subtle and outline tones draw a border: solid stays border-less, as it always was. */
-.aui-badge--subtle,
+/* Only the subtle and outline tones draw a border: solid stays border-less, as it always was.
+   A subtle badge is the design's status pill, so the theme says what border it has (#24116). */
 .aui-badge--outline {
   border: 1px solid transparent;
 }
 .aui-badge--subtle {
+  border: var(--aui-pill-border);
   background-color: color-mix(in srgb, var(--aui-badge-color) 15%, transparent);
   color: color-mix(in srgb, var(--aui-badge-color) 70%, var(--aui-color-text));
 }
 .aui-badge--subtle.aui-badge--neutral {
   background-color: var(--aui-color-surface-sunken);
   color: var(--aui-color-text);
-  border-color: var(--aui-color-border);
 }
 .aui-badge--outline {
   background-color: transparent;

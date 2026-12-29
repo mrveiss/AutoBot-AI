@@ -241,6 +241,7 @@ function submitComment() {
   color: var(--approval-accent);
   font-weight: var(--aui-font-weight-semibold);
 }
+.approval-denied .approval-header { color: var(--aui-color-error-text); }
 .approval-details { display: flex; flex-direction: column; gap: var(--aui-space-2); margin-block-end: var(--aui-space-3); }
 .approval-detail-item { display: flex; align-items: flex-start; gap: var(--aui-space-2); font-size: var(--aui-text-sm); }
 .detail-label { min-inline-size: 6rem; color: var(--aui-color-text-muted); font-weight: var(--aui-font-weight-medium); }

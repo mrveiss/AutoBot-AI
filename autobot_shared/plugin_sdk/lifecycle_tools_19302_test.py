@@ -53,9 +53,17 @@ def loaded(tmp_path, monkeypatch):
     (tmp_path / f"{name}.py").write_text(textwrap.dedent(_MODULE).format(tool=tool), encoding="utf-8")
     monkeypatch.syspath_prepend(str(tmp_path))
     manifest = PluginManifest(
-        name=name, version="1.0.0", display_name="Fx", description="fx", author="mrveiss", entry_point=name
+        name=name,
+        version="1.0.0",
+        display_name="Fx",
+        description="fx",
+        author="mrveiss",
+        entry_point=name,
+        capabilities=["agent:execute"],  # to run its tool (#17459)
     )
-    yield PluginLoader([]), manifest, tool
+    loader = PluginLoader([], trusted_roots=[tmp_path])
+    loader._manifest_dirs[name] = tmp_path
+    yield loader, manifest, tool
     get_tool_registry().unregister_plugin(name)
     PluginRegistry().unregister(name)
 

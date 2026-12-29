@@ -20,6 +20,7 @@ from __future__ import annotations
 import importlib.util
 import stat
 import sys
+import types
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -49,10 +50,14 @@ def _load_inventory_builder():
 
 
 def _load_playbook_executor():
-    services_pkg = MagicMock()
+    # A package with the real directory: a submodule not named below is imported from there, also when no earlier
+    # test has loaded it (#18187).
+    services_pkg = types.ModuleType("services")
+    services_pkg.__path__ = [str(_BACKEND_ROOT / "services")]
     stubs = {
         "services": services_pkg,
         "services.ansible_secrets": MagicMock(),
+        "services.database": MagicMock(),
         "services.inventory_builder": MagicMock(),
         "services.provision_progress": MagicMock(),
         "services.unit_names": MagicMock(),

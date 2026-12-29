@@ -52,6 +52,9 @@ export interface DiscoveredPlugin {
   manifest: PluginManifest
 }
 
+/** A package the host will not load or enable, and why (#23844). */
+export type RefusedPlugin = components['schemas']['RefusedPlugin']
+
 export interface CapabilityInfo {
   plugin_name: string
   trust_tier: 'official' | 'verified' | 'community' | 'unverified'
@@ -68,6 +71,7 @@ export type PluginAuditEntry = components['schemas']['CapabilityAuditEntry']
 export function usePlugins() {
   const plugins = ref<PluginInfo[]>([])
   const discovered = ref<PluginManifest[]>([])
+  const refused = ref<RefusedPlugin[]>([])
   const { isLoading: loading, wrap } = useLoadingState()
   const error = ref<string | null>(null)
 
@@ -92,12 +96,14 @@ export function usePlugins() {
     error.value = null
     try {
       const data = await wrap(() =>
-        ApiClient.get<{ discovered?: PluginManifest[] }>(`${getApiBase()}/plugins/discover`),
+        ApiClient.call('get', '/api/plugins/discover'),
       )
-      discovered.value = data.discovered ?? []
+      discovered.value = data.discovered as unknown as PluginManifest[] // the contract types a manifest as an open dictionary
+      refused.value = data.refused
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to discover plugins'
       error.value = msg
+      refused.value = [] // a failed discovery says nothing about any package
       logger.error('discoverPlugins error: %s', msg)
     }
   }
@@ -297,6 +303,7 @@ export function usePlugins() {
   return {
     plugins,
     discovered,
+    refused,
     loading,
     error,
     listPlugins,

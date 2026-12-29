@@ -4,6 +4,7 @@
 # Author: mrveiss
 """A node runs exactly the words that were checked, from a system program directory (#23785)."""
 
+import asyncio
 import importlib.util
 import shlex
 import sys
@@ -25,8 +26,10 @@ _spec.loader.exec_module(_mod)
 
 async def _ssh_argv(tokens: list[str], known_hosts: Path) -> list[str]:
     """The argv ``_run_via_ssh`` gives to ssh for *tokens*."""
-    proc = MagicMock(returncode=0)
-    proc.communicate = AsyncMock(return_value=(b"", b""))
+    proc = MagicMock(returncode=0, wait=AsyncMock(return_value=0))
+    proc.stdout, proc.stderr = asyncio.StreamReader(), asyncio.StreamReader()
+    proc.stdout.feed_eof()
+    proc.stderr.feed_eof()
     spawn = AsyncMock(return_value=proc)
     with (
         patch.object(_mod, "_SSH_KNOWN_HOSTS_PATH", str(known_hosts)),
@@ -124,7 +127,7 @@ def test_a_standalone_shell_operator_is_refused(command: str) -> None:
     assert "one command only, no shell runs" in exc_info.value.detail
 
 
-@pytest.mark.parametrize("command", ["ls /tmp; uptime", "ls 2>/dev/null", "find /tmp -name a|b", "tail -n 2 /tmp/x"])
+@pytest.mark.parametrize("command", ["ls /tmp; uptime", "ls 2>/dev/null", "ls /tmp/a|b", "tail -n 2 /tmp/x"])
 def test_an_operator_inside_a_word_is_left_as_text(command: str) -> None:
     assert _mod._validate_command(command)
 

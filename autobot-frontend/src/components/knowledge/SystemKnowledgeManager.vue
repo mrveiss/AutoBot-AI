@@ -1008,7 +1008,7 @@ export default {
 
 .log-status.error {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .log-status.info {

@@ -54,6 +54,7 @@ class ResearchResponse(BaseModel):
     confidence: float = 0.0
     sources_fetched: int = 0
     facts_stored: int = 0
+    not_checked: List[str] = Field(default_factory=list)  # what a failed knowledge search left out (#22373)
 
 
 @dataclass

@@ -27,6 +27,7 @@ from typing import Any, List, Optional
 
 from autobot_shared.egress_allowlist import register_internal_origin_source, strict_origin
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.plugin_attribution import registering_for_host
 from autobot_shared.ssot_config import config
 from config.model_config import ModelConfigMixin
 from config.registry import ConfigRegistry
@@ -139,4 +140,5 @@ async def discover_ollama_url() -> str:
     return url
 
 
-register_internal_origin_source(_ollama_origins)
+with registering_for_host():  # the base's, whichever code imported this first (#17459)
+    register_internal_origin_source(_ollama_origins)

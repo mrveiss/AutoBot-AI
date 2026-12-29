@@ -56,8 +56,6 @@ export type NodeHealthStatus = 'healthy' | 'degraded' | 'unhealthy' | 'unknown'
 
 export type AuthMethod = 'password' | 'key' | 'pki'
 
-export type EventSeverity = 'info' | 'warning' | 'error' | 'critical'
-
 export type EventType =
   | 'state_change'
   | 'health_check'
@@ -178,7 +176,7 @@ export interface NodeEvent {
   id: string
   node_id: string
   type: EventType
-  severity: EventSeverity
+  severity: 'info' | 'warning' | 'error' | 'critical'
   message: string
   timestamp: string
   details: Record<string, unknown>
@@ -315,7 +313,7 @@ export interface ApplyUpdatesRequest {
  */
 export interface NodeEventFilters {
   type?: EventType
-  severity?: EventSeverity
+  severity?: NodeEvent['severity']
   limit?: number
   offset?: number
 }
@@ -651,7 +649,8 @@ export interface NPUNodeStatus {
   node_id: string
   capabilities: NPUCapabilities | null
   loadedModels: string[]
-  queueDepth: number
+  /** null: the worker did not report it. */
+  queueDepth: number | null
   lastHealthCheck: string | null
   detectionStatus: 'pending' | 'detected' | 'failed' | 'unavailable'
   detectionError?: string
@@ -682,22 +681,13 @@ export interface NPUModelInfo {
 // NPU Metrics & Config Types (Issue #590 - NPU Dashboard Improvements)
 
 /**
- * Per-worker NPU metrics (#13138). `temperature_celsius` and `timestamp` are
- * optional AND nullable in the contract; the hand-written declaration required
- * both to be present.
+ * Per-worker NPU metrics (#13138). A figure is null when the worker did not
+ * report it, and `online` says whether the worker answered (#24126).
  */
 export type NPUWorkerMetrics = components['schemas']['NPUWorkerMetrics']
 
-export interface NPUFleetMetrics {
-  total_nodes: number
-  online_nodes: number
-  total_inference_count: number
-  avg_utilization: number
-  avg_latency_ms: number
-  total_throughput_rps: number
-  total_queue_depth: number
-  node_metrics: NPUWorkerMetrics[]
-}
+/** Fleet sums and averages over the workers that reported the figure (#24126). */
+export type NPUFleetMetrics = components['schemas']['NPUFleetMetricsResponse']
 
 /**
  * Configuration for an individual NPU worker (models/schemas.py:2196), derived
@@ -768,7 +758,7 @@ export interface ExternalAgentCard {
 // Infrastructure Playbooks (Issue #1177)
 //
 // Derived from the generated OpenAPI contract (#13138) — response models of
-// autobot-slm-backend/api/infrastructure.py. `PlaybookInfo` was declared
+// autobot-slm-backend/api/infrastructure_catalog.py. `PlaybookInfo` was declared
 // identically in `components/InfrastructureWizard.vue` and
 // `views/InfrastructureView.vue`, so one backend change had two places to
 // drift from; both now import this single definition.
@@ -776,23 +766,23 @@ export interface ExternalAgentCard {
 
 /**
  * Response element of GET `/infrastructure/playbooks`
- * (api/infrastructure.py:54).
+ * (`PlaybookInfo` in api/infrastructure_catalog.py).
  *
  * Both hand-written copies omitted `tags`, and typed `category` as a bare
  * `string` where the contract has the `PlaybookCategory` enum.
  */
 export type PlaybookInfo = components['schemas']['PlaybookInfo']
 
-/** Playbook category enum (api/infrastructure.py:33). */
+/** Playbook category enum (api/infrastructure_catalog.py). */
 export type PlaybookCategory = components['schemas']['PlaybookCategory']
 
 /**
- * Playbook run state (api/infrastructure.py:69). `output` is
+ * Playbook run state (api/infrastructure_catalog.py). `output` is
  * `default_factory=list` and therefore optional in the contract.
  */
 export type PlaybookExecution = components['schemas']['PlaybookExecution']
 
-/** Playbook execution status enum (api/infrastructure.py:44). */
+/** Playbook execution status enum (api/infrastructure_catalog.py). */
 export type PlaybookStatus = components['schemas']['PlaybookStatus']
 
 // =============================================================================

@@ -94,7 +94,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/http_client_mcp.py": 910,
     "autobot-backend/api/ide_integration.py": 923,
     "autobot-backend/api/knowledge.py": 3190,
-    "autobot-backend/api/knowledge_api_integration_test.py": 623,
     "autobot-backend/api/knowledge_categories.py": 656,
     "autobot-backend/api/knowledge_collections.py": 608,
     "autobot-backend/api/knowledge_connectors.py": 894,
@@ -405,7 +404,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/code_source.py": 700,
     "autobot-slm-backend/api/code_sync.py": 5714,  # #19352, #19367, #20743, #21334, #18056 (was 5779)
     "autobot-slm-backend/api/errors.py": 866,
-    "autobot-slm-backend/api/infrastructure.py": 688,
     "autobot-slm-backend/api/monitoring.py": 1081,
     "autobot-slm-backend/api/nodes.py": 2834,
     "autobot-slm-backend/api/nodes_execution.py": 656,

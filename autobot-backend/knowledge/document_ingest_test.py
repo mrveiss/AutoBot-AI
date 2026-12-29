@@ -45,7 +45,7 @@ class _FakeKB(DocumentsMixin):
 
     def __init__(self, delay=0.0):
         self.delay, self.redis_client = delay, _FakeRedis()
-        self.stored, self.revectorized, self.deleted = {}, [], []
+        self.stored, self.deleted = {}, []
 
     async def _add_document_internal(self, content, metadata=None, doc_id=None):
         await asyncio.sleep(self.delay)
@@ -53,15 +53,14 @@ class _FakeKB(DocumentsMixin):
         self.redis_client.facts.add("fact:%s" % doc_id)
         return {"status": "success", "fact_id": doc_id}
 
+    async def stored_chunk_count(self, doc_id):
+        return self.stored[doc_id][1].get("chunk_count", 0) if doc_id in self.stored else 0
+
     async def delete_fact(self, fact_id):
         self.stored.pop(fact_id, None)
         self.redis_client.facts.discard("fact:%s" % fact_id)
         self.deleted.append(fact_id)
         return {"status": "success"}
-
-    async def vectorize_existing_fact(self, fact_id):
-        self.revectorized.append(fact_id)
-        return {"status": "success", "fact_id": fact_id}
 
 
 @pytest.fixture(autouse=True)
@@ -103,7 +102,7 @@ async def test_short_document_is_stored_whole_and_unchanged():
     kb = _FakeKB()
     result = await kb.add_document("short note", {"title": "t"}, doc_id="d")
     assert result == {"status": "success", "fact_id": "d"}
-    assert kb.stored["d"] == ("short note", {"title": "t"})
+    assert kb.stored["d"] == ("short note", {"title": "t", "own_copy": True})
 
 
 @pytest.mark.asyncio

@@ -1,0 +1,326 @@
+{
+  "deprecated": {},
+  "names": {
+    "autobot_shared.file_types_contract:FileType": [
+      "class(object)",
+      "field category: str (required)",
+      "field extensions: tuple[str, ...] (required)",
+      "field layout: Callable[[Any], str] | None = None",
+      "field media_types: tuple[str, ...] (required)",
+      "field name: str (required)",
+      "field parse: Callable[[Path, dict[str, Any]], str] | None = None",
+      "field read: Callable[[bytes, str], Any] (required)",
+      "field upload_extensions: tuple[str, ...] = []"
+    ],
+    "autobot_shared.http_client:get_http_client": [
+      "def () -> HTTPClientManager"
+    ],
+    "autobot_shared.http_client_manager:HTTPClientManager": [
+      "class(object)",
+      "method tracked_request(self, method: str, url: str, **kwargs) -> AsyncIterator[ClientResponse]"
+    ],
+    "autobot_shared.logging_manager:get_logger": [
+      "def (name: str, category: str = 'backend') -> Logger"
+    ],
+    "autobot_shared.plugin_sdk.base:BASE_CONTRACT_VERSION": [
+      "value of type str"
+    ],
+    "autobot_shared.plugin_sdk.base:BasePlugin": [
+      "attribute config: dict",
+      "attribute credential_resolver: Callable[[str], str] | None",
+      "attribute manifest: PluginManifest",
+      "attribute status: PluginStatus",
+      "class(ABC)",
+      "method __init__(self, manifest: PluginManifest, config: None | dict = None) -> None",
+      "method disable(self) -> None async",
+      "method enable(self) -> None async",
+      "method get_info(self) -> dict[str, Any]",
+      "method initialize(self) -> None async (abstract)",
+      "method reload(self) -> None async",
+      "method shutdown(self) -> None async (abstract)"
+    ],
+    "autobot_shared.plugin_sdk.base:PackageLevel": [
+      "class(str, Enum)",
+      "member EXTENSION = 'extension'",
+      "member MODULE = 'module'",
+      "member PLUGIN = 'plugin'"
+    ],
+    "autobot_shared.plugin_sdk.base:PackageOwns": [
+      "class(BaseModel)",
+      "field data_stores: list[str] = factory list",
+      "field pages: list[str] = factory list",
+      "field permissions: list[str] = factory list",
+      "field routes: list[str] = factory list",
+      "field settings: list[str] = factory list",
+      "field translations: list[str] = factory list"
+    ],
+    "autobot_shared.plugin_sdk.base:PluginManifest": [
+      "class(BaseModel)",
+      "field author: str (required)",
+      "field base_version: None | str = None",
+      "field capabilities: list[PluginCapability] = factory list",
+      "field config_schema: dict[str, Any] = factory dict",
+      "field dependencies: list[str] = factory list",
+      "field description: str (required)",
+      "field display_name: str (required)",
+      "field entry_point: str = ''",
+      "field extends: str = 'base'",
+      "field hooks: list[str] = factory list",
+      "field kind: str = 'plugin'",
+      "field level: PackageLevel = PackageLevel.PLUGIN",
+      "field name: str (required)",
+      "field owns: PackageOwns = factory PackageOwns",
+      "field provides: dict[str, ProvidedPoint] = factory dict",
+      "field python_dependencies: list[str] = factory list",
+      "field required_env: list[RequiredEnvVar] = factory list",
+      "field routes: list[PackageRoute] = factory list",
+      "field trust_tier: TrustTier = TrustTier.COMMUNITY",
+      "field version: str (required)"
+    ],
+    "autobot_shared.plugin_sdk.base:PluginStatus": [
+      "class(str, Enum)",
+      "member DISABLED = 'disabled'",
+      "member ENABLED = 'enabled'",
+      "member ERROR = 'error'",
+      "member LOADED = 'loaded'",
+      "member UNLOADED = 'unloaded'"
+    ],
+    "autobot_shared.plugin_sdk.base:ProvidedPoint": [
+      "class(BaseModel)",
+      "field contract: str (required)",
+      "field holds: dict[str, list[str]] = factory dict",
+      "field target: str (required)"
+    ],
+    "autobot_shared.plugin_sdk.base:RequiredEnvVar": [
+      "class(BaseModel)",
+      "field description: str (required)",
+      "field docs_url: None | str = None",
+      "field name: str (required)",
+      "field obtain_steps: list[str] = factory list",
+      "field required: bool = False",
+      "field secret: bool = False"
+    ],
+    "autobot_shared.plugin_sdk.capabilities:CapabilityError": [
+      "attribute capability: PluginCapability",
+      "attribute message: str",
+      "attribute plugin_name: str",
+      "class(PermissionError)",
+      "method __init__(self, plugin_name: str, capability: PluginCapability, message: str = '')"
+    ],
+    "autobot_shared.plugin_sdk.capabilities:PluginCapability": [
+      "class(str, Enum)",
+      "member AGENT_ADMIN = 'agent:admin'",
+      "member AGENT_EXECUTE = 'agent:execute'",
+      "member AGENT_READ = 'agent:read'",
+      "member DB_ADMIN = 'database:admin'",
+      "member DB_READ = 'database:read'",
+      "member DB_WRITE = 'database:write'",
+      "member FS_DELETE = 'filesystem:delete'",
+      "member FS_READ = 'filesystem:read'",
+      "member FS_WRITE = 'filesystem:write'",
+      "member KB_ADMIN = 'kb:admin'",
+      "member KB_READ = 'kb:read'",
+      "member KB_WRITE = 'kb:write'",
+      "member LLM_CALL = 'llm:call'",
+      "member LLM_EMBEDDING = 'llm:embedding'",
+      "member LLM_FINE_TUNE = 'llm:fine_tune'",
+      "member NETWORK_INBOUND = 'network:inbound'",
+      "member NETWORK_OUTBOUND = 'network:outbound'",
+      "member REDIS_READ = 'redis:read'",
+      "member REDIS_WRITE = 'redis:write'",
+      "member SYSTEM_ADMIN = 'system:admin'",
+      "member SYSTEM_ENV = 'system:env'",
+      "member SYSTEM_PROCESS = 'system:process'",
+      "member WORKFLOW_EXECUTE = 'workflow:execute'",
+      "member WORKFLOW_READ = 'workflow:read'"
+    ],
+    "autobot_shared.plugin_sdk.capabilities:TrustTier": [
+      "class(str, Enum)",
+      "member COMMUNITY = 'community'",
+      "member OFFICIAL = 'official'",
+      "member UNVERIFIED = 'unverified'",
+      "member VERIFIED = 'verified'"
+    ],
+    "autobot_shared.plugin_sdk.credential_binding:CredentialSlot": [
+      "class(object)",
+      "method __init__(self) -> None",
+      "method read(self, name: str) -> str",
+      "method set(self, resolver: Callable[[str], str] | None) -> None"
+    ],
+    "autobot_shared.plugin_sdk.credential_binding:CredentialUnavailableError": [
+      "class(RuntimeError)"
+    ],
+    "autobot_shared.plugin_sdk.hooks:HOOK_CAPABILITIES": [
+      "hook custom needs None",
+      "hook on_agent_complete needs agent:read",
+      "hook on_agent_error needs agent:read",
+      "hook on_agent_execute needs agent:read",
+      "hook on_config_change needs system:env",
+      "hook on_kb_document_added needs kb:read",
+      "hook on_kb_document_removed needs kb:read",
+      "hook on_kb_search needs kb:read",
+      "hook on_message_received needs agent:read",
+      "hook on_message_sent needs agent:read",
+      "hook on_shutdown needs None",
+      "hook on_startup needs None",
+      "hook on_tool_call needs agent:read",
+      "hook on_tool_complete needs agent:read",
+      "hook on_tool_error needs agent:read",
+      "hook on_workflow_complete needs workflow:read",
+      "hook on_workflow_error needs workflow:read",
+      "hook on_workflow_start needs workflow:read"
+    ],
+    "autobot_shared.plugin_sdk.hooks:HOOK_REGISTRY": [
+      "hook custom([])",
+      "hook on_agent_complete([('iteration', 'int'), ('response', 'str'), ('session_id', 'str')])",
+      "hook on_agent_error([('error', 'str'), ('iteration', 'int'), ('session_id', 'str')])",
+      "hook on_agent_execute([('agent_name', 'str'), ('iteration', 'int'), ('session_id', 'str')])",
+      "hook on_config_change([('key', 'str'), ('new_value', 'Any'), ('old_value', 'Any')])",
+      "hook on_kb_document_added([('document_id', 'str'), ('metadata', 'dict')])",
+      "hook on_kb_document_removed([('document_id', 'str')])",
+      "hook on_kb_search([('context_length', 'int'), ('query', 'str'), ('session_id', 'str')])",
+      "hook on_message_received([('message', 'str'), ('session_id', 'str')])",
+      "hook on_message_sent([('message', 'str'), ('session_id', 'str')])",
+      "hook on_shutdown([])",
+      "hook on_startup([])",
+      "hook on_tool_call([('args', 'dict'), ('session_id', 'str'), ('tool_name', 'str')])",
+      "hook on_tool_complete([('execution_history', 'list'), ('session_id', 'str')])",
+      "hook on_tool_error([('args', 'dict'), ('error', 'Exception'), ('tool_name', 'str')])",
+      "hook on_workflow_complete([('result', 'Any'), ('workflow_id', 'str')])",
+      "hook on_workflow_error([('error', 'Exception'), ('workflow_id', 'str')])",
+      "hook on_workflow_start([('context', 'dict'), ('workflow_id', 'str')])"
+    ],
+    "autobot_shared.plugin_sdk.hooks:Hook": [
+      "class(str, Enum)",
+      "member CUSTOM = 'custom'",
+      "member ON_AGENT_COMPLETE = 'on_agent_complete'",
+      "member ON_AGENT_ERROR = 'on_agent_error'",
+      "member ON_AGENT_EXECUTE = 'on_agent_execute'",
+      "member ON_CONFIG_CHANGE = 'on_config_change'",
+      "member ON_KB_DOCUMENT_ADDED = 'on_kb_document_added'",
+      "member ON_KB_DOCUMENT_REMOVED = 'on_kb_document_removed'",
+      "member ON_KB_SEARCH = 'on_kb_search'",
+      "member ON_MESSAGE_RECEIVED = 'on_message_received'",
+      "member ON_MESSAGE_SENT = 'on_message_sent'",
+      "member ON_SHUTDOWN = 'on_shutdown'",
+      "member ON_STARTUP = 'on_startup'",
+      "member ON_TOOL_CALL = 'on_tool_call'",
+      "member ON_TOOL_COMPLETE = 'on_tool_complete'",
+      "member ON_TOOL_ERROR = 'on_tool_error'",
+      "member ON_WORKFLOW_COMPLETE = 'on_workflow_complete'",
+      "member ON_WORKFLOW_ERROR = 'on_workflow_error'",
+      "member ON_WORKFLOW_START = 'on_workflow_start'"
+    ],
+    "autobot_shared.plugin_sdk.hooks:HookRegistry": [
+      "class(object)",
+      "method call_hook(self, hook_name: str, *args, **kwargs) -> list[Any] async",
+      "method clear(self) -> None",
+      "method get_all_hooks(self) -> dict[str, int]",
+      "method get_hook_count(self, hook_name: str) -> int",
+      "method register_hook(self, hook_name: str, callback: Callable, plugin_name: None | str = None) -> None",
+      "method subscriptions(self, plugin_name: str) -> list[tuple[str, Callable]]",
+      "method unregister_hook(self, hook_name: str, plugin_name: None | str = None) -> None",
+      "method unregister_plugin(self, plugin_name: str) -> int"
+    ],
+    "autobot_shared.plugin_sdk.lifecycle:report_cleanup_failure": [
+      "def (plugin_name: str, action: str, error: Exception) -> None"
+    ],
+    "autobot_shared.plugin_sdk.package_check:check_package": [
+      "def (directory: Path) -> list[str] async"
+    ],
+    "autobot_shared.plugin_sdk.package_check:enabled_package": [
+      "def (directory: Path) -> AsyncIterator[BasePlugin]"
+    ],
+    "autobot_shared.plugin_sdk.point_catalog:CONTRACTS": [
+      "point chat.goal_service 1.0 empty many=False",
+      "point chat.membership_service 1.0 refuse many=False",
+      "point chat.tool 1.0 empty many=False",
+      "point chat.tool_dispatch 1.0 refuse many=False",
+      "point chat.tool_error 1.0 empty many=False",
+      "point chat.tool_prompt 1.0 empty many=False",
+      "point chat.tool_schemas 1.0 empty many=False",
+      "point chat.work_item_service 1.0 empty many=False",
+      "point company.ai_line 1.0 empty many=False",
+      "point company.member_check 1.0 refuse many=False",
+      "point company.member_companies 1.0 empty many=False",
+      "point company.successor 1.0 refuse many=False",
+      "point event.hook 1.0 empty many=False",
+      "point http.routes 1.0 empty many=False",
+      "point knowledge.file_type 1.0 refuse many=True",
+      "point knowledge.graph_code_count 1.0 empty many=False",
+      "point knowledge.graph_code_nodes 1.0 empty many=False",
+      "point knowledge.organization_write 1.0 refuse many=False",
+      "point knowledge.source_access 1.0 refuse many=False",
+      "point model.provider 1.0 refuse many=False",
+      "point organization.deletion 1.0 empty many=False",
+      "point security.agent_controls 1.0 refuse many=False",
+      "point security.agent_not_found 1.0 refuse many=False"
+    ],
+    "autobot_shared.plugin_sdk.route_contract:PackageRequest": [
+      "class(object)",
+      "field body: Any (required)",
+      "field method: str (required)",
+      "field path_params: Mapping[str, str] (required)",
+      "field query: Mapping[str, str] (required)",
+      "field role: str (required)",
+      "field user_id: str (required)"
+    ],
+    "autobot_shared.plugin_sdk.route_contract:PackageRoute": [
+      "class(BaseModel)",
+      "field access: str = 'admin'",
+      "field method: Literal['DELETE', 'GET', 'PATCH', 'POST', 'PUT'] (required)",
+      "field path: str (required)"
+    ],
+    "autobot_shared.plugin_sdk.route_registry:RouteRegistry": [
+      "class(object)",
+      "method register(self, method: str, path: str, handler: Callable[[PackageRequest], Awaitable[Any]], plugin_name: None | str = None) -> None"
+    ],
+    "autobot_shared.tool_sdk.base:BaseTool": [
+      "attribute input_schema: dict[str, Any]",
+      "attribute metadata: ToolMetadata",
+      "class(ABC)",
+      "method execute(self, validated_input: dict[str, Any]) -> ToolResult async (abstract)",
+      "method to_openapi_schema(self) -> dict[str, Any]",
+      "method validate_input(self, data: dict[str, Any]) -> dict[str, Any]"
+    ],
+    "autobot_shared.tool_sdk.base:ToolMetadata": [
+      "class(object)",
+      "field description: str (required)",
+      "field name: str (required)",
+      "field permission: ToolPermission = ToolPermission.AUTHENTICATED",
+      "field tags: list[str] = factory list",
+      "field version: str = '1.0.0'"
+    ],
+    "autobot_shared.tool_sdk.base:ToolPermission": [
+      "class(str, Enum)",
+      "member ADMIN = 'admin'",
+      "member AUTHENTICATED = 'authenticated'",
+      "member PUBLIC = 'public'",
+      "member SYSTEM = 'system'",
+      "method allows(self, required: ToolPermission) -> bool"
+    ],
+    "autobot_shared.tool_sdk.base:ToolResult": [
+      "class(object)",
+      "field data: Any = None",
+      "field duration_ms: float = 0.0",
+      "field error: None | str = None",
+      "field success: bool (required)",
+      "method to_dict(self) -> dict[str, Any]"
+    ],
+    "autobot_shared.tool_sdk.registry:ToolSDKRegistry": [
+      "class(object)",
+      "method __init__(self) -> None",
+      "method execute(self, name: str, input_data: dict, caller_permission: ToolPermission = ToolPermission.AUTHENTICATED) -> ToolResult async",
+      "method get(self, name: str) -> BaseTool",
+      "method list_tools(self, permission_filter: None | ToolPermission = None) -> list[ToolMetadata]",
+      "method register(self, tool_class: type[BaseTool]) -> None",
+      "method to_openapi_spec(self, permission_filter: None | ToolPermission = None) -> dict",
+      "method unregister(self, name: str) -> None",
+      "method unregister_plugin(self, plugin_name: str) -> int"
+    ],
+    "autobot_shared.tool_sdk.registry:get_tool_registry": [
+      "def () -> ToolSDKRegistry"
+    ]
+  },
+  "version": "1.2"
+}

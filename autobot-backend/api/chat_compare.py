@@ -31,6 +31,7 @@ from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import CategoryDefaults
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
 from llm_shared.provider_egress import switch_refusal
 from llm_shared.types import LLMType
@@ -70,11 +71,15 @@ async def _get_compare_interface() -> object:
 
 
 def _parse_provider_model(spec: str) -> tuple[str, str]:
-    """Split 'provider/model' → (provider, model).  Plain strings become (spec, '')."""
-    if "/" in spec:
-        provider, _, model = spec.partition("/")
-        return provider.strip(), model.strip()
-    return spec.strip(), ""
+    """(provider, model) of a spec. The part before '/' is a provider only when it is a provider's name; else the
+    whole spec is the model, as the pages send it (``name:tag``, ``hf.co/...``), and it names no provider."""
+    from llm_shared import get_provider_registry
+    from llm_shared.provider_ownership import names_a_provider
+
+    head, _, model = spec.strip().partition("/")
+    if names_a_provider(get_provider_registry(), head.strip()):
+        return head.strip(), model.strip()
+    return "", spec.strip()
 
 
 def _build_compare_request(model_spec: str, messages: List[Dict], user_id: str | None):
@@ -244,7 +249,7 @@ async def compare_models(
     if body.context:
         user_content = f"{body.context}\n\n{user_content}"
 
-    messages = [{"role": "user", "content": user_content}]
+    messages = [{"role": CategoryDefaults.ROLE_USER, "content": user_content}]
     user_id = resolve_principal_id(current_user)
     # Before the SSE headers go out: a refusal is a 402, not a 200 stream of per-model errors (#16845).
     await enforce_chat_budget(user_id, str(current_user.get("org_id") or ""))

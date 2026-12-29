@@ -52,6 +52,7 @@ from autobot_shared.prompt_rules import frame_untrusted_block, sanitize_injected
 from autobot_shared.store_authority import system_of_record
 from chat_history.message_schema import ATTACHMENT_NOTICE_TYPE
 from chat_workflow.session_role import overlay_verified_identity
+from file_type_registry import file_types
 
 logger = get_logger(__name__)
 
@@ -147,6 +148,11 @@ async def _read_text(manager, session_id: str, info: Dict[str, Any]) -> str:
         raise _Skip("image")
     path = Path(str(info.get("file_path") or ""))
     suffix = Path(str(info.get("original_filename") or info.get("filename") or "")).suffix.lower()
+    # #23845: a type that is off is never read, not even as text. Asked every time, before what is remembered: a type
+    # turned on again is then read, and one turned off is not.
+    await file_types.refresh()
+    if file_types.unavailable_reason(suffix, info.get("mime_type") or ""):
+        raise _Skip("unsupported")
     # #20195: size and decompressed-size bounds BEFORE any reader opens the file (by content, not name).
     try:
         code = await asyncio.to_thread(attachment_guards.refusal_code, path)

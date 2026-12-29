@@ -5,7 +5,9 @@
   "description": "Simple example plugin demonstrating basic plugin structure",
   "author": "AutoBot Team",
   "entry_point": "plugins.core_plugins.hello_plugin.main",
-  "capabilities": [],
+  "capabilities": ["network:inbound"],
+  "base_version": "1.2",
+  "routes": [{ "method": "GET", "path": "/greeting", "access": "user" }],
   "trust_tier": "official",
   "dependencies": [],
   "config_schema": {

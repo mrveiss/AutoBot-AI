@@ -64,7 +64,9 @@ def _plugin(tmp_path, monkeypatch, *, initialize="pass", enable="pass", shutdown
     manifest = PluginManifest(
         name=name, version="1.0.0", display_name="P", description="p", author="mrveiss", entry_point=name
     )
-    return PluginLoader([]), manifest
+    loader = PluginLoader([])
+    loader._manifest_dirs[name] = tmp_path
+    return loader, manifest
 
 
 @pytest.fixture(autouse=True)

@@ -12,7 +12,6 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import List
 
-import aiohttp
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.desktop_control_lock import get_control_lock_state, is_human_active
@@ -36,16 +35,19 @@ from api.schemas_system import (
     VncStatusMcpResponse,
     VNCStatusRequest,
 )
+
+# At load, not at the first action: a slow import then would come after the control lock was read (#24191).
+from api.vnc_manager import _run_xdotool_cmd
+from api.vnc_mcp_context import browser_vnc_state, playwright_state, vnc_status
 from auth_rbac import check_admin_mcp_tool_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
-from autobot_shared.http_client import get_http_client
-from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_config import config
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.temp_files import temporary_file_path
 from autobot_shared.time_utils import parse_utc_iso
 from constants.network_constants import NetworkConstants
 from services.mcp_bridge_manifest import MCPBridgeManifest
+from services.vnc_observations import VNC_TYPES, add_observation, recent_observations
 from type_defs.common import Metadata
 
 MANIFEST = MCPBridgeManifest(
@@ -58,15 +60,6 @@ MANIFEST = MCPBridgeManifest(
 
 logger = get_logger(__name__)
 router = APIRouter(tags=["vnc_mcp", "mcp", "vnc"], dependencies=[Depends(check_admin_mcp_tool_permission)])
-
-# Lock for thread-safe access to vnc_observations
-_vnc_observations_lock = asyncio.Lock()
-
-# VNC observation cache
-vnc_observations = {
-    "desktop": {"recent_activity": [], "last_check": None},
-    "browser": {"recent_activity": [], "last_check": None},
-}
 
 # Issue #281: MCP tool definitions extracted from get_vnc_mcp_tools
 # Issue #74: Extended with desktop interaction controls for agent use
@@ -286,41 +279,34 @@ async def check_vnc_status_mcp(request: VNCStatusRequest) -> Metadata:
     Check if specified VNC connection is active and accessible
     """
     vnc_type = request.vnc_type
-    try:
-        http_client = get_http_client()
-        async with await http_client.get(
-            f"{config.backend_url}/api/vnc-proxy/{vnc_type}/status",
-            timeout=aiohttp.ClientTimeout(total=5),
-            guard_egress=EGRESS_POLICY,
-        ) as response:
-            status_data = await response.json()
-
-            return {
-                "success": True,
-                "vnc_type": vnc_type,
-                "accessible": status_data.get("accessible", False),
-                "endpoint": status_data.get("endpoint"),
-                "status_code": response.status,
-                "message": (f"VNC {vnc_type} is {'accessible' if status_data.get('accessible') else 'not accessible'}"),
-            }
-    except aiohttp.ClientError as e:
-        logger.error("HTTP error checking VNC status for %s: %s", vnc_type, e)
+    status_data = await vnc_status(vnc_type)
+    if status_data.get("error"):
         return {
             "success": False,
             "vnc_type": vnc_type,
             "accessible": False,
-            "error": "Internal server error",
-            "message": f"HTTP error checking VNC {vnc_type} status",
-        }
-    except Exception as e:
-        logger.error("Failed to check VNC status for %s: %s", vnc_type, e)
-        return {
-            "success": False,
-            "vnc_type": vnc_type,
-            "accessible": False,
-            "error": "Internal server error",
+            "error": status_data["error"],
             "message": f"Failed to check VNC {vnc_type} status",
         }
+    accessible = status_data.get("accessible", False)
+    return {
+        "success": True,
+        "vnc_type": vnc_type,
+        "accessible": accessible,
+        "status_code": status_data.get("status"),
+        "message": f"VNC {vnc_type} is {'accessible' if accessible else 'not accessible'}",
+    }
+
+
+def _observations_unread(vnc_type: str, duration: int) -> Metadata:
+    return {
+        "success": False,
+        "vnc_type": vnc_type,
+        "duration_seconds": duration,
+        "observation_count": 0,
+        "observations": [],
+        "message": "VNC observations could not be read",
+    }
 
 
 @router.post("/mcp/observe_vnc_activity", response_model=VncObservationMcpResponse)
@@ -342,11 +328,12 @@ async def observe_vnc_activity_mcp(request: VNCObservationRequest) -> Metadata:
     vnc_type = request.vnc_type
     duration = request.duration_seconds
 
-    # Get cached observations (thread-safe)
-    async with _vnc_observations_lock:
-        cache = vnc_observations.get(vnc_type, {})
-        recent_activity = list(cache.get("recent_activity", []))  # Copy list
-        last_check = cache.get("last_check")
+    try:
+        recent_activity = await recent_observations(vnc_type)
+    except Exception as exc:  # noqa: BLE001 - said in the answer, never an empty success
+        logger.warning("Failed to read VNC observations: %s", describe_failure(exc))
+        return _observations_unread(vnc_type, duration)
+    last_check = recent_activity[-1].get("timestamp") if recent_activity else None
 
     # Filter by duration
     cutoff_time = datetime.now(tz=timezone.utc) - timedelta(seconds=duration)
@@ -360,7 +347,7 @@ async def observe_vnc_activity_mcp(request: VNCObservationRequest) -> Metadata:
         "duration_seconds": duration,
         "observation_count": len(filtered_activity),
         "observations": filtered_activity,
-        "last_check": last_check.isoformat() if last_check else None,
+        "last_check": last_check,
         "message": (f"Retrieved {len(filtered_activity)} VNC observations from last {duration}s"),
     }
 
@@ -374,59 +361,12 @@ async def observe_vnc_activity_mcp(request: VNCObservationRequest) -> Metadata:
 async def get_browser_vnc_context_mcp() -> Metadata:
     """Get comprehensive browser VNC context: Playwright state + VNC activity. Ref: #1088."""
 
-    context = {
+    return {
         "success": True,
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-        "playwright_state": {},
-        "vnc_state": {},
+        "playwright_state": await playwright_state(),
+        "vnc_state": await browser_vnc_state(),
     }
-
-    # Get Playwright state using singleton HTTP client
-    http_client = get_http_client()
-    try:
-        async with await http_client.get(
-            f"{config.browser_service_url}/health", timeout=aiohttp.ClientTimeout(total=3), guard_egress=EGRESS_POLICY
-        ) as response:
-            if response.status == 200:
-                playwright_data = await response.json()
-                context["playwright_state"] = {
-                    "healthy": playwright_data.get("status") == "healthy",
-                    "browser_connected": playwright_data.get("browser_connected", False),
-                }
-    except aiohttp.ClientError as e:
-        logger.warning("HTTP error getting Playwright state: %s", e)
-        context["playwright_state"] = {"error": "Internal server error"}
-    except Exception as e:
-        logger.warning("Failed to get Playwright state: %s", e)
-        context["playwright_state"] = {"error": "Internal server error"}
-
-    # Get VNC state using singleton HTTP client
-    try:
-        async with await http_client.get(
-            f"{config.backend_url}/api/vnc-proxy/browser/status",
-            timeout=aiohttp.ClientTimeout(total=3),
-            guard_egress=EGRESS_POLICY,
-        ) as response:
-            if response.status == 200:
-                vnc_data = await response.json()
-                context["vnc_state"] = {
-                    "accessible": vnc_data.get("accessible", False),
-                    "endpoint": vnc_data.get("endpoint"),
-                }
-
-                # Include recent observations (thread-safe)
-                async with _vnc_observations_lock:
-                    cache = vnc_observations.get("browser", {})
-                    recent = list(cache.get("recent_activity", [])[-5:])
-                context["vnc_state"]["recent_observations"] = recent
-    except aiohttp.ClientError as e:
-        logger.warning("HTTP error getting VNC state: %s", e)
-        context["vnc_state"] = {"error": "Internal server error"}
-    except Exception as e:
-        logger.warning("Failed to get VNC state: %s", e)
-        context["vnc_state"] = {"error": "Internal server error"}
-
-    return context
 
 
 # Observation recording endpoint (called by VNC proxy)
@@ -438,25 +378,18 @@ async def get_browser_vnc_context_mcp() -> Metadata:
 )
 async def record_vnc_observation(vnc_type: str, observation: Metadata):
     """
-    Record VNC observation from the proxy
+    Record a VNC observation for later retrieval by the MCP tools.
 
-    This endpoint is called by the VNC WebSocket proxy to log observations
-    for later retrieval by MCP tools
+    Only its type, event, status and the time are kept.
     """
-    # Add timestamp
-    observation["timestamp"] = datetime.now(tz=timezone.utc).isoformat()
+    if vnc_type not in VNC_TYPES:
+        raise HTTPException(status_code=404, detail=f"Unknown VNC type: {vnc_type}")
+    try:
+        await add_observation(vnc_type, observation)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="An observation needs a type")
 
-    # Thread-safe update of observations
-    async with _vnc_observations_lock:
-        if vnc_type not in vnc_observations:
-            raise HTTPException(status_code=404, detail=f"Unknown VNC type: {vnc_type}")
-
-        # Append to recent activity (keep last 100)
-        vnc_observations[vnc_type]["recent_activity"].append(observation)
-        vnc_observations[vnc_type]["recent_activity"] = vnc_observations[vnc_type]["recent_activity"][-100:]
-        vnc_observations[vnc_type]["last_check"] = datetime.now(tz=timezone.utc)
-
-    logger.debug("Recorded VNC observation for %s: %s", vnc_type, observation.get("type"))
+    logger.debug("Recorded VNC observation for %s", vnc_type)
 
     return {"success": True, "recorded": True}
 
@@ -477,8 +410,6 @@ async def desktop_mouse_click_mcp(request: DesktopMouseClickRequest) -> Metadata
     Issue #74: Agent desktop interaction.
     Issue #12002 (#11506 T1): muted while a human holds the control-lock.
     """
-    from api.vnc_manager import _run_xdotool_cmd
-
     if await is_human_active(request.session_id):
         return {
             "success": False,
@@ -517,8 +448,6 @@ async def desktop_keyboard_type_mcp(request: DesktopKeyboardTypeRequest) -> Meta
     Issue #74: Agent desktop interaction.
     Issue #12002 (#11506 T1): muted while a human holds the control-lock.
     """
-    from api.vnc_manager import _run_xdotool_cmd
-
     if await is_human_active(request.session_id):
         return {
             "success": False,
@@ -552,8 +481,6 @@ async def desktop_special_key_mcp(request: DesktopSpecialKeyRequest) -> Metadata
     Issue #74: Agent desktop interaction.
     Issue #12002 (#11506 T1): muted while a human holds the control-lock.
     """
-    from api.vnc_manager import _run_xdotool_cmd
-
     if await is_human_active(request.session_id):
         return {
             "success": False,

@@ -85,7 +85,7 @@ from chat_workflow.tool_dispatch_guards import (
     module_tool_schemas,
     unknown_tool_error,
 )
-from chat_workflow.tool_permission_gate import caller_identity, dispatch_bridge_call, permission_denial
+from chat_workflow.tool_permission_gate import caller_identity, dispatch_bridge_call, note_refused, permission_denial
 from chat_workflow.web_search_results import WEB_SEARCH_MAX_RESULTS as _SEARCH_MAX
 from chat_workflow.web_search_results import (
     cap_entries,
@@ -963,7 +963,7 @@ async def _try_mcp_dispatch(
 
     cancellation_message = await _run_before_tool_execute_hook(tool_name, tool, arguments, role, session_id)
     if cancellation_message is not None:
-        return cancellation_message
+        return await note_refused(cancellation_message, tool, ctx, session_id)
 
     try:
         mcp_result = await dispatch_bridge_call(dispatcher, tool_name, arguments, role, ctx, session_id, call)

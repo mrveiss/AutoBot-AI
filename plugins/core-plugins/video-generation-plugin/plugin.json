@@ -5,7 +5,7 @@
   "description": "Adds AI video generation to chat and agent workflows via Runway ML (baseline), with OpenAI Sora and Kling AI registered behind credential gates. Registers the generate_video tool callable from LLC agent tasks. Generation is async (submit then poll).",
   "author": "mrveiss",
   "entry_point": "plugins.core_plugins.video_generation_plugin.main",
-  "capabilities": ["llm:call", "network:outbound", "system:env"],
+  "capabilities": ["llm:call", "network:outbound", "system:env", "agent:execute"],
   "trust_tier": "official",
   "dependencies": [],
   "config_schema": {

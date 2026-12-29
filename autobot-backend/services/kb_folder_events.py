@@ -22,8 +22,9 @@ from typing import TYPE_CHECKING, Dict
 
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 
+from autobot_shared.file_types_contract import TEXT_CATEGORIES
 from autobot_shared.logging_manager import get_logger
-from utils.document_extractors import DocumentExtractor
+from file_type_registry import file_types
 from utils.file_types import TEXT_FILE_EXTENSIONS
 
 if TYPE_CHECKING:
@@ -33,16 +34,27 @@ logger = get_logger(__name__)
 
 DEBOUNCE_SECONDS = 2.0  # Wait for file to stabilize before ingesting
 
-# What the document extractor ingests: its own document formats plus the members
-# of the canonical text set it can read (DocumentExtractor.SUPPORTED_FORMATS).
-# Spreadsheets/presentations stay out: the watcher's per-folder file_types gate
-# has never offered them. NOT file_server's set (a plain-text reader).
-_EXTRACTOR_TEXT_SUFFIXES = frozenset(
-    suffix for group in ("text", "json", "html") for suffix in DocumentExtractor.SUPPORTED_FORMATS[group]
-)
-SUPPORTED_EXTENSIONS = frozenset(
-    DocumentExtractor.SUPPORTED_FORMATS["pdf"] + DocumentExtractor.SUPPORTED_FORMATS["docx"] + [".markdown"]
-) | (TEXT_FILE_EXTENSIONS & _EXTRACTOR_TEXT_SUFFIXES)
+# What folder watching ingests: the types with page or table structure, and the members of the canonical text
+# set that a text-like type claims. Spreadsheets/presentations stay out: the watcher's per-folder file_types
+# gate has never offered them. NOT file_server's set (a plain-text reader).
+_WATCHED_TEXT_SUFFIXES = TEXT_FILE_EXTENSIONS | {".markdown"}
+
+
+def supported_extensions() -> frozenset[str]:
+    """The extensions a watched folder ingests now, from the file type registry (#23845)."""
+    return frozenset(
+        extension
+        for file_type in file_types.types()
+        for extension in file_type.extensions
+        if (extension in _WATCHED_TEXT_SUFFIXES if file_type.category in TEXT_CATEGORIES else file_type.layout)
+    )
+
+
+def _concerns_the_kb(extension: str, change_type: str) -> bool:
+    """A file is ingested only when its type is; its deletion matters for any claimed type, readable or not."""
+    if extension in supported_extensions():
+        return True
+    return change_type == "deleted" and file_types.claimed(extension) is not None
 
 
 class KBFolderChangeHandler(FileSystemEventHandler):
@@ -138,14 +150,14 @@ class KBFolderChangeHandler(FileSystemEventHandler):
         folder_id = self.config.folder_id
 
         # Check if file extension is supported
-        if path.suffix.lower() not in SUPPORTED_EXTENSIONS:
+        if not _concerns_the_kb(path.suffix.lower(), change_type):
             logger.debug(
                 "Watch folder %s: ignoring %s of %s -- extension %r is not one the KB ingests (%s)",
                 folder_id,
                 change_type,
                 self._loggable(path),
                 path.suffix.lower(),
-                ", ".join(sorted(SUPPORTED_EXTENSIONS)),
+                ", ".join(sorted(supported_extensions())),
             )
             return
 

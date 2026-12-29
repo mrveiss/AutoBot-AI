@@ -24,15 +24,22 @@ import os
 import tempfile
 from pathlib import Path
 
+from autobot_shared.file_types_contract import FileType
 from autobot_shared.logging_manager import get_logger
+from file_type_registry import FileTypeUnavailable, file_types
 from knowledge.upload_rejections import UploadRejection, UploadRejectionCode
 from media.document.zip_formats import verified_suffix
 
 logger = get_logger(__name__)
 
-#: Handled through DocumentParser. Every one is a ZIP container, so #16773's content
-#: verification covers the whole set.
-OFFICE_EXTENSIONS = {".xlsx", ".pptx", ".odt", ".ods", ".odp"}
+
+def upload_type(extension: str) -> FileType:
+    """The type that reads an upload of *extension*, or a rejection saying why nothing may (#23845)."""
+    try:
+        return file_types.require(extension)
+    except FileTypeUnavailable as exc:
+        allowed = sorted(file_types.upload_extensions())
+        raise UploadRejection(UploadRejectionCode.UNSUPPORTED_TYPE, exc.args[0], allowed=allowed)
 
 
 def verified_upload_extension(filename: str, file_content: bytes) -> str:

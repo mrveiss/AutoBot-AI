@@ -316,6 +316,9 @@
       "untitledChat": "Chat {id}...",
       "previewFailed": "Could not load the file and knowledge previews for this chat. You can still delete it.",
       "preserveFailed": "Some knowledge facts could not be preserved; they were deleted with the chat.",
+      "filesKept": "The chat was not deleted, because some files could not be moved. If trying again does not help, choose another folder or another option.",
+      "filesNotMoved": "Not moved: {files}.",
+      "filesCopiedKept": "Copied, but the original stayed: {files}.",
       "moreActions": "More actions"
     },
     "folders": {
@@ -380,7 +383,9 @@
       "send": "Compare",
       "streaming": "Streaming…",
       "done": "Done",
-      "error": "Error"
+      "error": "Error",
+      "unavailable": "unavailable",
+      "modelFromProvider": "{model} ({provider})"
     },
     "input": {
       "retryUpload": "Retry upload",
@@ -443,6 +448,8 @@
       "moreActions": "More actions",
       "stopFailed": "Couldn't stop the reply",
       "fileTooLarge": "File \"{name}\" is too large (max {max})",
+      "recordingKept": "You will find the recording in the transcriber.",
+      "dictationCancelled": "Dictation cancelled. The recording was not transcribed.",
       "voiceUnsupported": "Voice input requires Chrome, Edge, or Safari 15+. Transcription is not available in this browser.",
       "micDenied": "Microphone access was denied. Please allow microphone access in your browser settings.",
       "uploadsInProgress": "Uploads in progress",
@@ -857,6 +864,7 @@
       "certStep1": "Install the AutoBot Internal CA cert as a trusted root in your OS/browser.",
       "certStep2Pre": "In Chrome/Edge, open",
       "certStep2Post": "add {origin}, and restart.",
+      "recordingLimit": "The recording was stopped after {minutes} min, the longest AutoBot records in one go.",
       "walkieTalkieFallback": "Walkie-talkie mode works without a trusted cert.",
       "silenceTimeout": "Silence timeout",
       "silence": "Silence",
@@ -1320,6 +1328,10 @@
     "micProcessing": {
       "label": "Clean up microphone audio",
       "hint": "Echo cancellation, noise suppression and automatic gain, so the assistant's own voice from your speakers is not heard as you. Turn off for a headset or studio microphone."
+    },
+    "browserSpeech": {
+      "label": "Use the browser's speech recognition",
+      "hint": "Off: AutoBot recognises your speech itself and the recording stays within AutoBot. On: walkie-talkie, full-duplex and dictation use the browser's recognition, which may send your speech to the browser maker's servers on the internet."
     },
     "consent": {
       "title": "Speaker consent",
@@ -3211,6 +3223,8 @@
         "checksum": "The file changed or was damaged on the way. Upload it again.",
         "keepsFailing": "The connection keeps failing. Try again to resume where it stopped.",
         "stillProcessing": "The file is uploaded and still being processed. It will appear in the knowledge base when it's done.",
+        "contentMismatch": "This file is named as {claimed}, but its content is {content}.",
+        "contentUnknown": "The content of this file is not a supported audio or video type.",
         "failed": "The upload couldn't be completed. Try again to resume it."
       },
       "errorImportUrl": "Failed to import URL content",
@@ -4900,6 +4914,7 @@
       "ragTipOff": "Retrieval-augmented generation is off: chat answers cannot cite this knowledge yet"
     },
     "searchPanel": {
+      "alsoIn": "Also in: {titles}",
       "loadFailed": "Could not load the full document; showing the search excerpt only.",
       "label": "Search results",
       "searching": "Searching…",
@@ -7129,6 +7144,7 @@
       "reload": "Reload",
       "unload": "Unload",
       "discoveringPlugins": "Discovering plugins...",
+      "refusedTitle": "Packages that cannot be used",
       "noNewPlugins": "No new plugins found",
       "noNewPluginsHint": "All discovered plugins are already installed, or no plugin directories are configured.",
       "available": "available",
@@ -7437,6 +7453,23 @@
     "inbox": {
       "waitingForYou": "Waiting for you",
       "skipStep": "Skip step"
+    },
+    "version": {
+      "changed": "This request changed after you opened it. Read it again, then decide.",
+      "read": "I have read the new version",
+      "reload": "Reload the page before you decide. This page does not have the current version of the request.",
+      "settled": "This request was already decided or withdrawn. The list has been updated.",
+      "reviewInInbox": "Review in inbox",
+      "fields": "Changed fields: {fields}"
+    },
+    "details": {
+      "show": "Show details",
+      "hide": "Hide details",
+      "openToApprove": "Open the details before you approve.",
+      "label": "Request details"
+    },
+    "requester": {
+      "named": "{id} (calls itself: {name})"
     }
   },
   "research": {
@@ -9472,8 +9505,6 @@
       "loading": "Loading...",
       "noPending": "No approvals waiting",
       "requestedBy": "Requested by: {id}",
-      "showPayload": "Show Payload",
-      "hidePayload": "Hide Payload",
       "approve": "Approve",
       "reject": "Reject",
       "requestChanges": "Request Changes",
@@ -10957,7 +10988,44 @@
       "createServer": "Create Server",
       "deleteTitle": "Delete MCP Server",
       "deleteConfirm": "Are you sure you want to delete",
-      "deleteUndone": "This cannot be undone."
+      "deleteUndone": "This cannot be undone.",
+      "tabsLabel": "MCP administration",
+      "tabServers": "Servers",
+      "tabTokens": "Client tokens",
+      "tokens": {
+        "title": "Client tokens",
+        "subtitle": "Outside MCP clients use a token to reach AutoBot's own tools.",
+        "new": "New token",
+        "empty": "No client tokens yet",
+        "loadFailed": "The client tokens could not be loaded. Refresh to try again.",
+        "label": "Name",
+        "labelHint": "Name the client that will use the token.",
+        "noLabel": "No name",
+        "scopes": "Access",
+        "createdAt": "Created",
+        "lastUsed": "Last used",
+        "never": "Never",
+        "scope": {
+          "kb": "Knowledge",
+          "memory": "Memory",
+          "agents": "Agents",
+          "code": "Code"
+        },
+        "scopeHint": {
+          "kb": "Search and read the knowledge base",
+          "memory": "Look up what AutoBot remembers and how it connects",
+          "agents": "List the agents and read summaries of their work",
+          "code": "Read indexed code, only from public sources and sources without an owner"
+        },
+        "noExpiry": "The token does not expire. It works until it is revoked.",
+        "create": "Create token",
+        "createFailed": "The token could not be created. Look in the list before you try again.",
+        "createdTitle": "Token created",
+        "shownOnce": "Copy the token now and keep it in a safe place. It is not shown again.",
+        "token": "Token",
+        "copyFailed": "The token could not be copied. Select it in the field and copy it.",
+        "done": "Done"
+      }
     },
     "permissionScopes": {
       "title": "Permission Scopes",

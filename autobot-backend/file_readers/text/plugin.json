@@ -1,0 +1,35 @@
+{
+  "name": "file-reader-text",
+  "version": "1.0.0",
+  "display_name": "Plain text, JSON and HTML",
+  "description": "Reads plain text, JSON and HTML.",
+  "author": "mrveiss",
+  "level": "plugin",
+  "extends": "base",
+  "base_version": "1.0",
+  "provides": {
+    "knowledge.file_type": {
+      "target": "file_readers.text.reader:FILE_TYPES",
+      "contract": "1.0",
+      "holds": {
+        "text": [
+          ".txt",
+          ".md",
+          ".rst",
+          ".markdown",
+          ".text",
+          ".csv"
+        ],
+        "json": [
+          ".json"
+        ],
+        "html": [
+          ".html",
+          ".htm",
+          ".xhtml",
+          ".shtml"
+        ]
+      }
+    }
+  }
+}

@@ -31,6 +31,7 @@ from autobot_shared.tracing import instrument_aiohttp, instrument_redis, shutdow
 from chat_history import ChatHistoryManager
 from chat_workflow import ChatWorkflowManager
 from config.manager import get_config_manager
+from file_type_registry import file_types
 from initialization.background_workers import start_background_workers
 from initialization.mesh_reembed_startup import start_mesh_reembed_consumer
 from initialization.neural_mesh_wiring import wire_neural_mesh_components
@@ -413,19 +414,19 @@ async def _init_database() -> None:
 
 
 async def _hydrate_llm_provider_keys() -> None:
-    """Hydrate provider keys from the System vault (#10088 Task 7) in Phase 1, before any key resolves.
-
-    The vault wins (#18094). ``hydrate_at_startup`` classifies the vault and never raises: no root
-    key means no vault (keys from env, WARNING); a configured vault that cannot be reached leaves
-    every key refused, never silently from env (ERROR). Only "reachable, key absent" allows env.
+    """Hydrate provider keys from the System vault (#10088 Task 7) in Phase 1, then build the provider registry.
+    The vault wins (#18094). ``hydrate_at_startup`` never raises: no root key means keys from env
+    (WARNING); an unreachable vault refuses every key, never silently env (ERROR).
     """
     logger.info("[ 17%] Provider Keys: hydrating from System vault...")
+    from llm_shared.provider_registry import get_provider_registry
     from services.provider_key_vault import hydrate_at_startup
     from user_management.database import get_async_session_factory
 
     hydrated = await hydrate_at_startup(get_async_session_factory)
     if hydrated:
         logger.info("[ 17%] Provider Keys: hydrated %d key(s) from vault: %s", len(hydrated), hydrated)
+    await asyncio.to_thread(get_provider_registry)  # #22417: the AWS credential lookup can wait on the network
 
 
 async def _init_telemetry_and_redis() -> None:
@@ -1892,19 +1893,18 @@ async def _init_plugin_manager(app: FastAPI) -> None:
         # separates it from an empty tree) is observable on app.state instead of discarded with the manager.
         app.state.plugin_manager = plugin_manager
         await start_plugin_manager(plugin_manager)  # #17421: a gate failure retries in the background
-        # #13677: the load tally, not just per-plugin statuses. A status map
-        # nobody totals is why 0-of-7 read the same as "no plugins installed".
+        # #13677: the load tally too; statuses nobody totals made 0-of-7 read the same as "no plugins installed".
         logger.info(
             "PluginManager started — %s | %s", plugin_manager.get_load_report(), plugin_manager.get_plugin_status()
         )
     except Exception as pm_err:
         logger.warning("Plugin manager startup failed (non-critical): %s", pm_err, exc_info=True)
-        # Report the tally here too: this is the crashed-discovery path, and it
-        # is the only place `completed=False` can be seen.
+        # Report the tally here too: only this crashed-discovery path can show `completed=False`.
         manager = getattr(app.state, "plugin_manager", None)
         if manager is not None:
             logger.warning("PluginManager load report after failure: %s", manager.get_load_report())
     await restore_hot_reload()  # #22946: a development restart must not leave the watcher off
+    file_types.report_configuration()  # #23845: after the plugins, so the types they add are known
 
 
 async def _init_content_reach_registry(app: FastAPI) -> None:
@@ -1929,6 +1929,7 @@ async def initialize_background_services(app: FastAPI):
     happens in the background while the app serves requests.
     """
     try:
+        await start_pricing_cache_scheduler(app)  # first: costs are refused until the list is read (#24192)
         await update_app_state_multi(
             initialization_status="phase2",
             initialization_message="Loading knowledge base and AI models...",
@@ -1983,7 +1984,6 @@ async def initialize_background_services(app: FastAPI):
         await _start_community_clustering_loop(app)
         await _start_llc_notification_router(app)
         await _init_content_reach_registry(app)
-        await start_pricing_cache_scheduler(app)  # #16230, wrapper lives beside the scheduler
         await update_app_state_multi(
             initialization_status="ready",
             initialization_message="All services initialized",

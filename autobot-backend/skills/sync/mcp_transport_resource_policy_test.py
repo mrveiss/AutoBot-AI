@@ -64,14 +64,17 @@ class TestStdioTransportPreexecFn:
         assert callable(preexec)
 
     def test_preexec_fn_applies_the_policy_limits(self):
-        policy = _policy(cpu_seconds=10, memory_mb=128, nofile=64)
+        """The long-lived CPU limit, not a worker's per-request one, and a process cap counted before the fork."""
+        policy = _policy(cpu_seconds=10, external_cpu_seconds=900, memory_mb=128, nofile=64)
         transport = StdioTransport("npx -y pkg", resource_policy=policy)
-        preexec = transport._make_preexec_fn()
-
         with patch("services.mcp_isolation_config.apply_rlimits") as mock_apply:
-            preexec()
+            with patch("services.mcp_isolation_config.external_nproc_limit", return_value=800) as count:
+                preexec = transport._make_preexec_fn()
+                count.assert_called_once_with()
+                preexec()
 
-        mock_apply.assert_called_once_with(cpu_seconds=10, memory_mb=128, nofile=64)
+        count.assert_called_once_with()  # not counted again after the fork
+        mock_apply.assert_called_once_with(cpu_seconds=900, memory_mb=128, nofile=64, nproc=800)
 
     @pytest.mark.anyio
     async def test_connect_passes_preexec_fn_to_subprocess_exec(self):

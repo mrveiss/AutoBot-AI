@@ -5,6 +5,8 @@
 
 This guide covers how to author a plugin, define its manifest, integrate with the built-in catalog, manage per-user configuration, and understand the full install-to-uninstall lifecycle. For the runtime plugin SDK (loading, hooks, inter-plugin communication), see `docs/developer/PLUGIN_SDK.md`.
 
+To start a package (module, extension or plugin), use its [create command](PLUGIN_SDK.md#packages-create-test-install); it writes a valid manifest and a passing test, and states which SDK names are public and what a version promises.
+
 ---
 
 ## Plugin Manifest Format (`plugin.json`)
@@ -323,6 +325,45 @@ The planned upgrade path:
 4. **Per-org install namespacing** — replace the single `marketplace:installed` Set with `marketplace:installed:<org_id>` Sets once multi-org support lands (issue #4451).
 
 For now, to publish a plugin: open a PR to `main` adding the plugin under `plugins/core-plugins/` and a catalog entry in `marketplace.py`.
+
+---
+
+## Best Practices
+
+- **Release what you open.** Close files, connections, tasks and threads in `shutdown()`; use context managers where
+  you can. The host removes the hooks and chat tools a plugin registered when it unloads it, but nothing else.
+- **Let `initialize()` fail.** If the plugin cannot work, raise: it is then not loaded, and what it had registered is
+  taken back. An error in a hook callback is logged and does not stop the caller. Log what failed with `self._logger`,
+  and the error's type rather than its text when the call carried a credential:
+
+  ```python
+  async def initialize(self) -> None:
+      try:
+          self.connection = await connect_to_service()
+      except Exception as error:
+          self._logger.error("Failed to connect: %s", type(error).__name__)
+          raise
+  ```
+
+- **Declare what you need.** `dependencies` (plugin names) and `python_dependencies` (module names) are checked before
+  any of your code is imported. Check a library's version yourself if it matters.
+- **Configuration.** Describe every option in `config_schema`; the host checks a given configuration against it. It does
+  not fill in the schema's `default` values, so give each option a default in your code. A stored configuration that no
+  longer matches the schema is dropped at start-up with a warning, and the plugin loads with your defaults.
+- **Test more than the create command's test.** Add cases for a missing and an invalid configuration, and for a
+  dependency that is not there.
+
+---
+
+## Offering an MCP Tool Through a Plugin
+
+1. Create the plugin with the [create command](PLUGIN_SDK.md#packages-create-test-install).
+2. Write a `BaseTool` subclass that calls the MCP tool, and register it in `initialize()` with
+   `get_tool_registry().register(...)` (`autobot_shared.tool_sdk`).
+3. Run the package's test: it checks the registered tool against its contract.
+
+**Chat does not offer these tools yet** (#22304). `plugins/core-plugins/mcp-wrapper-plugin` shows the shape of a
+wrapper only: its methods are placeholders that call no MCP tool.
 
 ---
 

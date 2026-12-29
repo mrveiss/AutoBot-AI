@@ -14,7 +14,9 @@
 # Inputs:
 #   restart_unit_name              the unit to restart (required)
 #   restart_unit_tolerate_failure  true when the unit may legitimately be absent (#2872); default false
-#   restart_unit_daemon_reload     true to reload unit files first; default false
+#   restart_unit_daemon_reload     whether systemd reads the unit files first; default true (#24049): of several
+#                                  roles' handlers with the name `reload systemd` a play keeps the last one, which
+#                                  may run after this restart
 # Privilege escalation is set on the two tasks below. The caller must NOT put `become` on its include_tasks:
 # ansible-core 2.17 rejects it (`TaskInclude.preprocess_data`: "'become' is not a valid attribute for a
 # TaskInclude"). The caller supplies `when` and tags (include_tasks `apply:`).
@@ -30,7 +32,7 @@
   ansible.builtin.systemd:
     name: "{{ restart_unit_name }}"
     state: restarted
-    daemon_reload: "{{ restart_unit_daemon_reload | default(false) | bool }}"
+    daemon_reload: "{{ restart_unit_daemon_reload | default(true) | bool }}"
   become: true
   register: _restart_unit_result
   failed_when: _restart_unit_result is failed and not (restart_unit_tolerate_failure | default(false) | bool)

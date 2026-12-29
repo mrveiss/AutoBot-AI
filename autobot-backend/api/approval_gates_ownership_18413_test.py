@@ -15,6 +15,7 @@ from sqlalchemy.dialects import postgresql
 import api.approval_gates as route
 from api.user_management.dependencies import get_db_session
 from auth_middleware import get_current_user
+from services import approval_execution
 from services.approval_gate_service import ApprovalGateService
 
 _ALICE = {"username": "alice", "role": "user", "user_id": "alice"}
@@ -77,6 +78,22 @@ def test_a_sourced_row_with_no_owner_is_admin_only(monkeypatch):
 def test_a_legacy_unsourced_unowned_row_stays_readable_by_anyone(monkeypatch):
     row = _row(None, source=None)
     assert _client(monkeypatch, row, _BOB).get(f"/approval-gates/{row.id}").status_code == 200
+
+
+def test_a_request_only_an_admin_may_approve_is_shown_to_admins_only(monkeypatch):
+    """#24170: such a request names stored data, and a refusal by anybody would stand."""
+    monkeypatch.setattr(approval_execution, "_ADMIN_ONLY", {"remove_things"})
+    row = _row(None, source=None)
+    row.context = {"action": "remove_things"}
+    assert _client(monkeypatch, row, _BOB).get(f"/approval-gates/{row.id}").status_code == 404
+    assert _client(monkeypatch, row, _ADMIN).get(f"/approval-gates/{row.id}").status_code == 200
+    client, calls = _write_client(monkeypatch, row, _W_BOB)
+    assert client.post(f"/approval-gates/{row.id}/reject", json={"comment": "no"}).status_code == 404
+    assert calls == []
+
+    (clause,) = ApprovalGateService.visibility("bob", False)
+    sql = str(clause.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert "NOT IN ('remove_things')" in sql
 
 
 def test_the_list_route_passes_the_ownership_clauses(monkeypatch):

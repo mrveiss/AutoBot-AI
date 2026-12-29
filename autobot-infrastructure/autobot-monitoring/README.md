@@ -6,7 +6,7 @@
 
 ## Overview
 
-Prometheus + Grafana monitoring stack colocated with the SLM server on .19. Prometheus scrapes node_exporter from all 9 nodes (port 9100) and SLM backend metrics. Grafana dashboards are proxied through the SLM nginx at `/grafana/`.
+Prometheus + Grafana monitoring stack colocated with the SLM server on .19. Prometheus scrapes node_exporter from every node in the fleet (port 9100) and SLM backend metrics. Grafana dashboards are proxied through the SLM nginx at `/grafana/`.
 
 Both Prometheus and Grafana bind loopback — external access is via nginx proxy only.
 
@@ -66,7 +66,7 @@ ansible-playbook playbooks/slm-service-control.yml \
 ## Prometheus Scrape Targets
 
 Configured in `autobot-infrastructure/autobot-monitoring/prometheus.yml`:
-- All 9 nodes: `172.16.168.{19-27}:9100` (node_exporter via autobot-slm-agent)
+- Every node: `172.16.168.{19-27}:9100` (node_exporter via autobot-slm-agent)
 - SLM backend: `localhost:8000/metrics`
 - NPU worker: `172.16.168.22:8081/metrics`
 

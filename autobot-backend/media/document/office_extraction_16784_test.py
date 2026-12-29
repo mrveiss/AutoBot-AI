@@ -27,12 +27,8 @@ import zipfile
 
 import pytest
 
-from media.document.extraction import (
-    DocumentDependencyError,
-    DocumentExtractionError,
-    extract_document,
-    extract_office,
-)
+from file_readers.office.reader import extract_office
+from media.document.extraction import DocumentDependencyError, DocumentExtractionError, extract_document
 
 
 def _ooxml(part: str) -> bytes:
@@ -90,7 +86,7 @@ class TestTheOtherFormatsAreUnchanged:
 
     def test_a_docx_does_not_take_the_office_branch(self, monkeypatch) -> None:
         """docx has its own reader above; routing it here would be a regression."""
-        import media.document.extraction as module
+        import file_readers.office.reader as module
 
         def _fail(*args, **kwargs):
             raise AssertionError("docx must not reach extract_office")
@@ -117,7 +113,7 @@ class TestAMissingLibraryIsADeploymentGap:
     """
 
     def test_an_absent_parser_module_raises_a_dependency_error(self, monkeypatch) -> None:
-        import media.document.extraction as module
+        import file_readers.office.reader as module
 
         monkeypatch.setattr(module.importlib.util, "find_spec", lambda name: None)
         with pytest.raises(DocumentDependencyError) as caught:

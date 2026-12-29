@@ -423,7 +423,7 @@ onMounted(load)
   background: var(--color-error-bg);
   border: 1px solid var(--color-error-border);
   border-radius: var(--radius-md);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .error-banner span { flex: 1; font-size: var(--text-sm); }
@@ -537,7 +537,7 @@ onMounted(load)
 }
 
 .text-warning {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-weight: var(--font-medium);
 }
 </style>

@@ -414,20 +414,6 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_WHISPER_CONTAINER_MIN_BITS_PER_SECOND",
-        type=float,
-        default=16000.0,
-        description=(
-            "Lowest bit rate a compressed file is assumed to have: its size over this is the audio length its "
-            "inference budget is taken from (#23121)."
-        ),
-        component="voice",
-        range=(500.0, 10000000.0),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
         name="AUTOBOT_TRANSCRIBER_VIDEO_PROBE_SECONDS",
         type=float,
         default=10.0,

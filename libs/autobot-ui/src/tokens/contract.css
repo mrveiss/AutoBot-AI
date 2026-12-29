@@ -55,6 +55,10 @@
   /* Error words and the edge of an invalid field (#14778): the status fill itself is too light for text. */
   --aui-color-error-text: #b91c1c;
   --aui-color-error-border: #dc2626;
+  /* Good, warning and info words (#24016), for the same reason. */
+  --aui-color-success-text: #166534;
+  --aui-color-warning-text: #92400e;
+  --aui-color-info-text: #075985;
   --aui-color-info: #0284c7;
   --aui-color-info-contrast: #ffffff;
   --aui-color-info-solid: #0369a1;
@@ -91,6 +95,9 @@
   --aui-radius-md: 0.5rem;
   --aui-radius-lg: 0.75rem;
   --aui-radius-full: 9999px;
+
+  /* ---- Status pill (BaseBadge) --------------------------------------- */
+  --aui-pill-border: 0 solid transparent;
 
   /* ---- Elevation ----------------------------------------------------- */
   --aui-shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);

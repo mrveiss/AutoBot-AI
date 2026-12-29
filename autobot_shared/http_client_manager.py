@@ -22,6 +22,7 @@ import threading
 import time
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
+from functools import partial
 from typing import Any, AsyncIterator, Callable, Dict, Iterator
 
 import aiohttp
@@ -34,15 +35,17 @@ from autobot_shared.http_egress_guard import (
     assert_switch_allows,
     external_apis_disabled,
 )
+from autobot_shared.plugin_attribution import require_capability
 
-# #12656: import from the canonical source directly. This previously went via
-# `constants.threshold_constants`, an autobot-backend module that is itself a
-# pure re-export of ssot_constants — so autobot_shared depended on the backend
-# to reach its own constants, and could not be imported standalone.
+# #12656: from the canonical source; the backend's `constants.threshold_constants` only re-exports it, and going
+# through it made this package depend on the backend.
+from autobot_shared.security.failure_description import describe_failed_request, describe_failure, keep_failed_address
 from autobot_shared.ssot_constants import TimingConstants
 from autobot_shared.tracing import get_trace_context
 
 logger = logging.getLogger(__name__)
+#: The one gate of outbound HTTP (#17459): a package's code needs ``network:outbound``; the base always may.
+_require_outbound = partial(require_capability, "network:outbound", "send outbound HTTP")
 
 
 _W3C_TRACE_HEADERS = frozenset({"traceparent", "tracestate"})
@@ -132,6 +135,7 @@ class HTTPClientManager:
         Returns:
             ClientSession: The shared aiohttp session
         """
+        _require_outbound()  # also tracked_session(), which takes its session here
         if self._closed:
             raise RuntimeError("HTTPClientManager has been closed")
 
@@ -160,17 +164,19 @@ class HTTPClientManager:
             enable_cleanup_closed=True,
         )
 
-        # Create session with timeout and connector
         timeout = ClientTimeout(
             total=30,  # Total timeout
             connect=5,  # Connection timeout
             sock_read=10,  # Socket read timeout
         )
 
+        tracing = aiohttp.TraceConfig()
+        tracing.on_request_exception.append(keep_failed_address)
         self._session = ClientSession(
             connector=self._connector,
             timeout=timeout,
             headers={"User-Agent": "AutoBot/1.0"},
+            trace_configs=[tracing],
         )
 
         logger.info(f"Created new aiohttp ClientSession with pool size: {self._current_pool_size}")
@@ -223,9 +229,8 @@ class HTTPClientManager:
         else:
             self._pending_pool_recreation = False
             logger.info("Recreating session with new pool size")
-            # #23031: same lock as get_session(), so a concurrent request waits for the replacement
-            # instead of creating a second session that this one then overwrites. Lock order is
-            # _counter_lock -> _lock; nothing takes them the other way round.
+            # #23031: get_session()'s lock, so no concurrent request creates a second session this one overwrites.
+            # Lock order is _counter_lock -> _lock; nothing takes them the other way round.
             async with self._lock:
                 if self._closed:  # close() won the lock first: a new session would never be closed
                     return
@@ -312,6 +317,7 @@ class HTTPClientManager:
         beyond a single block — it balances the counter for you and therefore
         cannot be forgotten.
         """
+        _require_outbound()
         if guard_egress is not None:
             # A guard on the initial URL alone is worthless: aiohttp follows
             # redirects by default, so one 302 reaches anything the guard just
@@ -332,14 +338,12 @@ class HTTPClientManager:
                 # The check judged this URL only; a followed redirect would reach a destination it never saw.
                 kwargs["allow_redirects"] = False
 
-        # #23031: awaited inline. It used to be spawned per request with ``fire_and_forget``, and the
-        # task only runs at the caller's next suspension: a request that returned without one left it
-        # pending. The check is interval-gated (a clock read when nothing is due), so it costs nothing
-        # on the hot path. An adjustment failure must never fail the request it rode on.
+        # #23031: awaited inline, as a spawned task was left pending by a request that returned without suspending.
+        # The check is interval-gated, and an adjustment failure never fails the request it rode on.
         try:
             await self._adjust_pool_size()
-        except Exception:
-            logger.exception("http-client pool adjustment failed")
+        except Exception as exc:
+            logger.error("http-client pool adjustment failed: %s", describe_failure(exc))
 
         session = await self.get_session()
 
@@ -351,21 +355,18 @@ class HTTPClientManager:
             self._release_active_slot()
             raise
 
+        failed: Dict[str, Any] = {}
         # Issue #697: Inject W3C trace context into outgoing headers
         try:
             kwargs["headers"] = _with_trace_headers(kwargs.pop("headers", None))
-            return await session.request(method, url, **kwargs)
+            return await session.request(method, url, trace_request_ctx=failed, **kwargs)
         except Exception as e:
             # Also decrement active on error since we're not returning response
             self._error_count += 1
             self._release_active_slot()
-            # Default to ERROR so genuine outbound-call failures are visible.
-            # Health-probe call sites opt out via suppress_error_log=True to avoid
-            # spamming for expected failures against optional services (#9767).
-            if suppress_error_log:
-                logger.debug("HTTP request failed: %s", e)
-            else:
-                logger.error("HTTP request failed: %s", e)
+            # A probe of an optional service opts out (#9767). Only the host: the error may quote a token (#23989).
+            level = logging.DEBUG if suppress_error_log else logging.ERROR
+            logger.log(level, "HTTP request failed: %s", describe_failed_request(method, failed.get("url", ""), e))
             raise
         except BaseException:
             # A cancellation (an ``asyncio.timeout`` deadline, a cancelled task) is not an ``Exception``: without
@@ -457,8 +458,7 @@ class HTTPClientManager:
         # Issue #352: Apply deferred recreation outside of lock to avoid deadlock
         if should_recreate:
             logger.info("Applying deferred session recreation " f"(new pool size: {self._current_pool_size})")
-            # #23031: _counter_lock is released above, so taking _lock here keeps the order
-            # _counter_lock -> _lock and stops a concurrent get_session() creating a second session.
+            # #23031: _counter_lock is released above, so the lock order holds and no second session is made.
             async with self._lock:
                 if self._closed:  # close() won the lock first: a new session would never be closed
                     return
