@@ -20,9 +20,6 @@ const confirm = vi.fn()
 vi.mock('@/composables/useConfirmDialog', () => ({
   useConfirmDialog: () => ({ confirm: (...a: unknown[]) => confirm(...a) }),
 }))
-vi.mock('@/config/ssot-config', () => ({
-  getConfig: () => ({ frontendUrl: 'https://app.example.test' }),
-}))
 
 import ProviderOAuthConnect from './ProviderOAuthConnect.vue'
 import { PROVIDER_OAUTH_CALLBACK_PATH } from '@/utils/providerOAuth'
@@ -52,7 +49,7 @@ describe('ProviderOAuthConnect', () => {
     await flushPromises()
     expect(post).toHaveBeenCalledWith('/api/llm-auth/oauth/initiate', {
       provider_name: 'openai',
-      redirect_uri: `https://app.example.test${PROVIDER_OAUTH_CALLBACK_PATH}`,
+      redirect_uri: `${window.location.origin}${PROVIDER_OAUTH_CALLBACK_PATH}`,
       scope: 'user',
     })
     expect(assign).toHaveBeenCalledWith('https://idp.example.test/authorize?x=1')

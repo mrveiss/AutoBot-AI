@@ -34,8 +34,9 @@ _ZERO_TRACKER = {"count": 0, "last_attempt": None, "exhausted": False, "last_cau
 # heartbeats: one healthy beat alone must never be enough.
 SERVICE_RESTART_SETTLE_S = env_int_clamped("AUTOBOT_SERVICE_RESTART_SETTLE_S", 600, min_v=60, max_v=86400)
 _UP_STATES = frozenset({SystemdState.RUNNING.value, SystemdState.COMPLETED.value})
-#: The cause of a restart that never started, because another run kept the code checkout (#14570).
-NOT_STARTED = "the restart did not start: the code checkout was in use by another run"
+#: The cause of a restart that never started, because another run kept the code checkout (#14570) or a copy was
+#: writing the service's directory (#23746).
+NOT_STARTED = "the restart did not start: the code was in use by another run"
 CRASHED_AFTER_START = "the restart succeeded, but the unit failed again within {settle}s of starting"
 
 
@@ -100,6 +101,11 @@ def clear_service_remediation(service: Service) -> bool:
 def attempts_after_failure(count: int, cause: str | None) -> int:
     """The attempt count after a failed restart. One that never started says nothing about the unit (#14570)."""
     return count if cause == NOT_STARTED else count + 1
+
+
+def which_attempt(count: int, cause: str | None, limit: int) -> str:
+    """How to name the attempt that just failed after *count* earlier ones: only one that counts has a number."""
+    return f"not counted: {cause}" if cause == NOT_STARTED else f"attempt {count + 1}/{limit}"
 
 
 def tracker_after_restart(previous: dict, success: bool, cause: str | None) -> dict:

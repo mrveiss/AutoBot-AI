@@ -29,6 +29,13 @@
 # count, lower the pin in the same PR so the ratchet only ever goes down; the
 # gate prints the figure to use.
 #
+# What this does NOT measure (#17312): implementations of one concept that have
+# drifted apart. jscpd counts runs of identical lines, so a fork leaves the count
+# as soon as the two sides differ enough. A falling pin therefore means less
+# copied text, not that duplication is under control.
+# `tools/lint/check_symbol_forks.py` (one name bound in several modules) and
+# `repo_tests/redaction_concept_census_test.py` (one concept) look for those.
+#
 # #16324: a PR that lands UNDER its pin stays advisory, so two dedup PRs never
 # conflict on a pin line. After a merge to main, the `lower-pins` job below lowers
 # every pin that sits above its measured count, in ONE bot PR that edits only

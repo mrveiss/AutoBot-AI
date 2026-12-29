@@ -112,7 +112,8 @@ const FROZEN: FrozenEntry[] = [
 // 180: the visual browser's worker calls name their routes as literals in useBrowserWorkerApi (#22142).
 // 179: getHealthScore names its route as a literal ApiClient.call instead of a built URL (#23164).
 // 174: the permission store reads the mode and checks a command by typed calls, and its three writes are gone (#23919).
-const UNRESOLVED_COUNT = 174
+// 165: nine requests of the chat's files panel name their routes in typed calls (#21226).
+const UNRESOLVED_COUNT = 165
 
 function only(modules: Record<string, string>, what: string): string {
   const text = Object.values(modules)[0]
