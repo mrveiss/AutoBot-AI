@@ -279,9 +279,38 @@ def test_what_is_left_out_is_left_out_at_every_place(tmp_path: Path, where: str)
     result = _run(tmp_path, "backup_backend_data", out)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    copied = {path.name for path in out.rglob("*")}
-    assert "chats" in copied
-    assert not copied & {"service-keys", "sso_keys", "cores", "secrets.key", ".env"}
+    others = ("backend/data",) if where == "." else ("backend-code-data", "backend-code-data/state")
+    for copy in ("backend", *others):
+        assert (out / copy / "chats" / "a.txt").is_file()
+        assert not {"service-keys", "cores", "secrets.key", ".env"} & set(os.listdir(out / copy))
+        assert not (out / copy / "security" / "sso_keys").exists()
+
+
+def test_folders_are_compared_by_where_they_really_are(tmp_path: Path) -> None:
+    data, out = tmp_path / "state", tmp_path / "backup"
+    (data / "service-keys").mkdir(parents=True)
+    (data / "a.txt").write_text("a", encoding="utf-8")
+    (tmp_path / "files").symlink_to(data)
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"AUTOBOT_STORAGE_DIR={tmp_path / 'files'}")
+
+    result = _run(tmp_path, "backup_backend_data", out)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert set(os.listdir(out)) == {"backend", "backend-code-data"}
+    assert os.listdir(out / "backend") == ["a.txt"]
+
+
+@pytest.mark.parametrize("where", ["service-keys", "service-keys/inner", "cores"])
+def test_a_data_folder_that_is_never_copied_is_refused(tmp_path: Path, where: str) -> None:
+    data = tmp_path / "install" / "autobot-backend" / "data" / where
+    data.mkdir(parents=True)
+    (data / "a.txt").write_text("a", encoding="utf-8")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}")
+
+    result = _run(tmp_path, "backup_backend_data", tmp_path / "backup")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "AUTOBOT_DATA_DIR is" in result.stdout and not (tmp_path / "backup").exists()
 
 
 def test_a_setting_that_names_a_place_left_out_fails_the_backup(tmp_path: Path) -> None:

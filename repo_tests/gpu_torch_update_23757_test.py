@@ -373,8 +373,9 @@ def test_pip_replaces_files_and_so_leaves_the_hard_linked_copy_as_it_was(tmp_pat
     run("cp", "-a", "--link", str(venv), f"{venv}.previous")
     run(*install, str(wheel("2")))
 
-    old = next(Path(f"{venv}.previous").rglob("kept.py")).read_text(encoding="utf-8")
-    assert old == "VERSION = '1'\n" and "'2'" in next(venv.rglob("kept.py")).read_text(encoding="utf-8")
+    kept = f"lib/python{sys.version_info.major}.{sys.version_info.minor}/site-packages/kept.py"
+    assert Path(f"{venv}.previous", kept).read_text(encoding="utf-8") == "VERSION = '1'\n"
+    assert "'2'" in (venv / kept).read_text(encoding="utf-8")
 
 
 def test_the_step_exists_once_and_restarts_nothing() -> None:
@@ -441,7 +442,7 @@ def test_a_failed_install_puts_the_venv_back_and_the_play_goes_on(tmp_path: Path
     assert done.returncode == 0, done.stdout[-1500:]
     assert f"SAID={fails} {imports}" in done.stdout
     assert (venv / "package").read_text(encoding="utf-8").strip() == ("before" if fails else "after")
-    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("venv")) == ["venv"]
+    assert sorted(name for name in os.listdir(tmp_path) if name.startswith("venv")) == ["venv"]
 
 
 def _venv_at(path: Path, mark: str) -> None:
@@ -477,7 +478,7 @@ def test_every_interrupted_state_ends_with_the_venv_that_worked(tmp_path: Path, 
     assert done.returncode == 0, done.stdout[-1500:]
     assert f"SAID=[] BACK={int('venv.previous' in state)}" in done.stdout
     assert (tmp_path / "venv/package").read_text(encoding="utf-8") == "before"
-    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("venv")) == ["venv"]
+    assert sorted(name for name in os.listdir(tmp_path) if name.startswith("venv")) == ["venv"]
 
 
 def test_a_provision_clears_the_update_copies_only_once_the_venv_imports() -> None:

@@ -31,6 +31,8 @@ _BACKEND_PLACES=(
     AUTOBOT_STORAGE_DIR:conversation_files AUTOBOT_WORKSPACES_DIR:workspaces
 )
 _BACKEND_DATABASES=(AUTOBOT_DB_PATH:conversation_files AUTOBOT_TRANSCRIBER_DB_PATH:transcriber)
+# Our own names for folders on the backend; like the settings, they are compared by where they really are.
+_BACKEND_FOLDERS=(_BACKEND_DIR _BACKEND_CODE_DATA_DIR _BACKEND_DATA_DIR)
 
 # Prints the settings that say where the backend keeps its data, and no other line of the file.
 _backend_settings() {
@@ -52,6 +54,19 @@ _backend_setting() {
     [[ "$value" == /* ]] || value="$_BACKEND_DIR/$value"
     # Without "..", so that a folder that holds another one is seen by its path. -s: links are the backend's, not ours.
     realpath -ms -- "$value"
+}
+
+# Prints the settings $1 and our own folders, each with the place it really names: links on the backend are followed.
+_where_they_are() {
+    local settings="$1" setting path arguments=""
+    for setting in "${_BACKEND_FOLDERS[@]}"; do
+        printf -v arguments '%s %q %q' "$arguments" "$setting" "${!setting}"
+    done
+    for setting in AUTOBOT_DATA_DIR "${_BACKEND_PLACES[@]%%:*}" "${_BACKEND_DATABASES[@]%%:*}"; do
+        path=$(_backend_setting "$settings" "$setting")
+        [[ -z "$path" ]] || printf -v arguments '%s %q %q' "$arguments" "$setting" "$path"
+    done
+    ssh "autobot@$BACKEND_HOST" "set --$arguments; while [ \$# -gt 1 ]; do place=\$(realpath -m -- \"\$2\") || exit 1; printf '%s=\"%s\"\\n' \"\$1\" \"\$place\"; shift 2; done"
 }
 
 # Looks through the backend folder $1 and prints a line for each file that needs care: "database PATH" for a SQLite
@@ -267,21 +282,29 @@ _lies_in() {
     return 1
 }
 
+# Says so and succeeds when the setting $1 names a place $2 that a copy of one of the folders $3... leaves out.
+_names_a_place_left_out() {
+    local setting="$1" path="$2" folder name left_out
+    shift 2
+    for folder in "$@"; do
+        left_out=$(_left_out_of "$folder") || return 0
+        while IFS= read -r name; do
+            _lies_in "$path" "$folder/$name" || continue
+            log "ERROR" "❌ $setting is $path, inside $folder/$name, which is not copied with the data"
+            return 0
+        done <<<"$left_out"
+    done
+    return 1
+}
+
 # Fails when a setting in $1 names a place inside the folders $2... that their copy leaves out.
 _no_setting_names_a_place_left_out() {
-    local settings="$1" setting path folder name left_out failed=0
+    local settings="$1" setting path failed=0
     shift
     for setting in "${_BACKEND_PLACES[@]%%:*}" "${_BACKEND_DATABASES[@]%%:*}"; do
         path=$(_backend_setting "$settings" "$setting")
         [[ -n "$path" ]] || continue
-        for folder in "$@"; do
-            left_out=$(_left_out_of "$folder") || return 1
-            while IFS= read -r name; do
-                _lies_in "$path" "$folder/$name" || continue
-                log "ERROR" "❌ $setting is $path, inside $folder/$name, which is not copied with the data"
-                failed=1
-            done <<<"$left_out"
-        done
+        ! _names_a_place_left_out "$setting" "$path" "$@" || failed=1
     done
     return "$failed"
 }
@@ -300,7 +323,9 @@ _backup_backend_places_outside() {
                 continue 2
             fi
         done
-        if [[ "$place" == TRANSCRIBER_DATA_DIR:* ]]; then
+        if _names_a_place_left_out "${place%%:*}" "$path" "$_BACKEND_DATA_DIR"; then
+            failed=1
+        elif [[ "$place" == TRANSCRIBER_DATA_DIR:* ]]; then
             _backup_backend_folder "$path" "$out/backend-transcriber" "" || failed=1
             set -- "$@" "$path"
         else
@@ -318,15 +343,24 @@ _backup_backend_places_outside() {
 
 # Copies the backend's data into folders under $1; non-zero unless all of it is there.
 backup_backend_data() {
-    local out="$1" settings data_dir databases place failed=0
+    local out="$1" settings data_dir databases place folder failed=0
     if ! settings=$(_backend_settings); then
         log "ERROR" "❌ Could not read $_BACKEND_ENV_FILE on the backend; copying the default data folders only"
         settings=""
         failed=1
     fi
+    if ! settings=$(_where_they_are "$settings"); then
+        log "ERROR" "❌ Could not see where the backend's data folders are; nothing of them is copied"
+        return 1
+    fi
+    for folder in "${_BACKEND_FOLDERS[@]}"; do
+        printf -v "$folder" '%s' "$(_backend_setting "$settings" "$folder")"
+    done
+    _BACKEND_ENV_FILE="$_BACKEND_DIR/.env"
 
     data_dir=$(_backend_setting "$settings" AUTOBOT_DATA_DIR)
     data_dir="${data_dir:-$_BACKEND_DATA_DIR}"
+    ! _names_a_place_left_out AUTOBOT_DATA_DIR "$data_dir" "$_BACKEND_DATA_DIR" "$_BACKEND_CODE_DATA_DIR" || return 1
     _BACKEND_DATA_FOLDERS=("$data_dir" "$_BACKEND_CODE_DATA_DIR")
     databases=$(for place in "${_BACKEND_DATABASES[@]}"; do _backend_setting "$settings" "${place%%:*}"; done)
     _backup_backend_folder "$data_dir" "$out/backend" "$databases" || failed=1
