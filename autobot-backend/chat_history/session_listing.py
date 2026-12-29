@@ -198,9 +198,9 @@ class SessionListingMixin(ChatManagerInterface):
     async def list_session_ids(self) -> List[Dict[str, Any]]:
         """Read only: one ``{"chatId": id}`` per chat file, whether or not it can be read (#20030).
 
-        Unlike :meth:`list_sessions` this never runs the old-file cleanup (a report must not delete
-        conversations), never creates the chats directory, and does not drop a file whose content cannot be
-        decrypted: the caller learns that from ``get_session_owner``. An absent directory lists nothing.
+        Unlike :meth:`list_sessions` this never creates the chats directory, and does not drop a file whose
+        content cannot be decrypted: the caller learns that from ``get_session_owner``. An absent directory lists
+        nothing. Neither of them runs the old-file cleanup: a report must not delete conversations.
         """
         chats_directory = self._get_chats_directory()
         if not await run_in_chat_io_executor(os.path.isdir, chats_directory):
