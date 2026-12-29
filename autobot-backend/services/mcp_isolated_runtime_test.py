@@ -337,7 +337,8 @@ class TestIsolatedBridgeRegistry:
 
 
 def test_a_worker_gets_the_temporary_folder_this_process_uses(monkeypatch, tmp_path) -> None:
-    monkeypatch.delenv("TMPDIR", raising=False)
-    monkeypatch.setattr(mcp_isolated_runtime.tempfile, "tempdir", str(tmp_path))
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
 
     assert mcp_isolated_runtime._resolved_paths_env("")["TMPDIR"] == str(tmp_path)

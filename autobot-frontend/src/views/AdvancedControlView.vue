@@ -868,12 +868,12 @@ onMounted(loadTakeovers)
 
 .badge-admin {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .badge-active {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .badge-inactive {
@@ -883,7 +883,7 @@ onMounted(loadTakeovers)
 
 .badge-bundle {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .badge-info {
@@ -915,17 +915,17 @@ onMounted(loadTakeovers)
 
 .btn-warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .btn-info {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .btn-success {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .btn-danger {

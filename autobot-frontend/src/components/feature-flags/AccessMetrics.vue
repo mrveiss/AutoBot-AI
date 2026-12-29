@@ -399,7 +399,7 @@ const formatTime = createDateFormatter({ locale: () => locale.value, unit: 'seco
   height: 64px;
   border-radius: 50%;
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -499,7 +499,7 @@ const formatTime = createDateFormatter({ locale: () => locale.value, unit: 'seco
 }
 
 .trend-down {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .trend-neutral {

@@ -6,13 +6,13 @@
 # centralized_logging role - Default variables
 
 # Loki configuration
-loki_version: "2.9.2"
+loki_version: "{{ (lookup('file', role_path ~ '/../_shared/files/tool-images.yml') | from_yaml).services.loki.image.split(':')[-1].lstrip('v') }}"
 loki_port: 3100
 loki_data_dir: "/var/lib/autobot/loki"
 loki_config_dir: "/etc/autobot/loki"
 
 # Promtail configuration
-promtail_version: "2.9.2"
+promtail_version: "{{ (lookup('file', role_path ~ '/../_shared/files/tool-images.yml') | from_yaml).services.promtail.image.split(':')[-1].lstrip('v') }}"
 promtail_config_dir: "/etc/autobot/promtail"
 promtail_positions_file: "/var/lib/autobot/promtail/positions.yaml"
 

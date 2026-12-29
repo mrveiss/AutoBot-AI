@@ -508,7 +508,7 @@ async function performCleanup() {
   background: var(--color-warning-bg);
   border: 1px solid var(--color-warning-border);
   border-radius: var(--radius-md);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-size: var(--text-sm);
   margin-bottom: var(--spacing-4);
 }

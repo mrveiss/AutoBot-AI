@@ -171,6 +171,7 @@ def _make_load_endpoint_mocks(trust_tier, capabilities):
 
     loaded_plugin = MagicMock()
     loaded_plugin.name = "test-plugin"
+    loaded_plugin.manifest.extends = "base"  # no parent: the route looks after it enables (#23843)
     loaded_plugin.enable = AsyncMock()  # the route enables the plugin it loaded (#19302)
 
     loader = MagicMock()

@@ -1323,14 +1323,14 @@ onMounted(async () => {
 .status-badge.online,
 .status-badge.success {
   background: rgba(34, 197, 94, 0.15);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-badge.pending,
 .status-badge.untested,
 .status-badge.testing {
   background: rgba(234, 179, 8, 0.15);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .status-badge.failed,
@@ -1342,7 +1342,7 @@ onMounted(async () => {
 
 .status-badge.enrolling {
   background: rgba(59, 130, 246, 0.15);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .empty-state {
@@ -1586,12 +1586,12 @@ input.full-width {
 }
 
 .log-task {
-  color: var(--color-info-light);
+  color: var(--terminal-log-task);
   font-weight: 600;
 }
 
 .log-success {
-  color: var(--color-success-light);
+  color: var(--terminal-log-ok);
 }
 
 .log-error {
@@ -1599,7 +1599,7 @@ input.full-width {
 }
 
 .log-warning {
-  color: var(--color-warning-light);
+  color: var(--terminal-log-warn);
 }
 
 .provision-status-bar {
@@ -1615,7 +1615,7 @@ input.full-width {
 }
 
 .provision-stage {
-  color: var(--color-info-light);
+  color: var(--info-fg);
   font-weight: 600;
 }
 
@@ -1663,13 +1663,13 @@ input.full-width {
 
 .phase-active {
   border-color: rgba(96, 165, 250, 0.5);
-  color: var(--color-info-light);
+  color: var(--info-fg);
   font-weight: 600;
 }
 
 .phase-done {
   border-color: rgba(74, 222, 128, 0.3);
-  color: var(--color-success-light);
+  color: var(--ok-fg);
 }
 
 .provision-current-task {
@@ -1720,12 +1720,12 @@ input.full-width {
 
 .health-badge.healthy {
   background: rgba(34, 197, 94, 0.15);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .health-badge.degraded {
   background: rgba(234, 179, 8, 0.15);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .health-badge.critical {
@@ -1777,6 +1777,6 @@ input.full-width {
 
 .success-box {
   border-color: var(--color-success);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 </style>
