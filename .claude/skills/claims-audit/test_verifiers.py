@@ -22,13 +22,13 @@ class TestEndpointVerifier:
         """Test detection of API endpoint claims."""
         verifier = EndpointVerifier("/fake/repo")
 
-        claim = {"text": "The /api/chat/stream endpoint handles streaming"}
+        claim = {"claim": "The /api/chat/stream endpoint handles streaming"}
         assert verifier.can_verify(claim) is True
 
-        claim = {"text": "POST /api/users creates a new user"}
+        claim = {"claim": "POST /api/users creates a new user"}
         assert verifier.can_verify(claim) is True
 
-        claim = {"text": "No endpoint mentioned here"}
+        claim = {"claim": "No endpoint mentioned here"}
         assert verifier.can_verify(claim) is False
 
     def test_extract_endpoint(self):
@@ -48,13 +48,13 @@ class TestTestVerifier:
         """Test detection of test-related claims."""
         verifier = TestVerifier("/fake/repo")
 
-        claim = {"text": "The feature is tested with unit tests"}
+        claim = {"claim": "The feature is tested with unit tests"}
         assert verifier.can_verify(claim) is True
 
-        claim = {"text": "pytest validates the behavior"}
+        claim = {"claim": "pytest validates the behavior"}
         assert verifier.can_verify(claim) is True
 
-        claim = {"text": "This has no testing mention"}
+        claim = {"claim": "This has no testing mention"}
         assert verifier.can_verify(claim) is False
 
     def test_extract_test_subject(self):
@@ -80,13 +80,13 @@ class TestConfigVerifier:
         """Test detection of config-related claims."""
         verifier = ConfigVerifier("/fake/repo")
 
-        claim = {"text": "4 uvicorn workers in production"}
+        claim = {"claim": "4 uvicorn workers in production"}
         assert verifier.can_verify(claim) is True
 
-        claim = {"text": "Redis runs on port 6379"}
+        claim = {"claim": "Redis runs on port 6379"}
         assert verifier.can_verify(claim) is True
 
-        claim = {"text": "No config values mentioned"}
+        claim = {"claim": "No config values mentioned"}
         assert verifier.can_verify(claim) is False
 
     def test_extract_config_value(self):
@@ -113,13 +113,13 @@ class TestCodeVerifier:
         """Test detection of code-related claims."""
         verifier = CodeVerifier("/fake/repo")
 
-        claim = {"text": "ChatService handles messaging", "category": "feature"}
+        claim = {"claim": "ChatService handles messaging", "category": "features"}
         assert verifier.can_verify(claim) is True
 
-        claim = {"text": "The UserManager class exists", "category": "architecture"}
+        claim = {"claim": "The UserManager class exists", "category": "architecture"}
         assert verifier.can_verify(claim) is True
 
-        claim = {"text": "Uses ChromaDB client", "category": "infrastructure"}
+        claim = {"claim": "Uses ChromaDB client", "category": "infrastructure"}
         assert verifier.can_verify(claim) is True
 
     def test_extract_code_entities(self):
