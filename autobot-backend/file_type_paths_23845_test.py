@@ -6,6 +6,8 @@
 
 import asyncio
 from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -15,7 +17,7 @@ from autobot_shared.file_types_contract import FileType
 from autobot_shared.plugin_sdk.connection_points import PointDeclaration
 from autobot_shared.plugin_sdk.point_catalog import KNOWLEDGE_FILE_TYPE
 from autobot_shared.ssot_config import config
-from chat_workflow import attachment_context
+from chat_workflow import attachment_context, attachment_extract
 from file_type_registry import file_types
 from knowledge.connectors.base import AbstractConnector
 from knowledge.connectors.content_extraction import extract_typed_text
@@ -90,6 +92,31 @@ async def test_a_packaged_type_is_read_through_a_chat_attachment(packaged_types,
     text = await attachment_context._extract(None, "s", {"file_path": str(path)}, ".rtfx")
 
     assert text == "rich 5"
+
+
+@pytest.mark.asyncio
+async def test_a_chat_attachment_follows_its_type_being_turned_off_and_on(monkeypatch, tmp_path) -> None:
+    """Neither the text nor the refusal of an earlier turn outlives the setting."""
+    attachment_extract.clear_text_cache()
+    path = tmp_path / "a.json"
+    await asyncio.to_thread(path.write_text, "{}", encoding="utf-8")
+    info = {"file_id": "f", "file_path": str(path), "filename": "a.json", "mime_type": "application/json"}
+    manager = SimpleNamespace(get_file_content=AsyncMock(return_value={"content": "{}"}))
+    enabled = config.misc.disabled_file_types
+
+    async def answer() -> str:
+        try:
+            return await attachment_context._read_text(manager, "s", info)
+        except attachment_context._Skip as skip:
+            return skip.code
+
+    seen = []
+    for disabled in (enabled, "json", enabled):
+        monkeypatch.setattr(config.misc, "disabled_file_types", disabled)
+        seen.append(await answer())
+    attachment_extract.clear_text_cache()
+
+    assert seen == ["{}", "unsupported", "{}"]
 
 
 def test_a_text_like_packaged_type_is_decoded_by_the_base(packaged_types) -> None:
