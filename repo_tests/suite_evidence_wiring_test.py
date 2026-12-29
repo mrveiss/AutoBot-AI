@@ -93,11 +93,12 @@ def _pytest_targets(run: str) -> set[str]:
 
 
 def test_the_history_step_runs_exactly_the_tests_the_allowlist_says_skip_in_a_shard(jobs) -> None:
-    """#23520: the dedicated step names the two skipping tests; whole files would re-run every other test twice."""
+    """#23520: the dedicated step names the skipping tests; whole files would re-run every other test twice."""
     run = _step(jobs["python-shard"], "Run the git-history guards with full history")["run"]
     nodes = {
         "scripts/lint_conventions_test.py::test_every_sha_exemption_names_a_commit_that_exists",
         "repo_tests/python_filter_covers_its_guards_test.py::test_the_ceiling_may_not_rise_above_the_base_revision",
+        "repo_tests/migration_revisions_unique_15866_test.py::test_no_revision_id_is_taken_on_main_already",
     }
     assert _pytest_targets(run) == nodes
     for node in nodes:

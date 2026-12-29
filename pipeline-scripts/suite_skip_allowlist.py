@@ -103,6 +103,12 @@ _DEDICATED = (
         "cannot compare against the base revision",
         _HISTORY_STEP,
     ),
+    _dedicated(
+        "repo_tests/migration_revisions_unique_15866_test.py",
+        "cannot read main's migrations in this checkout",
+        "cannot read main's migrations in this checkout",
+        _HISTORY_STEP,
+    ),
 )
 
 #: ``equivalent-to-suite``, a guard that never runs on the CI runner: a defect (#21371) the suite tolerates
