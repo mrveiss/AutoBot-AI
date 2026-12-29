@@ -142,9 +142,6 @@ autobot-backend/orchestration/orchestrator_legacy_api.py::_DeprecatedRequestMixi
 autobot-backend/orchestration/workflow_executor.py::LegacyWorkflowExecutor.execute_coordinated_workflow::return-dict::760f6653
 autobot-backend/orchestration/workflow_executor.py::LegacyWorkflowExecutor.request_plan_approval::return-dict::0cf7275c
 autobot-backend/orchestrator.py::Orchestrator.run_workflow::return-dict::760f6653
-autobot-backend/plugin_install.py::_read_manifest::HTTPException::38b6d43b
-autobot-backend/plugin_install.py::_read_manifest::HTTPException::e655f400
-autobot-backend/plugin_install.py::install_from_zip::HTTPException::6e51c06e
 autobot-backend/plugin_manager.py::approve_plugin_capabilities::HTTPException::df251880
 autobot-backend/plugin_manager.py::update_plugin_config::HTTPException::f198836b
 autobot-backend/prompt_manager.py::PromptManager._scan_for_injection::return-dict::760f6653

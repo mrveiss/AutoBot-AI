@@ -126,9 +126,38 @@ Pydantic model defining plugin metadata:
     "dependencies": ["other-plugin"],  # Plugin slugs — load order, NOT pip names
     "python_dependencies": ["aiohttp"], # Importable MODULE names (Pillow -> "PIL")
     "config_schema": {...},            # JSON schema
-    "hooks": ["hook_name"]             # Hooks provided
+    "hooks": ["hook_name"],            # Hooks provided
+    "level": "plugin",                 # "module", "extension" or "plugin" (default)
+    "extends": "base",                 # Parent package name, or "base" (default)
+    "base_version": "1.0",             # Optional: SDK contract written for, "MAJOR.MINOR"
+    "owns": {                          # Optional; one entry has one enabled owner
+        "routes": [], "pages": [], "settings": [],
+        "permissions": [], "translations": [], "data_stores": []
+    }
 }
 ```
+
+**Level and parent.** A module extends only `"base"`; an extension must name a parent package; a plugin may
+extend either. No package may be named `base` or extend itself. `kind` stays `"plugin"` for every level:
+`"kind": "extension"` (hook middleware) and `"level": "extension"` (a package under one parent) are different things.
+
+**`owns`.** Entries are compared within one kind, as exact strings after trimming; a blank entry, or one listed twice,
+makes the manifest invalid. Two enabled packages that claim one entry are both refused, with what needs them; load
+order does not decide. A package that is not enabled, or is refused for another reason, takes no part. Enabling or
+loading a package whose entry an enabled package claims answers 409; disable the other one first. An enable is checked
+again after it is written, and taken back if another worker enabled a rival meanwhile (both may then be off). When the
+enable state cannot be read, a shared claim is not judged: 503, and nothing is switched on.
+
+**`base_version`** is the plugin SDK contract version (currently `1.0`), not the product release. It is supported
+when the major is the same and the minor is not newer. Absent means not declared.
+
+**Order and state.** Packages load after their `dependencies` and their parent, and unload in reverse. A package
+with a missing requirement, a dependency cycle, an unsupported `base_version` or an invalid manifest is refused:
+enable answers 409, and load answers 403 for a package no admin has enabled and otherwise 409. A package is on only
+while its parent is: disabling the parent switches its children off and leaves their own settings as they were.
+
+`GET /api/plugins/discover` lists under `refused`, with the reason, every package that is refused and every one held
+back because a parent or a dependency is disabled or not loaded, as the worker that answers sees it.
 
 ### PluginRegistry
 
@@ -284,7 +313,7 @@ Configuration is persisted in Redis at `plugin:config:{plugin_name}`.
 | Endpoint | Method | Description |
 |----------|--------|-------------|
 | `/api/plugins` | GET | List loaded plugins |
-| `/api/plugins/discover` | GET | Discover available plugins |
+| `/api/plugins/discover` | GET | Discover available plugins, and why any is refused or held |
 | `/api/plugins/{name}/load` | POST | Load plugin |
 | `/api/plugins/{name}/unload` | POST | Unload plugin |
 | `/api/plugins/{name}/reload` | POST | Schedule a backend restart so the plugin loads its current code |
@@ -372,7 +401,7 @@ tail -f /var/log/autobot/backend.log | grep plugin
 
 **Common issues:**
 - Entry point path incorrect
-- Missing dependencies
+- Missing dependencies, or a parent that is disabled (see `refused` in `GET /api/plugins/discover`)
 - Syntax errors in plugin code
 - Invalid manifest JSON
 

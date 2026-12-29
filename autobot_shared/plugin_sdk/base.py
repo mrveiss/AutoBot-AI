@@ -11,6 +11,7 @@ and plugin registry for managing plugin lifecycle.
 Issue #730 - Plugin SDK for extensible tool architecture.
 Issue #6971 - PluginLoadError for declarative required_env validation.
 Issue #9049 - Plugin capability manifest system.
+Issue #23843 - A package's level, parent, base contract version and what it owns.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, Callable, Dict, List
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .capabilities import PluginCapability, TrustTier
 
@@ -41,6 +42,61 @@ _SEMVER_PATTERN = re.compile(
     r"(?:\.(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?"
     r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
 )
+
+
+#: The name a package's ``extends`` uses for the base itself; no package may take it.
+BASE_PACKAGE = "base"
+#: The version of the plugin SDK's contract with packages, not the product's release number.
+BASE_CONTRACT_VERSION = "1.0"
+_CONTRACT_PATTERN = re.compile(r"^(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})$")  # short enough for int() to always read
+
+
+def base_version_refusal(wanted: str | None) -> str | None:
+    """Why a package written for contract *wanted* cannot load: it needs the same major and no newer minor."""
+    if wanted is None:
+        return None
+    major, minor = (int(part) for part in wanted.split("."))
+    own_major, own_minor = (int(part) for part in BASE_CONTRACT_VERSION.split("."))
+    if major == own_major and minor <= own_minor:
+        return None
+    return f"needs base contract version {wanted}, which this base ({BASE_CONTRACT_VERSION}) does not support"
+
+
+def is_package_name(name: str) -> bool:
+    """Whether *name* has the form of a package name: alphanumeric with ``-`` or ``_``."""
+    return name.replace("_", "").replace("-", "").isalnum()
+
+
+class PackageLevel(str, Enum):
+    """The level of a package, as ``docs/architecture/PLATFORM_MODEL.md`` defines them."""
+
+    MODULE = "module"
+    EXTENSION = "extension"
+    PLUGIN = "plugin"
+
+
+class PackageOwns(BaseModel):
+    """What a package declares as its own, by name (#18015). Two enabled packages may not claim one entry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    routes: List[str] = Field(default_factory=list)
+    pages: List[str] = Field(default_factory=list)
+    settings: List[str] = Field(default_factory=list)
+    permissions: List[str] = Field(default_factory=list)
+    translations: List[str] = Field(default_factory=list)
+    data_stores: List[str] = Field(default_factory=list)
+
+    @field_validator("*")
+    @classmethod
+    def _entries(cls, value: List[str]) -> List[str]:
+        """Entries are compared as exact strings once trimmed: none blank, none listed twice."""
+        trimmed = [entry.strip() for entry in value]
+        if not all(trimmed):
+            raise ValueError("an owns entry must not be blank")
+        if len(set(trimmed)) != len(trimmed):
+            raise ValueError("an owns entry is listed twice")
+        return trimmed
 
 
 class PluginLoadError(RuntimeError):
@@ -140,6 +196,11 @@ class PluginManifest(BaseModel):
         description="Plugin trust level: official, verified, community, unverified",
     )
 
+    level: PackageLevel = Field(PackageLevel.PLUGIN, description="module, extension or plugin (#23843)")
+    extends: str = Field(BASE_PACKAGE, description="Parent package name, or 'base'")
+    base_version: str | None = Field(None, description="'MAJOR.MINOR' of the base contract it was written for")
+    owns: PackageOwns = Field(default_factory=PackageOwns, description="What the package declares as its own")
+
     @field_validator("version")
     @classmethod
     def validate_version(cls, v: str) -> str:
@@ -156,9 +217,28 @@ class PluginManifest(BaseModel):
     @classmethod
     def validate_name(cls, v: str) -> str:
         """Validate plugin name format."""
-        if not v.replace("_", "").replace("-", "").isalnum():
-            raise ValueError("Plugin name must be alphanumeric with - or _")
+        if not is_package_name(v) or v == BASE_PACKAGE:
+            raise ValueError("Plugin name must be alphanumeric with - or _, and not 'base'")
         return v
+
+    @field_validator("base_version")
+    @classmethod
+    def validate_base_version(cls, v: str | None) -> str | None:
+        """'MAJOR.MINOR', or nothing."""
+        if v is not None and not _CONTRACT_PATTERN.match(v):
+            raise ValueError("base_version must be 'MAJOR.MINOR', each at most four digits")
+        return v
+
+    @model_validator(mode="after")
+    def validate_parent(self) -> "PluginManifest":
+        """A module extends only the base, an extension names another parent, nothing extends itself."""
+        if not is_package_name(self.extends) or self.extends == self.name:
+            raise ValueError("extends must name the base or another package")
+        if self.level is PackageLevel.MODULE and self.extends != BASE_PACKAGE:
+            raise ValueError("a module extends only the base")
+        if self.level is PackageLevel.EXTENSION and self.extends == BASE_PACKAGE:
+            raise ValueError("an extension must name its parent package")
+        return self
 
 
 class BasePlugin(ABC):
