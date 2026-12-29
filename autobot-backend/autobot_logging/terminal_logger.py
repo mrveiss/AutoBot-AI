@@ -122,7 +122,7 @@ class TerminalLogger:
     ) -> Dict[str, Any]:
         """Create a structured log entry dictionary. Issue #620."""
         timestamp = datetime.now(tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
-        log_entry = {
+        log_entry: Dict[str, Any] = {
             "timestamp": timestamp,
             "run_type": run_type.upper(),
             "command": command,

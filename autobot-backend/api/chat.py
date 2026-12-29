@@ -65,6 +65,7 @@ from api.user_management.dependencies import require_org_context
 from api.websockets import NON_CONVERSATIONAL_WEBSOCKET_MESSAGE_TYPES
 from auth_middleware import get_current_user
 from autobot_shared.embedding_model import failed_search_note
+from autobot_shared.env_utils import truthy
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail, user_facing_detail
 from autobot_shared.logging_manager import get_logger
@@ -319,9 +320,8 @@ def _process_streaming_groups(merged: List[Dict]) -> List[Dict]:
 # Router Configuration
 # ====================================================================
 
-# Phase 4 (#7590): feature flag — default-off; enable in staging then flip to default-on.
-# Reads env at import time (process restart required to change).
-_CHAT_SSOT_STRICT = config.chat_ssot_strict.lower() == "true"
+# Phase 4 (#7590): feature flag, off by default. Read at import: a change needs a process restart.
+_CHAT_SSOT_STRICT = truthy(config.chat_ssot_strict)
 
 router = APIRouter(tags=["chat"])
 logger = get_logger(__name__)
