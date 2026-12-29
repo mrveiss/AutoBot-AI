@@ -293,7 +293,7 @@ def test_every_entity_delete_drops_its_collection():
     for rel in (
         "api/work_items.py",
         "api/sprints.py",
-        "api/companies.py",
+        "services/company_deletion.py",
         "services/project_disposal.py",
     ):
         source = (llc / rel).read_text(encoding="utf-8")

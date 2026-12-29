@@ -27,7 +27,6 @@ _BY_ID_ALONE = {
     "comment_wake_service.py::trigger_comment_wake",
     "delete_guard.py::lock_row",
     "goal.py::get",
-    "handoff.py::_get_agent_held",
     "handoff.py::_get_and_validate_human",
     "handoff.py::get_brief",
     "label_service.py::get",

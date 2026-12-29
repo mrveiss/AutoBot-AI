@@ -169,7 +169,7 @@ async def test_checking_out_an_unlocked_user_assigned_item_leaves_only_the_agent
     session.execute.return_value = MagicMock(scalar_one_or_none=MagicMock(return_value=item))
 
     with patch("llc.services.work_item_service.get_async_redis_client", new=AsyncMock(return_value=None)):
-        claimed = await WorkItemService().checkout(session, str(item.id), agent_id)
+        claimed = await WorkItemService().checkout(session, str(item.id), agent_id, company_id=str(item.company_id))
 
     assert claimed.assignee_user_id is None
     assert claimed.assignee_agent_id == uuid.UUID(agent_id)

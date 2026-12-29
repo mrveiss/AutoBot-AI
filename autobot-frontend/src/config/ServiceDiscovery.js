@@ -18,7 +18,6 @@ import { getConfig, getServiceUrl as ssotGetServiceUrl, getApiBase, getBackendUr
 import { buildDefaultServiceUrl, buildDefaultVncUrl } from './defaults.js';
 import { createLogger } from '@/utils/debugUtils';
 import { VNC_CLIENT_PATH } from '@/config/vnc-client';
-import { ownValue } from '@autobot/ui';
 
 const logger = createLogger('ServiceDiscovery');
 
@@ -159,7 +158,6 @@ export default class ServiceDiscovery {
     return {
       backend: {
         envVar: 'VITE_API_BASE_URL',
-        hostVar: 'VITE_BACKEND_HOST',
         portVar: 'VITE_BACKEND_PORT',
         port: String(cfg.port.backend),
         protocol: cfg.httpProtocol,
@@ -170,7 +168,6 @@ export default class ServiceDiscovery {
       // DORMANT: VNC browser path replaced by screenshot panel (#1130). Preserved for #5136 re-integration.
       vnc_desktop: {
         envVar: 'VITE_DESKTOP_VNC_URL',
-        hostVar: 'VITE_DESKTOP_VNC_HOST',
         portVar: 'VITE_DESKTOP_VNC_PORT',
         port: String(cfg.vnc.desktop.port),
         protocol: cfg.httpProtocol,
@@ -178,7 +175,6 @@ export default class ServiceDiscovery {
       },
       vnc_terminal: {
         envVar: 'VITE_TERMINAL_VNC_URL',
-        hostVar: 'VITE_TERMINAL_VNC_HOST',
         portVar: 'VITE_TERMINAL_VNC_PORT',
         port: String(cfg.vnc.terminal.port),
         protocol: cfg.httpProtocol,
@@ -186,7 +182,6 @@ export default class ServiceDiscovery {
       },
       vnc_playwright: {
         envVar: 'VITE_PLAYWRIGHT_VNC_URL',
-        hostVar: 'VITE_PLAYWRIGHT_VNC_HOST',
         portVar: 'VITE_PLAYWRIGHT_VNC_PORT',
         port: String(cfg.vnc.playwright.port),
         protocol: cfg.httpProtocol,
@@ -194,7 +189,6 @@ export default class ServiceDiscovery {
       },
       npu_worker: {
         envVar: 'VITE_NPU_WORKER_URL',
-        hostVar: 'VITE_NPU_WORKER_HOST',
         portVar: 'VITE_NPU_WORKER_PORT',
         port: String(cfg.port.npu),
         protocol: cfg.httpProtocol,
@@ -202,7 +196,6 @@ export default class ServiceDiscovery {
       },
       ollama: {
         envVar: 'VITE_OLLAMA_URL',
-        hostVar: 'VITE_OLLAMA_HOST',
         portVar: 'VITE_OLLAMA_PORT',
         port: String(cfg.port.ollama),
         protocol: cfg.httpProtocol,
@@ -210,7 +203,6 @@ export default class ServiceDiscovery {
       },
       playwright: {
         envVar: 'VITE_PLAYWRIGHT_API_URL',
-        hostVar: 'VITE_PLAYWRIGHT_HOST',
         portVar: 'VITE_PLAYWRIGHT_PORT',
         port: String(cfg.port.browser),
         protocol: cfg.httpProtocol,
@@ -223,13 +215,6 @@ export default class ServiceDiscovery {
    * Resolve host with intelligent fallback
    */
   async _resolveHost(serviceName, serviceConfig) {
-    // Check explicit host environment variable
-    const envHost = import.meta.env[serviceConfig.hostVar];
-    if (envHost) {
-      this.log(`Using explicit host for ${serviceName}:`, envHost);
-      return envHost;
-    }
-
     // Determine environment context
     const environment = this._detectEnvironment();
     this.log(`Detected environment: ${environment}`);
@@ -356,7 +341,7 @@ export default class ServiceDiscovery {
         'playwright': buildDefaultServiceUrl('browser')
       };
 
-      return ownValue(legacyFallbacks, serviceName, null);
+      return legacyFallbacks[serviceName] || null;
     } catch (error) {
       logger.warn(`Failed to build fallback URL for ${serviceName}:`, error.message);
       return null;

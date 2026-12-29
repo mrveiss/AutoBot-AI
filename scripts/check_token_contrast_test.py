@@ -338,12 +338,12 @@ class TestErrorWords:
     PILL = "--bad-bg: #000000; --bad-fg: #ffffff; --color-error: #ef4444;"
     FILLS = "--color-success: #10b981; --color-warning: #f59e0b; --color-info: #3b82f6;"
     WORDS = " ".join(f"--{status}-bg: #ffffff; --{status}-fg: #1f2937;" for status in contrast.STATUS_WORDS)
+    TEXT = " ".join(f"{name}: #1f2937;" for name in contrast._BODY_TEXT_TOKENS)
 
     def _failures(self, tmp_path, declarations):
         path = tmp_path / "fx.css"
-        path.write_text(
-            f":root {{ {self.PILL} {self.FILLS} {self.SURFACES} {self.WORDS} {declarations} }}", encoding="utf-8"
-        )
+        fixture = f"{self.TEXT} {self.PILL} {self.FILLS} {self.SURFACES} {self.WORDS} {declarations}"
+        path.write_text(f":root {{ {fixture} }}", encoding="utf-8")
         return contrast.check_error_text([contrast.ThemeSpec("fx", [(path, ":root", "")])])[1]
 
     def test_the_readable_colour_passes(self, tmp_path):
@@ -380,6 +380,13 @@ class TestErrorWords:
         failures = self._failures(tmp_path, "--alert-text: #9a3412; --ok-fg: #15803d;")
 
         assert failures and all("success tint" in f for f in failures)
+
+    @pytest.mark.parametrize("name", contrast._BODY_TEXT_TOKENS)
+    def test_text_must_read_on_the_second_surface_too(self, tmp_path, name):
+        """#24014: quiet text that reads on the page and not on the panel inside it."""
+        quiet = f"--alert-text: #9a3412; --bg-tertiary: #e5e7eb; {name}: #6b7280;"
+
+        assert self._failures(tmp_path, quiet) == [f"fx: {name} on --bg-tertiary = 3.90:1 < 4.5"]
 
     def test_a_status_pair_a_theme_does_not_repaint_is_reported(self, tmp_path):
         failures = self._failures(tmp_path, "--alert-text: #9a3412; --info-fg: var(--nowhere);")

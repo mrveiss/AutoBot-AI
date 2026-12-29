@@ -13,10 +13,9 @@ export const ISSUE = "#24005";
 //: fallback in another statement (`if (table[key])`, `table[key] ? a : b`); filling a table by such keys
 //: (`if (!groups[key]) groups[key] = []`, which `Object.create(null)` makes safe).
 export const SEVERITY = "block";
-//: The components of the main app follow in the second part of #24005.
+//: The components and the configuration of the main app follow in the second part of #24005.
 export const TARGETS = [
   "autobot-frontend/src/composables",
-  "autobot-frontend/src/config",
   "autobot-frontend/src/constants",
   "autobot-frontend/src/models",
   "autobot-frontend/src/utils",

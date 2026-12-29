@@ -21,6 +21,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.slm_rest_url import rest_url
 from autobot_shared.ssot_config import config
+from autobot_shared.tls import get_internal_tls_context
 from services.skill_management.skill_extractor import ExtractedSkill
 from services.slm_client import get_slm_client
 from services.slm_policy import fetch_slm_policy_json
@@ -166,11 +167,12 @@ class SkillProposer:
         if not await _proposals_enabled():
             return {"status": "disabled"}
         try:
+            url = rest_url(config.slm_url, "/api/skills/propose")
             async with await self.http_client.post(
-                rest_url(config.slm_url, "/api/skills/propose"),
+                url,
                 json=payload,
                 timeout=config.timeout.llm_call,
-                ssl=False,  # Self-signed certs in dev
+                ssl=get_internal_tls_context(url),
                 guard_egress=EGRESS_POLICY,
             ) as response:
                 if response.status != 200:

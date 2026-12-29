@@ -176,7 +176,7 @@ class SyncOrchestrator:
             "rsync",
             "-avz",
             RSYNC_NEVER_WORLD_WRITABLE,
-            *[arg for pattern in rsync_artifact_excludes() for arg in ("--exclude", pattern)],
+            *[arg for pattern in rsync_artifact_excludes(source_path) for arg in ("--exclude", pattern)],
             "-e",
             ssh_opts,
             "--",

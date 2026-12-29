@@ -110,7 +110,7 @@ ALLOWED_COMPONENTS = frozenset(
         # api/code_sync.py (_WORKER_COMPONENTS / _WORKER_COMPONENT_PIP /
         # _COMPONENT_SERVICES) traced to its actual ansible deploy task — notably
         # the restart target is NOT derivable from the component name for two of
-        # them (slm-agent -> autobot-agent, browser-worker -> autobot-playwright).
+        # them (autobot-slm-agent -> slm-agent, browser-worker -> autobot-playwright).
         "autobot-ai-stack",
         "autobot-npu-worker",
         "autobot-browser-worker",
@@ -252,11 +252,9 @@ _EXPECTED_DRIFT_PREFIXES: tuple[str, ...] = ("autobot_shared/",)
 # rationale as #11459.
 #
 #   autobot-backend/config/npu_workers.yaml — the worker registry, written by
-#   NPUWorkerManager._save_workers_to_config() on every worker add/remove/update
-#   (services/npu_worker_manager.py). Neither this path nor any source of it
-#   exists under autobot-backend/ in the repo; the live file is state, not
-#   deployed code. Comparing it reported permanent false drift, and resolving
-#   that drift would DELETE the live worker registry.
+#   NPUWorkerManager. It has no source: comparing it reported permanent false drift,
+#   and resolving that would DELETE it. deploy_artifacts.HOST_KEPT_FILES are
+#   tracked, but no sync delivers them (#23815).
 #
 #   <backend>/autobot_shared — a symlink to <root>/autobot_shared created by
 #   _ensure_autobot_shared_symlink (#10912) and absent from code_source. Before
@@ -265,7 +263,8 @@ _EXPECTED_DRIFT_PREFIXES: tuple[str, ...] = ("autobot_shared/",)
 #   refuses on ANY would-be deletion — is what stops every unforced backend
 #   resolve from being refused over an entry the deploy itself creates.
 _DEPLOY_ONLY_ENTRIES: dict[str, frozenset[str]] = {
-    "autobot-backend": frozenset({"config/npu_workers.yaml", "autobot_shared"}),
+    "autobot-backend": frozenset({"config/npu_workers.yaml", "autobot_shared"})
+    | deploy_artifacts.host_kept_entries("autobot-backend"),
     "autobot-slm-backend": frozenset({"autobot_shared"}),
 }
 

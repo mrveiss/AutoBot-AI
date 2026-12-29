@@ -49,7 +49,9 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 from testkit.fake_async_session import FakeAsyncSession
 
@@ -199,7 +201,9 @@ def test_remediate_failed_service_uses_its_own_playbook_timeout_constant():
     real_playbook_executor_module.get_playbook_executor = lambda: fake_executor
     try:
         service = reconciler.ReconcilerService()
-        node = SimpleNamespace(node_id="node-14524", hostname="node-14524", ansible_target="node-14524")
+        node = SimpleNamespace(
+            node_id="node-14524", hostname="node-14524", ansible_target="node-14524", ip_address="node.example.test"
+        )
         service_row = SimpleNamespace(service_name="autobot-pg-backup", extra_data=None)
         # The row is already persisted (the reconciler loaded it); a real session refuses to refresh anything else.
         db = FakeAsyncSession(rows={(SimpleNamespace, "autobot-pg-backup"): service_row})
@@ -274,7 +278,9 @@ class _Clock:
 
 
 def _degraded_node() -> SimpleNamespace:
-    return SimpleNamespace(node_id="node-14524", hostname="node-14524", ansible_target="node-14524")
+    return SimpleNamespace(
+        node_id="node-14524", hostname="node-14524", ansible_target="node-14524", ip_address="node.example.test"
+    )
 
 
 def _gap_after_one_attempt(work_duration_s: int) -> int:
@@ -413,3 +419,47 @@ def test_floor_extension_matters_once_an_operator_raises_the_playbook_timeout():
     assert (
         tracker.get("exhausted") is True
     ), f"escalation failed once the playbook timeout was raised past the pre-#14524 margin -- got {tracker}"
+
+
+def test_a_restart_refused_because_of_a_running_copy_does_not_count_as_an_attempt(monkeypatch):
+    """#23746: it never started. The guard gets the node's address, so that other machines are not concerned."""
+    asked: list = []
+
+    class _Refused(RuntimeError):
+        operator_message = "a copy is running"
+
+    def refuse(*question):
+        asked.append(question)
+        raise _Refused
+
+    executor = MagicMock()
+    monkeypatch.setitem(sys.modules, "services.service_restart", SimpleNamespace(agreed_action=refuse))
+    monkeypatch.setitem(
+        sys.modules, "services.playbook_executor", SimpleNamespace(get_playbook_executor=lambda: executor)
+    )
+    restart = reconciler.ReconcilerService()._restart_service_via_ansible("n1", "unit-a", 1, "node.example.test")
+
+    assert asyncio.run(restart) == (False, reconciler.NOT_STARTED)
+    assert asked == [("node.example.test", "restart", ["unit-a"])]
+    executor.execute_playbook.assert_not_called()
+    assert reconciler.attempts_after_failure(2, reconciler.NOT_STARTED) == 2
+
+
+@pytest.mark.parametrize(("cause", "left"), [(reconciler.NOT_STARTED, 1), ("exit 1", 0)])
+def test_a_refused_restart_is_not_reported_as_a_spent_attempt(cause, left, monkeypatch):
+    """#23746: the event and the message of a refusal name no attempt that did not take place."""
+    monkeypatch.setattr(reconciler, "NodeEvent", SimpleNamespace)
+    service, db = reconciler.ReconcilerService(), FakeAsyncSession()
+    said = service._broadcast_remediation_event = AsyncMock()
+    asyncio.run(
+        service._record_remediation_result(db, _degraded_node(), False, {"count": 2}, restarted=False, cause=cause)
+    )
+    (event,) = db.added
+    assert event.details["attempts_remaining"] == left
+    assert (reconciler.NOT_STARTED in event.message) is (left == 1)
+    assert said.await_args.kwargs["message"] == event.message
+
+    said = service._broadcast_service_remediation = AsyncMock()
+    unit = SimpleNamespace(service_name="unit-a")
+    asyncio.run(service._handle_service_restart_result(db, _degraded_node(), unit, False, {"count": 2}, cause))
+    assert ("attempt 3/3" in said.await_args.kwargs["message"]) is (left == 0)

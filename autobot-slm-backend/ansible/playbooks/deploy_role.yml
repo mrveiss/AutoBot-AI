@@ -66,36 +66,48 @@
     - name: "Apply Common Role"
       include_role:
         name: common
+        apply:
+          tags: [common]
       when: deploy_role == 'common'
       tags: ['common']
 
     - name: "Apply Frontend Role"
       include_role:
         name: frontend
+        apply:
+          tags: [frontend]
       when: deploy_role == 'frontend'
       tags: ['frontend']
 
     - name: "Apply Redis Role"
       include_role:
         name: redis
+        apply:
+          tags: [redis]
       when: deploy_role == 'redis'
       tags: ['redis']
 
     - name: "Apply NPU Worker Role"
       include_role:
         name: npu-worker
+        apply:
+          tags: [npu-worker]
       when: deploy_role == 'npu-worker'
       tags: ['npu-worker']
 
     - name: "Apply TTS Worker Role"
       include_role:
         name: tts-worker
+        apply:
+          tags: [tts-worker]
       when: deploy_role == 'tts-worker'
       tags: ['tts-worker']
 
     - name: "Apply AI Stack Role"
       include_role:
         name: ai-stack
+        apply:
+          tags: [ai-stack]
       when: deploy_role == 'ai-stack'
       tags: ['ai-stack']
 
@@ -107,6 +119,8 @@
     - name: "Apply autobot_shared Role"
       include_role:
         name: autobot_shared
+        apply:
+          tags: [autobot_shared]
       when: deploy_role == 'autobot_shared'
       tags: ['autobot_shared']
 
@@ -118,12 +132,16 @@
     - name: "Apply Backend Role"
       include_role:
         name: backend
+        apply:
+          tags: [backend]
       when: deploy_role in ['backend', 'celery', 'scheduler']
       tags: ['backend']
 
     - name: "Apply Browser Role"
       include_role:
         name: browser
+        apply:
+          tags: [browser]
       when: deploy_role == 'browser'
       tags: ['browser']
 
@@ -132,18 +150,24 @@
     - name: "Apply LLM Role"
       include_role:
         name: llm
+        apply:
+          tags: [llm]
       when: deploy_role in ['llm', 'autobot-llm-cpu', 'autobot-llm-gpu']
       tags: ['llm']
 
     - name: "Apply VNC Role"
       include_role:
         name: vnc
+        apply:
+          tags: [vnc]
       when: deploy_role == 'vnc'
       tags: ['vnc']
 
     - name: "Apply Monitoring Role"
       include_role:
         name: monitoring
+        apply:
+          tags: [monitoring]
       when: deploy_role == 'monitoring'
       tags: ['monitoring']
 
@@ -152,12 +176,16 @@
     - name: "Apply PostgreSQL Role"
       include_role:
         name: postgresql
+        apply:
+          tags: [postgresql]
       when: deploy_role in ['postgresql', 'slm-database']
       tags: ['postgresql']
 
     - name: "Apply SLM Manager Role"
       include_role:
         name: slm_manager
+        apply:
+          tags: [slm-manager]
       when: deploy_role == 'slm-manager'
       tags: ['slm-manager']
 

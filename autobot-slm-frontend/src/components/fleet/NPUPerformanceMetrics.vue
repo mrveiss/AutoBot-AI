@@ -19,6 +19,8 @@ import { PollingPausedAlert, BaseSkeleton, formatUptime } from '@autobot/ui'
 import { useDashboardPoller } from '@/composables/useDashboardPoller'
 import type { NPUFleetMetrics, NPUWorkerMetrics } from '@/types/slm'
 import { useFleetStore } from '@/stores/fleet'
+import { useFigureText } from '@/composables/useFigureText'
+import NPUUsageBar from './NPUUsageBar.vue'
 
 const fleetStore = useFleetStore()
 
@@ -39,22 +41,17 @@ const nodeMetrics = computed<NPUWorkerMetrics[]>(
 
 // -- Helpers --
 
-function utilizationBarColor(pct: number): string {
-  if (pct > 80) return 'bg-autobot-dot-bad'
-  if (pct >= 60) return 'bg-autobot-dot-warn'
-  return 'bg-autobot-dot-ok'
-}
+const shown = useFigureText()
 
-function utilizationTextColor(pct: number): string {
-  if (pct > 80) return 'text-autobot-error'
+function utilizationTextColor(pct: number | null | undefined): string {
+  if (pct === null || pct === undefined) return 'text-autobot-text-tertiary'
+  if (pct >= 80) return 'text-autobot-error'
   if (pct >= 60) return 'text-autobot-pill-warn-fg'
   return 'text-autobot-success'
 }
 
-// #13138: `temperature_celsius` is optional AND nullable in the contract
-// (`temperature_celsius?: float | None`), so an absent reading arrives as
-// `undefined`, not `null` — a `=== null` test alone let it fall through to the
-// "cool" branch and render `undefined°C`.
+// #13138: a figure is optional AND nullable in the contract, so an absent one
+// may arrive as `undefined` as well as `null`.
 function temperatureColor(temp: number | null | undefined): string {
   if (temp === null || temp === undefined) return 'text-autobot-text-tertiary'
   if (temp > 75) return 'text-autobot-error'
@@ -62,14 +59,16 @@ function temperatureColor(temp: number | null | undefined): string {
   return 'text-autobot-success'
 }
 
-function temperatureDisplay(temp: number | null | undefined): string {
-  if (temp === null || temp === undefined) return 'N/A'
-  return `${temp.toFixed(1)}\u00B0C`
+function memoryPercent(node: NPUWorkerMetrics): number | null {
+  return node.memory_total_gb && typeof node.memory_used_gb === 'number'
+    ? (node.memory_used_gb / node.memory_total_gb) * 100
+    : null
 }
 
-function memoryPercent(used: number, total: number): number {
-  if (total <= 0) return 0
-  return Math.min(100, (used / total) * 100)
+function memoryText(node: NPUWorkerMetrics): string {
+  return memoryPercent(node) === null
+    ? shown(null)
+    : `${shown(node.memory_used_gb, 1)} / ${shown(node.memory_total_gb, 1, ' GB')}`
 }
 
 function toggleNode(nodeId: string): void {
@@ -156,7 +155,7 @@ onMounted(() => metricsPoller.start(''))
             </div>
             <div>
               <p class="text-2xl font-bold text-autobot-text-primary">
-                {{ (metrics?.total_inference_count ?? 0).toLocaleString() }}
+                {{ shown(metrics?.total_inference_count) }}
               </p>
               <p class="text-sm text-autobot-text-tertiary">{{ $t('fleet.nPUPerformanceMetrics.totalInferences') }}</p>
             </div>
@@ -174,7 +173,7 @@ onMounted(() => metricsPoller.start(''))
             </div>
             <div>
               <p class="text-2xl font-bold text-autobot-text-primary">
-                {{ (metrics?.avg_latency_ms ?? 0).toFixed(1) }}
+                {{ shown(metrics?.avg_latency_ms, 1) }}
               </p>
               <p class="text-sm text-autobot-text-tertiary">{{ $t('fleet.nPUPerformanceMetrics.avgLatencyMs') }}</p>
             </div>
@@ -192,7 +191,7 @@ onMounted(() => metricsPoller.start(''))
             </div>
             <div>
               <p class="text-2xl font-bold text-autobot-text-primary">
-                {{ (metrics?.total_throughput_rps ?? 0).toFixed(2) }}
+                {{ shown(metrics?.total_throughput_rps, 2) }}
               </p>
               <p class="text-sm text-autobot-text-tertiary">{{ $t('fleet.nPUPerformanceMetrics.throughputReqS') }}</p>
             </div>
@@ -210,7 +209,7 @@ onMounted(() => metricsPoller.start(''))
             </div>
             <div>
               <p class="text-2xl font-bold text-autobot-text-primary">
-                {{ metrics?.total_queue_depth ?? 0 }}
+                {{ shown(metrics?.total_queue_depth) }}
               </p>
               <p class="text-sm text-autobot-text-tertiary">{{ $t('fleet.nPUPerformanceMetrics.totalQueueDepth') }}</p>
             </div>
@@ -264,17 +263,17 @@ onMounted(() => metricsPoller.start(''))
             <div class="flex items-center gap-4 shrink-0 text-sm">
               <!-- Utilization badge -->
               <span :class="['font-medium', utilizationTextColor(node.utilization)]">
-                {{ node.utilization.toFixed(1) }}%
+                {{ shown(node.utilization, 1, '%') }}
               </span>
 
               <!-- Latency -->
               <span class="text-autobot-text-tertiary hidden sm:inline">
-                {{ node.avg_latency_ms.toFixed(1) }} ms
+                {{ shown(node.avg_latency_ms, 1, ' ms') }}
               </span>
 
               <!-- Error badge -->
               <span
-                v-if="node.error_count > 0"
+                v-if="node.error_count"
                 class="px-2 py-0.5 rounded-full text-xs font-medium bg-autobot-pill-bad-bg text-autobot-pill-bad-fg"
               >{{ $t('fleet.nPUPerformanceMetrics.value0Errors', { value0: node.error_count }) }}</span>
             </div>
@@ -285,47 +284,23 @@ onMounted(() => metricsPoller.start(''))
             v-if="isExpanded(node.node_id)"
             class="border-t border-autobot-border px-4 py-4 space-y-4"
           >
-            <!-- Utilization bar -->
-            <div>
-              <div class="flex items-center justify-between text-xs text-autobot-text-tertiary mb-1">
-                <span>{{ $t('fleet.nPUPerformanceMetrics.utilization') }}</span>
-                <span :class="utilizationTextColor(node.utilization)">
-                  {{ node.utilization.toFixed(1) }}%
-                </span>
-              </div>
-              <div class="w-full h-2.5 bg-autobot-bg-active rounded-full overflow-hidden">
-                <div
-                  :class="['h-full rounded-full transition-all', utilizationBarColor(node.utilization)]"
-                  :style="{ width: `${Math.min(100, node.utilization)}%` }"
-                />
-              </div>
-            </div>
-
-            <!-- Memory bar -->
-            <div>
-              <div class="flex items-center justify-between text-xs text-autobot-text-tertiary mb-1">
-                <span>{{ $t('fleet.nPUPerformanceMetrics.memory') }}</span>
-                <span>
-                  {{ node.memory_used_gb.toFixed(1) }} / {{ node.memory_total_gb.toFixed(1) }} GB
-                </span>
-              </div>
-              <div class="w-full h-2.5 bg-autobot-bg-active rounded-full overflow-hidden">
-                <div
-                  :class="[
-                    'h-full rounded-full transition-all',
-                    utilizationBarColor(memoryPercent(node.memory_used_gb, node.memory_total_gb)),
-                  ]"
-                  :style="{ width: `${memoryPercent(node.memory_used_gb, node.memory_total_gb)}%` }"
-                />
-              </div>
-            </div>
+            <NPUUsageBar
+              :label="$t('fleet.nPUPerformanceMetrics.utilization')"
+              :text="shown(node.utilization, 1, '%')"
+              :percent="node.utilization"
+            />
+            <NPUUsageBar
+              :label="$t('fleet.nPUPerformanceMetrics.memory')"
+              :text="memoryText(node)"
+              :percent="memoryPercent(node)"
+            />
 
             <!-- Detail grid -->
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
               <!-- Temperature -->
               <div class="text-center p-2 bg-autobot-bg-secondary rounded-sm">
                 <p :class="['text-lg font-semibold', temperatureColor(node.temperature_celsius)]">
-                  {{ temperatureDisplay(node.temperature_celsius) }}
+                  {{ shown(node.temperature_celsius, 1, '\u00B0C') }}
                 </p>
                 <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUPerformanceMetrics.temperature') }}</p>
               </div>
@@ -333,7 +308,7 @@ onMounted(() => metricsPoller.start(''))
               <!-- Inference Count -->
               <div class="text-center p-2 bg-autobot-bg-secondary rounded-sm">
                 <p class="text-lg font-semibold text-autobot-text-primary">
-                  {{ node.inference_count.toLocaleString() }}
+                  {{ shown(node.inference_count) }}
                 </p>
                 <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUPerformanceMetrics.inferences') }}</p>
               </div>
@@ -341,7 +316,7 @@ onMounted(() => metricsPoller.start(''))
               <!-- Avg Latency -->
               <div class="text-center p-2 bg-autobot-bg-secondary rounded-sm">
                 <p class="text-lg font-semibold text-autobot-text-primary">
-                  {{ node.avg_latency_ms.toFixed(1) }}
+                  {{ shown(node.avg_latency_ms, 1) }}
                 </p>
                 <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUPerformanceMetrics.avgLatencyMs') }}</p>
               </div>
@@ -349,7 +324,7 @@ onMounted(() => metricsPoller.start(''))
               <!-- Throughput -->
               <div class="text-center p-2 bg-autobot-bg-secondary rounded-sm">
                 <p class="text-lg font-semibold text-autobot-text-primary">
-                  {{ node.throughput_rps.toFixed(2) }}
+                  {{ shown(node.throughput_rps, 2) }}
                 </p>
                 <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUPerformanceMetrics.throughputReqS') }}</p>
               </div>
@@ -357,7 +332,7 @@ onMounted(() => metricsPoller.start(''))
               <!-- Queue Depth -->
               <div class="text-center p-2 bg-autobot-bg-secondary rounded-sm">
                 <p class="text-lg font-semibold text-autobot-text-primary">
-                  {{ node.queue_depth }}
+                  {{ shown(node.queue_depth) }}
                 </p>
                 <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUPerformanceMetrics.queueDepth') }}</p>
               </div>
@@ -367,10 +342,10 @@ onMounted(() => metricsPoller.start(''))
                 <p
                   :class="[
                     'text-lg font-semibold',
-                    node.error_count > 0 ? 'text-autobot-error' : 'text-autobot-text-primary',
+                    node.error_count ? 'text-autobot-error' : 'text-autobot-text-primary',
                   ]"
                 >
-                  {{ node.error_count }}
+                  {{ shown(node.error_count) }}
                 </p>
                 <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUPerformanceMetrics.errors') }}</p>
               </div>
@@ -378,7 +353,7 @@ onMounted(() => metricsPoller.start(''))
               <!-- Uptime -->
               <div class="text-center p-2 bg-autobot-bg-secondary rounded-sm">
                 <p class="text-lg font-semibold text-autobot-text-primary">
-                  {{ formatUptime(node.uptime_seconds) }}
+                  {{ formatUptime(node.uptime_seconds, { nullText: $t('fleet.notReported') }) }}
                 </p>
                 <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUPerformanceMetrics.uptime') }}</p>
               </div>
@@ -386,7 +361,7 @@ onMounted(() => metricsPoller.start(''))
               <!-- Last Report -->
               <div class="text-center p-2 bg-autobot-bg-secondary rounded-sm">
                 <p class="text-lg font-semibold text-autobot-text-primary">
-                  {{ node.timestamp ? formatFleetTime(node.timestamp) : 'N/A' }}
+                  {{ node.timestamp ? formatFleetTime(node.timestamp) : $t('fleet.notReported') }}
                 </p>
                 <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUPerformanceMetrics.lastReport') }}</p>
               </div>

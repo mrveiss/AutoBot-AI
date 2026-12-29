@@ -36,6 +36,7 @@ from enum import Enum
 from typing import Any, Callable, Coroutine, Dict, List, Set
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.shell_syntax import single_command_refusal
 from autobot_shared.slm_rest_url import rest_url
 from autobot_shared.ssot_config import config
 from autobot_shared.tls import get_internal_tls_context
@@ -794,7 +795,6 @@ async def _execute_on_node(
     auth_token: str,
     node_id: str,
     script: str,
-    language: str,
     timeout: int,
 ) -> Dict[str, Any]:
     """POST /nodes/{node_id}/execute on the SLM backend.
@@ -804,7 +804,7 @@ async def _execute_on_node(
     import aiohttp  # lazy import — not available in all environments
 
     url = rest_url(slm_url, f"/api/nodes/{node_id}/execute")
-    payload = {"command": script, "language": language, "timeout": timeout}
+    payload = {"command": script, "timeout": timeout}
     headers = {"Authorization": f"Bearer {auth_token}"}
     ssl_ctx = get_internal_tls_context()
     connector = aiohttp.TCPConnector(ssl=ssl_ctx)
@@ -844,15 +844,14 @@ async def _execute_on_node(
 
 
 async def execute_distributed_shell(node: DAGNode, ctx: DAGExecutionContext) -> Dict[str, Any]:
-    """Fan out *node.data* shell script to all listed fleet nodes in parallel.
+    """Run one read-only command on every listed fleet node in parallel.
 
     Expected ``node.data`` schema::
 
         {
-            "nodes":    ["node-id-1", "node-id-2", ...],
-            "script":   "echo hello",
-            "language": "bash",   # optional, default "bash"
-            "timeout":  300,      # optional, default 300
+            "nodes":   ["node-id-1", "node-id-2", ...],
+            "script":  "df -h /",  # one command: no shell runs (#23786)
+            "timeout": 300,        # optional, default 300
         }
 
     Returns a result dict whose ``success`` is True only when all nodes
@@ -869,8 +868,7 @@ async def execute_distributed_shell(node: DAGNode, ctx: DAGExecutionContext) -> 
         }
 
     target_nodes: List[str] = node.data.get("nodes", [])
-    script: str = node.data.get("script", "")
-    language: str = node.data.get("language", "bash")
+    script: str = str(node.data.get("script") or "")
     timeout: int = int(node.data.get("timeout", 300))
 
     if not target_nodes:
@@ -880,24 +878,15 @@ async def execute_distributed_shell(node: DAGNode, ctx: DAGExecutionContext) -> 
             "node_results": [],
             "node_id": node.node_id,
         }
-    if not script:
-        return {
-            "success": False,
-            "error": "distributed_shell: 'script' is required",
-            "node_results": [],
-            "node_id": node.node_id,
-        }
+    refusal = single_command_refusal(script)
+    if refusal:
+        return {"success": False, "error": refusal, "node_results": [], "node_id": node.node_id}
 
-    logger.info(
-        "distributed_shell %s: fanning out to %d node(s): %s",
-        node.node_id,
-        len(target_nodes),
-        target_nodes,
-    )
+    logger.info("distributed_shell %s: fanning out to %d node(s): %s", node.node_id, len(target_nodes), target_nodes)
     t0 = time.monotonic()
 
     results: List[Dict[str, Any]] = await asyncio.gather(
-        *(_execute_on_node(slm_url, auth_token, nid, script, language, timeout) for nid in target_nodes)
+        *(_execute_on_node(slm_url, auth_token, nid, script, timeout) for nid in target_nodes)
     )
 
     total_ms = int((time.monotonic() - t0) * 1000)

@@ -113,7 +113,7 @@ class TestProbe:
         result = await probe_slm_link()
 
         assert result.status == "down"
-        assert "RuntimeError" in result.detail
+        assert result.detail == "probe error: RuntimeError"
 
     def test_probe_is_registered_under_a_known_name(self):
         """A typo'd probe name silently drops the component from /health."""

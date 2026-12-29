@@ -35,7 +35,7 @@ from autobot_shared.pinned_model_registry import (
 )
 from autobot_shared.ssot_hf_models import RECORDED_SPEECH_MODELS, LanguageSpeechModel, language_speech_model
 from llm_shared.torch_loader import lazy_torch
-from media.audio import model_load, pipeline
+from media.audio import cpu_fallback, model_load, pipeline
 from media.audio.pipeline import (
     WHISPER_LOAD_RETRY_SECONDS,
     WHISPER_MODEL,
@@ -55,6 +55,28 @@ NOTE_LOADING = "language_model_loading"
 _LOCK_POLL_SECONDS = 1.0
 
 _loaded: dict[str, Any] = {}
+
+
+def _swap(pipe: Any, fresh: Any) -> None:
+    """Replace a pipeline that could not be moved off a failed graphics card, or drop it (#20095)."""
+    for model_id in [key for key, value in _loaded.items() if value is pipe]:
+        if fresh is None:
+            del _loaded[model_id]
+        else:
+            _loaded[model_id] = fresh
+
+
+cpu_fallback.on_unusable(_swap)
+
+
+def loaded_devices() -> dict[str, str]:
+    """The device each loaded speech model is on, for the status (#20095)."""
+    pipes = dict(_loaded)
+    if pipeline._whisper_pipeline is not None:
+        pipes[WHISPER_MODEL] = pipeline._whisper_pipeline
+    return {model_id: str(getattr(pipe, "device", "cpu")) for model_id, pipe in pipes.items()}
+
+
 _retry_at: dict[str, float] = {}  # a failed load is tried again after this moment, as in pipeline.py
 _integrity_errors: dict[str, ModelIntegrityError] = {}  # remembered: a tampered model is never re-read or replaced
 _locks: dict[str, threading.Lock] = {}  # one per model: a caller of a model that is loading waits for it here
@@ -79,8 +101,12 @@ def _choice(model_id: str, note: str | None = None) -> ModelChoice:
 
 def free_memory_mb() -> int:
     """Free memory where the model would load: the GPU when the device setting picks it, else the host."""
-    if whisper_device_kwargs().get("device"):
-        return int(lazy_torch().cuda.mem_get_info()[0] // 2**20)
+    if cpu_fallback.load_kwargs(whisper_device_kwargs)["device"] == "cuda":
+        try:
+            return int(lazy_torch().cuda.mem_get_info()[0] // 2**20)
+        except RuntimeError as exc:
+            if not cpu_fallback.card_failed(exc):
+                raise
     import psutil
 
     return int(psutil.virtual_memory().available // 2**20)
@@ -143,6 +169,7 @@ def _load_if_it_fits(model_id: str, needed_mb: int, local: bool) -> tuple[Any | 
             return None, NOTE_MEMORY
         with model_load.loading(model_id, local=local):  # limited like the live-speech model (#23783)
             (_loaded[model_id],) = load_verified(model_id, lambda revision: build_speech_pipeline(model_id, revision))
+        logger.info("Speech model loaded: %s on %s", model_id, getattr(_loaded[model_id], "device", "cpu"))
     except ModelIntegrityError as exc:
         _integrity_errors[model_id] = exc
         raise
@@ -184,7 +211,7 @@ def _refusal(model: LanguageSpeechModel, recording: bool) -> str | None:
 
 def _load_language_model(model: LanguageSpeechModel) -> tuple[Any | None, str | None]:
     """:func:`load_recorded` for a language's own model: from the cache, with its own memory estimate. BLOCKING."""
-    on_gpu = bool(whisper_device_kwargs().get("device"))
+    on_gpu = cpu_fallback.load_kwargs(whisper_device_kwargs)["device"] == "cuda"
     estimate = model.min_free_gpu_mb if on_gpu else model.min_free_host_mb
     needed = env("AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB") or estimate
     return load_recorded(model.model_id, needed, local=True)

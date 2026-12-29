@@ -40,7 +40,7 @@ Added in PR for issue #10577 (umbrella #10569). All rules are Python AST rules r
 
 | Rule ID | Issue | Layer | Severity | Description | Repo-wide count (2026-12-28) |
 |---|---|---|---|---|---|
-| `fe-table-lookup-fallback` | #24005 | Frontend | block | `table[key] ?? fallback` or `\|\|` on a plain table: for a key such as `constructor` it finds what every object inherits. Use `ownValue(table, key, fallback)` from `@autobot/ui` | 0 in its targets; the main app's components follow |
+| `fe-table-lookup-fallback` | #24005 | Frontend | block | `table[key] ?? fallback` or `\|\|` on a plain table: for a key such as `constructor` it finds what every object inherits. Use `ownValue(table, key, fallback)` from `@autobot/ui` | 0 in its targets; the main app's components and configuration follow |
 
 It is a text rule: it knows a table by its declaration in the same file or by an UPPER_CASE name. Left to review:
 

@@ -266,7 +266,7 @@ def pairing_flow(monkeypatch, backend_key):
 
     def _run(worker: _Worker) -> tuple[dict, list]:
         registered: list = []
-        worker.get_npu_metrics = _no_metrics
+        worker.measured, worker.device_in_use = _no_metrics, lambda: None
         transport, real_client = httpx.ASGITransport(app=worker.app), httpx.AsyncClient
 
         async def _register(*args) -> None:

@@ -74,7 +74,7 @@ async def get_session_facts(session_id: str, request: Request, current_user=Depe
         raise HTTPException(status_code=503, detail="Knowledge base not available")
 
     try:
-        fact_ids = await knowledge_base.get_facts_by_session(session_id)
+        fact_ids = await knowledge_base.get_facts_by_session(session_id, raise_on_error=True)
         readable = await _readable_facts(knowledge_base, fact_ids, current_user)
         formatted_facts = [_fact_item(fact) for fact in readable]
 

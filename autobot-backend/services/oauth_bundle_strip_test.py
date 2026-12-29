@@ -6,9 +6,11 @@
 
 import asyncio
 import json
+import sqlite3
 import uuid
 
 import pytest
+from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 
 import api.admin_oauth_bundle_strip as proposer
@@ -22,6 +24,7 @@ from services import approval_execution, oauth_bundle_strip, oauth_bundle_strip_
 from services.approval_gate_service import ApprovalGateService
 from testkit.canonical_gate import NAME_ONLY_PRINCIPAL
 from testkit.fake_approval_session import ApprovalClaimSession
+from testkit.fake_result import FakeResult
 
 pytestmark = pytest.mark.asyncio
 
@@ -134,6 +137,44 @@ async def test_preview_counts_without_writing_or_returning_values(configured):
     }
     assert svc.writes == []
     assert _SECRET not in json.dumps(report.summary()) + json.dumps(report.secret_ids)
+
+
+def _fails_for(svc, bundle_id: str, error: Exception):
+    """Make reading *bundle_id* raise *error*, as the secrets service does for a value it cannot decrypt."""
+    real = svc.get_secret
+
+    def _get_secret(secret_id=None, **kw):
+        if secret_id == bundle_id:
+            raise error
+        return real(secret_id=secret_id, **kw)
+
+    svc.get_secret = _get_secret
+    return svc
+
+
+async def test_a_bundle_that_cannot_be_decrypted_is_counted_and_does_not_stop_the_others(configured, caplog):
+    svc = _FakeSvc({"s-1": json.dumps(_LEGACY), "s-locked": "x", "s-2": json.dumps(_LEGACY)})
+    report = await oauth_bundle_strip.preview(_fails_for(svc, "s-locked", InvalidToken("key-VALUE")), "admin")
+    assert report.summary() == {"stripped": {"google": 2}, "unreadable": {"unknown": 1}}
+    assert report.secret_ids["unreadable"] == ["s-locked"]
+    assert "key-VALUE" not in caplog.text
+
+
+async def test_a_failing_database_still_fails_the_preview(configured):
+    svc = _fails_for(_svc(), "s-clean", sqlite3.OperationalError("database is locked"))
+    with pytest.raises(sqlite3.OperationalError):
+        await oauth_bundle_strip.preview(svc, "admin")
+
+
+@pytest.mark.parametrize("provider", [["google"], {"name": "google"}, 7])
+async def test_a_provider_that_is_not_a_text_is_counted_as_unknown(configured, provider):
+    svc = _svc(**{"s-odd": json.dumps({**_LEGACY, "provider": provider})})
+    report = await oauth_bundle_strip.preview(svc, "admin")
+    assert report.summary() == {
+        "stripped": {"google": 1},
+        "clean": {"google": 1},
+        "skipped_unconfigured": {"unknown": 1},
+    }
 
 
 async def test_strip_removes_only_app_credentials_and_preserves_tokens(configured):
@@ -370,6 +411,53 @@ async def test_propose_then_approve_runs_the_strip_and_audits(configured, backup
     assert any("1 stripped" in c.body for c in comments) and _SECRET not in " ".join(c.body for c in comments)
     assert audited and audited[-1][0] == "oauth_bundle.strip_app_credentials"
     assert _SECRET not in json.dumps(audited[-1][1], default=str)
+
+
+def _inbox() -> tuple[ApprovalClaimSession, list]:
+    """A session that answers the look for an open proposal from the last one added, and what it was asked."""
+    asked: list = []
+
+    def _answer(statement) -> FakeResult:
+        asked.append(statement)
+        looked_for = statement.compile().params.get("status_1", [])
+        last = session.approval
+        return FakeResult([last] if last is not None and last.status in looked_for else [])
+
+    session = ApprovalClaimSession(default_result=_answer)
+    return session, asked
+
+
+async def _propose_strip(session: ApprovalClaimSession, backup: str):
+    request = OAuthBundleStripRequest(backup_reference=backup)
+    return await proposer.propose_oauth_bundle_strip(request, current_user={"id": "u-agent"}, session=session)
+
+
+@pytest.mark.parametrize(
+    ("status", "says"),
+    [("pending", "waits for a decision"), ("revision_requested", "sent back for a revision")],
+)
+async def test_one_proposal_is_open_at_a_time_and_a_new_one_follows_its_decision(configured, monkeypatch, status, says):
+    """#24186: a second request is refused, also one that names another backup, until the first is decided.
+
+    One that was sent back is not decided: a resubmit makes it pending again, so two would wait at once.
+    """
+    monkeypatch.setattr(ApprovalGateService, "_notify", lambda self, event, approval: _noop())
+    session, asked = _inbox()
+
+    first = await _propose_strip(session, "snap-1")
+    lock, look = asked[:2]
+    assert "pg_advisory_xact_lock" in str(lock) and "FROM approvals" in str(look), "it looks only once it is alone"
+    assert lock.compile().params == {"name": oauth_bundle_strip_action.ACTION}
+
+    session.approval.status = status
+    with pytest.raises(HTTPException) as refused:
+        await _propose_strip(session, "snap-2")
+    assert refused.value.status_code == 409
+    assert first.approval_id in refused.value.detail and says in refused.value.detail
+    assert [o.context["backup_reference"] for o in session.added if isinstance(o, Approval)] == ["snap-1"]
+
+    session.approval.status = "rejected"
+    assert (await _propose_strip(session, "snap-2")).approval_id != first.approval_id
 
 
 async def test_a_proposal_from_a_bare_username_is_refused_and_records_the_id_otherwise(configured, monkeypatch):

@@ -4,8 +4,8 @@
 // Author: mrveiss
 /**
  * Behaviour parity for one-message dictation, moved out of ChatInput.vue (#18243): the transcript replaces
- * the draft while recording, a denied microphone is toasted, and a browser without the Web Speech API still
- * asks for the microphone before saying so.
+ * the draft, and a denied microphone is toasted. AutoBot's own recognition is the default; the browser's runs
+ * only when the user has chosen it (#20094).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { effectScope, ref } from 'vue'
@@ -20,6 +20,13 @@ vi.mock('@autobot/ui', async (importOriginal) => ({
   useToast: () => ({ showToast }),
 }))
 
+vi.mock('@/composables/usePreferences', () => ({ usePreferences: () => ({ language: { value: 'lv' } }) }))
+vi.mock('@/utils/ApiClient', () => ({ default: { callRaw: vi.fn() } }))
+vi.mock('@/config/AppConfig.js', () => ({ default: { getTimeout: () => 1000 } }))
+
+import apiClient from '@/utils/ApiClient'
+import { browserSpeechChosen, setBrowserSpeechChosen } from '@/composables/browserSpeech'
+import { FakeRecorder, installMicrophone, removeMicrophone } from '@/composables/__tests__/microphoneFake'
 import { useComposerVoice } from '../useComposerVoice'
 
 class FakeRecognition {
@@ -45,18 +52,21 @@ beforeEach(() => {
   win.SpeechRecognition = FakeRecognition
 })
 afterEach(() => {
+  setBrowserSpeechChosen(false) // also forgets an earlier 'no network'
   delete win.SpeechRecognition
   delete win.webkitSpeechRecognition
 })
 
-describe('useComposerVoice', () => {
+describe('useComposerVoice with the browser\'s recogniser, chosen by the user', () => {
+  beforeEach(() => { browserSpeechChosen.value = true })
+
   it('records one message: not continuous, interim results, and starts recording on start', () => {
     const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(ref(''))
     toggleVoiceInput()
     const rec = FakeRecognition.last!
     expect(rec.continuous).toBe(false)
     expect(rec.interimResults).toBe(true)
-    expect(rec.lang).toBe('en-US')
+    expect(rec.lang).toBe('lv-LV')
     expect(isVoiceRecording.value).toBe(true)
   })
 
@@ -169,19 +179,137 @@ describe('useComposerVoice', () => {
     rec.onresult!({ results: [[{ transcript: 'late' }]] })
     expect(text.value).toBe('')
   })
+})
 
-  it('without the Web Speech API it still asks for the microphone, then says it is unsupported', async () => {
-    delete win.SpeechRecognition
-    const stop = vi.fn()
-    const getUserMedia = vi.fn().mockResolvedValue({ getTracks: () => [{ stop }] })
-    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true })
+describe('useComposerVoice with AutoBot\'s own recognition (#20094)', () => {
+  const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
+  const recording = () => vi.waitFor(() => expect(FakeRecorder.last?.state).toBe('recording'))
+
+  beforeEach(() => {
+    vi.mocked(apiClient.callRaw).mockReset()
+    installMicrophone()
+  })
+  afterEach(removeMicrophone)
+
+  it.each([
+    ['not chosen', false, true],
+    ['chosen but absent from the browser', true, false],
+  ])('records for AutoBot when the browser\'s recogniser is %s', async (_name, chosen, present) => {
+    browserSpeechChosen.value = chosen
+    if (!present) delete win.SpeechRecognition
+    vi.mocked(apiClient.callRaw).mockResolvedValue(answer(200, { text: ' labdien ' }))
+    const text = ref('old')
+    const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(text)
+    toggleVoiceInput()
+    await recording()
+    expect(isVoiceRecording.value).toBe(true)
+    toggleVoiceInput()
+    expect(isVoiceRecording.value).toBe(true) // sending stays blocked until the words are there
+    await vi.waitFor(() => expect(text.value).toBe('labdien'))
+    expect(isVoiceRecording.value).toBe(false)
+    expect(FakeRecognition.last).toBeNull()
+    const [, path, init] = vi.mocked(apiClient.callRaw).mock.calls[0] as unknown as [string, string, { body: FormData }]
+    expect(path).toBe('/api/voice/transcribe')
+    expect(init.body.get('language')).toBe('lv')
+  })
+
+  it('says why there is no text, in the user\'s language, and keeps the draft', async () => {
+    vi.mocked(apiClient.callRaw).mockResolvedValue(answer(503, { detail: 'Traceback: boom' }))
+    const text = ref('draft')
+    const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(text)
+    toggleVoiceInput()
+    await recording()
+    toggleVoiceInput()
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledWith('transcriber.queued.failed', 'error'))
+    expect(text.value).toBe('draft')
+    expect(isVoiceRecording.value).toBe(false)
+  })
+
+  it('says where a recording is that the server finishes in the background', async () => {
+    vi.mocked(apiClient.callRaw).mockResolvedValue(answer(202, { status: 'queued', recording_id: 41 }))
+    const { toggleVoiceInput } = useComposerVoice(ref(''))
+    toggleVoiceInput()
+    await recording()
+    toggleVoiceInput()
+    await vi.waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith('transcriber.queued.background chat.input.recordingKept', 'info'))
+  })
+
+  it('goes over to AutoBot\'s own when the browser\'s recogniser has no network', async () => {
+    browserSpeechChosen.value = true
     const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(ref(''))
     toggleVoiceInput()
-    await vi.waitFor(() => expect(showToast).toHaveBeenCalledWith('chat.input.voiceUnsupported', 'warning'))
-    expect(getUserMedia).toHaveBeenCalledWith({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    }) // #23312: the shared capture asks for the browser's processing
-    expect(stop).toHaveBeenCalled()
+    const browser = FakeRecognition.last!
+    browser.onerror!({ error: 'network' })
+    browser.onend!()
+    await recording()
+    expect(isVoiceRecording.value).toBe(true)
+    expect(FakeRecognition.last).toBe(browser)
+  })
+
+  it('does not open the microphone again when the network is missed only after Stop', () => {
+    browserSpeechChosen.value = true
+    const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(ref(''))
+    toggleVoiceInput()
+    toggleVoiceInput()
+    FakeRecognition.last!.onerror!({ error: 'network' })
     expect(isVoiceRecording.value).toBe(false)
+    expect(FakeRecorder.last).toBeNull()
+    expect(showToast).toHaveBeenCalledWith('chat.voice.session.transcriptionFailed', 'error')
+  })
+
+  it('stops the browser\'s recogniser even if the choice comes back at once', () => {
+    browserSpeechChosen.value = true
+    const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(ref(''))
+    toggleVoiceInput()
+    browserSpeechChosen.value = false
+    browserSpeechChosen.value = true
+    expect(FakeRecognition.last!.abort).toHaveBeenCalledTimes(1)
+    expect(isVoiceRecording.value).toBe(false)
+  })
+
+  it('stops the browser\'s recogniser when the choice is withdrawn', async () => {
+    browserSpeechChosen.value = true
+    const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(ref(''))
+    toggleVoiceInput()
+    browserSpeechChosen.value = false
+    await vi.waitFor(() => expect(FakeRecognition.last!.abort).toHaveBeenCalled())
+    expect(isVoiceRecording.value).toBe(false)
+  })
+
+  it('says so when a press gives up words that are still being worked out', async () => {
+    vi.mocked(apiClient.callRaw).mockImplementation(() => new Promise(() => undefined))
+    const { isTranscribing, isVoiceRecording, toggleVoiceInput } = useComposerVoice(ref(''))
+    toggleVoiceInput()
+    await recording()
+    toggleVoiceInput()
+    expect(isTranscribing.value).toBe(true)
+    toggleVoiceInput()
+    expect(showToast).toHaveBeenCalledWith('chat.input.dictationCancelled', 'info')
+    expect(isVoiceRecording.value).toBe(false)
+    expect(isTranscribing.value).toBe(false)
+  })
+
+  it('toasts a denied microphone', async () => {
+    installMicrophone(Object.assign(new Error('denied'), { name: 'NotAllowedError' }))
+    useComposerVoice(ref('')).toggleVoiceInput()
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledWith('chat.input.micDenied', 'error'))
+  })
+
+  it('says the page cannot open the microphone rather than using the browser\'s recogniser', () => {
+    removeMicrophone()
+    useComposerVoice(ref('')).toggleVoiceInput()
+    expect(showToast).toHaveBeenCalledWith('chat.voice.micUnavailable', 'warning')
+    expect(FakeRecognition.last).toBeNull()
+  })
+
+  it('closes the microphone and sends nothing when the composer goes away', async () => {
+    const tracks = installMicrophone()
+    const scope = effectScope()
+    scope.run(() => useComposerVoice(ref('')).toggleVoiceInput())
+    await recording()
+    scope.stop()
+    expect(tracks.stop).toHaveBeenCalled()
+    expect(apiClient.callRaw).not.toHaveBeenCalled()
   })
 })

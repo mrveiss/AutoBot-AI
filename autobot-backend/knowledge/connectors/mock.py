@@ -120,6 +120,7 @@ class MockConnector(AbstractConnector):
                     change_type=change_type,
                     timestamp=updated_at,
                     details={"category": doc.get("category", ""), "doc_id": doc["id"]},
+                    version=updated_at.isoformat(),
                 )
             )
         return changes

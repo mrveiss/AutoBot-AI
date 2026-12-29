@@ -224,9 +224,8 @@ async def workspace_shell(
     this shell.
 
     Auth: an interactive container shell is admin-only. The connection is
-    authenticated (JWT/session/cookie or the internal-service key) AND required
-    to be an admin — identical to the REST workspace endpoints — before any
-    shell is attached. Fail-closed: any auth error closes the socket (1008).
+    authenticated AND required to be an admin — identical to the REST workspace
+    endpoints — before it is accepted. Fail-closed: any auth error refuses it (1008).
     """
     # Reject cross-origin (CSWSH) BEFORE completing the handshake — a disallowed
     # Origin never gets an accepted socket (#11016). Headers are available on the
@@ -237,14 +236,12 @@ async def workspace_shell(
         await websocket.close(code=1008)
         return
 
-    await accept_websocket(websocket)
-    # Authentication (bearer header / cookie-session / internal-service key) + admin
-    # is decided solely here, so cookie-authenticated admins and internal-key clients
-    # are no longer locked out by an Authorization-header precondition (#11016).
+    # The login and the admin role are decided solely here, without an Authorization-header
+    # precondition (#11016), and before the accept: nothing is sent to a refused caller (#14965).
     if not await _authenticate_ws_admin(websocket):
-        await _ws_error(websocket, "Authentication required (admin)")
-        await websocket.close(code=1008)
+        await websocket.close(code=1008, reason="Admin login required")
         return
+    await accept_websocket(websocket)
 
     mgr = await get_task_workspace_manager()
     info = await mgr.get(task_id)

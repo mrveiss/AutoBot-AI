@@ -7,12 +7,19 @@
 
 - name: Generate fleet DNS mappings
   include_tasks: generate_mappings.yml
+  args:
+    apply:
+      tags: [dns, mappings, always]
   tags:
     - dns
     - mappings
+    - always  # #20782: every other file here reads the mappings; it only sets a fact
 
 - name: Configure hostname
   include_tasks: hostname.yml
+  args:
+    apply:
+      tags: [dns, hostname]
   when: set_hostname
   tags:
     - dns
@@ -20,6 +27,9 @@
 
 - name: Manage /etc/hosts entries
   include_tasks: etc_hosts.yml
+  args:
+    apply:
+      tags: [dns, hosts]
   when: manage_etc_hosts
   tags:
     - dns
@@ -27,6 +37,9 @@
 
 - name: Setup dnsmasq
   include_tasks: dnsmasq.yml
+  args:
+    apply:
+      tags: [dns, dnsmasq, cache]
   when: install_dnsmasq and not use_systemd_resolved
   tags:
     - dns
@@ -35,6 +48,9 @@
 
 - name: Configure systemd-resolved
   include_tasks: systemd_resolved.yml
+  args:
+    apply:
+      tags: [dns, systemd-resolved]
   when: use_systemd_resolved and not install_dnsmasq
   tags:
     - dns
@@ -42,6 +58,9 @@
 
 - name: Test DNS resolution
   include_tasks: test_dns.yml
+  args:
+    apply:
+      tags: [dns, test, verify]
   when: test_dns_resolution
   tags:
     - dns
@@ -50,6 +69,9 @@
 
 - name: Create DNS management scripts
   include_tasks: scripts.yml
+  args:
+    apply:
+      tags: [dns, scripts]
   tags:
     - dns
     - scripts

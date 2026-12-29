@@ -23,6 +23,7 @@ from fastapi.responses import Response
 
 from autobot_shared import node_proxy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.slm_service_key import SigningKeyMissing
 from config import settings
 from services.backend_key_finding import report_backend_refused_internal_key
 
@@ -74,22 +75,48 @@ async def call_main_backend(
     base = backend_url()
     if not base:
         raise MainBackendUnavailable(503, f"{service} service not configured", node_proxy.REASON_URL_NOT_CONFIGURED)
-    url = f"{base.rstrip('/')}/api/{api_path.lstrip('/')}"
+    path = f"/api/{api_path.lstrip('/')}"
+    headers = _headers(method, path, content_type, service)
     try:
         async with node_proxy.node_client() as client:
             response = await client.request(
-                method, url, content=content, params=params, headers=node_proxy.internal_headers(content_type)
+                method, f"{base.rstrip('/')}{path}", content=content, params=params, headers=headers
             )
     except httpx.HTTPError as exc:
         failure = node_proxy.classify_transport_error(exc)
         logger.error("Cannot reach main backend at %s (%s)", base, failure.reason)
         raise MainBackendUnavailable(failure.status_code, failure.detail, failure.reason) from exc
-    if response.status_code == 401:
+    if response.status_code == 401 and _signature_refused(path, response):
+        logger.error("%s: the backend refused the SLM's request signature, not its internal key (#20750)", service)
+    elif response.status_code == 401:
         # #20750: the backend refused the SLM's internal key -- one finding the admin sees, the same
         # whichever proxy met it. Recorded in the background: the answer goes back to the caller now,
         # without waiting on the finding's database lock.
-        _report_in_background(f"/api/{api_path.lstrip('/')}")
+        _report_in_background(path)
     return response
+
+
+def _headers(method: str, path: str, content_type: Optional[str], service: str) -> dict[str, str]:
+    """The internal key, plus the signature the backend asks for on its internal routes; never those unsigned."""
+    if not path.startswith(node_proxy.SIGNED_PATH_PREFIX):
+        return node_proxy.internal_headers(content_type)
+    try:
+        return node_proxy.signed_internal_headers(method, path, content_type)
+    except SigningKeyMissing as missing:
+        logger.error("%s: not sent, %s", service, missing)
+        raise MainBackendUnavailable(
+            503, f"{service} service not configured (missing signing key)", node_proxy.REASON_SIGNING_KEY_MISSING
+        ) from missing
+
+
+def _signature_refused(path: str, response: httpx.Response) -> bool:
+    """Whether the service-auth middleware gave this 401 (its body says so), not the route's own key check."""
+    if not path.startswith(node_proxy.SIGNED_PATH_PREFIX):
+        return False
+    try:
+        return response.json().get("authenticated") is False
+    except (ValueError, AttributeError):
+        return False
 
 
 def _report_in_background(path: str) -> None:

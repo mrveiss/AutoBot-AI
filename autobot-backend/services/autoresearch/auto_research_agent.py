@@ -1100,7 +1100,7 @@ class AutoResearchAgent(AsyncRedisClientMixin):
                     "context": context,
                     "timeout_seconds": self.config.checkpoint_timeout_seconds,
                 },
-                persist=PersistStrategy.NONE,
+                persist=PersistStrategy.BOTH,
             )
         except Exception:
             logger.warning(

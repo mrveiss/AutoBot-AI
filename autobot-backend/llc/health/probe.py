@@ -245,7 +245,7 @@ _OVERDUE_AGENTS_SQL = f"""
             AND b.company_id = CAST(n.company_id AS TEXT)
             AND {_BUDGET_EXHAUSTED_PREDICATE}
       )
-"""  # nosec B608 -- only module-level SQL constants are interpolated
+"""  # nosec B608  # only module-level SQL constants are interpolated
 
 _BUDGET_COUNTS_SQL = f"""
     SELECT
@@ -255,7 +255,7 @@ _BUDGET_COUNTS_SQL = f"""
         ) AS warning,
         COUNT(*) FILTER (WHERE {_BUDGET_EXHAUSTED_PREDICATE}) AS exhausted
     FROM llc_agent_budgets b
-"""  # nosec B608 -- only module-level SQL constants are interpolated
+"""  # nosec B608  # only module-level SQL constants are interpolated
 
 
 async def _count_overdue_agents() -> tuple[int, int]:

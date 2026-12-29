@@ -77,6 +77,10 @@ export type { ModalSize, ModalRole } from './src/components/BaseModal.vue'
 
 export { default as BaseDrawer } from './src/components/BaseDrawer.vue'
 
+// One choice out of a few, all in view (#22021).
+export { default as BaseSegmented } from './src/components/BaseSegmented.vue'
+export type { SegmentedOption } from './src/types/segmented'
+
 export { default as BaseSwitch } from './src/components/BaseSwitch.vue'
 export type { SwitchSize } from './src/components/BaseSwitch.vue'
 

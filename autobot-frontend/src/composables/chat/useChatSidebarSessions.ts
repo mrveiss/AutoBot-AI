@@ -46,8 +46,11 @@ export function useChatSidebarSessions() {
     String(store.activeChatContext?.company_id ?? '').toLowerCase(),
   )
   const inSurface = (s: ChatSession): boolean =>
-    !companyOsId.value ||
-    (!s.unassigned && String(s.companyId ?? '').toLowerCase() === companyOsId.value)
+    companyOsId.value
+      ? !s.unassigned && String(s.companyId ?? '').toLowerCase() === companyOsId.value
+      : !s.unlisted // #24031: it opens on its own page only
+  /** How many chats the list holds without the search. */
+  const listedCount = computed(() => store.sessions.filter((s) => !s.unassigned && inSurface(s)).length)
   const filteredSessions = computed(() => {
     const q = searchQuery.value.trim().toLowerCase()
     const matches = (s: ChatSession) =>
@@ -235,7 +238,7 @@ export function useChatSidebarSessions() {
   return {
     getSessionPreview,
     searchQuery,
-    filteredSessions,
+    filteredSessions, listedCount,
     unassignedSessions,
     clearSearch,
     selectionMode,

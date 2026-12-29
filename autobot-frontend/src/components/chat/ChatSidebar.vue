@@ -35,7 +35,7 @@
           @delete-selected="deleteSelectedSessions()"
           @reset-chat="controller.resetCurrentChat()"
           @delete-chat="deleteCurrentSession()"
-          @refresh="controller.loadChatSessions()"
+          @refresh="controller.loadChatSessions(true)"
         />
       </div>
 
@@ -97,7 +97,7 @@
           </h3>
           <ChatSessionList
             :sessions="filteredSessions"
-            :total-count="store.sessions.filter((s) => !s.unassigned).length"
+            :total-count="listedCount"
             :current-session-id="store.currentSessionId"
             :selection-mode="selectionMode"
             :is-selected="sessionSelection.isSelected"
@@ -203,7 +203,7 @@ const folderStore = useFolderStore()
 
 // The session list state and actions (search, selection, rename, share, delete) live in one composable.
 const {
-  getSessionPreview, searchQuery, filteredSessions, unassignedSessions,
+  getSessionPreview, searchQuery, filteredSessions, listedCount, unassignedSessions,
   selectionMode, sessionSelection, enableSelectionMode, cancelSelection, deleteSelectedSessions,
   showEditModal, editingName, editSessionName, saveSessionName, cancelEdit,
   showShareDialog, shareTargetSessionId, openShareDialog, handleShareComplete,

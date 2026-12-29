@@ -49,13 +49,12 @@ directions of the rule.
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
 
 import yaml
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
+from tools.lint._scan_helpers import tracked_modes, tracked_paths
 
 _REPO_ROOT = repo_root()
 
@@ -93,20 +92,7 @@ def _tracked_modes() -> dict[str, str]:
     ``git ls-files -s`` is the only reading of the mode that is not lying under
     ``core.fileMode=false``.
     """
-    result = subprocess.run(
-        ["git", "-C", str(_REPO_ROOT), "ls-files", "-s", "--", *_HOOK_DIRS, *_INSTALLERS],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    )
-    modes: dict[str, str] = {}
-    for line in result.stdout.splitlines():
-        if not line.strip():
-            continue
-        meta, path = line.split("\t", 1)
-        modes[path] = meta.split()[0]
-    return modes
+    return {path: mode for mode, path in tracked_modes(_REPO_ROOT, *_HOOK_DIRS, *_INSTALLERS)}
 
 
 def _first_line(rel: str) -> str:
@@ -301,13 +287,7 @@ def test_the_python_filter_reaches_the_inputs_these_guards_read() -> None:
     # extensionless script elsewhere under autobot-infrastructure/ would have
     # matched nothing and taken the shim's green.
     roots = ("autobot-infrastructure", "tools/git-hooks", "scripts/install-git-hooks.sh")
-    listed = subprocess.run(
-        ["git", "-C", str(_REPO_ROOT), "ls-files", "--", *roots],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    ).stdout.split()
+    listed = tracked_paths(_REPO_ROOT, *roots)
     # `**/*.py` already covers the Python files by construction; what has to be
     # named explicitly is everything else.
     subjects = sorted(path for path in listed if not path.endswith(".py"))

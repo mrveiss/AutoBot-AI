@@ -20,11 +20,8 @@ in every playbook under autobot-slm-backend/ansible/ resolves correctly.
 
 GROUP CONTRACT
 --------------
-Exhaustive union of group names referenced by hosts:/groups[] across all
-playbooks (run:
-  grep -rhoE "hosts: [a-zA-Z0-9_:!.]+|groups\\[['\\"]+[a-z_]+['\\"]+\\]" \\
-      autobot-slm-backend/ansible/playbooks/ autobot-slm-backend/ansible/*.yml
-):
+Every group name referenced by hosts:/groups[] under autobot-slm-backend/ansible/.
+``scan_playbook_dir_for_groups`` lists them and inventory_builder_test.py compares (#23541):
 
   slm_server, slm, slm_nodes        — SLM-manager node
   backend, main                      — backend/API node
@@ -38,6 +35,7 @@ playbooks (run:
   monitoring_vm                      — optional; nodes with 'monitoring' role
   llm_nodes                          — LLM CPU/GPU inference nodes
   production_vms                     — alias for infrastructure
+  vnc_nodes                          — always empty here: the declared vnc role decides (#22262)
 
 Groups parameterised at runtime (``target``, ``autobot-backend``,
 ``autobot-host``, ``{{ node_id }}``) need NOT be in the static inventory —
@@ -50,10 +48,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from autobot_shared.role_group_ownership import declared_and_detected, withhold_unowned_groups
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from services.ansible_extra_vars import port_vars
+from services.fleet_redis import fleet_redis_vars
 from services.inventory_files import _write_inventory_file, write_temp_extra_vars, write_temp_inventory  # noqa: F401
 
 logger = logging.getLogger(__name__)
@@ -154,6 +155,7 @@ REQUIRED_GROUPS: frozenset = frozenset(
         "monitoring_vm",
         "llm_nodes",
         "production_vms",
+        "vnc_nodes",
     }
 )
 
@@ -321,13 +323,7 @@ def _declared_roles(node: Any) -> list[str]:
     deliberately-union facts (role_tts_worker_active and friends, see the
     #9965 comment on the ``node_roles`` hostvar below) still need it.
     """
-    seen: set[str] = set()
-    result: list[str] = []
-    for r in list(node.roles or []):
-        if r not in seen:
-            seen.add(r)
-            result.append(r)
-    return result
+    return list(dict.fromkeys(node.roles or []))
 
 
 # Groups whose plays DEPLOY a component's tree onto the host. Detection must
@@ -562,7 +558,7 @@ def build_registry_inventory(nodes: list[Any], local_ip_check: Any) -> dict:
 
     return {
         "all": {
-            "vars": {**_ALL_VARS, **port_vars(config)},  # #21400
+            "vars": {**_ALL_VARS, **port_vars(config), **fleet_redis_vars(nodes)},  # #21400, #24030
             "hosts": host_section,
             "children": groups,
         }
@@ -592,39 +588,34 @@ def validate_inventory(inv: dict, required_groups: frozenset = REQUIRED_GROUPS) 
         )
 
 
+def _hosts_patterns(node) -> list[str]:
+    """Every ``hosts:`` value in parsed YAML as text, one per list entry. In an inventory it is a mapping: not one."""
+    if isinstance(node, dict):
+        hosts = node.get("hosts")
+        own = [value for value in (hosts if isinstance(hosts, list) else [hosts]) if isinstance(value, str)]
+        return own + _hosts_patterns(list(node.values()))
+    return [text for child in node for text in _hosts_patterns(child)] if isinstance(node, list) else []
+
+
 def scan_playbook_dir_for_groups(playbook_dir: Path) -> frozenset:
-    """Parse ``hosts:`` and ``groups[...]`` references from playbook YAML files.
+    """The static group names that ``hosts:`` and ``groups[...]`` name in the *.yml files below *playbook_dir*.
 
-    Used as a cross-check against the hardcoded REQUIRED_GROUPS constant.
-    Returns the union set of all static group names referenced; skips Jinja2
-    expressions and built-in names (all, localhost, target).
-
-    Args:
-        playbook_dir: Directory to search recursively for *.yml files.
-
-    Returns:
-        frozenset of group name strings found in the playbooks.
+    inventory_builder_test.py checks REQUIRED_GROUPS against it (#23541). Jinja2 expressions and the built-in
+    names (all, localhost, target) are left out.
     """
-    _STATIC = re.compile(r"^[a-zA-Z][a-zA-Z0-9_]*$")
-    _IGNORE = {"all", "localhost", "target"}
-
-    found: set[str] = set()
-    hosts_re = re.compile(r"^\s*-?\s*hosts:\s*([^\s#]+)")
+    static = re.compile(r"[a-zA-Z][a-zA-Z0-9_]*")
     groups_re = re.compile(r"""groups\[['"]([a-zA-Z0-9_]+)['"]\]""")
 
+    found: set[str] = set()
     for yml_file in Path(playbook_dir).rglob("*.yml"):
         try:
             text = yml_file.read_text(encoding="utf-8")
         except OSError:
             continue
-        for line in text.splitlines():
-            m = hosts_re.match(line)
-            if m:
-                val = m.group(1).strip()
-                if _STATIC.match(val) and val not in _IGNORE:
-                    found.add(val)
-            for g in groups_re.findall(line):
-                if g not in _IGNORE:
-                    found.add(g)
+        found.update(groups_re.findall(text))
+        # BaseLoader reads every value as text and knows no tag, so `!vault` is no error.
+        for pattern in _hosts_patterns(list(yaml.load_all(text, Loader=yaml.BaseLoader))):
+            names = re.split(r"[:,\s]+", re.sub(r"\{\{.*?\}\}", "", pattern))
+            found.update(name for name in (part.lstrip("!&") for part in names) if static.fullmatch(name))
 
-    return frozenset(found)
+    return frozenset(found - {"all", "localhost", "target"})

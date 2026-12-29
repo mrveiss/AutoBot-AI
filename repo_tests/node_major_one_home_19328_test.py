@@ -144,21 +144,29 @@ def test_the_floor_has_one_value_across_package_lock_and_installer() -> None:
     assert installer and f">={installer.group(1)}" == declared, f"install.sh NODE_MIN_VERSION vs engines {declared}"
 
 
+def _files_loaded(play: dict) -> list[str]:
+    """What a play loads by name: its ``vars_files``, and the ``include_vars`` files of its ``pre_tasks`` (#24074)."""
+    included = [task.get("ansible.builtin.include_vars") for task in play.get("pre_tasks") or []]
+    return [str(e) for e in play.get("vars_files") or []] + [i["file"] for i in included if isinstance(i, dict)]
+
+
 def _loads_the_group_vars(path: Path, text: str) -> bool:
-    """A play's ``vars_files`` entry resolves to the definition; a comment naming it does not count (#19661)."""
+    """A play loads the definition by name; a comment naming it does not count (#19661)."""
     target = _ROOT / "autobot-slm-backend/ansible/inventory/group_vars/all.yml"
     plays = yaml.safe_load(text)
     return isinstance(plays, list) and any(
-        (path.parent / str(entry).replace("{{ playbook_dir }}/", "")).resolve() == target
+        (path.parent / entry.replace("{{ playbook_dir }}/", "")).resolve() == target
         for play in plays
         if isinstance(play, dict)
-        for entry in play.get("vars_files") or []
+        for entry in _files_loaded(play)
     )
 
 
 def test_a_comment_naming_the_definition_does_not_count_as_loading_it() -> None:
     play = _ROOT / "autobot-slm-backend/ansible/playbooks/x.yml"
     assert _loads_the_group_vars(play, "- hosts: all\n  vars_files:\n    - ../inventory/group_vars/all.yml\n")
+    include = "- hosts: all\n  pre_tasks:\n    - ansible.builtin.include_vars:\n        file: "
+    assert _loads_the_group_vars(play, include + '"{{ playbook_dir }}/../inventory/group_vars/all.yml"\n')
     assert not _loads_the_group_vars(play, "# ../inventory/group_vars/all.yml\n- hosts: all\n")
     assert not _loads_the_group_vars(play, "- hosts: all\n  vars_files:\n    - ../other/inventory/group_vars/all.yml\n")
 
@@ -237,11 +245,11 @@ def test_a_bare_inventory_playbook_that_reads_node_major_loads_its_definition() 
         and "target_host" in text
         and not _loads_the_group_vars(p, text)
     ]
-    assert not missing, f"load ../inventory/group_vars/all.yml via vars_files (#19328): {missing}"
+    assert not missing, f"load ../inventory/group_vars/all.yml in pre_tasks when it is missing (#19328): {missing}"
 
 
 def test_the_browser_worker_engines_floor_is_on_the_home_major() -> None:
-    path = _ROOT / "autobot-infrastructure/shared/config/browser-package.json"
+    path = _ROOT / "autobot-browser-worker/package.json"
     engines = json.loads(path.read_text(encoding="utf-8"))["engines"]["node"]
     assert int(re.search(r"\d+", engines).group(0)) == node_major(), engines
 
