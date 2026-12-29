@@ -22,24 +22,17 @@ from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
 from chat_history.file_io import run_in_chat_io_executor
+from chat_history.manager_interface import ChatManagerInterface
 from chat_history.session_lease import LeaseBudget, SessionLeaseTimeout, session_lease
 
 logger = get_logger(__name__)
 
 
-class MemoryMixin:
+class MemoryMixin(ChatManagerInterface):
     """
     Mixin providing memory management operations for chat history.
 
-    Requires base class to have:
-    - self.history: list
-    - self.max_messages: int
-    - self.cleanup_threshold: int
-    - self.max_session_files: int
-    - self.memory_check_counter: int
-    - self.memory_check_interval: int
-    - self._counter_lock: threading.Lock
-    - self._get_chats_directory(): method
+    What it uses from the other parts is declared in ``ChatManagerInterface``.
     """
 
     def _cleanup_messages_if_needed(self):
