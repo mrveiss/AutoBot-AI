@@ -117,6 +117,7 @@ class HealthResponse(BaseModel):
     loaded_models: List[str]
     optimal_device: str
     # The names are those of autobot_shared/npu_worker_report.py, which is not on this image.
+    npu_present: Optional[bool]
     device: Optional[str] = None
     measured: Dict[str, float]
 
@@ -135,6 +136,7 @@ async def health_check():
         npu_available=status["npu_available"],
         loaded_models=list(status["loaded_models"]),
         optimal_device=status["optimal_device"],
+        npu_present=model_manager.npu_present,
         device=model_manager.device_in_use(),
         measured=model_manager.measured(),
     )

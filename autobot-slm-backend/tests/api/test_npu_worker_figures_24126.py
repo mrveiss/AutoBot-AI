@@ -23,6 +23,7 @@ _REAL_CLIENT = httpx.AsyncClient
 _FULL = {
     "status": "healthy",
     "device": "NPU",
+    "npu_present": True,
     "loaded_models": ["nomic-embed-text"],
     "measured": {
         "inference_count": 10,
@@ -110,6 +111,15 @@ def test_a_detected_worker_is_stored_as_detected_with_what_it_said(fleet):
         "npuAvailable": True,
         "utilization": 50.0,
     }
+
+
+@pytest.mark.parametrize("found", [True, False, None])
+def test_whether_a_worker_found_an_npu_is_kept_as_it_said(fleet, found):
+    client = fleet([_node("sparse")], {"sparse": {**_SPARSE, "npu_present": found}})
+
+    client.post("/npu/nodes/sparse/detect")
+
+    assert client.get("/npu/nodes/sparse/status").json()["capabilities"]["npuAvailable"] is found
 
 
 @pytest.mark.parametrize(

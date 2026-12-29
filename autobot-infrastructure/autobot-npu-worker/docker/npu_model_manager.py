@@ -52,6 +52,8 @@ class NPUModelManager:
         self.loaded_models: Dict[str, Dict[str, Any]] = {}
         self.core: Optional["Core"] = None
         self.npu_available: bool = False
+        # Whether OpenVINO listed an NPU; None when it gave no list, so that nobody knows (#24126)
+        self.npu_present: Optional[bool] = None
 
         # Issue #1944: Prefetch pipeline state
         self._executor = ThreadPoolExecutor(
@@ -93,6 +95,7 @@ class NPUModelManager:
             logger.info("Available OpenVINO devices: %s", available_devices)
 
             npu_devices = [d for d in available_devices if "NPU" in d]
+            self.npu_present = bool(npu_devices)
             if npu_devices:
                 self.npu_available = True
                 logger.info("NPU devices available: %s", npu_devices)

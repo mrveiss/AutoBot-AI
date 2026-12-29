@@ -150,6 +150,7 @@ Expected response:
   "status": "healthy",
   "worker_id": "enhanced_npu_worker_xxxxxxxx",
   "npu_available": true,
+  "npu_present": true,
   "loaded_models": ["nomic-embed-text", "llama3.2:1b-instruct-q4_K_M"],
   "stats": {
     "tasks_completed": 0,

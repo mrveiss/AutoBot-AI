@@ -6,6 +6,7 @@
 
 import ast
 import importlib.util
+import sys
 import time
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -223,6 +224,7 @@ def test_the_container_workers_answer_has_the_names_the_readers_ask_for():
     fields = {field.target.id: ast.unparse(field.annotation) for field in declared}
 
     assert fields["measured"] == "Dict[str, float]"
+    assert fields["npu_present"] == "Optional[bool]"
     assert (fields["loaded_models"], fields["device"]) == ("List[str]", "Optional[str]")
 
 
@@ -233,21 +235,57 @@ def test_the_figures_an_older_worker_made_up_are_not_taken_for_measured():
     assert (reported_loaded_models(older), device(older), thermal_state(older)) == ([], None, None)
 
 
+def _core(devices: list[str] | None):
+    """OpenVINO's ``Core`` on a machine with these devices; None is a runtime that fails to start."""
+
+    def _start() -> SimpleNamespace:
+        if devices is None:
+            raise RuntimeError("no runtime")
+        return SimpleNamespace(available_devices=devices)
+
+    return _start
+
+
 @pytest.mark.parametrize(
-    ("answer", "expected"),
+    ("devices", "expected"), [(["CPU", "NPU"], True), (["CPU", "GPU"], False), (None, None)], ids=str
+)
+def test_the_container_worker_tells_no_npu_from_a_failed_search(tmp_path, monkeypatch, devices, expected):
+    manager = _container_manager(tmp_path)
+    names = type(manager)._initialize_openvino.__globals__
+    monkeypatch.setitem(names, "OPENVINO_AVAILABLE", True)
+    monkeypatch.setitem(names, "Core", _core(devices))
+    manager.npu_present = None
+
+    manager._initialize_openvino()
+
+    assert has_npu({"npu_present": manager.npu_present, "npu_available": manager.npu_available}) is expected
+
+
+@pytest.mark.parametrize(
+    ("provider", "devices", "expected"),
     [
-        ({"npu_available": True, "device": "NPU"}, True),
-        ({"npu_available": True, "device": None, "optimal_device": "NPU"}, True),  # a container without a model yet
-        ({"npu_available": False, "device": "CPU"}, False),
-        ({"npu_available": False, "device": None, "optimal_device": "CPU"}, False),
-        ({"npu_available": True, "device": "CUDA"}, False),
-        ({"npu_available": True, "device": "GPU.1"}, None),  # may be preferred over an NPU
-        ({"npu_available": True, "device": None}, None),  # the Windows worker counts a GPU too
-        ({"device": "CPU"}, None),
+        ("OpenVINOExecutionProvider", ["CPU", "GPU.1", "NPU"], True),
+        ("OpenVINOExecutionProvider", ["CPU", "GPU"], False),
+        ("DmlExecutionProvider", ["NPU"], None),  # this runtime does not show an NPU, so nobody looked for one
+        ("CPUExecutionProvider", ["NPU"], None),
     ],
 )
-def test_only_a_worker_that_says_so_has_an_npu(answer, expected):
+def test_the_windows_worker_tells_no_npu_from_not_having_looked(monkeypatch, provider, devices, expected):
+    class _Starting(_WORKER["worker_startup"].WorkerStartupMixin, _WindowsWorker):
+        pass
+
+    monkeypatch.setitem(sys.modules, "openvino", SimpleNamespace(Core=_core(devices)))
+    with _WORKER.active():
+        worker = _Starting()
+        worker._detect_npu_provider([provider])
+        answer = TestClient(worker.app).get("/health").json()
+
     assert has_npu(answer) is expected
+
+
+def test_an_older_worker_does_not_say_whether_it_has_an_npu():
+    assert has_npu({"npu_available": True, "device": "GPU"}) is None
+    assert has_npu({"npu_available": False, "device": "CPU"}) is None
 
 
 def test_the_status_of_a_worker_is_read_from_the_same_names():

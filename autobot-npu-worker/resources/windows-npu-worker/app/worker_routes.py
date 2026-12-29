@@ -70,6 +70,7 @@ class WorkerRoutesMixin:
                 "platform": "windows",
                 "port": config.get("service", {}).get("port", DEFAULT_PORT),
                 "npu_available": self.npu_available,
+                "npu_present": self.npu_present,
                 "loaded_models": list(self.loaded_models.keys()),
                 "device": self.device_in_use(),
                 "measured": await self.measured(),

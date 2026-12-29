@@ -199,6 +199,7 @@ class WorkerStartupMixin:
                 core = Core()
                 available_devices = core.available_devices
                 logger.info(f"OpenVINO available devices: {available_devices}")
+                self.npu_present = "NPU" in available_devices
 
                 if "NPU" in available_devices:
                     self.npu_available = True
