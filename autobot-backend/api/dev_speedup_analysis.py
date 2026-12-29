@@ -10,7 +10,10 @@ size ceiling. The router resolves ``analysis_type`` through ``ANALYSIS_TYPE_HAND
 
 from typing import Any, Awaitable, Callable, Dict
 
+from fastapi import Query
+
 from agents.development_speedup_agent import analyze_codebase, get_development_speedup_agent
+from autobot_shared.security.path_http import require_project_path
 from autobot_shared.singleton_factory import lazy_singleton
 
 # Type alias for analysis handlers (Issue #336)
@@ -68,3 +71,8 @@ ANALYSIS_TYPE_HANDLERS: Dict[str, AnalysisHandler] = {
 
 # Valid analysis types for error messages
 VALID_ANALYSIS_TYPES = ", ".join(ANALYSIS_TYPE_HANDLERS.keys())
+
+
+def project_path_query(path: str = Query(..., description="Root path to analyze")) -> str:
+    """The ``path`` to analyze, kept inside the project and out of source checkouts (#12358)."""
+    return require_project_path(path)

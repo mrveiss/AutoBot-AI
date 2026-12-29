@@ -46,6 +46,7 @@ from api.schemas_analytics import (
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.path_validator import stays_in_root
 from autobot_shared.ssot_config import config
 from autobot_shared.status_enums import Severity
 from autobot_shared.testfile_names import is_test_filename
@@ -502,29 +503,28 @@ class ArchitectureAnalyzer:
 
     def _collect_files_from_directory(self, dir_path: Path) -> List[str]:
         """Collect Python files from a directory. (Issue #315 - extracted)"""
-        files = []
-        for py_file in dir_path.rglob("*.py"):
-            if not self._should_skip_python_file(py_file):
-                files.append(str(py_file))
-        return files
+        return [
+            str(py_file)
+            for py_file in dir_path.rglob("*.py")
+            if stays_in_root(py_file, self.base_path) and not self._should_skip_python_file(py_file)
+        ]
 
     async def _collect_python_files(self, paths: List[str]) -> List[str]:
-        """Collect all Python files from specified paths."""
+        """Collect Python files from the paths; one outside ``base_path`` or in a source checkout is skipped."""
         python_files = []
 
         for path_str in paths:
             path = self.base_path / path_str
             # Issue #358 - avoid blocking
-            if not await asyncio.to_thread(path.exists):
-                continue
+            if not stays_in_root(path, self.base_path) or not await asyncio.to_thread(path.exists):
+                continue  # #12358: refused like a missing path
 
             # Issue #358 - avoid blocking
             is_file = await asyncio.to_thread(path.is_file)
-            is_dir = await asyncio.to_thread(path.is_dir) if not is_file else False
 
             if is_file and path.suffix == ".py":
                 python_files.append(str(path))
-            elif is_dir:
+            elif await asyncio.to_thread(path.is_dir):
                 # _collect_files_from_directory is sync, run in thread
                 files = await asyncio.to_thread(self._collect_files_from_directory, path)
                 python_files.extend(files)

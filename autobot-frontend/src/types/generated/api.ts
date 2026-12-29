@@ -136172,8 +136172,8 @@ export interface operations {
     find_duplicates_endpoint_api_dev_speedup_duplicates_get: {
         parameters: {
             query: {
-                path: string;
                 min_lines?: number;
+                path: string;
             };
             header?: never;
             path?: never;
@@ -136202,8 +136202,8 @@ export interface operations {
     analyze_patterns_endpoint_api_dev_speedup_patterns_get: {
         parameters: {
             query: {
-                path: string;
                 pattern_type?: string | null;
+                path: string;
             };
             header?: never;
             path?: never;
@@ -136232,8 +136232,8 @@ export interface operations {
     analyze_imports_endpoint_api_dev_speedup_imports_get: {
         parameters: {
             query: {
-                path: string;
                 show_unused?: boolean;
+                path: string;
             };
             header?: never;
             path?: never;
@@ -136291,8 +136291,8 @@ export interface operations {
     find_refactoring_opportunities_endpoint_api_dev_speedup_refactoring_get: {
         parameters: {
             query: {
-                path: string;
                 min_complexity?: number;
+                path: string;
             };
             header?: never;
             path?: never;
@@ -136321,8 +136321,8 @@ export interface operations {
     analyze_quality_endpoint_api_dev_speedup_quality_get: {
         parameters: {
             query: {
-                path: string;
                 severity?: string | null;
+                path: string;
             };
             header?: never;
             path?: never;

@@ -19,7 +19,12 @@ from agents.development_speedup_agent import (
     find_duplicates,
 )
 from api.codebase_analytics.endpoints.shared import authorize_source_access
-from api.dev_speedup_analysis import ANALYSIS_TYPE_HANDLERS, VALID_ANALYSIS_TYPES, get_dev_speedup_agent
+from api.dev_speedup_analysis import (
+    ANALYSIS_TYPE_HANDLERS,
+    VALID_ANALYSIS_TYPES,
+    get_dev_speedup_agent,
+    project_path_query,
+)
 from api.dev_speedup_templates import CODE_TEMPLATES
 from api.schemas_code import (
     DevelopmentSpeedupAnalysisRequest,
@@ -81,6 +86,7 @@ async def analyze_codebase_endpoint(request: DevelopmentSpeedupAnalysisRequest):
             status_code=400,
             detail=f"Invalid analysis_type. Must be one of: {VALID_ANALYSIS_TYPES}",
         )
+    request.root_path = project_path_query(request.root_path)
     try:
         logger.info("Starting %s analysis: %s", request.analysis_type, request.root_path)
 
@@ -129,7 +135,7 @@ async def analyze_codebase_get(
     error_code_prefix="DEVELOPMENT_SPEEDUP",
 )
 async def find_duplicates_endpoint(
-    path: str = Query(..., description="Root path to analyze"),
+    path: str = Depends(project_path_query),
     min_lines: int = Query(5, description="Minimum lines for duplicate detection", ge=3, le=50),
 ):
     """
@@ -175,7 +181,7 @@ async def find_duplicates_endpoint(
     error_code_prefix="DEVELOPMENT_SPEEDUP",
 )
 async def analyze_patterns_endpoint(
-    path: str = Query(..., description="Root path to analyze"),
+    path: str = Depends(project_path_query),
     pattern_type: str | None = Query(None, description="Specific pattern type to search for"),
 ):
     """
@@ -219,7 +225,7 @@ async def analyze_patterns_endpoint(
     error_code_prefix="DEVELOPMENT_SPEEDUP",
 )
 async def analyze_imports_endpoint(
-    path: str = Query(..., description="Root path to analyze"),
+    path: str = Depends(project_path_query),
     show_unused: bool = Query(True, description="Include potentially unused imports"),
 ):
     """
@@ -258,7 +264,7 @@ async def analyze_imports_endpoint(
     operation="detect_dead_code_endpoint",
     error_code_prefix="DEVELOPMENT_SPEEDUP",
 )
-async def detect_dead_code_endpoint(path: str = Query(..., description="Root path to analyze")):
+async def detect_dead_code_endpoint(path: str = Depends(project_path_query)):
     """
     Detect potentially dead or unreachable code.
 
@@ -291,7 +297,7 @@ async def detect_dead_code_endpoint(path: str = Query(..., description="Root pat
     error_code_prefix="DEVELOPMENT_SPEEDUP",
 )
 async def find_refactoring_opportunities_endpoint(
-    path: str = Query(..., description="Root path to analyze"),
+    path: str = Depends(project_path_query),
     min_complexity: float = Query(5.0, description="Minimum complexity score for opportunities", ge=1.0, le=10.0),
 ):
     """
@@ -338,7 +344,7 @@ async def find_refactoring_opportunities_endpoint(
     error_code_prefix="DEVELOPMENT_SPEEDUP",
 )
 async def analyze_quality_endpoint(
-    path: str = Query(..., description="Root path to analyze"),
+    path: str = Depends(project_path_query),
     severity: str | None = Query(None, description="Filter by severity: low, medium, high, critical"),
 ):
     """
@@ -409,7 +415,7 @@ def _calculate_health_score(result: dict, metrics: dict) -> int:
     operation="get_recommendations_endpoint",
     error_code_prefix="DEVELOPMENT_SPEEDUP",
 )
-async def get_recommendations_endpoint(path: str = Query(..., description="Root path to analyze")):
+async def get_recommendations_endpoint(path: str = Depends(project_path_query)):
     """
     Get actionable recommendations for development speedup.
 
@@ -516,10 +522,7 @@ async def get_analysis_examples():
                 "comprehensive_analysis": {
                     "description": "Full codebase analysis with all insights",
                     "endpoint": "/api/development_speedup/analyze",
-                    "parameters": {
-                        "root_path": "/path/to/project",
-                        "analysis_type": "comprehensive",
-                    },
+                    "parameters": {"root_path": "/path/to/project", "analysis_type": "comprehensive"},
                     "use_case": ("Get complete overview of codebase health and improvement opportunities"),
                 },
                 "duplicate_detection": {
@@ -589,12 +592,7 @@ async def get_history():
     actions returns an empty list.
     """
     redis_client = get_redis_client(async_client=False)
-    raw = await asyncio.to_thread(
-        redis_client.lrange,
-        DEV_SPEEDUP_HISTORY_KEY,
-        0,
-        DEV_SPEEDUP_HISTORY_LIMIT - 1,
-    )
+    raw = await asyncio.to_thread(redis_client.lrange, DEV_SPEEDUP_HISTORY_KEY, 0, DEV_SPEEDUP_HISTORY_LIMIT - 1)
     actions = []
     for entry in raw or []:
         try:
