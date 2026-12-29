@@ -140,7 +140,7 @@ async def test_a_link_is_downloaded_where_the_cleanup_looks_and_ends_in_the_stor
         assert os.path.isfile(os.path.join(decode_dir, work_dir._LOCK_NAME))
         assert work_dir.remove_abandoned_work_dirs() == 0  # in use, so left alone
         with open(f"{dest_dir}/a.mp3", "wb") as fh:
-            fh.write(b"ID3 data")
+            fh.write(b"\xff\xfb\x90\x00data")
         return f"{dest_dir}/a.mp3", {}
 
     replace = os.replace
@@ -154,7 +154,7 @@ async def test_a_link_is_downloaded_where_the_cleanup_looks_and_ends_in_the_stor
     with patch("knowledge.connectors.audio_connector.download_source", download):
         path = await handover_run.fetch_source(db, await db.get_recording(recording_id))
     with open(path, "rb") as fh:
-        assert fh.read() == b"ID3 data"
+        assert fh.read() == b"\xff\xfb\x90\x00data"
     assert os.path.dirname(path) == str(tmp_path) and not os.path.exists(seen[0])
     assert not [name for name in os.listdir(tmp_path) if name.endswith(".part")]
 
@@ -171,7 +171,7 @@ async def test_a_link_is_queued_without_a_file_and_the_worker_fetches_it(store, 
     async def download(link, dest_dir):
         assert link == url
         with open(f"{dest_dir}/talk.mp3", "wb") as fh:
-            fh.write(b"ID3 data")
+            fh.write(b"\xff\xfb\x90\x00data")
         return f"{dest_dir}/talk.mp3", {}
 
     with patch("knowledge.connectors.audio_connector.download_source", download):
@@ -346,7 +346,7 @@ async def test_the_fetched_title_names_a_link_given_none(store):
 
     async def download(_link, dest_dir):
         with open(f"{dest_dir}/a.mp3", "wb") as fh:
-            fh.write(b"ID3 data")
+            fh.write(b"\xff\xfb\x90\x00data")
         return f"{dest_dir}/a.mp3", {"title": "Budget talk"}
 
     with patch("knowledge.connectors.audio_connector.download_source", download):

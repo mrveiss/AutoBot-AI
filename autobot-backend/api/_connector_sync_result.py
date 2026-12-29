@@ -21,7 +21,7 @@ from redis.exceptions import WatchError
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
-from autobot_shared.time_utils import now_utc, parse_utc_iso
+from autobot_shared.time_utils import parse_utc_iso
 
 logger = get_logger(__name__)
 
@@ -79,12 +79,13 @@ async def record_last_sync(instance, key: str, sync_result) -> bool:
     False if the connector was deleted. ``last_sync_at`` is the next incremental sync's ``since``, so
     only a run that reached every source may move it. A run that failed, finished partial or was
     stopped (#20556: it lost its lease) leaves it where it was, together with its checkpoint, or
-    the next incremental sync would skip the sources this run never reached.
+    the next incremental sync would skip the sources this run never reached. The time is that of the
+    run's start: a source that changed while the run was on its way may have been read before the change.
     """
     redis = get_redis_client(database="knowledge")
     if getattr(sync_result, "status", None) != "success":
         return bool(await asyncio.to_thread(redis.exists, key))
-    when = _aware(sync_result.completed_at) or now_utc()
+    when = _aware(sync_result.started_at)
     stored = await asyncio.to_thread(_write_last_sync, redis, key, when)
     if isinstance(stored, datetime) and _is_later(stored, instance.config.last_sync_at):
         instance.config.last_sync_at = stored  # what the status route reads: what Redis holds

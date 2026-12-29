@@ -38,6 +38,13 @@ describe('KBSearchResultPanel', () => {
     expect(w.get('.result-snippet').html()).toContain('<mark class="kb-highlight">Alpha</mark>')
   })
 
+  it('names the other documents that hold the same passage (#24060)', () => {
+    const copy = { ...hit('3', 'Gamma', 0.5), also_in: [{ id: 'b', title: 'Second copy' }] }
+    const { w } = mountPanel({ results: [copy, hit('4', 'Delta', 0.4)] })
+    const notes = w.findAll('[data-testid="result-also-in"]').map((n) => n.text())
+    expect(notes).toEqual(['Also in: Second copy'])
+  })
+
   it('arrow keys move the selection; Enter emits select; Escape emits close', async () => {
     const { w } = mountPanel()
     const root = w.get('[role="region"]')

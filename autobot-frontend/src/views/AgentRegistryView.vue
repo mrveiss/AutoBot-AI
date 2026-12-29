@@ -145,7 +145,7 @@ onMounted(async () => {
     </div>
 
     <!-- Tabs -->
-    <div class="border-b border-default">
+    <div class="border-b border-autobot-border">
       <nav class="-mb-px flex gap-8">
         <button
           @click="activeTab = 'backend'"
@@ -153,7 +153,7 @@ onMounted(async () => {
             'py-4 px-1 border-b-2 font-medium text-sm',
             activeTab === 'backend'
               ? 'border-autobot-info text-autobot-info'
-              : 'border-transparent text-secondary hover:text-primary hover:border-default'
+              : 'border-transparent text-secondary hover:text-primary hover:border-autobot-border'
           ]"
         >
           {{ $t('agent.registry.backendAgents') }}
@@ -165,7 +165,7 @@ onMounted(async () => {
             'py-4 px-1 border-b-2 font-medium text-sm',
             activeTab === 'specialized'
               ? 'border-autobot-info text-autobot-info'
-              : 'border-transparent text-secondary hover:text-primary hover:border-default'
+              : 'border-transparent text-secondary hover:text-primary hover:border-autobot-border'
           ]"
         >
           {{ $t('agent.registry.specializedAgents') }}
@@ -178,7 +178,7 @@ onMounted(async () => {
             'py-4 px-1 border-b-2 font-medium text-sm',
             activeTab === 'settings'
               ? 'border-autobot-info text-autobot-info'
-              : 'border-transparent text-secondary hover:text-primary hover:border-default'
+              : 'border-transparent text-secondary hover:text-primary hover:border-autobot-border'
           ]"
         >
           {{ $t('agent.settings.tabTitle') }}
@@ -205,7 +205,7 @@ onMounted(async () => {
           <div
             v-for="agent in backendAgents"
             :key="agent.id"
-            class="bg-card border border-default rounded-lg p-4 hover:shadow-md transition-shadow"
+            class="bg-autobot-bg-elevated border border-autobot-border rounded-lg p-4 hover:shadow-md transition-shadow"
           >
             <div class="flex items-start justify-between">
               <div class="flex-1 min-w-0">
@@ -229,7 +229,7 @@ onMounted(async () => {
                 <select
                   v-if="availableModelNames.length > 0"
                   :value="agent.model"
-                  class="flex-1 min-w-0 rounded border border-default bg-card px-2 py-0.5 text-xs text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
+                  class="flex-1 min-w-0 rounded border border-autobot-border bg-autobot-bg-input px-2 py-0.5 text-xs text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
                   @change="(e) => logger.debug('Model changed for %s: %s', agent.id, (e.target as HTMLSelectElement).value)"
                 >
                   <option v-if="agent.model && !availableModelNames.includes(agent.model)" :value="agent.model">
@@ -283,7 +283,7 @@ onMounted(async () => {
               'px-3 py-1.5 text-xs font-medium rounded-sm border transition-colors',
               !categoryFilter
                 ? 'bg-autobot-primary text-autobot-text-on-primary border-autobot-primary'
-                : 'bg-card text-secondary border-default hover:border-autobot-info'
+                : 'bg-autobot-bg-elevated text-secondary border-autobot-border hover:border-autobot-info'
             ]"
           >
             {{ $t('common.all') }} ({{ specializedAgents.length }})
@@ -296,7 +296,7 @@ onMounted(async () => {
               'px-3 py-1.5 text-xs font-medium rounded-sm border transition-colors capitalize',
               categoryFilter === cat
                 ? 'bg-autobot-primary text-autobot-text-on-primary border-autobot-primary'
-                : 'bg-card text-secondary border-default hover:border-autobot-info'
+                : 'bg-autobot-bg-elevated text-secondary border-autobot-border hover:border-autobot-info'
             ]"
           >
             {{ cat }} ({{ agentsByCategory[cat]?.length || 0 }})
@@ -312,7 +312,7 @@ onMounted(async () => {
           <div
             v-for="agent in filteredSpecializedAgents"
             :key="agent.id"
-            class="bg-card border border-default rounded-lg p-4 hover:shadow-md transition-shadow cursor-pointer"
+            class="bg-autobot-bg-elevated border border-autobot-border rounded-lg p-4 hover:shadow-md transition-shadow cursor-pointer"
             @click="openAgentDetail(agent)"
           >
             <div class="flex items-start justify-between">

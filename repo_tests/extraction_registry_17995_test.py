@@ -267,6 +267,13 @@ _SOURCE_ROOT_LOOKALIKE = "async def r(sid):\n    s = await get_source(sid)\n    
         (inlines_egress_decision, "def s(r):\n    return r['error'] == 'egress_denied'\n", False),
         (inlines_egress_decision, "def s(r):\n    return r['error'] in ('egress_denied', 'x')\n", False),
         (inlines_egress_decision, "def s(r):\n    return dict(error='egress_denied')\n", True),
+        (inlines_egress_decision, "from g import EGRESS_DENIED_ERROR\nx = {'error': EGRESS_DENIED_ERROR}\n", True),
+        (inlines_egress_decision, "def s(r):\n    return {'error': g.EGRESS_DENIED_ERROR}\n", True),
+        (
+            inlines_egress_decision,
+            "from g import EGRESS_DENIED_ERROR\nblocked = r.get('error') == EGRESS_DENIED_ERROR\n",
+            False,
+        ),
         (inlines_egress_decision, "def s(x):\n    return x == {'error': 'egress_denied'}\n", True),
         (seeds_post_commit_list, 'session.info["_post_commit_cbs"] = []\n', True),
         (seeds_post_commit_list, "session.info[POST_COMMIT_CALLBACKS] = []\n", True),

@@ -63,4 +63,17 @@ describe('WorkItemDetail on BaseDrawer', () => {
     expect(w.find('.aui-drawer').element.contains(handoff.element)).toBe(false)
     w.unmount()
   })
+
+  it('"Submit for review" opens the reviewer dialog instead of moving the status (#21645)', async () => {
+    const w = await mountDetail()
+    const vm = w.vm as unknown as {
+      handoffDirection: string | null
+      performAction(a: { key: string; type: string; label: string }): Promise<void>
+    }
+    await vm.performAction({ key: 'in_review', type: 'transition', label: '' })
+    await flushPromises()
+    expect(vm.handoffDirection).toBe('to_human')
+    expect(w.find('.handoff-stub').exists()).toBe(true)
+    w.unmount()
+  })
 })

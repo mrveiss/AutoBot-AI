@@ -48,6 +48,16 @@ class TestWorkBudgetHarness:
         with pytest.raises(AssertionError, match="work units"):
             assert_within_work_budget(measure_reference_ms() * 100.0, 1.0, "deliberate overrun")
 
+    def test_a_breach_names_the_state_the_budget_was_measured_in(self):
+        """#15409: a budget whose state has changed is measured anew; one without a state sends to the code."""
+        overrun = measure_reference_ms() * 100.0
+        with pytest.raises(AssertionError) as named:
+            assert_within_work_budget(overrun, 1.0, "overrun", calibrated_under="the store is mocked")
+        assert "budget calibrated under: the store is mocked" in str(named.value)
+        assert "RE-BASELINE" in str(named.value) and "do not raise it" not in str(named.value)
+        with pytest.raises(AssertionError, match="do not raise it"):
+            assert_within_work_budget(overrun, 1.0, "overrun")
+
     def test_work_unit_is_measurable_and_positive(self):
         """The divisor is a real measurement, so a ratio means something."""
         reference_ms = measure_reference_ms()

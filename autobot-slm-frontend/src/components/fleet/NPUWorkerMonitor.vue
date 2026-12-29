@@ -19,6 +19,9 @@ import { BaseAlert, PollingPausedAlert, createLogger, createDateFormatter } from
 import { useDashboardPoller } from '@/composables/useDashboardPoller'
 import type { SLMNode, NPUWorkerMetrics } from '@/types/slm'
 import { useFleetStore } from '@/stores/fleet'
+import { meanOfReported } from '@/composables/fleetMetricsModel'
+import { useFigureText } from '@/composables/useFigureText'
+import NPUUsageBar from './NPUUsageBar.vue'
 
 const logger = createLogger('NPUWorkerMonitor')
 
@@ -28,6 +31,7 @@ const emit = defineEmits<{
 
 const REFRESH_INTERVAL_MS = 5000
 
+const { t } = useI18n()
 const fleetStore = useFleetStore()
 const metricsMap = ref<Map<string, NPUWorkerMetrics>>(new Map())
 const loading = ref(false)
@@ -41,12 +45,11 @@ const onlineCount = computed(() => {
   return npuNodes.value.filter(n => n.status === 'online').length
 })
 
-const avgUtilization = computed(() => {
-  const metrics = Array.from(metricsMap.value.values())
-  if (metrics.length === 0) return 0
-  const total = metrics.reduce((sum, m) => sum + m.utilization, 0)
-  return Math.round(total / metrics.length)
-})
+const shown = useFigureText()
+
+const avgUtilization = computed(() =>
+  meanOfReported(Array.from(metricsMap.value.values(), (m) => m.utilization))
+)
 
 function nodeMetrics(nodeId: string): NPUWorkerMetrics | undefined {
   return metricsMap.value.get(nodeId)
@@ -78,12 +81,6 @@ function nodeStatusLabel(node: SLMNode): string {
   }
 }
 
-function utilizationBarColor(utilization: number): string {
-  if (utilization >= 80) return 'bg-autobot-dot-bad'
-  if (utilization >= 60) return 'bg-autobot-dot-warn'
-  return 'bg-autobot-dot-ok'
-}
-
 function deviceTypeLabel(nodeId: string): string {
   const status = fleetStore.getNpuStatus(nodeId)
   if (!status?.capabilities?.deviceType) return 'Unknown'
@@ -99,10 +96,10 @@ function deviceTypeLabel(nodeId: string): string {
   }
 }
 
-function currentTask(nodeId: string): string {
+function loadedModels(nodeId: string): string {
   const status = fleetStore.getNpuStatus(nodeId)
-  if (!status?.loadedModels?.length) return 'Idle'
-  return status.loadedModels[0]
+  if (!status?.capabilities) return t('fleet.notReported')
+  return status.loadedModels?.join(', ') || t('fleet.nPUWorkerMonitor.none')
 }
 
 function connectionStatus(node: SLMNode): string {
@@ -122,8 +119,6 @@ function connectionColor(node: SLMNode): string {
 const formatTimestamp = createDateFormatter({ kind: 'time', emptyText: 'Never' })
 
 // -- Data fetching --
-
-const { t } = useI18n()
 
 /** The store rethrows a failed read, so refresh() shows it and the poller counts it. */
 async function fetchMetrics(): Promise<void> {
@@ -192,10 +187,7 @@ onMounted(() => refresh())
             <svg class="w-5 h-5 text-autobot-text-tertiary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
             </svg>
-            <span class="text-sm text-autobot-text-secondary">{{ $t('fleet.nPUWorkerMonitor.avgUtilization') }} <span class="font-semibold">{{ avgUtilization }}%</span></span>
-            <div class="w-24 h-2 bg-autobot-bg-active rounded-full overflow-hidden">
-              <div :class="['h-full transition-all', utilizationBarColor(avgUtilization)]" :style="{ width: `${avgUtilization}%` }" />
-            </div>
+            <span class="text-sm text-autobot-text-secondary">{{ $t('fleet.nPUWorkerMonitor.avgUtilization') }} <span class="font-semibold">{{ shown(avgUtilization, 1, '%') }}</span></span>
           </div>
         </div>
         <button @click="refresh" :disabled="loading" class="p-2 text-autobot-text-tertiary hover:text-autobot-text-secondary transition-colors" :title="$t('fleet.nPUWorkerMonitor.refreshNow')" :aria-label="$t('fleet.nPUWorkerMonitor.refreshNow')">
@@ -244,28 +236,22 @@ onMounted(() => refresh())
         </div>
 
         <!-- Utilization Bar -->
-        <div class="mb-3">
-          <div class="flex items-center justify-between text-xs text-autobot-text-tertiary mb-1">
-            <span>{{ $t('fleet.nPUWorkerMonitor.utilization') }}</span>
-            <span>{{ nodeMetrics(node.node_id)?.utilization ?? 0 }}%</span>
-          </div>
-          <div class="w-full h-2 bg-autobot-bg-active rounded-full overflow-hidden">
-            <div
-              :class="['h-full transition-all', utilizationBarColor(nodeMetrics(node.node_id)?.utilization ?? 0)]"
-              :style="{ width: `${nodeMetrics(node.node_id)?.utilization ?? 0}%` }"
-            />
-          </div>
-        </div>
+        <NPUUsageBar
+          class="mb-3"
+          :label="$t('fleet.nPUWorkerMonitor.utilization')"
+          :text="shown(nodeMetrics(node.node_id)?.utilization, 1, '%')"
+          :percent="nodeMetrics(node.node_id)?.utilization"
+        />
 
-        <!-- Queue Depth + Current Task -->
+        <!-- Queue Depth + Loaded Models -->
         <div class="grid grid-cols-2 gap-2 mb-3">
           <div class="bg-autobot-bg-secondary rounded-sm p-2">
             <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUWorkerMonitor.queueDepth') }}</p>
-            <p class="text-sm font-semibold text-autobot-text-primary">{{ nodeMetrics(node.node_id)?.queue_depth ?? 0 }}</p>
+            <p class="text-sm font-semibold text-autobot-text-primary">{{ shown(nodeMetrics(node.node_id)?.queue_depth) }}</p>
           </div>
           <div class="bg-autobot-bg-secondary rounded-sm p-2">
-            <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUWorkerMonitor.currentTask') }}</p>
-            <p class="text-sm font-semibold text-autobot-text-primary truncate" :title="currentTask(node.node_id)">{{ currentTask(node.node_id) }}</p>
+            <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUWorkerMonitor.modelsLoaded') }}</p>
+            <p class="text-sm font-semibold text-autobot-text-primary truncate" :title="loadedModels(node.node_id)">{{ loadedModels(node.node_id) }}</p>
           </div>
         </div>
 

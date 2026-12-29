@@ -13,10 +13,6 @@
  * Usage:
  *   import { getConfig, config } from '@/config/ssot-config';
  *
- *   // Access VM IPs
- *   const redisIp = config.vm.redis;
- *   const backendIp = config.vm.main;
- *
  *   // Access ports
  *   const backendPort = config.port.backend;
  *
@@ -351,20 +347,19 @@ export function runtimeHttpProto(): string {
  * This is called once on first access.
  */
 function buildConfig(): AutoBotConfig {
-  // VM IP addresses — fall back to window.location.hostname so dev builds
-  // without VITE_*_HOST vars never produce malformed ws://:PORT URLs (#5627, #5646)
-  const mainHost = getEnv('VITE_BACKEND_HOST', '') || (typeof window !== 'undefined' ? window.location.hostname : 'localhost');
-  const resolveHost = (envVar: string) => getEnv(envVar, '') || mainHost;
+  // #16258: no address is compiled in. Every service host is the host the page was loaded from;
+  // a service elsewhere is reached through the backend. No build variable names a host.
+  const pageHost = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
 
   const vm: VMConfig = {
-    main:     mainHost,
-    frontend: resolveHost('VITE_FRONTEND_HOST'),
-    npu:      resolveHost('VITE_NPU_WORKER_HOST'),
-    redis:    resolveHost('VITE_REDIS_HOST'),
-    aistack:  resolveHost('VITE_AI_STACK_HOST'),
-    browser:  resolveHost('VITE_BROWSER_HOST'),
-    ollama:   resolveHost('VITE_OLLAMA_HOST'),
-    slm:      getEnv('VITE_SLM_HOST', ''),  // intentionally empty — slmUrl guards this
+    main:     pageHost,
+    frontend: pageHost,
+    npu:      pageHost,
+    redis:    pageHost,
+    aistack:  pageHost,
+    browser:  pageHost,
+    ollama:   pageHost,
+    slm:      '',  // empty: slmUrl is the same-origin /slm path
   };
 
   const port: PortConfig = {
@@ -401,15 +396,15 @@ function buildConfig(): AutoBotConfig {
   // (api/vnc_handshake_bridge.py).
   const vnc: VNCConfig = {
     desktop: {
-      host: getEnv('VITE_DESKTOP_VNC_HOST', vm.main),
+      host: vm.main,
       port: getEnvPositiveInt(import.meta.env, 'VITE_DESKTOP_VNC_PORT', PORT_DEFAULTS.vnc),
     },
     terminal: {
-      host: getEnv('VITE_TERMINAL_VNC_HOST', vm.main),
+      host: vm.main,
       port: getEnvPositiveInt(import.meta.env, 'VITE_TERMINAL_VNC_PORT', PORT_DEFAULTS.vnc),
     },
     playwright: {
-      host: getEnv('VITE_PLAYWRIGHT_VNC_HOST', vm.browser),
+      host: vm.browser,
       port: getEnvPositiveInt(import.meta.env, 'VITE_PLAYWRIGHT_VNC_PORT', PORT_DEFAULTS.vnc), // #19327: browser noVNC is port.vnc
     },
   };
@@ -622,7 +617,7 @@ export default config;
  * frontend VM proxies /api and /ws to the backend. This is the deployed norm
  * (#10348): a same-origin SPA behind a reverse proxy under CSP `connect-src 'self'`.
  *
- * #12339: a baked VITE_BACKEND_HOST/VITE_BACKEND_PORT alone must NOT force an
+ * #12339: a baked backend host and port alone must NOT force an
  * absolute origin. The ansible frontend template used to bake host + port 8443,
  * which produced `https://<host>:8443` — an absolute origin blocked by CSP,
  * 404-ing onboarding/metrics in production. Only an EXPLICIT VITE_API_BASE_URL
@@ -633,8 +628,8 @@ export function getBackendUrl(): string {
   // Explicit base URL override takes highest priority (cross-origin dev/deploy).
   const explicitBaseUrl = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL;
   if (explicitBaseUrl) return explicitBaseUrl;
-  // Otherwise proxy mode: same-origin relative URLs via nginx. A baked
-  // VITE_BACKEND_HOST/VITE_BACKEND_PORT is deliberately ignored here (#12339).
+  // Otherwise proxy mode: same-origin relative URLs via nginx. A backend host
+  // or port set at build time is deliberately ignored here (#12339).
   return '';
 }
 
@@ -683,9 +678,8 @@ export function getApiTimeout(): number {
 
 /**
  * Get SLM Backend URL (Issue #725).
- * Returns relative '/slm' when VITE_SLM_HOST is not set,
- * enabling proxy mode where nginx routes SLM API calls.
- * Bare-metal deployments set VITE_SLM_HOST to the SLM IP.
+ * Always the relative '/slm' path: nginx routes SLM API calls, and no SLM
+ * address is compiled into the web client (#16258).
  */
 export function getSLMUrl(): string {
   return getConfig().slmUrl;

@@ -58,6 +58,7 @@ class SystemResourceMonitor:
         """Initialize system resource monitor with collection interval and history storage."""
         self.collection_interval = collection_interval
         self.monitoring_active = False
+        self._monitor_task: asyncio.Task | None = None
         self.resource_history: List[Dict[str, Any]] = []
         self.max_history = 1000
 
@@ -71,11 +72,15 @@ class SystemResourceMonitor:
         logger.info("Started system resource monitoring")
 
         # Run monitoring loop
-        fire_and_forget(self._monitoring_loop(), name="system-resource-monitor")
+        self._monitor_task = fire_and_forget(self._monitoring_loop(), name="system-resource-monitor")
 
     async def stop_monitoring(self):
-        """Stop system monitoring"""
+        """Stop system monitoring; the loop has ended when this returns (#23031)."""
         self.monitoring_active = False
+        task, self._monitor_task = self._monitor_task, None
+        if task is not None and task.get_loop() is asyncio.get_running_loop():
+            task.cancel()  # it may be sleeping out a whole interval
+            await asyncio.wait({task})
         logger.info("Stopped system resource monitoring")
 
     async def _monitoring_loop(self):

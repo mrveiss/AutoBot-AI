@@ -150,19 +150,27 @@ Expected response:
   "status": "healthy",
   "worker_id": "enhanced_npu_worker_xxxxxxxx",
   "npu_available": true,
+  "npu_present": true,
   "loaded_models": ["nomic-embed-text", "llama3.2:1b-instruct-q4_K_M"],
   "stats": {
     "tasks_completed": 0,
     "tasks_failed": 0,
-    "average_response_time_ms": 0
+    "average_response_time_ms": null
   },
-  "npu_metrics": {
-    "utilization_percent": 0,
-    "temperature_c": 35,
-    "power_usage_w": 1.5
+  "device": "NPU",
+  "measured": {
+    "inference_count": 0,
+    "failed_count": 0,
+    "queue_depth": 0,
+    "cache_hits": 0,
+    "cache_misses": 0,
+    "uptime_seconds": 42.0
   }
 }
 ```
+
+`measured` holds only what the worker counted or timed. `average_inference_time_ms` appears after the first request.
+Utilization, temperature and power are not in the answer, because the worker cannot measure them.
 
 ### Performance Benchmark
 ```powershell

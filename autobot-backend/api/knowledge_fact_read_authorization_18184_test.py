@@ -61,6 +61,13 @@ async def test_allowed_body_and_check_access_arguments():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("stored", "shown"), [({}, "user"), ({"access_level": "general"}, "general")])
+async def test_the_answer_names_the_access_level_that_the_read_check_uses(stored, shown):
+    """#18906: the share dialog offers no names for an entry that its level opens to everyone."""
+    assert (await _call(_kb({**META, **stored})))["access_level"] == shown
+
+
+@pytest.mark.asyncio
 async def test_an_admin_reads_any_fact():
     kb = _kb(META)
     await _call(kb, {**USER, "role": "admin"})

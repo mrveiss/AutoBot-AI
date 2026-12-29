@@ -97,7 +97,6 @@ from __future__ import annotations
 
 import ast
 import os
-import subprocess
 from pathlib import Path
 from typing import Dict, FrozenSet, List, Set, Tuple
 
@@ -105,8 +104,8 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
-from autobot_shared.paths import scrubbed_git_env
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import GitEnumerationFailed, tracked_paths_if_any
 
 _REPO = repo_root()
 _BACKEND = _REPO / "autobot-backend"
@@ -182,15 +181,7 @@ def _production_sources(root: Path = _BACKEND) -> List[Path]:
 
 def _tracked_paths(root: Path = _REPO) -> Set[Path]:
     """Absolute paths of every file git tracks under `root`."""
-    listing = subprocess.run(
-        ["git", "ls-files", "-z"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    ).stdout
-    return {root / relative for relative in listing.split("\0") if relative}
+    return {root / relative for relative in tracked_paths_if_any(root)}
 
 
 def _tracked_sources(root: Path = _REPO) -> List[Path]:
@@ -201,7 +192,7 @@ def _tracked_sources(root: Path = _REPO) -> List[Path]:
     """
     try:
         tracked = _tracked_paths(root)
-    except (subprocess.CalledProcessError, OSError):
+    except (GitEnumerationFailed, OSError):
         return []
     return [path for path in _production_sources(root) if path in tracked]
 

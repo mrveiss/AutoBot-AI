@@ -217,9 +217,10 @@ async def read_every_fact(kb: Any, actor: str, **kwargs: Any) -> list:
     """Every fact, quarantined ones included, through the audited opt-out (#19163).
 
     For backup and export, which must carry the ``collection`` marker of research facts so a
-    restore puts them back quarantined; dropping them would lose the research data.
+    restore puts them back quarantined; dropping them would lose the research data. A failed read
+    raises: as an empty list it would become a backup or an export of nothing (#24142).
     """
-    return await kb.get_all_facts(include_quarantined=True, audit_actor=actor, **kwargs)
+    return await kb.get_all_facts(include_quarantined=True, audit_actor=actor, raise_on_error=True, **kwargs)
 
 
 def servable_unquarantined(results: Any) -> Any:

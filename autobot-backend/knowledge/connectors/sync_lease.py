@@ -68,12 +68,21 @@ async def sync_lease_held(connector_id: str) -> bool:
         raise ConnectorSyncUnavailable(connector_id) from exc
 
 
+async def claim_connector_write(connector_id: str) -> LeaderLease:
+    """The lease for changing a connector's record and credential (#23093). Same answers as a sync claim."""
+    return await _claim(f"connector_write:{connector_id}", connector_id)  # outside the "connector:" records
+
+
 async def claim_connector_sync(connector_id: str) -> LeaderLease:
     """Take the connector's lease now, for a run that may start later. It lapses if never held.
 
     "Couldn't check" is never "already running": a Redis error on the SET NX is unavailable, not busy.
     """
-    lease = LeaderLease(_key(connector_id), database=_DATABASE, worker_id=uuid.uuid4().hex)
+    return await _claim(_key(connector_id), connector_id)
+
+
+async def _claim(key: str, connector_id: str) -> LeaderLease:
+    lease = LeaderLease(key, database=_DATABASE, worker_id=uuid.uuid4().hex)
     state = await lease.hold_or_refresh()
     if state is None:
         raise ConnectorSyncUnavailable(connector_id)

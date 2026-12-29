@@ -9,7 +9,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from autobot_shared.env_registry import REGISTRY
 from autobot_shared.eventually import eventually
+from autobot_shared.testkit.module_loader import load_module_from_path
 from events import stream_config, stream_manager, subscriber_fanout
 from events.stream_config import EventStreamConfig
 from events.stream_manager import InMemoryEventStreamManager, RedisEventStreamManager
@@ -36,6 +38,20 @@ async def test_per_task_xadd_carries_an_approximate_maxlen():
 
 def test_task_stream_default_bound_is_env_backed():
     assert EventStreamConfig().max_task_stream_length == stream_manager.EventStreamConfig().max_task_stream_length >= 1
+
+
+def test_the_main_streams_length_and_a_task_streams_lifetime_come_from_the_environment(monkeypatch):
+    """#14894: a name misspelled in the reader would leave the default in place."""
+    limits = {"AUTOBOT_EVENT_STREAM_MAX_LENGTH": "max_stream_length"}
+    limits["AUTOBOT_EVENT_STREAM_TASK_TTL_SECONDS"] = "task_stream_ttl"
+    for name in limits:
+        monkeypatch.delenv(name, raising=False)
+    probe = load_module_from_path("event_stream_config_probe", stream_config.__file__, transient=True)
+    assert all(getattr(probe.EventStreamConfig(), field) == REGISTRY[name].default for name, field in limits.items())
+    for name in limits:
+        monkeypatch.setenv(name, "77")
+    probe = load_module_from_path("event_stream_config_probe", stream_config.__file__, transient=True)
+    assert all(getattr(probe.EventStreamConfig(), field) == 77 for field in limits.values())
 
 
 @pytest.mark.asyncio

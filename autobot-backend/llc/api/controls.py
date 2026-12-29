@@ -40,6 +40,7 @@ from ..services.company import CompanyNotFoundError
 from ..services.controls_service import (
     AgentNotFoundError,
     AgentNotPausableError,
+    AgentNotResumableError,
     AgentNotSchedulableError,
     ControlsService,
     SprintNotFoundError,
@@ -139,6 +140,8 @@ async def resume_agent(
         return result
     except AgentNotFoundError:
         raise HTTPException(status_code=404, detail=f"Agent {agent_id} not found")
+    except AgentNotResumableError as exc:
+        raise http_refusal(409, exc, scope="controls.resume_agent") from None
 
 
 @router.post("/companies/{company_id}/controls/agents/{agent_id}/terminate")

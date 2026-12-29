@@ -17,6 +17,7 @@ import copy
 import importlib
 import inspect
 import re
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -201,9 +202,9 @@ class _Store:
     async def rotate(self, secret_id, creds, owner_id):
         self.saved.update(creds)
 
-    async def store(self, connector_id, owner_id, auth_cls, config):
+    async def store(self, connector_id, owner_id, auth_cls, config, secret_id=None):
         self.saved.update(config)
-        return "new-secret", {}
+        return secret_id, {}
 
 
 def _leaves(value, path=()):
@@ -255,6 +256,14 @@ def _record(connector_type: str, config: dict, secret_id):
     )
 
 
+async def _update_and_write(cfg, request) -> None:
+    """Plan the update, then run its store write, as the route does after saving the record (#23093)."""
+    pending = await cav.apply_credential_update(cfg, request)
+    if pending is not None:
+        await pending.apply()
+        request.config = pending.final_config
+
+
 def _update(config) -> SimpleNamespace:
     blank = dict.fromkeys(
         ("name", "enabled", "verification_mode", "schedule_cron", "include_patterns", "exclude_patterns")
@@ -268,7 +277,7 @@ async def _round_trip(connector_type: str, with_clear_copies: bool, edits: dict)
     request = _update({**copy.deepcopy(cav.served_config(cfg)), **edits})
     store = _Store()
     with patch.object(cav, "get_credential_store", return_value=store):
-        await cav.apply_credential_update(cfg, request)
+        await _update_and_write(cfg, request)
     _apply_updates(cfg, request)
     return stored, cfg.config, store
 
@@ -319,7 +328,7 @@ async def _apply(connector_type, stored, request_config, secret_id="s1"):
     cfg = _record(connector_type, copy.deepcopy(stored), secret_id)
     request, store = _update(request_config), _Store()
     with patch.object(cav, "get_credential_store", return_value=store):
-        await cav.apply_credential_update(cfg, request)
+        await _update_and_write(cfg, request)
     return cfg, request, store
 
 
@@ -445,6 +454,7 @@ async def test_a_credential_change_with_a_refused_host_leaves_the_store_and_reco
     with (
         patch.object(cav, "get_credential_store", return_value=store),
         patch.object(mod, "_load_connector", load),
+        patch("api._connector_sync_claim.connector_write_lease", lambda _connector_id: nullcontext()),
         patch("knowledge.connectors.base.instance_host_egress", return_value=False),
     ):
         with pytest.raises(HTTPException) as err:

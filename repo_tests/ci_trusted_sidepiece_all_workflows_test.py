@@ -81,6 +81,8 @@ _REASONS = {
     "runner-health": "reports or repairs the pool itself: it must not queue behind the outage it detects",
     "shared-host": "fixed host ports, fixed compose names or host-wide sudo: two runners on one host collide",
     "actions-cache": "saves the hosted-only GitHub Actions caches from main; a self-hosted runner has none (#23497)",
+    "release-commit": "commits on `release`, which the hook in a self-hosted workspace refuses; an installer that is "
+    "published is built on a machine without leftovers of other jobs (#24167)",
     "hosted-precheck": "the pre-stack check of one pull request must run beside a landing stack, not queue behind it (#23083)",
 }
 _HOSTED_ONLY = {
@@ -100,6 +102,7 @@ _HOSTED_ONLY = {
     "slm-postgres-copy.yml": "shared-host",
     "pr-precheck.yml": "hosted-precheck",
     "cache-warm.yml": "actions-cache",
+    "release.yml": "release-commit",
 }
 # Jobs inside a pool-routed workflow that run hosted on purpose: (workflow, job) -> reason. The one list: the
 # per-job routing test in ci_sidepiece_every_job_22975_test imports it rather than keeping its own (#22975).

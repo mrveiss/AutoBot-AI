@@ -15,7 +15,7 @@ from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 from api.schemas_knowledge_audio import AudioIngestRequest  # noqa: F401 -- re-export (#23678)
 from api.schemas_knowledge_graph import GraphRequest, GraphStats  # noqa: F401  (GraphRequest re-export)
-from api.schemas_knowledge_share import ShareKnowledgeRequest  # noqa: F401 -- re-export (#18795)
+from api.schemas_knowledge_share import MAX_SHARE_IDS, ShareKnowledgeRequest  # noqa: F401 -- re-export (#18795)
 from autobot_memory_graph.core import (
     ENTITY_TYPES,
     RELATION_TYPE_ALIASES,
@@ -503,6 +503,7 @@ class KnowledgeAccessInfoResponse(BaseModel):
     fact_id: str
     owner_id: str | None = None
     visibility: str | None = None
+    access_level: str | None = None
     organization_id: str | None = None
     group_ids: List[Any]
     shared_with: List[Any]
@@ -512,9 +513,7 @@ class KnowledgeAccessInfoResponse(BaseModel):
     has_access: bool
 
 
-# ---------------------------------------------------------------------------
-# knowledge_audit.py schemas  (Issue #5317)
-# ---------------------------------------------------------------------------
+# --- knowledge_audit.py schemas  (Issue #5317) ---
 
 
 class KnowledgeAuditEventsResponse(BaseModel):
@@ -4413,7 +4412,7 @@ class UpdatePermissionsRequest(BaseModel):
 
     visibility: VisibilityLevel = Field(description="New visibility level")
     organization_id: str | None = Field(default=None, description="Organization ID for org-level knowledge")
-    group_ids: List[str] | None = Field(default=None, description="Group IDs for group-level knowledge")
+    group_ids: List[str] | None = Field(default=None, max_length=MAX_SHARE_IDS, description="Teams that may read it")
 
 
 class KnowledgeAccessResponse(BaseModel):
@@ -4509,7 +4508,7 @@ class OrganizationKnowledgeStats(BaseModel):
     total_size_bytes: int
     user_count: int
     team_count: int
-    top_contributors: List[Dict[str, str]]
+    top_contributors: List[Dict[str, str | int]]  # user_id and count
 
 
 class UpdateOrganizationPolicyRequest(BaseModel):
