@@ -82,12 +82,7 @@
 1|other|autobot-backend/agents/task_pattern_learner.py|"system"
 1|other|autobot-backend/agents/task_pattern_learner.py|"user"
 1|other|autobot-backend/agents/web_researcher.py|120
-2|other|autobot-backend/agents/web_researcher.py|5
-1|other|autobot-backend/agents/web_researcher.py|http://2captcha.com/in.php
-1|other|autobot-backend/agents/web_researcher.py|http://2captcha.com/res.php
-1|other|autobot-backend/agents/web_researcher.py|https://duckduckgo.com/
-1|other|autobot-backend/agents/web_researcher.py|https://www.bing.com/
-1|other|autobot-backend/agents/web_researcher.py|https://www.google.com/
+1|other|autobot-backend/agents/web_researcher.py|5
 1|other|autobot-backend/api/admin_event_logs.py|100
 1|other|autobot-backend/api/agent.py|"user"
 1|other|autobot-backend/api/agent_org.py|50
@@ -124,7 +119,6 @@
 1|other|autobot-backend/api/data_storage.py|100
 1|other|autobot-backend/api/documents.py|50
 1|other|autobot-backend/api/error_monitoring.py|10
-1|other|autobot-backend/api/filesystem_mcp.py|"/tmp/autobot/
 1|other|autobot-backend/api/filesystem_mcp.py|"/tmp/autobot/logs
 3|other|autobot-backend/api/filesystem_mcp.py|"user"
 3|other|autobot-backend/api/git_mcp.py|"user"
@@ -180,7 +174,6 @@
 2|other|autobot-backend/chat_workflow/llm_handler.py|"user"
 1|other|autobot-backend/chat_workflow/manager.py|"assistant"
 3|other|autobot-backend/chat_workflow/manager.py|"user"
-1|other|autobot-backend/chat_workflow/tool_handler.py|https://html.duckduckgo.com/html/?q={quote_plus(query
 3|other|autobot-backend/code_analysis/auto-tools/accessibility_enhancer.py|offset=0
 1|other|autobot-backend/code_analysis/setup.py|https://autobot-code-analysis.readthedocs.io/
 2|other|autobot-backend/code_analysis/setup.py|https://github.com/autobot/code-analysis-suite

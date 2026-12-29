@@ -4,7 +4,7 @@
 # Author: mrveiss
 """#14988 — the severity forks and literal shapes the #13597 ratchet misses.
 
-``repo_tests/enum_union_guard_test.py`` ratchets exactly one shape, the dict
+``repo_tests/severity_vocabulary_guard_test.py`` ratchets exactly one shape, the dict
 entry::
 
     _SEVERITY_LITERAL = re.compile(r'''["']severity["']\\s*:\\s*["'][A-Za-z_]+["']''')
@@ -356,7 +356,7 @@ def test_the_scanned_population_still_dwarfs_the_guarded_shape():
     dict_shape = re.compile(r"""["']severity["']\s*:\s*["'][A-Za-z_]+["']""")
     assert len(_unguarded_hits()) > len(_hits(dict_shape)), (
         "#14988: the unguarded shapes no longer outnumber the guarded one — "
-        "fold this ratchet into repo_tests/enum_union_guard_test.py"
+        "fold this ratchet into repo_tests/severity_vocabulary_guard_test.py"
     )
 
 

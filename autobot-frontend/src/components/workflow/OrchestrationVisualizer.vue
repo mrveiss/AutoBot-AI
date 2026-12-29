@@ -7,7 +7,7 @@
         <div class="status-card" :class="{ healthy: status?.status === 'operational' }">
           <div class="card-icon"><Icon name="heartbeat" /></div>
           <div class="card-info">
-            <span class="card-value">{{ status?.status || 'Unknown' }}</span>
+            <span class="card-value">{{ status?.status || $t('common.unknown') }}</span>
             <span class="card-label">{{ $t('workflow.orchestration.systemStatus') }}</span>
           </div>
         </div>

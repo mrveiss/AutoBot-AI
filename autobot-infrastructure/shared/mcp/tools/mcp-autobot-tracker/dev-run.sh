@@ -8,8 +8,7 @@ source "$SCRIPT_DIR/../../../scripts/lib/ssot-config.sh" || {
     return 1 2>/dev/null || exit 1
 }
 
+source "$SCRIPT_DIR/redis-env.sh" || exit 1
 echo "Running AutoBot MCP Tracker in development mode..."
 export NODE_ENV=development
-export REDIS_HOST="${AUTOBOT_REDIS_HOST}"
-export REDIS_PORT="${AUTOBOT_REDIS_PORT:-6379}"
 npm run dev

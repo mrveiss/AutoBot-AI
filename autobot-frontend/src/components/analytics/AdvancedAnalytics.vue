@@ -59,7 +59,7 @@
             <h4><Icon name="arrow-trend-up" /> {{ $t('analytics.advanced.costTrend') }}</h4>
           </template>
           <div class="metric-value" :class="costTrend">
-            {{ costTrends?.trend || 'stable' }}
+            {{ costTrends?.trend || $t('analytics.advanced.trendStable') }}
           </div>
         </BaseCard>
       </div>

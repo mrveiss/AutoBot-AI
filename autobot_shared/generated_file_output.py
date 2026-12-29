@@ -24,11 +24,34 @@ from pathlib import Path
 from typing import Iterator
 
 _NEW_FILE_MODE = 0o644
+#: The longest file name, in bytes, that the usual filesystems take.
+NAME_MAX_BYTES = 255
+#: What the temp name of :func:`write_atomically` adds: two dots, mkstemp's 8 characters and ".tmp".
+_TEMP_NAME_EXTRA = 14
 #: Lock paths this thread already holds: ``flock`` on a second open of the same file would block on the first.
 _held_locks = threading.local()
 
 
-def write_atomically(file_path: Path, content: str, *, keep_owner: bool = False) -> None:
+def fit_filename(name: str, max_bytes: int = NAME_MAX_BYTES) -> str:
+    """*name* cut to *max_bytes* on disk, never inside a character, keeping its suffix when that fits.
+
+    Measured with ``os.fsencode``, so a name carrying surrogate escapes (undecodable bytes) does not raise.
+    """
+    if len(os.fsencode(name)) <= max_bytes:
+        return name
+    suffix = Path(name).suffix
+    if len(os.fsencode(suffix)) >= max_bytes:
+        suffix = ""
+    room = max_bytes - len(os.fsencode(suffix))
+    stem = name[: len(name) - len(suffix)][:room]  # a character is at least one byte
+    while len(os.fsencode(stem)) > room:
+        stem = stem[:-1]
+    return stem + suffix
+
+
+def write_atomically(
+    file_path: Path, content: str, *, keep_owner: bool = False, new_mode: int = _NEW_FILE_MODE
+) -> None:
     """Replace ``file_path``'s contents with ``content`` via temp-then-rename.
 
     A write that fails or is interrupted partway through would otherwise
@@ -36,13 +59,14 @@ def write_atomically(file_path: Path, content: str, *, keep_owner: bool = False)
     file first and renaming it into place means ``file_path`` is only ever
     replaced once the new content is fully written -- the rename is atomic on
     the same filesystem, and a crash before it leaves any pre-existing file
-    untouched. An existing file keeps its mode; a new one gets 0o644.
+    untouched. An existing file keeps its mode; a new one gets *new_mode*.
     *keep_owner* also keeps an existing file's owner and group. They are set before the rename, so a
     process that may not set them fails with the original still in place (#21570).
     """
     original = file_path.stat() if file_path.exists() else None
-    original_mode = original.st_mode if original else _NEW_FILE_MODE
-    fd, tmp_name = tempfile.mkstemp(dir=file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp")
+    original_mode = original.st_mode if original else new_mode
+    temp_stem = fit_filename(file_path.name, NAME_MAX_BYTES - _TEMP_NAME_EXTRA)
+    fd, tmp_name = tempfile.mkstemp(dir=file_path.parent, prefix=f".{temp_stem}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
             tmp_file.write(content)

@@ -22,6 +22,7 @@ Each rule module exports: `RULE_ID`, `ISSUE`, `SEVERITY`, `TARGETS`, `DESCRIPTIO
 | `py-print-smoke` | #7458 | Python | warn | Pipeline smoke test — bare `print()` in production code |
 | `sh-echo-debug-smoke` | #7458 | Infra | warn | Pipeline smoke test — `echo "DEBUG: ..."` in shell |
 | `fe-console-log-smoke` | #7458 | Frontend | warn | Pipeline smoke test — `console.log()` in production code |
+| `fe-secrets-one-home` | #21909 | Frontend | block | A file outside the Secrets page (`/secrets`, or the SLM's own secrets page) calls the secrets list, create, update or delete API |
 
 ## Wave 1 — canonical-debt enforcement rules (#10577)
 

@@ -81,7 +81,7 @@ def parse_agent_options() -> argparse.Namespace:
     parser.add_argument(
         "--code-source",
         action="store_true",
-        default=os.environ.get("SLM_CODE_SOURCE", "").lower() == "true",
+        default=env_utils.env_flag("SLM_CODE_SOURCE"),
         help="Enable code-source mode (starts notify server for git hooks)",
     )
     parser.add_argument(

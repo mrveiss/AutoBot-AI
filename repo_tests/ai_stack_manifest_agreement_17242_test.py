@@ -65,7 +65,7 @@ def _normalise(path: str) -> str:
     and a filter rooted at `{{ code_source_dir }}` matched — two different files,
     one passing assertion.
     """
-    return " ".join(path.split())
+    return " ".join(path.replace(" | quote", "").split())  # a shell line quotes it, a copy does not
 
 
 def _sources() -> tuple[str, str, dict]:

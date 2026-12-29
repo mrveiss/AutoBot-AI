@@ -16,7 +16,9 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { config, mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import en from '@/i18n/locales/en.json'
 
 // ---- Stub vue-router -------------------------------------------------------
 const pushMock = vi.fn()
@@ -31,6 +33,8 @@ vi.mock('@/composables/useCssVars', () => ({
 
 // ---- Import component after mocks ------------------------------------------
 import UnwiredTrackerTile from '../UnwiredTrackerTile.vue'
+
+config.global.plugins = [createI18n({ legacy: false, locale: 'en', messages: { en } })]
 
 function mountTile(
   props: {
