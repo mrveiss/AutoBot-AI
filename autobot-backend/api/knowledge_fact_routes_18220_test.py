@@ -105,6 +105,7 @@ def _own_kb(metadata):
     kb = MagicMock()
     kb.get_fact = MagicMock(return_value={"fact_id": "f1", "content": "c", "metadata": metadata})
     kb.ownership_manager.check_access = AsyncMock(return_value=True)
+    kb.ownership_manager.drop_lists_not_in_force = AsyncMock()
     kb.ownership_manager.share_fact = AsyncMock(return_value={"shared_with": ["u2"], "visibility": "shared"})
     kb.ownership_manager.unshare_fact = AsyncMock(return_value={"shared_with": [], "visibility": "private"})
     kb.update_fact = AsyncMock(return_value={"status": "success"})
