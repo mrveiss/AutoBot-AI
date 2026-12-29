@@ -284,7 +284,7 @@ function getPhaseIcon(status: string): IconName {
 
 .progress-fill {
   height: 100%;
-  background: var(--color-success);
+  background: var(--bar);
   transition: width var(--duration-300) var(--ease-out);
   border-radius: var(--radius-default);
 }
@@ -305,10 +305,6 @@ function getPhaseIcon(status: string): IconName {
 
 .code-smells-progress {
   border-left: 4px solid var(--chart-pink);
-}
-
-.code-smells-progress .progress-fill {
-  background: var(--chart-purple);
 }
 
 .progress-status {
@@ -398,7 +394,7 @@ function getPhaseIcon(status: string): IconName {
 
 .batch-fill {
   height: 100%;
-  background: var(--color-success);
+  background: var(--bar);
   transition: width var(--duration-300) var(--ease-out);
   border-radius: var(--radius-default);
 }
@@ -462,7 +458,7 @@ function getPhaseIcon(status: string): IconName {
 }
 .scan-runner-progress .mini-progress-bar {
   height: 100%;
-  background: var(--color-purple);
+  background: var(--bar);
   transition: width var(--duration-300) var(--ease-out);
 }
 .scan-runner-items {

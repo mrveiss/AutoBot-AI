@@ -20,7 +20,7 @@ import asyncio
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from autobot_shared.key_material import is_key_material
+from autobot_shared.key_material import is_key_material, value_holds_key
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_url_credentials
 from knowledge.ownership import VisibilityLevel
@@ -79,13 +79,19 @@ def _source_name(metadata: dict[str, Any]) -> str:
     """Which source the fact came from, on one line; only that it is private when not everybody may read it."""
     if metadata.get("owner_id") or metadata.get("visibility") != VisibilityLevel.SYSTEM.value:
         return _PRIVATE
-    item = next((str(metadata[key]) for key in _NAMED_BY if metadata.get(key)), "")
+    names = (metadata[key] for key in _NAMED_BY if metadata.get(key))
+    item = next((str(name) for name in names if not value_holds_key(name)), "")
     kind = connector_kind(metadata) or CONNECTOR
     return " ".join(f"{kind}: {redact_url_credentials(item)}".split())[:_MAX_NAME]
 
 
+def _holds_a_key(fact: dict[str, Any]) -> bool:
+    """In its text, or in the metadata a connector mapped from the source."""
+    return is_key_material(fact["content"].encode("utf-8")) or value_holds_key(fact["metadata"])
+
+
 def _with_keys(facts: list[dict[str, Any]]) -> dict[str, str]:
-    return {f["fact_id"]: _source_name(f["metadata"]) for f in facts if is_key_material(f["content"].encode("utf-8"))}
+    return {fact["fact_id"]: _source_name(fact["metadata"]) for fact in facts if _holds_a_key(fact)}
 
 
 async def find_connector_keys() -> dict[str, str]:
@@ -172,7 +178,7 @@ async def _remove_one(kb: Any, fact_id: str, approval: "Approval", decider: uuid
         return None
     if not is_from_connector(fact["metadata"]):
         return "no longer from a connector, kept"
-    if not await asyncio.to_thread(is_key_material, fact["content"].encode("utf-8")):
+    if not await asyncio.to_thread(_holds_a_key, fact):
         return "holds no private key any more, kept"
     details = {"approval_id": str(approval.id), "proposed_by": REQUESTED_BY, "reason": "holds a private key"}
     if not await record_fact_removal(fact_id, str(decider), details):

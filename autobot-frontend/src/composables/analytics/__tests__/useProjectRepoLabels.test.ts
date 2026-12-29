@@ -51,4 +51,15 @@ describe('useProjectRepoLabels', () => {
     await loadProjectRepoMap()
     expect(codeSourceProjectMap.value).toEqual({ s1: 'Alpha' })
   })
+
+  it('drops an answer that arrives after another company was selected (#24005)', async () => {
+    let answer: (items: unknown) => void = () => {}
+    h.get.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    const { codeSourceProjectMap, loadProjectRepoMap } = useProjectRepoLabels(ref(null))
+    const loading = loadProjectRepoMap()
+    h.company.value = 'co-2'
+    answer([{ id: 'p1', name: 'Alpha', code_source_id: 's1' }])
+    await loading
+    expect(codeSourceProjectMap.value).toEqual({})
+  })
 })

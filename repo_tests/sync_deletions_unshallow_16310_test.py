@@ -27,8 +27,8 @@ tests: ``tests/services/git_subprocess_test.py`` and
    re-run before it is upgraded.
 
 Lives in its own file rather than growing
-``sync_deletions_ansible_wiring_16310_test.py``, which is frozen at its own
-#14236 file-size ceiling (see ``scripts/python_file_size_known_large.py``).
+``sync_deletions_ansible_wiring_16310_test.py``, which had no
+room when this was written (split since, #20820).
 Reuses that file's own YAML-parsing helpers by import, so this file and it
 never quietly disagree about how a task list is flattened or read.
 """

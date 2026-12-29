@@ -4,8 +4,14 @@
             "command": "node",
             "args": ["${AUTOBOT_PROJECT_ROOT:-/opt/autobot/code_source}/mcp-autobot-tracker/dist/index.js"],
             "env": {
-                "REDIS_HOST": "",
-                "AUTOBOT_REDIS_PORT": "6379"
+                "AUTOBOT_REDIS_HOST": "",
+                "AUTOBOT_REDIS_PORT": "",
+                "MCP_TRACKER_REDIS_DB": "",
+                "MCP_TRACKER_REDIS_KNOWLEDGE_DB": "",
+                "MCP_TRACKER_REDIS_MAIN_DB": "",
+                "MCP_TRACKER_REDIS_AUDIT_DB": "",
+                "MCP_TRACKER_PROJECT_ROOT": "",
+                "MCP_TRACKER_LOG_DIR": ""
             }
         }
     }

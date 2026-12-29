@@ -236,9 +236,11 @@ def env_registered(name: str, *, positive_finite: bool = False):
     return env_float_clamped(name, spec.default, low, high, positive_finite=positive_finite)
 
 
-# Canonical truthy set for boolean env flags. Single source of truth so guards
-# don't drift (config_guard used to omit "on", silently ignoring
-# ``AUTOBOT_ALLOW_CONFIG_EDITS=on`` — #11220).
+# Canonical truthy set for boolean env flags, so guards don't drift (config_guard
+# used to omit "on", silently ignoring ``AUTOBOT_ALLOW_CONFIG_EDITS=on`` — #11220).
+# Some readers still keep their own words: see "Boolean flags read without env_utils" in
+# docs/developer/ARCHITECTURE_EXCEPTIONS.md and the list in
+# repo_tests/one_shared_authority_callers_17855_test.py.
 _TRUTHY_VALUES: frozenset[str] = frozenset({"1", "true", "yes", "on"})
 
 
@@ -269,10 +271,14 @@ def env_flag(name: str, default: bool = False, *, on_invalid: str = "default") -
       defaults True (an auto-approve switch): a typo must not widen what it permits.
     * ``"raise"`` -- ``ValueError``, for flags where guessing is worse than refusing to start.
     """
+    return parse_flag_or_default(name, env_raw(name), default, on_invalid=on_invalid)
+
+
+def parse_flag_or_default(name: str, raw: str | None, default: bool, *, on_invalid: str = "default") -> bool:
+    """The rules of :func:`env_flag` for a value already read, such as an ``ssot_config`` string field (#17855)."""
     if on_invalid not in ON_INVALID_MODES:
         raise ValueError(f"on_invalid must be one of {ON_INVALID_MODES}, got {on_invalid!r}")
-    raw = env_raw(name)
-    if raw is None:
+    if raw is None or blank_to_none(raw) is None:
         return default
     if truthy(raw):
         return True

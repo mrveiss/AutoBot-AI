@@ -127,6 +127,7 @@
     :kb-facts="deleteKBFacts"
     :kb-facts-loading="kbFactsLoading"
     :preview-failed="deletePreviewFailed"
+    :failures="deleteFailures"
     @confirm="handleDeleteConfirm"
     @cancel="handleDeleteCancel"
   />
@@ -207,7 +208,7 @@ const {
   selectionMode, sessionSelection, enableSelectionMode, cancelSelection, deleteSelectedSessions,
   showEditModal, editingName, editSessionName, saveSessionName, cancelEdit,
   showShareDialog, shareTargetSessionId, openShareDialog, handleShareComplete,
-  showDeleteDialog, deleteTargetSessionId, deleteFileStats, deleteKBFacts, kbFactsLoading, deletePreviewFailed,
+  showDeleteDialog, deleteTargetSessionId, deleteFileStats, deleteKBFacts, kbFactsLoading, deletePreviewFailed, deleteFailures,
   deleteSession, deleteCurrentSession, handleDeleteConfirm, handleDeleteCancel,
 } = useChatSidebarSessions()
 

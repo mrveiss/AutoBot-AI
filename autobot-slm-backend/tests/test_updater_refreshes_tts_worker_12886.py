@@ -137,7 +137,12 @@ def test_main_includes_code_only_rather_than_duplicating_it() -> None:
         i for i in included if isinstance(i, str)
     ], "roles/tts-worker/tasks/main.yml must include code_only.yml, not repeat its tasks"
 
-    offenders = _tasks_rendering_worker_template(main)
+    _assert_no_task_renders_the_worker(main)
+
+
+def _assert_no_task_renders_the_worker(parsed_tasks) -> None:
+    """Fail, naming the tasks, when *parsed_tasks* renders the worker template itself."""
+    offenders = _tasks_rendering_worker_template(parsed_tasks)
     assert not offenders, (
         "main.yml still renders tts-worker.py itself — that is a second definition; "
         f"rendering task(s) found: {offenders}"
@@ -297,3 +302,15 @@ def test_worker_template_guard_flags_a_rendering_task_and_ignores_a_comment() ->
         "  when: '\"tts-worker.py.j2\" is defined'\n"
     )
     assert _tasks_rendering_worker_template(comment_only) == []
+
+
+def test_a_rendering_task_added_to_the_role_is_named_by_the_guard() -> None:
+    """#16064: the role's own parsed tasks plus one rendering task fail the guard."""
+    added = {
+        "name": "Render the worker a second time",
+        "ansible.builtin.template": {"src": _WORKER_TEMPLATE, "dest": "/tmp/copy"},
+    }
+    main = yaml.safe_load(_MAIN.read_text(encoding="utf-8"))
+
+    with pytest.raises(AssertionError, match=added["name"]):
+        _assert_no_task_renders_the_worker([*main, added])

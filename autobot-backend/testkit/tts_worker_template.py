@@ -97,3 +97,15 @@ def load_tts_worker_template(
     # Runs our own repo template, never untrusted input.
     exec(code, namespace)  # nosec B102
     return namespace
+
+
+def loader_with_edit(old: str, new: str) -> Callable[..., dict[str, Any]]:
+    """A stand-in for :func:`load_tts_worker_template` that loads the template with *old* replaced by *new*.
+
+    For a test that shows a check failing on a changed helper (#21363).
+    """
+
+    def load(names, *, provide=None, transform=None):
+        return load_tts_worker_template(names, provide=provide, transform=lambda source: source.replace(old, new))
+
+    return load

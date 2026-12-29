@@ -24,6 +24,7 @@ from autobot_shared.credential_gated_registry import (
     CredentialGatedRegistry,
     gated_registry_singleton,
 )
+from services.web_search_privacy import outbound_query, saved_flag
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,12 @@ class SearchProviderRegistry(CredentialGatedRegistry[WebSearchProvider]):
 
         Returns ``[]`` when no provider is configured or all candidates fail.
         A provider that returns ``[]`` (reachable, zero hits) is accepted as-is.
+        With ``anonymize_requests`` on, providers get the masked query (#19225);
+        a query that may not be sent raises ``QueryBlocked``. With ``filter_adult_content`` on,
+        a provider that cannot filter gets no query.
         """
+        query = outbound_query(query)
+        filtering = saved_flag("filter_adult_content")
         candidates = self._ordered_candidates(provider)
         if not candidates:
             logger.debug("No web-search provider configured; returning no results")
@@ -80,6 +86,9 @@ class SearchProviderRegistry(CredentialGatedRegistry[WebSearchProvider]):
 
         last_error: Optional[Exception] = None
         for candidate in candidates:
+            if filtering and not candidate.filters_adult_content:
+                logger.info("Search provider %s skipped: it cannot filter adult content", candidate.provider_name)
+                continue
             if not await candidate.is_available():
                 continue
             try:
@@ -89,10 +98,10 @@ class SearchProviderRegistry(CredentialGatedRegistry[WebSearchProvider]):
                 logger.warning(
                     "Search provider %s failed (%s); trying fallback",
                     candidate.provider_name,
-                    exc,
+                    type(exc).__name__,
                 )
         if last_error:
-            logger.error("All web-search providers failed; last error: %s", last_error)
+            logger.error("All web-search providers failed; last error: %s", type(last_error).__name__)
         return []
 
 

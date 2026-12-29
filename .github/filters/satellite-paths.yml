@@ -89,6 +89,8 @@ ansible-role-facts-test:
   - 'autobot-slm-backend/ansible/roles/postgresql/**'
   - 'repo_tests/postgresql_fleet_address_gathers_its_facts_19944_test.py'
   - 'repo_tests/gpu_detection_finds_wsl2_19731_test.py'
+  - 'repo_tests/gpu_torch_update_23757_test.py'
+  - 'repo_tests/backend_role_tasks.py'
   - '.github/workflows/ansible-role-facts-test.yml'
 clean-install:
   - 'install.sh'
@@ -143,13 +145,17 @@ company-os-workflow-e2e:
   - '.github/workflows/company-os-workflow-e2e.yml'
 constraint-drift:
   - '**/requirements*.txt'
-  - 'requirements*/*.txt'
+  - '**/requirements*/*.txt'
   - 'constraints/shared.txt'
   - '**/pyproject.toml'
   - '**/setup.py'
+  # #18060: the check also reads the packages that these install by name.
+  - '.github/workflows/**'
+  - '.github/actions/**'
+  - '**/*.sh'
+  - '**/*Dockerfile*'
   - 'scripts/check_constraint_drift.py'
   - 'scripts/check_websockets_floor.py'
-  - '.github/workflows/constraint-drift.yml'
 coverage:
   # #22910: the nightly-only workflow lost its push trigger; a stack that touches what it measures (`--cov=`) or the
   # trees whose tests it runs (the roots of its two pytest invocations) runs the threshold (`fail_under` in

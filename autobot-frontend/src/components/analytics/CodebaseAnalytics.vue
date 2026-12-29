@@ -50,7 +50,7 @@
           </span>
           <span class="project-meta-item" :class="'status-' + (selectedSource.status || 'unknown')">
             <Icon name="circle" />
-            {{ selectedSource.status || 'unknown' }}
+            {{ selectedSource.status || $t('analytics.codebase.shared.statusUnknown') }}
           </span>
         </div>
       </div>
@@ -109,9 +109,9 @@
           <span class="toggle-slider"></span>
           {{ $t('analytics.codebase.actions.realTimeUpdates') }}
         </label>
-        <button @click="refreshAllMetrics" class="refresh-all-btn">
+        <BaseButton variant="secondary" size="sm" @click="refreshAllMetrics">
           <Icon name="sync-alt" /> {{ $t('analytics.codebase.actions.refreshAll') }}
-        </button>
+        </BaseButton>
       </div>
 
       <!-- Issue #1579: Stats + Charts section extracted to CodebaseChartsSection -->
@@ -933,6 +933,10 @@ onUnmounted(() => {
   /* #10750 C2: fill scrolling parent; drop inner overflow to avoid double scroll */
   min-height: 100%;
   overflow-x: hidden;
+  /* One card radius on this screen, the mockup's, for its own cards and the kit's (#24015) */
+  --radius-lg: var(--card-radius);
+  --radius-xl: var(--card-radius);
+  --aui-radius-lg: var(--card-radius);
 }
 
 /* Project Header Card (#1713) */
@@ -1048,21 +1052,8 @@ onUnmounted(() => {
   transform: translateX(var(--spacing-5));
 }
 
-.refresh-all-btn {
-  background: var(--color-primary);
-  color: var(--text-on-primary);
-  border: none;
-  padding: var(--spacing-2) var(--spacing-4);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: all var(--duration-200);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.refresh-all-btn:hover {
-  background: var(--color-primary-hover);
+.real-time-controls [data-slot='button'] {
+  min-height: var(--btn-height-sm);
 }
 
 /* Issue #3436: Per-project sub-tab bar */

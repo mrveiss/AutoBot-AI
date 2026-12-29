@@ -89,7 +89,7 @@
               >
                 <div class="item-header">
                   <span class="item-severity" :class="problem.severity?.toLowerCase()">
-                    {{ problem.severity || 'unknown' }}
+                    {{ problem.severity || $t('analytics.codebase.shared.unknown') }}
                   </span>
                 </div>
                 <div class="item-description">{{ problem.description || problem.message }}</div>

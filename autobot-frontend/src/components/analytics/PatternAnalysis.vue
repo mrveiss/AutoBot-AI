@@ -3,10 +3,10 @@
     <h3>
       <Icon name="puzzle-piece" /> {{ $t('analytics.patterns.title') }}
       <span v-if="totalPatterns > 0" class="total-count">({{ $t('analytics.patterns.patternsCount', { count: totalPatterns }) }})</span>
-      <button @click="runAnalysis" :disabled="analyzing || !rootPath" class="section-action-btn">
+      <BaseButton variant="primary" size="sm" :disabled="analyzing || !rootPath" @click="runAnalysis">
         <Icon :name="analyzing ? 'spinner' : 'search'" :spin="analyzing" />
         {{ analyzing ? $t('analytics.patterns.analyzing') : $t('analytics.patterns.analyzePatterns') }}
-      </button>
+      </BaseButton>
     </h3>
 
     <!-- Progress Bar (shown above results while analyzing) -->
@@ -257,7 +257,7 @@
 
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
-import { EmptyState, useShowMore } from '@autobot/ui'
+import { BaseButton, EmptyState, useShowMore } from '@autobot/ui'
 import TruncationNotice from './TruncationNotice.vue'
 import { watch, onMounted, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -486,28 +486,9 @@ defineExpose({
   font-weight: var(--font-normal);
 }
 
-.section-action-btn {
+.pattern-analysis-section h3 [data-slot='button'] {
   margin-left: auto;
-  padding: var(--spacing-1-5) var(--spacing-3);
-  background: var(--color-primary);
-  color: var(--text-on-primary);
-  border: none;
-  border-radius: var(--radius-default);
-  cursor: pointer;
-  font-size: var(--text-sm);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1-5);
-  transition: background var(--duration-200) var(--ease-in-out);
-}
-
-.section-action-btn:hover:not(:disabled) {
-  background: var(--color-primary-hover);
-}
-
-.section-action-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+  min-height: var(--btn-height-sm);
 }
 
 .loading-state {
@@ -533,7 +514,7 @@ defineExpose({
 
 .mini-progress-bar {
   height: 100%;
-  background: var(--color-purple);
+  background: var(--bar);
   transition: width var(--duration-300) var(--ease-in-out);
 }
 

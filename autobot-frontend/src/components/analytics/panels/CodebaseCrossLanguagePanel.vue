@@ -176,7 +176,7 @@
                       m.mismatch_type === 'missing_endpoint' ? 'missing' : 'orphaned',
                     ]"
                   >
-                    {{ m.mismatch_type === 'missing_endpoint' ? 'Missing' : 'Orphaned' }}
+                    {{ $t(m.mismatch_type === 'missing_endpoint' ? 'analytics.codebase.apiCoverage.missing' : 'analytics.codebase.apiCoverage.orphaned') }}
                   </span>
                 </div>
                 <div v-if="m.details" class="item-details">{{ m.details }}</div>

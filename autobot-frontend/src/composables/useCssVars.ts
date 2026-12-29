@@ -101,7 +101,7 @@ export function getSeverityColors(severities: string[]): string[] {
 
   return severities.map((s) => {
     const key = s.toLowerCase()
-    return ownValue(severityColors, key, getCssVar('--chart-indigo', '#6366f1'))
+    return ownValue(severityColors, key, null) ?? getCssVar('--chart-indigo', '#6366f1')
   })
 }
 

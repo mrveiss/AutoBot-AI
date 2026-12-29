@@ -25,14 +25,15 @@ interface ProjectWithRepo {
 
 export function useProjectRepoLabels(selectedSource: Ref<{ id: string } | null | undefined>) {
   const api = useApiClient()
-  const codeSourceProjectMap = ref<Record<string, string>>({})
+  const codeSourceProjectMap = ref<Record<string, string>>(Object.create(null))
 
   async function loadProjectRepoMap(): Promise<void> {
     const companyId = getSelectedCompanyId()
     if (!companyId) return
     try {
       const items = await api.get<ProjectWithRepo[]>('/api/llc/projects/with-repos', orgScope(companyId))
-      const map: Record<string, string> = {}
+      if (getSelectedCompanyId() !== companyId) return // a late answer for another company
+      const map: Record<string, string> = Object.create(null)
       for (const item of items) {
         if (item.code_source_id) map[item.code_source_id] = item.name
       }

@@ -79,10 +79,10 @@
             <input v-model.number="editMaxDuration" type="number" min="10" />
           </div>
           <button class="btn-save" :disabled="saving" @click="saveConfig">
-            {{ saving ? 'Saving…' : 'Save' }}
+            {{ $t(saving ? 'agent.heartbeatPanel.saving' : 'common.save') }}
           </button>
           <button class="btn-trigger" :disabled="triggering" @click="triggerManual">
-            {{ triggering ? 'Triggering…' : 'Run Now' }}
+            {{ $t(triggering ? 'agent.heartbeatPanel.triggering' : 'agent.heartbeatPanel.runNow') }}
           </button>
           <button
             v-if="config.status === 'active'"
@@ -90,7 +90,7 @@
             :disabled="pausing"
             @click="pauseAgent"
           >
-            {{ pausing ? 'Pausing…' : 'Pause' }}
+            {{ $t(pausing ? 'agent.heartbeatPanel.pausing' : 'agent.heartbeatPanel.pause') }}
           </button>
           <button
             v-if="config.status === 'paused'"
@@ -98,7 +98,7 @@
             :disabled="resuming"
             @click="resumeAgent"
           >
-            {{ resuming ? 'Resuming…' : 'Resume' }}
+            {{ $t(resuming ? 'agent.heartbeatPanel.resuming' : 'agent.heartbeatPanel.resume') }}
           </button>
         </div>
       </div>
