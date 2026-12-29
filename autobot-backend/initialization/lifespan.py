@@ -413,19 +413,19 @@ async def _init_database() -> None:
 
 
 async def _hydrate_llm_provider_keys() -> None:
-    """Hydrate provider keys from the System vault (#10088 Task 7) in Phase 1, before any key resolves.
-
-    The vault wins (#18094). ``hydrate_at_startup`` classifies the vault and never raises: no root
-    key means no vault (keys from env, WARNING); a configured vault that cannot be reached leaves
-    every key refused, never silently from env (ERROR). Only "reachable, key absent" allows env.
+    """Hydrate provider keys from the System vault (#10088 Task 7) in Phase 1, then build the provider registry.
+    The vault wins (#18094). ``hydrate_at_startup`` never raises: no root key means keys from env
+    (WARNING); an unreachable vault refuses every key, never silently env (ERROR).
     """
     logger.info("[ 17%] Provider Keys: hydrating from System vault...")
+    from llm_shared.provider_registry import get_provider_registry
     from services.provider_key_vault import hydrate_at_startup
     from user_management.database import get_async_session_factory
 
     hydrated = await hydrate_at_startup(get_async_session_factory)
     if hydrated:
         logger.info("[ 17%] Provider Keys: hydrated %d key(s) from vault: %s", len(hydrated), hydrated)
+    await asyncio.to_thread(get_provider_registry)  # #22417: the AWS credential lookup can wait on the network
 
 
 async def _init_telemetry_and_redis() -> None:
