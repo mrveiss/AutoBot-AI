@@ -113,7 +113,8 @@ async def test_the_registrys_key_lists_the_admin_tools_only_while_sign_in_is_off
     with patch.object(router_module, "get_auth_middleware", return_value=SimpleNamespace(enable_auth=sign_in)):
         listed = {tool["name"] for tool in await get_redis_mcp_tools(key)}
 
-    assert ({"redis_client_list", "redis_slowlog"} <= listed) is not sign_in
+    admin_only = {"redis_client_list", "redis_slowlog"}
+    assert listed & admin_only == (set() if sign_in else admin_only)
 
 
 PLAIN_RUN = run_jwt_principal({"run_id": "r2", "user_id": "u1", "user_role": "user"})
