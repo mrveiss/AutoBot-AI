@@ -45,7 +45,6 @@ import time).
 
 from __future__ import annotations
 
-import contextlib
 import importlib
 import re
 import sys
@@ -53,7 +52,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from _real_orm_import import build_real_modules
+from _real_orm_import import build_real_modules, real_modules_swapped
 
 pytest.importorskip("fastapi")
 pytest.importorskip("aiosqlite")
@@ -65,31 +64,16 @@ if str(_SLM_ROOT) not in sys.path:
 _REAL_MODULES = build_real_modules(("models.database",))
 
 
-@contextlib.contextmanager
-def _real_modules_swapped():
-    """Temporarily put the real sqlalchemy/models.database modules into sys.modules."""
-    saved = {name: sys.modules.get(name) for name in _REAL_MODULES}
-    sys.modules.update(_REAL_MODULES)
-    try:
-        yield
-    finally:
-        for name, mod in saved.items():
-            if mod is not None:
-                sys.modules[name] = mod
-            else:
-                sys.modules.pop(name, None)
-
-
 def _load_api_module(dotted: str):
     """Import a real ``api.*`` router module under the real-module swap."""
-    with _real_modules_swapped():
+    with real_modules_swapped(_REAL_MODULES):
         # its SLO calculation too: another test may have imported it over the stubs
         for name in (dotted, "services.slo_compliance"):
             sys.modules.pop(name, None)
         return importlib.import_module(dotted)
 
 
-with _real_modules_swapped():
+with real_modules_swapped(_REAL_MODULES):
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 # Import under the swap once; the bound references (real PerformanceTrace,
@@ -112,7 +96,7 @@ async def _close_session_and_engine(session, engine) -> None:
 @pytest.fixture
 async def db():
     """A fresh real in-memory SQLite AsyncSession per test."""
-    with _real_modules_swapped():
+    with real_modules_swapped(_REAL_MODULES):
         engine = create_async_engine(  # canonical: ignore py-adhoc-db-engine (test-local engine)
             "sqlite+aiosqlite:///:memory:"
         )

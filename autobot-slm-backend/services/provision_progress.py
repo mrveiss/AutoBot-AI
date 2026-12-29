@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Callable
 
 from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.job_liveness import JOB_SILENCE_LIMIT_SECONDS, shows_no_sign_of_life
 from services.ansible_utils import _extract_failure_summary
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ PROVISION_LOG_PATH = Path("/var/log/autobot/provision-wizard.log")
 # treat its "running" status as abandoned and start a new one. Generous on
 # purpose -- every log line from the playbook stamps progress, so this bounds
 # the gap between two signs of life, not the run's total duration.
-PROVISION_STALE_SECONDS = env_int_clamped("AUTOBOT_PROVISION_STALE_SECONDS", 1800, min_v=60)
+PROVISION_STALE_SECONDS = env_int_clamped("AUTOBOT_PROVISION_STALE_SECONDS", JOB_SILENCE_LIMIT_SECONDS, min_v=60)
 
 # Known slow task patterns mapped to human-readable duration estimates.
 # Patterns are matched (case-insensitively) against the Ansible task name.
@@ -220,17 +221,10 @@ def mark_progress(state: dict) -> None:
 def is_stale(state: dict) -> bool:
     """True when *state* claims ``"running"`` but has shown no sign of life.
 
-    Judged on progress, not age: a legitimate fleet provision across many
-    slow nodes can run far longer than any fixed bound, and reaping one that
-    is still working would be worse than the lockout this override exists to
-    cure. Falls back to ``started_at`` for a run that never stamped progress.
-    A state with neither marker is NOT treated as stale -- a genuinely
-    running provision must never be reaped on missing data.
+    The rule is ``autobot_shared.job_liveness``. Falls back to ``started_at``
+    for a run that never stamped progress.
     """
-    marker = state.get("last_progress_at") or state.get("started_at")
-    if not marker:
-        return False
-    return (time.time() - marker) > PROVISION_STALE_SECONDS
+    return shows_no_sign_of_life(state.get("last_progress_at") or state.get("started_at"), PROVISION_STALE_SECONDS)
 
 
 def handle_provision_result(state: dict, result: dict) -> None:
