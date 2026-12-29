@@ -87,6 +87,14 @@
             _req_run_id: "{{ 999999999 | random }}"
           when: _req_run_id is not defined
 
+        - name: "Backend | Stage the version file the filtered manifest names, whichever playbook runs this (#17331)"
+          ansible.builtin.include_tasks:
+            file: ../../_shared/tasks/stage_shared_manifests.yml
+            apply:
+              tags: [backend, deps]
+          when: not (autobot_shared_manifests_staged | default(false))
+          tags: [backend, deps]
+
         # #17243: the manifest sits at the repo root inside code_source, which only the controller has.
         # Filtered through the canonical script, so its -c include points at the file on the node (#14272).
         - name: "Backend | Filter requirements-gpu-torch.txt on the controller (#17243)"
