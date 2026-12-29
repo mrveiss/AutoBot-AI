@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
+from api import analytics_dfa, analytics_performance
 from api.analytics_bug_prediction_scope import contained_files
 from api.analytics_performance_files import get_files_to_analyze
 from api.codebase_analytics import index_target, source_paths, source_service, source_storage
@@ -52,6 +53,11 @@ def root(tmp_path, monkeypatch):
 @pytest.fixture
 def base(root):
     return root / "data" / "code-sources"
+
+
+def _write_modules(directory, count) -> None:
+    for number in range(count):
+        (directory / f"extra_{number}.py").write_text("x = 1\n", encoding="utf-8")
 
 
 def _local(path, source_id="bob-src") -> CodeSource:
@@ -192,6 +198,18 @@ class TestARequestThatNamesAPath:
         app = root / "backend" / "app.py"
         assert path_validator.validate_project_path(str(app), must_exist=True) == app.resolve()
 
+    async def test_a_performance_analysis_of_a_checkout_file_is_a_400(self, base):
+        module = str(base / "alice-src" / "module.py")
+        with pytest.raises(HTTPException) as refusal:
+            await analytics_performance.analyze_path(path=module, include_ast=False, admin_check=True)
+        assert (refusal.value.status_code, refusal.value.detail) == (400, "Invalid or inaccessible file path")
+
+    async def test_a_data_flow_analysis_of_a_checkout_file_is_a_400(self, base):
+        request = analytics_dfa.DFAAnalyzeFileRequest(file_path=str(base / "alice-src" / "module.py"))
+        with pytest.raises(HTTPException) as refusal:
+            await analytics_dfa.analyze_file(request, admin_check=True)
+        assert (refusal.value.status_code, refusal.value.detail) == (400, "Invalid or inaccessible file path")
+
     async def test_a_source_above_the_checkouts_does_not_open_them(self, root):
         inside = "data/code-sources/alice-src"
         with patch(_GET_SOURCE, AsyncMock(return_value=_local(root))):
@@ -233,6 +251,15 @@ class TestScansOfAParentLeaveTheCheckoutsOut:
         assert await get_files_to_analyze(root) == [app]
         assert list(contained_files(root, root.rglob("*.py"))) == [app]
         assert EnvironmentAnalyzer._should_skip_file(None, module, root)
+
+    async def test_skipped_files_do_not_use_up_the_analysis_file_limit(self, root, base):
+        _write_modules(base / "alice-src", 120)
+        _write_modules(root / "backend", 120)
+
+        found = await get_files_to_analyze(root)
+
+        assert len(found) == 100
+        assert {path.parent for path in found} == {root / "backend"}
 
     def test_a_caller_supplied_exclude_list_does_not_bring_them_back(self, root):
         assert discover_files(root, ("*.py",), ["x"]) == [root / "backend" / "app.py"]
