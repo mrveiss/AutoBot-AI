@@ -5,7 +5,7 @@ import { v4 as uuidv4 } from 'uuid';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { Tail } from 'tail';
-import { NetworkConstants } from './constants/network.js';
+import { trackerRedisConfig } from './redis-connection.js';
 import { PathConstants } from './constants/paths.js';
 
 interface ConversationMessage {
@@ -22,13 +22,11 @@ export class RealTimeIngestion {
   private isRunning = false;
 
   async initialize() {
-    this.redis = createClient({
-      socket: { host: NetworkConstants.REDIS_VM_IP, port: NetworkConstants.REDIS_PORT },
-      database: 10
-    });
+    const config = trackerRedisConfig();
+    this.redis = createClient(config);
 
     await this.redis.connect();
-    console.log('[RealTimeIngestion] Connected to Redis DB 10');
+    console.error(`[RealTimeIngestion] Connected to Redis DB ${config.database}`);
 
     this.isRunning = true;
     this.startConversationWatching();

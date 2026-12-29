@@ -21,6 +21,7 @@ from autobot_shared.url_safety import is_public_url_async
 from constants.network_constants import NetworkConstants, ServiceURLs
 from exceptions import ServiceUnavailableError
 from services.browser_url_guard import browser_access
+from services.web_search_privacy import BLOCKED_MESSAGE, QueryBlocked, outbound_query, saved_flag
 from type_defs.common import Metadata
 
 logger = get_logger(__name__)
@@ -147,6 +148,10 @@ class PlaywrightService:
             Search results with metadata
         """
         try:
+            query = outbound_query(query)  # anonymize_requests (#19225)
+        except QueryBlocked:
+            return {"success": False, "error": BLOCKED_MESSAGE, "reason": "query_blocked", "results": []}
+        try:
             if not await self.is_ready():
                 raise ServiceUnavailableError(
                     "Playwright service not available",
@@ -158,13 +163,14 @@ class PlaywrightService:
                 "query": query,
                 "search_engine": search_engine,
                 "max_results": max_results,
+                "safe_search": saved_flag("filter_adult_content"),
             }
             result = await self._post_and_parse("search", payload)
-            logger.info(f"Web search completed: '{query}' -> {len(result.get('results', []))} results")
+            logger.info("Web search completed: %d results", len(result.get("results", [])))
             return result
 
         except asyncio.TimeoutError:
-            logger.error("Web search timed out after %ss: '%s'", self.timeout, query)
+            logger.error("Web search timed out after %ss", self.timeout)
             return {
                 "success": False,
                 "error": f"Search timed out after {self.timeout}s",

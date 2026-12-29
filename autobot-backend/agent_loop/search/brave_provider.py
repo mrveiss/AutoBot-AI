@@ -25,6 +25,7 @@ from agent_loop.search.base import (
 )
 from autobot_shared.http_client import get_http_client
 from services.vault_bound_key import VaultBoundKey
+from services.web_search_privacy import safe_search_params
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,7 @@ class BraveSearchProvider(WebSearchProvider):
     """Search backend backed by the Brave Search API."""
 
     provider_name = "brave"
+    filters_adult_content = True
 
     # Re-resolved from the vault on every read, so a /secrets rotation applies at once (#22628).
     api_key = VaultBoundKey("BRAVE_SEARCH_API_KEY", "brave_search_api_key", explicit_wins=False)
@@ -76,7 +78,7 @@ class BraveSearchProvider(WebSearchProvider):
             raise RuntimeError("Brave Search api_key not configured")
 
         endpoint = self._endpoint_for(category)
-        params = {"q": query, "count": str(count)}
+        params = {"q": query, "count": str(count), **safe_search_params("brave")}
         timeout = aiohttp.ClientTimeout(total=_REQUEST_TIMEOUT_S)
         client = get_http_client()
         async with await client.get(endpoint, params=params, headers=self._build_headers(), timeout=timeout) as resp:

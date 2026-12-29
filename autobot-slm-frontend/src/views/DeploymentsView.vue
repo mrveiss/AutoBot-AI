@@ -17,7 +17,7 @@ import { useFleetStore } from '@/stores/fleet'
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import { errorText } from '@/utils/errorText'
 import type { Deployment, BlueGreenDeployment, BlueGreenDeploymentCreate, BlueGreenStatus, NodeRole } from '@/types/slm'
-import { BaseAlert, BaseModal, useToast, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseModal, useToast, createLogger, ownValue } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const { showToast } = useToast()
@@ -186,9 +186,9 @@ const roleCategories = computed(() => {
   }
 
   for (const role of roles) {
-    const cat = role.category || 'core'
-    if (categories[cat]) {
-      categories[cat].roles.push({
+    const category = ownValue(categories, role.category || 'core', null)
+    if (category) {
+      category.roles.push({
         name: role.name,
         description: role.description,
         dependencies: role.dependencies || [],

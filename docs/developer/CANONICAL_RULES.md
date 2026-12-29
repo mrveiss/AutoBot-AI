@@ -22,6 +22,7 @@ Each rule module exports: `RULE_ID`, `ISSUE`, `SEVERITY`, `TARGETS`, `DESCRIPTIO
 | `py-print-smoke` | #7458 | Python | warn | Pipeline smoke test — bare `print()` in production code |
 | `sh-echo-debug-smoke` | #7458 | Infra | warn | Pipeline smoke test — `echo "DEBUG: ..."` in shell |
 | `fe-console-log-smoke` | #7458 | Frontend | warn | Pipeline smoke test — `console.log()` in production code |
+| `fe-secrets-one-home` | #21909 | Frontend | block | A file outside the Secrets page (`/secrets`, or the SLM's own secrets page) calls the secrets list, create, update or delete API |
 
 ## Wave 1 — canonical-debt enforcement rules (#10577)
 
@@ -35,6 +36,19 @@ Added in PR for issue #10577 (umbrella #10569). All rules are Python AST rules r
 | `py-sync-requests-in-async` | #10576 | Python | block | Blocking `requests.*` inside `async def` — use async HTTP client | 0 (promoted to BLOCK after #10627 cohort 1 cleared all 14 sites) |
 | `py-duplicate-concept` | #10577 | Python | block | `Enhanced*`/`Unified*` class shadows a base-name class in the same file | 0 (promoted to BLOCK in #10666: all 5 sites renamed/consolidated) |
 | `py-client-disconnect-one-home` | #20939 | Python | block | An `except` for `WebSocketDisconnect`/`ClientDisconnect`/connection reset that skips `autobot_shared.client_disconnect` | 0 |
+
+## Frontend lookup rule (#24005)
+
+| Rule ID | Issue | Layer | Severity | Description | Repo-wide count (2026-12-28) |
+|---|---|---|---|---|---|
+| `fe-table-lookup-fallback` | #24005 | Frontend | block | `table[key] ?? fallback` or `\|\|` on a plain table: for a key such as `constructor` it finds what every object inherits. Use `ownValue(table, key, fallback)` from `@autobot/ui` | 0 in its targets; the main app's components and configuration follow |
+
+It is a text rule: it knows a table by its declaration in the same file or by an UPPER_CASE name. Left to review:
+
+- a table reached through a chain the file does not declare (`store.statuses[id]`), or kept in a class field or an object;
+- a literal looked up in place (`{...}[key] ?? x`), and a member of the entry (`table[key]?.length ?? 0`);
+- a fallback in another statement: `if (table[key])`, `table[key] ? a : b`. Use `ownValue(table, key, null)` there too;
+- filling a table by keys from outside (`if (!groups[key]) groups[key] = []`): start it as `Object.create(null)`.
 
 **Severity rationale:**
 

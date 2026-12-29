@@ -282,6 +282,6 @@ def describe_analyzed_tree(root: Path) -> dict[str, str | None]:
     from the marker a deploy wrote; a tree of any kind with neither has ``None``. Blocking, like this module.
     """
     kind, tree = _tree_of(Path(root).resolve())
-    marked = (tree / ".git").exists() or (tree / DEPLOYED_COMMIT_MARKER).exists()
-    commit = get_release_info(tree).commit if marked else None
+    # Without a .git of its own git would answer for an enclosing checkout, so only the tree's marker counts then.
+    commit = get_release_info(tree).commit if (tree / ".git").exists() else _marker_commit(tree)
     return {"kind": kind, "commit": commit[:12] if commit else None}

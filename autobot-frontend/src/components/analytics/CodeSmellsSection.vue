@@ -101,7 +101,7 @@
               >
                 <div class="item-header">
                   <span class="item-severity" :class="smell.severity?.toLowerCase()">
-                    {{ smell.severity || 'unknown' }}
+                    {{ smell.severity || $t('analytics.codebase.shared.unknown') }}
                   </span>
                 </div>
                 <div class="item-description">{{ smell.description }}</div>

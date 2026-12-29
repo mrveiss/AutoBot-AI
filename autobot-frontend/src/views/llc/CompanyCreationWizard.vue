@@ -304,13 +304,13 @@
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
 // GH#9164 - Company Creation Wizard with Template Browser
-
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { CompanyTemplate, TemplateCategory } from '@/composables/llc/useCompanyTemplates'
 import { useCompanyCreation, type CompanyConfig } from '@/composables/llc/useCompanyCreation'
 import TemplateBrowser from '@/components/llc/TemplateBrowser.vue'
 import Icon from '@/components/ui/Icon.vue'
+import { ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 
@@ -381,7 +381,7 @@ function getDefaultIcon(cat: TemplateCategory): string {
     startup: 'rocket',
     custom: 'wrench',
   }
-  return icons[cat] || 'building'
+  return ownValue(icons, cat, 'building')
 }
 </script>
 

@@ -10,13 +10,18 @@ English literals it contains, where:
 * Files: `.vue` under `autobot-frontend/src` and `autobot-slm-frontend/src`,
   excluding `*.stories.*`, `__tests__/`, `*.spec.*`, `*.test.*`. Enumerated from
   the filesystem under the repo root.
-* A literal is one of three kinds, detected by `repo_tests/_ui_literal_scan.py`
+* A literal is one of four kinds, detected by `repo_tests/_ui_literal_scan.py`
   (the same detector the SLM console's zero-baseline guard, #15665, uses):
   * template-text: a text node in the `<template>`, with tags and `{{ }}`
     interpolations removed, one line at a time, of at least 4 characters with two
     consecutive letters, that is not a URL, a path or a CamelCase/snake/kebab
     identifier. `<code>`, `<pre>`, `<svg>` and `<path>` content is opaque.
     A plain one-word label (`Running`, `Close`) is prose, for both guards;
+  * interpolation (#17688): a string literal a `{{ }}` shows (`{{ busy ? 'Saving' : 'Save' }}`,
+    `{{ name || 'Unknown' }}`, a template literal), whose text passes the same prose test and is not a
+    translation key. `repo_tests/_ui_literal_interpolation.py` lists the places in an expression that count.
+    No entry of this kind is recorded: the 58 sites found when the kind was added (51 main GUI, 7 SLM
+    console) were moved to `t()` in the same change;
   * attribute: a static (unbound) `placeholder`, `title`, `alt`, `aria-label`,
     `aria-description` or `label` whose value passes the same prose test;
   * script: in `<script>`, and in the formatter modules `src/utils/format*.ts` of both apps,
@@ -29,8 +34,8 @@ English literals it contains, where:
     character it opened with (`_SCRIPT_LITERAL` in `_ui_literal_scan.py`).
 
 **Not seen:** a literal in a custom component's own prop (`message`, `caption`,
-`hint`), text built by concatenation, `v-bind` string literals, `.ts` files other than
-the formatters,
+`hint`), text built by concatenation in a script, `v-bind` string literals, a literal that an
+interpolation hands to a function (`{{ pad('Total') }}`), `.ts` files other than the formatters,
 props defaults, and any language other than English.
 
 **Pinned per file and per literal**, in
@@ -48,7 +53,7 @@ from the JSON in the commit that did the work, and a file that reaches 0 leaves 
 `en.json`; do not delete text to get under the check. English-only i18n is the
 current ruling, so this counts literals not yet moved to `t()`.
 
-The SLM console's template text and attributes are held at zero by
+The SLM console's template text, attributes and interpolations are held at zero by
 `slm_frontend_bare_ui_literals_test.py` on the same detector and the same rule;
 this ratchet adds the script kind there and pins the main GUI per file.
 

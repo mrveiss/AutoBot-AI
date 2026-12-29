@@ -1348,7 +1348,7 @@ watch(layoutMode, () => {
 
 .action-btn.cleanup {
   border-color: var(--color-warning);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .action-btn.cleanup:hover:not(:disabled) {

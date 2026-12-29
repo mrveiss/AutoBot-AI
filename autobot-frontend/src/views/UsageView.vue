@@ -223,7 +223,7 @@
             </thead>
             <tbody>
               <tr v-for="u in users" :key="u.user_id">
-                <td>{{ u.user_id || '(unknown)' }}</td>
+                <td>{{ u.user_id || $t('views.usage.unknownUser') }}</td>
                 <td>{{ u.call_count.toLocaleString() }}</td>
                 <td>{{ u.input_tokens.toLocaleString() }}</td>
                 <td>{{ u.output_tokens.toLocaleString() }}</td>

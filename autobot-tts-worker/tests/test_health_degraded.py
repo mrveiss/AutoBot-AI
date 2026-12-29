@@ -12,7 +12,9 @@ function reads.
 
 from typing import Optional
 
-from testkit.tts_worker_template import load_tts_worker_template
+import pytest
+
+from testkit.tts_worker_template import load_tts_worker_template, loader_with_edit
 
 
 def _compute_degraded_state(
@@ -122,3 +124,12 @@ class TestAuthFailurePrecedence:
         degraded, reason = _compute_degraded_state(**state)
         assert degraded is True
         assert "HuggingFace authentication failed" in reason
+
+
+def test_a_changed_gated_list_makes_the_gated_model_check_fail(monkeypatch):
+    """#21363: the check above, run against an edited template, does not pass."""
+    edited = loader_with_edit('    "liquid-ai/",\n', "")
+    monkeypatch.setitem(globals(), "load_tts_worker_template", edited)
+
+    with pytest.raises(AssertionError):
+        TestDegradedOnVoiceCloningFallback().test_gated_model_fallback_is_degraded()

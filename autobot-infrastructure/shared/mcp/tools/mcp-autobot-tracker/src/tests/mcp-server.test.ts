@@ -4,7 +4,7 @@
 // This test suite validates all core MCP server functionality
 
 import { createClient } from 'redis';
-import { NetworkConstants } from '../constants/network.js';
+import { redisClientOptions, redisDatabase, trackerRedisConfig } from '../redis-connection.js';
 
 interface TestResult {
   name: string;
@@ -20,10 +20,7 @@ class MCPServerTestSuite {
   async initialize() {
     console.log('🧪 Initializing MCP Server Test Suite...');
 
-    this.redis = createClient({
-      socket: { host: NetworkConstants.REDIS_VM_IP, port: NetworkConstants.REDIS_PORT },
-      database: 10
-    });
+    this.redis = createClient(trackerRedisConfig());
 
     await this.redis.connect();
     console.log('✅ Connected to Redis test database');
@@ -308,10 +305,7 @@ class MCPServerTestSuite {
     const startTime = Date.now();
     try {
       // Test knowledge base connection (Redis DB 1)
-      const kbRedis = createClient({
-        socket: { host: NetworkConstants.REDIS_VM_IP, port: NetworkConstants.REDIS_PORT },
-        database: 1
-      });
+      const kbRedis = createClient(redisClientOptions(redisDatabase('knowledge')));
 
       await kbRedis.connect();
       const pong = await kbRedis.ping();

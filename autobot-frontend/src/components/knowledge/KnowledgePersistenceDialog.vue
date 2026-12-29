@@ -587,7 +587,7 @@ watch(() => props.visible, (newVal: boolean) => {
 .stat-value {
   font-size: var(--text-2xl);
   font-weight: var(--font-bold);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .stat-label {
@@ -663,7 +663,7 @@ watch(() => props.visible, (newVal: boolean) => {
 
 .item-suggestion.keep_temporary {
   background: var(--color-warning-bg);
-  color: var(--color-warning-light);
+  color: var(--warn-fg);
 }
 
 .item-suggestion.delete {
@@ -845,7 +845,7 @@ watch(() => props.visible, (newVal: boolean) => {
 
 .summary-item.temp {
   background: var(--color-warning-bg);
-  color: var(--color-warning-light);
+  color: var(--warn-fg);
 }
 
 .summary-item.delete {

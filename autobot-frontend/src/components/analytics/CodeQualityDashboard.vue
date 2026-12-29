@@ -1069,7 +1069,7 @@ watch(selectedPeriod, () => {
 
 .realtime-status.connected {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-dot {
@@ -1179,9 +1179,9 @@ watch(selectedPeriod, () => {
   margin-top: var(--spacing-1);
 }
 
-.grade-A { background: var(--color-success-bg); color: var(--color-success); }
-.grade-B { background: var(--color-info-bg); color: var(--color-info); }
-.grade-C { background: var(--color-warning-bg); color: var(--color-warning); }
+.grade-A { background: var(--color-success-bg); color: var(--ok-fg); }
+.grade-B { background: var(--color-info-bg); color: var(--info-fg); }
+.grade-C { background: var(--color-warning-bg); color: var(--warn-fg); }
 .grade-D { background: var(--chart-orange-bg); color: var(--chart-orange); }
 .grade-F { background: var(--color-error-bg); color: var(--alert-text); }
 
@@ -1212,7 +1212,7 @@ watch(selectedPeriod, () => {
 
 .trend-indicator.positive {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .trend-indicator.negative {
@@ -1326,7 +1326,7 @@ watch(selectedPeriod, () => {
   color: var(--text-tertiary);
 }
 
-.metric-trend.positive { color: var(--color-success); }
+.metric-trend.positive { color: var(--ok-fg); }
 .metric-trend.negative { color: var(--alert-text); }
 
 /* Panels */
@@ -1562,7 +1562,7 @@ watch(selectedPeriod, () => {
   display: block;
   font-size: var(--text-sm);
   font-family: var(--font-mono);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .hotspot-lines {
@@ -1579,12 +1579,12 @@ watch(selectedPeriod, () => {
 
 .complexity-badge.safe {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .complexity-badge.warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .complexity-badge.critical {
@@ -1710,7 +1710,7 @@ watch(selectedPeriod, () => {
   color: var(--text-primary);
 }
 
-.trend-stat .stat-value.positive { color: var(--color-success); }
+.trend-stat .stat-value.positive { color: var(--ok-fg); }
 .trend-stat .stat-value.negative { color: var(--alert-text); }
 
 /* Issue #6871: Unwired Tracker Tile section */
