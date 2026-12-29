@@ -65,10 +65,10 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/knowledge/KnowledgePersistenceDialog.vue": 888,  # #18819+#18849 one import (-1)
     "autobot-frontend/src/components/knowledge/KnowledgeResearchPanel.vue": 1189,
     "autobot-frontend/src/components/knowledge/KnowledgeSystemDocs.vue": 846,
-    "autobot-frontend/src/components/knowledge/KnowledgeVerificationQueue.vue": 797,
+    "autobot-frontend/src/components/knowledge/KnowledgeVerificationQueue.vue": 772,
     "autobot-frontend/src/components/knowledge/SystemKnowledgeManager.vue": 1018,  # #19906: 1034 -> 1018
     "autobot-frontend/src/components/knowledge/WebResearchPanel.vue": 779,
-    "autobot-frontend/src/components/knowledge/connectors/ConnectorConfigModal.vue": 1620,  # #18849: 1627 -> 1626
+    "autobot-frontend/src/components/knowledge/connectors/ConnectorConfigModal.vue": 1550,  # #22021: 1620 -> 1550
     "autobot-frontend/src/components/knowledge/modals/BulkEditModal.vue": 615,  # #18849: 616 -> 615
     "autobot-frontend/src/components/knowledge/modals/CategoryEditModal.vue": 726,  # #18849: 727 -> 726
     "autobot-frontend/src/components/llc/TemplateBrowser.vue": 806,
@@ -101,7 +101,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/composables/useKnowledgeVectorization.ts": 676,
     "autobot-frontend/src/composables/usePatternAnalysis.ts": 829,
     "autobot-frontend/src/composables/useTimeout.ts": 749,
-    "autobot-frontend/src/composables/useVoiceConversation.ts": 978,
+    "autobot-frontend/src/composables/useVoiceConversation.ts": 936,
     "autobot-frontend/src/composables/useVoiceOutput.ts": 1089,
     "autobot-frontend/src/composables/useWorkflowBuilder.ts": 1269,  # #17677: 1293 -> 1292 -> 1284; #21033: -> 1278
     "autobot-frontend/src/config/__tests__/ssot-config.spec.ts": 626,
@@ -147,7 +147,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/src/index.ts": 957,
     "autobot-slm-frontend/src/components/AddNodeModal.vue": 1066,  # #14777 batch 2: 1111 -> 1067
     "autobot-slm-frontend/src/components/fleet/NodeLifecyclePanel.vue": 932,
-    "autobot-slm-frontend/src/composables/useAutobotApi.ts": 1832,  # #19217 factory in; #12363 formatter out
+    "autobot-slm-frontend/src/composables/useAutobotApi.ts": 1821,  # #19217 factory in; #12363 formatter out
     "autobot-slm-frontend/src/composables/useCodeSync.ts": 1073,
     "autobot-slm-frontend/src/composables/useOrchestrationManagement.ts": 691,
     "autobot-slm-frontend/src/composables/useSlmApi.ts": 1393,

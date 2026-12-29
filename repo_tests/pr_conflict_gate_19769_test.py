@@ -44,6 +44,7 @@ class FakeApi:
 
     repository = REPO
     clock = staticmethod(time.monotonic)  # the client's clock, which run() reads
+    cancel_run = gate.GitHubApi.cancel_run  # the client's own, so the path it asks for is the real one
 
     def __init__(self, pulls: List[Dict[str, Any]], runs: Optional[List[Dict[str, Any]]] = None) -> None:
         self.pulls, self.runs, self.posts, self.statuses, self.gets = list(pulls), runs or [], [], [], 0

@@ -357,7 +357,7 @@ onMounted(fetchConfig)
               <span v-if="config.active_provider === provider.name"
                 class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-autobot-pill-info-bg text-autobot-pill-info-fg">{{ $t('settings.admin.lLMSettings.active') }}</span>
               <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
-                :class="provider.enabled ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg' : 'bg-autobot-bg-tertiary text-autobot-text-secondary'">
+                :class="provider.enabled ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg' : 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'">
                 {{ provider.enabled ? $t('settings.admin.lLMSettings.enabled') : $t('settings.admin.lLMSettings.disabled') }}
               </span>
             </div>

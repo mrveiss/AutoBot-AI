@@ -6,16 +6,28 @@ Provides:
 - test_db_session: async SQLAlchemy session scoped to the test
 - company_factory: creates a minimal company row
 - agent_factory: creates a minimal agent row attached to a company
+- no_capability_index_run: a commit in a test starts no indexing run
 """
 
+import sys
 import uuid
 from typing import AsyncGenerator, Callable
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from user_management.database import get_async_session_factory
+
+
+@pytest.fixture(autouse=True)
+def no_capability_index_run(monkeypatch) -> None:
+    """Saving or terminating an agent queues work (#14864, #24127) for the real database and vector store."""
+    module = sys.modules.get("llc.services.capability_index")
+    if module is not None:
+        monkeypatch.setattr(module, "_index", AsyncMock())
+        monkeypatch.setattr(module, "_remove", AsyncMock())
 
 
 @pytest_asyncio.fixture

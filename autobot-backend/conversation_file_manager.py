@@ -75,7 +75,7 @@ class ConversationFileManager(ConversationFileRouteApi):
     SESSION_DIR_PREFIX = "sessions"  # Issue #70: Session-isolated file storage
 
     @staticmethod
-    def _get_default_paths() -> tuple:
+    def default_paths() -> tuple:
         """Get default storage directory and database path from environment or defaults."""
         data = runtime_data_dir(_PROJECT_ROOT / "data")
         storage = Path(getattr(config, "storage_dir", None) or str(data / "conversation_files"))
@@ -106,7 +106,7 @@ class ConversationFileManager(ConversationFileRouteApi):
             redis_host: Redis server host
             redis_port: Redis server port
         """
-        default_storage, default_db = self._get_default_paths()
+        default_storage, default_db = self.default_paths()
         self.storage_dir = storage_dir or default_storage
         self.db_path = db_path or default_db
         self.storage_dir.mkdir(parents=True, exist_ok=True)
@@ -197,7 +197,7 @@ class ConversationFileManager(ConversationFileRouteApi):
             filename: Name for the new file
             content: Text content for the file
             mime_type: MIME type of the file
-            created_by: Username of creator (agent name or user)
+            created_by: The writer, an agent name or the user's principal id
             file_type: Type tag ('generated', 'created', 'edited')
             metadata: Optional additional metadata
             quota_owner: Who the bytes are charged to (#20678); defaults to ``created_by``
@@ -344,17 +344,15 @@ class ConversationFileManager(ConversationFileRouteApi):
             finally:
                 await connection.close()
 
-    async def copy_file(self, session_id: str, file_id: str, new_filename: str | None = None) -> Dict[str, Any]:
-        """Copy a file within a session (Issue #70).
-
-        Args:
-            session_id: Chat session identifier
-            file_id: Source file identifier
-            new_filename: Optional new name (defaults to 'Copy of {original}')
-
-        Returns:
-            Dict with new file information
-        """
+    async def copy_file(
+        self,
+        session_id: str,
+        file_id: str,
+        new_filename: str | None = None,
+        uploaded_by: str | None = None,
+        quota_owner: str | None = None,
+    ) -> Dict[str, Any]:
+        """Copy a file within a session (Issue #70), named 'Copy of {original}' unless *new_filename* is given."""
         connection = await self._get_async_db_connection()
         try:
             row = await self._lookup_session_file(connection, session_id, file_id)
@@ -371,6 +369,8 @@ class ConversationFileManager(ConversationFileRouteApi):
                 file_content=content,
                 original_filename=copy_name,
                 mime_type=row["mime_type"],
+                uploaded_by=uploaded_by,
+                quota_owner=quota_owner,
             )
         except (RuntimeError, UploadRefused):
             raise
@@ -1012,12 +1012,12 @@ class ConversationFileManager(ConversationFileRouteApi):
         return len(file_ids)
 
     async def delete_session_files(self, session_id: str, hard_delete: bool = False) -> int:
-        """Delete all files associated with a session."""
+        """Take a session's files and return how many; one that another session uses stays there (#24033)."""
         async with self._lock:
             connection = await self._get_async_db_connection()
             try:
-                files = await self._get_session_file_ids(connection, session_id)
-                deleted_count = await self._delete_files_batch(connection, files, hard_delete)
+                files, released = await self._release_shared_files(connection, session_id)
+                deleted_count = released + await self._delete_files_batch(connection, files, hard_delete)
                 await connection.commit()
                 await self._invalidate_session_cache(session_id)
                 logger.info(

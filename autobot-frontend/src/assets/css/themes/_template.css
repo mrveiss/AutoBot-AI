@@ -62,9 +62,9 @@
    * ============================================ */
 
   --text-primary: #e2e8f0;
-  --text-secondary: #94a3b8;
-  --text-tertiary: #64748b;
-  --text-muted: #475569;
+  --text-secondary: #acb8c9;
+  --text-tertiary: #a7b4c6;
+  --text-muted: #a3b0c2;
   --text-inverse: #0f172a;
   /* Error words (#23967): 4.5:1 on every surface above, also over a tint of --color-error. */
   --alert-text: #f5a48c;

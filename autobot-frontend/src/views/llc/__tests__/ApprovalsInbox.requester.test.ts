@@ -1,6 +1,7 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
-// #20521: the requester id is the verified `user:<id>`; a label the request carried is what the inbox shows.
+// #20521: the requester id is the verified `user:<id>` and is always shown; a label the request carried
+// is shown beside it, as a name the request gave itself.
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -49,11 +50,11 @@ async function mountInbox(rows: unknown[]) {
 beforeEach(() => { get.mockReset() })
 
 describe('ApprovalsInbox requester (#20521)', () => {
-  it('shows the request label when it carries one', async () => {
+  it('shows the request label beside the requester id', async () => {
     const wrapper = await mountInbox([row('a1', { requested_label: 'data_hygiene_console' })])
     const text = wrapper.text()
-    expect(text).toContain(en.llc.approvals.requestedBy.replace('{id}', 'data_hygiene_console'))
-    expect(text).not.toContain(USER_REQUESTER)
+    const named = en.approvals.requester.named.replace('{id}', USER_REQUESTER).replace('{name}', 'data_hygiene_console')
+    expect(text).toContain(en.llc.approvals.requestedBy.replace('{id}', named))
   })
 
   it('keeps showing the requester id when there is no label', async () => {

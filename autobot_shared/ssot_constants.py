@@ -421,9 +421,9 @@ class SecurityConstants:
     # either, leaving the KB route rejecting .avi that the connector it feeds
     # accepted. Collapsed to one (owner, 2026-10-05).
     #
-    # Adding one here widens a security boundary -- `upload_security` gates on
-    # extension alone -- and needs an EXTENSION_TO_FORMAT entry, or the demuxer
-    # goes unpinned.
+    # Adding one here widens a security boundary. It needs an EXTENSION_TO_FORMAT
+    # entry and a signature in `media/audio/container.py`, or every upload of it
+    # is refused: the content is checked, not only the name (#17993).
     ALLOWED_AUDIO_EXTENSIONS: Set[str] = {
         ".wav",
         ".mp3",

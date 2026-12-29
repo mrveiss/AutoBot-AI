@@ -64,7 +64,7 @@ autobot-frontend/src/components/knowledge/KnowledgeHealthTools.vue
 autobot-frontend/src/components/knowledge/KnowledgePersistenceDialog.vue	3
 autobot-frontend/src/components/knowledge/KnowledgeResearchPanel.vue	5
 autobot-frontend/src/components/knowledge/KnowledgeSystemDocs.vue	3
-autobot-frontend/src/components/knowledge/KnowledgeVerificationQueue.vue	7
+autobot-frontend/src/components/knowledge/KnowledgeVerificationQueue.vue	6
 autobot-frontend/src/components/knowledge/MemoryOrphanManager.vue	2
 autobot-frontend/src/components/knowledge/QualityScoreBadge.vue	2
 autobot-frontend/src/components/knowledge/SessionOrphanManager.vue	2
@@ -72,7 +72,7 @@ autobot-frontend/src/components/knowledge/SystemKnowledgeManager.vue	2
 autobot-frontend/src/components/knowledge/VectorizationProgressModal.vue	4
 autobot-frontend/src/components/knowledge/WatchFoldersPanel.vue
 autobot-frontend/src/components/knowledge/WebResearchPanel.vue	2
-autobot-frontend/src/components/knowledge/connectors/ConnectorConfigModal.vue	7
+autobot-frontend/src/components/knowledge/connectors/ConnectorConfigModal.vue	6
 autobot-frontend/src/components/knowledge/connectors/ConnectorManager.vue	5
 autobot-frontend/src/components/knowledge/connectors/ConnectorStatusCard.vue
 autobot-frontend/src/components/knowledge/modals/BulkEditModal.vue

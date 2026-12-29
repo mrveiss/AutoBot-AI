@@ -70,6 +70,9 @@ NOT_A_GATE: frozenset[str] = frozenset(
         "encode_jwt",
         "get_prompt_injection_detector",
         "hash_password",
+        # #14963: these guard WebSocket routes only and let an HTTP request pass, so they gate no HTTP route
+        "require_ws_desktop",
+        "require_ws_terminal",
         "role_value",
         "router",
         "scan_chat_message",  # a content safety scan (#19786), not an identity check
@@ -81,22 +84,19 @@ NOT_A_GATE: frozenset[str] = frozenset(
     }
 )
 
-#: Measured 2026-09-10: each of these appeared in a GATED verdict, and NONE was
-#: the sole evidence for any router -- every one co-occurred with a real gate, so
-#: no verdict was wrong. They are excluded anyway, because a name that can
-#: contribute to a GATED verdict without gating anything is a false-GATED waiting
-#: for the file where it appears alone. False GATED is the dangerous direction:
-#: it hides a hole, where a false UNGATED merely wastes an investigation.
+#: Measured 2026-09-10: each of these appeared in a GATED verdict, and NONE was the sole evidence for any router --
+#: every one co-occurred with a real gate, so no verdict was wrong. They are excluded anyway, because a name that can
+#: contribute to a GATED verdict without gating anything is a false-GATED waiting for the file where it appears alone.
+#: False GATED is the dangerous direction: it hides a hole, where a false UNGATED merely wastes an investigation.
 
 #: A file that documents an open posture in prose is a DECISION; a file that
 #: documents nothing is a hole. The marker is required in the file itself --
 #: allowlisting routers by name here would make this module the record, and the
 #: record would then drift from the code it describes (#15737).
 #:
-#: Matched anywhere in the source, NOT only in `#` comments: `api/chat_embed.py`
-#: documents its open posture in the module DOCSTRING, and a comment-only pattern
-#: read it as undocumented. That is the same defect this module exists to catch --
-#: a detector modelling one shape of a thing that has several.
+#: Matched anywhere in the source, NOT only in `#` comments: `api/chat_embed.py` documents its open posture in the
+#: module DOCSTRING, and a comment-only pattern read it as undocumented. That is the same defect this module exists to
+#: catch -- a detector modelling one shape of a thing that has several.
 _INTENTIONAL = re.compile(
     r"(?i)\b(public endpoint|publicly accessible|unauthenticated|no auth(?:entication)? (?:required|by design)"
     r"|open by design|intentionally ungated|embed widget|anonymous access)\b"

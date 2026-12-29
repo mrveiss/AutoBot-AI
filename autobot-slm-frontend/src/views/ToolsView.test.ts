@@ -56,6 +56,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 const NODE = {
   node_id: 'node-a',
+  hostname: 'redis-host',
   ip_address: '10.0.0.9',
   ssh_user: 'autobot',
   ssh_port: 22,
@@ -127,7 +128,7 @@ describe('ToolsView remote-exec transport', () => {
     sessionStorage.setItem(TOKEN_KEY, 'tools-token')
     const wrapper = await mountTools()
 
-    fetchMock.mockResolvedValue(jsonResponse({ output: 'PONG' }))
+    fetchMock.mockResolvedValue(jsonResponse({ stdout: 'PONG', success: true }))
     const vm = wrapper.vm as unknown as {
       redisCommand: string
       runRedisCommand: () => Promise<void>
@@ -136,7 +137,7 @@ describe('ToolsView remote-exec transport', () => {
     await vm.runRedisCommand()
     await flushPromises()
 
-    const { init } = callTo(fetchMock, '/nodes/node-a/exec')
+    const { init } = callTo(fetchMock, '/nodes/node-a/redis-command')
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tools-token')
   })
 
@@ -144,7 +145,7 @@ describe('ToolsView remote-exec transport', () => {
     sessionStorage.setItem(TOKEN_KEY, 'tools-token')
     const wrapper = await mountTools()
 
-    fetchMock.mockResolvedValue(jsonResponse({ output: 'PONG' }))
+    fetchMock.mockResolvedValue(jsonResponse({ stdout: 'PONG', success: true }))
     const vm = wrapper.vm as unknown as {
       redisCommand: string
       runRedisCommand: () => Promise<void>
@@ -153,13 +154,94 @@ describe('ToolsView remote-exec transport', () => {
     await vm.runRedisCommand()
     await flushPromises()
 
-    const { url, init } = callTo(fetchMock, '/nodes/node-a/exec')
-    expect(url).toBe('/api/nodes/node-a/exec')
+    const { url, init } = callTo(fetchMock, '/nodes/node-a/redis-command')
+    expect(url).toBe('/api/nodes/node-a/redis-command')
     expect(init.method).toBe('POST')
-    expect(JSON.parse(init.body as string)).toEqual({ command: 'redis-cli PING' })
+    // No port and no `redis-cli` from here: the backend adds the configured port and password (#23853).
+    expect(JSON.parse(init.body as string)).toEqual({ command: 'PING' })
   })
 
-  it('gives an SSH-backed exec the long budget, not the client default', async () => {
+  it('shows why a Redis command failed instead of an empty answer (#23853)', async () => {
+    const wrapper = await mountTools()
+    fetchMock.mockResolvedValue(jsonResponse({ success: false, stdout: '', stderr: 'Connection refused' }))
+    const vm = wrapper.vm as unknown as { selectTool: (id: string) => void; runRedisCommand: () => Promise<void> }
+    vm.selectTool('redis-cli')
+    await vm.runRedisCommand()
+    await flushPromises()
+
+    expect(wrapper.get('[role="alert"]').text()).toContain('redis-host: Connection refused')
+  })
+
+  it('says which node answered a Redis command (#23853)', async () => {
+    const wrapper = await mountTools()
+    fetchMock.mockResolvedValue(jsonResponse({ success: true, stdout: 'PONG', stderr: '' }))
+    const vm = wrapper.vm as unknown as { selectTool: (id: string) => void; runRedisCommand: () => Promise<void> }
+    vm.selectTool('redis-cli')
+    await vm.runRedisCommand()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('redis-host:\nPONG')
+  })
+
+  it('drops an answer that arrives after another tool was opened (#23853)', async () => {
+    const wrapper = await mountTools()
+    let answer: (response: Response) => void = () => {}
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { answer = resolve }))
+    const vm = wrapper.vm as unknown as {
+      loading: boolean
+      selectTool: (id: string) => void
+      runRedisCommand: () => Promise<void>
+    }
+    vm.selectTool('redis-cli')
+    const run = vm.runRedisCommand()
+    await flushPromises()
+    expect(vm.loading).toBe(true)
+
+    vm.selectTool('log-viewer')
+    expect(vm.loading).toBe(false)
+    answer(jsonResponse({ success: true, stdout: 'PONG', stderr: '' }))
+    await run
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('PONG')
+  })
+
+  it("shows the backend's detail when the service log cannot be read (#16542)", async () => {
+    const wrapper = await mountTools()
+    fetchMock.mockResolvedValue(jsonResponse({ detail: 'SSH connection refused' }, 502))
+    const vm = wrapper.vm as unknown as {
+      selectedNode: string
+      selectedService: string
+      selectTool: (id: string) => void
+      getServiceLogs: () => Promise<void>
+    }
+    vm.selectTool('log-viewer')
+    vm.selectedNode = 'node-a'
+    vm.selectedService = 'redis'
+    await vm.getServiceLogs()
+    await flushPromises()
+
+    const alert = wrapper.get('[role="alert"]').text()
+    expect(alert).toContain('SSH connection refused')
+    expect(alert).not.toContain('HTTP 502')
+  })
+
+  it('leaves the SSH user and port to the backend when the node has none (#23436)', async () => {
+    const wrapper = await mountTools()
+    const fleet = useFleetStore()
+    const bare = { ...NODE, node_id: 'node-b', ssh_user: undefined, ssh_port: undefined }
+    ;(fleet.nodes as unknown as Map<string, typeof bare>).set('node-b', bare)
+    fetchMock.mockResolvedValue(jsonResponse({ success: true }))
+    const vm = wrapper.vm as unknown as { selectedNode: string; runNetworkTest: () => Promise<void> }
+    vm.selectedNode = 'node-b'
+    await vm.runNetworkTest()
+    await flushPromises()
+
+    const { init } = callTo(fetchMock, '/nodes/test-connection')
+    expect(JSON.parse(init.body as string)).toEqual({ ip_address: '10.0.0.9', auth_method: 'key' })
+  })
+
+  it.each(['runAnsibleCommand', 'runRedisCommand'] as const)('gives %s the long budget, not the client default', async (run) => {
     // A raw fetch had no timeout; the client's 30s default would abort a long
     // ansible run. The abort must therefore fire on the remote-exec budget.
     vi.useFakeTimers()
@@ -178,13 +260,14 @@ describe('ToolsView remote-exec transport', () => {
 
       const vm = wrapper.vm as unknown as {
         ansibleCommand: string
+        redisCommand: string
         selectedNode: string
-        runAnsibleCommand: () => Promise<void>
-      }
+      } & Record<typeof run, () => Promise<void>>
       vm.selectedNode = 'node-a'
       vm.ansibleCommand = 'uptime'
-      vm.runAnsibleCommand()
-      await Promise.resolve()
+      vm.redisCommand = 'PING'
+      void vm[run]()
+      await flushPromises()
 
       expect(captured).toBeInstanceOf(AbortSignal)
       // Still alive well past the 30s default the client would have applied.
@@ -240,9 +323,8 @@ describe('ToolsView remote-exec transport', () => {
   })
 
   it("still shows the backend's detail message when an exec is rejected", async () => {
-    // `rawRequest` rather than `post()` exists for this: `post()` would have
-    // flattened the body into `HTTP 502: ...` and the operator would never see
-    // what the backend actually said.
+    // The client's `HttpError` message is `HTTP 502: ...`; the panel has to show
+    // its `detail`, which is what the backend actually said.
     sessionStorage.setItem(TOKEN_KEY, 'tools-token')
     const wrapper = await mountTools()
 
@@ -259,6 +341,58 @@ describe('ToolsView remote-exec transport', () => {
     await flushPromises()
 
     expect(wrapper.get('[role="alert"]').text()).toContain('node unreachable')
+  })
+
+  it("runs a shell command on the chosen node and shows the backend's detail when it is refused", async () => {
+    sessionStorage.setItem(TOKEN_KEY, 'tools-token')
+    const wrapper = await mountTools()
+    const vm = wrapper.vm as unknown as {
+      ansibleCommand: string
+      selectedNode: string
+      selectTool: (id: string) => void
+      runAnsibleCommand: () => Promise<void>
+    }
+    vm.selectTool('ansible-runner')
+    vm.selectedNode = 'node-a'
+    vm.ansibleCommand = 'uptime'
+
+    fetchMock.mockResolvedValue(jsonResponse({ stdout: 'up 3 days', stderr: '', success: true }))
+    await vm.runAnsibleCommand()
+    await flushPromises()
+    const { url, init } = callTo(fetchMock, '/nodes/node-a/exec')
+    expect(url).toBe('/api/nodes/node-a/exec')
+    expect(JSON.parse(init.body as string)).toEqual({ command: 'uptime' })
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tools-token')
+    expect(wrapper.text()).toContain('up 3 days')
+
+    fetchMock.mockResolvedValue(jsonResponse({ detail: 'node unreachable' }, 502))
+    await vm.runAnsibleCommand()
+    await flushPromises()
+    const alert = wrapper.get('[role="alert"]').text()
+    expect(alert).toContain('node unreachable')
+    expect(alert).not.toContain('HTTP 502')
+    expect(wrapper.text()).not.toContain('up 3 days')
+  })
+
+  it('shows a shell command that failed as an error, with what it had printed', async () => {
+    const wrapper = await mountTools()
+    const vm = wrapper.vm as unknown as {
+      ansibleCommand: string
+      selectedNode: string
+      selectTool: (id: string) => void
+      runAnsibleCommand: () => Promise<void>
+    }
+    vm.selectTool('ansible-runner')
+    vm.selectedNode = 'node-a'
+    vm.ansibleCommand = 'sleep 999'
+    // The route answers 200 when the command timed out or exited with an error.
+    fetchMock.mockResolvedValue(jsonResponse({ stdout: 'step 1', stderr: 'Command timed out', success: false }))
+    await vm.runAnsibleCommand()
+    await flushPromises()
+
+    const alert = wrapper.get('[role="alert"]').text()
+    expect(alert).toContain('step 1')
+    expect(alert).toContain('Command timed out')
   })
 
   it('clears the session and redirects when an exec is rejected as unauthorised', async () => {

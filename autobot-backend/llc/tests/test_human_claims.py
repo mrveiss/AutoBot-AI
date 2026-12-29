@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from autobot_shared.redis_utils import COMPARE_AND_DELETE_LUA
+from autobot_shared.redis_utils import COMPARE_HOLDER_AND_DELETE_LUA
 from llc.models.enums import WorkItemPriority, WorkItemStatus, WorkItemType
 from llc.models.work_item import LLCWorkItem
 from llc.services.work_item_service import CheckoutConflict, WorkItemService
@@ -186,7 +186,7 @@ class TestHumanUnclaim:
         assert result.status == WorkItemStatus.READY
         assert result.version == 2
         mock_redis.eval.assert_awaited_once_with(
-            COMPARE_AND_DELETE_LUA, 1, f"llc:checkout:{item.id}", f"user:{user_id}"
+            COMPARE_HOLDER_AND_DELETE_LUA, 1, f"llc:checkout:{item.id}", f"user:{user_id}"
         )  # the claim's own fence, owner-checked in one step
         mock_redis.delete.assert_not_called()
 

@@ -162,6 +162,19 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_FACTS_CONSOLIDATE_DRY_RUN",
+        type=bool,
+        default=True,
+        description=(
+            "Whether the nightly consolidation only logs the facts that qualify for pruning; false deletes them "
+            "(knowledge/prune_mode.py)."
+        ),
+        component="knowledge",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_FACTS_PRUNE_QUALITY_FLOOR",
         type=float,
         default=0.1,
@@ -196,9 +209,11 @@ register_env_var(
         type=int,
         default=200,
         description=(
-            "Fact hashes read per round trip while get_all_facts streams the fact keyspace (knowledge/fact_stream.py)."
+            "Facts per round trip while get_all_facts streams the fact keyspace (knowledge/fact_stream.py), and "
+            "while a start checks which facts have a durable row (knowledge/fact_projection.py)."
         ),
         component="knowledge",
+        range=(1, 10_000),
     )
 )
 

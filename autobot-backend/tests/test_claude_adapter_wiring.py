@@ -39,22 +39,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 # ---------------------------------------------------------------------------
-# Minimal stubs for packages that are always optional in the test environment.
-# We install these before any module import that transitively requires them.
-# ---------------------------------------------------------------------------
-
-
-def _ensure_stubs() -> None:
-    if "xxhash" not in sys.modules:
-        xh = types.ModuleType("xxhash")
-        xh.xxh64 = MagicMock(return_value=MagicMock(hexdigest=MagicMock(return_value="0" * 16)))
-        sys.modules["xxhash"] = xh
-
-
-_ensure_stubs()
-
-
-# ---------------------------------------------------------------------------
 # Tier 1 — adapter-level tests (no anthropic SDK required)
 # ---------------------------------------------------------------------------
 

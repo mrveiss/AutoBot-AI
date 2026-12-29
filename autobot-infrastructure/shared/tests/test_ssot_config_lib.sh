@@ -542,6 +542,17 @@ check "19316: a blank host keeps the configured address" \
     "$(_loaded PROJECT_ROOT="$_envdir" AUTOBOT_REDIS_HOST=redis.example)" "redis.example frontend.example 9999"
 rm -r "$_envdir"
 
+# --- #13148: a VNC server is never started with a login method that asks for no password ---
+_vnc_types() {
+    env -i PATH="$PATH" HOME="$HOME" "$@" bash -c "source '$LIB' && echo loaded && { ssot_vnc_security_types 2>/dev/null || echo refused; }" | tr '\n' ' '
+}
+check "13148: the default asks for a password" "$(_vnc_types)" "loaded VncAuth,TLSVnc "
+check "13148: only spaces mean the default" "$(_vnc_types AUTOBOT_VNC_SECURITY_TYPES="  ")" "loaded VncAuth,TLSVnc "
+check "13148: a list with X509Vnc is taken" "$(_vnc_types AUTOBOT_VNC_SECURITY_TYPES=" X509Vnc,VncAuth ")" "loaded X509Vnc,VncAuth "
+for _types in None VncAuth,None VncAuth,TLSNone VncAuth,x509none TLSVnc "VncAuth;id" "VncAuth," "VncAuth,,TLSVnc" $'VncAuth\n,None'; do
+    check "13148: '$_types' starts no server, and the library still loads" "$(_vnc_types AUTOBOT_VNC_SECURITY_TYPES="$_types")" "loaded refused "
+done
+
 # --- #19316: load_config.sh answers hosts and ports from this library, with or without yq ---
 _fakebin="$(mktemp -d)"
 printf '#!/bin/bash\necho ""\n' > "$_fakebin/yq"  # complete.yaml ships its hosts blank

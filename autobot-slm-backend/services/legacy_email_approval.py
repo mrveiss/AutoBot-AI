@@ -74,14 +74,19 @@ def _mismatch(data: dict, user_ids: list[uuid.UUID]) -> str | None:
     return next((reason for ok, reason in checks if not ok), None)
 
 
-async def _already_rewritten(session: AsyncSession, approval_id: str) -> bool:
-    """Whether a successful rewrite entry for *approval_id* is already in the audit table (replay guard)."""
-    rows = await session.execute(
+async def _already_rewritten(audit_db: AsyncSession, approval_id: str) -> bool:
+    """Whether a successful rewrite entry for *approval_id* is already in the audit table (replay guard).
+
+    *audit_db* is a control-plane session: the audit table is not in the users database.
+    """
+    rows = await audit_db.execute(
         select(SlmNodeAuditLog.extra_data).where(
             SlmNodeAuditLog.action == REWRITE_ACTION, SlmNodeAuditLog.resource_id == approval_id
         )
     )
-    return any((extra or {}).get("result") == "success" for (extra,) in rows.all())
+    found = any((extra or {}).get("result") == "success" for (extra,) in rows.all())
+    await audit_db.commit()  # end the read's transaction: the backend calls that follow can take long
+    return found
 
 
 def _claim_refusal(response: object) -> str:
@@ -108,9 +113,9 @@ async def _claim_approval(approval_id: str) -> None:
         raise RewriteRefused(503, "the approval could not be claimed")
 
 
-async def verify_approval(session: AsyncSession, approval_id: str, user_ids: list[uuid.UUID]) -> None:
+async def verify_approval(audit_db: AsyncSession, approval_id: str, user_ids: list[uuid.UUID]) -> None:
     """Raise :class:`RewriteRefused` unless a human's approved, unspent approval lists every id."""
-    if await _already_rewritten(session, approval_id):
+    if await _already_rewritten(audit_db, approval_id):
         raise RewriteRefused(403, "approval already used")
     if reason := _mismatch(await _read_approval(approval_id), user_ids):
         raise RewriteRefused(403, reason)

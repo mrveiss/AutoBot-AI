@@ -119,6 +119,10 @@ REACH_ROOTS = {
         "autobot-browser-worker",
         "autobot-frontend",
         "autobot-infrastructure",
+        "autobot-slm-backend",
+        "docker-compose",
+        "docker/",
+        "run_agent.sh",
     ),
     "repo_tests/one_rate_limiter_18087_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "repo_tests/one_semantic_chunker_14485_test.py": ("autobot-backend", "autobot_shared"),
@@ -249,6 +253,11 @@ REACH_ROOTS = {
         "autobot-slm-backend",
         "autobot_shared",
     ),
+    "repo_tests/routes_on_own_router_22134_test.py": (
+        "autobot-backend",
+        "autobot-slm-backend",
+        "autobot_shared",
+    ),
     "repo_tests/scheduled_workflows_covered_by_failure_report_21592_test.py": (".github/workflows",),
     "repo_tests/schema_packages_exact_pinned_22726_test.py": (
         "autobot-backend",
@@ -287,6 +296,7 @@ REACH_ROOTS = {
     "repo_tests/severity_enum_fork_guard_18098_test.py": (
         "autobot-backend",
         "autobot-infrastructure",
+        "autobot-slm-backend",
         "autobot_shared",
     ),
     "repo_tests/severity_order_one_home_19336_test.py": (

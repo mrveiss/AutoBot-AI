@@ -283,6 +283,9 @@
 # this role undeliverable in the first place (#12959).
 - name: "Browser | Deploy service units"
   ansible.builtin.include_tasks: code_only.yml
+  args:
+    apply:
+      tags: [browser]  # #20782: not `systemd`, the units in there carry it
   tags: ['browser', 'systemd']
 
 - name: "Browser | Configure firewall - Allow VNC"

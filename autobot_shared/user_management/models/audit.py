@@ -38,8 +38,9 @@ class AuditLog(Base):
     Tamper-evident, not immutable (#17219): every row written after the chain's genesis anchor
     carries ``chain_seq``/``prev_hash``/``row_hash``/``row_mac`` (``autobot_shared/audit_chain.py``,
     sealed by ``audit_chain_writer``), so a modified, removed or reordered row is detectable.
-    Rows from before the genesis are unchained. The database does not yet refuse a change
-    (#22004), and ``user_id``/``org_id`` become NULL when their user or organisation is deleted.
+    Rows from before the genesis are unchained. Once the guard is on
+    (``audit_chain_guard.py``, #22004) the database refuses every change but one: ``user_id``/``org_id``
+    become NULL when their user or organisation is deleted.
     """
 
     __tablename__ = "audit_logs"
@@ -183,8 +184,8 @@ class IdentityAuditAction:
     LOGIN_FAILED = "login_failed"
     LOGOUT = "logout"
     PASSWORD_CHANGED = "password_changed"  # nosec B105  # enum value, not a credential
-    PASSWORD_RESET_REQUESTED = "password_reset_requested"  # nosec B105
-    PASSWORD_RESET_COMPLETED = "password_reset_completed"  # nosec B105
+    PASSWORD_RESET_REQUESTED = "password_reset_requested"  # nosec B105  # enum value, not a credential
+    PASSWORD_RESET_COMPLETED = "password_reset_completed"  # nosec B105  # enum value, not a credential
 
     # MFA
     MFA_ENABLED = "mfa_enabled"

@@ -56,8 +56,6 @@ export type NodeHealthStatus = 'healthy' | 'degraded' | 'unhealthy' | 'unknown'
 
 export type AuthMethod = 'password' | 'key' | 'pki'
 
-export type EventSeverity = 'info' | 'warning' | 'error' | 'critical'
-
 export type EventType =
   | 'state_change'
   | 'health_check'
@@ -178,7 +176,7 @@ export interface NodeEvent {
   id: string
   node_id: string
   type: EventType
-  severity: EventSeverity
+  severity: 'info' | 'warning' | 'error' | 'critical'
   message: string
   timestamp: string
   details: Record<string, unknown>
@@ -295,8 +293,8 @@ export interface ConnectionTestResult {
  */
 export interface ConnectionTestRequest {
   ip_address: string
-  ssh_user: string
-  ssh_port: number
+  ssh_user?: string
+  ssh_port?: number
   auth_method: AuthMethod
   password?: string
   ssh_key?: string
@@ -315,7 +313,7 @@ export interface ApplyUpdatesRequest {
  */
 export interface NodeEventFilters {
   type?: EventType
-  severity?: EventSeverity
+  severity?: NodeEvent['severity']
   limit?: number
   offset?: number
 }
@@ -768,7 +766,7 @@ export interface ExternalAgentCard {
 // Infrastructure Playbooks (Issue #1177)
 //
 // Derived from the generated OpenAPI contract (#13138) — response models of
-// autobot-slm-backend/api/infrastructure.py. `PlaybookInfo` was declared
+// autobot-slm-backend/api/infrastructure_catalog.py. `PlaybookInfo` was declared
 // identically in `components/InfrastructureWizard.vue` and
 // `views/InfrastructureView.vue`, so one backend change had two places to
 // drift from; both now import this single definition.
@@ -776,23 +774,23 @@ export interface ExternalAgentCard {
 
 /**
  * Response element of GET `/infrastructure/playbooks`
- * (api/infrastructure.py:54).
+ * (`PlaybookInfo` in api/infrastructure_catalog.py).
  *
  * Both hand-written copies omitted `tags`, and typed `category` as a bare
  * `string` where the contract has the `PlaybookCategory` enum.
  */
 export type PlaybookInfo = components['schemas']['PlaybookInfo']
 
-/** Playbook category enum (api/infrastructure.py:33). */
+/** Playbook category enum (api/infrastructure_catalog.py). */
 export type PlaybookCategory = components['schemas']['PlaybookCategory']
 
 /**
- * Playbook run state (api/infrastructure.py:69). `output` is
+ * Playbook run state (api/infrastructure_catalog.py). `output` is
  * `default_factory=list` and therefore optional in the contract.
  */
 export type PlaybookExecution = components['schemas']['PlaybookExecution']
 
-/** Playbook execution status enum (api/infrastructure.py:44). */
+/** Playbook execution status enum (api/infrastructure_catalog.py). */
 export type PlaybookStatus = components['schemas']['PlaybookStatus']
 
 // =============================================================================

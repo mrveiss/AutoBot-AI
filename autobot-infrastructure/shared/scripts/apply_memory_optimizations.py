@@ -22,6 +22,14 @@ import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (
 
 repo_root_bootstrap.add_backend_to_path()
 
+from owned_database_optimization import (  # noqa: E402
+    DatabaseOptimizationError,
+    live_data_dir,
+    may_change,
+    may_read,
+    optimize_owned_database,
+)
+
 from utils.memory_optimization import (  # noqa: E402
     MemoryOptimizedLogging,
     get_memory_monitor,
@@ -36,6 +44,7 @@ class MemoryOptimizationApplier:
 
     def __init__(self, project_root: Path = None):
         """Initialize memory optimization applier with project paths."""
+        self.data_dir = project_root / "data" if project_root else live_data_dir()
         self.project_root = project_root or Path(__file__).parent.parent
         self.logs_dir = self.project_root / "logs"
         self.backup_dir = self.project_root / "logs" / "backup"
@@ -176,12 +185,12 @@ class MemoryOptimizationApplier:
             self._optimize_sqlite_database(data_file)
             return None
 
-        # JSON file compression opportunity
-        if data_file.suffix.lower() == ".json":
+        # JSON file compression opportunity (never of a secret or a ChromaDB file, #23791)
+        if data_file.suffix.lower() == ".json" and may_read(data_file, self.data_dir):
             compressed_size = self._analyze_json_compression(data_file)
             if compressed_size and compressed_size < size_mb * 0.7:
                 return {
-                    "file": str(data_file.relative_to(self.project_root)),
+                    "file": str(data_file.relative_to(self.data_dir.parent)),
                     "size_mb": round(size_mb, 2),
                     "optimization": f"JSON compression could save ~{round(size_mb - compressed_size, 2)}MB",
                     "recommendation": "Consider compressing JSON data or using binary format",
@@ -190,7 +199,7 @@ class MemoryOptimizationApplier:
         # Binary data files
         if data_file.suffix.lower() in [".bin", ".dat"]:
             return {
-                "file": str(data_file.relative_to(self.project_root)),
+                "file": str(data_file.relative_to(self.data_dir.parent)),
                 "size_mb": round(size_mb, 2),
                 "optimization": "Binary data file",
                 "recommendation": "Consider memory mapping for large binary files",
@@ -198,7 +207,7 @@ class MemoryOptimizationApplier:
 
         # Generic large file
         return {
-            "file": str(data_file.relative_to(self.project_root)),
+            "file": str(data_file.relative_to(self.data_dir.parent)),
             "size_mb": round(size_mb, 2),
             "optimization": "Large file detected",
             "recommendation": "Review if file is necessary or can be optimized",
@@ -211,9 +220,8 @@ class MemoryOptimizationApplier:
         large_files_optimized = []
 
         # Check data directory
-        data_dir = self.project_root / "data"
-        if data_dir.exists():
-            for data_file in data_dir.rglob("*"):
+        if self.data_dir.exists():
+            for data_file in self.data_dir.rglob("*"):
                 if data_file.is_file() and data_file.stat().st_size > 5 * 1024 * 1024:  # >5MB
                     size_mb = data_file.stat().st_size / (1024**2)
                     result = self._analyze_single_data_file(data_file, size_mb)
@@ -233,45 +241,22 @@ class MemoryOptimizationApplier:
 
     def _optimize_sqlite_database(self, db_file: Path):
         """Optimize SQLite database file"""
+        if not may_change(db_file):
+            logger.info("Left alone, not a database cleared for the shared settings: %s", db_file.name)
+            return
+
+        logger.info("🗄️  Optimizing SQLite database: %s", db_file.name)
         try:
-            import sqlite3
+            saved_bytes = optimize_owned_database(db_file)
+        except DatabaseOptimizationError as e:
+            logger.error("Failed to optimize SQLite database %s: %s", db_file, e)
+            return
 
-            from autobot_shared.sqlite_connection import apply_sqlite_pragmas
-
-            logger.info("🗄️  Optimizing SQLite database: %s", db_file.name)
-
-            # Create backup first
-            backup_file = db_file.with_suffix(f"{db_file.suffix}.backup")
-            shutil.copy2(db_file, backup_file)
-
-            # Optimize database
-            with sqlite3.connect(db_file) as conn:
-                # Vacuum to defragment and reclaim space
-                conn.execute("VACUUM;")
-
-                # Analyze to update statistics
-                conn.execute("ANALYZE;")
-
-                # Set optimal pragmas
-                apply_sqlite_pragmas(conn)  # the one canonical pragma set (#22328)
-
-                conn.commit()
-
-            # Check size reduction
-            original_size = backup_file.stat().st_size
-            new_size = db_file.stat().st_size
-
-            if new_size < original_size:
-                saved_mb = (original_size - new_size) / (1024**2)
-                logger.info("💾 Database optimization saved %.1fMB", saved_mb)
-                # Remove backup if successful
-                backup_file.unlink()
-            else:
-                logger.info("Database was already optimized")
-                backup_file.unlink()
-
-        except Exception as e:
-            logger.warning("Failed to optimize SQLite database %s: %s", db_file, e)
+        saved_mb = saved_bytes / (1024**2)
+        if saved_mb > 0:
+            logger.info("💾 Database optimization saved %.1fMB", saved_mb)
+        else:
+            logger.info("Database was already optimized")
 
     def _analyze_json_compression(self, json_file: Path) -> float:
         """Analyze potential JSON compression savings"""

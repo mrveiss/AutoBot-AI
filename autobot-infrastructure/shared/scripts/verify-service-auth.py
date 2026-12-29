@@ -43,8 +43,7 @@ async def _check_service_keys(auth_mgr):
     for service_id in SERVICES:
         key = await auth_mgr.get_service_key(service_id)
         status = "OK" if key else "MISSING"
-        key_preview = f"{key[:8]}***" if key else "MISSING"
-        logger.info("  %s  %-20s %s", status, service_id, key_preview)
+        logger.info("  %-7s  %s", status, service_id)
         if not key:
             all_present = False
     logger.info("")

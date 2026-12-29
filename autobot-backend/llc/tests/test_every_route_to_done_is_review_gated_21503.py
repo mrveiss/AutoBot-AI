@@ -390,7 +390,9 @@ async def test_a_move_to_done_that_brings_no_gate_is_still_gated(factory) -> Non
     await _seed(factory, agent=None)
     async with factory() as session:
         with pytest.raises(InvalidTransition, match="requires human review"):
-            await WorkItemService().transition_status(session, str(_ITEM), WorkItemStatus.DONE)
+            await WorkItemService().transition_status(
+                session, str(_ITEM), WorkItemStatus.DONE, company_id=str(_COMPANY)
+            )
     assert (await _row(factory)).status == WorkItemStatus.IN_PROGRESS
 
 
@@ -398,7 +400,7 @@ async def test_a_move_to_done_that_brings_no_gate_asks_the_real_one(factory) -> 
     """The contrast: an ungated type goes through, so the default is the real gate and not a blanket refusal."""
     await _seed(factory, type_=WorkItemType.TASK, agent=None)
     async with factory() as session:
-        await WorkItemService().transition_status(session, str(_ITEM), WorkItemStatus.DONE)
+        await WorkItemService().transition_status(session, str(_ITEM), WorkItemStatus.DONE, company_id=str(_COMPANY))
         await session.commit()
     assert (await _row(factory)).status == WorkItemStatus.DONE
 
@@ -407,14 +409,18 @@ async def test_a_finish_with_no_gate_service_is_refused_for_anyone_who_is_not_a_
     await _seed(factory, type_=WorkItemType.TASK)
     async with factory() as session:
         with pytest.raises(InvalidTransition, match="no review gate"):
-            await WorkItemService().transition_to_done(session, str(_ITEM), actor_agent_id=str(_NODE))
+            await WorkItemService().transition_to_done(
+                session, str(_ITEM), actor_agent_id=str(_NODE), company_id=str(_COMPANY)
+            )
     assert (await _row(factory)).status == WorkItemStatus.IN_PROGRESS
 
 
 async def test_a_cancel_still_releases_the_task_workspace(factory, effects) -> None:  # noqa: ANN001
     await _seed(factory, agent=None)
     async with factory() as session:
-        await WorkItemService().transition_status(session, str(_ITEM), WorkItemStatus.CANCELLED)
+        await WorkItemService().transition_status(
+            session, str(_ITEM), WorkItemStatus.CANCELLED, company_id=str(_COMPANY)
+        )
         await session.commit()
     assert (await _row(factory)).status == WorkItemStatus.CANCELLED
     assert effects.release.await_args.args[0] == str(_ITEM)

@@ -61,8 +61,12 @@ _ROUTES = [
     ("/api/voice/listen", {}, None),
     ("/api/voice/speak", {"text": "hi"}, None),
     ("/api/voice/synthesize", {"text": "hi"}, None),
-    ("/api/voice/clone-voice", {"text": "hi"}, {"reference_audio": ("r.wav", b"RIFF", "audio/wav")}),
-    ("/api/voice/transcribe", {}, {"audio": ("a.webm", b"x", "audio/webm")}),
+    (
+        "/api/voice/clone-voice",
+        {"text": "hi"},
+        {"reference_audio": ("r.wav", b"RIFF\x00\x00\x00\x00WAVE", "audio/wav")},
+    ),
+    ("/api/voice/transcribe", {}, {"audio": ("a.webm", b"\x1a\x45\xdf\xa3", "audio/webm")}),
 ]
 
 
