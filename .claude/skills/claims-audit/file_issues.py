@@ -271,13 +271,17 @@ def main():
     )  # noqa: print
     print(f"  Issues filed this run: {len(filed_issues)}")  # noqa: print
 
+    # A dry run files nothing on purpose; otherwise a broken claim without an issue is a failure.
+    unfiled = [c for c in inventory["claims"] if c.get("status") == "broken" and not c.get("discovery_issue")]
+    failed = bool(unfiled) and not args.dry_run
+
     if filed_issues:
         print("\nFiled issues:")  # noqa: print
         for issue in filed_issues:
             print(f"  - {issue['capability']}")  # noqa: print
             print(f"    → {issue['url']}")  # noqa: print
 
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

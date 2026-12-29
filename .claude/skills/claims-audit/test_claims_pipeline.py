@@ -8,7 +8,6 @@ hand in the shape its own stage expected.
 
 import copy
 import json
-import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,7 +17,7 @@ import pytest
 import verify_claims
 from extract_claims import ClaimExtractor
 
-from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.isolated_git import git, make_repo
 
 _PATTERNS = Path(__file__).parent / "patterns"
 
@@ -63,8 +62,8 @@ def repo(tmp_path):
     }
     inventory["claims"][0]["discovery_issue"] = "https://github.com/example/demo/issues/1"
     file_issues.save_inventory(inventory, tmp_path / "docs/verification-inventory.json")
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=scrubbed_git_env())
-    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True, env=scrubbed_git_env())
+    make_repo(tmp_path)
+    git(tmp_path, "add", ".")
     return tmp_path
 
 
@@ -152,6 +151,27 @@ def test_a_second_run_changes_nothing(repo, monkeypatch):
 
     assert _inventory(repo) == first
     assert review["candidates"] == first_review["candidates"]
+
+
+@pytest.mark.parametrize(
+    ("line", "text", "expected"),
+    [
+        ("        Redis[(Redis<br/>(Cache/Queue))]", "Redis (Cache/Queue)", True),
+        ("| **Redis** | cache |", "Redis cache", True),
+        ("workers: 40", "workers: 4", False),
+        ("celery_workers: 4", "workers: 4", False),
+        ("_workers: 4_", "workers: 4", True),
+    ],
+)
+def test_a_claim_is_found_through_markup_but_not_inside_another_word(line, text, expected):
+    assert verify_claims.mentions(line, text) is expected
+
+
+def test_a_broken_claim_that_could_not_be_filed_fails_the_run(repo, monkeypatch):
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr("sys.argv", ["file_issues.py", "--repo", "example/demo"])
+    with patch("file_issues.check_duplicate_issue", side_effect=file_issues.DuplicateSearchFailed("offline")):
+        assert file_issues.main() == 1
 
 
 def test_an_inherited_git_dir_does_not_redirect_the_search(repo, monkeypatch):

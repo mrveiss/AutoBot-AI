@@ -39,12 +39,19 @@ STATUSES = ("wired", "partial", "broken")
 #: The generated report repeats every claim, so its lines are not new claims.
 REPORT_PATH = "docs/verification.md"
 
-_MARKUP_RE = re.compile(r"[*_`]+")
+_MARKUP_RE = re.compile(r"[*`]+|(?<!\w)_+|_+(?!\w)")
+#: A table cell border or a line break inside a diagram label separates words.
+_SEPARATOR_RE = re.compile(r"<br\s*/?>|\|")
 
 
 def plain(text: str) -> str:
-    """Text without Markdown emphasis and with single spaces, so an excerpt matches the line it came from."""
-    return " ".join(_MARKUP_RE.sub("", text).split())
+    """Text without Markdown markup and with single spaces, so an excerpt matches the line it came from."""
+    return " ".join(_MARKUP_RE.sub("", _SEPARATOR_RE.sub(" ", text)).split())
+
+
+def mentions(line: str, claim_text: str) -> bool:
+    """Whether *line* holds the claim as whole words: "workers: 4" is not in "workers: 40"."""
+    return re.search(rf"(?<!\w){re.escape(plain(claim_text))}(?!\w)", plain(line)) is not None
 
 
 def find_source_line(claim: Dict[str, Any], repo_root: Path) -> Optional[int]:
@@ -53,9 +60,8 @@ def find_source_line(claim: Dict[str, Any], repo_root: Path) -> Optional[int]:
     path = repo_root / source["file"]
     if not path.is_file():
         return None
-    wanted = plain(claim["claim"])
     lines = path.read_text(encoding="utf-8").splitlines()
-    found = [number for number, line in enumerate(lines, start=1) if wanted in plain(line)]
+    found = [number for number, line in enumerate(lines, start=1) if mentions(line, claim["claim"])]
     if source["line"] in found:
         return source["line"]
     return found[0] if found else None
@@ -63,13 +69,14 @@ def find_source_line(claim: Dict[str, Any], repo_root: Path) -> Optional[int]:
 
 def new_claims(claims: List[Dict[str, Any]], extracted: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Extracted claims that no inventory entry covers. A person decides which of them join the inventory."""
-    known: Dict[str, List[str]] = {REPORT_PATH: [""]}
+    known: Dict[str, List[str]] = {}
     for claim in claims:
-        known.setdefault(claim["source"]["file"], []).append(plain(claim["claim"]))
+        known.setdefault(claim["source"]["file"], []).append(claim["claim"])
     return [
         item
         for item in extracted
-        if not any(text in plain(item["claim"]) for text in known.get(item["source"]["file"], ()))
+        if item["source"]["file"] != REPORT_PATH
+        and not any(mentions(item["claim"], text) for text in known.get(item["source"]["file"], ()))
     ]
 
 
@@ -164,7 +171,7 @@ def _log_review(inventory: Dict[str, Any], review: Dict[str, List[Dict[str, Any]
     logger.info("Claims in the inventory: %d", inventory["summary"]["total"])
     logger.info("  Search disagrees with the recorded status: %d", len(review["disagreements"]))
     logger.info("  Not checked automatically: %d", len(review["not_checked"]))
-    logger.info("  No longer in the docs: %d", len(review["source_missing"]))
+    logger.info("  Recorded text not found in its source file: %d", len(review["source_missing"]))
     logger.info("Extracted claims not in the inventory: %d", len(review["candidates"]))
     logger.info("No status was changed. Work through %s, then set meta.generated_at in the inventory.", review_path)
 

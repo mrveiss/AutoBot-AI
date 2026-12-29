@@ -66,7 +66,7 @@ def search_tracked(
     repo_root: str, text: str, pathspecs: List[str], ignore_case: bool = False
 ) -> List[Tuple[str, int, str]]:
     """Every (file, line, content) in tracked files that holds *text* literally. Raises SearchFailed."""
-    argv = ["git", "-C", repo_root, "grep", "-n", "-I", "-F", "--no-color"]
+    argv = ["git", "-C", repo_root, "grep", "-z", "-n", "-I", "-F", "--no-color"]
     if ignore_case:
         argv.append("-i")
     argv += ["-e", text, "--", *pathspecs, _NOT_EVIDENCE]
@@ -85,7 +85,8 @@ def search_tracked(
     # 1 is "no match"; anything above it means git could not search.
     if result.returncode > 1:
         raise SearchFailed(result.stderr.strip())
-    matches = (line.split(":", 2) for line in result.stdout.splitlines())
+    # With -z the fields are NUL-separated, so a ":" in a file name or in the content cannot shift them.
+    matches = (record.split("\0", 2) for record in result.stdout.split("\n") if "\0" in record)
     return [(file, int(number), content.strip()) for file, number, content in matches]
 
 
