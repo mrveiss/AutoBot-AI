@@ -40,7 +40,7 @@ def _client() -> TestClient:
 def test_a_failed_delete_reports_status_and_a_path_free_error_message(monkeypatch, tmp_path):
     clone_dir = tmp_path / "clone-1"
     clone_dir.mkdir()
-    source = CodeSource(name="x", clone_path=str(clone_dir))
+    source = CodeSource(id="clone-1", name="x", clone_path=str(clone_dir))
 
     async def _fake_get_source(_source_id):
         return source

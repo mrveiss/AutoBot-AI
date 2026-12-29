@@ -10,6 +10,7 @@ Uses the analytics Redis database (DB 11) with keys:
   code_sources:index     — Set of all source IDs
 """
 
+from pathlib import Path
 from typing import List
 
 from autobot_shared.error_boundaries.types import PassThroughError
@@ -18,6 +19,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 
 from .source_models import CodeSource, SourceAccess
+from .source_paths import holds_foreign_clone
 
 logger = get_logger(__name__)
 
@@ -121,6 +123,15 @@ async def list_sources(owner_id: str | None = None) -> List[CodeSource]:
         if source is not None and _is_visible(source, owner_id):
             sources.append(source)
     return sources
+
+
+async def sources_with_checkout() -> List[CodeSource]:
+    """Every registered source whose own checkout is on disk, for background work that has no caller.
+
+    A record that points at another source's checkout is left out (#12358).
+    """
+    candidates = [s for s in await list_sources() if s.clone_path and Path(s.clone_path).is_dir()]
+    return [s for s in candidates if not holds_foreign_clone(s)]
 
 
 async def registered_source_ids() -> set[str]:

@@ -27,6 +27,7 @@ from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root, scrubbed_git_env
 from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
+from autobot_shared.security.path_validator import stays_in_root
 from autobot_shared.ssot_constants import TTL_1_HOUR
 from autobot_shared.status_enums import Severity
 from autobot_shared.subprocess_reap import kill_and_reap
@@ -822,15 +823,14 @@ class OwnershipAnalyzer(AsyncRedisAttributeMixin):
                 return True
         file_name = file_path.name
 
-        for skip_dir in _SKIP_DIRECTORIES:
-            if f"/{skip_dir}/" in f"/{path_str}":
-                return True
+        if any(f"/{skip_dir}/" in f"/{path_str}" for skip_dir in _SKIP_DIRECTORIES):
+            return True
 
-        for pattern in _SKIP_FILE_PATTERNS:
-            if pattern in file_name:
-                return True
+        if any(pattern in file_name for pattern in _SKIP_FILE_PATTERNS):
+            return True
 
-        return False
+        # A `..` in a glob pattern or a link can lead out of the scan root (#12358).
+        return root is not None and not stays_in_root(file_path, root)
 
     def _serialize_file_ownership(self, fo: FileOwnership) -> Dict[str, Any]:
         """Serialize FileOwnership to dict"""
