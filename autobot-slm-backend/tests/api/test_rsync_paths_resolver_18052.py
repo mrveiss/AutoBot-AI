@@ -40,6 +40,7 @@ def test_restore_component_snapshot_returns_false_on_timeout(tmp_path) -> None:
         argv.extend(cmd)
         proc = MagicMock()
         proc.communicate = AsyncMock(side_effect=TimeoutError())
+        proc.wait = AsyncMock()
         return proc
 
     with (

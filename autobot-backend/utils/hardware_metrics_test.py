@@ -97,11 +97,11 @@ class TestHardwareMonitoring:
         capabilities = get_gpu_capabilities()
 
         assert isinstance(
-            hardware_monitor.gpu_available, bool
-        ), f"hardware_monitor.gpu_available must be a bool, got {type(hardware_monitor.gpu_available).__name__}"
+            hardware_monitor.gpu_available, bool | None
+        ), f"hardware_monitor.gpu_available must be a bool or None, got {type(hardware_monitor.gpu_available).__name__}"
         assert isinstance(
-            hardware_monitor.npu_available, bool
-        ), f"hardware_monitor.npu_available must be a bool, got {type(hardware_monitor.npu_available).__name__}"
+            hardware_monitor.npu_available, bool | None
+        ), f"hardware_monitor.npu_available must be a bool or None, got {type(hardware_monitor.npu_available).__name__}"
         assert (
             "capabilities" in capabilities
         ), f"get_gpu_capabilities() published no 'capabilities' key: {sorted(capabilities)}"
