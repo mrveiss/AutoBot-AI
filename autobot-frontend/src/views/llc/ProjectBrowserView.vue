@@ -1276,7 +1276,7 @@ onMounted(async () => {
 }
 
 .repo-status-ready {
-  color: var(--color-success);
+  color: var(--ok-fg);
   background: var(--color-success-bg);
 }
 
@@ -1286,7 +1286,7 @@ onMounted(async () => {
 }
 
 .repo-status-syncing {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   background: var(--color-warning-bg);
 }
 
@@ -1335,12 +1335,12 @@ onMounted(async () => {
 }
 
 .lifecycle-active {
-  color: var(--color-success);
+  color: var(--ok-fg);
   background: var(--color-success-bg);
 }
 
 .lifecycle-archived {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   background: var(--color-warning-bg);
 }
 
