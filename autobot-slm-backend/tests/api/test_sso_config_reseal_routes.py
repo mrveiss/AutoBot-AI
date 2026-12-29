@@ -136,3 +136,11 @@ def test_an_audit_entry_names_actor_approval_provider_and_field(sso, monkeypatch
     entry = written.await_args.kwargs
     assert (entry["user_id"], entry["resource_id"], entry["success"]) == ("admin-1", str(provider_id), False)
     assert entry["extra_data"] == {"field": "client_secret", "state": "failed", "approval_id": str(approval_id)}
+
+
+@pytest.mark.parametrize(
+    ("claims", "actor"),
+    [({"sub": "ada", "role": "admin"}, "ada"), ({"sub": "s", "user_id": 7}, "7"), ({"role": "admin"}, None)],
+)
+def test_the_actor_is_the_administrator_the_token_names(sso, claims, actor):
+    assert sso.module._actor_id(claims) == actor

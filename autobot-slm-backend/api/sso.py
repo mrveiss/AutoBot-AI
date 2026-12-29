@@ -58,8 +58,11 @@ router = APIRouter(prefix="/sso-providers", tags=["sso-providers"])
 
 
 def _actor_id(current_user: dict) -> str | None:
-    """The signed-in administrator's identity for the vault's audit trail; ``None`` when the token names none."""
-    actor = current_user.get("user_id") or current_user.get("username")
+    """The signed-in administrator's identity for the audit trail; ``None`` when the token names none.
+
+    A login at this service names the administrator in ``sub`` only.
+    """
+    actor = current_user.get("user_id") or current_user.get("username") or current_user.get("sub")
     return str(actor) if actor else None
 
 
