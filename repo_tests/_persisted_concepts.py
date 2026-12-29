@@ -7,7 +7,7 @@
 WHAT COUNTS AS A CONCEPT
 ------------------------
 * ``redis <family>``: a key a Redis write names. The receiver and the write methods are those of
-  ``store_authority_test`` plus counters, scripts, and names bound from a ``*redis*`` call or
+  ``_store_writes`` plus counters, scripts, and names bound from a ``*redis*`` call or
   annotated ``Redis``. The family is the key with every runtime part written as ``*``; a prefix
   read from the environment counts as its literal default.
 * ``redis ?<path>``: the module writes a key that cannot be read, or whose family starts with
@@ -60,7 +60,7 @@ import functools
 import re
 from typing import Iterator, TypeGuard, cast
 
-from repo_tests.store_authority_test import _CANONICAL, _WRITES, _is_test, _receiver
+from repo_tests._store_writes import _CANONICAL, _WRITES, _is_test, _receiver
 
 from autobot_shared.store_authority_types import Store
 from tools.lint import _parse_cache as parse_cache

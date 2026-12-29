@@ -112,7 +112,7 @@ built-glob-guards:
   - '**/*.yml'
   - 'autobot-frontend/**'
   - 'autobot-slm-frontend/**'
-  - 'data/system_knowledge/**'
+  - 'data/**'
   - '.github/workflows/built-glob-guards.yml'
 clean-install:
   - 'install.sh'
