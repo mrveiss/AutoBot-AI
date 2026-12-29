@@ -5,13 +5,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const { post, put } = vi.hoisted(() => ({ post: vi.fn(), put: vi.fn() }))
 
-vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ post, put, get: vi.fn() }) }))
+vi.mock('@/plugins/api', () => ({ useApiClient: () => typedApiStub({ post, put, get: vi.fn() }) }))
 vi.mock('@/i18n', () => ({
   default: {
     global: { t: (key: string, params: Record<string, unknown> = {}) => `${key}|${JSON.stringify(params)}` },
   },
 }))
 
+import { typedApiStub } from '@/test/utils/typedApiStub'
 import { useConversationFiles } from '@/composables/useConversationFiles'
 import { extractApiErrorMessage } from '@/utils/errorExtract'
 
