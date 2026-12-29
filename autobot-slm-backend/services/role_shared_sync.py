@@ -19,11 +19,17 @@ ROLES_SENT_SHARED_FIRST = frozenset({"browser-service"})
 _SHARED = "autobot_shared"
 
 
+def sync_targets(role_name: str, target_path: str) -> list[str]:
+    """Every directory that the role's sync writes, in the order they are written; its own comes last."""
+    beside = str(PurePosixPath(target_path).parent / _SHARED)
+    return [beside, target_path] if role_name in ROLES_SENT_SHARED_FIRST else [target_path]
+
+
 def sync_sources(role_name: str, ctx: Any) -> list[tuple[str, Any]]:
     """``(source path, context)`` pairs in the order they are sent; the context carries the target directory."""
     sources = [(path, ctx) for path in ctx.source_paths]
-    if role_name in ROLES_SENT_SHARED_FIRST:
+    for target in sync_targets(role_name, ctx.target_path)[:-1]:
         shared = copy.copy(ctx)
-        shared.target_path = str(PurePosixPath(ctx.target_path).parent / _SHARED)
+        shared.target_path = target
         sources.insert(0, (f"{_SHARED}/", shared))
     return sources

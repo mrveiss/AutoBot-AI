@@ -29,7 +29,6 @@ logged in as would be the #13570 failure again, one layer up.
 from __future__ import annotations
 
 import json
-import subprocess  # nosec B404  # fixed argv, no shell; see _run_gh
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -37,6 +36,7 @@ from typing import Optional
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import git_repo_root
 from services.github_service_credential import gh_env
+from utils.command_utils import CommandResult, execute_command_sync
 
 logger = get_logger(__name__)
 
@@ -67,43 +67,35 @@ class PostOutcome:
         return {"posted": self.posted, "reason": self.reason, "vault_backed": self.vault_backed}
 
 
+def _gh(args: list[str], *, env: dict[str, str], cwd: Path, body: str | None = None) -> CommandResult:
+    """Run `gh` with exactly *env*, *body* on stdin. Never raises."""
+    # Redacted: the environment carries a token, so no exception text reaches a result or log.
+    return execute_command_sync(
+        ["gh", *args],
+        timeout=_GH_TIMEOUT_S,
+        cwd=str(cwd),
+        env=env,
+        env_replace=True,
+        raw_output=True,
+        input_text=body,
+        redact_errors=True,
+    )
+
+
 def _run_gh_capture(args: list[str], *, env: dict[str, str], cwd: Path) -> tuple[int, str, str]:
     """Run a READ-only `gh` call and return (code, stdout, stderr). Never raises."""
-    try:
-        result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
-            ["gh", *args],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            cwd=str(cwd),
-            env=env,
-            timeout=_GH_TIMEOUT_S,
-            check=False,
-        )
-        return result.returncode, result.stdout, result.stderr.strip()
-    except (OSError, subprocess.SubprocessError) as exc:
-        return 1, "", f"gh invocation failed ({type(exc).__name__})"
+    result = _gh(args, env=env, cwd=cwd)
+    if result.error_type:
+        return 1, "", f"gh invocation failed ({result.error_type})"
+    return result.return_code, result.stdout, result.stderr.strip()
 
 
 def _run_gh(args: list[str], *, body: str, env: dict[str, str], cwd: Path) -> tuple[int, str]:
     """Run `gh` with *body* on stdin. Never raises; returns (code, stderr)."""
-    try:
-        result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
-            ["gh", *args],
-            input=body,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            cwd=str(cwd),
-            env=env,
-            timeout=_GH_TIMEOUT_S,
-            check=False,
-        )
-        return result.returncode, result.stderr.strip()
-    except (OSError, subprocess.SubprocessError) as exc:
-        # Class name only: this call's environment carries a token, and a
-        # message that interpolated it would put it in the log.
-        return 1, f"gh invocation failed ({type(exc).__name__})"
+    result = _gh(args, body=body, env=env, cwd=cwd)
+    if result.error_type:
+        return 1, f"gh invocation failed ({result.error_type})"
+    return result.return_code, result.stderr.strip()
 
 
 class IssueUnreadable(RuntimeError):

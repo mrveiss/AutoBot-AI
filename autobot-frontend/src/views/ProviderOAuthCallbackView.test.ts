@@ -11,9 +11,6 @@ import en from '@/i18n/locales/en.json'
 const post = vi.fn()
 const replace = vi.fn()
 vi.mock('@/utils/ApiClient', () => ({ default: { post: (...a: unknown[]) => post(...a) } }))
-vi.mock('@/config/ssot-config', () => ({
-  getConfig: () => ({ frontendUrl: 'https://app.example.test' }),
-}))
 vi.mock('@/composables/useNotificationBus', () => ({
   useNotificationBus: () => ({ showToast: vi.fn() }),
 }))
@@ -37,7 +34,7 @@ describe('ProviderOAuthCallbackView', () => {
     expect(post).toHaveBeenCalledWith('/api/llm-auth/oauth/callback', {
       state: 'st',
       code: 'abc',
-      redirect_uri: `https://app.example.test${PROVIDER_OAUTH_CALLBACK_PATH}`,
+      redirect_uri: `${window.location.origin}${PROVIDER_OAUTH_CALLBACK_PATH}`,
     })
     expect(replace).toHaveBeenCalledWith({
       path: '/preferences',

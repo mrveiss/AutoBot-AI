@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.redis_utils import COMPARE_HOLDER_AND_DELETE_LUA
 from services import approval_execution
 from services import chat_session_owner_action as action
 from tests.helpers._audit_double import AuditDouble, unwritable_attempt
@@ -71,7 +72,7 @@ def _validator(cached=None, claim=None) -> SimpleNamespace:
     return SimpleNamespace(
         set_session_owner=claim or AsyncMock(return_value=cached is None or cached == "alice"),
         get_session_owner=AsyncMock(return_value=cached),
-        redis=SimpleNamespace(delete=AsyncMock(), srem=AsyncMock()),
+        redis=SimpleNamespace(eval=AsyncMock(return_value=1), delete=AsyncMock(), srem=AsyncMock()),
         _get_ownership_key=lambda session_id: f"key:{session_id}",
         _get_user_sessions_key=lambda user: f"sessions:{user}",
     )
@@ -170,7 +171,9 @@ async def test_a_failed_file_write_records_no_success() -> None:
         await action.execute_owner_assign(_approval(), session)
     assert audit.results == ["attempted", "failed"]  # an outcome that is not a success, linked to its attempt
     assert audit.events[1].metadata["attempt_id"] == audit.events[0].id
-    validator.redis.delete.assert_awaited_once_with("key:s1")  # the failed proposal leaves no claim
+    validator.redis.eval.assert_awaited_once_with(
+        COMPARE_HOLDER_AND_DELETE_LUA, 1, "key:s1", "alice"
+    )  # the failed proposal leaves no claim
     validator.redis.srem.assert_awaited_once_with("sessions:alice", "s1")
 
 
@@ -260,7 +263,7 @@ async def test_a_cancelled_assignment_releases_the_claim_it_took() -> None:
         pytest.raises(asyncio.CancelledError),
     ):
         await action.execute_owner_assign(_approval(), _session())
-    validator.redis.delete.assert_awaited_once_with("key:s1")
+    validator.redis.eval.assert_awaited_once_with(COMPARE_HOLDER_AND_DELETE_LUA, 1, "key:s1", "alice")
 
 
 async def test_a_cancelled_assignment_does_not_release_a_claim_it_did_not_take() -> None:
@@ -275,7 +278,7 @@ async def test_a_cancelled_assignment_does_not_release_a_claim_it_did_not_take()
         pytest.raises(asyncio.CancelledError),
     ):
         await action.execute_owner_assign(_approval(), _session())
-    validator.redis.delete.assert_not_awaited()
+    validator.redis.eval.assert_not_awaited()
 
 
 @pytest.mark.parametrize("written", [unwritable_attempt, OSError("no log")], ids=["refused", "raises"])
@@ -290,4 +293,4 @@ async def test_an_unwritable_attempt_writes_no_owner_and_drops_the_claim(written
     ):
         await action.execute_owner_assign(_approval(), _session())
     assert manager.written == []
-    validator.redis.delete.assert_awaited_once_with("key:s1")
+    validator.redis.eval.assert_awaited_once_with(COMPARE_HOLDER_AND_DELETE_LUA, 1, "key:s1", "alice")

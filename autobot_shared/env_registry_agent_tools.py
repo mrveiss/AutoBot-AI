@@ -240,6 +240,7 @@ register_env_var(
             "ports are set the browser worker starts no proxy of its own."
         ),
         component="backend",
+        range=(0, 65535),
     )
 )
 
@@ -253,6 +254,7 @@ register_env_var(
             "ports are set the browser worker starts no proxy of its own."
         ),
         component="backend",
+        range=(0, 65535),
     )
 )
 

@@ -147,7 +147,7 @@ backend/
 4. **Learning Notes**: Educational content and tutorials
 
 #### Worker Node System
-**Location**: `src/worker_node.py`
+**Location**: `autobot-backend/worker_node.py`
 
 **Capabilities**:
 - Background task execution with queue management
