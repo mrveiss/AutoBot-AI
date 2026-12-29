@@ -281,6 +281,8 @@ class IsolatedBridgeClient:
         resp = json.loads(raw.decode("utf-8"))
         if not isinstance(resp, dict) or resp.get("id") != req_id:
             raise _OutOfStep("bridge " + self._bridge + " answered another request")
+        if "result" not in resp and "error" not in resp:
+            raise _OutOfStep("bridge " + self._bridge + " answered with neither a result nor an error")
         return resp
 
     async def _drain_and_read(self) -> bytes:

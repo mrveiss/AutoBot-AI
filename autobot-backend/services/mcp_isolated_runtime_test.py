@@ -100,6 +100,15 @@ class TestIsolatedBridgeClient:
         assert "boom" in result["result"]
 
     @pytest.mark.asyncio
+    async def test_a_reply_with_neither_result_nor_error_is_no_success(self) -> None:
+        fake_proc = _make_fake_proc(b'{"jsonrpc": "2.0", "id": 1}\n')
+        client = IsolatedBridgeClient("filesystem_mcp", _make_policy())
+        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+            result = await client.call_tool("read_file", {})
+        assert result["success"] is False
+        assert result["may_have_run"] is True
+
+    @pytest.mark.asyncio
     async def test_worker_restart_on_crash(self) -> None:
         """If the worker exited, next call respawns it."""
         resp = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {}}) + "\n"

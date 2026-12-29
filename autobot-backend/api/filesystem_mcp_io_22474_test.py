@@ -4,7 +4,9 @@
 # Author: mrveiss
 """The filesystem bridge's writes replace a file in one step, and its batch read is bounded (#22474)."""
 
+import asyncio
 import os
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -85,5 +87,18 @@ async def test_a_file_that_grew_after_its_size_was_read_stays_within_the_batch(b
     with patch("api.filesystem_mcp_io.os.path.getsize", return_value=1):
         results, errors = await read_batch(batch, str, 4)
 
-    assert [item["path"] for item in results] == [batch[2]] and results[0]["size_bytes"] == 3
-    assert [item["path"] for item in errors] == batch[:2]
+    assert results == []  # the first used up what the batch may read
+    assert [item["path"] for item in errors] == batch
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_is_no_text_counts_towards_the_batch(batch) -> None:
+    await asyncio.to_thread(Path(batch[0]).write_bytes, b"\xff" * 6)
+
+    results, errors = await read_batch(batch, str, 10)
+
+    assert [item["path"] for item in results] == [batch[2]]
+    assert [item["error"] for item in errors] == [
+        "Not a UTF-8 text file",
+        "Not read: a batch is limited to 10 bytes in total",
+    ]
