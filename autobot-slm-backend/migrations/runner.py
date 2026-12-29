@@ -107,6 +107,11 @@ MIGRATIONS = [
     "add_pending_backend_copy_deletes_table",
     # Issue #23199: deleted keys whose possible main-backend copy must never be read again.
     "add_backend_copy_tombstones_table",
+    # Issue #22004: triggers that refuse a change to a chained audit_logs row, once the guard is recorded.
+    "add_audit_logs_guard",
+    # Issue #14654: the timestamps of add_role_permission_audit_log_timestamps once more, for an installation that
+    # recorded that one as applied while it still looked in the wrong database.
+    "repair_role_permission_audit_log_timestamps",
 ]
 
 

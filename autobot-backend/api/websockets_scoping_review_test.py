@@ -7,7 +7,7 @@ Per-user scoping on the legacy broadcast endpoint (review finding, #14814).
 
 Making delivery additive so several clients could receive events fixed the
 delivery bug but widened an existing leak: ``/ws`` has no channel scoping, so
-every connected client would have seen every ``PersistStrategy.NONE`` event —
+every connected client would have seen every ``PersistStrategy.BOTH`` event —
 including other users' sessions. Previously only the single most-recently
 connected client had that view; now it would have been all of them.
 

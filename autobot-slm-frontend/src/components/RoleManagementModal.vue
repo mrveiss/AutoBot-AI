@@ -387,6 +387,7 @@ function getStatusClass(status: string): string {
 .status {
   display: inline-block;
   padding: 2px var(--spacing-2);
+  border: var(--pill-b);
   border-radius: 3px;
   font-size: var(--text-xs);
 }

@@ -82,6 +82,7 @@ def world(tmp_path, monkeypatch) -> SimpleNamespace:
     trail = AuditDouble()  # the rows of the data storage route (#21988)
     monkeypatch.setattr("services.audit.audit.record_committed", trail.record)
     monkeypatch.setattr(conversation_delete_audit, "request_actor", AsyncMock(return_value="admin-1"))
+    monkeypatch.setattr(conversation_delete_audit, "_mark_attachments", AsyncMock(return_value=[]))  # tested apart
     return SimpleNamespace(
         verbatim=verbatim, questions=questions, manager=manager, chats=chats, tombstones=tombstones, trail=trail
     )

@@ -120,7 +120,8 @@ STORE_AUTHORITY: dict[str, Concept] = {
         ),
         rebuilt_by="FactsMixin.rebuild_fact_projections() replays knowledge_facts rows into the "
         "fact:* hashes and their indexes; the ChromaDB vectors are rebuilt by re-embedding "
-        "the row content (background_vectorization reconciles what is missing).",
+        "the row content (background_vectorization reconciles what is missing). The other direction, "
+        "adopt_legacy_facts() at every start, writes the row of a fact found only on Redis.",
         note="Redis with RDB snapshots was the only durable home a fact had, and #12733 lost 43 of "
         "them. The row is the fact; the hash is a read cache and the vector is an index. The "
         "content_hash:<h> dedup index (and the content_hash column) is derived from "

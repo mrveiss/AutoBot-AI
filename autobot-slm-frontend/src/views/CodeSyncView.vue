@@ -183,18 +183,18 @@ function stageI18nKey(name: string): string {
 
 function stageStatusClass(stageStatus: string): string {
   const map: Record<string, string> = {
-    pending: 'bg-autobot-bg-tertiary text-autobot-text-tertiary',
+    pending: 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg',
     running: 'bg-autobot-pill-info-bg text-autobot-text-primary',
     success: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg',
     failed: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
-    skipped: 'bg-autobot-bg-tertiary text-autobot-text-tertiary',
-    current: 'bg-autobot-success-bg text-autobot-success',
+    skipped: 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg',
+    current: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg',
     // #16640: SLM current, but a co-located component failed -- amber, not
     // the green `current`/`success` classes, so a scan of the stage row
     // reads "needs attention" rather than "done".
     partial: 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg',
   }
-  return ownValue(map, stageStatus, 'bg-autobot-bg-tertiary text-autobot-text-tertiary')
+  return ownValue(map, stageStatus, 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg')
 }
 
 // F2: returns an i18n key for the stage status text
@@ -628,7 +628,7 @@ function _handleResolveDriftTransientError(): boolean {
   return true
 }
 
-/** Job reached a terminal status ('completed'/'failed') — stop polling and report. */
+/** Job reached a terminal status (any but 'running'/'queued') — stop polling and report. */
 async function _handleResolveDriftTerminal(result: ComponentSyncJobStatus): Promise<void> {
   _stopResolveDriftPoll()
   isResolvingDrift.value = false
@@ -637,11 +637,11 @@ async function _handleResolveDriftTerminal(result: ComponentSyncJobStatus): Prom
     await handleCheckDrift()
     return
   }
-  // #13851: a refusal is not a failure — nothing ran and the host is untouched,
-  // whereas 'failed' means the run started and its outcome is unknown. It is
-  // also the one terminal state with a next step, so surfacing it as a plain
-  // error would leave the operator with no way forward inside the GUI, which is
-  // the only sanctioned updater.
+  // #24021: the code is synced, only a service did not answer. Before setError: the check clears the message.
+  if (result.status === 'not_confirmed') await handleCheckDrift()
+  // #13851: a refusal is not a failure — nothing ran and the host is untouched, whereas 'failed' means the
+  // run started and its outcome is unknown. It is also the one terminal state with a next step, so a plain
+  // error would leave the operator with no way forward inside the GUI, the only sanctioned updater.
   resolveDriftBlocked.value = result.status === RESOLVE_STATUS_BLOCKED
   blockedDeletions.value = resolveDriftBlocked.value ? result.post_steps || [] : []
   codeSync.setError(result.message || t('codeSyncView.driftResolveJobFailed'))
@@ -771,12 +771,12 @@ function trackFleetSyncJob(jobId: string | undefined): void {
 
 function fleetJobStatusClass(jobStatus: string): string {
   const map: Record<string, string> = {
-    pending: 'bg-autobot-bg-tertiary text-autobot-text-tertiary',
+    pending: 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg',
     running: 'bg-autobot-pill-info-bg text-autobot-text-primary',
     completed: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg',
     failed: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
   }
-  return ownValue(map, jobStatus, 'bg-autobot-bg-tertiary text-autobot-text-tertiary')
+  return ownValue(map, jobStatus, 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg')
 }
 
 function fleetJobStatusI18nKey(jobStatus: string): string {

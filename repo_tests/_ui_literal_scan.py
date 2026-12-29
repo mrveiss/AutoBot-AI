@@ -47,6 +47,7 @@ measuring nothing:
   around the gate;
 - a bound attribute (`:title`, `v-bind:title`, `@`, `v-on:`) -- its value is an
   expression, and the expression may well be a `$t(...)` call;
+- a script literal inside a `//` or `/* */` comment (#21038);
 - `<script>`, `<style>`, `<code>`, `<pre>`, `<svg>` and `<path>` contents
   (a file or directory name inside `<code>` is not translatable prose);
 - a string that is already an interpolation, a `$t(...)`/`t(...)` call, a URL, a
@@ -64,7 +65,7 @@ import re
 from html.parser import HTMLParser
 from typing import NamedTuple
 
-from tools.lint._comment_syntax import SCRIPT_ELEMENT, SCRIPT_ELEMENT_FLAGS, SCRIPT_OR_STYLE_ELEMENT
+from tools.lint._comment_syntax import SCRIPT_ELEMENT, SCRIPT_ELEMENT_FLAGS, SCRIPT_OR_STYLE_ELEMENT, code_text
 
 #: Attributes a user reads. `aria-*` included: a screen reader is a user.
 _VISIBLE_ATTRS = frozenset({"placeholder", "title", "alt", "aria-label", "aria-description", "label"})
@@ -119,7 +120,12 @@ _LABEL_TIME_LITERAL = re.compile(r"""(?<!\w)['"]?label['"]?\s*:\s*([`'"])(\d+(?:
 
 
 def _script_texts(source: str) -> list[str]:
-    """The text of every script-kind literal in a script body: the shared rule plus the label time unit."""
+    """The text of every script-kind literal in a script body: the shared rule plus the label time unit.
+
+    Comments are out first (#21038), by the shared stripper, which knows a string from a comment: a commented-out
+    `label: '1h'` is not shown to anyone, and `'https://...'` stays whole.
+    """
+    source = code_text(source, name="script.ts", strip_trailing=True)
     return [m.group(2) for m in _SCRIPT_LITERAL.finditer(source)] + [
         m.group(2) for m in _LABEL_TIME_LITERAL.finditer(source)
     ]

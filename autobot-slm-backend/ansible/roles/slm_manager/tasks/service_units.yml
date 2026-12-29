@@ -166,6 +166,18 @@
   ansible.builtin.import_tasks: trusted_proxies.yml
   tags: ['slm', 'backend', 'systemd', 'config']
 
+- name: "SLM | Keep the Redis address in use, or take the fleet's (#24030)"
+  ansible.builtin.include_tasks:
+    file: ../../../_shared/tasks/keep_redis_address.yml
+    apply:
+      tags: ['slm', 'backend', 'systemd']
+  vars:
+    redis_address_for: SLM
+    redis_address_var: slm_manager_redis_host
+    redis_address_files:
+      - "/etc/systemd/system/{{ slm_backend_service }}.service"
+  tags: ['slm', 'backend', 'systemd']
+
 - name: "SLM | Deploy backend systemd service"
   ansible.builtin.template:
     src: autobot-slm-backend.service.j2
@@ -175,6 +187,7 @@
   notify:
     - reload systemd
     - restart slm backend
+  when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
   tags: ['slm', 'backend', 'systemd']
 
 - name: "SLM | Enable backend service"
@@ -223,6 +236,9 @@
 # path, which is the path the defect was reported on.
 - name: "SLM | Bind the local self-update admin socket (#15823)"
   ansible.builtin.include_tasks: bind_self_update_socket.yml
+  args:
+    apply:
+      tags: [slm, backend, systemd]
   # NO `become` here. Ansible rejects it outright on a TaskInclude —
   # "'become' is not a valid attribute for a TaskInclude" — which aborted the
   # whole self-update play at parse time and broke code-sync on the live host.

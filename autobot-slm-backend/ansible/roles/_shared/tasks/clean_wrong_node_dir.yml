@@ -17,10 +17,13 @@
 #
 # #14856: this task used to read the fact with `default=false`, so an
 # **undefined** fact took the delete branch. Undefined is a realistic state, not
-# a hypothetical: `services/deployment.py` runs playbooks with a bare
-# `-i "<host>,"` inventory, which gives ansible no sibling group_vars to
-# discover, so these facts exist on that path only when a playbook loads them
-# explicitly (the hazard #14289 already guards for `chromadb_service_owner`).
+# a hypothetical: a playbook run with a bare `-i "<host>,"` inventory has no
+# sibling group_vars to discover, so these facts exist there only when the
+# playbook loads them explicitly.
+#
+# #24073: a fact can also be false only because nothing is known about the host.
+# services/deploy_inventory.py states that with `host_roles_known: false`, and
+# the token is then empty, like that of an undefined fact.
 #
 # This file now decides only ONE thing: does this directory belong on this node?
 # Whether removing it is *safe* is decided in remove_component_dir.yml, which
@@ -54,7 +57,9 @@
     _wrong_node_gate:
       # `default=''` (not `false`): an undefined fact becomes an unrecognised
       # token, and unrecognised is handled as "unknown" below — never as "false".
-      token: "{{ lookup('vars', role_check_fact, default='') | string | trim | lower }}"
+      token: >-
+        {{ (lookup('vars', role_check_fact, default='') if (host_roles_known | default(true) | bool) else '')
+           | string | trim | lower }}
     # Deletion is gated on membership of an explicit ALLOWLIST of false-ish
     # spellings, not on `not (x | bool)`. `| bool` maps everything it does not
     # recognise — '', 'None', a half-rendered Jinja expression, a typo — onto
@@ -77,12 +82,16 @@
       on this host, which does not say whether {{ dir_name }} belongs here.
       Leaving it in place. An undefined fact usually means the play was run
       without the role-active facts — an inventory directory with group_vars, or
-      an explicit vars_files load (#14289).
+      an explicit vars_files load (#14289) — or that no role of this host is
+      known yet (#24073).
   when: _wrong_node_gate.token not in (_wrong_node_false_tokens + _wrong_node_true_tokens)
   tags: ['clean']
 
 - name: "{{ caller_role }} | Clean: wrong-node {{ dir_name }} dir"
   ansible.builtin.include_tasks: ../../_shared/tasks/remove_component_dir.yml
+  args:
+    apply:
+      tags: [clean]
   # Explicitly, recognisably false — nothing else. An undefined, empty or
   # unparseable fact is "unknown", never "inactive", and unknown keeps the
   # directory. That distinction is the whole point of #14856.

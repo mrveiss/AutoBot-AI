@@ -32,6 +32,7 @@ from llc.services.handoff import HandoffService
 # Constants (not uuid4) because they feed parametrize ids: every xdist worker must collect identical ids.
 _USER = "5799065e-4061-4af8-bee7-64e65f1a2b91"
 _NEW_USER = str(uuid.uuid4())
+_COMPANY = str(uuid.uuid4())
 _AGENT = "b3c1e7a2-9d4f-4c68-a1f5-2e8d6b0c7a43"
 _OTHER_AGENT = str(uuid.uuid4())
 _ORG = uuid.uuid4()
@@ -151,6 +152,7 @@ async def _release(redis, fence: str):
     item_id = str(uuid.uuid4())
     item = MagicMock(
         id=uuid.UUID(item_id),
+        company_id=_COMPANY,
         assignee_agent_id=uuid.UUID(_AGENT),
         assignee_user_id=None,
         checkout_run_id="run-1",
@@ -160,7 +162,7 @@ async def _release(redis, fence: str):
     deferred: list = []
     service = wis.WorkItemService(activity_log=MagicMock(record=AsyncMock()))
     with patch.object(own_task, "defer_until_commit", new=lambda _s, cb, _d, **_k: deferred.append(cb)):
-        await service.release(_unclaim_session(item), item_id, _AGENT)
+        await service.release(_unclaim_session(item), item_id, _AGENT, company_id=_COMPANY)
     assert item.checkout_run_id is None
     assert await redis.get(_key(item_id)) == fence  # nothing is dropped before the commit
     with patch.object(own_task, "get_async_redis_client", new=AsyncMock(return_value=redis)):
@@ -209,7 +211,7 @@ async def test_a_refused_checkout_keeps_a_fence_a_new_holder_took_while_it_ran(r
     """The checkout took the fence, its TTL lapsed and a person took the key before the refusal dropped it."""
     item_id = str(uuid.uuid4())
     item = MagicMock(
-        id=uuid.UUID(item_id), checkout_run_id=None, assignee_agent_id=None,
+        id=uuid.UUID(item_id), company_id=_COMPANY, checkout_run_id=None, assignee_agent_id=None,
         assignee_user_id=uuid.UUID(_USER), checkout_locked_at=datetime.now(timezone.utc),
     )  # fmt: skip
 
@@ -220,7 +222,7 @@ async def test_a_refused_checkout_keeps_a_fence_a_new_holder_took_while_it_ran(r
     service = wis.WorkItemService(activity_log=MagicMock(record=AsyncMock()))
     with patch.object(wis, "get_async_redis_client", new=AsyncMock(return_value=redis)):
         with pytest.raises(wis.CheckoutConflict):
-            await service.checkout(MagicMock(execute=execute), item_id, _AGENT, run_id="run-1")
+            await service.checkout(MagicMock(execute=execute), item_id, _AGENT, run_id="run-1", company_id=_COMPANY)
     assert await redis.get(_key(item_id)) == f"user:{_NEW_USER}"
 
 
@@ -276,6 +278,15 @@ async def test_human_to_agent_drops_the_humans_fence_in_both_accepted_forms(redi
         item_id = str(uuid.uuid4())
         await redis.set(_key(item_id), value)
         await _release_human_fence(redis, item_id)
+        assert await redis.get(_key(item_id)) is None
+
+
+async def test_a_persons_release_drops_their_fence_in_any_generation(redis):
+    """A person's release does not know a generation, so it goes by holder (``delete_if_holder``, #21644)."""
+    for release in (_unclaim, _release_human_fence):
+        item_id = str(uuid.uuid4())
+        await redis.set(_key(item_id), f"user:{_USER}#run-1")
+        await release(redis, item_id)
         assert await redis.get(_key(item_id)) is None
 
 

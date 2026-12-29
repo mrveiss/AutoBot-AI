@@ -22,22 +22,29 @@ export const FIX_HINT =
 //: (`--text-color-autobot-success` in both themes).
 const UTILITY = /(?<![\w-])text-autobot-(?:success|warning|info)-[a-z]+(?![\w-])/g;
 //: The same through Tailwind's arbitrary values: `text-(--color-success)`, `text-[var(--color-info-dark)]`.
-const ARBITRARY = /(?<![\w-])text-(?:\(|\[(?:color:)?var\()--(?:(?:aui-)?color-(?:success|warning|info)(?!-(?:text|contrast)\b)(?:-[a-z]+)*|(?:success|warning|info)-color)\)/g;
+const ARBITRARY = /(?<![\w-])text-(?:\(|\[(?:color:)?var\()--(?:(?:aui-)?color-(?:success|warning|info)(?!-(?:text|contrast)\b)(?:-[a-z]+)*|(?:success|warning|info)-color)[,)]/g;
 //: `color: var(--color-success)`, its shades, its older name `--success-color` and the kit's name, also in a
 //: style binding; not `background-color:` or `border-color:`, and not `-text` (the readable colour) and
 //: `-contrast` (the text on a fill).
 const DECLARATION =
   /(?<![\w-])(?<!text-\[)color['"]?\s*:\s*['"]?var\(\s*--(?:(?:aui-)?color-(?:success|warning|info)(?!-(?:text|contrast)\b)(?:-[a-z]+)*|(?:success|warning|info)-color)\s*[,)]/g;
 const LINE_WAIVER = /canonical:\s*ignore\s+ds-status-colour-text\b/;
-const COMMENT_LINE = /^\s*(?:\*|\/\/|\/\*|<!--)/;
+const COMMENT = /(?<=^|[\s;{}(,>])\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/g;
+const COMMENT_LINE = /^\s*\/\//;
 const NOT_SHIPPED = /\.(?:test|spec)\.m?[jt]s$|\/__tests__\//;
 
-/** Every use of a status colour as a text colour in `text`. */
+/** Every use of a status colour as a text colour in `text`, also one that goes over more than one line. */
 export function findHits(text) {
-  return text.split(/\r?\n/).flatMap((line, idx) => {
-    if (COMMENT_LINE.test(line) || LINE_WAIVER.test(line)) return [];
-    return [UTILITY, ARBITRARY, DECLARATION].flatMap((use) => [...line.matchAll(use)]).map((m) => ({ idx, col: m.index, line }));
-  });
+  const lines = text.split("\n");
+  const code = text.replace(COMMENT, (m) => m.replace(/[^\n]/g, " "));
+  return [UTILITY, ARBITRARY, DECLARATION]
+    .flatMap((use) => [...code.matchAll(use)])
+    .map((m) => {
+      const before = code.slice(0, m.index).split("\n");
+      return { idx: before.length - 1, col: before.at(-1).length, line: lines[before.length - 1] };
+    })
+    .filter(({ line }) => !COMMENT_LINE.test(line) && !LINE_WAIVER.test(line))
+    .sort((a, b) => a.idx - b.idx || a.col - b.col);
 }
 
 export async function check(filePath) {

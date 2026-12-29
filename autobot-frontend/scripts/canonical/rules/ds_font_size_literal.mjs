@@ -143,7 +143,6 @@ const WAIVED_FILES = new Map([
   ["autobot-slm-frontend/src/components/common/CodeSyncBadge.vue", { count: 1, pr: "#19907" }],
   ["autobot-slm-frontend/src/components/common/Sidebar.vue", { count: 1, pr: "#19907" }],
   ["autobot-slm-frontend/src/components/fleet/DecommissionModal.vue", { count: 4, pr: "#19907" }],
-  ["autobot-slm-frontend/src/components/monitoring/GrafanaDashboard.vue", { count: 2, pr: "#19907" }],
   ["autobot-slm-frontend/src/views/AgentsView.vue", { count: 5, pr: "#19907" }],
   ["autobot-slm-frontend/src/views/SetupWizardView.vue", { count: 17, pr: "#19907" }],
   ["autobot-slm-frontend/src/views/UpdatesView.vue", { count: 1, pr: "#19907" }],

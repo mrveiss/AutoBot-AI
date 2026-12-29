@@ -29,7 +29,7 @@ rewrites a row. `downgrade()` removes only the row this migration created (assig
 from typing import List
 
 from autobot_shared.logging_manager import get_logger
-from migrations.utils import get_connection, table_exists
+from migrations.utils import defer, get_connection, table_exists
 
 logger = get_logger(__name__)
 
@@ -113,7 +113,8 @@ def migrate(db_url: str) -> None:
     try:
         cursor = conn.cursor()
         if not (table_exists(cursor, "nodes") and table_exists(cursor, "node_roles")):
-            logger.info("assign_vnc_role_to_desktop_node: no nodes/node_roles table, nothing to assign")
+            defer("nodes, node_roles")  # not done: the runner tries it again (#14654)
+            logger.info("assign_vnc_role_to_desktop_node: no nodes/node_roles table yet, nothing assigned")
             return
         holder = _vnc_holders(cursor)
         if holder:

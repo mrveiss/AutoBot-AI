@@ -15,141 +15,25 @@ Covers:
 - decode_token_async accepts a valid token when both checks succeed (control)
 """
 
-import importlib.util
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import fastapi
 import pytest
 
-# ---------------------------------------------------------------------------
-# Path setup
-# ---------------------------------------------------------------------------
-_BACKEND = Path(__file__).parent.parent.parent
-_ROOT = _BACKEND.parent
-sys.path.insert(0, str(_BACKEND))
-sys.path.insert(0, str(_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
+from _real_auth_import import load_real_auth  # noqa: E402
 
-# ---------------------------------------------------------------------------
-# Pre-populate sys.modules stubs BEFORE loading the real service modules via
-# spec_from_file_location so their top-level imports resolve cleanly.
-#
-# #13084: snapshot sys.modules (and the ``services`` module's own
-# ``token_denylist`` attribute) BEFORE the stub-heavy bootstrap so everything
-# can be rolled back afterward. Previously ``sys.modules["config"] = MagicMock()``
-# and the stub loop below ran unconditionally with no restore — in a
-# whole-backend sweep this silently shadowed the REAL ``config`` module for
-# every test collected afterward in the same session, including
-# ``autobot-backend/utils/thread_safety_test.py::test_concurrent_config_saves``,
-# whose own config-file redirect then resolved against this throwaway stub
-# instead of the real ``ConfigService`` singleton and wrote unpatched to the
-# developer's real ``config/config.yaml`` (#13083, the severity bar for this
-# issue).
-# ---------------------------------------------------------------------------
-# #16387: import the REAL fastapi (+ fastapi.security) before the snapshot
-# below, so the stub loop's `if _mod_name not in sys.modules` guard for those
-# two names is already satisfied and never replaces them with a MagicMock.
-# Unlike api/auth.py (test_auth_logout.py's target), services/auth.py has no
-# decorated routes or response models, so there is no FastAPIError risk from
-# using the real package here -- and the fail-closed tests below need a real,
-# raise-able ``HTTPException`` from ``decode_token_async``, not a MagicMock
-# call that would raise TypeError instead of the intended 401.
-import fastapi  # noqa: E402,F401
-import fastapi.security  # noqa: E402,F401
-
+from autobot_shared.auth.jwt_core import decode_jwt_or_none  # noqa: E402
 from testkit.fake_async_session import FakeAsyncSession, FakeResult  # noqa: E402
 
-_PRE_BOOTSTRAP_MODULES = dict(sys.modules)
-_PRE_BOOTSTRAP_SERVICES_HAD_DENYLIST = "services" in sys.modules and hasattr(sys.modules["services"], "token_denylist")
-
 _SECRET_KEY = "test-secret-key-for-jti-tests-32chars"
-_EXPIRE_MINUTES = 30
 
-# config.settings stub — ensure a real MagicMock is in place with the test key
-_cfg_mod = MagicMock()
-_cfg_mod.settings = MagicMock()
-_cfg_mod.settings.secret_key = _SECRET_KEY
-_cfg_mod.settings.access_token_expire_minutes = _EXPIRE_MINUTES
-sys.modules["config"] = _cfg_mod
-
-_settings = _cfg_mod.settings
-
-for _mod_name in [
-    "models.schemas",
-    "user_management",
-    "user_management.models",
-    "user_management.models.user",
-    "user_management.services",
-    "services.jwks_verifier",
-    "fastapi",
-    "fastapi.security",
-]:
-    if _mod_name not in sys.modules:
-        sys.modules[_mod_name] = MagicMock()
-
-# autobot_shared.auth — real modules (on path)
-from autobot_shared.auth.jwt_core import decode_jwt_or_none  # noqa: E402
-
-# sqlalchemy stubs (auth.py imports select + AsyncSession)
-for _sa in ["sqlalchemy", "sqlalchemy.ext", "sqlalchemy.ext.asyncio", "sqlalchemy.orm"]:
-    if _sa not in sys.modules:
-        sys.modules[_sa] = MagicMock()
-
-# ---------------------------------------------------------------------------
-# Load services/token_denylist.py directly via spec
-# ---------------------------------------------------------------------------
-_DENYLIST_PY = _BACKEND / "services" / "token_denylist.py"
-_dl_spec = importlib.util.spec_from_file_location("_token_denylist_under_test", _DENYLIST_PY)
-_dl_mod = importlib.util.module_from_spec(_dl_spec)  # type: ignore[arg-type]
-_dl_spec.loader.exec_module(_dl_mod)  # type: ignore[union-attr]
-
-revoke_jti = _dl_mod.revoke_jti
-is_jti_revoked = _dl_mod.is_jti_revoked
-
-# Register the real token_denylist module under both canonical names so that
-# `from services.token_denylist import ...` inside auth.py resolves correctly
-# when auth.py is exec'd below (the root conftest stubs 'services' as a
-# MagicMock package; we overwrite the sub-module slot here).
-sys.modules["services.token_denylist"] = _dl_mod  # type: ignore[assignment]
-setattr(sys.modules["services"], "token_denylist", _dl_mod)
-
-# ---------------------------------------------------------------------------
-# Load services/auth.py directly via spec so jti enforcement is real code
-# ---------------------------------------------------------------------------
-_AUTH_PY = _BACKEND / "services" / "auth.py"
-_auth_spec = importlib.util.spec_from_file_location("_auth_under_test", _AUTH_PY)
-_auth_mod = importlib.util.module_from_spec(_auth_spec)  # type: ignore[arg-type]
-_auth_spec.loader.exec_module(_auth_mod)  # type: ignore[union-attr]
-
+# services/auth.py for real, with the real fastapi: the fail-closed tests below need a raise-able
+# ``HTTPException`` from ``decode_token_async`` (#16387).
+_auth_mod = load_real_auth(_SECRET_KEY)
 AuthService = _auth_mod.AuthService
-
-# ---------------------------------------------------------------------------
-# #13084: restore the pre-bootstrap sys.modules state (see snapshot above).
-# Tests only use the module/attribute references captured above (_dl_mod,
-# _auth_mod, revoke_jti, is_jti_revoked, AuthService), so none
-# of the forced stubs — including ``config`` — may outlive this module's
-# import.
-# ---------------------------------------------------------------------------
-for _k in list(sys.modules):
-    if _k not in _PRE_BOOTSTRAP_MODULES:
-        del sys.modules[_k]
-    elif sys.modules[_k] is not _PRE_BOOTSTRAP_MODULES[_k]:
-        sys.modules[_k] = _PRE_BOOTSTRAP_MODULES[_k]
-del _PRE_BOOTSTRAP_MODULES
-
-if not _PRE_BOOTSTRAP_SERVICES_HAD_DENYLIST and "services" in sys.modules:
-    if hasattr(sys.modules["services"], "token_denylist"):
-        delattr(sys.modules["services"], "token_denylist")
-
-
-# ---------------------------------------------------------------------------
-# token_denylist: revoke_jti
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# token_denylist: is_jti_revoked
-# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------

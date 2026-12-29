@@ -62,8 +62,7 @@ async def list_comments(
     ctx: TenantContext = Depends(require_org_context),
 ) -> Dict[str, Any]:
     """List a work item's comments, oldest first, in the caller's tenant."""
-    existing = await _service().get(session, work_item_id)
-    if existing is None or str(existing.company_id) != str(ctx.org_id):
+    if await _service().get(session, work_item_id, company_id=str(ctx.org_id)) is None:
         raise HTTPException(status_code=404, detail="Work item not found")
     stmt = (
         select(LLCWorkItemComment)

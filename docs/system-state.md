@@ -2,7 +2,7 @@
 
 # AutoBot System State & Updates
 
-> **Correction (2026-08-30, #15206):** this document names `unified_config` / `unified_config_manager` / `UnifiedConfigManager` as current or pending. That name is a **deprecated alias** (`autobot-backend/config/__init__.py:148-157`) or, for the module path specifically, never existed. The canonical configuration entry point is `autobot_shared/ssot_config.py` (infrastructure/SSOT) plus `config_manager` / `get_config_manager()` from `config.manager` (`autobot-backend/config/manager.py:51`) for everything else. See `docs/developer/SSOT_CONFIG_GUIDE.md`. Historical content below is otherwise unchanged.
+> **Correction (2026-08-30, #15206):** the names this document uses for the configuration manager and its module are gone from the code (#21526), and the module path never existed. Use `autobot_shared/ssot_config.py` for infrastructure settings and `config_manager` / `get_config_manager()` from `config.manager` for everything else. See `docs/developer/SSOT_CONFIG_GUIDE.md`. Historical content below is otherwise unchanged.
 
 
 This document tracks all system fixes, improvements, and status updates for the AutoBot platform.
@@ -649,12 +649,12 @@ async def search(self, query: str, top_k: int = 10) -> List[Dict[str, Any]]:
 
 **Status:** ✅ Complete (2025-10-23)
 
-**1. Missing UnifiedConfigManager Method**
+**1. Missing Method on the Configuration Manager**
 
 **Problem:**
 - Multiple files calling non-existent `get_distributed_services_config()` method
 - Errors in: `backend/services/ai_stack_client.py`, `autobot-backend/api/services.py`
-- Warning: `'UnifiedConfigManager' object has no attribute 'get_distributed_services_config'`
+- Warning: the configuration manager has no attribute `get_distributed_services_config`
 
 **Fix Applied:** `src/unified_config_manager.py` (Lines 652-677)
 ```python
@@ -1834,7 +1834,7 @@ curl -X POST https://localhost:8443/api/knowledge_base/rebuild
 #### SSH Key Configuration:
 - **SSH Private Key**: `~/.ssh/autobot_key` (4096-bit RSA)
 - **SSH Public Key**: `~/.ssh/autobot_key.pub`
-- **All 5 VMs configured**: frontend(21), npu-worker(22), redis(23), ai-stack(24), browser(25)
+- **Configured on every node**, whatever roles it carries
 
 #### Setup SSH Keys (One-time):
 ```bash

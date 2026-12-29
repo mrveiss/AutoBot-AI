@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BaseAlert, DEFAULT_SSH_PORT } from '@autobot/ui'
+import { BaseAlert } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
@@ -122,8 +122,9 @@ async function runNetworkTest(): Promise<void> {
       timeout: REMOTE_EXEC_TIMEOUT_MS,
       body: {
         ip_address: selectedNodeDetails.value?.ip_address,
-        ssh_user: selectedNodeDetails.value?.ssh_user || 'autobot',
-        ssh_port: selectedNodeDetails.value?.ssh_port || DEFAULT_SSH_PORT,
+        // Left out when the node has none, so the backend's configured default applies (#23436).
+        ssh_user: selectedNodeDetails.value?.ssh_user || undefined,
+        ssh_port: selectedNodeDetails.value?.ssh_port || undefined,
         auth_method: selectedNodeDetails.value?.auth_method || 'key',
       },
     })

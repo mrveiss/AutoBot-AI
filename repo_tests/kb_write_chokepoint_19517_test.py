@@ -40,7 +40,15 @@ REPO = repo_root()
 
 WRITE_APIS = frozenset({"store_fact", "add_document", "add_file", "add_content", "_add_document_internal"})
 INGEST_HELPERS = frozenset(
-    {"ingest_in_kb", "ingest_document", "ingest_markdown", "ingest_watched_file", "add_document_as"}
+    {
+        "ingest_in_kb",
+        "ingest_whole_in_kb",
+        "ingest_upload",
+        "ingest_document",
+        "ingest_markdown",
+        "ingest_watched_file",
+        "add_document_as",
+    }
 )
 #: The persistence steps ``store_fact`` runs after the guard; reached from anywhere else they skip it.
 LOW_LEVEL_WRITES = frozenset({"persist_fact", "_store_and_vectorize_fact", "_project_fact_to_redis"})
@@ -79,7 +87,6 @@ WRITE_PATHS: dict[str, tuple[str, str]] = {
     _B + "api/knowledge_maintenance.py": (ROUTE_ADMIN, "man-page vectorization: metadata built by code"),
     _B + "api/knowledge_population.py": (ROUTE_ADMIN, "population routes: metadata built by code"),
     _B + "api/knowledge_ai_stack_extraction.py": (ROUTE_BUILT, "extraction route"),
-    _B + "api/transcripts.py": (ROUTE_BUILT, "transcript push: owner stamped from the verified caller"),
     _B + "api/workflow.py": (SYSTEM, "workflow step result: metadata built by code"),
     _B + "api/chat_knowledge_manager.py": (ROUTE_ADMIN, "guarded at site with drop_ownership_unless_admin"),
     _B + "conversation_file_manager.py": (ROUTE_BUILT, "conversation uploads"),

@@ -21,9 +21,9 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
     "load-module-one-home-22192": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
-        "Every tracked .py file (#22192), swept for an undocumented _load_module copy; the population is the "
-        "whole class, so there is no larger file class to take a share of, and every PR adds Python files, "
-        "which an exact floor would fail.",
+        "Tracked Python only (#22192), a subset of all tracked files; the non-Python share grows at its own rate, "
+        "so a share of all tracked files would sink with nothing wrong. Every PR adds Python files, which an "
+        "exact floor would fail.",
     ),
     "sqlite-pragmas-one-home-23400": (
         ABSOLUTE,

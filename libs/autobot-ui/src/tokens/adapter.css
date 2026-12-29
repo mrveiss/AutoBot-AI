@@ -75,6 +75,9 @@
   --aui-radius-lg: var(--radius-lg);
   --aui-radius-full: var(--radius-full);
 
+  /* ---- Status pill (BaseBadge) --------------------------------------- */
+  --aui-pill-border: var(--pill-b);
+
   /* ---- Elevation ----------------------------------------------------- */
   --aui-shadow-sm: var(--shadow-sm);
   --aui-shadow-md: var(--shadow-md);

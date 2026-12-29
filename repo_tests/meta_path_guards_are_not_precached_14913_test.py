@@ -29,14 +29,13 @@ from __future__ import annotations
 
 import ast
 import re
-import subprocess
 from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import tracked_paths_if_any
 
 REPO_ROOT = repo_root()
 _SKIP_PARTS = {"node_modules", ".worktrees", "__pycache__", "venv", ".venv"}
@@ -48,10 +47,7 @@ _CACHES_DEFAULT = re.compile(r"""sys\.modules\.setdefault\(\s*["']([\w.]+)["']""
 
 
 def _tracked(pattern: str) -> List[Path]:
-    out = subprocess.run(
-        ["git", "ls-files", pattern], cwd=REPO_ROOT, capture_output=True, text=True, check=True, env=scrubbed_git_env()
-    ).stdout.split()
-    return [REPO_ROOT / p for p in out if not _SKIP_PARTS & set(Path(p).parts)]
+    return [REPO_ROOT / p for p in tracked_paths_if_any(REPO_ROOT, pattern) if not _SKIP_PARTS & set(Path(p).parts)]
 
 
 def _meta_path_guards() -> List[Path]:

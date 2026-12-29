@@ -27,11 +27,13 @@ from __future__ import annotations
 import ast
 import functools
 import re
+from collections.abc import Iterator
 
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.ast_own_scope import enclosing_parts, scope_nodes
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -77,30 +79,57 @@ def _ctor_name(call: ast.Call) -> str | None:
     return func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
 
 
-def _bound_names(tree: ast.AST, ctor: str) -> frozenset[str]:
-    """Names assigned from a ``<ctor>(...)`` call in this module (``r = APIRouter()``)."""
-    names: set[str] = set()
-    for node in ast.walk(tree):
+_DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def _bound(scope: ast.AST) -> dict[str, set[str]]:
+    """Constructor -> the names that *scope*, a module or a function, assigns from it (``r = APIRouter()``)."""
+    names: dict[str, set[str]] = {"APIRouter": set(), "FastAPI": set()}
+    for node in scope_nodes(scope, enter=(ast.ClassDef,)):
         value = getattr(node, "value", None)
         if not (isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(value, ast.Call)):
             continue
-        if _ctor_name(value) != ctor:
-            continue
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        names.update(t.id for t in targets if isinstance(t, ast.Name))
-    names.update(_annotated_params(tree, ctor))
-    return frozenset(names)
+        names.get(_ctor_name(value), set()).update(t.id for t in targets if isinstance(t, ast.Name))
+    return names
 
 
-def _annotated_params(tree: ast.AST, ctor: str) -> set[str]:
-    """Parameters annotated ``<ctor>`` (``def mount(app: FastAPI)``): the same object, handed in (#23533)."""
-    return {
-        a.arg
-        for fn in ast.walk(tree)
-        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
-        for a in [*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs]
-        if (_str_const(a.annotation) or getattr(a.annotation, "id", getattr(a.annotation, "attr", None))) == ctor
+def _inside(node: ast.FunctionDef | ast.AsyncFunctionDef, outer: dict[str, set[str]]) -> dict[str, set[str]]:
+    """The names of *outer* as they stand inside *node*: its parameters and what it builds itself hide an outer name.
+
+    A parameter annotated with a constructor counts as one: ``def mount(app: FastAPI)`` hands the app in (#23533).
+    """
+    params = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
+    kinds = {
+        a.arg: _str_const(a.annotation) or getattr(a.annotation, "id", getattr(a.annotation, "attr", None))
+        for a in params
     }
+    built = _bound(node)
+    hidden = kinds.keys() | set().union(*built.values())
+    return {
+        ctor: (names - hidden) | built[ctor] | {name for name, kind in kinds.items() if kind == ctor}
+        for ctor, names in outer.items()
+    }
+
+
+# scope-walk: enters every function too, and hands each call the names as they stand at its place
+def _calls_with_names(tree: ast.AST) -> Iterator[tuple[ast.Call, set[str], set[str]]]:
+    """Every call with the names that are a router and the names that are the app where it stands.
+
+    A parameter or a local name counts inside its own function only, so an ``app`` that is the FastAPI app in one
+    function says nothing about an ``app`` in another one (#23578). A def's decorators and defaults stand outside it.
+    """
+    stack = [(tree, _bound(tree))]
+    while stack:
+        node, names = stack.pop()
+        if isinstance(node, ast.Call):
+            yield node, names["APIRouter"], names["FastAPI"]
+        if isinstance(node, _DEFS):
+            within = _inside(node, names)
+            stack.extend((part, names) for part in enclosing_parts(node))
+            stack.extend((statement, within) for statement in node.body)
+        else:
+            stack.extend((child, names) for child in ast.iter_child_nodes(node))
 
 
 def _decorator_calls(tree: ast.AST) -> frozenset[int]:
@@ -114,7 +143,7 @@ def _decorator_calls(tree: ast.AST) -> frozenset[int]:
     )
 
 
-def _is_route_call(call: ast.Call, routers: frozenset[str], apps: frozenset[str], decorators: frozenset[int]) -> bool:
+def _is_route_call(call: ast.Call, routers: set[str], apps: set[str], decorators: frozenset[int]) -> bool:
     """A route declaration on a router: a ``*router`` name, a name bound from ``APIRouter(...)``,
     or -- conservatively -- any receiver not bound from ``FastAPI(...)`` when it is a decorator.
     An app-level ``@app.get("/api/x")`` is a root route and is never doubled."""
@@ -149,12 +178,9 @@ def _is_router_include(call: ast.Call, apps: set[str]) -> bool:
 def doubled_paths(source: str) -> list[str]:
     """Every route path and ``APIRouter(prefix=...)`` in `source` that starts with ``/api``."""
     tree = parse_cache.parse(source)
-    routers, apps = _bound_names(tree, "APIRouter"), _bound_names(tree, "FastAPI")
     decorators = _decorator_calls(tree)
     found: list[str] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
+    for node, routers, apps in _calls_with_names(tree):
         if _is_route_call(node, routers, apps, decorators):
             path = _declared_path(node)
         elif _is_router_ctor(node) or _is_router_include(node, apps):
@@ -183,6 +209,30 @@ _PLANTED = (
     ('@router.get("/api/cache/stats")\nasync def f(): ...\n', ["/api/cache/stats"]),
     # Contrast: an unannotated parameter is not known to be the app.
     ('def mount(app):\n    app.include_router(sub, prefix="/api")\n', ["/api"]),
+    # An annotation in one function says nothing about the same name in another (#23578).
+    (
+        'def a(app: FastAPI): ...\ndef mount(app):\n    app.include_router(sub, prefix="/api")\n',
+        ["/api"],
+    ),
+    # Nor does an app that another function builds, or the module when the function builds a router of that name.
+    (
+        "def first():\n    app = FastAPI()\n\n"
+        'def second():\n    app = APIRouter()\n    @app.get("/api/x")\n    def f(): ...\n',
+        ["/api/x"],
+    ),
+    (
+        'app = FastAPI()\n\ndef second():\n    app = APIRouter()\n    @app.get("/api/x")\n    def f(): ...\n',
+        ["/api/x"],
+    ),
+    # A parameter of the handler itself does not hide the router its decorator names.
+    ('r = APIRouter()\n@r.get("/api/x")\ndef f(r): ...\n', ["/api/x"]),
+    # Nor does it hide the one a default is computed from.
+    ('r = APIRouter()\ndef mount(r=r.add_api_route("/api/x", f)): ...\n', ["/api/x"]),
+    # Nor does one of an outer function, when the inner one has a parameter of that name.
+    (
+        'def a(app: FastAPI):\n    def mount(app: APIRouter):\n        app.include_router(sub, prefix="/api")\n',
+        ["/api"],
+    ),
     (
         '@router.post("/api/knowledge/facts/{fact_id}/share")\nasync def f(): ...\n',
         ["/api/knowledge/facts/{fact_id}/share"],
@@ -211,6 +261,11 @@ _CLEAN = (
     # FastAPI(...) is the app itself: ``/api/health`` there is a root route, not a doubled one.
     'app = FastAPI()\n@app.get("/api/health")\nasync def f(): ...\n',
     'import fastapi\nsrv = fastapi.FastAPI()\n@srv.get("/api/health")\nasync def f(): ...\n',
+    # The app a default is computed from, although the parameter is a router.
+    'app = FastAPI()\ndef mount(app: APIRouter = app.include_router(sub, prefix="/api")): ...\n',
+    # The app of the function around it, and the function's own app over a router of that name.
+    'def make():\n    app = FastAPI()\n    def add():\n        app.include_router(sub, prefix="/api")\n',
+    'app = APIRouter()\n\ndef make():\n    app = FastAPI()\n    @app.get("/api/health")\n    def f(): ...\n',
     # Not a decorator and not a known router: a call, not a declaration.
     'resp = session.get("/api/health")\n',
     'add_deprecated_redirects(router, {("GET", "/api/cache/stats"): "/cache/stats"})\n',

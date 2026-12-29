@@ -29,10 +29,9 @@ _REAL_LOAD_KEYS = (
 
 def _real_module(name: str, filename: str):
     """The real ``services.npu_pipeline`` module *name*: the one already loaded, else loaded from *filename*."""
-    # Probe __dict__ rather than using hasattr: the root conftest's package
-    # stubs define a module-level __getattr__ that answers EVERY attribute
-    # with a MagicMock, so hasattr(stub, "__file__") is always True and the
-    # stub would be handed back instead of the real module.
+    # Probe __dict__ rather than using hasattr: a stub with a module-level
+    # __getattr__ of its own can answer __file__ with a MagicMock and would
+    # then be handed back instead of the real module.
     existing = sys.modules.get(name)
     if existing is not None and existing.__dict__.get("__file__"):
         return existing

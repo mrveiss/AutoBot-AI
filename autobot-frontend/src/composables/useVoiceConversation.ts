@@ -6,8 +6,10 @@
  *
  * useVoiceConversation.ts - Voice conversation state machine (#1029, #1030, #1031)
  * Manages walkie-talkie, hands-free, and full-duplex voice conversation modes.
- * Hands-free uses Silero VAD + server-side Whisper transcription (#1030).
- * Full-duplex uses WebSocket signaling + AudioWorklet VAD for barge-in (#1031).
+ * Every mode but realtime recognises speech with AutoBot's own model; walkie-talkie and full-duplex use the
+ * browser's recogniser instead only when the user has chosen it (#20094).
+ * Hands-free and full-duplex find each utterance with Silero VAD (#1030).
+ * Full-duplex adds WebSocket signaling + AudioWorklet VAD for barge-in (#1031).
  */
 
 import { ref, computed, watch } from 'vue'
@@ -18,23 +20,15 @@ import { useRealtimeVoice } from '@/composables/useRealtimeVoice'
 import { useChatController } from '@/models/controllers'
 import { useChatStore } from '@/stores/useChatStore'
 import { usePreferences } from '@/composables/usePreferences'
-import { getApiBase } from '@/config/ssot-config'
-import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
 import { canOpenMic, openMicStream } from '@/composables/micCapture'
-import {
-  isQueuedAnswer,
-  queuedNotice,
-  refusalNotice,
-  type TranscriptionNotice,
-  linked,
-  withNotice,
-} from '@/composables/transcriber/queuedTranscription'
+import { browserLanguageTag, browserRecogniser, browserSpeechChosen, browserSpeechOffline, type Recognition } from '@/composables/browserSpeech'
+import { canRecord, isMicRefusal, maxUtteranceMinutes, recordUtterance, transcribeSpeech, type UtteranceRecording } from '@/composables/localSpeech'
+import { type TranscriptionNotice, linked, withNotice } from '@/composables/transcriber/queuedTranscription'
 import { shapeForSpeech } from '@/utils/ttsSentences'
 import i18n from '@/i18n'
 import { float32ToWav } from '@/utils/float32ToWav'
 import { stripProtocolTagsForSpeech } from '@/utils/llmProtocolTags'
-import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('useVoiceConversation')
 
@@ -83,19 +77,20 @@ const MAX_SILENCE_THRESHOLD_MS = 3000
 const silenceThreshold = ref(DEFAULT_SILENCE_THRESHOLD_MS)
 const audioLevel = ref(0)
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let _recognition: any = null
+let _recognition: Recognition | null = null // from start() to its end, so there is never a second one
+let _stopAsked = false // the user ended the turn; the recogniser has not reported its end yet
 let _voiceUnsubscribe: (() => void) | null = null
 let _vadAudioCtx: AudioContext | null = null
+let _vadRun = 0 // counts teardowns, so a microphone that opens after one is closed again
 let _vadNode: AudioWorkletNode | null = null
 let _micStream: MediaStream | null = null
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let _sileroVad: any = null
-let _whisperFallback = false // #1329: true when browser STT unavailable (airgapped)
-let _fallbackRecorder: MediaRecorder | null = null
-let _fallbackStream: MediaStream | null = null
+let _detectorRun = 0 // counts starts and stops of the detector, so a late load can tell it was stopped
+let _recording: UtteranceRecording | null = null // walkie-talkie: from opening the microphone to its end
 // AbortController for transcription requests — aborts in-flight call when new recording starts.
 let _transcribeController: AbortController | null = null
+let _turn = 0 // the utterance being transcribed; a teardown moves it on, so a late answer changes nothing
 
 // Issue #1371: Cooldown timer to prevent TTS echo from triggering VAD.
 let _ttsCooldownTimer: ReturnType<typeof setTimeout> | null = null
@@ -241,20 +236,25 @@ async function _initVad(): Promise<void> {
     return
   }
 
+  const run = _vadRun
   try {
-    _micStream = await openMicStream()
-    _vadAudioCtx = new AudioContext()
-    await _vadAudioCtx.audioWorklet.addModule('/audio-vad-processor.js')
+    const stream = await openMicStream()
+    if (run !== _vadRun) return stream.getTracks().forEach((t) => t.stop())
+    _micStream = stream
+    const context = new AudioContext()
+    _vadAudioCtx = context
+    await context.audioWorklet.addModule('/audio-vad-processor.js')
+    if (run !== _vadRun) return // the teardown closed both; a later start has its own
 
-    const source = _vadAudioCtx.createMediaStreamSource(_micStream)
-    _vadNode = new AudioWorkletNode(_vadAudioCtx, 'vad-processor', {
+    const source = context.createMediaStreamSource(stream)
+    _vadNode = new AudioWorkletNode(context, 'vad-processor', {
       // #12505: derive the worklet silence window from the single
       // tolerance knob so full-duplex barge-in endpointing matches
       // hands-free (was a hardcoded ~21ms cutoff).
       processorOptions: {
         offsetFrames: _silenceMsToOffsetFrames(
           silenceThreshold.value,
-          _vadAudioCtx.sampleRate,
+          context.sampleRate,
         ),
       },
     })
@@ -269,18 +269,16 @@ async function _initVad(): Promise<void> {
     source.connect(_vadNode)
     logger.debug('VAD AudioWorklet initialized')
   } catch (e) {
+    if (run !== _vadRun) return // torn down while it was set up
     logger.error('VAD init failed:', e)
     // #1311: distinguish mic-denied from other init failures
     const err = e instanceof Error ? e : new Error(String(e))
-    if (err.name === 'NotAllowedError' || err.name === 'NotFoundError') {
-      errorMessage.value = _getMicContextError('fullDuplex')
-    } else {
-      errorMessage.value = _say('fullDuplexInitFailed')
-    }
+    errorMessage.value = isMicRefusal(err) ? _getMicContextError('fullDuplex') : _say('fullDuplexInitFailed')
   }
 }
 
 function _teardownVad(): void {
+  _vadRun++
   if (_vadNode) {
     _vadNode.disconnect()
     _vadNode = null
@@ -306,25 +304,8 @@ function _handleBargeIn(): void {
 
 // ─── Language helper (#1329, #1334) ──────────────────────
 
-/** Map short language codes to BCP-47 tags for browser SpeechRecognition. */
-const _LANG_TO_BCP47: Record<string, string> = {
-  en: 'en-US', de: 'de-DE', fr: 'fr-FR', es: 'es-ES',
-  it: 'it-IT', pt: 'pt-BR', nl: 'nl-NL', ru: 'ru-RU',
-  ja: 'ja-JP', ko: 'ko-KR', zh: 'zh-CN', ar: 'ar-SA',
-  hi: 'hi-IN', pl: 'pl-PL', cs: 'cs-CZ', sv: 'sv-SE',
-  da: 'da-DK', fi: 'fi-FI', nb: 'nb-NO', lv: 'lv-LV',
-  lt: 'lt-LT', et: 'et-EE', uk: 'uk-UA', tr: 'tr-TR',
-}
-
 /** Current language code exposed for UI indicators (#1334). */
 const currentLanguage = ref('en')
-
-function _getSttLanguage(): string {
-  const { language } = usePreferences()
-  const lang = language.value || 'en'
-  currentLanguage.value = lang
-  return ownValue(_LANG_TO_BCP47, lang, lang)
-}
 
 function _getShortLanguage(): string {
   const { language } = usePreferences()
@@ -333,102 +314,60 @@ function _getShortLanguage(): string {
   return lang
 }
 
-// ─── Whisper fallback for airgapped mode (#1329) ────────
+// ─── Walkie-talkie: record one utterance (#1329) ────────
 
-async function _startWhisperFallback(): Promise<void> {
-  if (state.value === 'listening') return
-  if (!isActive.value) return
-
+function _startRecording(): void {
+  if (_recording) return // the browser is still asking for the microphone
   if (!micAccessAvailable.value) {
     errorMessage.value = _getMicContextError('walkieTalkie')
     return
   }
-
-  try {
-    _fallbackStream = await openMicStream()
-    _fallbackRecorder = new MediaRecorder(_fallbackStream, {
-      mimeType: MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : 'audio/webm',
-    })
-    const chunks: Blob[] = []
-
-    _fallbackRecorder.ondataavailable = (e) => {
-      if (e.data.size > 0) chunks.push(e.data)
-    }
-
-    _fallbackRecorder.onstop = () => {
-      const blob = new Blob(chunks, { type: 'audio/webm' })
-      _fallbackStream?.getTracks().forEach((t) => t.stop())
-      _fallbackStream = null
-      if (!isActive.value || blob.size === 0) {
-        state.value = 'idle'
-        return
-      }
-      state.value = 'processing'
-      _transcribeAudioWithLanguage(blob)
-        .then((text) => {
-          if (text) {
-            _dispatchTranscript(text)
-          } else {
-            state.value = 'idle'
-          }
-        })
-        .catch((err) => {
-          if (err instanceof DOMException && err.name === 'AbortError') { state.value = 'idle'; return }
-          logger.error('Whisper fallback transcription error:', err)
-          errorMessage.value = _say('transcriptionFailed')
-          state.value = 'idle'
-        })
-    }
-
-    _fallbackRecorder.start()
-    state.value = 'listening'
-    currentTranscript.value = ''
-    logger.debug('Whisper fallback recording started')
-  } catch (e) {
-    const err = e instanceof Error ? e : new Error(String(e))
-    logger.error('Whisper fallback mic init failed:', err)
-    if (err.name === 'NotAllowedError' || err.name === 'NotFoundError') {
-      errorMessage.value = _getMicContextError('walkieTalkie')
-    } else {
-      errorMessage.value = _say('micInitFailed')
-    }
-    state.value = 'idle'
+  if (!canRecord()) {
+    errorMessage.value = _say('browserUnsupported')
+    return
   }
-}
-
-function _stopWhisperFallback(): void {
-  if (_fallbackRecorder && _fallbackRecorder.state !== 'inactive') {
-    _fallbackRecorder.stop()
-  }
-  _fallbackRecorder = null
+  _recording = recordUtterance({
+    started: () => {
+      state.value = 'listening'
+      errorMessage.value = '' // what an earlier turn said is over
+      currentTranscript.value = ''
+    },
+    limitReached: () => {
+      errorMessage.value = i18n.global.t('chat.voice.recordingLimit', { minutes: maxUtteranceMinutes() })
+    },
+    finished: (audio) => {
+      _recording = null
+      if (audio) _recogniseTurn(audio)
+      else state.value = 'idle'
+    },
+    failed: (error) => {
+      _recording = null
+      logger.error('Microphone could not be opened:', error)
+      errorMessage.value = isMicRefusal(error) ? _getMicContextError('walkieTalkie') : _say('micInitFailed')
+      state.value = 'idle'
+    },
+  })
 }
 
 // ─── STT helper (shared across modes) ───────────────────
 
 function _startListeningInternal(): void {
   if (state.value === 'listening') return
-  if (!isActive.value) return
+  if (!isActive.value || _recognition) return // one that is still starting counts as well
 
-  // #1329: If browser STT failed previously (airgapped), use Whisper fallback
-  if (_whisperFallback) {
-    _startWhisperFallback()
-    return
-  }
+  const recogniser = browserRecogniser()
+  if (recogniser) _startBrowserRecognition(recogniser)
+  else if (mode.value === 'full-duplex') void _startSpeechDetector()
+  else _startRecording()
+}
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const w = window as any
-  const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition
-  if (!Ctor) {
-    errorMessage.value = _say('browserUnsupported')
-    return
-  }
-
-  _recognition = new Ctor()
+/** Listen with the browser's own recogniser, which the user has chosen. */
+function _startBrowserRecognition(recogniser: Recognition): void {
+  _recognition = recogniser
+  _stopAsked = false
   _recognition.continuous = mode.value === 'full-duplex'
   _recognition.interimResults = true
-  _recognition.lang = _getSttLanguage()
+  _recognition.lang = browserLanguageTag(_getShortLanguage())
 
   _recognition.onstart = () => {
     state.value = 'listening'
@@ -436,8 +375,7 @@ function _startListeningInternal(): void {
     _sendWs({ type: 'start_listening' })
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  _recognition.onresult = (event: any) => {
+  _recognition.onresult = (event) => {
     let interim = ''
     let finalText = ''
     for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -453,8 +391,7 @@ function _startListeningInternal(): void {
       currentTranscript.value = ''
       const text = finalText.trim()
       if (text) {
-        try { _recognition?.abort() } catch { /* ok */ }
-        _recognition = null
+        _stopRecognition()
         _dispatchTranscript(text)
       }
     } else if (finalText) {
@@ -476,31 +413,37 @@ function _startListeningInternal(): void {
         state.value = 'idle'
       }
     } else if (isActive.value && state.value === 'listening') {
+      state.value = 'idle' // the restart below waits for it
       setTimeout(() => {
-        if (isActive.value && state.value === 'idle') {
-          _startListeningInternal()
-        }
+        if (state.value === 'idle' && mode.value === 'full-duplex') _startListeningInternal()
       }, 100)
     }
-    _recognition = null
+    if (_recognition === recogniser) _recognition = null
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  _recognition.onerror = (event: any) => {
+  _recognition.onerror = (event) => {
     logger.error('Voice recognition error:', event.error)
     _recognition = null
     if (event.error === 'not-allowed') {
       errorMessage.value = _say('micDenied')
     } else if (event.error === 'network') {
-      // #1329: Browser STT needs internet — fall back to local Whisper
-      logger.warn('Browser STT network error — switching to Whisper fallback')
-      _whisperFallback = true
-      _startWhisperFallback()
+      // #1329: the browser's engine needs internet, AutoBot's own does not
+      browserSpeechOffline()
+      if (_stopAsked) {
+        // The turn is over: its end sends the words heard so far, and the microphone stays closed.
+        if (!currentTranscript.value.trim()) errorMessage.value = _say('transcriptionFailed')
+        state.value = 'idle'
+        return
+      }
+      recogniser.onend = null // its end would reset the turn that starts here
+      _sendWs({ type: 'stop_listening' })
+      state.value = 'idle'
+      _startListeningInternal()
       return
     } else if (event.error === 'no-speech') {
       if (mode.value === 'full-duplex' && isActive.value) {
         state.value = 'idle'
-        setTimeout(() => _startListeningInternal(), 200)
+        setTimeout(() => { if (mode.value === 'full-duplex') _startListeningInternal() }, 200)
         return
       }
     } else if (event.error !== 'aborted') {
@@ -509,15 +452,26 @@ function _startListeningInternal(): void {
     state.value = 'idle'
   }
 
-  _recognition.start()
+  try {
+    _recognition.start()
+  } catch (e) {
+    logger.error('Voice recognition failed to start:', e)
+    _stopRecognition()
+    errorMessage.value = _say('speechError')
+  }
 }
 
 function _stopRecognition(): void {
   if (_recognition) {
+    // Silenced first: the end and the 'aborted' error it still reports belong to no turn any more.
+    _recognition.onstart = _recognition.onresult = _recognition.onend = _recognition.onerror = null
     try { _recognition.abort() } catch { /* ignore */ }
     _recognition = null
+    _sendWs({ type: 'stop_listening' })
   }
-  _stopWhisperFallback()
+  _recording?.cancel()
+  _recording = null
+  _turn++
   currentTranscript.value = ''
 }
 
@@ -525,9 +479,7 @@ function _stopRecognition(): void {
 function _resumeAutoListening(): void {
   state.value = 'idle'
   if (!isActive.value) return
-  if (mode.value === 'full-duplex') {
-    _startListeningInternal()
-  } else if (mode.value === 'hands-free' && _sileroVad) {
+  if (_sileroVad) {
     // Issue #1371: Start a cooldown before accepting VAD events.
     // TTS audio lingers in the Silero VAD buffer; without this delay the
     // VAD fires onSpeechEnd with captured speaker audio immediately after
@@ -536,6 +488,8 @@ function _resumeAutoListening(): void {
       _ttsCooldownTimer = null
     }, silenceThreshold.value + _TTS_COOLDOWN_MARGIN_MS)
     state.value = 'listening'
+  } else if (mode.value === 'full-duplex') {
+    _startListeningInternal()
   }
 }
 
@@ -615,55 +569,55 @@ function _dispatchTranscript(text: string): void {
   })
 }
 
-// ─── Hands-free VAD helpers (#1030) ─────────────────────
+// ─── Own recognition: speech detector and transcription (#1030) ───
 
-/** POST audio blob to /api/voice/transcribe → { text, confidence } (#1329). */
-async function _transcribeAudioWithLanguage(
-  blob: Blob,
-  filename = 'speech.wav',
-): Promise<string> {
-  const form = new FormData()
-  form.append('audio', blob, filename)
-  const lang = _getShortLanguage()
-  if (lang) form.append('language', lang)
+/** The words in *audio*; a turn without any leaves a notice saying why (#23731). */
+async function _transcribe(audio: Blob, turn: number): Promise<string> {
   _transcribeController?.abort()
   _transcribeController = new AbortController()
-  const res = await fetchWithAuth(`${getApiBase()}/voice/transcribe`, { // fetchWithAuth retained: FormData audio body + AbortController signal — exempt (#6256)
-    method: 'POST',
-    body: form,
-    signal: _transcribeController.signal,
-  })
-  if (!res.ok) {
-    logger.warn('Transcribe failed:', res.status)
-    const refusal = refusalNotice(res.status, await res.json().catch(() => null))
-    transcriptionNotices.value = withNotice(transcriptionNotices.value, refusal)
-    return ''
-  }
-  const data = await res.json()
-  if (isQueuedAnswer(data)) {
-    transcriptionNotices.value = withNotice(transcriptionNotices.value, queuedNotice(data))
-    return ''
-  }
+  const { text, notice } = await transcribeSpeech(audio, _getShortLanguage(), _transcribeController.signal)
+  // A turn that was given up leaves only the link to a recording the server kept.
+  if (turn !== _turn && !notice?.recordingId) return ''
   // A transcript that came back clears an earlier refusal, not the link to a queued recording.
-  transcriptionNotices.value = linked(transcriptionNotices.value)
-  return (data.text ?? '').trim()
+  transcriptionNotices.value = notice
+    ? withNotice(transcriptionNotices.value, notice)
+    : linked(transcriptionNotices.value)
+  return text
 }
 
-/** POST audio blob to /api/voice/transcribe → { text, confidence }. */
-async function _transcribeAudio(blob: Blob): Promise<string> {
-  return _transcribeAudioWithLanguage(blob, 'speech.wav')
+/** Transcribe one utterance and send it, unless the conversation was closed or changed mode meanwhile. */
+function _recogniseTurn(audio: Blob): void {
+  const turn = ++_turn
+  state.value = 'processing'
+  _transcribe(audio, turn)
+    .then((text) => {
+      if (turn !== _turn) return
+      if (text && isActive.value) _dispatchTranscript(text)
+      else _awaitNextSpeech()
+    })
+    .catch((err) => {
+      if (turn !== _turn) return
+      logger.error('Transcription error:', err)
+      errorMessage.value = _say('transcriptionFailed')
+      _awaitNextSpeech()
+    })
 }
 
-/** Start Silero VAD for hands-free speech detection (#1030). */
-async function _startHandsFree(): Promise<void> {
-  if (_sileroVad) return
+/** Start Silero VAD, which finds each utterance for hands-free and full-duplex (#1030). */
+async function _startSpeechDetector(): Promise<void> {
+  if (_sileroVad) {
+    state.value = 'listening'
+    return
+  }
 
+  const modeKey: MicMode = mode.value === 'full-duplex' ? 'fullDuplex' : 'handsFree'
   if (!micAccessAvailable.value) {
-    errorMessage.value = _getMicContextError('handsFree')
+    errorMessage.value = _getMicContextError(modeKey)
     state.value = 'idle'
     return
   }
 
+  const run = ++_detectorRun
   state.value = 'listening'
   try {
     const { MicVAD } = await import('@ricky0123/vad-web')
@@ -671,9 +625,11 @@ async function _startHandsFree(): Promise<void> {
     // ONNX model (silero_vad_legacy.onnx), worklet bundle, and WASM runtime
     // from the root of the frontend — these are copied to dist/ by the
     // vadAssetsPlugin in vite.config.ts.
-    _sileroVad = await MicVAD.new({
+    const detector = await MicVAD.new({
       baseAssetPath: '/',
       onnxWASMBasePath: '/',
+      getStream: openMicStream, // with the microphone processing the user chose (#23312)
+      resumeStream: openMicStream,
       positiveSpeechThreshold: 0.8,
       minSpeechMs: 150,
       // #12505: derive from the single silence-tolerance knob (was a
@@ -686,14 +642,22 @@ async function _startHandsFree(): Promise<void> {
         audioLevel.value = probs.isSpeech
       },
     })
+    if (run !== _detectorRun) {
+      detector.destroy() // stopped while it loaded: it must not keep the microphone open
+      return
+    }
+    _sileroVad = detector
     _sileroVad.start()
-    logger.debug('Silero VAD started (hands-free)')
+    logger.debug('Silero VAD started:', modeKey)
   } catch (e) {
+    if (run !== _detectorRun) return
     logger.error('Silero VAD init failed:', e)
     // #1311: distinguish mic-denied from ONNX/WASM init failures
     const err = e instanceof Error ? e : new Error(String(e))
-    if (err.name === 'NotAllowedError' || err.name === 'NotFoundError') {
-      errorMessage.value = _getMicContextError('handsFree')
+    if (isMicRefusal(err)) {
+      errorMessage.value = _getMicContextError(modeKey)
+    } else if (modeKey === 'fullDuplex') {
+      errorMessage.value = _say('fullDuplexInitFailed')
     } else if (
       typeof SharedArrayBuffer === 'undefined' ||
       err.message?.includes('SharedArrayBuffer')
@@ -706,7 +670,8 @@ async function _startHandsFree(): Promise<void> {
   }
 }
 
-function _stopHandsFree(): void {
+function _stopSpeechDetector(): void {
+  _detectorRun++
   if (_sileroVad) {
     try { _sileroVad.destroy() } catch { /* ignore */ }
     _sileroVad = null
@@ -714,9 +679,9 @@ function _stopHandsFree(): void {
   audioLevel.value = 0
 }
 
-/** A turn that produced nothing to send: hands-free goes on listening, its VAD never stopped. */
+/** A turn that produced nothing to send: with a detector running, listening goes on. */
 function _awaitNextSpeech(): void {
-  state.value = isActive.value && mode.value === 'hands-free' && _sileroVad ? 'listening' : 'idle'
+  state.value = isActive.value && _sileroVad ? 'listening' : 'idle'
 }
 
 /** Called by Silero VAD when speech ends: encode, transcribe, dispatch. */
@@ -726,22 +691,7 @@ function _handleVadSpeechEnd(audio: Float32Array): void {
   // Silero VAD captures TTS speaker audio via mic; without this guard the
   // captured audio would be transcribed and sent back to the LLM.
   if (_ttsCooldownTimer) return
-  state.value = 'processing'
-  const wavBlob = float32ToWav(audio, 16000)
-  _transcribeAudio(wavBlob)
-    .then((text) => {
-      if (!text || !isActive.value) {
-        _awaitNextSpeech()
-        return
-      }
-      _dispatchTranscript(text)
-    })
-    .catch((err) => {
-      if (err instanceof DOMException && err.name === 'AbortError') { _awaitNextSpeech(); return }
-      logger.error('Hands-free transcription error:', err)
-      errorMessage.value = _say('transcriptionFailed')
-      _awaitNextSpeech()
-    })
+  _recogniseTurn(float32ToWav(audio, 16000))
 }
 
 /** Test-only: reset module-level state to its initial values. */
@@ -762,9 +712,8 @@ export function _resetForTests(): void {
   _vadNode = null
   _micStream = null
   _sileroVad = null
-  _whisperFallback = false
-  _fallbackRecorder = null
-  _fallbackStream = null
+  _detectorRun++
+  _recording = null
   _transcribeController = null
   _ttsCooldownTimer = null
 }
@@ -798,10 +747,17 @@ watch(_realtimeVoice.connectionState, (rtc) => { if (rtc === 'failed') errorMess
 watch(prefLanguage, (newLang) => {
   currentLanguage.value = newLang || 'en'
   if (_recognition && state.value === 'listening') {
-    _recognition.lang = ownValue(_LANG_TO_BCP47, newLang, newLang)
+    _recognition.lang = browserLanguageTag(newLang)
   }
   logger.debug('Language preference changed:', newLang)
 })
+
+// #20094: the user withdrew the browser's engine while it was listening: stop it now, go on with AutoBot's own
+watch(browserSpeechChosen, (chosen) => {
+  if (chosen || !_recognition) return
+  _stopRecognition()
+  _resumeAutoListening()
+}, { flush: 'sync' }) // at once: a choice given back within the same step would otherwise pass unseen
 
 // ─── Main composable ────────────────────────────────────
 
@@ -842,9 +798,9 @@ export function useVoiceConversation() {
     _subscribeVoice()
     if (mode.value === 'full-duplex') {
       await _initVad()
-      _startListeningInternal()
+      if (mode.value === 'full-duplex') _startListeningInternal()
     } else if (mode.value === 'hands-free') {
-      await _startHandsFree()
+      await _startSpeechDetector()
     } else if (mode.value === 'realtime-webrtc') {
       await _realtimeVoice.connect()
     }
@@ -853,7 +809,7 @@ export function useVoiceConversation() {
 
   function deactivate(): void {
     _stopRecognition()
-    _stopHandsFree()
+    _stopSpeechDetector()
     _unsubscribeVoice()
     _teardownVad()
     stopSpeaking()
@@ -872,23 +828,26 @@ export function useVoiceConversation() {
       _handleBargeIn()
       return
     }
-    if (state.value !== 'idle') return
+    // Realtime has a live connection of its own: a recording beside it would be answered twice (#20094).
+    if (state.value !== 'idle' || mode.value === 'realtime-webrtc') return
     unlockAudio()
     if (mode.value === 'hands-free') {
-      _startHandsFree()
+      _startSpeechDetector()
     } else {
       _startListeningInternal()
     }
   }
 
   function stopListening(): void {
-    if (mode.value === 'hands-free') {
-      _stopHandsFree()
-      state.value = 'idle'
-    } else if (_fallbackRecorder && _fallbackRecorder.state !== 'inactive') {
-      _stopWhisperFallback()
-    } else if (_recognition) {
+    if (_recording) {
+      _recording.finish()
+    } else if (_recognition && mode.value !== 'full-duplex') {
+      _stopAsked = true
       _recognition.stop()
+    } else {
+      _stopRecognition() // silenced, because the end of a full-duplex recogniser starts the next one
+      _stopSpeechDetector()
+      state.value = 'idle'
     }
   }
 
@@ -913,7 +872,7 @@ export function useVoiceConversation() {
 
     if (wasActive) {
       _stopRecognition()
-      _stopHandsFree()
+      _stopSpeechDetector()
       _teardownVad()
       stopSpeaking()
       if (_ttsCooldownTimer) { clearTimeout(_ttsCooldownTimer); _ttsCooldownTimer = null }
@@ -928,9 +887,10 @@ export function useVoiceConversation() {
 
     if (wasActive && newMode === 'full-duplex') {
       _subscribeVoice()
-      _initVad().then(() => _startListeningInternal())
+      // The mode may have changed again while the microphone opened: only full-duplex starts without a tap.
+      _initVad().then(() => { if (mode.value === 'full-duplex') _startListeningInternal() })
     } else if (wasActive && newMode === 'hands-free') {
-      _startHandsFree()
+      _startSpeechDetector()
     } else if (wasActive && newMode === 'realtime-webrtc') {
       void _realtimeVoice.connect()
     }

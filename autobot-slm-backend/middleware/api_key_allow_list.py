@@ -21,6 +21,7 @@ from starlette.responses import JSONResponse, Response
 
 from autobot_shared.api_routing.router_routes import RouteShapeError
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.redaction import safe_log_text
 from services.api_key_audit import AUDIT_UNAVAILABLE_DETAIL, AuditUnavailable, audit_key_request
 from services.api_key_routes import accepts_api_key
 
@@ -38,7 +39,7 @@ class ApiKeyAllowListMiddleware(BaseHTTPMiddleware):
         try:
             return accepts_api_key(request.app, request.scope)
         except RouteShapeError as exc:
-            logger.error("API-key route check failed for %s: %s", request.url.path, exc)
+            logger.error("API-key route check failed for %s: %s", request.url.path, safe_log_text(exc))
             return False
 
     async def dispatch(self, request: Request, call_next) -> Response:

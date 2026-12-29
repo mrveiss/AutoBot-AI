@@ -123,7 +123,8 @@ async def store_or_update_fact(
     """
     if ref is None:
         with internal_write_scope():
-            return await knowledge_base.store_fact(content, metadata=metadata)
+            # near_match: an agent writes what it researched again in slightly other words each time (#3788)
+            return await knowledge_base.store_fact(content, metadata=metadata, near_match=True)
     action = ref.action(template_hash)
     if action == "skip":
         return {"status": "success", "action": "skipped", "fact_id": ref.fact_id}

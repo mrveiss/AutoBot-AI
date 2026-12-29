@@ -14,12 +14,12 @@
  * timing varies — transition complete, mount, or after async data load —
  * and the right moment is consumer-specific.
  *
- * Fallback order: a `data-autofocus` target → first focusable descendant → the container itself
+ * Fallback order: a `data-autofocus` target → first element Tab stops at → the container itself
  * (requires `tabindex="-1"`) → no-op.
  */
 
 import { nextTick, type Ref } from 'vue'
-import { FOCUSABLE_SELECTOR, isTabbable } from './useFocusTrap'
+import { FOCUSABLE_SELECTOR, isTabbable, tabStopsIn } from './useFocusTrap'
 
 export interface UseInitialFocusReturn {
   /**
@@ -44,10 +44,8 @@ function preferredTarget(container: HTMLElement): HTMLElement | null {
   for (const marked of container.querySelectorAll<HTMLElement>('[data-autofocus]')) {
     // A marked wrapper offers its own focusable descendants in order; one that is not rendered
     // (display:none) cannot take focus, so the first that can wins and the fallback stays alive.
-    const candidates = marked.matches(FOCUSABLE_SELECTOR)
-      ? [marked]
-      : Array.from(marked.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-    const target = candidates.find(isTabbable)
+    const candidates = marked.matches(FOCUSABLE_SELECTOR) ? [marked].filter(isTabbable) : tabStopsIn(marked)
+    const target = candidates[0]
     if (target) return target
   }
   return null
@@ -59,8 +57,7 @@ export function useInitialFocus(
   async function focusFirst(): Promise<void> {
     await nextTick()
     if (!containerRef.value) return
-    const first = preferredTarget(containerRef.value)
-      ?? containerRef.value.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
+    const first = preferredTarget(containerRef.value) ?? tabStopsIn(containerRef.value)[0]
     if (first) {
       first.focus()
     } else {

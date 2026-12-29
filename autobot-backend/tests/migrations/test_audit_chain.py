@@ -313,10 +313,12 @@ async def test_deleting_an_organisation_nulls_org_id_and_the_chain_still_verifie
 
 
 def _service(session):
-    """The part of a service the shared ``_audit_log`` methods read: its session and caller context."""
+    """The part of a service the shared ``_audit_log`` methods read: its session, caller context and user model."""
     from types import SimpleNamespace
 
-    return SimpleNamespace(session=session, context=SimpleNamespace(user_id=None, org_id=None))
+    from user_management.models import User
+
+    return SimpleNamespace(session=session, context=SimpleNamespace(user_id=None, org_id=None), user_model=User)
 
 
 async def _identity_writer(cls_path: str, sessions) -> None:
@@ -447,9 +449,10 @@ async def published(migrated, monkeypatch):
 
     import fakeredis
 
-    from services.audit import audit, chain_head
+    from services.audit import audit, chain_head, db_guard
 
     sessions, _ = migrated
+    monkeypatch.setattr(db_guard, "db_session_context", sessions.begin)
 
     async def _write_row(event) -> bool:
         await _insert(sessions, action=event.action, actor=event.actor_id, details=event.metadata)

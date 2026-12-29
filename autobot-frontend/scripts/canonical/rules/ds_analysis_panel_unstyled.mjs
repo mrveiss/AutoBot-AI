@@ -25,11 +25,17 @@ const ANY_CLASS = /\.([a-zA-Z][\w-]*)(?=[^;{}]*\{)/g;
 //: `.item-severity` of `.item-severity.high`: the class a rule starts from, not a state or a part of it.
 const LEADING_CLASS = /(?:^|[{},])\s*\.([a-zA-Z][\w-]*)(?=[^;{}]*\{)/g;
 const STYLE_BLOCK = /<style\b([^>]*)>([\s\S]*?)<\/style>/g;
-const CLASS_ATTRIBUTE = /(?<![\w-])(:|v-bind:)?class="([^"]*)"/g;
+const CLASS_ATTRIBUTE = /(?<![\w-])(:|v-bind:)?class=(?:"([^"]*)"|'([^']*)')/g;
+
+/** `sfc` with its HTML comments blanked out, so that every offset stays. */
+const withoutComments = (sfc) => sfc.replace(/<!--[\s\S]*?-->/g, (m) => " ".repeat(m.length));
 
 const classes = (css, pattern) => new Set([...css.replace(COMMENT, "").matchAll(pattern)].map((m) => m[1]));
 
-/** Every class that a selector of `css` names. */
+/**
+ * Every class that a selector of `css` names. Not checked: whether that selector reaches the element. A panel
+ * with `.x .summary-card` passes for a `.summary-card` that stands outside `.x`.
+ */
 export const namedClasses = (css) => classes(css, ANY_CLASS);
 /** The classes that a selector of `css` starts from. */
 export const leadingClasses = (css) => classes(css, LEADING_CLASS);
@@ -42,17 +48,18 @@ function boundNames(value) {
 
 /** `[class, offset]` for every class named in the template. Not seen: one put together in a template string or in script. */
 export function usedClasses(sfc) {
-  const template = sfc.slice(0, sfc.lastIndexOf("</template>")).replace(/<!--[\s\S]*?-->/g, (m) => " ".repeat(m.length));
+  const template = withoutComments(sfc.slice(0, sfc.lastIndexOf("</template>")));
   return [...template.matchAll(CLASS_ATTRIBUTE)].flatMap((match) => {
-    const [, bound, value] = match;
-    const names = bound ? boundNames(value) : value.split(/\s+/);
+    const [, bound, double, single] = match;
+    const value = double ?? single;
+    const names = bound ? boundNames(value.replaceAll('"', "'")) : value.split(/\s+/);
     return names.filter(Boolean).map((name) => [name, match.index]);
   });
 }
 
 /** Everything the component styles: its own blocks, and the files they name. */
 function loadedCss(filePath, sfc) {
-  return [...sfc.matchAll(STYLE_BLOCK)]
+  return [...withoutComments(sfc).matchAll(STYLE_BLOCK)]
     .map(([, attributes, body]) => {
       const src = attributes.match(/\bsrc="([^"]+)"/)?.[1];
       if (!src) return body;

@@ -112,7 +112,7 @@ async def test_checkout_refuses_a_live_human_claim_and_keeps_the_claim() -> None
     with patch("llc.services.work_item_service.get_async_redis_client", new=AsyncMock(return_value=redis)):
         with pytest.raises(CheckoutConflict, match=f"user {person}"):
             await WorkItemService(activity_log=MagicMock()).checkout(
-                FakeAsyncSession(results=[[item]]), str(item.id), str(_AGENT)
+                FakeAsyncSession(results=[[item]]), str(item.id), str(_AGENT), company_id=str(item.company_id)
             )
     assert item.assignee_user_id == person
     redis.eval.assert_awaited_once()  # the fence this call took
@@ -124,7 +124,7 @@ async def test_a_refused_checkout_leaves_a_fence_it_did_not_take() -> None:
     with patch("llc.services.work_item_service.get_async_redis_client", new=AsyncMock(return_value=redis)):
         with pytest.raises(CheckoutConflict):
             await WorkItemService(activity_log=MagicMock()).checkout(
-                FakeAsyncSession(results=[[item]]), str(item.id), str(_AGENT)
+                FakeAsyncSession(results=[[item]]), str(item.id), str(_AGENT), company_id=str(item.company_id)
             )
     redis.delete.assert_not_awaited()
 
