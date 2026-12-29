@@ -73816,8 +73816,17 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** SequentialThinkingMCPToolsResponse */
-        SequentialThinkingMCPToolsResponse: {
+        /** SequentialThinkingMCPTool */
+        SequentialThinkingMCPTool: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Input Schema */
+            input_schema: {
+                [key: string]: unknown;
+            };
+        } & {
             [key: string]: unknown;
         };
         /** SequentialThinkingRequest */
@@ -100996,7 +101005,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SequentialThinkingMCPToolsResponse"];
+                    "application/json": components["schemas"]["SequentialThinkingMCPTool"][];
                 };
             };
         };
