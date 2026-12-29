@@ -35,9 +35,9 @@ from knowledge.schemas.rag import (
     UpdateRagConfigResponse,
 )
 from knowledge.search_filters import (
-    extract_user_context_from_request,
     filter_search_results_by_permission,
     kb_principal,
+    request_user_context,
 )
 from knowledge_factory import get_or_create_knowledge_base
 from services.rag_config import get_rag_config, update_rag_config
@@ -189,7 +189,7 @@ async def advanced_search(
 
     # Build response (Issue #620: uses helpers)
     results_dicts = _convert_results_to_dicts(results)
-    user_id, user_org_id, user_group_ids = extract_user_context_from_request(current_user)
+    user_id, user_org_id, user_group_ids = await request_user_context(current_user)
     if not principal.is_superadmin:  # a root read was filtered AND audited by the service's root view (#19860)
         results_dicts = await filter_search_results_by_permission(
             results_dicts,

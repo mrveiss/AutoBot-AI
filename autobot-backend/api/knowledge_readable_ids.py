@@ -4,7 +4,7 @@
 # Author: mrveiss
 """Which fact ids a knowledge route may tell its caller about (#16654): one answer for lists, statuses and counts."""
 
-from knowledge.search_filters import caller_reader, extract_user_context_from_request
+from knowledge.search_filters import caller_reader, request_user_context
 
 
 async def readable_fact_ids(kb, fact_ids: list, current_user, *, stored_only: bool = False) -> list:
@@ -17,6 +17,4 @@ async def readable_fact_ids(kb, fact_ids: list, current_user, *, stored_only: bo
         return await kb.ownership_manager.filter_stored_facts(fact_ids) if stored_only else list(fact_ids)
     if not kb.ownership_manager:
         return []
-    return await kb.ownership_manager.filter_accessible_facts(
-        fact_ids, *extract_user_context_from_request(current_user)
-    )
+    return await kb.ownership_manager.filter_accessible_facts(fact_ids, *await request_user_context(current_user))

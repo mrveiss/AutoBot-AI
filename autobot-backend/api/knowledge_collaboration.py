@@ -35,7 +35,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams, apply_pagination
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.acl_epoch import bump_acl_epoch
-from knowledge.organization_write import require_writable_organization
+from knowledge.organization_write import require_own_teams, require_writable_organization
 from knowledge.ownership import VisibilityLevel
 from knowledge.search_filters import (
     authorize_fact_write,
@@ -43,6 +43,7 @@ from knowledge.search_filters import (
     extract_user_context_from_request,
     fact_not_found,
     parse_fact_metadata,
+    request_user_context,
     require_fact_owner,
 )
 from knowledge_factory import get_or_create_knowledge_base
@@ -67,6 +68,7 @@ async def _fetch_facts_from_redis(
 ) -> List[Dict]:
     """The stored facts, each checked again on the record that is returned (#1088, #16654)."""
     facts = []
+    context = await request_user_context(current_user)  # once per list, not once per fact (#24137)
     for fact_id in fact_ids:
         fact_data = await kb.redis().hgetall(f"fact:{fact_id}")
         if fact_data:
@@ -77,7 +79,7 @@ async def _fetch_facts_from_redis(
             metadata_raw = decode_redis_value(metadata_raw)
 
             metadata = parse_fact_metadata(fact_id, metadata_raw) if metadata_raw else {}
-            if not await can_read_fact(kb.ownership_manager, fact_id, metadata, current_user):
+            if not await can_read_fact(kb.ownership_manager, fact_id, metadata, current_user, context=context):
                 continue  # it changed since the list was made
 
             entry: Dict = {
@@ -221,7 +223,7 @@ async def get_knowledge_by_scope(
         manager = kb.ownership_manager
         is_admin = is_admin_role(current_user.get("role"))  # an admin reads any fact filed under these scopes
         list_facts = manager.get_indexed_facts if is_admin else manager.get_all_accessible_facts
-        fact_ids = await list_facts(*extract_user_context_from_request(current_user))
+        fact_ids = await list_facts(*await request_user_context(current_user))
         if scope or is_admin:  # an index may name a fact whose record is gone
             fact_ids = await manager.filter_stored_facts(fact_ids, scope)
 
@@ -314,7 +316,7 @@ async def get_group_knowledge(
         raise HTTPException(status_code=503, detail="Knowledge base not available")
 
     # Verify user is a member of the group
-    _, _, user_group_ids = extract_user_context_from_request(current_user)
+    _, _, user_group_ids = await request_user_context(current_user)
     if group_id not in user_group_ids:
         raise HTTPException(status_code=403, detail="Not authorized to access this group's knowledge")
 
@@ -368,8 +370,9 @@ async def share_knowledge(
         raise HTTPException(status_code=503, detail="Knowledge base not available")
 
     try:
-        user_id, _, _ = extract_user_context_from_request(current_user)
+        _, user_org_id, _ = extract_user_context_from_request(current_user)
         metadata = await _authorize_share_write(fact_id, kb, current_user)
+        await require_own_teams(share_request.group_ids, user_org_id)
 
         updated_metadata = await kb.ownership_manager.share_fact(
             fact_id=fact_id,
@@ -500,9 +503,11 @@ async def update_knowledge_permissions(
         # Fetch metadata and verify the caller is the owner
         user_id, user_org_id, _ = extract_user_context_from_request(current_user)
         metadata = await _fetch_and_verify_owner(fact_id, kb, current_user)
+        await require_own_teams(permissions_request.group_ids, user_org_id)
 
         # Apply visibility changes, and the org-level and admin-only guards, to metadata dict
         old_visibility = metadata.get("visibility")
+        await kb.ownership_manager.drop_lists_not_in_force(fact_id, metadata)  # by the previous visibility
         metadata = _apply_visibility_to_metadata(metadata, permissions_request, user_org_id, current_user.get("role"))
         await require_writable_organization(current_user, metadata["organization_id"])  # #24050
         await _write_fact_metadata(kb, fact_id, metadata)
