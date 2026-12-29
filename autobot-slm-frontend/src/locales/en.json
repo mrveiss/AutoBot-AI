@@ -461,7 +461,8 @@
     "viewCommitOnGithub": "View commit on GitHub",
     "fullCommitHashUnavailable": "Full commit hash unavailable",
     "removeCodeSourceAssignment": "Remove code source assignment?",
-    "deleteSchedule": "Delete schedule \"{name}\"?"
+    "deleteSchedule": "Delete schedule \"{name}\"?",
+    "specificNodes": "{count} specific node | {count} specific nodes"
   },
   "common": {
     "zeroSize": "0 B",
@@ -757,7 +758,8 @@
       "selectNode": "Select Node",
       "status": "Status",
       "failedToAssignNpuRole": "Failed to assign NPU role",
-      "pleaseSelectANode": "Please select a node"
+      "pleaseSelectANode": "Please select a node",
+      "noRoles": "None"
     },
     "decommissionModal": {
       "backupDataBeforeRemoval": "Backup data before removal",
@@ -2180,7 +2182,8 @@
     "value0Nodes": "({value0} nodes)",
     "value0OnlineValue1Offline": "{value0} online, {value1} offline",
     "value0Required": "{value0} (required)",
-    "serviceCount": "{count} service | {count} services"
+    "serviceCount": "{count} service | {count} services",
+    "editRole": "Edit Role: {name}"
   },
   "performance": {
     "alertRulesView": {
@@ -2762,7 +2765,8 @@
     "enablePolicy": "Enable policy: {name}",
     "expired": "Expired",
     "daysShort": "{days}d",
-    "fleetCertsLoadFailed": "Could not load the certificates of the fleet"
+    "fleetCertsLoadFailed": "Could not load the certificates of the fleet",
+    "enableTlsOnServices": "Enable TLS on {count} Service | Enable TLS on {count} Services"
   },
   "secretsHomeLink": {
     "checking": "Checking...",
@@ -3170,7 +3174,8 @@
         "profileReset": "Profile reset to default values.",
         "profileDeleted": "Profile deleted.",
         "profileCreated": "Profile \"{name}\" created.",
-        "profileDuplicated": "Duplicated as \"{name}\"."
+        "profileDuplicated": "Duplicated as \"{name}\".",
+        "createdBy": "Created by {name}"
       },
       "promptsSettings": {
         "allCategories": "All Categories",
@@ -3200,7 +3205,8 @@
         "failedToSavePrompt": "Failed to save prompt",
         "failedToRevertPrompt": "Failed to revert prompt",
         "youHaveUnsavedChangesDiscardThem": "You have unsaved changes. Discard them?",
-        "areYouSureYouWantToRevert": "Are you sure you want to revert this prompt to its default content?"
+        "areYouSureYouWantToRevert": "Are you sure you want to revert this prompt to its default content?",
+        "editing": "Editing: {name}"
       },
       "sSOSettings": {
         "confirmDeleteProvider": "Delete SSO provider \"{name}\"? This cannot be undone.",
@@ -3738,7 +3744,8 @@
       "failedToSaveSettings": "Failed to save settings",
       "timeSyncFailed": "Time sync failed",
       "failedToResetWizard": "Failed to reset wizard",
-      "failedToSaveSettingsList": "Failed to save setting(s): {keys}"
+      "failedToSaveSettingsList": "Failed to save setting(s): {keys}",
+      "inProgress": "In Progress: {step}"
     },
     "monitoringSettings": {
       "10Seconds": "10 seconds",

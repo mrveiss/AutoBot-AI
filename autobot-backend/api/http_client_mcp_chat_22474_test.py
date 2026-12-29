@@ -96,7 +96,7 @@ async def _call(method: str, url: str, *, chat: bool, replies: list, auth_off: b
             "autobot_shared.security.ssrf_guard.external_apis_disabled": lambda: False,
             "autobot_shared.url_safety.socket.getaddrinfo": fake_getaddrinfo({}, "140.82.112.5"),
             "services.mcp_admin_access.current_role_of": AsyncMock(return_value="admin"),
-            "services.mcp_admin_access.record_committed": AsyncMock(return_value=True),
+            "services.audit.audit.record_committed": AsyncMock(return_value=True),
             "services.run_jwt._is_denied": AsyncMock(return_value=False),
         }.items():
             stack.enter_context(patch(target, value))

@@ -431,7 +431,7 @@ onMounted(async () => {
             @click="handleApply"
           >
             <Icon v-if="loading" name="spinner" class="animate-spin mr-2" />
-            <span>{{ loading ? 'Applying…' : 'Apply Preset' }}</span>
+            <span>{{ $t(loading ? 'views.onboarding.applying' : 'views.onboarding.applyPreset') }}</span>
           </BaseButton>
         </div>
       </div>

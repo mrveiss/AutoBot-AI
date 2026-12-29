@@ -1,6 +1,7 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 import { createClient } from 'redis';
+import { redisDatabase } from './redis-connection.js';
 
 interface KnowledgeEntry {
   id: string;
@@ -22,14 +23,12 @@ export class KnowledgeIntegration {
   constructor(private redisConfig: any) {}
 
   async connect() {
-    // Connect to AutoBot's knowledge base database (DB 1)
-    this.redis = createClient({
-      ...this.redisConfig,
-      database: 1, // AutoBot's knowledge database
-    });
+    // Insights go to the platform's knowledge database, as before
+    const database = redisDatabase('knowledge');
+    this.redis = createClient({ ...this.redisConfig, database });
     this.redis.on('error', (err) => console.error('Knowledge Redis Error:', err));
     await this.redis.connect();
-    console.error('Connected to AutoBot knowledge base (DB 1)');
+    console.error(`Connected to AutoBot knowledge base (DB ${database})`);
   }
 
   async disconnect() {
@@ -68,11 +67,8 @@ export class KnowledgeIntegration {
   }
 
   private async analyzeErrorPatterns(): Promise<KnowledgeEntry[]> {
-    // Get tracking Redis connection (DB 10)
-    const trackingRedis = createClient({
-      ...this.redisConfig,
-      database: 10,
-    });
+    // The tracker's own database
+    const trackingRedis = createClient(this.redisConfig);
     await trackingRedis.connect();
 
     try {
@@ -120,10 +116,7 @@ export class KnowledgeIntegration {
   }
 
   private async analyzeTaskPatterns(): Promise<KnowledgeEntry[]> {
-    const trackingRedis = createClient({
-      ...this.redisConfig,
-      database: 10,
-    });
+    const trackingRedis = createClient(this.redisConfig);
     await trackingRedis.connect();
 
     try {
@@ -179,10 +172,7 @@ export class KnowledgeIntegration {
   }
 
   private async analyzeSystemPatterns(): Promise<KnowledgeEntry[]> {
-    const trackingRedis = createClient({
-      ...this.redisConfig,
-      database: 10,
-    });
+    const trackingRedis = createClient(this.redisConfig);
     await trackingRedis.connect();
 
     try {

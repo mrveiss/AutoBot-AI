@@ -163,6 +163,110 @@ def test_folders_with_a_setting_of_their_own_are_copied_too(tmp_path: Path) -> N
     assert _rows(out / "backend-database" / "conversation_files.db") == [("row",)]
 
 
+def test_the_transcriber_places_with_a_setting_of_their_own_are_copied_too(tmp_path: Path) -> None:
+    """#20489: the store's database is copied as a database, and what lies inside the store only once."""
+    data, store, out = tmp_path / "state", tmp_path / "calls", tmp_path / "backup"
+    data.mkdir()
+    for folder in (store / "uploads", tmp_path / "recordings"):
+        folder.mkdir(parents=True)
+        (folder / "call.wav").write_bytes(b"RIFF")
+    _database(store / "transcriber.db", "in the store")
+    _database(tmp_path / "elsewhere.db", "elsewhere")
+    named = [f"AUTOBOT_DATA_DIR={data}", f"TRANSCRIBER_DATA_DIR={store}"]
+    _settings(tmp_path, *named, f"AUTOBOT_UPLOAD_DIR={store / 'uploads'}")
+    with contextlib.closing(sqlite3.connect(store / "transcriber.db")) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("INSERT INTO entry VALUES ('new')")
+        db.commit()
+        inside = _run(tmp_path, "backup_backend_data", out)
+
+    assert inside.returncode == 0, inside.stdout + inside.stderr
+    assert _rows(out / "backend-transcriber" / "transcriber.db") == [("in the store",), ("new",)]
+    assert (out / "backend-transcriber" / "uploads" / "call.wav").is_file()
+    assert not (out / "backend-transcriber-uploads").exists()
+
+    _settings(
+        tmp_path,
+        *named,
+        f"AUTOBOT_UPLOAD_DIR={tmp_path / 'recordings'}",
+        f"AUTOBOT_TRANSCRIBER_DB_PATH={tmp_path / 'elsewhere.db'}",
+    )
+    outside = _run(tmp_path, "backup_backend_data", out)
+
+    assert outside.returncode == 0, outside.stdout + outside.stderr
+    assert (out / "backend-transcriber-uploads" / "call.wav").is_file()
+    assert _rows(out / "backend-database" / "transcriber.db") == [("elsewhere",)]
+
+
+def test_a_folder_that_holds_the_transcribers_is_copied_without_it(tmp_path: Path) -> None:
+    data, store, out = tmp_path / "state", tmp_path / "shared" / "calls", tmp_path / "backup"
+    data.mkdir()
+    _database(store / "transcriber.db", "row")
+    (tmp_path / "shared" / "a.txt").write_text("a", encoding="utf-8")
+    _settings(
+        tmp_path,
+        f"AUTOBOT_DATA_DIR={data}",
+        f"TRANSCRIBER_DATA_DIR={store}",
+        f"AUTOBOT_STORAGE_DIR={tmp_path / 'shared'}",
+    )
+
+    result = _run(tmp_path, "backup_backend_data", out)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _rows(out / "backend-transcriber" / "transcriber.db") == [("row",)]
+    assert os.listdir(out / "backend-conversation_files") == ["a.txt"]
+
+
+def test_the_configured_database_in_a_store_elsewhere_is_copied_as_a_database(tmp_path: Path) -> None:
+    data, store, out = tmp_path / "state", tmp_path / "calls", tmp_path / "backup"
+    data.mkdir()
+    database = store / "workspaces" / "chat.db"
+    _database(database, "old")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"TRANSCRIBER_DATA_DIR={store}", f"AUTOBOT_DB_PATH={database}")
+    with contextlib.closing(sqlite3.connect(database)) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("INSERT INTO entry VALUES ('new')")
+        db.commit()
+        result = _run(tmp_path, "backup_backend_data", out)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    copy = out / "backend-transcriber" / "workspaces" / "chat.db"
+    # Before the copy is opened: closing it removes a log beside it.
+    assert not copy.with_name("chat.db-wal").exists()
+    assert _rows(copy) == [("old",), ("new",)]
+
+
+def test_a_parent_step_after_a_link_is_followed_as_the_backend_does(tmp_path: Path) -> None:
+    data, out = tmp_path / "state", tmp_path / "backup"
+    (tmp_path / "disk" / "inner").mkdir(parents=True)
+    data.mkdir()
+    (tmp_path / "alias").symlink_to(tmp_path / "disk" / "inner")
+    for folder, text in ((tmp_path / "disk" / "calls", "right"), (tmp_path / "calls", "wrong")):
+        folder.mkdir()
+        (folder / "a.txt").write_text(text, encoding="utf-8")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"TRANSCRIBER_DATA_DIR={tmp_path}/alias/../calls")
+
+    result = _run(tmp_path, "backup_backend_data", out)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (out / "backend-transcriber" / "a.txt").read_text(encoding="utf-8") == "right"
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_a_place_in_the_data_folder_that_is_not_there_is_said(tmp_path: Path, there: bool) -> None:
+    """Said, not failed: the role names places there that are made at their first use."""
+    data = tmp_path / "state"
+    data.mkdir()
+    if there:
+        _database(data / "chat.db", "row")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"AUTOBOT_DB_PATH={data / 'chat.db'}")
+
+    result = _run(tmp_path, "backup_backend_data", tmp_path / "backup")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert ("AUTOBOT_DB_PATH is" in result.stdout and "was not found" in result.stdout) is not there
+
+
 def test_the_chats_and_databases_beside_the_code_are_copied_too(tmp_path: Path) -> None:
     """Their paths are relative (``data/chats``), so they are under the service's working directory."""
     data, out = tmp_path / "state", tmp_path / "backup"
@@ -211,11 +315,12 @@ def test_a_setting_written_with_export_or_spaces_is_read(tmp_path: Path) -> None
     assert (out / "backend" / "a.txt").is_file()
 
 
-def test_the_configured_database_in_a_folder_of_users_is_copied_as_a_database(tmp_path: Path) -> None:
+@pytest.mark.parametrize("setting", ["AUTOBOT_DB_PATH", "AUTOBOT_TRANSCRIBER_DB_PATH"])
+def test_the_configured_database_in_a_folder_of_users_is_copied_as_a_database(tmp_path: Path, setting: str) -> None:
     data, out = tmp_path / "state", tmp_path / "backup"
     database = data / "workspaces" / "chat.db"
     _database(database, "old")
-    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"AUTOBOT_DB_PATH={database}")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"{setting}={database}")
     with contextlib.closing(sqlite3.connect(database)) as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("INSERT INTO entry VALUES ('new')")
@@ -223,8 +328,128 @@ def test_the_configured_database_in_a_folder_of_users_is_copied_as_a_database(tm
         result = _run(tmp_path, "backup_backend_data", out)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert _rows(out / "backend" / "workspaces" / "chat.db") == [("old",), ("new",)]
+    # Before the copy is opened: closing it removes a log beside it.
     assert not (out / "backend" / "workspaces" / "chat.db-wal").exists()
+    assert _rows(out / "backend" / "workspaces" / "chat.db") == [("old",), ("new",)]
+
+
+@pytest.mark.parametrize("where", [".", "data/state"], ids=["above the code data", "inside the code data"])
+def test_what_is_left_out_is_left_out_at_every_place(tmp_path: Path, where: str) -> None:
+    backend, out = tmp_path / "install" / "autobot-backend", tmp_path / "backup"
+    data = backend / where
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}")
+    left_out = ("service-keys", "security/sso_keys", "cores")
+    for folder in {data, backend / "data"}:
+        for name in (*left_out, "chats"):
+            (folder / name).mkdir(parents=True)
+            (folder / name / "a.txt").write_text("a", encoding="utf-8")
+        (folder / "secrets.key").write_text("not a real one", encoding="utf-8")
+
+    result = _run(tmp_path, "backup_backend_data", out)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    others = ("backend/data",) if where == "." else ("backend-code-data", "backend-code-data/state")
+    for copy in ("backend", *others):
+        assert (out / copy / "chats" / "a.txt").is_file()
+        assert not {"service-keys", "cores", "secrets.key", ".env"} & set(os.listdir(out / copy))
+        assert not (out / copy / "security" / "sso_keys").exists()
+
+
+def test_what_is_left_out_is_left_out_in_the_default_folder_too(tmp_path: Path) -> None:
+    data, out = tmp_path / "all", tmp_path / "backup"
+    default = data / "state"
+    for name in ("service-keys", "security/sso_keys", "chats"):
+        (default / name).mkdir(parents=True)
+        (default / name / "a.txt").write_text("a", encoding="utf-8")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}")
+
+    result = _run(tmp_path, "backup_backend_data", out, prelude=f"_BACKEND_DATA_DIR={default}")
+
+    copy = out / "backend" / "state"
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (copy / "chats" / "a.txt").is_file()
+    assert not (copy / "service-keys").exists() and not (copy / "security" / "sso_keys").exists()
+
+
+@pytest.mark.parametrize("setting", ["AUTOBOT_DATA_DIR", "AUTOBOT_STORAGE_DIR", "TRANSCRIBER_DATA_DIR"])
+def test_the_top_folder_is_compared_like_any_other(tmp_path: Path, setting: str) -> None:
+    # Stand-ins that copy nothing: a comparison that is wrong here would otherwise read this whole machine.
+    copies = 'echo "COPIED $1"; }'
+    prelude = f"_backup_backend_folder() {{ {copies}\n_copy_backend_files() {{ {copies}"
+    _settings(tmp_path, f"{setting}=/")
+
+    result = _run(tmp_path, "backup_backend_data", tmp_path / "backup", prelude=prelude)
+
+    assert result.returncode == 1 and f"{setting} is /, " in result.stdout, result.stdout + result.stderr
+    assert "COPIED /" not in result.stdout.splitlines()
+
+
+def test_folders_are_compared_by_where_they_really_are(tmp_path: Path) -> None:
+    data, out = tmp_path / "state", tmp_path / "backup"
+    (data / "service-keys").mkdir(parents=True)
+    (data / "a.txt").write_text("a", encoding="utf-8")
+    (tmp_path / "files").symlink_to(data)
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"AUTOBOT_STORAGE_DIR={tmp_path / 'files'}")
+
+    result = _run(tmp_path, "backup_backend_data", out)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert set(os.listdir(out)) == {"backend", "backend-code-data"}
+    assert os.listdir(out / "backend") == ["a.txt"]
+
+
+@pytest.mark.parametrize("where", ["service-keys", "service-keys/inner", "cores"])
+def test_a_data_folder_that_is_never_copied_is_refused(tmp_path: Path, where: str) -> None:
+    data = tmp_path / "install" / "autobot-backend" / "data" / where
+    data.mkdir(parents=True)
+    (data / "a.txt").write_text("a", encoding="utf-8")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}")
+
+    result = _run(tmp_path, "backup_backend_data", tmp_path / "backup")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "AUTOBOT_DATA_DIR is" in result.stdout and not (tmp_path / "backup").exists()
+
+
+def test_a_setting_that_names_a_place_left_out_fails_the_backup(tmp_path: Path) -> None:
+    data = tmp_path / "state"
+    (data / "media-work" / "recordings").mkdir(parents=True)
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"AUTOBOT_UPLOAD_DIR={data / 'media-work' / 'recordings'}")
+
+    result = _run(tmp_path, "backup_backend_data", tmp_path / "backup")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "AUTOBOT_UPLOAD_DIR is" in result.stdout and "not copied with the data" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("keys", "setting", "status"),
+    [
+        ("state/vault", "", 0),
+        ("disk/keys", "AUTOBOT_UPLOAD_DIR=disk/keys", 1),
+        ("disk/keys", "AUTOBOT_UPLOAD_DIR=disk", 0),
+    ],
+    ids=["in the data folder", "named by a setting", "in a folder a setting names"],
+)
+def test_what_is_left_out_by_a_link_is_left_out_where_it_really_is(
+    tmp_path: Path, keys: str, setting: str, status: int
+) -> None:
+    data, out = tmp_path / "state", tmp_path / "backup"
+    for folder in (data, tmp_path / keys):
+        folder.mkdir(parents=True)
+        (folder / "kept.txt").write_text("a", encoding="utf-8")
+    (tmp_path / keys / "a.pem").write_text("not a real one", encoding="utf-8")
+    (data / "service-keys").symlink_to(tmp_path / keys)
+    name, _, place = setting.partition("=")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", *([f"{name}={tmp_path / place}"] if name else []))
+
+    result = _run(tmp_path, "backup_backend_data", out)
+
+    assert result.returncode == status, result.stdout + result.stderr
+    assert (out / "backend" / "kept.txt").is_file()
+    for copy in ("backend/vault", "backend-transcriber-uploads", "backend-transcriber-uploads/keys"):
+        assert not (out / copy / "a.pem").exists()
+    assert ("not copied with the data" in result.stdout) is bool(status)
 
 
 @pytest.mark.parametrize("aiml", ["same", "other"])

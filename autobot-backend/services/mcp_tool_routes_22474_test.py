@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import importlib
 import inspect
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.routing import APIRoute
@@ -93,7 +93,7 @@ async def test_the_dispatcher_reads_the_registry_with_the_service_key() -> None:
     key = {"X-Internal-API-Key": "k"}
     with (
         patch("services.mcp_dispatch.get_http_client", return_value=client),
-        patch("services.mcp_dispatch.key_headers", return_value=key),
+        patch("services.mcp_dispatch.key_headers_for", AsyncMock(return_value=key)),
     ):
         await MCPDispatcher().refresh_tool_cache()
 

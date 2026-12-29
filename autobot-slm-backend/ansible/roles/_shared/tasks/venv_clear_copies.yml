@@ -1,0 +1,39 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# The end of a provision: once the venv imports, a copy an interrupted update left is out of date, and putting it
+# back later would undo the provision. Takes venv_path, venv_user and venv_import_check, as the files beside it do.
+
+- name: "Venv | See that the provisioned venv imports"
+  ansible.builtin.command:
+    argv: ["{{ venv_path }}/bin/python", -c, "{{ venv_import_check }}"]
+  register: _venv_provisioned
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ venv_user }}"
+
+# Renamed first, removed after: cut off during a removal, no half-removed copy is left to be taken for a whole one.
+- name: "Venv | Remove a partial copy and an earlier spent one"
+  ansible.builtin.file:
+    path: "{{ venv_path }}.{{ item }}"
+    state: absent
+  become: true
+  loop: [copying, discard]
+  when: _venv_provisioned.rc | default(1) == 0
+
+- name: "Venv | Retire the copy an interrupted update left"
+  ansible.builtin.command:
+    argv: [mv, "{{ venv_path }}.previous", "{{ venv_path }}.discard"]
+    removes: "{{ venv_path }}.previous"
+  become: true
+  when: _venv_provisioned.rc | default(1) == 0
+
+- name: "Venv | Remove the retired copy"
+  ansible.builtin.file:
+    path: "{{ venv_path }}.discard"
+    state: absent
+  become: true
+  when: _venv_provisioned.rc | default(1) == 0

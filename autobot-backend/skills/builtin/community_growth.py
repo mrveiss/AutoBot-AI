@@ -19,6 +19,12 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url
 from autobot_shared.prompt_rules import frame_untrusted_block, sanitize_injected
 from autobot_shared.ssot_config import get_ollama_url
+from services.web_search_privacy import (  # nosemgrep: extension-no-core-internals
+    BLOCKED_MESSAGE,
+    QueryBlocked,
+    outbound_query,
+    safe_search_params,
+)
 from skills.base_skill import BaseSkill, SkillConfigField, SkillManifest
 
 try:
@@ -205,12 +211,17 @@ class CommunityGrowthSkill(BaseSkill):
         if error:
             return {"success": False, "error": error}
 
-        query = " ".join(keywords)
+        try:
+            query = outbound_query(" ".join(keywords))  # anonymize_requests (#19225)
+        except QueryBlocked:
+            return {"success": False, "error": BLOCKED_MESSAGE}
+        logger.info("Reddit search, query of %d characters", len(query))
+        safety = safe_search_params("reddit")
 
         def _sync_search() -> List[Dict[str, Any]]:
             results = []
             for sub_name in subreddits:
-                for post in reddit.subreddit(sub_name).search(query, limit=limit):
+                for post in reddit.subreddit(sub_name).search(query, limit=limit, params=safety):
                     if post.score >= min_score:
                         results.append(
                             {

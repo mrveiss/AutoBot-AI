@@ -168,7 +168,7 @@ function truncateValue(value: string, maxLength = 50): string {
 }
 
 .config-duplicates-section h3 .icon {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .config-duplicates-section .duplicates-list {

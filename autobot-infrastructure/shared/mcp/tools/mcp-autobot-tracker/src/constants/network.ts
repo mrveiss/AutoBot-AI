@@ -29,7 +29,7 @@ export const NetworkConstants = {
   // VM Infrastructure IPs
   FRONTEND_VM_IP: process.env.FRONTEND_VM_IP || '',
   NPU_WORKER_VM_IP: process.env.NPU_WORKER_VM_IP || '',
-  REDIS_VM_IP: process.env.REDIS_VM_IP || '',
+  REDIS_VM_IP: process.env.AUTOBOT_REDIS_HOST || process.env.REDIS_VM_IP || '', // display only
   AI_STACK_VM_IP: process.env.AI_STACK_VM_IP || '',
   BROWSER_VM_IP: process.env.BROWSER_VM_IP || '',
 
