@@ -37,6 +37,17 @@ class WorkerRoutesMixin:
     #: Whether OpenVINO listed an NPU; None while it was not asked or gave no list. ``npu_available`` counts a GPU too.
     npu_present: bool | None = None
 
+    def device_in_use(self, model_name: str | None = None) -> str | None:
+        """The one name of the device in use (#24280): what the model manager selected, else None.
+
+        None when nothing was selected or the selection was only assumed. A loaded model keeps the name it was
+        loaded with, because parallel mode puts workloads on different devices.
+        """
+        if self._model_manager is None:
+            return None
+        model = self.loaded_models.get(model_name, {}) if model_name else {}
+        return model["device"] if "device" in model else self._model_manager.selected_device
+
     def setup_routes(self):
         """Register all API routes. Issue #2346: decomposed from monolithic method."""
         self._register_lifecycle_events()
@@ -101,6 +112,7 @@ class WorkerRoutesMixin:
                 "task_stats": stats,
                 "loaded_models": {
                     name: {
+                        "device": info.get("device"),
                         "estimated_size_mb": info.get("size_mb", 0),
                         "load_time": info.get("load_time", "unknown"),
                         "last_used": info.get("last_used", "never"),
@@ -144,7 +156,6 @@ class WorkerRoutesMixin:
                 try:
                     manager_info = self._model_manager.get_device_info()
                     info["model_manager"] = manager_info
-                    info["selected_device"] = manager_info.get("selected_device", "UNKNOWN")
                     info["available_providers"] = manager_info.get("available_providers", [])
                     info["directml_available"] = manager_info.get("directml_available", False)
                 except Exception as e:
@@ -152,12 +163,12 @@ class WorkerRoutesMixin:
                     info["model_manager_error"] = "Failed to retrieve model manager info"
             else:
                 info["model_manager"] = None
-                info["selected_device"] = "MOCK (no model manager)"
+            info["selected_device"] = self.device_in_use()
 
             # Add loaded models with their device info
             info["loaded_models"] = {
                 name: {
-                    "device": model_info.get("device", "UNKNOWN"),
+                    "device": model_info.get("device"),
                     "real_inference": model_info.get("real_inference", False),
                     "optimized_for_npu": model_info.get("optimized_for_npu", False),
                     "backend": model_info.get("backend", "Unknown"),
@@ -250,7 +261,7 @@ class WorkerRoutesMixin:
             processing_time = (time.time() - start_time) * 1000
 
             model_info = self.loaded_models.get(model_name, {})
-            device = model_info.get("device", "NPU" if self.npu_available else "CPU")
+            device = self.device_in_use(model_name)
             real_inference = model_info.get("real_inference", False)
 
             return {
@@ -294,7 +305,7 @@ class WorkerRoutesMixin:
                 "documents_searched": len(document_embeddings),
                 "results_returned": len(results),
                 "processing_time_ms": processing_time,
-                "device": "NPU" if self.npu_available else "CPU",
+                "device": self.device_in_use("nomic-embed-text"),
             }
         except Exception as e:
             logger.error(f"Semantic search failed: {e}")
@@ -312,7 +323,7 @@ class WorkerRoutesMixin:
                     "status": "success",
                     "model": model_name,
                     "optimization_level": optimization_level,
-                    "optimized_for_npu": True,
+                    "optimized_for_npu": self.loaded_models.get(model_name, {}).get("optimized_for_npu", False),
                 }
             except Exception as e:
                 logger.error(f"Model optimization failed: {e}")

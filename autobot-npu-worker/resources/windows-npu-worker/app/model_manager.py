@@ -149,21 +149,12 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
             actual_providers = session.get_providers()
             logger.info(f"Session created with providers: {actual_providers}")
 
-            # Update selected device based on actual provider
-            if "OpenVINOExecutionProvider" in actual_providers:
-                # OpenVINO EP is being used - check which device it's targeting
-                self._selected_device = self._openvino_device  # NPU, GPU, or CPU
-            elif "DmlExecutionProvider" in actual_providers:
-                self._selected_device = "DirectML"
-            elif "CUDAExecutionProvider" in actual_providers:
-                self._selected_device = "CUDA"
-            else:
-                self._selected_device = "CPU"
+            self._record_session_device(providers, actual_providers)
 
             self._sessions[model_name] = session
             self._model_configs[model_name] = SUPPORTED_MODELS.get(model_name, {})
 
-            logger.info(f"Model {model_name} loaded successfully on {self._selected_device}")
+            logger.info(f"Model {model_name} loaded successfully on {self.selected_device or 'an unconfirmed device'}")
             return True
 
         except Exception as e:
@@ -223,7 +214,7 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
 
     @property
     def selected_device(self) -> str | None:
-        """What the last loaded model runs on (NPU, GPU, DirectML, CUDA or CPU); None before one was loaded."""
+        """What was selected last (NPU, GPU, DirectML, CUDA or CPU); None when unknown or only assumed."""
         return self._selected_device
 
     def get_device_info(self) -> Dict[str, Any]:
@@ -231,13 +222,15 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
         try:
             self._initialize_onnx_runtime()
 
-            # Get the full device name for the selected device
-            selected_full_name = self._device_full_names.get(self._openvino_device, self._selected_device or "Unknown")
+            # Every name of a device below is None, and every flag False, when the selection is not known
+            selected = self.selected_device
+            selected_full_name = self._device_full_names.get(selected, selected)
+            listed = self._openvino_device if selected else None
 
             info = {
-                "selected_device": self._selected_device or "Unknown",
+                "selected_device": selected,
                 "selected_device_full_name": selected_full_name,
-                "openvino_device": self._openvino_device,
+                "openvino_device": listed,
                 "available_providers": self._available_providers,
                 "device_priority": [
                     "OpenVINOExecutionProvider (NPU)",
@@ -245,9 +238,9 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
                     "DmlExecutionProvider",
                     "CPUExecutionProvider",
                 ],
-                "is_npu": self._selected_device == "NPU" or self._openvino_device == "NPU",
-                "is_gpu": self._selected_device in ["GPU", "DirectML", "CUDA"] or self._openvino_device == "GPU",
-                "is_cpu": self._selected_device == "CPU" and self._openvino_device == "CPU",
+                "is_npu": selected == "NPU",
+                "is_gpu": selected in ["GPU", "DirectML", "CUDA"],
+                "is_cpu": selected == "CPU",
                 "backend": "ONNX Runtime + OpenVINO EP",
                 "device_full_names": self._device_full_names,
             }
@@ -267,7 +260,7 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
                     info["openvino_devices"] = ["Unknown"]
             else:
                 info["openvino_available"] = False
-                info["device_name"] = self._selected_device
+                info["device_name"] = selected
 
             # Check DirectML as fallback
             info["directml_available"] = "DmlExecutionProvider" in self._available_providers
@@ -275,7 +268,7 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
             return info
 
         except Exception as e:
-            return {"error": str(e), "selected_device": "UNKNOWN"}
+            return {"error": str(e), "selected_device": None}
 
 
 # Alias for backwards compatibility

@@ -63,7 +63,7 @@ class WorkerInferenceMixin:
                 "embedding": embedding,
                 "mock": mock,
                 "model_used": model_name,
-                "device": "NPU_CACHED",
+                "device": self.device_in_use(model_name),
                 "cache_hit": True,
             }
 
@@ -81,7 +81,7 @@ class WorkerInferenceMixin:
             "embedding": embedding,
             "mock": mock,
             "model_used": model_name,
-            "device": "NPU" if self.npu_available else "CPU",
+            "device": self.device_in_use(model_name),
             "processing_time_ms": processing_time,
             "cache_hit": False,
         }

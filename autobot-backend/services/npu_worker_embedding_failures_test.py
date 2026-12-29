@@ -137,6 +137,8 @@ def test_mixed_batch_marks_cached_mock_and_new_real_embedding():
     client.post("/embedding/generate", json=["cached"], params={"model_name": "model"})
 
     class Manager:
+        selected_device = "CPU"
+
         def generate_embedding(self, text, model_name):
             return [1.0, 0.0]
 

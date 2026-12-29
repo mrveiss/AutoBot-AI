@@ -172,6 +172,10 @@ Expected response:
 `measured` holds only what the worker counted or timed. `average_inference_time_ms` appears after the first request.
 Utilization, temperature and power are not in the answer, because the worker cannot measure them.
 
+`device`, here and in every other answer, is the device the model manager selected (`NPU`, `GPU`, `GPU.1`, `DirectML`,
+`CUDA` or `CPU`). It is `null` when that is not known, for example when the `openvino` package is missing and the
+device could only be assumed. `npu_available` is true for a GPU too; `npu_present` says whether an NPU was listed.
+
 ### Performance Benchmark
 ```powershell
 curl http://localhost:8082/performance/benchmark

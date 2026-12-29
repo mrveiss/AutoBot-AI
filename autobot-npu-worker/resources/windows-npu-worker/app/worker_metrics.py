@@ -68,10 +68,6 @@ class WorkerMetricsMixin:
             "metrics": figures,
         }
 
-    def device_in_use(self) -> str | None:
-        """The device the model manager selected, or None before it loaded a model."""
-        return self._model_manager.selected_device if self._model_manager is not None else None
-
     def estimate_model_size(self, model_name: str) -> int:
         """Estimate model size in MB using constants"""
         model_lower = model_name.lower()
@@ -108,7 +104,7 @@ class WorkerMetricsMixin:
             "texts_processed": len(test_texts),
             "total_time_ms": embedding_time,
             "avg_time_per_text_ms": embedding_time / len(test_texts),
-            "device_used": "NPU" if self.npu_available else "CPU",
+            "device_used": self.device_in_use("nomic-embed-text"),
         }
 
         # Search benchmark
@@ -122,7 +118,7 @@ class WorkerMetricsMixin:
             "documents_searched": len(embeddings),
             "results_returned": len(search_results),
             "total_time_ms": search_time,
-            "device_used": "NPU" if self.npu_available else "CPU",
+            "device_used": self.device_in_use("nomic-embed-text"),
         }
 
         return results
