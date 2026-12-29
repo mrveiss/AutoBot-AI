@@ -106,6 +106,22 @@ def _install_stubs() -> dict:
     # services (top-level package only — prevent __init__ from running)
     _stub("services")
 
+    # services.vnc_observations (#24191) — the Redis-backed observation store
+    _stub(
+        "services.vnc_observations",
+        VNC_TYPES=frozenset({"desktop", "browser"}),
+        add_observation=AsyncMock(),
+        recent_observations=AsyncMock(return_value=[]),
+    )
+    _stub(
+        "api.vnc_mcp_context",
+        browser_vnc_state=AsyncMock(return_value={}),
+        playwright_state=AsyncMock(return_value={}),
+        vnc_status=AsyncMock(return_value={}),
+    )
+    _stub("autobot_shared.security")
+    _stub("autobot_shared.security.failure_description", describe_failure=str)
+
     # services.mcp_bridge_manifest
     class _FakeManifest:  # noqa: D101
         def __init__(self, **kw):

@@ -63,6 +63,8 @@ from autobot_shared.logging_manager import get_logger
 from chat_workflow.llm_handler import _emit_before_tool_execute
 from chat_workflow.tool_dispatch_guards import MCP_BRIDGE_APPROVED_KEY, call_params
 from chat_workflow.typed_values import PLACEHOLDER_REFUSAL, types_placeholder
+from services.mcp_admin_access import record_admin_tool
+from services.mcp_tool_routes import ADMIN_GATED_BRIDGES
 
 logger = get_logger(__name__)
 
@@ -93,6 +95,15 @@ async def dispatch_bridge_call(
     return await dispatcher.dispatch(
         tool_name, arguments, role=role, person_approved=approved, **caller_identity(ctx, session_id)
     )
+
+
+async def note_refused(message: WorkflowMessage, tool: dict, ctx: Any, session_id: str) -> WorkflowMessage:
+    """*message*, a hook's refusal of an MCP call, after recording it when the tool is admin-only (#22474)."""
+    bridge = tool.get("bridge")
+    if bridge in ADMIN_GATED_BRIDGES and message.metadata.get("reason") == "permission_denied":
+        user_id = caller_identity(ctx, session_id)["user_id"]
+        await record_admin_tool(user_id, tool.get("name", ""), bridge, "denied", session_id=session_id)
+    return message
 
 
 async def permission_denial(

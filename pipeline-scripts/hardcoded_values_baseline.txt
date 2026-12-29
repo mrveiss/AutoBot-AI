@@ -124,7 +124,6 @@
 1|other|autobot-backend/api/data_storage.py|100
 1|other|autobot-backend/api/documents.py|50
 1|other|autobot-backend/api/error_monitoring.py|10
-1|other|autobot-backend/api/filesystem_mcp.py|"/tmp/autobot/
 1|other|autobot-backend/api/filesystem_mcp.py|"/tmp/autobot/logs
 3|other|autobot-backend/api/filesystem_mcp.py|"user"
 3|other|autobot-backend/api/git_mcp.py|"user"

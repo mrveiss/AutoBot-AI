@@ -178,3 +178,15 @@ register_env_var(
         component="workspace",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKSPACE_DISK_QUOTA_ENABLED",
+        type=bool,
+        default=False,
+        description=(
+            "Whether a task workspace container gets a disk size quota " "(services/docker_task_workspace.py, #11694)."
+        ),
+        component="workspace",
+    )
+)

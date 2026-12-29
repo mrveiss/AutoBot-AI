@@ -13,7 +13,7 @@ import json
 from typing import Dict, List
 
 from api.source_scope import require_source_id
-from autobot_shared.env_utils import blank_to_none
+from autobot_shared.env_utils import blank_to_none, truthy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
@@ -66,7 +66,7 @@ EMBEDDING_BATCH_SIZE = max(10, min(config.codebase_index_embed_batch_size, 500))
 
 # Enable incremental indexing (only re-index changed files)
 # Default: False (full re-index - current behavior)
-INCREMENTAL_INDEXING_ENABLED = config.codebase_index_incremental.lower() == "true"
+INCREMENTAL_INDEXING_ENABLED = truthy(config.codebase_index_incremental)
 
 # Redis key prefix for file hashes — imported from progress_tracker (SSOT)
 

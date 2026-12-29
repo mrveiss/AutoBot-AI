@@ -485,6 +485,47 @@ it and this entry be removed.
 
 ---
 
+## Boolean flags read without `env_utils`
+
+**Shared authority not used:** `autobot_shared/env_utils.py` (`env_flag`, `truthy`, `parse_flag_or_default`)
+**Issue:** #17855
+
+| File and symbol | Reason |
+|---|---|
+| `autobot-infrastructure/autobot-npu-worker/docker/npu_inference_server.py` (TLS switch) | the image has no `autobot_shared` |
+| `autobot-infrastructure/shared/docker/ai-stack/ai_api_server.py` (TLS switch) | the image has no `autobot_shared` |
+| `autobot-npu-worker/resources/windows-npu-worker/app/npu_worker.py` (`ALLOW_MOCK_INFERENCE`, TLS switch) | the standalone worker has no `autobot_shared` on disk |
+| `autobot-slm-backend/venv_provenance.py` (`allow_unverified_removal`) | runs on its own on nodes where `autobot_shared` may not import |
+| `autobot-slm-backend/services/pending_role_provisioning.py` | copies Ansible's own boolean rules, which decide what the playbook does |
+| `autobot_shared/chat_model_context.py` (`chat_num_gpu`) | not a flag: the value is a number or the word `off` |
+| `autobot_shared/paths.py` (`_refuse_a_foreign_checkout`) | a test-fixture marker that only the exact value `1` opens; more spellings would widen it |
+
+The first three rows accept only `true` (any case), so `1`, `yes` and `on` leave the switch off.
+
+**Revisit when:** those images or the Windows worker ship `autobot_shared`.
+
+**Grep check:** `grep -n "autobot_shared" autobot-infrastructure/autobot-npu-worker/docker/npu_inference_server.py` — an
+import there means the first row is obsolete. `repo_tests/one_shared_authority_callers_17855_test.py` fails on a new
+in-place parser in the backend, SLM backend and `autobot_shared`.
+
+---
+
+## Retry and token counting kept beside the shared authority
+
+**Issue:** #17855
+
+| File and symbol | Shared authority not used | Reason |
+|---|---|---|
+| `autobot-backend/llm_shared/optimization/rate_limiter.py` (`RateLimitHandler.execute_with_retry`) | the retry loop of `autobot_shared/retry_mechanism.py` | the delay comes from the server's `retry-after` on each error and whether to retry from the response status; `RetryPolicy` takes exception types and computes the delay from the attempt number only. Its delay curve is the shared one |
+| `autobot_shared/backoff.py` (`exponential_backoff_delay`) | `RetryMechanism.calculate_delay` | `retry_mechanism` imports `ssot_constants`, which re-exports this function, so delegating would be an import cycle |
+| `autobot-backend/utils/token_budget_chunking.py` (word count) | `token_count.estimate_fast` (the #13694 CJK fix) | `max_tokens` was tuned in words; counting characters would move every chunk boundary. A CJK run still counts as one word |
+
+**Revisit when:** `RetryPolicy` accepts a per-error delay, `ssot_constants` drops the re-export, or stored chunks are rebuilt.
+
+**Grep check:** `grep -rn "retry_after" autobot_shared/retry_mechanism.py` — a match means the first row may be obsolete.
+
+---
+
 ## Memory graph vs knowledge-base visibility — two models on purpose
 
 **Files:** `autobot-backend/autobot_memory_graph/owner_scope.py`, `autobot-backend/knowledge/search_filters.py`
