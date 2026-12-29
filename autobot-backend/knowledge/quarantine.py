@@ -142,6 +142,7 @@ async def audit_quarantine_read(actor: str | None, surface: str, ids: Iterable[s
     """Write the one audit entry an opt-out read owes: who, which surface, how many, which ids (#19163).
 
     Goes through the canonical ``services.audit_logger.audit_log``; there is no second audit path.
+    The write is awaited until the row is committed (``durable``); a scheduled one can still fail unseen.
     Raises :class:`QuarantineAuditFailed` when the entry is not written -- the caller then serves nothing.
     """
     from services.audit.taxonomy import AuditAction
@@ -154,6 +155,7 @@ async def audit_quarantine_read(actor: str | None, surface: str, ids: Iterable[s
             user_id=actor,
             resource=surface,
             details={"surface": surface, "count": len(id_list), "ids": id_list},
+            durable=True,
         )
     except Exception as exc:
         raise QuarantineAuditFailed(surface) from exc
@@ -162,14 +164,16 @@ async def audit_quarantine_read(actor: str | None, surface: str, ids: Iterable[s
     return True
 
 
-async def apply_quarantine(facts: list, include_quarantined: bool, audit_actor: str | None) -> list:
-    """``get_all_facts``' last step: drop quarantined facts, or audit the read that keeps them (#19163).
+async def apply_quarantine(
+    facts: list, include_quarantined: bool, audit_actor: str | None, surface: str = "kb.get_all_facts"
+) -> list:
+    """The last step of a read of facts: drop quarantined ones, or audit the read that keeps them (#19163).
 
     The audit comes first; if it cannot be written :class:`QuarantineAuditFailed` propagates and no fact
     is returned.
     """
     if include_quarantined:
-        await audit_quarantine_read(audit_actor, "kb.get_all_facts", quarantined_ids(facts))
+        await audit_quarantine_read(audit_actor, surface, quarantined_ids(facts))
         return facts
     return [f for f in facts if not_quarantined(f)]
 
