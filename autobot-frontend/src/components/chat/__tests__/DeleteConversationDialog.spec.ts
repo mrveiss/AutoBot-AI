@@ -74,6 +74,18 @@ describe('DeleteConversationDialog transfer choices (#24161)', () => {
     w.unmount()
   })
 
+  it('sends the categories a person typed as the tags the server reads', async () => {
+    const w = render({ fileStats })
+    radio('transfer_kb')!.click()
+    await flushPromises()
+    const field = document.querySelector<HTMLInputElement>('input[type="text"]')!
+    field.value = 'billing, 2026 ,'
+    field.dispatchEvent(new Event('input'))
+    confirmButton().click()
+    expect(w.emitted('confirm')![0][1]).toMatchObject({ tags: ['billing', '2026'] })
+    w.unmount()
+  })
+
   it('goes back to deleting the files once the parent has closed it', async () => {
     const w = render({ fileStats })
     radio('transfer_shared')!.click()

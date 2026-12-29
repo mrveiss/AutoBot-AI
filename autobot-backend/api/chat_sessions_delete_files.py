@@ -63,7 +63,7 @@ async def _transfer(request: Request, files, session_id: str, destination: str, 
             session_id,
             destination,
             target_path=options.get("target_path"),
-            tags=options.get("tags", ["conversation_archive"]),
+            tags=options.get("tags") or ["conversation_archive"],
             principal=await resolve_human_user(request),
         )
         left = _still_in_chat(result, await files.session_file_names(session_id))

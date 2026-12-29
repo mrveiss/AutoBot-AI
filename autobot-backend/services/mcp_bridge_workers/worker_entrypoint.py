@@ -70,6 +70,7 @@ from services.mcp_tool_routes import (  # noqa: E402
     GET_TOOLS,
     TOOL_ROUTE_NAMES,
     WRITE_REFUSAL,
+    invalid_arguments_text,
     run_task_id,
 )
 from services.worker_call_context import sent_call_context  # noqa: E402
@@ -141,8 +142,7 @@ def _body_argument(annotation: Any, tool_name: str, arguments: Dict[str, Any]) -
     try:
         return annotation.model_validate(arguments)
     except ValidationError as exc:
-        fields = sorted({".".join(str(part) for part in error["loc"]) or "body" for error in exc.errors()})
-        raise ToolArgumentsError(f"invalid arguments for {tool_name}: {', '.join(fields)}") from None
+        raise ToolArgumentsError(invalid_arguments_text(tool_name, [error["loc"] for error in exc.errors()])) from None
 
 
 def _require_caller(bridge_name: str, tool_name: str, caller: Any) -> str:
@@ -270,7 +270,7 @@ async def _handle_request(bridge: Any, req: Dict[str, Any]) -> Dict[str, Any]:
     except ToolArgumentsError as exc:
         return _error(req_id, -32602, str(exc))
     except CallerRefusedError as exc:
-        logger.warning("worker: refused %s", safe_log_text(exc))
+        logger.warning("worker: tool %s refused: %s", tool, type(exc).__name__)
         return _error(req_id, -32000, str(exc))
     except HTTPException as exc:  # the handler's own refusal: neither the caller nor the log gets its detail
         logger.info("worker: tool %s refused with %s: %s", tool, exc.status_code, describe_failure(exc))

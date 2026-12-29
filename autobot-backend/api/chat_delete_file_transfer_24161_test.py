@@ -18,8 +18,9 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from api import chat_memory_cleanup, chat_sessions, chat_sessions_delete_files
 from api.chat_memory_cleanup_test import SID, _chat, world  # noqa: F401 -- fixture
 from conversation_file_manager import ConversationFileManager
-from exceptions import ResourceNotFoundError
+from exceptions import ResourceNotFoundError, ValidationError
 from security.session_posture import SessionPosture
+from tests.conftest import load_real_auth_middleware
 
 _REAL_SESSION_CLEANUP = chat_sessions._perform_all_session_cleanup  # ``world`` replaces it
 _USER = {"username": "root", "user_id": "u-root", "role": "admin"}
@@ -52,14 +53,19 @@ async def chat(world, tmp_path, monkeypatch):  # noqa: F811
 
 
 def _auth_stubs(monkeypatch) -> SimpleNamespace:
-    """Who is signed in, and the two stores the transfer rule reads; the rule itself is the route's own."""
+    """Who is signed in, and the two stores the transfer rule reads; the rule itself is the route's own.
+
+    Under pytest ``auth_middleware`` is a stub whose admin gate refuses nobody, so the gate is the real one.
+    """
+    real = load_real_auth_middleware()
     auth = SimpleNamespace(
         caller=AsyncMock(return_value=_USER),
         check_file_permissions=AsyncMock(return_value=(True, _USER)),
         ownership=AsyncMock(return_value={}),
     )
-    monkeypatch.setattr("auth_middleware.resolve_human_user", auth.caller)
-    monkeypatch.setattr("auth_middleware.admit_opted_in_service", AsyncMock(return_value=None))
+    monkeypatch.setattr(real, "resolve_human_user", auth.caller)
+    monkeypatch.setattr(real, "admit_opted_in_service", AsyncMock(return_value=None))
+    monkeypatch.setattr(chat_sessions_delete_files, "check_admin_permission", real.check_admin_permission)
     monkeypatch.setattr("auth_rbac.audit_role_denied", MagicMock())
     monkeypatch.setattr(chat_sessions_delete_files, "resolve_human_user", auth.caller)
     monkeypatch.setattr("api.conversation_files.get_auth_middleware", lambda: auth)
@@ -119,6 +125,24 @@ async def test_every_file_is_moved_and_then_the_chat_is_deleted(chat, file_actio
         facts = [call.args[1] for call in chat.kb.add_document.await_args_list]
         assert [fact["owner_id"] for fact in facts] == ["u-root", "u-root"]
         assert not any("source_session_id" in fact for fact in facts)  # the key the chat's cleanup deletes by
+
+
+@pytest.mark.parametrize(
+    ("entered", "stored"), [(["billing", "2026"], ["billing", "2026"]), ([], ["conversation_archive"])]
+)
+@pytest.mark.asyncio
+async def test_the_names_entered_for_the_knowledge_base_are_the_files_tags(chat, monkeypatch, entered, stored):
+    transfer = AsyncMock(wraps=chat.files.transfer_session_files)
+    monkeypatch.setattr(chat.files, "transfer_session_files", transfer)
+    await _delete(chat, "transfer_kb", tags=entered)
+    assert transfer.await_args.kwargs["tags"] == stored
+    assert [call.args[1]["tags"] for call in chat.kb.add_document.await_args_list] == [stored, stored]
+
+
+@pytest.mark.parametrize("file_options", ["[]", "null", '"text"', "1", "{"])
+def test_options_that_are_no_object_are_refused(file_options):
+    with pytest.raises(ValidationError):
+        chat_sessions._validate_delete_session_params(SID, "transfer_kb", file_options)
 
 
 @pytest.mark.asyncio

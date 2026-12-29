@@ -11,6 +11,10 @@ such route, over every bridge.
 
 from __future__ import annotations
 
+from typing import Iterable, Sequence
+
+from autobot_shared.tool_catalogue import DESKTOP_ACTION_TOOLS, FILESYSTEM_BRIDGE_WRITE_TOOLS
+
 #: Tools whose route is not named after them.
 TOOL_ROUTE_NAMES: dict[str, str] = {
     "database_query": "query",
@@ -35,7 +39,7 @@ TOOL_ROUTE_NAMES: dict[str, str] = {
 }
 
 #: The filesystem tools that change something.
-WRITE_TOOLS = frozenset({"write_file", "edit_file", "create_directory", "move_file"})
+WRITE_TOOLS = frozenset(FILESYSTEM_BRIDGE_WRITE_TOOLS)
 
 #: The filesystem bridge's refusal of a write outside its writable folders. A fixed text with no path, so
 #: a worker passes it on to the model as it is.
@@ -74,7 +78,7 @@ ADMIN_GATED_BRIDGES = frozenset(
 CHAT_CLOSED_BRIDGES = frozenset({"database_mcp", "browser_mcp"})
 
 #: Single tools closed the same way: input into a live desktop reaches whatever that desktop reaches.
-CHAT_CLOSED_TOOLS = frozenset({"desktop_mouse_click", "desktop_keyboard_type", "desktop_special_key"})
+CHAT_CLOSED_TOOLS = frozenset(DESKTOP_ACTION_TOOLS)
 
 #: Bridges that run in this process only: what limits a chat call is applied by the route's own request.
 IN_PROCESS_ONLY_BRIDGES = frozenset({"http_client_mcp"})
@@ -83,6 +87,12 @@ IN_PROCESS_ONLY_BRIDGES = frozenset({"http_client_mcp"})
 def closed_to_chat(bridge: str, tool_name: str) -> bool:
     """Whether a chat may not use *tool_name* of *bridge*, whatever the user's role."""
     return bridge in CHAT_CLOSED_BRIDGES or tool_name in CHAT_CLOSED_TOOLS
+
+
+def invalid_arguments_text(tool_name: str, locations: Iterable[Sequence[object]]) -> str:
+    """What the model is told about refused arguments: the fields at *locations*, never a value."""
+    fields = sorted({".".join(str(part) for part in location) or "body" for location in locations})
+    return f"invalid arguments for {tool_name}: {', '.join(fields)}"
 
 
 def run_task_id(tool_name: str) -> str:
