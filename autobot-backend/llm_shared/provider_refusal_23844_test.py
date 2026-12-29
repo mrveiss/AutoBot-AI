@@ -50,10 +50,12 @@ async def _chosen(registry: ProviderRegistry, **asked) -> str | None:
 
 
 @pytest.mark.asyncio
-async def test_a_named_provider_that_is_not_registered_is_refused_with_its_setting() -> None:
+async def test_a_named_provider_that_is_not_registered_is_refused_with_its_setting(caplog) -> None:
     registry = _registry()
 
     assert await _chosen(registry, provider_name="openai") is None
+    assert "openai is not registered" in caplog.text
+    assert "No provider registered for this request" not in caplog.text
     reason = await switch_refusal(registry, "openai")
     assert "openai is not registered (OPENAI_API_KEY registers it)" in reason
 

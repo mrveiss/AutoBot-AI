@@ -343,7 +343,10 @@ class ProviderRegistry(ProviderOwnership, NpuPipelineDispatch, CredentialGatedRe
         return selectable, degraded, all_degraded
 
     async def _candidate_selection(self, provider_name: str | None, conversation_id: str | None, org_id: str | None):
-        """The candidates in priority order (rules in autobot_shared/llm_provider_candidates.py)."""
+        """The candidates in priority order (rules in autobot_shared/llm_provider_candidates.py).
+
+        Also says whether a refusal was logged, which leaves no candidates.
+        """
         await self._refresh_ownership()
         provider_name = self.current_name(provider_name)
         pinned = self.current_name(self._conversation_overrides.get(conversation_id)) if conversation_id else None
@@ -361,7 +364,7 @@ class ProviderRegistry(ProviderOwnership, NpuPipelineDispatch, CredentialGatedRe
         why = self.refusal_for(named or (org_preference if self.held_reason(org_preference) else None))
         if why:
             logger.error("%s", why)
-        return replace(selection, candidates=[] if why else self._offered(selection.candidates))
+        return replace(selection, candidates=[] if why else self._offered(selection.candidates)), bool(why)
 
     async def operator_candidates(
         self, provider_name: str | None = None, conversation_id: str | None = None, model_name: str | None = None
@@ -370,7 +373,7 @@ class ProviderRegistry(ProviderOwnership, NpuPipelineDispatch, CredentialGatedRe
 
         Without those that need re-auth, and those a run brought its own settings for: neither is ever given.
         """
-        selection = await self._candidate_selection(provider_name, conversation_id, None)
+        selection, _ = await self._candidate_selection(provider_name, conversation_id, None)
         run_ctx = get_run_credentials()
         degradation = get_degradation_store()
         asked = [
@@ -410,7 +413,7 @@ class ProviderRegistry(ProviderOwnership, NpuPipelineDispatch, CredentialGatedRe
         retrying it is a guaranteed failed round-trip; callers can tell it apart from
         the capacity-style ``None``.
         """
-        selection = await self._candidate_selection(provider_name, conversation_id, org_id)
+        selection, refused = await self._candidate_selection(provider_name, conversation_id, org_id)
         candidates: List[str] = only_allowed(selection.candidates)  # private content: see allowed_providers
         if held_out := describe_exclusions(selection):
             logger.debug("%s", held_out)
@@ -453,7 +456,8 @@ class ProviderRegistry(ProviderOwnership, NpuPipelineDispatch, CredentialGatedRe
                     return self._npu_pipeline_dispatcher  # type: ignore[return-value]
                 return provider
 
-        logger.error("%s", describe_exhaustion(selection))
+        if not refused:  # the refusal already said why
+            logger.error("%s", describe_exhaustion(selection))
         return None
 
     # ------------------------------------------------------------------

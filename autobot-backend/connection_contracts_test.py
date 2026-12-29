@@ -26,10 +26,12 @@ from autobot_shared.plugin_sdk.point_catalog import (
 )
 from autobot_shared.tool_sdk.registry import get_tool_registry
 from module_connections import connections
+from testkit.plugin_modules import plugin_modules_restored
 
 _CORE_PLUGINS = Path(__file__).resolve().parents[1] / "plugins" / "core-plugins"
 _REGISTRY_POINTS = {MODEL_PROVIDER, CHAT_TOOL, EVENT_HOOK}
 _MODULE_POINTS = sorted(set(CONTRACTS) - _REGISTRY_POINTS)
+_plugin_modules = pytest.fixture(plugin_modules_restored, autouse=True)
 
 
 @pytest.mark.parametrize("point", sorted(CONTRACTS))

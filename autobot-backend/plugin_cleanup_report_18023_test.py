@@ -13,8 +13,10 @@ import pytest
 
 from autobot_shared.plugin_sdk import PluginLoader, lifecycle
 from autobot_shared.plugin_sdk.plugin_manager import PluginManager
+from testkit.plugin_modules import plugin_modules_restored
 
 _CORE_PLUGINS = Path(__file__).resolve().parents[1] / "plugins" / "core-plugins"
+_plugin_modules = pytest.fixture(plugin_modules_restored, autouse=True)
 
 
 class _BrokenRegistry:
