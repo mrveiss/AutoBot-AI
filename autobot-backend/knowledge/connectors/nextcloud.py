@@ -191,10 +191,8 @@ class NextcloudConnector(AbstractConnector):
                         self.logger.warning("Binary content for %s - may need extraction", source_id)
                         content = content_bytes.decode("utf-8", errors="replace")
 
-                    await self._store_ts(
-                        source_id,
-                        resp.headers.get("Last-Modified", ""),
-                    )
+                    if modified := resp.headers.get("Last-Modified", ""):  # in the form detect_changes compares
+                        await self._store_ts(source_id, self._parse_http_date(modified).isoformat())
 
                     return ContentResult(
                         source_id=source_id,
@@ -229,6 +227,7 @@ class NextcloudConnector(AbstractConnector):
                         change_type="added",
                         timestamp=src.last_modified,
                         details={"path": src.path},
+                        version=current_ts,
                     )
                 )
             elif stored_ts != current_ts:
@@ -239,6 +238,7 @@ class NextcloudConnector(AbstractConnector):
                         change_type="modified",
                         timestamp=src.last_modified,
                         details={"path": src.path},
+                        version=current_ts,
                     )
                 )
 

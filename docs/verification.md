@@ -70,7 +70,7 @@ Run from the repository root:
 python3 .claude/skills/claims-audit/extract_claims.py
 python3 .claude/skills/claims-audit/verify_claims.py .claude/skills/claims-audit/extracted-claims.json
 python3 .claude/skills/claims-audit/generate_report.py
-python3 .claude/skills/claims-audit/file_issues.py --dry-run
+python3 .claude/skills/claims-audit/file_issues.py --repo OWNER/NAME --dry-run
 ```
 
 The scripts under [`.claude/skills/claims-audit/`](../.claude/skills/claims-audit/):
