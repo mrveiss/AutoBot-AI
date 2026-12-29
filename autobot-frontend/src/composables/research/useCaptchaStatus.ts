@@ -11,7 +11,7 @@ import { ref, computed, watch, onScopeDispose } from 'vue'
 // GH#9062: migrated from useGlobalWebSocket — captcha events flow through the
 // LiveEventManager (global channel), so useEventBus is the correct subscriber.
 import { useEventBus } from '@/composables/useEventBus'
-import { isHttpError } from '@autobot/ui'
+import { isHttpError, ownValue } from '@autobot/ui'
 import apiClient from '@/utils/ApiClient'
 import { useUserStore } from '@/stores/useUserStore'
 import { getApiBase, getServiceUrl } from '@/config/ssot-config'
@@ -73,7 +73,7 @@ const CAPTCHA_TYPE_KEYS: Record<string, string> = {
 
 /** The locale key for a CAPTCHA type; an unrecognised or missing type shows the UNKNOWN label. */
 export function captchaTypeLabelKeyFor(captchaType: string | undefined): string {
-  return `research.captcha.types.${CAPTCHA_TYPE_KEYS[captchaType ?? ''] ?? 'unknown'}`
+  return `research.captcha.types.${ownValue(CAPTCHA_TYPE_KEYS, captchaType ?? '', 'unknown')}`
 }
 
 export function useCaptchaStatus() {

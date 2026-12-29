@@ -4,6 +4,7 @@
 // Author: mrveiss
 import { computed, reactive, ref, type Ref } from 'vue'
 import { createLogger } from '@/utils/debugUtils'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('useInlineEdit')
 
@@ -56,7 +57,7 @@ export function useInlineEdit<T extends { id: number }>(
   function startEdit(item: T) {
     if (!bases.has(item.id)) bases.set(item.id, getValue(item))
     editingId.value = item.id
-    editText.value = unsaved.value[item.id] ?? queued.get(item.id) ?? saving.get(item.id) ?? getValue(item)
+    editText.value = ownValue(unsaved.value, item.id, queued.get(item.id)) ?? saving.get(item.id) ?? getValue(item)
   }
 
   function close(id: number) {
@@ -137,11 +138,11 @@ export function useInlineEdit<T extends { id: number }>(
         text = newer
       }
       // Newer text, still in the open editor or set aside during the save, stays.
-      const typed = editingId.value === item.id ? editText.value : (unsaved.value[item.id] ?? text)
+      const typed = editingId.value === item.id ? editText.value : ownValue(unsaved.value, item.id, text)
       if (typed === text) close(item.id)
     } catch (err) {
       logger.error('Failed to save inline edit', err)
-      unsaved.value[item.id] ??= queued.get(item.id) ?? text
+      unsaved.value[item.id] = ownValue(unsaved.value, item.id, queued.get(item.id) ?? text)
     } finally {
       saving.delete(item.id)
       queued.delete(item.id)
