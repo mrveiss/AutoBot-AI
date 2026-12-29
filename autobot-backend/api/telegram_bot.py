@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 
 from api.schemas_chat import ChatMessage
 from api.schemas_telegram import TelegramBotConfigRequest, TelegramBotConfigResponse
+from api.telegram_bot_save import NO_ANSWER, NOT_ENCRYPTED, NOT_STORED, REFUSED, not_configured, save_alone
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_boundaries.types import PassThroughError
@@ -370,19 +371,6 @@ async def telegram_webhook(
         return JSONResponse({"status": "ok"})
 
 
-# What the administrator reads when the bot could not be configured: what is stored now (#24100).
-_REFUSED = "Telegram refused the change. Nothing was saved, the settings from before still apply."
-_NO_ANSWER = (
-    "Telegram did not confirm the change, so nothing was saved. It may have made the change anyway: "
-    "save again, or messages may not arrive."
-)
-_NOT_ENCRYPTED = "The new settings could not be encrypted. Nothing was changed, the settings from before still apply."
-_NOT_STORED = (
-    "The store did not confirm the new settings, so it is not known whether they were saved. "
-    "Telegram may use them already: save again, or messages may not arrive."
-)
-
-
 @router.post(
     "/telegram/config",
     response_model=TelegramBotConfigResponse,
@@ -407,18 +395,23 @@ async def configure_telegram_bot(
     Returns:
         Configuration status and bot info
     """
+    return await save_alone(lambda: _save_configuration(request))
+
+
+async def _save_configuration(request: TelegramBotConfigRequest) -> TelegramBotConfigResponse:
+    """Telegram first, then all settings in one step (#24100); no other save runs meanwhile (#24141)."""
     service = TelegramBotService(bot_token=request.bot_token)
     bot_id = await _confirmed_bot_id(service)
     webhook_secret = secrets.token_urlsafe(32) if request.webhook_url else None
     try:
         settings = seal_telegram_config(request.bot_token, bot_id, request.ingest_mode, webhook_secret)
     except Exception as exc:
-        raise _not_configured(exc, _NOT_ENCRYPTED) from exc
+        raise not_configured(exc, NOT_ENCRYPTED) from exc
     await _switch_ingest(service, request, webhook_secret)
     try:
         await store_telegram_config(settings)
     except Exception as exc:
-        raise _not_configured(exc, _NOT_STORED) from exc
+        raise not_configured(exc, NOT_STORED) from exc
 
     return TelegramBotConfigResponse(
         status="success",
@@ -426,14 +419,6 @@ async def configure_telegram_bot(
         webhook_url=request.webhook_url or None,
         ingest_mode=request.ingest_mode,
     )
-
-
-def _not_configured(exc: Exception, detail: str) -> HTTPException:
-    """The 500 for a failure on our side; raises *exc* itself when the web layer has an answer for it."""
-    logger.error("Failed to configure Telegram bot: %s", describe_failure(exc))
-    if isinstance(exc, PassThroughError):
-        raise exc
-    return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=detail)
 
 
 async def _confirmed_bot_id(service: TelegramBotService) -> str:
@@ -466,7 +451,7 @@ async def _switch_ingest(
         # Without Telegram's own refusal, or from 500 on, it is not known what Telegram did.
         refusal = exc.status or 500 if isinstance(exc, TelegramRequestFailed) else 500
         code = status.HTTP_400_BAD_REQUEST if refusal == 400 else status.HTTP_503_SERVICE_UNAVAILABLE
-        raise HTTPException(status_code=code, detail=_REFUSED if refusal < 500 else _NO_ANSWER) from None
+        raise HTTPException(status_code=code, detail=REFUSED if refusal < 500 else NO_ANSWER) from None
 
 
 @router.get(

@@ -111,7 +111,8 @@ class AgentDiaryKbWriter:
             session: Async SQLAlchemy session (needed for a run on a work item).
 
         Raises:
-            HTTPException: If requester's company is a child of the work item's company (GH#8598).
+            HTTPException: If requester's company is a child of the work item's company (GH#8598), or
+                the companies cannot be verified (#24059).
         """
         if status not in ("succeeded", "failed", "completed"):
             return

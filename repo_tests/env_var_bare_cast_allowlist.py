@@ -56,17 +56,8 @@ Editing rules:
 #: protected the population it drained while leaving the sites it fixed free to
 #: come back, which is the failure this repo keeps finding in its own checks.
 #: Widening it changes nothing here: the count is still 7.
-BARE_ENV_CASTS = {
-    # autobot_knowledge_mcp is packaged independently (own pyproject.toml,
-    # own dependency list, its own console-script entry point) and does not
-    # declare autobot_shared as a dependency. Importing
-    # autobot_shared.env_utils here would add a runtime dependency this
-    # package's own packaging does not include (#15709 tracks the packaging
-    # decision: vendor a small helper, or declare the dependency).
-    "autobot-infrastructure/shared/mcp/tools/knowledge-base-mcp/autobot_knowledge_mcp/server.py::KB_TIMEOUT": (
-        "#15709 -- PENDING, see module docstring above"
-    ),
-}
+#: The last one went with #15709: a package that is installed on its own carries a small reader of its own.
+BARE_ENV_CASTS: dict[str, str] = {}
 
 #: DOWN-ONLY ceiling on sites still bare, combined across both spellings. Was
 #: 43 at the #15691 (``os.getenv``) measurement (see BARE_ENV_CASTS'
@@ -75,7 +66,7 @@ BARE_ENV_CASTS = {
 #: all converted -- none joined the 7. NEVER raise this to let a new bare
 #: cast through, in either spelling -- convert it to a crash-safe reader, or
 #: record it above with an issue number.
-MAX_BARE_ENV_CASTS = 1
+MAX_BARE_ENV_CASTS = 0
 
 #: The combined #15691 + #15710 measurement, kept so a future reader can tell
 #: a population that is draining (this number falling) from one that is

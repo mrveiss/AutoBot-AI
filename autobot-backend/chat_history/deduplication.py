@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import CategoryDefaults
 from chat_history.message_times import parse_message_timestamp, timestamp_sort_key
 
 logger = get_logger(__name__)
@@ -128,7 +129,7 @@ class DeduplicationMixin:
 
         for msg in messages:
             sender = msg.get("sender", "")
-            if sender == "user":
+            if sender == CategoryDefaults.ROLE_USER:
                 text_content = msg.get("text", "") or msg.get("content", "")
                 content_key = text_content[:200]  # First 200 chars
                 if content_key in seen_user_content:

@@ -39,6 +39,7 @@ from typing import Any, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import parse_utc_iso
 from code_intelligence.python_files import discover_files, read_source_text
+from code_intelligence.shared.scoring import get_bug_risk_level, get_bug_risk_recommendation
 from constants.threshold_constants import TimingConstants
 
 logger = get_logger(__name__)
@@ -913,17 +914,7 @@ class BugPredictor(_BaseClass):
         except Exception:
             return {"count": 0, "score": 30}
 
-    def _get_risk_level(self, score: float) -> RiskLevel:
-        """Convert risk score to level."""
-        if score >= 80:
-            return RiskLevel.CRITICAL
-        if score >= 60:
-            return RiskLevel.HIGH
-        if score >= 40:
-            return RiskLevel.MEDIUM
-        if score >= 20:
-            return RiskLevel.LOW
-        return RiskLevel.MINIMAL
+    _get_risk_level = staticmethod(get_bug_risk_level)
 
     def _generate_prevention_tips(self, factor_scores: list[RiskFactorScore]) -> list[str]:
         """Generate prevention tips based on highest risk factors."""
@@ -966,15 +957,7 @@ class BugPredictor(_BaseClass):
 
     def _generate_recommendation(self, risk_score: float, factor_scores: list[RiskFactorScore]) -> str:
         """Generate a recommendation based on risk analysis."""
-        if risk_score >= 80:
-            return "CRITICAL: Immediate attention required. " "Consider comprehensive code review and refactoring."
-        if risk_score >= 60:
-            return "HIGH RISK: Prioritize testing and code review. " "Add monitoring for this file."
-        if risk_score >= 40:
-            return "MODERATE: Regular monitoring recommended. " "Consider improving test coverage."
-        if risk_score >= 20:
-            return "LOW RISK: Standard maintenance practices sufficient."
-        return "MINIMAL RISK: File is well-maintained with low bug probability."
+        return get_bug_risk_recommendation(risk_score)
 
     def _get_heatmap_legend(self) -> dict[str, dict[str, Any]]:
         """Get heatmap color legend."""

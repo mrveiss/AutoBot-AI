@@ -31,6 +31,7 @@ import websockets
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import first_time
+from autobot_shared.redis_mixin import AsyncRedisOverrideMixin
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
@@ -694,7 +695,7 @@ class VNCServerManager:
         return False
 
 
-class DesktopStreamingManager:
+class DesktopStreamingManager(AsyncRedisOverrideMixin):
     """
     High-level desktop streaming manager with WebSocket integration.
 
@@ -757,17 +758,6 @@ class DesktopStreamingManager:
     # ------------------------------------------------------------------
     # Redis helpers
     # ------------------------------------------------------------------
-
-    async def _get_redis(self):
-        """Return a Redis client, or None if unavailable."""
-        if self._redis is not None:
-            return self._redis
-        try:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            return await get_async_redis_client()
-        except Exception:
-            return None
 
     async def _redis_client(self):
         """Return a usable Redis client, or None when latched to fallback.

@@ -4509,7 +4509,7 @@ class OrganizationKnowledgeStats(BaseModel):
     total_size_bytes: int
     user_count: int
     team_count: int
-    top_contributors: List[Dict[str, str]]
+    top_contributors: List[Dict[str, str | int]]  # user_id and count
 
 
 class UpdateOrganizationPolicyRequest(BaseModel):

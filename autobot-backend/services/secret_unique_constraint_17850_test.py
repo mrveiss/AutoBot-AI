@@ -26,7 +26,7 @@ async def test_the_executor_triggers_the_ensure_after_its_removals(monkeypatch):
     ensure = AsyncMock()
     monkeypatch.setattr(action, "ensure_after_duplicate_removal", ensure)
     monkeypatch.setattr(action, "_review_of", AsyncMock(return_value=SimpleNamespace(removals=[], survivor_id=_ID)))
-    monkeypatch.setattr(action, "_comment", AsyncMock())
+    monkeypatch.setattr(action, "add_system_comment", AsyncMock())
     session = AsyncMock()
     await action.execute_secret_duplicate_cleanup(_approval(), session)
     ensure.assert_awaited_once_with(session)

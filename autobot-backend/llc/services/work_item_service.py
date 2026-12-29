@@ -63,7 +63,7 @@ from .work_item_actor_role import (  # noqa: F401 -- resolve_actor_role is re-ex
 from .work_item_approval_categories import validated_approval_categories as _validated_approval_categories
 from .work_item_completion_effects import index_artifacts_after_commit, release_workspace_for_task
 from .work_item_create import audit_created, build_item
-from .work_item_gated_done import DoneGate, default_gate, review_outcome
+from .work_item_gated_done import DoneGate, default_gate, enter_review, refuse_unnamed_review, review_outcome
 from .work_item_hierarchy import reparent, validate_create
 from .work_item_own_task import (
     CheckoutConflict,
@@ -74,6 +74,7 @@ from .work_item_own_task import (
     fence_agent,
     fence_refusal,
     is_own_task,
+    locked_item_query,
     other_checkout_holder,
     refuse_past_reviewer,
     refuse_release,
@@ -256,6 +257,7 @@ class WorkItemService(LLCServiceBase):
         )
         if status:
             restore_status(item, status, datetime.now(timezone.utc), status_times)
+            await refuse_unnamed_review(session, item, status, company_id)
         session.add(item)
         if wake_agents:  # an import passes False (#20472): it records work, it assigns none
             await wake_for_item_changes(session, item)  # #19582: before the flush clears the history
@@ -725,9 +727,7 @@ class WorkItemService(LLCServiceBase):
 
     async def _load_locked(self, session: AsyncSession, work_item_id: str, company_id: str) -> LLCWorkItem:
         """The item under its row lock; one that is missing or another company's is the same ``ValueError`` (#15952)."""
-        result = await session.execute(
-            select(LLCWorkItem).where(LLCWorkItem.id == uuid.UUID(work_item_id)).with_for_update()
-        )
+        result = await session.execute(locked_item_query(work_item_id, company_id))
         item = result.scalar_one_or_none()
         if not belongs_to_company(item, company_id):  # nor without a company to compare with
             raise CompanyOsNotFound(f"Work item {work_item_id} not found")
@@ -774,15 +774,14 @@ class WorkItemService(LLCServiceBase):
         acting_user: Optional[uuid.UUID] = None,
         done_gate: Optional[DoneGate] = None,
     ) -> LLCWorkItem:
-        """Transition a work item, enforcing the state machine unless it is *acting_user*'s own task.
-
-        A move to done is ``transition_to_done``: the one path, with the review gate and the completion audit row.
-        """
+        """Move by the state machine, or freely on *acting_user*'s own task; done is ``transition_to_done``."""
         if new_status == WorkItemStatus.DONE:
             gate = done_gate or default_gate()  # a caller that brings no gate gets the real one, never none
             return await self.transition_to_done(session, work_item_id, company_id, **gate.finish_args(acting_user))
         item = await self._load_locked(session, work_item_id, company_id)
         current, own = self._check_move(item, acting_user, new_status, done_gate or DoneGate())
+        if (held := await enter_review(session, item, new_status, company_id, done_gate)) is not None:
+            return held
         if not own and current == WorkItemStatus.BLOCKED and new_status == WorkItemStatus.IN_PROGRESS:
             await self._refuse_unresolved_blockers(session, work_item_id, item, relation_svc)
 

@@ -16,8 +16,8 @@ def page_provenance_metadata(extracted: "ExtractedDocument | None") -> dict:
 
     Offsets are derived from the same pure ``render_plain`` call over the same
     pages that produced the stored content, so they index that exact string. A
-    retrieved span resolves to a page via ``page_for_offset`` / ``pages_for_span``
-    without the page number ever having entered the embedding.
+    chunk keeps the spans it covers (``knowledge/chunk_provenance.py``), without
+    the page number ever having entered the embedding.
 
     Returns an empty dict for unpaginated formats -- a DOCX has no pages, and
     inventing ``page: 1`` would be a fabricated citation.
@@ -46,13 +46,15 @@ def clean_upload_text(
     ``page_spans`` are offsets into the stored string, so they must be computed *after* cleaning:
     redaction and sanitising change lengths, and spans taken beforehand drift. A paginated PDF is
     therefore cleaned page by page and re-rendered, which fixes the final text and its spans together.
+    Its tables join their pages first (#15370), so they are cleaned and cited like the rest.
     """
     if extracted is None or extracted.format != "pdf" or not extracted.pages:
         return clean(content), page_provenance_metadata(extracted)
 
     from media.document.extraction import PageText, render_plain
+    from media.document.ingest_text import with_tables_on_pages
 
-    pages = [PageText(number=p.number, text=clean(p.text)) for p in extracted.pages]
+    pages = [PageText(number=p.number, text=clean(p.text)) for p in with_tables_on_pages(extracted).pages]
     text, _spans = render_plain(pages)
     metadata = page_provenance_metadata(dataclasses.replace(extracted, pages=tuple(pages)))
     if metadata:

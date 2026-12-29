@@ -264,24 +264,14 @@ jobs:
           set -o pipefail
           mkdir -p data logs static config autobot-slm-backend/data
           export PYTHONPATH="$PWD:$PWD/autobot-slm-backend:${PYTHONPATH:-}"
-          if ! python scripts/audit_api_wiring.py --dump-slm-openapi slm_openapi.raw.json; then
+          # The dumper writes the file `npm run gen:types:openapi` produces locally, so the two cannot disagree.
+          if ! python scripts/audit_api_wiring.py \
+            --dump-slm-openapi autobot-slm-frontend/openapi.json --no-websocket-paths; then
             echo "::error::SLM backend OpenAPI dump failed — cannot verify generated types."
             echo "Two causes exit here (#23076): the SLM backend does not import cleanly in CI (see startup-import-smoke),"
             echo "or publishable_spec refused a spec pattern; the stderr lines above name which defect it was."
             exit 1
           fi
-          # --dump-slm-openapi adds an audit-only x-websocket-paths extension
-          # (same as backend's --dump-openapi). Strip it so the schema matches
-          # exactly what `npm run gen:types:openapi` (dump_openapi.py, no
-          # websocket union) produces locally.
-          python -c "
-          import json
-          s = json.load(open('slm_openapi.raw.json'))
-          s.pop('x-websocket-paths', None)
-          with open('autobot-slm-frontend/openapi.json', 'w', encoding='utf-8') as f:
-              json.dump(s, f, indent=2, sort_keys=True, ensure_ascii=False)
-              f.write('\n')
-          "
 
       - name: Set up Node.js
         uses: actions/setup-node@v7

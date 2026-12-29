@@ -16,16 +16,22 @@ import os
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import ClassVar, FrozenSet, List
+from typing import Any, Callable, ClassVar, FrozenSet, List
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import SettingsConfigDict
 
 # The TLS cert-dir defaults' one home (#19317), read by the Field defaults below.
 from autobot_shared.env_registry_tls import DEFAULT_TLS_CERT_DIR, DEFAULT_TLS_REMOTE_CERT_DIR
 from autobot_shared.secret_redaction import RedactedReprMixin
+from autobot_shared.ssot_checked_values import checked_port
 from autobot_shared.ssot_paths import ssot_env_file, ssot_project_root
 from autobot_shared.ssot_ssh import SSHIdentitySettings
+
+
+def _in_ca_dir(name: str) -> Callable[[dict[str, Any]], str]:
+    """Default of a CA file's path: under the configured ``cert_dir``, wherever that points (#19772)."""
+    return lambda settings: f"{settings['cert_dir'] or DEFAULT_TLS_CERT_DIR}/ca/{name}"
 
 
 class TLSMode(str, Enum):
@@ -81,13 +87,13 @@ class TLSConfig(RedactedReprMixin, SSHIdentitySettings):
     )
 
     ca_cert: str = Field(
-        default=f"{DEFAULT_TLS_CERT_DIR}/ca/ca-cert.pem",
+        default_factory=_in_ca_dir("ca-cert.pem"),
         alias="AUTOBOT_TLS_CA_CERT",
         description="Path to CA certificate",
     )
 
     ca_key: str = Field(
-        default=f"{DEFAULT_TLS_CERT_DIR}/ca/ca-key.pem",
+        default_factory=_in_ca_dir("ca-key.pem"),
         alias="AUTOBOT_TLS_CA_KEY",
         description="Path to CA private key",
     )
@@ -161,6 +167,11 @@ class TLSConfig(RedactedReprMixin, SSHIdentitySettings):
     # SLM TLS settings (admin server)
     slm_tls_enabled: bool = Field(default=False, alias="AUTOBOT_SLM_TLS_ENABLED")
     slm_tls_port: int = Field(default=443, alias="AUTOBOT_SLM_TLS_PORT")
+
+    @field_validator("redis_tls_port", "backend_tls_port", "frontend_tls_port", "slm_tls_port", mode="wrap")
+    @classmethod
+    def _a_tls_port_number(cls, value: Any, handler: Any, info: Any) -> Any:
+        return checked_port(cls, value, handler, info)
 
     @property
     def any_service_tls_enabled(self) -> bool:

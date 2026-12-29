@@ -153,7 +153,7 @@ class TestIntegrationCommunicationSeam:
 
         from api import integration_communication as ic
 
-        message = type("M", (), {"channel_id": "C1", "text": "hi"})()
+        message = type("M", (), {"channel": "C1", "text": "hi"})()
         adapter = AsyncMock()
 
         with patch.object(ic, "_build_messaging_adapter", return_value=adapter):
@@ -441,12 +441,12 @@ class TestChannelIdentityRule:
     async def test_slack_channel_is_passed_to_the_governor_unmasked(self):
         """Slack's identifier lives on ``message.channel``, not
         ``message.channel_id`` (see ``SendMessageRequest``) — the evaluate()
-        call must read whichever field the request actually populated, or
-        every Slack send through this seam records an empty channel_id."""
+        call must name the channel the message goes to, also when the request
+        fills both fields."""
         from api import integration_communication as ic
         from api.schemas_workflows import SendMessageRequest
 
-        message = SendMessageRequest(channel="C0123456", text="hi")
+        message = SendMessageRequest(channel="C0123456", channel_id="D9876543", text="hi")
         spy = AsyncMock(side_effect=_allow)
         with patch.object(ic, "_build_messaging_adapter", return_value=AsyncMock()):
             with patch.object(ic, "_create_config", return_value=object()):

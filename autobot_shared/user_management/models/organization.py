@@ -6,7 +6,7 @@
 
 Together with ``models/user.py``, this was the last file still forked between
 ``autobot-backend`` and ``autobot-slm-backend``. SLM is a strict subset;
-backend additionally carries the LLC extension columns (#8211), external PM
+backend additionally carries the company extension columns (#8211), external PM
 sync config (#8257), the KB inheritance weight (#8241) and the per-org
 LLM/embedding model config helpers (#4451).
 
@@ -16,7 +16,7 @@ not a single concrete class carrying the union of both schemas:
 - ``OrganizationCore`` (here) owns every column, relationship and method the
   two backends already share.
 - Each backend keeps its own concrete ``Organization(OrganizationCore)`` with
-  ``__tablename__`` and its local extras. Backend's LLC/PM columns stay in
+  ``__tablename__`` and its local extras. Backend's company and PM columns stay in
   ``autobot-backend`` — folding them into the shared core would force a
   migration adding ~12 unused columns to SLM's ``organizations`` table for a
   feature SLM does not have.

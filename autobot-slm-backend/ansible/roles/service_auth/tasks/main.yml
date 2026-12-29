@@ -20,7 +20,7 @@
       tags: [service_auth, enforcement]
   when:
     - service_auth_enabled | bool
-    - inventory_hostname in groups['backend']
+    - inventory_hostname in groups.get('backend', [])
   tags: ['service_auth', 'enforcement']
 
 - name: "ServiceAuth | Configure systemd integration"
@@ -30,7 +30,7 @@
       tags: [service_auth, systemd]
   when:
     - service_auth_enabled | bool
-    - inventory_hostname in groups['backend']
+    - inventory_hostname in groups.get('backend', [])
   tags: ['service_auth', 'systemd']
 
 - name: "ServiceAuth | Configure monitoring"

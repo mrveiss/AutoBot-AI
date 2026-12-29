@@ -40,42 +40,14 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
     if str(_root) not in sys.path:
         sys.path.insert(0, str(_root))
 
-from project_state_tracker import get_state_tracker  # noqa: E402
 from phase_progression_manager import get_progression_manager  # noqa: E402
+from project_state_tracker import get_state_tracker  # noqa: E402
+from project_state_tracking.phase_report import phase_figure, validation_figure  # noqa: E402
 from scripts.phase_validation_system import PhaseValidator  # noqa: E402 - must follow the sys.path setup above
 from utils.html_dashboard_utils import create_dashboard_header, get_light_theme_css  # noqa: E402
 from utils.template_loader import load_css, template_exists  # noqa: E402
 
 logger = logging.getLogger(__name__)
-
-
-def _phase_percentage(phase_data: dict) -> float | None:
-    """The figure a phase publishes, or ``None`` when it publishes none (#17089).
-
-    `completion_percentage` is ABSENT when a check group was skipped, and a phase
-    that defers to dedicated gates publishes no figure at all. Callers branch on
-    ``None`` rather than defaulting to 0, because 0 renders as "measured and
-    found empty" -- the confusion #17089 removed from the report, which this
-    dashboard would otherwise reintroduce one layer out.
-    """
-    if "completion_percentage" in phase_data:
-        return float(phase_data["completion_percentage"])
-    value = phase_data.get("structural_presence_percentage")
-    return float(value) if isinstance(value, (int, float)) else None
-
-
-def _overall_figure(assessment: dict) -> float:
-    """The run's headline number, under whichever key carries it.
-
-    #17089 renamed `system_maturity_score` to `structural_presence_score`,
-    because a `--ci-mode` run measures presence, not maturity. Both keys are
-    read so this renders against either shape.
-    """
-    for key in ("structural_presence_score", "system_maturity_score"):
-        value = assessment.get(key)
-        if isinstance(value, (int, float)):
-            return float(value)
-    return 0.0
 
 
 # Module-level HTML template for the validation dashboard (#825)
@@ -253,7 +225,7 @@ class ValidationDashboardGenerator:
         return {
             "generated_at": datetime.now().isoformat(),
             "system_overview": {
-                "overall_maturity": _overall_figure(validation_results["overall_assessment"]),
+                "overall_maturity": validation_figure(validation_results["overall_assessment"]),
                 "measures": validation_results["overall_assessment"].get("measures", "completion"),
                 "total_phases": len(phases),
                 # #17089: the honest flag, not a threshold on a percentage. It is
@@ -311,7 +283,7 @@ class ValidationDashboardGenerator:
         phases = validation_results["phases"]
 
         # Phase completion statistics
-        completion_scores = [v for v in (_phase_percentage(p) for p in phases.values()) if v is not None]
+        completion_scores = [v for v in (phase_figure(p) for p in phases.values()) if v is not None]
 
         metrics = {
             "completion_statistics": {
@@ -323,7 +295,7 @@ class ValidationDashboardGenerator:
                 "phases_above_90": len([s for s in completion_scores if s >= 90.0]),
             },
             "system_maturity": {
-                "overall_score": _overall_figure(validation_results["overall_assessment"]),
+                "overall_score": validation_figure(validation_results["overall_assessment"]),
                 "development_stage": validation_results["overall_assessment"]["development_stage"],
                 "capability_ratio": state_summary["current_state"]["system_metrics"]["capability_count"] / 100.0,
             },
@@ -360,11 +332,11 @@ class ValidationDashboardGenerator:
             formatted_phase = {
                 "name": phase_name,
                 "display_name": phase_name.replace("_", " ").title(),
-                "completion_percentage": _phase_percentage(phase_data),
-                "scored": _phase_percentage(phase_data) is not None,
+                "completion_percentage": phase_figure(phase_data),
+                "scored": phase_figure(phase_data) is not None,
                 "authoritative_gates": phase_data.get("authoritative_gates", []),
                 "status": phase_data["status"],
-                "status_color": self._get_status_color(_phase_percentage(phase_data) or 0.0),
+                "status_color": self._get_status_color(phase_figure(phase_data) or 0.0),
                 "missing_items": phase_data.get("missing_items", []),
                 "missing_count": len(phase_data.get("missing_items", [])),
                 "requirements_met": len(phase_data.get("requirements", [])) - len(phase_data.get("missing_items", [])),
@@ -481,7 +453,7 @@ class ValidationDashboardGenerator:
 
     def _assess_system_health(self, validation_results: Dict) -> str:
         """Assess overall system health"""
-        maturity_score = _overall_figure(validation_results["overall_assessment"])
+        maturity_score = validation_figure(validation_results["overall_assessment"])
 
         if maturity_score >= 90.0:
             return "excellent"
@@ -500,7 +472,7 @@ class ValidationDashboardGenerator:
 
         # Find phases that need attention
         for phase_name, phase_data in phases.items():
-            completion = _phase_percentage(phase_data)
+            completion = phase_figure(phase_data)
             if completion is None:
                 gates = phase_data.get("authoritative_gates", [])
                 recommendations.append(
@@ -540,7 +512,7 @@ class ValidationDashboardGenerator:
                 )
 
         # System-level recommendations
-        overall_maturity = _overall_figure(validation_results["overall_assessment"])
+        overall_maturity = validation_figure(validation_results["overall_assessment"])
 
         if overall_maturity < 70.0:
             recommendations.append(
@@ -560,7 +532,7 @@ class ValidationDashboardGenerator:
         alerts = []
 
         # Critical maturity alert
-        maturity_score = _overall_figure(validation_results["overall_assessment"])
+        maturity_score = validation_figure(validation_results["overall_assessment"])
         if maturity_score < 30.0:
             alerts.append(
                 {
@@ -573,11 +545,8 @@ class ValidationDashboardGenerator:
 
         # Phase completion alerts
         phases = validation_results["phases"]
-        stalled_phases = [
-            name
-            for name, data in phases.items()
-            if (_phase_percentage(data) or 100.0) < 25.0  # unscored is not stalled
-        ]
+        figures = {name: phase_figure(data) for name, data in phases.items()}
+        stalled_phases = [name for name, v in figures.items() if v is not None and v < 25.0]  # unscored: not stalled
 
         if len(stalled_phases) > 3:
             alerts.append(
