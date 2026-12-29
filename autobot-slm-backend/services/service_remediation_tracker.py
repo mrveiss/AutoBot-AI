@@ -103,6 +103,11 @@ def attempts_after_failure(count: int, cause: str | None) -> int:
     return count if cause == NOT_STARTED else count + 1
 
 
+def which_attempt(count: int, cause: str | None, limit: int) -> str:
+    """How to name the attempt that just failed after *count* earlier ones: only one that counts has a number."""
+    return f"not counted: {cause}" if cause == NOT_STARTED else f"attempt {count + 1}/{limit}"
+
+
 def tracker_after_restart(previous: dict, success: bool, cause: str | None) -> dict:
     """The tracker after one restart attempt (#20796), stamped when the attempt RETURNED: the
     playbook can run for minutes, and the cooldown counts from its end.

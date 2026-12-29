@@ -43,6 +43,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _check_harness import repo_root_or_exit  # noqa: E402
+from _comment_syntax import code_lines  # noqa: E402
 from _scan_helpers import EmptyEnumeration, GitEnumerationFailed, tracked_paths  # noqa: E402
 
 _FALLBACK = re.compile(r"\$\{(AUTOBOT_[A-Z0-9_]*PORT):-([0-9]+)\}")
@@ -133,10 +134,13 @@ def _library_ssot(root: Path) -> dict[str, str]:
 def _library_defaults(text: str, ssot: dict[str, str]) -> list[str]:
     """The library's defaults that differ from *ssot*. One that *ssot* does not know is wrong too."""
     wrong = []
-    for lineno, line in enumerate(text.splitlines(), start=1):
-        for var, literal in _LIBRARY_DEFAULT.findall(line):
+    for line in code_lines(text, name=_LIBRARY, join_continuations=True):
+        for var, written in _LIBRARY_DEFAULT.findall(line.text):
+            literal = written.strip(" \"'")  # quotes inside the braces are the shell's, not the value's
             if literal != ssot.get(var):
-                wrong.append(f"{_LIBRARY}:{lineno}: {var} defaults to {literal}, SSOT says {ssot.get(var, 'nothing')}")
+                wrong.append(
+                    f"{_LIBRARY}:{line.lineno}: {var} defaults to {literal}, SSOT says {ssot.get(var, 'nothing')}"
+                )
     return wrong
 
 

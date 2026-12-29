@@ -41,8 +41,12 @@ def sudo_argv_within(seconds: float, *command: str) -> list[str]:
     A command that ``sudo`` runs as root cannot be stopped from here: the signal is refused, or it ends ``sudo``
     alone. Its limit is therefore set inside, early enough that a caller who waits *seconds* sees the end. A
     ``systemctl restart`` needs none: systemd owns that job, and stopping the client would not end it.
+
+    Raises ``ValueError`` when *seconds* leaves no room for that end.
     """
-    limit = max(1, math.floor(seconds) - _ROOT_KILL_AFTER_S - 1)
+    limit = math.floor(seconds) - _ROOT_KILL_AFTER_S - 1
+    if limit < 1:
+        raise ValueError(f"{seconds}s is too short: root needs {_ROOT_KILL_AFTER_S}s to end the command before it")
     return ["sudo", "timeout", f"--kill-after={_ROOT_KILL_AFTER_S}", str(limit), *command]
 
 

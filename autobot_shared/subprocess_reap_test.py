@@ -24,7 +24,7 @@ from autobot_shared.subprocess_reap import (
 )
 
 
-@pytest.mark.parametrize("seconds", [30, 60.9, 600.0])
+@pytest.mark.parametrize("seconds", [7, 30, 60.9, 600.0])
 def test_a_sudo_command_is_ended_by_root_before_its_caller_gives_up(seconds):
     """#23744: SIGTERM, and SIGKILL after it, both come before *seconds* have passed."""
     sudo, tool, kill_after, limit, *command = sudo_argv_within(seconds, "chown", "-R", "x")
@@ -43,9 +43,11 @@ async def test_the_end_that_root_made_is_a_timeout_for_the_caller_too(returncode
         assert await communicate_within(child, timeout=5) == (b"out", b"")
 
 
-def test_a_limit_too_short_to_divide_is_still_a_limit():
-    """To ``timeout`` a 0 means no limit at all."""
-    assert sudo_argv_within(1, "true")[3] == "1"
+@pytest.mark.parametrize("seconds", [0.5, 6.9])
+def test_a_limit_that_leaves_root_no_time_is_refused(seconds):
+    """The caller would give up first and leave the command running. To ``timeout`` a 0 even means no limit."""
+    with pytest.raises(ValueError, match="too short"):
+        sudo_argv_within(seconds, "true")
 
 
 @pytest.mark.asyncio

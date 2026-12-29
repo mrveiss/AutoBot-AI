@@ -49,7 +49,9 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 from testkit.fake_async_session import FakeAsyncSession
 
@@ -441,3 +443,23 @@ def test_a_restart_refused_because_of_a_running_copy_does_not_count_as_an_attemp
     assert asked == [("node.example.test", "restart", ["unit-a"])]
     executor.execute_playbook.assert_not_called()
     assert reconciler.attempts_after_failure(2, reconciler.NOT_STARTED) == 2
+
+
+@pytest.mark.parametrize(("cause", "left"), [(reconciler.NOT_STARTED, 1), ("exit 1", 0)])
+def test_a_refused_restart_is_not_reported_as_a_spent_attempt(cause, left, monkeypatch):
+    """#23746: the event and the message of a refusal name no attempt that did not take place."""
+    monkeypatch.setattr(reconciler, "NodeEvent", SimpleNamespace)
+    service, db = reconciler.ReconcilerService(), FakeAsyncSession()
+    said = service._broadcast_remediation_event = AsyncMock()
+    asyncio.run(
+        service._record_remediation_result(db, _degraded_node(), False, {"count": 2}, restarted=False, cause=cause)
+    )
+    (event,) = db.added
+    assert event.details["attempts_remaining"] == left
+    assert (reconciler.NOT_STARTED in event.message) is (left == 1)
+    assert said.await_args.kwargs["message"] == event.message
+
+    said = service._broadcast_service_remediation = AsyncMock()
+    unit = SimpleNamespace(service_name="unit-a")
+    asyncio.run(service._handle_service_restart_result(db, _degraded_node(), unit, False, {"count": 2}, cause))
+    assert ("attempt 3/3" in said.await_args.kwargs["message"]) is (left == 0)

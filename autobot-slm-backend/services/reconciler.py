@@ -76,6 +76,7 @@ from services.service_remediation_tracker import (
     read_service_remediation,
     settle_remediation,
     tracker_after_restart,
+    which_attempt,
     write_service_remediation,
 )
 from services.service_upsert import load_node_services, remove_stale_services, upsert_service
@@ -958,7 +959,13 @@ class ReconcilerService:
         await db.commit()
 
     async def _record_remediation_result(
-        self, db: AsyncSession, node: Node, success: bool, tracker: dict, restarted: bool = True
+        self,
+        db: AsyncSession,
+        node: Node,
+        success: bool,
+        tracker: dict,
+        restarted: bool = True,
+        cause: str | None = None,
     ) -> None:
         """Create completion event and broadcast for remediation result.
 
@@ -994,7 +1001,7 @@ class ReconcilerService:
             # to restart" after the event learned to distinguish the stages.
             stage = "restart" if not restarted else "heartbeat"
             failure_message = (
-                f"Failed to restart SLM agent on {node.hostname}"
+                f"Failed to restart SLM agent on {node.hostname}" + (f": {cause}" if cause == NOT_STARTED else "")
                 if not restarted
                 else f"SLM agent on {node.hostname} restarted but did not resume heartbeating"
             )
@@ -1008,7 +1015,7 @@ class ReconcilerService:
                     "action": "restart_agent",
                     "success": False,
                     "failed_at": stage,
-                    "attempts_remaining": MAX_REMEDIATION_ATTEMPTS - tracker["count"] - 1,
+                    "attempts_remaining": MAX_REMEDIATION_ATTEMPTS - attempts_after_failure(tracker["count"], cause),
                 },
             )
             logger.warning("Remediation failed for node %s at the %s stage", node_id, stage)
@@ -1108,7 +1115,7 @@ class ReconcilerService:
         }
 
         # Record result and broadcast
-        await self._record_remediation_result(db, node, success, tracker, restarted=restarted)
+        await self._record_remediation_result(db, node, success, tracker, restarted=restarted, cause=cause)
         return True
 
     async def _heartbeat_returned(self, node: Node, restarted_at: datetime) -> bool:
@@ -1328,6 +1335,7 @@ class ReconcilerService:
         service: Service,
         success: bool,
         tracker: dict,
+        cause: str | None = None,
     ) -> None:
         """Handle success/failure after service restart attempt.
 
@@ -1344,22 +1352,14 @@ class ReconcilerService:
                 message=f"Successfully restarted {service.service_name}",
             )
         else:
-            logger.warning(
-                "Failed to restart service %s on %s (attempt %d/%d)",
-                service.service_name,
-                node.node_id,
-                tracker["count"] + 1,
-                MAX_SERVICE_RESTART_ATTEMPTS,
-            )
+            which = which_attempt(tracker["count"], cause, MAX_SERVICE_RESTART_ATTEMPTS)
+            logger.warning("Failed to restart service %s on %s (%s)", service.service_name, node.node_id, which)
             await self._broadcast_service_remediation(
                 node.node_id,
                 service.service_name,
                 "completed",
                 success=False,
-                message=(
-                    f"Failed to restart {service.service_name} "
-                    f"(attempt {tracker['count'] + 1}/{MAX_SERVICE_RESTART_ATTEMPTS})"
-                ),
+                message=f"Failed to restart {service.service_name} ({which})",
             )
         await db.commit()
 
@@ -1420,7 +1420,7 @@ class ReconcilerService:
         # #20796: a start counts until it settles; #16712 AC: exhaustion names the cause.
         write_service_remediation(service, tracker_after_restart(fresh_tracker, success, cause))
 
-        await self._handle_service_restart_result(db, node, service, success, fresh_tracker)
+        await self._handle_service_restart_result(db, node, service, success, fresh_tracker, cause)
         return True
 
     async def _broadcast_service_remediation(
