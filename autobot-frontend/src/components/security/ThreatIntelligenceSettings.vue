@@ -438,7 +438,7 @@ onMounted(() => {
 .info-content h4 {
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
-  color: var(--color-info);
+  color: var(--info-fg);
   margin: 0 0 var(--spacing-2);
 }
 

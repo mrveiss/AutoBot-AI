@@ -303,10 +303,10 @@ install_grafana() {
 
     if ! command -v grafana-server &>/dev/null; then
         wget -q -O /usr/share/keyrings/grafana.key https://apt.grafana.com/gpg.key
-        echo "deb [signed-by=/usr/share/keyrings/grafana.key] https://apt.grafana.com stable main" \
-            > /etc/apt/sources.list.d/grafana.list
+        echo "deb [signed-by=/usr/share/keyrings/grafana.key] https://apt.grafana.com stable main" > /etc/apt/sources.list.d/grafana.list
         apt-get update -qq
-        apt-get install -y -qq "grafana=${GRAFANA_VERSION:=11.6.16}"
+        GRAFANA_VERSION="${GRAFANA_VERSION:-$(bash "${SCRIPT_DIR}/lib/tool-image-version.sh" grafana/grafana)}"
+        apt-get install -y -qq "grafana=${GRAFANA_VERSION}"
     fi
 
     # Configure Grafana

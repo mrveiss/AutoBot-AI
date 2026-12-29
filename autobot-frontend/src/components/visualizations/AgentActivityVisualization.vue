@@ -801,7 +801,7 @@ defineExpose({
 }
 
 .activity-feed h4 .icon {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .feed-items {
