@@ -15,15 +15,16 @@ from __future__ import annotations
 
 import functools
 import re
+from pathlib import Path
 from typing import Callable
 
 import pytest
+from repo_tests import _persisted_baseline
 from repo_tests._paths import repo_root
-from repo_tests._persisted_baseline import BASELINE, product_modules, scan, sources, undeclared
+from repo_tests._persisted_baseline import BASELINE, REACH, scan, sources, undeclared
 from repo_tests._persisted_caches import TRUE_CACHES
 from repo_tests._persisted_concepts import persisted_in
 from repo_tests._ratchet_base import added_entries, base_text
-from repo_tests._reach import declare
 from repo_tests.store_authority_test import _declared_write_sites
 
 from tools.lint._comment_syntax import code_lines
@@ -32,27 +33,19 @@ REPO_ROOT = repo_root()
 #: An entry that names a module, and in a process entry the store in it.
 _PLACED = re.compile(r"(process|redis \?) ?([^:]+\.py):?(.*)")
 
-#: On modules read, not on concepts found: a scan that stops reading reports a clean tree.
-REACH = declare(
-    "persisted-concepts-17450",
-    discover=product_modules,
-    what="tracked product Python modules",
-    growth=300,
-    floor=4553,  # mid-window: population 4703, window (4403, 4703); pins until it lands (#19676)
-)
-
 
 @functools.lru_cache(maxsize=1)
 def _scan() -> tuple[dict[str, frozenset[str]], int]:
     return scan(sources())
 
 
-def _entries(text: str) -> set[str]:
-    return {line.text.strip() for line in code_lines(text, name="x.txt") if line.text.strip()}
+def _entries(text: str) -> list[str]:
+    """The entry lines of a backlog *text*, in file order."""
+    return [line.text.strip() for line in code_lines(text, name=BASELINE) if line.text.strip()]
 
 
 def _baseline() -> set[str]:
-    return _entries((REPO_ROOT / BASELINE).read_text(encoding="utf-8"))
+    return set(_entries((REPO_ROOT / BASELINE).read_text(encoding="utf-8")))
 
 
 def _is_move(old: re.Match[str], new: re.Match[str], there: Callable[[str], bool]) -> bool:
@@ -109,7 +102,7 @@ def test_the_backlog_did_not_grow_against_the_base() -> None:
     before = base_text(REPO_ROOT, BASELINE)
     if before is None:  # the backlog is new at this head: there is nothing to compare with yet
         return
-    current, base, (found, _) = _baseline(), _entries(before), _scan()
+    current, base, (found, _) = _baseline(), set(_entries(before)), _scan()
     there = lambda path: (REPO_ROOT / path).is_file()  # noqa: E731
     grown = _not_moves(added_entries(frozenset(current), base), base - current, set(found), there)
     assert not grown, f"{BASELINE} only shrinks; declare these instead:\n  " + "\n  ".join(grown)
@@ -179,9 +172,22 @@ def test_any_store_and_any_unreadable_key_fails_the_guard(source: str, expected:
 
 
 def test_the_backlog_is_sorted_with_no_entry_twice() -> None:
-    lines = (REPO_ROOT / BASELINE).read_text(encoding="utf-8").splitlines()
-    entries = [line for line in lines if line and not line.startswith("#")]
+    entries = _entries((REPO_ROOT / BASELINE).read_text(encoding="utf-8"))
     assert entries == sorted(set(entries))
+
+
+@pytest.mark.parametrize("read", [0, 1])
+def test_a_regeneration_that_read_too_little_leaves_the_backlog_alone(
+    read: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backlog = tmp_path / BASELINE
+    backlog.parent.mkdir(parents=True)
+    backlog.write_text("table kept\n", encoding="utf-8")
+    monkeypatch.setattr(_persisted_baseline, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(_persisted_baseline, "sources", lambda ref=None: iter([("m.py", "")] * read))
+    with pytest.raises(SystemExit, match="fewer than the floor"):
+        _persisted_baseline.main([])
+    assert backlog.read_text(encoding="utf-8") == "table kept\n"
 
 
 def test_the_scan_is_not_empty() -> None:
