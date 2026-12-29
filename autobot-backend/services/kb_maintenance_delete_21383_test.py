@@ -440,12 +440,12 @@ async def test_a_group_with_no_served_copy_is_left(world):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["orphans", "session_orphans"])
-async def test_a_waiting_proposal_is_mentioned_when_nothing_is_found_now(world, operation):
+@pytest.mark.parametrize("operation, found", [("orphans", "lost"), ("session_orphans", "lost"), ("duplicates", "copy")])
+async def test_a_waiting_proposal_is_mentioned_when_nothing_is_found_now(world, operation, found):
     plan = await _propose(world, operation)
     context = {"action": action.ACTION, "plan": plan}
     world.waiting.append(types.SimpleNamespace(id=uuid.uuid4(), status="pending", context=context))
-    del world.kb.facts["lost"]
+    del world.kb.facts[found]
     world.chats.session_exists.reset_mock()
 
     reply = await ROUTES[operation]()

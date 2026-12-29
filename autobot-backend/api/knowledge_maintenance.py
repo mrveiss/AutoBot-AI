@@ -150,7 +150,7 @@ async def deduplicate_facts(
     duplicates_found, facts_to_delete = await asyncio.to_thread(find_duplicates_in_groups, fact_groups)
 
     proposal = {}
-    if not dry_run and facts_to_delete:
+    if not dry_run:
         proposal = await request_maintenance_delete(kb, current_user, session, maintenance_selector(DUPLICATES))
 
     return {
