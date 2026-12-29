@@ -358,8 +358,8 @@ function selectSession(session: typeof sessions.value[0]) {
 .worker-label { font-size: var(--text-sm); color: var(--text-secondary); }
 .worker-status { font-size: var(--text-2xl); font-weight: var(--font-bold); font-family: var(--font-mono); }
 .worker-sessions { font-size: var(--text-xs); color: var(--text-secondary); font-family: var(--font-mono); }
-.status-online { color: var(--color-success); }
-.status-degraded { color: var(--color-warning); }
+.status-online { color: var(--ok-fg); }
+.status-degraded { color: var(--warn-fg); }
 .status-offline { color: var(--alert-text); }
 .status-unknown { color: var(--text-secondary); }
 .alert { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-4); margin: 0 var(--spacing-5); border-radius: var(--radius-md); }

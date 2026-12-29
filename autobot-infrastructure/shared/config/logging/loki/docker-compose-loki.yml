@@ -2,7 +2,9 @@ version: '3.8'
 
 services:
   loki:
-    image: grafana/loki:2.9.2
+    extends:
+      file: ../../../../../autobot-slm-backend/ansible/roles/_shared/files/tool-images.yml
+      service: loki
     container_name: autobot-loki
     ports:
       # #17500: loopback unless AUTOBOT_LOKI_BIND_ADDRESS opens it on purpose.
@@ -32,7 +34,9 @@ services:
       retries: 3
 
   grafana:
-    image: grafana/grafana:11.6.16
+    extends:
+      file: ../../../../../autobot-slm-backend/ansible/roles/_shared/files/tool-images.yml
+      service: grafana
     container_name: autobot-grafana-logs
     ports:
       - "${AUTOBOT_LOKI_BIND_ADDRESS:-127.0.0.1}:3001:3000"  # Different port to avoid conflicts

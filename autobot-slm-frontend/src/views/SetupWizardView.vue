@@ -118,7 +118,7 @@
               <span class="field-label">{{ $t('setupWizardView.sSHUser') }}</span>
               <input
                 v-model="newNode.ssh_user"
-                :placeholder="$t('setupWizardView.defaultAutobot')"
+                :placeholder="$t('setupWizardView.sshServerDefault')"
                 autocomplete="username"
               />
             </label>
@@ -159,6 +159,7 @@
       <div v-if="currentStep === 'test_connections'" class="step-panel">
         <h2>{{ $t('setupWizardView.testConnections') }}</h2>
         <p>{{ $t('setupWizardView.verifySSHConnectivityTo') }}</p>
+        <p>{{ $t('setupWizardView.failedTestDoesNotStop') }}</p>
 
         <div class="nodes-list">
           <div v-for="node in nodes" :key="node.node_id" class="node-card">
@@ -583,7 +584,7 @@ const nodes = ref<Node[]>([])
 const newNode = ref({
   hostname: '',
   ip_address: '',
-  ssh_user: 'autobot',
+  ssh_user: '',
   auth_method: 'key',
   ssh_password: '',
 })
@@ -593,10 +594,8 @@ const addingNode = ref(false)
 
 const connectionResults = ref<Record<string, string>>({})
 const testingConnections = ref(false)
-const allConnectionsTested = computed(() =>
-  nodes.value.length > 0 &&
-  nodes.value.every(n => connectionResults.value[n.node_id] === 'success')
-)
+const isTested = (node: Node) => ['success', 'failed'].includes(connectionResults.value[node.node_id])
+const allConnectionsTested = computed(() => nodes.value.length > 0 && nodes.value.every(isTested))
 
 // ── Enrollment ────────────────────────────────────────────────────────────
 
@@ -897,12 +896,12 @@ async function addNode() {
     await registerNode({
       hostname: newNode.value.hostname,
       ip_address: newNode.value.ip_address,
-      ssh_user: newNode.value.ssh_user || 'autobot',
+      ssh_user: newNode.value.ssh_user.trim() || undefined,
       auth_method: newNode.value.auth_method as 'key' | 'password',
       ssh_password: newNode.value.auth_method === 'password' ? newNode.value.ssh_password : undefined,
       roles: [],
     })
-    newNode.value = { hostname: '', ip_address: '', ssh_user: 'autobot', auth_method: 'key', ssh_password: '' }
+    newNode.value = { hostname: '', ip_address: '', ssh_user: '', auth_method: 'key', ssh_password: '' }
     await loadNodes()
   } catch (err: unknown) {
     const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail || t('setupWizardView.failedToAddNode')
@@ -917,13 +916,13 @@ async function testAllConnections() {
   for (const node of nodes.value) {
     try {
       connectionResults.value[node.node_id] = 'testing'
-      await testConnection({
+      const result = await testConnection({
         ip_address: node.ip_address,
-        ssh_user: node.ssh_user || 'autobot',
-        ssh_port: node.ssh_port || 22,
+        ssh_user: node.ssh_user || undefined,
+        ssh_port: node.ssh_port || undefined,
         auth_method: (node.auth_method || 'key') as 'key' | 'password',
       })
-      connectionResults.value[node.node_id] = 'success'
+      connectionResults.value[node.node_id] = result.success ? 'success' : 'failed'
     } catch {
       connectionResults.value[node.node_id] = 'failed'
     }
@@ -1324,14 +1323,14 @@ onMounted(async () => {
 .status-badge.online,
 .status-badge.success {
   background: rgba(34, 197, 94, 0.15);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-badge.pending,
 .status-badge.untested,
 .status-badge.testing {
   background: rgba(234, 179, 8, 0.15);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .status-badge.failed,
@@ -1343,7 +1342,7 @@ onMounted(async () => {
 
 .status-badge.enrolling {
   background: rgba(59, 130, 246, 0.15);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .empty-state {
@@ -1587,12 +1586,12 @@ input.full-width {
 }
 
 .log-task {
-  color: var(--color-info-light);
+  color: var(--terminal-log-task);
   font-weight: 600;
 }
 
 .log-success {
-  color: var(--color-success-light);
+  color: var(--terminal-log-ok);
 }
 
 .log-error {
@@ -1600,7 +1599,7 @@ input.full-width {
 }
 
 .log-warning {
-  color: var(--color-warning-light);
+  color: var(--terminal-log-warn);
 }
 
 .provision-status-bar {
@@ -1616,7 +1615,7 @@ input.full-width {
 }
 
 .provision-stage {
-  color: var(--color-info-light);
+  color: var(--info-fg);
   font-weight: 600;
 }
 
@@ -1664,13 +1663,13 @@ input.full-width {
 
 .phase-active {
   border-color: rgba(96, 165, 250, 0.5);
-  color: var(--color-info-light);
+  color: var(--info-fg);
   font-weight: 600;
 }
 
 .phase-done {
   border-color: rgba(74, 222, 128, 0.3);
-  color: var(--color-success-light);
+  color: var(--ok-fg);
 }
 
 .provision-current-task {
@@ -1721,12 +1720,12 @@ input.full-width {
 
 .health-badge.healthy {
   background: rgba(34, 197, 94, 0.15);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .health-badge.degraded {
   background: rgba(234, 179, 8, 0.15);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .health-badge.critical {
@@ -1778,6 +1777,6 @@ input.full-width {
 
 .success-box {
   border-color: var(--color-success);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 </style>

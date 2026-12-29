@@ -145,7 +145,7 @@
         <div class="flex items-center gap-2">
           <Icon name="robot" />
           <span class="font-medium text-autobot-text-primary">{{ $t('desktop.popoutBrowser.browserAutomation') }}</span>
-          <span class="text-sm px-2 py-1 rounded" style="background: var(--color-info-bg); color: var(--color-info)">{{ playwrightStatus }}</span>
+          <span class="text-sm px-2 py-1 rounded" style="background: var(--color-info-bg); color: var(--info-fg)">{{ playwrightStatus }}</span>
         </div>
         <button
           @click="showPlaywrightPanel = false"
@@ -202,7 +202,7 @@
             <div v-if="automationResults.lastTest">
               {{ $t('desktop.popoutBrowser.testResultCount', { passed: (automationResults.lastTest as TestData).passed || 0, total: (automationResults.lastTest as TestData).total || 0 }) }}
             </div>
-            <div v-if="isSearching || isTestingFrontend || isSendingMessage" style="color: var(--color-info)">
+            <div v-if="isSearching || isTestingFrontend || isSendingMessage" style="color: var(--info-fg)">
               <Icon name="spinner" class="animate-spin mr-1" />{{ $t('desktop.popoutBrowser.running') }}
             </div>
           </div>

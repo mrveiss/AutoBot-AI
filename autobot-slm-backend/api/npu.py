@@ -8,8 +8,8 @@ NPU Worker API Routes (Issue #255 - NPU Fleet Integration).
 Endpoints for managing NPU worker nodes and load balancing.
 """
 
+import asyncio
 import logging
-from datetime import datetime, timezone
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.time_utils import utc_timestamp
 from models.database import Node, Setting
@@ -35,6 +36,7 @@ from models.npu_schemas import (
 )
 from services.auth import get_current_user
 from services.database import get_db
+from services.npu_worker_figures import detected_worker, fleet_metrics, worker_metrics
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/npu", tags=["npu"])
@@ -52,62 +54,61 @@ async def _get_npu_nodes(db: AsyncSession) -> list:
 
 
 async def _update_npu_data(db: AsyncSession, node: Node, updates: dict) -> None:
-    """Merge updates into node.extra_data['npu'] and commit.
+    """Merge updates into node.extra_data['npu'] and commit (Issue #813).
 
-    Helper for trigger_npu_detection (Issue #813).
+    The column gets a new dict: SQLAlchemy does not see a change inside the one it loaded.
     """
     extra = node.extra_data or {}
-    npu_data = extra.get("npu", {})
-    npu_data.update(updates)
-    extra["npu"] = npu_data
-    node.extra_data = extra
+    node.extra_data = {**extra, "npu": {**(extra.get("npu") or {}), **updates}}
     await db.commit()
 
 
-async def _detect_npu_capabilities(ip_address: str, port: int) -> tuple[NPUCapabilities | None, str]:
-    """Query NPU worker health endpoint to detect capabilities.
-
-    Helper for trigger_npu_detection (Issue #813).
-    """
-    url = f"http://{ip_address}:{port}/health"
+async def _ask_worker(ip_address: str) -> tuple[dict | None, str]:
+    """The worker's ``/health`` answer, or None and the reason (Issue #813, #24126)."""
+    port = _ssot_config.port.npu
     try:
-        async with httpx.AsyncClient(timeout=_ssot_config.timeout.http) as client:
-            resp = await client.get(url)
-            if resp.status_code != 200:
-                return None, f"NPU worker returned {resp.status_code}"
+        async with httpx.AsyncClient(timeout=_ssot_config.timeout.health_check) as client:
+            resp = await client.get(f"http://{ip_address}:{port}/health")
+        answer = resp.json() if resp.status_code == status.HTTP_200_OK else None
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        logger.debug("NPU worker at %s:%s gave no answer: %s", ip_address, port, describe_failure(exc))
+        return None, f"The NPU worker does not answer on port {port}."
+    except ValueError:
+        return None, "The NPU worker's answer could not be read."
+    if resp.status_code != status.HTTP_200_OK:
+        return None, f"The NPU worker answered with status {resp.status_code}."
+    return (answer, "") if isinstance(answer, dict) else (None, "The NPU worker's answer could not be read.")
 
-            data = resp.json()
-            caps = NPUCapabilities(
-                models=data.get("models", []),
-                max_concurrent=data.get("maxConcurrent", 1),
-                memory_gb=data.get("memoryGB", 0.0),
-                device_type=data.get("deviceType", "unknown"),
-                utilization=data.get("utilization", 0.0),
-            )
-            return caps, ""
-    except httpx.ConnectError:
-        return None, f"Cannot connect to NPU worker at {url}"
-    except Exception as exc:
-        return None, f"NPU detection failed: {exc}"
+
+async def _detect_worker(db: AsyncSession, node: Node) -> tuple[NPUCapabilities | None, str]:
+    """Ask the node's worker and keep what it said on the node; the reason when it gave no answer."""
+    answer, reason = await _ask_worker(node.ip_address)
+    if answer is None:
+        found = {"detection_status": "failed", "capabilities": None, "loaded_models": [], "queue_depth": None}
+    else:
+        found = {"detection_status": "detected", **detected_worker(answer)}
+    await db.refresh(node, ["extra_data"])  # a heartbeat may have written the column while the worker was asked
+    await _update_npu_data(db, node, {**found, "detection_error": reason or None, "last_health_check": utc_timestamp()})
+    logger.info("NPU detection for %s: %s", node.node_id, reason or "success")
+    capabilities = found["capabilities"]
+    return (NPUCapabilities(**capabilities) if capabilities else None), reason
 
 
 async def _get_node_npu_status(node: Node) -> NPUNodeStatusResponse:
     """Build NPU status response for a node."""
-    # Get NPU-specific data from extra_data if available
-    extra = node.extra_data or {}
-    npu_data = extra.get("npu", {})
-
-    capabilities = None
-    if npu_data.get("capabilities"):
-        capabilities = NPUCapabilities(**npu_data["capabilities"])
+    npu_data = (node.extra_data or {}).get("npu") or {}
+    detection_status = npu_data.get("detection_status", "pending")
+    # Only what the detection of #24126 stored: an older record has 0 for whatever the worker did not send.
+    found = npu_data if detection_status == "detected" else {}
+    capabilities = found.get("capabilities")
 
     return NPUNodeStatusResponse(
         node_id=node.node_id,
-        capabilities=capabilities,
-        loaded_models=npu_data.get("loaded_models", []),
-        queue_depth=npu_data.get("queue_depth", 0),
+        capabilities=NPUCapabilities(**capabilities) if capabilities else None,
+        loaded_models=found.get("loaded_models", []),
+        queue_depth=found.get("queue_depth"),
         last_health_check=npu_data.get("last_health_check"),
-        detection_status=npu_data.get("detection_status", "pending"),
+        detection_status="detected" if detection_status == "completed" else detection_status,
         detection_error=npu_data.get("detection_error"),
     )
 
@@ -193,18 +194,7 @@ async def trigger_npu_detection(
             detail="Node does not have npu-worker role",
         )
 
-    await _update_npu_data(db, node, {"detection_status": "pending", "detection_error": None})
-
-    # Query the NPU worker health endpoint (Issue #813)
-    capabilities, error_msg = await _detect_npu_capabilities(node.ip_address, node.ssh_port or 8081)
-    result_data = {"last_health_check": utc_timestamp()}
-    if capabilities:
-        result_data.update(detection_status="completed", capabilities=capabilities.model_dump())
-    else:
-        result_data.update(detection_status="failed", detection_error=error_msg)
-
-    await _update_npu_data(db, node, result_data)
-    logger.info("NPU detection for %s: %s", node_id, "success" if capabilities else error_msg)
+    capabilities, error_msg = await _detect_worker(db, node)
 
     return NPUDetectionResponse(
         success=capabilities is not None,
@@ -340,23 +330,16 @@ async def assign_npu_role(
     # Add the role
     node.roles = current_roles + ["npu-worker"]
 
-    # Initialize NPU data in extra_data
-    extra = node.extra_data or {}
-    extra["npu"] = {
-        "detection_status": "pending",
-        "capabilities": None,
-        "loaded_models": [],
-        "queue_depth": 0,
-    }
-    node.extra_data = extra
+    node.extra_data = {**(node.extra_data or {}), "npu": {"detection_status": "pending"}}
 
     await db.commit()
 
     logger.info("NPU role assigned to node %s", node_id)
+    _capabilities, reason = await _detect_worker(db, node)
 
     return NPURoleAssignResponse(
         success=True,
-        message="NPU worker role assigned. Detection will run automatically.",
+        message=" ".join(filter(None, ("NPU worker role assigned.", reason))),
         node_id=node_id,
         detection_triggered=True,
     )
@@ -394,10 +377,7 @@ async def remove_npu_role(
     node.roles = [r for r in current_roles if r != "npu-worker"]
 
     # Clear NPU data from extra_data
-    extra = node.extra_data or {}
-    if "npu" in extra:
-        del extra["npu"]
-    node.extra_data = extra if extra else None
+    node.extra_data = {key: value for key, value in (node.extra_data or {}).items() if key != "npu"} or None
 
     await db.commit()
 
@@ -413,46 +393,10 @@ async def remove_npu_role(
 # --- Metrics & Configuration Endpoints (Issue #590) ---
 
 
-async def _build_node_metrics(node: Node, ip_address: str, port: int) -> NPUWorkerMetrics:
-    """Query NPU worker for live metrics, fall back to stored data.
-
-    Helper for get_fleet_metrics / get_node_metrics (Issue #590).
-    """
-    extra = node.extra_data or {}
-    npu_data = extra.get("npu", {})
-    caps = npu_data.get("capabilities", {})
-
-    # Try live metrics from worker health endpoint
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(f"http://{ip_address}:{port}/health")
-            if resp.status_code == 200:
-                data = resp.json()
-                return NPUWorkerMetrics(
-                    node_id=node.node_id,
-                    utilization=data.get("utilization", 0.0),
-                    temperature_celsius=data.get("temperature"),
-                    inference_count=data.get("inferenceCount", 0),
-                    avg_latency_ms=data.get("avgLatencyMs", 0.0),
-                    throughput_rps=data.get("throughputRps", 0.0),
-                    queue_depth=npu_data.get("queue_depth", 0),
-                    memory_used_gb=data.get("memoryUsedGB", 0.0),
-                    memory_total_gb=caps.get("memory_gb", 0.0),
-                    uptime_seconds=data.get("uptimeSeconds", 0),
-                    error_count=data.get("errorCount", 0),
-                    timestamp=datetime.now(timezone.utc),
-                )
-    except Exception:
-        logger.debug("Live metrics unavailable for %s, using stored data", node.node_id)
-
-    # Fallback to stored data
-    return NPUWorkerMetrics(
-        node_id=node.node_id,
-        utilization=caps.get("utilization", 0.0),
-        queue_depth=npu_data.get("queue_depth", 0),
-        memory_total_gb=caps.get("memory_gb", 0.0),
-        timestamp=datetime.now(timezone.utc),
-    )
+async def _node_metrics(node: Node) -> NPUWorkerMetrics:
+    """What the node's worker measures now (Issue #590)."""
+    answer, _reason = await _ask_worker(node.ip_address)
+    return worker_metrics(node.node_id, answer)
 
 
 @router.get("/metrics", response_model=NPUFleetMetricsResponse)
@@ -467,30 +411,7 @@ async def get_fleet_metrics(
     fleet-wide aggregated metrics (Issue #590).
     """
     npu_nodes = await _get_npu_nodes(db)
-
-    node_metrics = []
-    online_count = 0
-    for node in npu_nodes:
-        port = node.ssh_port or 8081
-        metrics = await _build_node_metrics(node, node.ip_address, port)
-        node_metrics.append(metrics)
-        if metrics.uptime_seconds > 0 or metrics.inference_count > 0:
-            online_count += 1
-
-    total = len(node_metrics)
-    avg_util = sum(m.utilization for m in node_metrics) / total if total else 0.0
-    avg_latency = sum(m.avg_latency_ms for m in node_metrics) / total if total else 0.0
-
-    return NPUFleetMetricsResponse(
-        total_nodes=total,
-        online_nodes=online_count,
-        total_inference_count=sum(m.inference_count for m in node_metrics),
-        avg_utilization=round(avg_util, 1),
-        avg_latency_ms=round(avg_latency, 2),
-        total_throughput_rps=round(sum(m.throughput_rps for m in node_metrics), 2),
-        total_queue_depth=sum(m.queue_depth for m in node_metrics),
-        node_metrics=node_metrics,
-    )
+    return fleet_metrics(list(await asyncio.gather(*(_node_metrics(node) for node in npu_nodes))))
 
 
 @router.get("/nodes/{node_id}/metrics", response_model=NPUWorkerMetrics)
@@ -513,8 +434,7 @@ async def get_node_metrics(
             detail="Node does not have npu-worker role",
         )
 
-    port = node.ssh_port or 8081
-    return await _build_node_metrics(node, node.ip_address, port)
+    return await _node_metrics(node)
 
 
 @router.get("/nodes/{node_id}/config", response_model=NPUWorkerConfig)
@@ -535,9 +455,8 @@ async def get_worker_config(
             detail="Node does not have npu-worker role",
         )
 
-    extra = node.extra_data or {}
-    cfg = extra.get("npu", {}).get("config", {})
-    return NPUWorkerConfig(**cfg)
+    npu_data = (node.extra_data or {}).get("npu") or {}
+    return NPUWorkerConfig(**npu_data.get("config", {}))
 
 
 @router.put(
@@ -569,12 +488,7 @@ async def update_worker_config(
             detail="Node does not have npu-worker role",
         )
 
-    extra = node.extra_data or {}
-    npu_data = extra.get("npu", {})
-    npu_data["config"] = config.model_dump()
-    extra["npu"] = npu_data
-    node.extra_data = extra
-    await db.commit()
+    await _update_npu_data(db, node, {"config": config.model_dump()})
 
     logger.info("NPU worker config updated for %s", node_id)
 

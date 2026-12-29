@@ -110,7 +110,7 @@ import os
 import shutil
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 import aiofiles
 from fastapi import APIRouter, Depends, HTTPException
@@ -121,7 +121,7 @@ from api.filesystem_mcp_io import (
     bind_chat_workspace,
     chat_workspace_folder,
     reaches_another_workspace,
-    read_batch,
+    read_one,
     replace_file,
     write_roots,
 )
@@ -954,6 +954,26 @@ async def read_media_file_mcp(
         raise_internal_error("Error reading media file")
 
 
+async def _read_files_within(paths: List[str], max_bytes: int) -> Tuple[list, list]:
+    """Read *paths* in order into ``(results, errors)``, never more than *max_bytes* of file content in all."""
+    results: list = []
+    errors: list = []
+    left = max_bytes
+    for path in paths:
+        try:
+            safe_path = _validated_path(path)
+        except HTTPException:
+            errors.append({"path": path, "error": "Access denied"})
+            continue
+        item = await read_one(path, safe_path, max_bytes, left)
+        left = max(0, left - item.get("read", 0))  # a file that was read counts, whatever came of it
+        if "result" in item:
+            results.append(item["result"])
+        else:
+            errors.append(item["error"])
+    return results, errors
+
+
 @router.post("/mcp/read_multiple_files", response_model=FilesystemReadMultipleResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -971,7 +991,7 @@ async def read_multiple_files_mcp(
     Issue #620: Refactored to use helper functions.
     """
     # #22474: the batch is bounded as one file is, so its result always fits a worker's reply line
-    results, errors = await read_batch(request.paths, _validated_path, MAX_FILE_SIZE)
+    results, errors = await _read_files_within(request.paths, MAX_FILE_SIZE)
 
     return {
         "success": True,

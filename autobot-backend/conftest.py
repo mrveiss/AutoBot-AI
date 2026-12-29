@@ -78,7 +78,7 @@ for _chromadb_mod in [
 # into a TypeError at the catch site (#13920). Named to match chromadb's own.
 if not isinstance(getattr(sys.modules["chromadb.errors"], "NotFoundError", None), type):
     _stub_not_found = type("NotFoundError", (Exception,), {})
-    sys.modules["chromadb.errors"].NotFoundError = _stub_not_found
+    setattr(sys.modules["chromadb.errors"], "NotFoundError", _stub_not_found)
 
 # Stub optional heavy dependencies that may not be installed in the dev venv.
 # These are only needed at runtime on the target VM; tests use mocks.
@@ -618,7 +618,7 @@ if "agent_loop.tool_output_spill" not in sys.modules:
             _spill_mod = _ilu.module_from_spec(_spec)
             sys.modules["agent_loop.tool_output_spill"] = _spill_mod
             _spec.loader.exec_module(_spill_mod)
-            sys.modules["agent_loop"].tool_output_spill = _spill_mod
+            setattr(sys.modules["agent_loop"], "tool_output_spill", _spill_mod)
 
 # code_intelligence.code_generation.diff real-load (#12438) — tools/parallel/executor.py
 # imports the real DiffGenerator (self-contained: stdlib difflib only) to build CODE_DIFF
@@ -674,7 +674,7 @@ if "code_intelligence.fingerprinting" not in sys.modules:
     # resolves through sys.modules to the real function — two different objects, so
     # monkeypatching the module has no effect on the function under test.
     if "code_intelligence" in sys.modules:
-        sys.modules["code_intelligence"].fingerprinting = _fp_pkg
+        setattr(sys.modules["code_intelligence"], "fingerprinting", _fp_pkg)
 _real_load_and_bind(
     "code_intelligence.fingerprinting.graph_shape",
     backend_root / "code_intelligence" / "fingerprinting" / "graph_shape.py",

@@ -40,6 +40,7 @@ from typing import Any, Dict, List
 
 import aiohttp
 
+from autobot_shared.env_utils import parse_flag_or_default
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.security.failure_description import describe_failure
@@ -410,7 +411,7 @@ class NotificationService:
 
         smtp_password = resolve_provider_key("AUTOBOT_SMTP_PASSWORD", config.smtp_password)
         smtp_from = config.smtp_from
-        use_tls = config.smtp_tls.lower() != "false"
+        use_tls = parse_flag_or_default("AUTOBOT_SMTP_TLS", config.smtp_tls, True)
 
         msg = MIMEMultipart("alternative")
         msg["Subject"] = subject
