@@ -21,7 +21,6 @@ autobot-backend/api/tests/test_provider_auth_security.py: client_secret_setting=
 autobot-backend/api/tests/test_provider_auth_shared_revoke.py: client_secret_setting="AUTOBOT_LLM_OAUTH_OPENAI_CLIENT_SECRET",  # nosec B106  # pragma: allowlist secret
 autobot-backend/api/vnc_blocking_probes.py: import subprocess  # nosec B404
 autobot-backend/api/vnc_manager.py: import subprocess  # nosec B404
-autobot-backend/api/vnc_manager.py: result = subprocess.run(  # nosec B603 B607
 autobot-backend/api/vnc_manager.py: vnc_base = Path("/tmp/vnc_sessions")  # nosec B108
 autobot-backend/api/vnc_mcp.py: import subprocess  # nosec B404
 autobot-backend/api/vnc_mcp.py: import subprocess  # nosec B404
@@ -95,7 +94,6 @@ autobot-backend/utils/chromadb_store_repairs.py: copy_sql = f"{insert_sql} SELEC
 autobot-backend/utils/chromadb_store_repairs_18789_test.py: assert repairs.pickle.loads(target.read_bytes()) == {"a": 1}  # nosec B301
 autobot-backend/utils/terminal_input_handler.py: "/tmp/test_file",  # nosec B108
 autobot-backend/utils/terminal_input_handler.py: "path": config.misc.test_path or _get_config_default("test_path", "/tmp/test"),  # nosec B108
-autobot-backend/workers/audit_tasks.py: result = subprocess.run(  # nosec B603
 autobot-infrastructure/shared/scripts/post_install_self_check.py: done = subprocess.run(  # nosec B603 B607
 autobot-slm-backend/api/code_source.py: tar.extractall(cache_path)  # noqa: S202  # nosec B202
 autobot-slm-backend/monitoring/business_intelligence_dashboard.py: continue  # nosec B112

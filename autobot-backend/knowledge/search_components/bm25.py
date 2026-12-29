@@ -23,8 +23,9 @@ def bm25_tf_component(tf: int, doc_length: int, avg_doc_length: float, k1: float
 
     tf * (k1 + 1) / (tf + k1 * (1 - b + b * dl / avgdl)). Every BM25 scorer in
     the codebase multiplies an IDF by this; the IDF is what differs per corpus.
+    An average below one token (an empty corpus) counts as one (#18369).
     """
-    denom = tf + k1 * (1.0 - b + b * doc_length / avg_doc_length)
+    denom = tf + k1 * (1.0 - b + b * doc_length / max(avg_doc_length, 1))
     return (tf * (k1 + 1.0)) / denom
 
 
@@ -49,12 +50,11 @@ def bm25_score_terms(
     term_freqs: Dict[str, int] = {}
     for term in document_terms:
         term_freqs[term] = term_freqs.get(term, 0) + 1
-    avg = max(avg_doc_len, 1)
     score = 0.0
     for term in set(query_terms):
         tf = term_freqs.get(term, 0)
         if tf:
-            score += idf(term, tf) * bm25_tf_component(tf, len(document_terms), avg, k1, b)
+            score += idf(term, tf) * bm25_tf_component(tf, len(document_terms), avg_doc_len, k1, b)
     return score
 
 
