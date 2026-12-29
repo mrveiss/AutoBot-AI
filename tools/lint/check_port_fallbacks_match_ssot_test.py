@@ -151,8 +151,8 @@ def test_an_unparseable_ssot_is_fatal_not_clean(guard, tmp_path, monkeypatch):
 def test_an_empty_file_listing_is_fatal_not_clean(guard, monkeypatch):
     class _Result:
         returncode = 0
-        stdout = ""
-        stderr = ""
+        stdout = b""
+        stderr = b""
 
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Result())
 

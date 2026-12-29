@@ -173,6 +173,7 @@ class FileServerConnector(AbstractConnector):
                         change_type=change_type,
                         timestamp=src.last_modified,
                         details={"path": src.path, "size_bytes": src.size_bytes},
+                        version="%s %d" % (src.last_modified.isoformat(), src.size_bytes),
                     )
                 )
 
