@@ -15,8 +15,9 @@ tts_app_log_dir: "{{ tts_install_dir }}/logs"
 tts_models_dir: /var/lib/autobot/models/tts
 tts_voices_dir: /var/lib/autobot/voices
 
+# The four pip time limits are left as text: tasks/pip_limits.yml refuses one that is not a positive whole number.
 # Longest the pip upgrade in the worker's venv may take, in seconds (#2835, #23921).
-tts_pip_upgrade_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_UPGRADE_TIMEOUT') | default(120, true) | int }}"
+tts_pip_upgrade_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_UPGRADE_TIMEOUT') | default(120, true) }}"
 
 # Server settings
 tts_host: "0.0.0.0"
@@ -45,9 +46,9 @@ tts_pip_tmp_dir: "{{ tts_install_dir }}/pip-tmp"
 
 # The longest one pip run may take on the node, in seconds. A CUDA build of torch is several times larger than the
 # other packages; AudioSeal pulls omegaconf and einops.
-tts_pip_torch_cuda_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_TORCH_CUDA_TIMEOUT') | default(1800, true) | int }}"
-tts_pip_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_TIMEOUT') | default(600, true) | int }}"
-tts_pip_watermark_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_WATERMARK_TIMEOUT') | default(900, true) | int }}"
+tts_pip_torch_cuda_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_TORCH_CUDA_TIMEOUT') | default(1800, true) }}"
+tts_pip_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_TIMEOUT') | default(600, true) }}"
+tts_pip_watermark_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_WATERMARK_TIMEOUT') | default(900, true) }}"
 # Longest a pip run, or the recovery of an interrupted update, waits for an earlier one's folder lock, in seconds.
 venv_lock_wait: 60
 

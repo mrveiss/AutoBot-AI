@@ -159,7 +159,9 @@ describe('useVoiceOutput — zero-voices UX (#9999)', () => {
     const { speak } = useVoiceOutput()
     await speak('hello', true)
 
-    expect(mockShowToast).not.toHaveBeenCalled()
+    // Not the no-voices text; but never silence either (#24149).
+    expect(mockShowToast).toHaveBeenCalledTimes(1)
+    expect(mockShowToast).toHaveBeenCalledWith(i18n.global.t('voice.speechUnavailable'), 'warning')
   })
 })
 

@@ -12,6 +12,14 @@
 # The worker refuses to start with TTS_WATERMARK on and no watermark, so a node that missed both (for
 # example offline at Apply) fails loudly at start, never serving unwatermarked speech.
 
+- name: "TTS Worker | Check the pip time limits (#19930)"
+  ansible.builtin.include_tasks:
+    file: pip_limits.yml
+    apply:
+      tags: [tts, packages]
+  when: tts_watermark_enabled | bool
+  tags: ['tts', 'packages']
+
 # Versions come from the component manifest (torch's does not: packages.yml takes it from constraints/shared.txt).
 # packages.yml has read them already on the provision and update paths; the settings Apply reads them here.
 - name: "TTS Worker | Read the watermark package requirements (#23316)"

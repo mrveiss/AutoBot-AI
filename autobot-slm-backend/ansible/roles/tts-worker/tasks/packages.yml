@@ -8,6 +8,13 @@
 #   - packages_update.yml, the builtin update's step, into the venv a provision made.
 # Needs the venv.
 
+- name: "TTS Worker | Check the pip time limits (#19930)"
+  ansible.builtin.include_tasks:
+    file: pip_limits.yml
+    apply:
+      tags: [tts, packages, deps]
+  tags: ['tts', 'packages', 'deps']
+
 # Emptied first: a pip that was stopped leaves its downloads behind.
 - name: "TTS Worker | Empty pip's temporary folder"
   ansible.builtin.file:

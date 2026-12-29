@@ -2476,7 +2476,11 @@
 
     - name: "[PLAY 2] Verify | TTS worker carries the streaming route (#12886, #12959)"
       ansible.builtin.command:
-        cmd: grep -c '/tts/synthesize/stream' {{ autobot.base_dir }}/autobot-tts-worker/tts-worker.py
+        argv:
+          - grep
+          - -c
+          - /tts/synthesize/stream
+          - "{{ tts_install_dir | default(autobot.base_dir ~ '/autobot-tts-worker') }}/tts-worker.py"
       register: tts_stream_route
       become: true
       changed_when: false
@@ -2487,18 +2491,17 @@
     - name: "[PLAY 2] Verify | Fail if the TTS worker was not refreshed (#12886, #12959)"
       ansible.builtin.assert:
         that:
-          - tts_stream_route.stdout | default('0') | trim | int > 0
+          # grep -c exits 1 when it counts nothing and 2 when it cannot read the file: only 0 is a pass.
+          - tts_stream_route.rc | default(2) == 0
         fail_msg: >-
-          #12959: /opt/autobot/autobot-tts-worker/tts-worker.py lacks
-          /tts/synthesize/stream after this update — roles/tts-worker code_only
-          did not deliver, so backend TTS calls will 404 (#12886).
+          #12959: the deployed tts-worker.py lacks /tts/synthesize/stream after this update,
+          or could not be read (grep exit {{ tts_stream_route.rc | default('unknown') }}) —
+          roles/tts-worker code_only did not deliver, so backend TTS calls will 404 (#12886).
         success_msg: "TTS worker refreshed (#12886)"
-      # rc != 0 also means "file absent", i.e. the worker is not installed on
-      # this node at all — that is a provisioning gap (#12872), not a delivery
-      # regression, so it is not this assertion's failure to report.
+      # A node with no deployed worker is not asked (#12872 is that gap's home). A check run skips the grep.
       when:
         - "tts_worker_installed | bool"
-        - tts_stream_route.rc | default(1) == 0
+        - tts_stream_route is not skipped
       tags: [tts, verify]
 
     # =========================================================================
