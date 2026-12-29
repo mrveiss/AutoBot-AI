@@ -6,7 +6,7 @@
 
 One table, path by reader by fact: a private fact grounds its owner only, never another user or an
 administrator; a SYSTEM fact grounds every signed-in user. Each path runs its real code and the real
-``KnowledgeOwnership`` decision; only the fact store and the model are stand-ins.
+``KnowledgeOwnership`` decision; the fact store, the model, the agent choice and the audit log are stand-ins.
 
 Only the grounding routes, the orchestrated goal and the research task are given a role. The other paths take
 a bare user id, so there an administrator is any other user. The main chat runs with the basic search leg;
@@ -84,13 +84,17 @@ async def _ai_stack_chat(kb, user) -> bool:
 async def _ground_response(kb, user) -> bool:
     response: Any = await asyncio.to_thread(_ground_response_as, user, kb)
     assert response.status_code == 200
-    return bool(response.json()["data"]["verified_claims"])
+    grounded = bool(response.json()["data"]["verified_claims"])
+    assert grounded or kb.fact["content"] not in response.text
+    return grounded
 
 
 async def _verify_claim(kb, user) -> bool:
     response: Any = await asyncio.to_thread(_verify_claim_as, user, kb)
     assert response.status_code == 200
-    return response.json()["kb_status"] == "in_kb"
+    grounded = response.json()["kb_status"] == "in_kb"
+    assert grounded or kb.fact["content"] not in response.text
+    return grounded
 
 
 async def _claim_verifier(kb, user) -> bool:
@@ -118,7 +122,7 @@ async def _get_fact_tool_by_id(kb, user) -> bool:
 
 
 async def _orchestrated_goal(kb, user) -> bool:
-    """The route reports only whether KB context was built, not the text."""
+    """The route reports only whether KB context was built; it does not send the text on yet (#24306)."""
     with (
         patch("api.agent.get_ai_stack_client", AsyncMock(return_value=AsyncMock())),
         patch("api.agent._select_agents_for_goal", AsyncMock(return_value=["research"])),
