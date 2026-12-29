@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 
 import { makeDiagnostic } from "../diagnostic.mjs";
+import { findOutsideComments } from "../kit.mjs";
 
 export const RULE_ID = "ds-z-index-literal";
 export const ISSUE = "#19907";
@@ -26,9 +27,9 @@ const WAIVED_FILES = new Map([
 
 export const waivedFilesForTest = () => new Map(WAIVED_FILES);
 
-const DECLARATION = /(?<![\w-])z-index\s*:\s*([^;}]*)/g;
+//: A quote ends the value too: that of a `style` attribute.
+const DECLARATION = /(?<![\w-])z-index\s*:\s*([^;}"'`]*)/g;
 const LINE_WAIVER = /canonical:\s*ignore\s+ds-z-index-literal\b/;
-const COMMENT_LINE = /^\s*(?:\*|\/\/|\/\*|<!--)/;
 //: The only tokens a z-index may be built from.
 const TOKEN_REF = /var\(\s*--(?:aui-)?z-[\w-]+\s*\)/g;
 
@@ -47,13 +48,7 @@ export async function check(filePath) {
   }
   const norm = filePath.split("\\").join("/");
   const waiver = [...WAIVED_FILES].find(([f]) => norm.endsWith(f))?.[1];
-  const hits = [];
-  text.split(/\r?\n/).forEach((line, idx) => {
-    if (COMMENT_LINE.test(line) || LINE_WAIVER.test(line)) return;
-    for (const m of line.matchAll(DECLARATION)) {
-      if (isLiteral(m[1])) hits.push({ idx, col: m.index, line });
-    }
-  });
+  const hits = findOutsideComments(text, [DECLARATION], LINE_WAIVER).filter(({ match }) => isLiteral(match[1]));
   return hits.slice(waiver ? waiver.count : 0).map(({ idx, col, line }) =>
     makeDiagnostic({
       ruleId: RULE_ID,

@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises";
 
 import { makeDiagnostic } from "../diagnostic.mjs";
-import { relPath } from "../kit.mjs";
+import { findOutsideComments, relPath } from "../kit.mjs";
 
 export const RULE_ID = "ds-error-red-text";
 export const ISSUE = "#23967";
@@ -28,12 +28,11 @@ const ARBITRARY = /(?<![\w-])text-(?:\(|\[(?:color:)?var\()--color-(?:error|dang
 const DECLARATION = /(?<![\w-])(?<!text-\[)color\s*:\s*var\(\s*--(?:aui-)?color-(?:error|danger)(?!-(?:text|contrast)\b)(?:-[a-z]+)*\s*[,)]/g;
 //: `text-autobot-error` and `bg-autobot-pill-bad-bg` are one colour in High Contrast and Mono: invisible words.
 //: A state such as `hover:` changes only the words, so it counts too.
-const ON_THE_PILL = /^(?=.*(?<![\w:-])bg-autobot-pill-bad-bg(?![\w-])).*?((?<![\w-])text-autobot-error(?![\w-]))/g;
+const ON_THE_PILL = /^(?=.*(?<![\w:-])bg-autobot-pill-bad-bg(?![\w-])).*?((?<![\w-])text-autobot-error(?![\w-]))/gm;
 //: A `card` paints its own background in High Contrast, so the pill's background never shows and its white words vanish.
 const OPENING_TAG = /<[a-zA-Z][\w-]*(?:\s+[^\s"'<>=]+(?:="[^"]*")?)+\s*\/?>/g;
 const CARD_AS_PILL = /(?=[\s\S]*\sclass="(?:[^"]*\s)?card[\s"])[\s\S]*?(?<![\w:-])bg-autobot-pill-bad-bg(?![\w-])/;
 const LINE_WAIVER = /canonical:\s*ignore\s+ds-error-red-text\b/;
-const COMMENT_LINE = /^\s*(?:\*|\/\/|\/\*|<!--)/;
 const NOT_SHIPPED = /\.(?:test|spec|stories)\.m?[jt]s$|\/__tests__\//;
 
 /** The opening tags in `text` that are a card with the pill's background. */
@@ -46,10 +45,7 @@ function cardsAsPills(text) {
 
 /** Every use of the status red as a text colour in `text`, and every card with the pill's background. */
 export function findHits(text) {
-  const words = text.split(/\r?\n/).flatMap((line, idx) => {
-    if (COMMENT_LINE.test(line) || LINE_WAIVER.test(line)) return [];
-    return [UTILITY, ARBITRARY, DECLARATION, ON_THE_PILL].flatMap((use) => [...line.matchAll(use)]).map((m) => ({ idx, col: m.index, line }));
-  });
+  const words = findOutsideComments(text, [UTILITY, ARBITRARY, DECLARATION, ON_THE_PILL], LINE_WAIVER);
   return [...words, ...cardsAsPills(text)];
 }
 

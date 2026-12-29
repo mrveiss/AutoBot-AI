@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises";
 
 import { makeDiagnostic } from "../diagnostic.mjs";
-import { relPath } from "../kit.mjs";
+import { relPath, withoutComments } from "../kit.mjs";
 
 export const RULE_ID = "ds-fixed-dark-surface";
 export const ISSUE = "#24014";
@@ -36,15 +36,15 @@ const SURFACE = new RegExp(`(?:(?:background(?:-color|-image|Color)?|--[\\w-]*(?
 //: A fallback is what shows when a token is missing, not what the theme paints.
 const FALLBACK = /(?:var|getCssVar)\(\s*['"]?--[\w-]+['"]?\s*,\s*(?:['"][^'"]*['"]|#[0-9a-f]+|rgba?\([^)]*\))\s*\)/gi;
 const LINE_WAIVER = /canonical:\s*ignore\s+ds-fixed-dark-surface\b/;
-const COMMENT_LINE = /^\s*(?:\*|\/\/|\/\*|<!--)/;
 //: Stylesheets under assets/ are where a theme's own colours are written down.
 const NOT_READ = /\.(?:test|spec|stories)\.m?[jt]s$|\/__tests__\/|\/src\/assets\/.*\.css$/;
 
 /** Every background in a fixed slate colour in `text`. */
 export function findHits(text) {
+  const code = withoutComments(text).split(/\r?\n/);
   return text.split(/\r?\n/).flatMap((line, idx) => {
-    if (COMMENT_LINE.test(line) || LINE_WAIVER.test(line)) return [];
-    const painted = line.replace(FALLBACK, (m) => " ".repeat(m.length));
+    if (LINE_WAIVER.test(line)) return [];
+    const painted = code[idx].replace(FALLBACK, (m) => " ".repeat(m.length));
     return [...painted.matchAll(SURFACE)].map((m) => ({ idx, col: m.index, line }));
   });
 }

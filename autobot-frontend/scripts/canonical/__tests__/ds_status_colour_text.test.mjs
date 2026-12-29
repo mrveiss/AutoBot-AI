@@ -23,6 +23,8 @@ describe("ds-status-colour-text (#24016)", () => {
 
   it.each([
     ["the green in CSS", "color: var(--color-success);"],
+    ["the green on a line of its own", "color:\n  var(--color-success);"],
+    ["the blue behind a comment", "/* the words */ color: var(--color-info);"],
     ["the amber with a fallback", "color: var(--color-warning, #f39c12)"],
     ["the blue with a token for a fallback", "color: var(--color-info, var(--color-primary));"],
     ["a shade in CSS", "color: var(--color-warning-darker);"],

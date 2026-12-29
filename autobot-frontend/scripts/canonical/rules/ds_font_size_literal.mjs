@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 
 import { makeDiagnostic } from "../diagnostic.mjs";
+import { findOutsideComments } from "../kit.mjs";
 
 export const RULE_ID = "ds-font-size-literal";
 export const ISSUE = "#19907";
@@ -151,9 +152,9 @@ const WAIVED_FILES = new Map([
 
 export const waivedFilesForTest = () => new Map(WAIVED_FILES);
 
-const DECLARATION = /(?<![\w-])font-size\s*:\s*([^;}]*)/g;
+//: A quote ends the value too: that of a `style` attribute.
+const DECLARATION = /(?<![\w-])font-size\s*:\s*([^;}"'`]*)/g;
 const LINE_WAIVER = /canonical:\s*ignore\s+ds-font-size-literal\b/;
-const COMMENT_LINE = /^\s*(?:\*|\/\/|\/\*|<!--)/;
 //: A reference to a custom property with no fallback -- the only way a size may be spelled.
 const TOKEN_REF = /var\(\s*--[\w-]+\s*\)/g;
 //: An absolute length. em and % are relative to the parent and have no token, so they are not literals here.
@@ -173,13 +174,7 @@ export async function check(filePath) {
   }
   const norm = filePath.split("\\").join("/");
   const waiver = [...WAIVED_FILES].find(([f]) => norm.endsWith(f))?.[1];
-  const hits = [];
-  text.split(/\r?\n/).forEach((line, idx) => {
-    if (COMMENT_LINE.test(line) || LINE_WAIVER.test(line)) return;
-    for (const m of line.matchAll(DECLARATION)) {
-      if (isLiteral(m[1])) hits.push({ idx, col: m.index, line });
-    }
-  });
+  const hits = findOutsideComments(text, [DECLARATION], LINE_WAIVER).filter(({ match }) => isLiteral(match[1]));
   return hits.slice(waiver ? waiver.count : 0).map(({ idx, col, line }) =>
     makeDiagnostic({
       ruleId: RULE_ID,

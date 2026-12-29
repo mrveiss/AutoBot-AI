@@ -50,6 +50,29 @@ export function readBaseline(name) {
   return entries;
 }
 
+//: A comment in CSS, HTML or a script. `/*` counts only where a comment can begin, so a path such as `'/api/*'`
+//: opens none, and `//` only at the start of a line, because an address has one too.
+const COMMENT = /(?<=^|[\s;{}(),>])\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|^[ \t]*\/\/.*$/gm;
+
+/** `text` with its comments blanked to spaces; every other character stays at its place. */
+export const withoutComments = (text) => text.replace(COMMENT, (m) => m.replace(/[^\r\n]/g, " "));
+
+/**
+ * Every match of the (global) `patterns` in `text` outside its comments, as `{ idx, col, line, match }`. A match may
+ * reach over a line end; it belongs to the line it begins on, and is left out when `waiver` matches that line.
+ */
+export function findOutsideComments(text, patterns, waiver) {
+  const code = withoutComments(text);
+  const lines = text.split(/\r?\n/);
+  return patterns
+    .flatMap((pattern) => [...code.matchAll(pattern)])
+    .map((match) => {
+      const before = code.slice(0, match.index).split("\n");
+      return { idx: before.length - 1, col: before.at(-1).length, line: lines[before.length - 1], match };
+    })
+    .filter(({ line }) => !waiver.test(line));
+}
+
 export const relPath = (file, root = repoRoot()) => {
   const norm = file.split("\\").join("/");
   const r = root.split("\\").join("/");

@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises";
 
 import { makeDiagnostic } from "../diagnostic.mjs";
-import { relPath } from "../kit.mjs";
+import { findOutsideComments, relPath } from "../kit.mjs";
 
 export const RULE_ID = "ds-status-colour-text";
 export const ISSUE = "#24016";
@@ -29,15 +29,11 @@ const ARBITRARY = /(?<![\w-])text-(?:\(|\[(?:color:)?var\()--(?:(?:aui-)?color-(
 const DECLARATION =
   /(?<![\w-])(?<!text-\[)color['"]?\s*:\s*['"]?var\(\s*--(?:(?:aui-)?color-(?:success|warning|info)(?!-(?:text|contrast)\b)(?:-[a-z]+)*|(?:success|warning|info)-color)\s*[,)]/g;
 const LINE_WAIVER = /canonical:\s*ignore\s+ds-status-colour-text\b/;
-const COMMENT_LINE = /^\s*(?:\*|\/\/|\/\*|<!--)/;
 const NOT_SHIPPED = /\.(?:test|spec)\.m?[jt]s$|\/__tests__\//;
 
 /** Every use of a status colour as a text colour in `text`. */
 export function findHits(text) {
-  return text.split(/\r?\n/).flatMap((line, idx) => {
-    if (COMMENT_LINE.test(line) || LINE_WAIVER.test(line)) return [];
-    return [UTILITY, ARBITRARY, DECLARATION].flatMap((use) => [...line.matchAll(use)]).map((m) => ({ idx, col: m.index, line }));
-  });
+  return findOutsideComments(text, [UTILITY, ARBITRARY, DECLARATION], LINE_WAIVER);
 }
 
 export async function check(filePath) {
