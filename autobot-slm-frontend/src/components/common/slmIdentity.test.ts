@@ -97,14 +97,50 @@ describe('the border of a status pill', () => {
     const rules = [...source('../../assets/styles/main.css').matchAll(/([^{}]*)\{\s*border: var\(--pill-b\);\s*\}/g)]
     expect(rules).toHaveLength(1)
     // The whole selector: one more exception, or a class name less, would leave pills without a border.
-    expect(rules[0][1].trim()).toBe(
-      ":is([class^='bg-autobot-pill-'], [class*=' bg-autobot-pill-'], " +
-        ".status-badge, .source-badge, .role-badge, .health-badge):not([class*='border'])",
+    expect(rules[0][1].replace(/\s+/g, ' ').trim()).toBe(
+      ":is( [class^='bg-autobot-pill-'], [class*=' bg-autobot-pill-'], " +
+        '.status-badge, .source-badge, .role-badge, .health-badge, ' +
+        "span[class*='px-']:is([class*='bg-autobot-illus-'], [class*='bg-autobot-primary-bg']) " +
+        "):not([class*='border'])",
     )
   })
 
   it('is drawn in Contrast and Mono', () => {
     expect(themeValue('contrast', '--pill-b')).toBe('1.5px solid #000000')
     expect(themeValue('mono', '--pill-b')).toBe('1px solid #D4D4D8')
+  })
+})
+
+describe('what only an outline shows in Contrast', () => {
+  const main = source('../../assets/styles/main.css')
+  const outline = /\.rounded-full(:is\([^{]*?)\s*\{\s*border: 1px solid var\(--stroke\);/.exec(main)?.[1] ?? 'no-rule'
+  const drawn = (classes: string): boolean => {
+    const dot = document.createElement('i')
+    dot.className = classes
+    return dot.matches(`.rounded-full${outline}`)
+  }
+
+  it('is the dot of something that is off: it has the colour of the card', () => {
+    expect(themeValue('contrast', '--dot-idle')).toBe(themeValue('contrast', '--surface'))
+    expect(drawn('w-3 h-3 rounded-full shrink-0 bg-autobot-dot-idle')).toBe(true)
+    expect(drawn('w-1.5 h-1.5 rounded-full bg-autobot-dot-ok')).toBe(true)
+    expect(drawn('w-3 h-3 rounded-full bg-autobot-info-solid')).toBe(true)
+  })
+
+  it.each([
+    ['a count', 'px-1.5 rounded-full bg-autobot-dot-warn'],
+    ['a bar', 'h-full rounded-full transition-all bg-autobot-dot-ok'],
+    ['a bar with a height of its own', 'h-2 rounded-full transition-all bg-autobot-dot-ok'],
+    ['a toggle', 'relative inline-flex h-5 w-9 rounded-full bg-autobot-dot-ok'],
+    ['a round button', 'w-32 h-32 rounded-full bg-autobot-dot-bad'],
+    ['the mark in a chosen option', 'w-2 h-2 bg-autobot-bg-secondary rounded-full'],
+    ['a dot with a border of its own', 'w-3 h-3 rounded-full border border-autobot-border-strong'],
+  ])('is not %s', (_what, classes) => {
+    expect(drawn(classes)).toBe(false)
+  })
+
+  it('is a secondary button, whose border comes from the theme', () => {
+    expect(main).toMatch(/@utility btn \{\s*border: var\(--bw\) solid transparent;/)
+    expect(main).toMatch(/@utility btn-secondary \{[^}]*&\.btn \{\s*border-color: var\(--border\);/)
   })
 })

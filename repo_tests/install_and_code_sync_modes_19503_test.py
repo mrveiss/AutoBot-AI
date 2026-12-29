@@ -41,10 +41,10 @@ _NOT_CODE = {"data-migration.yml"}
 
 
 def _rsync_lists(source: str) -> list[list[ast.expr]]:
-    """Argument lists of every rsync command, as list literals or subprocess calls."""
+    """Argument lists of every rsync command, as list or tuple literals or subprocess calls."""
     found = []
     for node in ast.walk(parse_cache.parse(source)):
-        args = node.elts if isinstance(node, ast.List) else node.args if isinstance(node, ast.Call) else []
+        args = node.elts if isinstance(node, (ast.List, ast.Tuple)) else node.args if isinstance(node, ast.Call) else []
         if args and isinstance(args[0], ast.Constant) and args[0].value == "rsync":
             found.append(args)
     return found
@@ -53,7 +53,8 @@ def _rsync_lists(source: str) -> list[list[ast.expr]]:
 def _sets_mode(args: list[ast.expr]) -> bool:
     """The flag directly, or the shared args that carry it, unpacked."""
     unpacked = [a.value for a in args if isinstance(a, ast.Starred)]
-    return any(isinstance(a, ast.Name) and a.id in _CONSTANTS for a in [*args, *unpacked])
+    literal = any(isinstance(a, ast.Constant) and a.value == _FLAG for a in args)
+    return literal or any(isinstance(a, ast.Name) and a.id in _CONSTANTS for a in [*args, *unpacked])
 
 
 def _synchronize_tasks(node) -> list[dict]:
@@ -135,6 +136,10 @@ def test_every_shell_rsync_sets_the_mode_or_is_exempt() -> None:
 
 def test_contrast_a_bare_rsync_is_caught() -> None:
     assert not all(_sets_mode(args) for args in _rsync_lists('cmd = ["rsync", "-a", src, dst]\n'))
+    assert not all(_sets_mode(args) for args in _rsync_lists('cmd = ("rsync", "-a", src, dst)\n'))
+    for flag in (f'"{_FLAG}"', _CONSTANT):
+        (args,) = _rsync_lists(f'cmd = ("rsync", "-a", {flag}, src, dst)\n')
+        assert _sets_mode(args), flag
     assert _synchronize_tasks([{"tasks": [{"ansible.posix.synchronize": {"dest": "x"}}]}]) == [{"dest": "x"}]
     assert _loose_copies('    rsync -avz --delete "$a" "$b"\n') and _loose_copies('local cmd="rsync -a"\n')
     assert not _loose_copies(f'rsync -avz {_FLAG} "$a" "$b"\n# rsync -a\nrsync --version\n')
