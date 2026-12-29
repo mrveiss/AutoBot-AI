@@ -48,6 +48,13 @@ def _dicts(node):
         yield from _dicts(inner)
 
 
+#: The whole expression that adds a list file to a fact. One that adds anything else stays unresolved, and is reported.
+_ADDS_A_LIST_FILE = re.compile(
+    r"\{\{ (\w+) \| default\(\[\]\)\s+\+ \(lookup\('file', item\)\.splitlines\(\) \| map\('trim'\)"
+    r" \| reject\('match', '\^\(#\|\$\)'\) \| list\) \}\}"
+)
+
+
 def _packages_read_from_files(docs, maps: list[dict]) -> dict[str, list[str]]:
     """{fact: package names} for each ``set_fact`` that reads the list files its loop variable names (#19866)."""
     read: dict[str, list[str]] = {}
@@ -55,11 +62,27 @@ def _packages_read_from_files(docs, maps: list[dict]) -> dict[str, list[str]]:
         for task in _dicts(doc):
             facts, loop = task.get("ansible.builtin.set_fact"), re.fullmatch(r"\{\{ (\w+) \}\}", str(task.get("loop")))
             for fact, value in facts.items() if isinstance(facts, dict) and loop else ():
-                if "lookup('file', item)" in str(value):
+                adds = _ADDS_A_LIST_FILE.fullmatch(str(value).strip())
+                if adds and adds[1] == fact:
                     for file in [f for m in maps for f in m.get(loop[1], [])]:
                         text = Path(file.replace("{{ role_path }}", str(path.parents[1]))).read_text(encoding="utf-8")
                         read.setdefault(fact, []).extend(code_text(text, name=file).split())
     return read
+
+
+def test_only_an_expression_read_as_a_whole_counts_as_resolved(tmp_path) -> None:
+    (tmp_path / "speech.txt").write_text("# a comment\nespeak-ng\n", encoding="utf-8")
+    lines = "lookup('file', item).splitlines() | map('trim') | reject('match', '^(#|$)') | list"
+    reads = "{{ found | default([])\n   + (" + lines + ") }}"
+
+    def packages(value: str) -> dict[str, list[str]]:
+        task = {"ansible.builtin.set_fact": {"found": value}, "loop": "{{ lists }}"}
+        return _packages_read_from_files(
+            [(tmp_path / "role/tasks/main.yml", [task])], [{"lists": [str(tmp_path / "speech.txt")]}]
+        )
+
+    assert packages(reads) == {"found": ["espeak-ng"]}
+    assert packages(reads.replace(" }}", " + ['contrast-hidden'] }}")) == {}
 
 
 def _strings_at(node, key: str) -> list[str]:

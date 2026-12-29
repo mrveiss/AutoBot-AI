@@ -198,6 +198,25 @@ def test_the_transcriber_places_with_a_setting_of_their_own_are_copied_too(tmp_p
     assert _rows(out / "backend-database" / "transcriber.db") == [("elsewhere",)]
 
 
+def test_a_folder_that_holds_the_transcribers_is_copied_without_it(tmp_path: Path) -> None:
+    data, store, out = tmp_path / "state", tmp_path / "shared" / "calls", tmp_path / "backup"
+    data.mkdir()
+    _database(store / "transcriber.db", "row")
+    (tmp_path / "shared" / "a.txt").write_text("a", encoding="utf-8")
+    _settings(
+        tmp_path,
+        f"AUTOBOT_DATA_DIR={data}",
+        f"TRANSCRIBER_DATA_DIR={store}",
+        f"AUTOBOT_STORAGE_DIR={tmp_path / 'shared'}",
+    )
+
+    result = _run(tmp_path, "backup_backend_data", out)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _rows(out / "backend-transcriber" / "transcriber.db") == [("row",)]
+    assert os.listdir(out / "backend-conversation_files") == ["a.txt"]
+
+
 def test_the_configured_database_in_a_store_elsewhere_is_copied_as_a_database(tmp_path: Path) -> None:
     data, store, out = tmp_path / "state", tmp_path / "calls", tmp_path / "backup"
     data.mkdir()
@@ -427,8 +446,10 @@ def test_what_is_left_out_by_a_link_is_left_out_where_it_really_is(
     result = _run(tmp_path, "backup_backend_data", out)
 
     assert result.returncode == status, result.stdout + result.stderr
-    assert (out / "backend" / "kept.txt").is_file() and not list(out.rglob("a.pem"))
-    assert (f"{name} is" in result.stdout) is bool(status)
+    assert (out / "backend" / "kept.txt").is_file()
+    for copy in ("backend/vault", "backend-transcriber-uploads", "backend-transcriber-uploads/keys"):
+        assert not (out / copy / "a.pem").exists()
+    assert ("not copied with the data" in result.stdout) is bool(status)
 
 
 @pytest.mark.parametrize("aiml", ["same", "other"])

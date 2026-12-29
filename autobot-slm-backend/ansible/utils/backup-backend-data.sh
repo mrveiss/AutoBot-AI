@@ -265,7 +265,7 @@ _backup_backend_folder() {
     done
     for name in "${not_opened[@]}"; do
         while IFS= read -r database; do
-            [[ "$database" != "$source/$name"/* ]] || special+=$'\n'"database ${database#"$source"/}"
+            [[ "$database" != "$source/$name"/* ]] || _lies_in "$database" "${left_out[@]/#/$source/}" || special+=$'\n'"database ${database#"$source"/}"
         done <<<"$databases"
     done
     # The databases first: every file they list is then already on disk when the files are copied.
@@ -341,7 +341,7 @@ _say_when_missing() {
 # Copies to $1 what the settings $2 place outside the folders $4..., which are copied already. $3 holds the databases
 # the settings name, one per line.
 _backup_backend_places_outside() {
-    local out="$1" settings="$2" databases="$3" place path folder failed=0
+    local out="$1" settings="$2" databases="$3" place path folder transcriber="" failed=0
     local -a excludes
     shift 3
     for place in "${_BACKEND_PLACES[@]}"; do
@@ -352,7 +352,7 @@ _backup_backend_places_outside() {
             continue
         fi
         for folder in "$@"; do
-            if _lies_in "$folder" "$path"; then
+            if [[ "$folder" != "$transcriber" ]] && _lies_in "$folder" "$path"; then
                 log "ERROR" "❌ ${place%%:*} is $path, which holds a data folder and its keys; it is not copied"
                 failed=1
                 continue 2
@@ -362,10 +362,11 @@ _backup_backend_places_outside() {
             failed=1
         elif [[ "$place" == TRANSCRIBER_DATA_DIR:* ]]; then
             _backup_backend_folder "$path" "$out/backend-transcriber" "$databases" || failed=1
+            transcriber="$path"
             set -- "$@" "$path"
         else
-            excludes=()
-            for folder in "${_BACKEND_LINKED_OUT[@]}"; do
+            excludes=()  # the transcriber's folder is copied already, its database as a database
+            for folder in "${_BACKEND_LINKED_OUT[@]}" "$transcriber"; do
                 [[ "$folder" != "$path"/* ]] || excludes+=("--exclude=$(_rsync_pattern "${folder#"$path"}")")
             done
             _copy_backend_files "$path" "$out/backend-${place##*:}" "${excludes[@]}" || failed=1
@@ -415,6 +416,7 @@ backup_backend_data() {
     fi
     [[ -z "$place" ]] || mapfile -t _BACKEND_LINKED_OUT <<<"$place"
     ! _names_a_place_left_out AUTOBOT_DATA_DIR "$data_dir" "$_BACKEND_DATA_DIR" "$_BACKEND_CODE_DATA_DIR" || return 1
+    ! _names_a_place_left_out "The backend's own data folder" "$_BACKEND_CODE_DATA_DIR" "$data_dir" || return 1
     databases=$(for place in "${_BACKEND_DATABASES[@]}"; do _backend_setting "$settings" "${place%%:*}"; done)
     _backup_backend_folder "$data_dir" "$out/backend" "$databases" || failed=1
     if ! _lies_in "$_BACKEND_CODE_DATA_DIR" "$data_dir"; then
