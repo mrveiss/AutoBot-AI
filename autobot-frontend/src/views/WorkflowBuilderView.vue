@@ -1268,7 +1268,7 @@ watch(hasActiveWorkflows, (hasActive) => {
 .header-icon {
   width: 18px;
   height: 18px;
-  color: var(--color-info);
+  color: var(--info-fg);
   flex-shrink: 0;
 }
 
@@ -1303,12 +1303,12 @@ watch(hasActiveWorkflows, (hasActive) => {
 }
 
 .health-indicator.healthy {
-  color: var(--color-success);
+  color: var(--ok-fg);
   background: rgba(16, 185, 129, 0.1);
 }
 
 .health-indicator.degraded {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   background: rgba(245, 158, 11, 0.1);
 }
 
@@ -1342,7 +1342,7 @@ watch(hasActiveWorkflows, (hasActive) => {
 
 .category-item.active {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
   border-left-color: var(--color-info);
 }
 
@@ -1521,17 +1521,17 @@ watch(hasActiveWorkflows, (hasActive) => {
 
 .status-badge.healthy {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-badge.degraded {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .status-badge.unhealthy {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Loading & Error States */
@@ -1552,7 +1552,7 @@ watch(hasActiveWorkflows, (hasActive) => {
   height: 64px;
   border-radius: 50%;
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1613,12 +1613,12 @@ watch(hasActiveWorkflows, (hasActive) => {
 
 .stat-card .stat-icon.healthy {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .stat-card .stat-icon.unhealthy {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .stat-info {

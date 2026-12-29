@@ -589,7 +589,7 @@ watch(() => props.show, (newValue) => {
   gap: var(--spacing-1);
   padding: var(--spacing-1) var(--spacing-2);
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-size: var(--text-xs);
   font-weight: var(--font-weight-medium);
   border-radius: var(--radius-sm);
@@ -616,7 +616,7 @@ watch(() => props.show, (newValue) => {
 }
 
 .host-capability {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .host-purpose {
@@ -647,7 +647,7 @@ watch(() => props.show, (newValue) => {
 
 .set-default-btn:hover {
   border-color: var(--color-warning);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   background: var(--color-warning-bg);
 }
 
@@ -714,7 +714,7 @@ watch(() => props.show, (newValue) => {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   font-size: var(--text-sm);
 }
 

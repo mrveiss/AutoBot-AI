@@ -88,7 +88,8 @@ class RoutineScheduler:
             svc = RoutineService()
             factory = get_async_session_factory()
             async with factory() as session:
-                routines = await svc.list(session, status=RoutineStatus.ACTIVE, limit=10000)
+                # One scheduler runs the routines of every company.
+                routines = await svc.list(session, company_id=None, status=RoutineStatus.ACTIVE, limit=10000)
         except Exception as exc:
             logger.warning("Failed to load routines for scheduling: %s", exc)
             return
@@ -237,6 +238,8 @@ class RoutineScheduler:
         status: str,
         work_item_id: Optional[str] = None,
         context_snapshot: Optional[dict] = None,
+        *,
+        company_id: Optional[str],
     ) -> None:
         """Post-heartbeat hook — write diary entry to KB when a run terminates.
 
@@ -251,54 +254,29 @@ class RoutineScheduler:
             status: Terminal status string (``"succeeded"`` or ``"failed"``).
             work_item_id: Optional work item checked out during the run.
             context_snapshot: JSONB context snapshot from ``LLCHeartbeatRun``.
+            company_id: The agent's own company, never the work item's: the write guard compares the two (#15989).
         """
         if status not in ("succeeded", "failed", "completed"):
             return
 
-        # Fetch company_id from work_item if available, for write guard (GH#8598).
-        company_id: Optional[str] = None
-        session = None
-        if work_item_id:
-            try:
-                import uuid
-
-                from database.get_session import get_async_session_factory
-                from sqlalchemy import select
-
-                from ..models.work_item import LLCWorkItem
-
-                factory = get_async_session_factory()
-                session = factory()
-                result = await session.execute(select(LLCWorkItem).where(LLCWorkItem.id == uuid.UUID(work_item_id)))
-                work_item = result.scalar_one_or_none()
-                if work_item:
-                    company_id = str(work_item.company_id)
-            except Exception:
-                logger.debug(
-                    "RoutineScheduler: failed to fetch company_id for work_item %s",
-                    work_item_id,
-                    exc_info=True,
-                )
-
         try:
+            from user_management.database import get_async_session_factory
+
             from ..kb.diary_writer import AgentDiaryKbWriter
 
-            writer = AgentDiaryKbWriter()
-            await writer.write_from_run(
-                run_id=run_id,
-                agent_id=agent_id,
-                status=status,
-                work_item_id=work_item_id,
-                context_snapshot=context_snapshot,
-                company_id=company_id,
-                session=session,
-            )
+            async with get_async_session_factory()() as session:
+                await AgentDiaryKbWriter().write_from_run(
+                    run_id=run_id,
+                    agent_id=agent_id,
+                    status=status,
+                    work_item_id=work_item_id,
+                    context_snapshot=context_snapshot,
+                    company_id=company_id,
+                    session=session,
+                )
         except Exception:
             logger.warning(
                 "RoutineScheduler.on_run_complete: diary write failed for run_id=%s",
                 run_id,
                 exc_info=True,
             )
-        finally:
-            if session:
-                await session.close()

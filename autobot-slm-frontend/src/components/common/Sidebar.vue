@@ -12,7 +12,7 @@
  * Issue #754: Added ARIA attributes, keyboard navigation, high contrast toggle.
  */
 
-import { BrandMark, usePollingJob } from '@autobot/ui'
+import { BaseTooltip, BrandMark, usePollingJob } from '@autobot/ui'
 import { computed, onMounted, ref, watch } from 'vue'
 import LanguageSwitcher from '@/components/common/LanguageSwitcher.vue'
 import { useI18n } from 'vue-i18n'
@@ -172,18 +172,38 @@ onMounted(() => {
 
 <template>
   <aside
-    class="w-64 bg-(--slm-bar) text-(--slm-bar-fg) min-h-screen flex flex-col"
+    class="w-64 bg-(--slm-bar) text-(--slm-bar-fg) flex flex-col"
     :aria-label="$t('common.sidebar.sidebarNavigationAria')"
   >
     <!-- Logo & Title -->
     <div class="p-4 border-b border-(--slm-bar-line)">
-      <div class="flex items-center gap-3">
-        <BrandMark :size="40" />
-        <div>
-          <h1 class="font-bold text-lg">{{ $t('common.sidebar.sLMAdmin') }}</h1>
-          <p class="text-xs text-(--slm-bar-muted)">{{ $t('common.sidebar.serviceLifecycleManager') }}</p>
-        </div>
-      </div>
+      <!-- #24116: the link is what the keyboard reaches, so it carries the badge's explanation. The
+           explanation is narrower than the sidebar, so that a narrow window does not cut it off. -->
+      <BaseTooltip placement="bottom">
+        <template #content>
+          <span class="block w-48">{{ $t('common.sidebar.slmBadgeExplained') }}</span>
+        </template>
+        <template #default="{ describedby }">
+          <RouterLink
+            to="/fleet"
+            :aria-label="$t('common.sidebar.homeAria')"
+            :aria-describedby="describedby"
+            class="flex items-center gap-3 rounded-md hover:bg-(--slm-bar-hover)"
+          >
+            <BrandMark :size="40" />
+            <div>
+              <div class="flex items-center gap-2">
+                <h1 class="font-bold text-lg">{{ $t('common.sidebar.sLMAdmin') }}</h1>
+                <span
+                  data-testid="slm-badge"
+                  class="px-2 py-1 rounded-sm text-xs font-bold tracking-wider bg-(--slm-badge-bg) text-(--slm-badge-fg)"
+                >{{ $t('common.sidebar.slmBadge') }}</span>
+              </div>
+              <p class="text-xs text-(--slm-bar-muted)">{{ $t('common.sidebar.serviceLifecycleManager') }}</p>
+            </div>
+          </RouterLink>
+        </template>
+      </BaseTooltip>
     </div>
 
     <!-- Fleet Health Summary -->
@@ -202,15 +222,15 @@ onMounted(() => {
           <span>{{ fleetStore.fleetSummary.total_nodes }}</span>
         </div>
         <div class="flex justify-between">
-          <span class="text-autobot-success">{{ $t('common.sidebar.healthy') }}</span>
+          <span class="text-(--slm-bar-ok)">{{ $t('common.sidebar.healthy') }}</span>
           <span>{{ fleetStore.fleetSummary.healthy_nodes }}</span>
         </div>
         <div class="flex justify-between">
-          <span class="text-autobot-warning">{{ $t('common.sidebar.degraded') }}</span>
+          <span class="text-(--slm-bar-warn)">{{ $t('common.sidebar.degraded') }}</span>
           <span>{{ fleetStore.fleetSummary.degraded_nodes }}</span>
         </div>
         <div class="flex justify-between">
-          <span class="text-autobot-error">{{ $t('common.sidebar.unhealthy') }}</span>
+          <span class="text-(--slm-bar-alert)">{{ $t('common.sidebar.unhealthy') }}</span>
           <span>{{ fleetStore.fleetSummary.unhealthy_nodes }}</span>
         </div>
       </div>

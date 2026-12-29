@@ -8,8 +8,8 @@
  * DataHygieneView - Orphan-storage preview, orphan-resource repair, and the
  * audit trail both leave behind (#17040).
  *
- * Three sections, each backed by the main AutoBot backend through the
- * `/autobot-api` proxy (`useAutobotApi`):
+ * Three sections here (KnowledgeCleanupSection and OauthBundleStripSection have
+ * their own files), each backed by the main backend through `useAutobotApi`:
  *
  *   1. Unreferenced storage (`GET /admin/orphan-storage`) — read-only
  *      preview. Deletion is NEVER issued directly: selecting rows and
@@ -27,11 +27,8 @@
  *      directly, the same way `api/admin_orphan_repair.py`'s own handler
  *      does — no approval gate.
  *
- *   3. Audit trail (`GET /audit/logs`) — recent entries for the three
- *      operation-name strings actually emitted by the two paths above
- *      (`orphan_storage.delete`, `approval.post_action_failed`,
- *      `resource.repair_orphan` — found by grepping their `audit_log(...)`
- *      call sites, not guessed).
+ *   3. Audit trail (`GET /audit/logs`) — recent entries for the operations
+ *      the two paths above write; `AUDIT_OPERATIONS` below names them.
  */
 
 import { computed, onMounted, ref } from 'vue'
@@ -48,6 +45,7 @@ import type { SlmUserResponse } from '@/composables/useSlmUserApi'
 import { formatCompactRelativeTime } from '@/utils/dateUtils'
 import { BaseAlert, BaseModal, formatFileSize, createLogger } from '@autobot/ui'
 import KnowledgeCleanupSection from './KnowledgeCleanupSection.vue'
+import OauthBundleStripSection from './OauthBundleStripSection.vue'
 
 const logger = createLogger('DataHygieneView')
 const api = useAutobotApi()
@@ -430,7 +428,7 @@ onMounted(() => {
               <td class="px-3 py-2 text-autobot-text-tertiary">{{ formatCompactRelativeTime(c.modified_at) }}</td>
               <td class="px-3 py-2">
                 <span>{{ c.reason }}</span>
-                <span v-if="!c.deletable" class="ml-2 px-2 py-0.5 rounded-full text-xs bg-autobot-bg-tertiary text-autobot-text-tertiary">
+                <span v-if="!c.deletable" class="ml-2 px-2 py-0.5 rounded-full text-xs bg-autobot-pill-idle-bg text-autobot-pill-idle-fg">
                   {{ $t('dataHygiene.storage.notDeletable') }}
                 </span>
               </td>
@@ -589,6 +587,7 @@ onMounted(() => {
     </section>
 
     <KnowledgeCleanupSection />
+    <OauthBundleStripSection />
     <!-- ============================= Audit trail ============================= -->
     <section class="bg-autobot-bg-secondary rounded-lg shadow p-6" aria-labelledby="data-hygiene-audit-heading">
       <div class="flex items-center justify-between mb-1">

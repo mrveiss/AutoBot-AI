@@ -12,20 +12,21 @@ Provides secure data handling for chat history with:
 """
 
 import json
-from typing import Any, Dict
+from typing import Any, Dict, cast
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
+from chat_history.manager_interface import ChatManagerInterface
 from encryption_service import decrypt_data, encrypt_data, get_encryption_service
 
 logger = get_logger(__name__)
 
 
-class SecurityMixin:
+class SecurityMixin(ChatManagerInterface):
     """
     Mixin providing encryption/decryption for chat data.
 
-    Requires base class to have:
-    - self.encryption_enabled: bool
+    What it uses from the other parts is declared in ``ChatManagerInterface``.
     """
 
     def _encrypt_data(self, data: Dict[str, Any]) -> str:
@@ -44,7 +45,7 @@ class SecurityMixin:
         try:
             return encrypt_data(data)
         except Exception as e:
-            logger.error("Failed to encrypt chat data: %s", e)
+            logger.error("Failed to encrypt chat data: %s", describe_failure(e))
             logger.warning("Falling back to unencrypted storage due to encryption failure")
             return json.dumps(data, indent=2, ensure_ascii=False)
 
@@ -72,13 +73,13 @@ class SecurityMixin:
             # Check if data is encrypted (base64-like format)
             encryption_service = get_encryption_service()
             if encryption_service.is_encrypted(data_str):
-                return decrypt_data(data_str, as_json=True)
+                return cast(Dict[str, Any], decrypt_data(data_str, as_json=True))
             else:
                 # Legacy unencrypted data
                 logger.debug("Loading legacy unencrypted chat data")
                 return json.loads(data_str)
         except Exception as e:
-            logger.error("Failed to decrypt chat data: %s", e)
+            logger.error("Failed to decrypt chat data: %s", describe_failure(e))
             # Try as unencrypted JSON as fallback
             try:
                 return json.loads(data_str)

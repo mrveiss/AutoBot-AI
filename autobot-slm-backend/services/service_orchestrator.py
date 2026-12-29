@@ -31,6 +31,7 @@ from autobot_shared.ssot_ssh import effective_ssh_user
 from autobot_shared.subprocess_reap import wait_or_kill
 from autobot_shared.time_utils import utc_timestamp
 from models.database import Node, Service, SystemdState
+from services.manifest_units import service_unit
 from services.orchestrator_ssh import report_ssh, spawn_ssh, ssh_base_cmd, systemctl_sudo_call, systemctl_user_cmd
 from services.service_upsert import upsert_service
 from services.ssh_utils import ssh_destination_args, ssh_options
@@ -99,7 +100,7 @@ _SERVICE_DEFINITIONS = {
         ),
         stop_command="pkill -f 'python.*backend/main.py'",
         health_check_type="https",  # Backend requires HTTPS on port 8443 (#915)
-        systemd_service="autobot-backend",  # #13915: was unnamed, so no query could find it
+        systemd_service=service_unit("backend"),  # #13915: was unnamed, so no query could find it
         requires_sudo=False,
         working_dir=f"{FLEET_INSTALL_ROOT}/autobot-backend",
         description="FastAPI backend API server",
@@ -110,9 +111,9 @@ _SERVICE_DEFINITIONS = {
         service_type=AutoBotServiceType.FRONTEND,
         default_host_env="AUTOBOT_FRONTEND_HOST",
         default_port_env="AUTOBOT_FRONTEND_TLS_PORT",  # nginx HTTPS; AUTOBOT_FRONTEND_PORT is Vite (#19326)
-        default_host=os.environ.get("AUTOBOT_FRONTEND_HOST", ""),  # noqa: ssot-fallback
+        default_host=os.environ.get("AUTOBOT_FRONTEND_HOST", ""),  # noqa: ssot-fallback  # ssot-config-exempt: unset
         **_shared_endpoint("frontend", tls=True),
-        systemd_service="nginx",  # Production uses nginx
+        systemd_service=service_unit("frontend"),  # Production uses nginx
         start_command=(
             f"cd {FLEET_INSTALL_ROOT}/autobot-slm-frontend && "
             f"nohup npm run dev -- --host 0.0.0.0 --port {config.port.frontend} > /tmp/vite.log 2>&1 &"
@@ -131,7 +132,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="AUTOBOT_REDIS_PORT",
         default_host=os.environ.get("AUTOBOT_REDIS_HOST", ""),  # noqa: ssot-fallback
         **_shared_endpoint("redis", health_path=False),
-        systemd_service="redis-stack-server",
+        systemd_service=service_unit("redis"),
         health_check_type="redis",
         requires_sudo=True,
         description="Redis Stack data layer",
@@ -142,9 +143,9 @@ _SERVICE_DEFINITIONS = {
         service_type=AutoBotServiceType.NPU_WORKER,
         default_host_env="AUTOBOT_NPU_WORKER_HOST",
         default_port_env="AUTOBOT_NPU_WORKER_PORT",
-        default_host=os.environ.get("AUTOBOT_NPU_WORKER_HOST", ""),  # noqa: ssot-fallback
+        default_host=os.environ.get("AUTOBOT_NPU_WORKER_HOST", ""),  # noqa: ssot-fallback  # ssot-config-exempt: unset
         **_shared_endpoint("npu-worker"),
-        systemd_service="autobot-npu-worker",
+        systemd_service=service_unit("npu-worker"),
         start_command=(
             f"cd {FLEET_INSTALL_ROOT}/autobot-npu-worker && "
             "nohup python -m npu_worker.service --host 0.0.0.0 --port 8081 > logs/npu-worker.log 2>&1 &"
@@ -162,9 +163,9 @@ _SERVICE_DEFINITIONS = {
         service_type=AutoBotServiceType.AI_STACK,
         default_host_env="AUTOBOT_AI_STACK_HOST",
         default_port_env="AUTOBOT_AI_STACK_PORT",
-        default_host=os.environ.get("AUTOBOT_AI_STACK_HOST", ""),  # noqa: ssot-fallback
+        default_host=os.environ.get("AUTOBOT_AI_STACK_HOST", ""),  # noqa: ssot-fallback  # ssot-config-exempt: unset
         **_shared_endpoint("ollama"),
-        systemd_service="ollama",
+        systemd_service=service_unit("autobot-llm-cpu"),
         start_command="ollama serve",
         stop_command="pkill -f 'ollama serve'",
         health_check_type="http",
@@ -197,7 +198,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="SLM_PORT",
         default_host="127.0.0.1",  # Self-check: uvicorn binds localhost-only
         default_port=8000,
-        systemd_service="autobot-slm-backend",
+        systemd_service=service_unit("slm-backend"),
         health_check_path="/api/health",
         health_check_type="http",
         requires_sudo=True,
@@ -211,7 +212,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="",
         default_host="",
         default_port=0,
-        systemd_service="autobot-agent",
+        systemd_service=service_unit("slm-agent"),
         health_check_type="ssh",
         requires_sudo=True,
         description="SLM node agent for heartbeats",
@@ -230,7 +231,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="",
         default_host="",
         default_port=0,  # A worker, not a listener — it has no port to probe.
-        systemd_service="autobot-celery",
+        systemd_service=service_unit("celery"),
         health_check_type="systemd",
         requires_sudo=True,
         description="Celery worker — imports the deployed backend tree",
@@ -245,7 +246,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="",
         default_host="",
         default_port=0,
-        systemd_service="autobot-celery-beat",
+        systemd_service=service_unit("scheduler"),
         health_check_type="systemd",
         requires_sudo=True,
         description="Celery beat scheduler — imports the deployed backend tree",
@@ -258,7 +259,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="AUTOBOT_CHROMADB_PORT",
         default_host=os.environ.get("AUTOBOT_CHROMADB_HOST", ""),  # noqa: ssot-fallback
         default_port=config.port.chromadb,  # #19321: the SSOT; ansible chromadb_port is pinned to it
-        systemd_service="autobot-chromadb",
+        systemd_service=service_unit("chromadb"),
         health_check_type="http",
         requires_sudo=True,
         # #4090: crash-looped 1681 times over ~4h45m with no alert, in part
@@ -272,7 +273,7 @@ _SERVICE_DEFINITIONS = {
         default_port_env="AUTOBOT_TTS_WORKER_PORT",  # repo_tests/tts_address_env_names_17782_test
         default_host=os.environ.get("AUTOBOT_TTS_WORKER_HOST", ""),  # noqa: ssot-fallback
         default_port=8083,  # roles/tts-worker/defaults/main.yml: tts_port
-        systemd_service="autobot-tts-worker",
+        systemd_service=service_unit("tts-worker"),
         health_check_type="http",
         requires_sudo=True,
         description="Text-to-speech worker",
@@ -282,9 +283,9 @@ _SERVICE_DEFINITIONS = {
         service_type=AutoBotServiceType.AI_STACK,
         default_host_env="AUTOBOT_AI_STACK_HOST",
         default_port_env="AUTOBOT_AI_STACK_PORT",
-        default_host=os.environ.get("AUTOBOT_AI_STACK_HOST", ""),  # noqa: ssot-fallback
+        default_host=os.environ.get("AUTOBOT_AI_STACK_HOST", ""),  # noqa: ssot-fallback  # ssot-config-exempt: unset
         **_shared_endpoint("ai-stack", health_path=False),
-        systemd_service="autobot-ai-stack",
+        systemd_service=service_unit("ai-stack"),
         health_check_type="http",
         requires_sudo=True,
         description="AI stack service (uvicorn)",
@@ -306,7 +307,7 @@ _SERVICE_DEFINITIONS = {
         service_type=AutoBotServiceType.FRONTEND,
         default_host_env="AUTOBOT_FRONTEND_HOST",
         default_port_env="AUTOBOT_FRONTEND_PORT",
-        default_host=os.environ.get("AUTOBOT_FRONTEND_HOST", ""),  # noqa: ssot-fallback
+        default_host=os.environ.get("AUTOBOT_FRONTEND_HOST", ""),  # noqa: ssot-fallback  # ssot-config-exempt: unset
         default_port=config.port.frontend,
         systemd_service="autobot-frontend",
         health_check_type="http",
@@ -343,11 +344,10 @@ class ServiceDefinitionRegistry:
                             os.environ[key] = value
 
     def _build_service_registry(self) -> Dict[str, ServiceDefinition]:
-        """Build the service registry with SSOT configuration.
+        """The services of _SERVICE_DEFINITIONS, minus any whose unit no manifest names ("", logged; #16025).
 
-        Service definitions are in _SERVICE_DEFINITIONS module constant (Issue #665).
-        """
-        return _SERVICE_DEFINITIONS.copy()
+        Kept, such a service would be started by its hand-run start command instead of its unit."""
+        return {name: d for name, d in _SERVICE_DEFINITIONS.items() if d.systemd_service != ""}
 
     def get_service(self, name: str) -> ServiceDefinition | None:
         """Get service definition by name."""

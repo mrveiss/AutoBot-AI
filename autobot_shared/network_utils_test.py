@@ -9,6 +9,7 @@ set from ``gethostbyname(hostname)`` (commonly ``127.0.1.1``) and misclassified 
 """
 
 import socket
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -117,3 +118,18 @@ def test_no_ip_command_means_only_loopback_is_local(monkeypatch):
 
 def test_get_local_ips_still_lists_every_interface_for_fleet_matching():
     assert {"127.0.0.1", "10.9.8.7", "172.17.0.1", "100.101.102.103"} <= nu.get_local_ips()
+
+
+def test_the_external_url_host_is_local(monkeypatch):
+    """#17855 row 6: the configured ``external_url`` host counts as this machine."""
+    settings = SimpleNamespace(external_url="https://10.55.0.5:8443")
+    monkeypatch.setitem(sys.modules, "config", SimpleNamespace(settings=settings))
+    assert "10.55.0.5" in nu.get_local_ips()
+    assert nu.is_local_ip("10.55.0.5") is True
+
+
+def test_an_overlay_external_url_still_proves_nothing(monkeypatch):
+    settings = SimpleNamespace(external_url="https://100.70.1.1:8443")
+    monkeypatch.setitem(sys.modules, "config", SimpleNamespace(settings=settings))
+    assert "100.70.1.1" in nu.get_local_ips()
+    assert nu.is_local_ip("100.70.1.1") is False

@@ -29,13 +29,11 @@ from __future__ import annotations
 
 import functools
 import re
-import subprocess  # nosec B404  # fixed argv, no shell, no caller input
 from pathlib import Path
 
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
-from tools.lint._scan_helpers import TRACKED_PY_FLOOR
+from tools.lint._scan_helpers import TRACKED_PY_FLOOR, tracked_paths
 
 REPO_ROOT = repo_root()
 
@@ -133,15 +131,7 @@ _TRACKED_PY_FLOOR = TRACKED_PY_FLOOR  # canonical: one measured floor, was a loc
 
 @functools.lru_cache(maxsize=1)
 def _tracked_python_files() -> tuple[str, ...]:
-    out = subprocess.run(  # nosec B603  # fixed argv, no shell
-        ["git", "ls-files", "*.py"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    )
-    return tuple(line for line in out.stdout.splitlines() if line)
+    return tuple(tracked_paths(REPO_ROOT, "*.py"))
 
 
 def _shape_literal_hits() -> list[tuple[str, str]]:

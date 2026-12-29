@@ -325,7 +325,7 @@ async def test_a_genuine_empty_transcript_is_complete(db, tmp_path):
 async def test_upload_enqueues_transcription_task(client):
     r = await client.post("/api/transcriber/projects", json={"name": "P", "description": ""})
     pid = r.json()["id"]
-    audio_bytes = b"RIFF" + b"\x00" * 100
+    audio_bytes = b"RIFF\x00\x00\x00\x00WAVE" + b"\x00" * 96
 
     mock_task = MagicMock()
     mock_delay = MagicMock()

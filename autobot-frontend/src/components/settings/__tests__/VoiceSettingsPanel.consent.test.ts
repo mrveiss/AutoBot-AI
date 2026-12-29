@@ -9,6 +9,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
+import { browserSpeechChosen } from '@/composables/browserSpeech'
 import type { VoiceProfile } from '@/composables/useVoiceProfiles'
 
 const createVoice = vi.fn(async () => true)
@@ -105,5 +106,19 @@ describe('VoiceSettingsPanel consent (#23316)', () => {
       .filter((item) => item.text().includes(en.voice.consent.notRecorded))
       .map((item) => item.find('.voice-name').text())
     expect(marked).toEqual(['Old clone'])
+  })
+})
+
+describe('VoiceSettingsPanel speech engine (#20094)', () => {
+  it('shows the browser\'s recogniser as off, says what it does, and takes the user\'s choice', async () => {
+    const wrapper = await mountPanel()
+    const box = wrapper.find<HTMLInputElement>('[data-testid="browser-speech"]')
+    expect(box.element.checked).toBe(false)
+    expect(wrapper.get(`#${box.attributes('aria-describedby')}`).text()).toBe(en.voice.browserSpeech.hint)
+
+    await box.setValue(true)
+    expect(browserSpeechChosen.value).toBe(true)
+    await box.setValue(false)
+    expect(browserSpeechChosen.value).toBe(false)
   })
 })

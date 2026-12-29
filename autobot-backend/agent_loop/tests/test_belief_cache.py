@@ -203,8 +203,10 @@ async def test_belief_cache_hit_event_published():
     tool = {"tool_name": "web_search", "args": {"query": "Python tutorial"}}
 
     published_events = []
+    channels = []
 
     async def _capture_publish(channel, event_type, payload, **kwargs):
+        channels.append(channel)
         published_events.append((event_type, payload))
 
     with patch("agent_loop.loop._bus_publish_event", side_effect=_capture_publish):
@@ -218,6 +220,7 @@ async def test_belief_cache_hit_event_published():
 
     belief_hits = [e for e in published_events if e[0] == "belief_cache_hit"]
     assert len(belief_hits) == 1
+    assert channels == [f"task:{loop._current_context.task_id}"]
     assert belief_hits[0][1]["tool_name"] == "web_search"
 
 

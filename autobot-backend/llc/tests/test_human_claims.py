@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from autobot_shared.redis_utils import COMPARE_AND_DELETE_LUA
+from autobot_shared.redis_utils import COMPARE_HOLDER_AND_DELETE_LUA
 from llc.models.enums import WorkItemPriority, WorkItemStatus, WorkItemType
 from llc.models.work_item import LLCWorkItem
 from llc.services.work_item_service import CheckoutConflict, WorkItemService
@@ -82,8 +82,8 @@ def mock_redis():
 class TestHumanClaim:
     async def test_claim_sets_assignee_fields(self, service, mock_session, mock_redis):
         user_id = str(uuid.uuid4())
-        company_id = str(uuid.uuid4())
         item = _make_item()
+        company_id = str(item.company_id)
         mock_session._db_result.scalar_one_or_none.return_value = item
 
         with patch(
@@ -110,7 +110,7 @@ class TestHumanClaim:
             new=AsyncMock(return_value=mock_redis),
         ):
             with pytest.raises(CheckoutConflict):
-                await service.claim_human(mock_session, str(item.id), user_id, str(uuid.uuid4()))
+                await service.claim_human(mock_session, str(item.id), user_id, str(item.company_id))
 
     async def test_claim_conflict_db_different_assignee_no_redis(self, service, mock_session):
         user_id = str(uuid.uuid4())
@@ -123,7 +123,7 @@ class TestHumanClaim:
             new=AsyncMock(return_value=None),
         ):
             with pytest.raises(CheckoutConflict):
-                await service.claim_human(mock_session, str(item.id), user_id, str(uuid.uuid4()))
+                await service.claim_human(mock_session, str(item.id), user_id, str(item.company_id))
 
     async def test_claim_no_redis_succeeds(self, service, mock_session):
         user_id = str(uuid.uuid4())
@@ -134,7 +134,7 @@ class TestHumanClaim:
             "llc.services.work_item_service.get_async_redis_client",
             new=AsyncMock(return_value=None),
         ):
-            result = await service.claim_human(mock_session, str(item.id), user_id, str(uuid.uuid4()))
+            result = await service.claim_human(mock_session, str(item.id), user_id, str(item.company_id))
 
         assert result.assignee_user_id == uuid.UUID(user_id)
 
@@ -161,7 +161,7 @@ class TestHumanClaim:
             "llc.services.work_item_service.get_async_redis_client",
             new=AsyncMock(return_value=mock_redis),
         ):
-            result = await service.claim_human(mock_session, str(item.id), user_id, str(uuid.uuid4()))
+            result = await service.claim_human(mock_session, str(item.id), user_id, str(item.company_id))
         assert result is item
 
 
@@ -179,14 +179,14 @@ class TestHumanUnclaim:
             "llc.services.work_item_service.get_async_redis_client",
             new=AsyncMock(return_value=mock_redis),
         ):
-            result = await service.unclaim_human(mock_session, str(item.id), user_id, str(uuid.uuid4()))
+            result = await service.unclaim_human(mock_session, str(item.id), user_id, str(item.company_id))
 
         assert result.assignee_user_id is None
         assert result.assignee_type is None
         assert result.status == WorkItemStatus.READY
         assert result.version == 2
         mock_redis.eval.assert_awaited_once_with(
-            COMPARE_AND_DELETE_LUA, 1, f"llc:checkout:{item.id}", f"user:{user_id}"
+            COMPARE_HOLDER_AND_DELETE_LUA, 1, f"llc:checkout:{item.id}", f"user:{user_id}"
         )  # the claim's own fence, owner-checked in one step
         mock_redis.delete.assert_not_called()
 
@@ -201,7 +201,7 @@ class TestHumanUnclaim:
             new=AsyncMock(return_value=None),
         ):
             with pytest.raises(ValueError, match="does not hold claim"):
-                await service.unclaim_human(mock_session, str(item.id), wrong_user, str(uuid.uuid4()))
+                await service.unclaim_human(mock_session, str(item.id), wrong_user, str(item.company_id))
 
     async def test_unclaim_item_not_found(self, service, mock_session):
         mock_session._db_result.scalar_one_or_none.return_value = None
@@ -231,7 +231,7 @@ class TestClaimRespectsAgentCheckout:
 
         with patch("llc.services.work_item_service.get_async_redis_client", new=AsyncMock(return_value=None)):
             with pytest.raises(CheckoutConflict):
-                await service.claim_human(mock_session, str(item.id), str(uuid.uuid4()), str(uuid.uuid4()))
+                await service.claim_human(mock_session, str(item.id), str(uuid.uuid4()), str(item.company_id))
 
         assert (item.assignee_agent_id, item.assignee_user_id, item.checkout_run_id) == (agent, None, run)
         assert item.version == 1 and item.checkout_locked_at == stamp
@@ -245,6 +245,6 @@ class TestClaimRespectsAgentCheckout:
         mock_redis.get.return_value = None
         with patch("llc.services.work_item_service.get_async_redis_client", new=AsyncMock(return_value=mock_redis)):
             with pytest.raises(CheckoutConflict):
-                await service.claim_human(mock_session, str(item.id), str(uuid.uuid4()), str(uuid.uuid4()))
+                await service.claim_human(mock_session, str(item.id), str(uuid.uuid4()), str(item.company_id))
         mock_redis.eval.assert_not_awaited()
         mock_redis.delete.assert_not_awaited()

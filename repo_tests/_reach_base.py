@@ -67,7 +67,7 @@ TREE_PREFIX = "autobot-reach-base-"
 CACHE_DIR_ENV = "AUTOBOT_REACH_BASE_CACHE_DIR"
 #: Bumped whenever the tree's layout changes; it is part of the directory name, so a tree built in an
 #: older layout (say, without the git index) is never reused for the same commit -- it is built afresh.
-TREE_FORMAT = 2
+TREE_FORMAT = 3
 #: A tree for another commit (or a partial build) untouched for this long is pruned on the next use.
 _STALE_AFTER_S = int(os.environ.get("AUTOBOT_REACH_BASE_TTL_S", str(6 * 3600)))
 
@@ -125,10 +125,10 @@ PINNED_BY_DESIGN: dict[str, str] = {
         "owner 2026-12-14: pinned, not computed, never lowered (#23154, #22110); 82 measured 2026-12-14"
     ),
     "double-load-static-sources": (
-        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 4160 measured 2026-12-24"
+        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 4312 measured 2026-12-28"
     ),
     "import-cycle-edges": (
-        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 33316 measured 2026-12-26"
+        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 35852 measured 2026-12-28"
     ),
     "env-fallback-read-sites-18094": (
         "shared constant: tools/lint/check_env_forks.py enforces FORK_READ_FLOOR in the pre-commit hook, so an "
@@ -275,6 +275,23 @@ def _index(sha: str, tree: Path) -> None:
             raise BaseUnavailable(f"git {step[0]} in the base tree failed ({out.stderr.strip()}).")
 
 
+def _add_what_the_archive_left_out(tree: Path) -> None:
+    """Write the files ``git archive`` skips (``export-ignore`` in .gitattributes) from the *tree*'s index.
+
+    A ``discover`` reads every path ``git ls-files`` names, so a listed file must be there.
+    """
+    from tools.lint._scan_helpers import tracked_paths  # noqa: PLC0415
+
+    try:
+        missing = [name for name in tracked_paths(tree) if not os.path.lexists(tree / name)]
+    except RuntimeError as exc:
+        raise BaseUnavailable(f"the base tree could not be listed ({exc}).") from exc
+    if missing:
+        out = _git("checkout-index", "--", *missing, cwd=tree)
+        if out.returncode != 0:
+            raise BaseUnavailable(f"git checkout-index in the base tree failed ({out.stderr.strip()}).")
+
+
 def _remove_partials(*_signal_args: object) -> None:
     for partial in list(_PARTIAL):
         shutil.rmtree(partial, ignore_errors=True)
@@ -311,6 +328,7 @@ def _build(root: Path, sha: str, final: Path) -> None:
     try:
         _extract(sha, partial)
         _index(sha, partial)
+        _add_what_the_archive_left_out(partial)
         partial.rename(final)
     except BaseException:
         _remove_partials()

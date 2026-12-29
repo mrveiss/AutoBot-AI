@@ -64,6 +64,7 @@ def _session(item) -> MagicMock:
 
 def _item(**kw) -> MagicMock:
     base = dict(
+        company_id=_ORG,
         status=WorkItemStatus.READY,
         version=1,
         assignee_user_id=None,

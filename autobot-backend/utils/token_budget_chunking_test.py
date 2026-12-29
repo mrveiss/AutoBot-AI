@@ -5,8 +5,8 @@
 """#14485: the extracted token-budget chunker is byte-identical to the pipeline's algorithm.
 
 The reference below is the pipeline chunker's algorithm, verbatim (as pinned by the #17855
-test), including its offset rule. The same corpus is also run through the live pipeline class
-so the extraction is proven exact against what ships, not only against a copy.
+test), including its offset rule. The same corpus is also run through the live pipeline class,
+which hands its settings to this module and must lose nothing on the way (#22696).
 """
 
 import asyncio
@@ -64,7 +64,7 @@ _CORPORA = {
     "duplicates": "\n\n".join(["same words here"] * 30 + ["tail"]),
     "mixed": "\n\n".join([_ENGLISH * 3, _CJK * 4, _LONG, "short", "", _ENGLISH * 12]),
 }
-_VARIANTS = [(512, 50), (40, 0), (40, 2), (15, 1), (8, 0), (100, 3), (10, 500), (5, 1000)]
+_VARIANTS = [(512, 50), (40, 0), (40, 2), (15, 1), (8, 0), (100, 3), (10, 500), (5, 1000), (1, -1)]
 
 
 @pytest.mark.parametrize("name", sorted(_CORPORA))
@@ -99,6 +99,21 @@ def test_matches_the_live_pipeline_class(name: str, max_tokens: int, overlap: in
     assert [(c.text, c.start_offset, c.end_offset) for c in got] == [
         (p.content, p.start_offset, p.end_offset) for p in live
     ]
+
+
+def test_the_pipeline_class_says_which_chunk_of_which_document_it_is() -> None:
+    context = PipelineContext()
+    context.metadata["document_type"] = "technical"
+    context.document_id = uuid.uuid4()
+
+    async def collect() -> list:
+        return [c async for c in SemanticChunker(max_tokens=1, overlap=0).process("a\n\nb", context)]
+
+    got = asyncio.run(collect())
+    assert [(c.content, c.chunk_index) for c in got] == [("a", 0), ("b", 1)]
+    assert {(c.document_id, c.document_type, c.metadata["chunk_method"]) for c in got} == {
+        (context.document_id, "technical", "semantic")
+    }
 
 
 def test_the_corpus_exercises_more_than_one_chunking_shape() -> None:

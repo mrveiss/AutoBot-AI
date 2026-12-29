@@ -66,11 +66,12 @@ from autobot_shared.missing_dep import optional_import
 _lro = optional_import("utils.long_running_operations_framework", ["OperationStatus", "OperationType"])
 _lro_int = optional_import(
     "utils.operation_timeout_integration",
-    ["CreateOperationRequest", "OperationMigrator", "operation_integration_manager"],
+    ["CreateOperationRequest", "FAILED_OPERATION_STATUSES", "OperationMigrator", "operation_integration_manager"],
 )
 OperationStatus = _lro["OperationStatus"]  # type: ignore[assignment]
 OperationType = _lro["OperationType"]  # type: ignore[assignment]
 CreateOperationRequest = _lro_int["CreateOperationRequest"]  # type: ignore[assignment]
+FAILED_OPERATION_STATUSES = _lro_int["FAILED_OPERATION_STATUSES"]
 OperationMigrator = _lro_int["OperationMigrator"]  # type: ignore[assignment]
 operation_integration_manager = _lro_int["operation_integration_manager"]  # type: ignore[assignment]
 _OPERATIONS_AVAILABLE = bool(OperationStatus)
@@ -80,12 +81,6 @@ if not _OPERATIONS_AVAILABLE:
 logger = get_logger(__name__)
 router = APIRouter(tags=["long-running-operations"])
 _ADMIN = [Depends(check_admin_permission)]  # #17010: starting work is an admin's
-
-# Performance optimization: O(1) lookup for failed operation statuses (Issue #326)
-if _OPERATIONS_AVAILABLE:
-    FAILED_OPERATION_STATUSES = {OperationStatus.FAILED, OperationStatus.TIMEOUT}
-else:
-    FAILED_OPERATION_STATUSES = set()
 
 
 async def get_operation_manager():
@@ -411,39 +406,25 @@ async def websocket_progress_updates(websocket: WebSocket, operation_id: str):
         await websocket.close(code=1003, reason="Service not available")
         return
 
-    # Add to connections
-    if operation_id not in operation_integration_manager.websocket_connections:
-        operation_integration_manager.websocket_connections[operation_id] = []
-    operation_integration_manager.websocket_connections[operation_id].append(websocket)
-
+    # Everything after the handshake goes through one queued sender, so no two writes overlap
+    sender = operation_integration_manager.connect_viewer(operation_id, websocket)
     try:
         # Send current progress if operation exists
         operation = await operation_integration_manager.operation_manager.get_operation(operation_id)
         if operation:
-            await websocket.send_json(
-                {
-                    "type": "current_progress",
-                    "data": operation_view(operation),
-                }
-            )
+            sender.enqueue({"type": "current_progress", "data": operation_view(operation)})
 
         # Keep connection alive
-        while True:
+        while not sender.closed:
             try:
                 await asyncio.wait_for(websocket.receive_text(), timeout=TimingConstants.SHORT_TIMEOUT)
             except asyncio.TimeoutError:
-                # Send ping to keep connection alive
-                await websocket.send_json({"type": "ping"})
+                sender.enqueue({"type": "ping"})
 
     except PEER_CLOSED_ERRORS as disconnect:
         log_client_disconnect(logger, disconnect, "websocket_progress_updates")
     finally:
-        # Remove from connections
-        if (
-            operation_id in operation_integration_manager.websocket_connections
-            and websocket in operation_integration_manager.websocket_connections[operation_id]
-        ):
-            operation_integration_manager.websocket_connections[operation_id].remove(websocket)
+        await operation_integration_manager.disconnect_viewer(operation_id, sender)
 
 
 @register_health_probe(KnownProbes.LONG_RUNNING)

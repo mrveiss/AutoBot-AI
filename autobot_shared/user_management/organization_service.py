@@ -9,7 +9,7 @@
 (#13164) it could not simply be relocated: it queries the **concrete**
 `Organization` and `User` models at runtime, and those deliberately stay
 backend-local under the abstract-core decision on #12645/#12647 (backend
-carries LLC/PM-sync columns and activity relationships that SLM must not
+carries company and PM-sync columns and activity relationships that SLM must not
 gain).
 
 Importing them from here would invert the dependency — `autobot_shared`
@@ -25,9 +25,8 @@ Business logic for organization (tenant) management operations.
 Used in multi_company and provider deployment modes.
 """
 
-import asyncio
 import uuid
-from typing import ClassVar, List
+from typing import Any, ClassVar, List
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,6 +46,7 @@ from autobot_shared.user_management.models.organization import OrganizationCore
 from autobot_shared.user_management.models.team import Team
 from autobot_shared.user_management.models.user import UserCore
 from autobot_shared.user_management.org_member_revocation import queue_member_token_revocation
+from autobot_shared.user_management.user_limit import NO_USER_LIMIT, count_active_users
 
 logger = get_logger(__name__)
 
@@ -65,6 +65,18 @@ class DuplicateOrganizationError(OrganizationServiceError):
 
 class OrganizationLimitError(OrganizationServiceError):
     """Raised when organization limits are exceeded."""
+
+
+class OrganizationDeletionRefusedError(OrganizationServiceError):
+    """An installed package forbids the deletion, or its part of it cannot be done (#24103)."""
+
+    #: What a route may tell the caller; a package that refuses says why in its own words.
+    public_detail = "A part of AutoBot that has to take part in the deletion is not available. Nothing was deleted."
+
+
+def organization_is_on(organization_model: type[OrganizationCore]) -> tuple[Any, Any]:
+    """The conditions of an organization that is neither deactivated nor deleted, for a ``where`` or an ``and_``."""
+    return organization_model.is_active.is_(True), organization_model.deleted_at.is_(None)
 
 
 class OrganizationService(BaseService):
@@ -204,10 +216,10 @@ class OrganizationService(BaseService):
         """
         self._require_platform_admin()
 
-        base_query = select(self.organization_model).where(self.organization_model.deleted_at.is_(None))
-
+        shown: tuple[Any, ...] = (self.organization_model.deleted_at.is_(None),)
         if not include_inactive:
-            base_query = base_query.where(self.organization_model.is_active.is_(True))
+            shown = organization_is_on(self.organization_model)
+        base_query = select(self.organization_model).where(*shown)
 
         if search:
             search_pattern = f"%{search}%"
@@ -308,6 +320,10 @@ class OrganizationService(BaseService):
         logger.info("Deactivated organization: %s", org_id)
         return True
 
+    async def before_deletion(self, org_id: uuid.UUID) -> None:
+        """What packages on top of the base do, or forbid, before an organization goes. A backend that has any overrides
+        it; whatever it raises keeps the organization (#24103)."""
+
     async def delete_organization(self, org_id: uuid.UUID, hard_delete: bool = False) -> bool:
         """
         Delete an organization and, once it commits, void its members' earlier tokens (#20443).
@@ -328,6 +344,8 @@ class OrganizationService(BaseService):
         if not org:
             raise OrganizationNotFoundError(f"Organization {org_id} not found")
 
+        if org.deleted_at is None:  # a repeat has done it before
+            await self.before_deletion(org_id)
         revocation = await queue_member_token_revocation(self.session, self.user_model, org_id)
         if hard_delete:
             await self.session.delete(org)  # cascades the org's teams, users and memberships
@@ -342,7 +360,7 @@ class OrganizationService(BaseService):
             action=IdentityAuditAction.ORG_DELETED,
             resource_type=AuditResourceType.ORGANIZATION,
             resource_id=org_id,
-            org_id=org_id,
+            org_id=None if hard_delete else org_id,  # a foreign key: no row is left for it to name
             details={"hard_delete": hard_delete, "name": org.name, **revocation},
         )
 
@@ -363,14 +381,7 @@ class OrganizationService(BaseService):
         Returns:
             Number of active users
         """
-        result = await self.session.execute(
-            select(func.count())
-            .select_from(self.user_model)
-            .where(self.user_model.org_id == org_id)
-            .where(self.user_model.is_active.is_(True))
-            .where(self.user_model.deleted_at.is_(None))
-        )
-        return result.scalar() or 0
+        return await count_active_users(self.session, self.user_model, org_id)
 
     async def get_team_count(self, org_id: uuid.UUID) -> int:
         """
@@ -389,7 +400,7 @@ class OrganizationService(BaseService):
 
     async def can_add_user(self, org_id: uuid.UUID) -> bool:
         """
-        Check if organization can add more users.
+        Check if organization can add more users, for display. ``refuse_beyond_user_limit`` keeps to the limit.
 
         Args:
             org_id: Organization ID
@@ -401,8 +412,7 @@ class OrganizationService(BaseService):
         if not org:
             return False
 
-        # -1 means unlimited
-        if org.max_users == -1:
+        if org.max_users == NO_USER_LIMIT:
             return True
 
         current_count = await self.get_user_count(org_id)
@@ -422,12 +432,10 @@ class OrganizationService(BaseService):
         if not org:
             raise OrganizationNotFoundError(f"Organization {org_id} not found")
 
-        # Issue #619: Parallelize independent async operations
-        user_count, team_count, can_add = await asyncio.gather(
-            self.get_user_count(org_id),
-            self.get_team_count(org_id),
-            self.can_add_user(org_id),
-        )
+        # One after the other: a session cannot run two queries at the same time (#24086).
+        user_count = await self.get_user_count(org_id)
+        team_count = await self.get_team_count(org_id)
+        can_add = await self.can_add_user(org_id)
 
         return {
             "organization_id": str(org_id),
@@ -435,7 +443,7 @@ class OrganizationService(BaseService):
             "slug": org.slug,
             "users": {
                 "current": user_count,
-                "max": org.max_users if org.max_users != -1 else "unlimited",
+                "max": org.max_users if org.max_users != NO_USER_LIMIT else "unlimited",
                 "can_add": can_add,
             },
             "teams": {
@@ -553,7 +561,7 @@ class OrganizationService(BaseService):
         """Generate a URL-safe slug from *name* (#18093).
 
         The rule is `autobot_shared.slug.slugify`, shared with
-        `knowledge/adapters/okf_adapter` and `llc/models/company`. This site gains two
+        the other places that make one from a name. This site gains two
         behaviours it did not have: an NFKD fold, so "Zurich" rather than "z-rich" for
         "Zürich", and a strip after truncation, so a cut mid-run no longer leaves a
         trailing hyphen.
@@ -569,14 +577,19 @@ class OrganizationService(BaseService):
         details: dict,
         outcome: str = "success",
     ) -> None:
-        """Create audit log entry."""
+        """Create audit log entry; an actor deleted along with their organization is named as text only."""
+        actor, users = self.context.user_id, self.user_model
+        if actor and org_id is None and not await self.session.scalar(select(users.id).where(users.id == actor)):
+            actor = None
         audit_entry = audit_row(
             org_id=org_id,
-            user_id=self.context.user_id,
+            user_id=actor,
+            actor=str(self.context.user_id) if self.context.user_id else None,
             action=action,
             resource_type=resource_type,
             resource=resource_id,
             outcome=outcome,
             details=details,
         )
+        audit_entry.org_ref = str(resource_id) if resource_id else None  # names it for good, also a deleted one
         self.session.add(audit_entry)

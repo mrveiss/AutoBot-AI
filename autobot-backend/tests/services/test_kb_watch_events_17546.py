@@ -22,6 +22,7 @@ its own.
 """
 
 import ast
+import asyncio
 import inspect
 import textwrap
 import time
@@ -325,6 +326,31 @@ async def test_the_processor_routes_a_delete_to_removal_and_never_reads_the_file
     await service._process_single_change("f1", Path("/watched/gone.txt"), "deleted")
 
     assert removed == [("f1", "/watched/gone.txt")], "a delete must reach the removal path"
+
+
+@pytest.mark.asyncio
+async def test_a_changed_file_is_read_by_the_uploads_own_extraction(monkeypatch, tmp_path):
+    """Nothing of the upload is replaced here: the processor called a function that did not exist, and every
+    file of a watched folder ended as an error (#23845)."""
+    from services import kb_folder_watcher
+
+    path = tmp_path / "note.json"
+    await asyncio.to_thread(path.write_bytes, b'{"k":1}')
+    stored = []
+
+    async def _ingest(folder_id, config, file_path, content):
+        stored.append((folder_id, file_path.name, content))
+        return {"status": "success", "fact_id": "x"}
+
+    monkeypatch.setattr(kb_folder_watcher, "ingest_watched_file", _ingest)
+    service = kb_folder_watcher.KBFolderWatcherService.__new__(kb_folder_watcher.KBFolderWatcherService)
+    service._configs = {"f1": CONFIG}
+    service._stats = {"f1": {"files_ingested": 0, "errors": 0}}
+
+    await service._process_single_change("f1", path, "modified")
+
+    assert stored == [("f1", "note.json", '{\n  "k": 1\n}')]
+    assert (service._stats["f1"]["files_ingested"], service._stats["f1"]["errors"]) == (1, 0)
 
 
 @pytest.mark.asyncio

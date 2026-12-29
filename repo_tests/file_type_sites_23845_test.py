@@ -61,7 +61,7 @@ REACH = declare(
     what="non-test python source",
     roots=_ROOTS,
     growth=300,
-    floor=3844,  # mid-window: population 3994, window (3694, 3994); pins until it lands (#19676)
+    floor=4000,  # population 4083, window (3783, 4083); near the top, as the tree grows before it lands (#19676)
 )
 
 

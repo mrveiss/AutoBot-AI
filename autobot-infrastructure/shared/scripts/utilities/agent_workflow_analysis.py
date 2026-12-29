@@ -13,7 +13,7 @@ from enum import Enum
 from typing import Any, Dict, List
 
 
-class AgentType(Enum):
+class AnalysedAgent(Enum):
     ORCHESTRATOR = "orchestrator"
     RESEARCH = "research"
     KNOWLEDGE_MANAGER = "knowledge_manager"
@@ -25,7 +25,7 @@ class AgentType(Enum):
 @dataclass
 class WorkflowStep:
     step_id: int
-    agent: AgentType
+    agent: AnalysedAgent
     action: str
     inputs: List[str]
     outputs: List[str]
@@ -78,10 +78,14 @@ class WorkflowAnalyzer:
         Issue #281: Extracted from analyze_network_scan_scenario to reduce
         function length.
         """
+        return [*self._network_scan_research_steps(), *self._network_scan_installation_steps()]
+
+    def _network_scan_research_steps(self) -> List[WorkflowStep]:
+        """Steps 1 to 5: find the tools, let the user choose one and gather its instructions."""
         return [
             WorkflowStep(
                 step_id=1,
-                agent=AgentType.ORCHESTRATOR,
+                agent=AnalysedAgent.ORCHESTRATOR,
                 action="Analyze user request for complexity and required agents",
                 inputs=["user_request: find network scan tools"],
                 outputs=[
@@ -92,7 +96,7 @@ class WorkflowAnalyzer:
             ),
             WorkflowStep(
                 step_id=2,
-                agent=AgentType.LIBRARIAN,
+                agent=AnalysedAgent.LIBRARIAN,
                 action="Search knowledge base for existing network scanning tools",
                 inputs=["search_terms: network scanning tools, port scanners"],
                 outputs=[
@@ -103,7 +107,7 @@ class WorkflowAnalyzer:
             ),
             WorkflowStep(
                 step_id=3,
-                agent=AgentType.RESEARCH,
+                agent=AnalysedAgent.RESEARCH,
                 action="Web research for current best network scanning tools",
                 inputs=[
                     "search_query: best network scanning tools 2024",
@@ -118,7 +122,7 @@ class WorkflowAnalyzer:
             ),
             WorkflowStep(
                 step_id=4,
-                agent=AgentType.ORCHESTRATOR,
+                agent=AnalysedAgent.ORCHESTRATOR,
                 action="Present research findings and get user tool selection",
                 inputs=["research_results", "kb_results"],
                 outputs=["user_selected_tool", "installation_required: true"],
@@ -127,15 +131,20 @@ class WorkflowAnalyzer:
             ),
             WorkflowStep(
                 step_id=5,
-                agent=AgentType.RESEARCH,
+                agent=AnalysedAgent.RESEARCH,
                 action="Gather detailed installation and usage instructions for selected tool",
                 inputs=["selected_tool", "target_os: detected_from_system"],
                 outputs=["installation_guide", "usage_examples", "common_options"],
                 dependencies=[4],
             ),
+        ]
+
+    def _network_scan_installation_steps(self) -> List[WorkflowStep]:
+        """Steps 6 to 10: record the tool, install it with the user's approval and check it."""
+        return [
             WorkflowStep(
                 step_id=6,
-                agent=AgentType.KNOWLEDGE_MANAGER,
+                agent=AnalysedAgent.KNOWLEDGE_MANAGER,
                 action="Store tool information in knowledge base for future use",
                 inputs=["installation_guide", "usage_examples", "tool_capabilities"],
                 outputs=["kb_entry_created", "tool_indexed"],
@@ -143,7 +152,7 @@ class WorkflowAnalyzer:
             ),
             WorkflowStep(
                 step_id=7,
-                agent=AgentType.ORCHESTRATOR,
+                agent=AnalysedAgent.ORCHESTRATOR,
                 action="Plan installation process and present to user",
                 inputs=["installation_guide", "system_capabilities"],
                 outputs=["installation_plan", "estimated_time", "prerequisites"],
@@ -152,7 +161,7 @@ class WorkflowAnalyzer:
             ),
             WorkflowStep(
                 step_id=8,
-                agent=AgentType.SYSTEM_COMMANDS,
+                agent=AnalysedAgent.SYSTEM_COMMANDS,
                 action="Execute installation process with progress monitoring",
                 inputs=["installation_plan", "user_approval"],
                 outputs=["installation_status", "tool_location", "version_info"],
@@ -160,7 +169,7 @@ class WorkflowAnalyzer:
             ),
             WorkflowStep(
                 step_id=9,
-                agent=AgentType.SYSTEM_COMMANDS,
+                agent=AnalysedAgent.SYSTEM_COMMANDS,
                 action="Verify installation and run basic functionality test",
                 inputs=["tool_location", "test_command"],
                 outputs=["verification_result", "ready_for_use: boolean"],
@@ -168,7 +177,7 @@ class WorkflowAnalyzer:
             ),
             WorkflowStep(
                 step_id=10,
-                agent=AgentType.ORCHESTRATOR,
+                agent=AnalysedAgent.ORCHESTRATOR,
                 action="Present final status and offer to run initial scan",
                 inputs=["verification_result", "usage_examples"],
                 outputs=["completion_summary", "next_actions_offered"],

@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from memory.verbatim_store import UNSCOPED_ALL_USERS, VerbatimStore
+from memory.verbatim_store import VerbatimStore
 from tests.fixtures.paged_collection import PagedCollection
 
 # ---------------------------------------------------------------------------
@@ -170,9 +170,9 @@ async def test_append_rejects_invalid_role():
 # ---------------------------------------------------------------------------
 
 _STORED = [
-    {"id": "s1_t0_user_aa", "text": "How do I reset the system?", "session_id": "s1", "role": "user"},
-    {"id": "s1_t0_asst_bb", "text": "Use the reset command.", "session_id": "s1", "role": "assistant"},
-    {"id": "s2_t0_user_cc", "text": "What is the weather?", "session_id": "s2", "role": "user"},
+    {"id": "s1_t0_user_aa", "text": "How do I reset the system?", "session_id": "s1", "role": "user", "user_id": "u1"},
+    {"id": "s1_t0_asst_bb", "text": "Use the reset command.", "session_id": "s1", "role": "assistant", "user_id": "u1"},
+    {"id": "s2_t0_user_cc", "text": "What is the weather?", "session_id": "s2", "role": "user", "user_id": "u1"},
 ]
 
 
@@ -181,7 +181,7 @@ async def test_search_returns_results():
     col = _make_collection(_STORED)
     store = await _store_with_collection(col)
 
-    results = await store.search("reset system", user_id=UNSCOPED_ALL_USERS)
+    results = await store.search("reset system", user_id="u1")
 
     assert len(results) >= 1
     assert all("text" in r and "score" in r and "id" in r for r in results)
@@ -192,7 +192,7 @@ async def test_search_session_filter():
     col = _make_collection(_STORED)
     store = await _store_with_collection(col)
 
-    results = await store.search("weather", user_id=UNSCOPED_ALL_USERS, session_filter="s2")
+    results = await store.search("weather", user_id="u1", session_filter="s2")
 
     # All returned results should be from session s2
     assert all(r["metadata"]["session_id"] == "s2" for r in results)
@@ -203,7 +203,7 @@ async def test_search_empty_query_returns_empty():
     col = _make_collection(_STORED)
     store = await _store_with_collection(col)
 
-    results = await store.search("", user_id=UNSCOPED_ALL_USERS)
+    results = await store.search("", user_id="u1")
     assert results == []
 
 
@@ -213,7 +213,7 @@ async def test_search_invalid_limit_raises():
     store = await _store_with_collection(col)
 
     with pytest.raises(ValueError, match="limit must be positive"):
-        await store.search("query", user_id=UNSCOPED_ALL_USERS, limit=0)
+        await store.search("query", user_id="u1", limit=0)
 
 
 # ---------------------------------------------------------------------------
@@ -253,42 +253,6 @@ async def test_search_combines_user_and_session_scope():
 
     # Right user, wrong session: no match.
     assert await store.search("reset", user_id="user-a", session_filter="s2") == []
-
-
-# ---------------------------------------------------------------------------
-# Tests: the old string-typed sentinel value is not a bypass (#16732 review)
-# ---------------------------------------------------------------------------
-
-_OLD_SENTINEL_TEXT = "__unscoped_all_users__"  # what UNSCOPED_ALL_USERS used to be
-
-
-@pytest.mark.asyncio
-async def test_a_user_literally_named_after_the_old_sentinel_text_stays_scoped():
-    """A user_id/username equal to the OLD sentinel string must not unlock
-    every user's chunks -- it is just an ordinary (if unlucky) string now,
-    compared with `is`, never `==`, against the real sentinel object."""
-    stored = _STORED_TWO_USERS + [
-        {
-            "id": "c1",
-            "text": "reset my own thing",
-            "session_id": "s3",
-            "role": "user",
-            "user_id": _OLD_SENTINEL_TEXT,
-        }
-    ]
-    col = _make_collection(stored)
-    store = await _store_with_collection(col)
-
-    results = await store.search("reset", user_id=_OLD_SENTINEL_TEXT)
-
-    assert [r["id"] for r in results] == ["c1"], (
-        f"a user named after the old sentinel text must see only their own chunk, not " f"user-a's/user-b's: {results}"
-    )
-
-
-def test_old_sentinel_text_is_not_the_real_sentinel():
-    assert _OLD_SENTINEL_TEXT != UNSCOPED_ALL_USERS
-    assert _OLD_SENTINEL_TEXT is not UNSCOPED_ALL_USERS
 
 
 # ---------------------------------------------------------------------------

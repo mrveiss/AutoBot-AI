@@ -19,6 +19,9 @@
 # needs the interpreter name can reuse it without the install below.
 - name: "python_interpreter | Resolve the floor interpreter (version and binary)"
   ansible.builtin.include_tasks: resolve.yml
+  args:
+    apply:
+      tags: [always]
   tags: ['always']
 
 - name: "python_interpreter | Check if Python {{ python_interpreter_version }} is available"
@@ -43,6 +46,9 @@
 # #7218: idempotent repo-add — preserve device-shipped PPA if present
 - name: "python_interpreter | Add deadsnakes PPA (idempotent, #7218)"
   ansible.builtin.include_tasks: ../../_shared/tasks/add_apt_repository_idempotent.yml
+  args:
+    apply:
+      tags: [deps, python_interpreter, python314]
   vars:
     apt_repo_match: "deadsnakes/ppa"
     apt_repo_spec: "ppa:deadsnakes/ppa"

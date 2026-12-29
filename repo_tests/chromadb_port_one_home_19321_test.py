@@ -194,7 +194,7 @@ def test_no_unrecorded_chromadb_port_definition() -> None:
 PYTHON_READERS = (
     "autobot-backend/api/monitoring.py",
     "autobot-backend/api/service_monitor.py",
-    "autobot-slm-backend/api/infrastructure.py",
+    "autobot-slm-backend/api/infrastructure_catalog.py",
     "autobot-slm-backend/api/setup_wizard.py",
     "autobot-slm-backend/services/security_posture_auditor.py",
     "autobot-slm-backend/services/service_orchestrator.py",

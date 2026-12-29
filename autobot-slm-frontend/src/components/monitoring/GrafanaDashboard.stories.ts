@@ -11,11 +11,8 @@ const meta = {
   component: GrafanaDashboard,
   tags: ['autodocs'],
   argTypes: {
-    dashboard: {
-      control: { type: 'select' },
-      options: ['overview', 'system', 'performance', 'nodes', 'redis', 'api-health'],
-    },
-    theme: { control: { type: 'select' }, options: ['light', 'dark'] },
+    uid: { control: 'text' },
+    title: { control: 'text' },
     timeRange: { control: 'text' },
     refresh: { control: 'text' },
     showControls: { control: 'boolean' },
@@ -26,9 +23,9 @@ export default meta
 
 export const Overview = {
   args: {
-    dashboard: 'overview',
+    uid: 'autobot-overview',
+    title: 'AutoBot Overview',
     timeRange: 'now-1h',
-    theme: 'light',
     refresh: '30s',
     width: '100%',
     height: 500,
@@ -36,11 +33,11 @@ export const Overview = {
   },
 }
 
-export const SystemDark = {
+export const SystemWithoutControls = {
   args: {
-    dashboard: 'system',
+    uid: 'autobot-system',
+    title: 'AutoBot System Metrics',
     timeRange: 'now-6h',
-    theme: 'dark',
     refresh: '1m',
     width: '100%',
     height: 500,
@@ -50,9 +47,9 @@ export const SystemDark = {
 
 export const NodeMetrics = {
   args: {
-    dashboard: 'nodes',
+    uid: 'autobot-multi-machine',
+    title: 'AutoBot Multi-Machine Infrastructure',
     timeRange: 'now-24h',
-    theme: 'light',
     refresh: '5m',
     width: '100%',
     height: 600,

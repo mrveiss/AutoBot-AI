@@ -14,8 +14,9 @@ import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('knowledgeCategories')
 
-/** Only the newest read may write: nobody waits for these reads, so a slow one can end after a later one. */
+/** Only the newest read may write: reads can overlap, and a slow one can end after a later one. */
 let newestRead = 0
+let newest: Promise<void> = Promise.resolve()
 
 function storeCategories(rows: KnowledgeCategoryEntry[], degraded: boolean): void {
   const store = useKnowledgeStore()
@@ -30,16 +31,22 @@ function storeCategories(rows: KnowledgeCategoryEntry[], degraded: boolean): voi
   }))
 }
 
-export async function readCategories(): Promise<void> {
-  const read = ++newestRead
+async function readAs(read: number): Promise<void> {
   const listStatus = useKnowledgeListStatus()
   try {
     const { rows, degraded } = await knowledgeRepository.getCategories()
-    if (read !== newestRead) return
+    if (read !== newestRead) return newest
     if (rows.length > 0 || !degraded) storeCategories(rows, degraded)
     listStatus.categoriesRead(degraded)
   } catch (error: unknown) {
     logger.error('Failed to load categories:', error)
-    if (read === newestRead) listStatus.categoriesRead(true)
+    if (read !== newestRead) return newest
+    listStatus.categoriesRead(true)
   }
+}
+
+/** Settles when the categories are in the store: a read that a later one overtook waits for the later one (#23995). */
+export function readCategories(): Promise<void> {
+  newest = readAs(++newestRead)
+  return newest
 }

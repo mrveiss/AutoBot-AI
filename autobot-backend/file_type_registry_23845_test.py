@@ -8,7 +8,7 @@ import asyncio
 
 import pytest
 
-import file_type_registry
+import file_type_entries
 from api.knowledge import _extract_file_content, require_safe_kb_name
 from autobot_shared.file_types_contract import FileType
 from autobot_shared.plugin_attribution import registering_for_plugin, reverse_recorded
@@ -24,6 +24,7 @@ from media.document.extraction import (
     extract_document,
 )
 from utils.document_extractors import DocumentExtractor
+from utils.document_parser import DocumentParser
 
 
 def _type(name: str = "demo", extension: str = ".demo", **changes) -> FileType:
@@ -42,7 +43,7 @@ def _type(name: str = "demo", extension: str = ".demo", **changes) -> FileType:
 def plugin_type(monkeypatch):
     """``.demo`` added as a plugin would add it, from ``initialize()``; removed afterwards."""
     monkeypatch.setattr(file_types, "_entries", list(file_types._load()))
-    monkeypatch.setattr(file_type_registry, "is_package_running", lambda name: True)
+    monkeypatch.setattr(file_type_entries, "is_package_running", lambda name: True)
     with registering_for_plugin("demo-plugin"):
         file_types.register(_type())
     yield
@@ -82,7 +83,7 @@ def test_a_removed_type_is_never_read_as_text_and_can_come_back(plugin_type) -> 
 
 
 def test_a_plugin_that_is_not_enabled_is_refused(plugin_type, monkeypatch) -> None:
-    monkeypatch.setattr(file_type_registry, "is_package_running", lambda name: False)
+    monkeypatch.setattr(file_type_entries, "is_package_running", lambda name: False)
 
     with pytest.raises(UploadRejection, match="not enabled"):
         require_safe_kb_name("a.demo")
@@ -106,6 +107,17 @@ def test_a_disabled_type_is_never_read_as_text(monkeypatch, name, raw, mime) -> 
 
     with pytest.raises(DocumentDependencyError, match="disabled"):
         extract_document(raw, mime)
+
+
+def test_a_disabled_type_is_not_read_by_a_related_ones_parser(monkeypatch, tmp_path) -> None:
+    """A presentation called ``.odg``: both are read the same way, and the content says ``.odp``."""
+    monkeypatch.setattr(config.misc, "disabled_file_types", "odp")
+    path = tmp_path / "slides.odg"
+    path.write_bytes(b"x")
+
+    text, metadata = DocumentParser()._extract_text_sync(path, [".odp", ".odg"])
+
+    assert text == "" and "odp file type is disabled" in metadata["extraction_error"]
 
 
 def test_an_unknown_disabled_name_is_reported(monkeypatch) -> None:
@@ -155,6 +167,16 @@ def test_one_broken_declaration_does_not_take_the_others_down() -> None:
     for extension, why in ((".bad", "unknown category"), (".absent", "does not provide it")):
         with pytest.raises(FileTypeUnavailable, match=why):
             registry.require(extension)
+
+
+@pytest.mark.parametrize("changes", [{"name": ["bad"]}, {"category": ["document"]}, {"upload_extensions": ([],)}])
+def test_a_declaration_with_a_list_for_a_name_does_not_close_the_others(changes) -> None:
+    value = (_type("good", ".good"), _type(**{"name": "bad", "extension": ".bad", **changes}))
+    registry = _registry(_declared("one", {"good": [".good"], "bad": [".bad"]}, value))
+
+    assert registry.require(".good").name == "good"
+    with pytest.raises(FileTypeUnavailable):
+        registry.require(".bad")
 
 
 @pytest.mark.parametrize("media_types", [(), None, ("Not/Lower",), ("noslash",), "a/b"])

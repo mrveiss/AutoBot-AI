@@ -359,6 +359,35 @@ async def test_server_redis_token_updates_last_used():
 
 
 @pytest.mark.asyncio
+async def test_a_token_removed_while_it_is_checked_stays_removed():
+    """The last-used update writes over a record, never a new one, and the token is refused (#24080)."""
+    from mcp_server.autobot_server import AutoBotMCPServer
+
+    secret = "f" * 64
+    key = f"mcp:token:by_secret:{secret}"
+    stored = {key: json.dumps({"token_id": "tok4", "scopes": ["kb"], "last_used": None})}
+
+    async def _get_then_revoked(name):
+        return stored.pop(name, None)
+
+    async def _set(name, value, *, xx=False):
+        if xx and name not in stored:
+            return None
+        stored[name] = value
+        return True
+
+    redis_mock = AsyncMock()
+    redis_mock.get = AsyncMock(side_effect=_get_then_revoked)
+    redis_mock.set = AsyncMock(side_effect=_set)
+
+    with patch("mcp_server.autobot_server.get_async_redis_client", new=AsyncMock(return_value=redis_mock)):
+        scopes = await AutoBotMCPServer()._validate_redis_token(f"{secret}:kb")
+
+    assert scopes is None
+    assert stored == {}
+
+
+@pytest.mark.asyncio
 async def test_server_redis_token_missing_returns_none():
     """_validate_redis_token returns None when secret not in Redis."""
     from mcp_server.autobot_server import AutoBotMCPServer

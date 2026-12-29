@@ -207,6 +207,7 @@ repair_container() {
     local compose_file=$3
 
     log_info "Repairing container: $container_name"
+    [ "$compose_file" = "docker-compose.playwright.yml" ] && compose_file="$REPO_ROOT/autobot-infrastructure/shared/docker/compose/$compose_file" # #16562
 
     case ${HEALTH_STATUS[$container_name]} in
         "missing")
@@ -220,7 +221,7 @@ repair_container() {
             ;;
         "stopped")
             log_info "Starting stopped container..."
-            docker start "$container_name"
+            if [[ "$compose_file" == */docker-compose.playwright.yml ]]; then $COMPOSE_CMD -f "$compose_file" up -d; else docker start "$container_name"; fi # compose applies a changed definition
             ;;
         "unhealthy"|"port_issue"|"endpoint_issue")
             log_info "Recreating unhealthy container..."
@@ -535,7 +536,7 @@ force_recreate_containers() {
     # Recreate using docker-compose
     log_info "Recreating containers..."
     $COMPOSE_CMD -f docker-compose.hybrid.yml up -d autobot-redis autobot-npu-worker
-    $COMPOSE_CMD -f docker-compose.playwright.yml up -d playwright-service
+    $COMPOSE_CMD -f "$REPO_ROOT/autobot-infrastructure/shared/docker/compose/docker-compose.playwright.yml" up -d playwright-service
 
     # Wait for containers to be ready
     sleep 10

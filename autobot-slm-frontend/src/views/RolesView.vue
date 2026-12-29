@@ -118,12 +118,12 @@ const nodeStatusSummary = computed(() => {
   }
 })
 const healthClass = computed(() => {
-  if (!fleetHealth.value) return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+  if (!fleetHealth.value) return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   return {
     healthy: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg',
     degraded: 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg',
     critical: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
-  }[fleetHealth.value.health] ?? 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+  }[fleetHealth.value.health] ?? 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
 })
 
 /**
@@ -391,7 +391,7 @@ onMounted(() => {
       </div>
       <div class="bg-autobot-bg-secondary rounded-lg border border-autobot-error-light p-4">
         <p class="text-sm text-autobot-error">{{ $t('rolesView.offline') }}</p>
-        <p class="text-3xl font-bold text-autobot-pill-bad-fg">{{ nodeStatusSummary.offline }}</p>
+        <p class="text-3xl font-bold text-autobot-error">{{ nodeStatusSummary.offline }}</p>
       </div>
       <div class="bg-autobot-bg-secondary rounded-lg border border-autobot-warning-light p-4">
         <p class="text-sm text-autobot-warning">{{ $t('rolesView.pending') }}</p>

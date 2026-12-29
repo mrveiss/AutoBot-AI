@@ -30,6 +30,8 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.time_utils import utc_timestamp
+from file_type_registry import file_types
+from knowledge.upload_rejections import extract_within_deadline
 from services.kb_folder_events import KBFolderChangeHandler
 from services.kb_watch_ingest import ingest_stored, ingest_watched_file
 
@@ -426,7 +428,7 @@ class KBFolderWatcherService:
                 return
 
             # Import the KB upload logic
-            from api.knowledge import _extract_text_content, _validate_file_upload
+            from api.knowledge import _extract_file_content, _has_usable_content, _validate_file_upload
 
             # Read file. Off the event loop: this handler runs inside the watcher's
             # loop, and a watched folder may sit on a slow or remote filesystem (#7444).
@@ -436,9 +438,10 @@ class KBFolderWatcherService:
             _validate_file_upload(file_path.name, len(file_content))
 
             # Extract text
-            content = _extract_text_content(file_content, file_path.name)
+            await file_types.refresh()
+            content, extracted = await extract_within_deadline(_extract_file_content, file_path.name, file_content)
 
-            if not content:
+            if not await asyncio.to_thread(_has_usable_content, content, extracted):
                 logger.warning("No content extracted from file: %s", file_path)
                 return
 

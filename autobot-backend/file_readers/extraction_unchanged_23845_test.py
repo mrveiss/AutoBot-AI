@@ -189,7 +189,7 @@ EXPECTED = {
     "a.docx": {
         "extractor": "First paragraph\n\nSecond paragraph\n\n--- Tables ---\n\nr0c0 | r0c1\nr1c0 | r1c1",
         "media": ["docx", "First paragraph\nSecond paragraph", 1, None],
-        "upload": ["First paragraph\nSecond paragraph", True],
+        "upload": ["First paragraph\nSecond paragraph\n\n--- Tables ---\nr0c0 | r0c1\nr1c0 | r1c1", True],
         "parser": [
             "First paragraph\nSecond paragraph\n\n--- Tables ---\nr0c0 | r0c1\nr1c0 | r1c1",
             {"extraction_success": True, "format": ".docx", "paragraph_count": 2, "table_count": 1, "text_length": 72},

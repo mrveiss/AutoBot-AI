@@ -153,7 +153,7 @@ function loadAccentColor(): AccentColor {
 function loadPreset(): ThemePreset {
   try {
     const stored = localStorage.getItem(PRESET_STORAGE_KEY) as ThemePreset | null
-    if (stored && stored in THEME_PRESETS) {
+    if (stored && Object.hasOwn(THEME_PRESETS, stored)) {
       return stored
     }
   } catch {
@@ -512,7 +512,7 @@ export function initializeTheme(): void {
   // Load saved preset first
   const savedPreset = loadPreset()
 
-  if (savedPreset !== NO_NAMED_PRESET && savedPreset in THEME_PRESETS) {
+  if (savedPreset !== NO_NAMED_PRESET && Object.hasOwn(THEME_PRESETS, savedPreset)) {
     // Apply preset
     const config = THEME_PRESETS[savedPreset]
     currentPreset.value = savedPreset

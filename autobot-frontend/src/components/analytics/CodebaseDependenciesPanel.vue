@@ -337,13 +337,13 @@ const emit = defineEmits<{
   </div>
 </template>
 
-<style scoped src="@/design-system/styles/panel-dependencies-charts-shared.css"></style>
+<style scoped src="@/components/analytics/styles/panel-dependencies-charts-shared.css"></style>
 
 <style scoped>
 .refresh-btn {
-  background: var(--bg-tertiary);
-  border: 1px solid var(--bg-hover);
-  color: var(--text-secondary);
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
   padding: var(--spacing-1-5) var(--spacing-2);
   border-radius: var(--radius-md);
   cursor: pointer;
@@ -351,8 +351,8 @@ const emit = defineEmits<{
 }
 
 .refresh-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-on-primary);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
 }
 
 /* Charts loading / error shared states */
@@ -387,10 +387,10 @@ const emit = defineEmits<{
 }
 
 .chart-empty-slot {
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-tertiary);
   border-radius: var(--radius-lg);
   padding: var(--spacing-4);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
   min-height: 350px;
   display: flex;
   align-items: center;
@@ -401,9 +401,9 @@ const emit = defineEmits<{
 .dependency-section {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
 }
 
 /* Loading Skeleton */
@@ -413,14 +413,14 @@ const emit = defineEmits<{
   flex-direction: column;
   gap: var(--spacing-4);
   padding: var(--spacing-6);
-  background: rgba(30, 41, 59, 0.3);
+  background: var(--bg-card);
   border-radius: var(--radius-lg);
-  border: 1px solid rgba(71, 85, 105, 0.3);
+  border: 1px solid var(--border-default);
 }
 
 .skeleton-header {
   height: 24px;
-  background: linear-gradient(90deg, rgba(71, 85, 105, 0.3) 0%, rgba(71, 85, 105, 0.5) 50%, rgba(71, 85, 105, 0.3) 100%);
+  background: linear-gradient(90deg, var(--bg-tertiary) 0%, var(--bar-track) 50%, var(--bg-tertiary) 100%);
   background-size: 200% 100%;
   animation: loading 1.5s infinite;
   border-radius: var(--radius-default);
@@ -429,7 +429,7 @@ const emit = defineEmits<{
 
 .skeleton-content {
   flex: 1;
-  background: linear-gradient(90deg, rgba(71, 85, 105, 0.2) 0%, rgba(71, 85, 105, 0.4) 50%, rgba(71, 85, 105, 0.2) 100%);
+  background: linear-gradient(90deg, var(--bg-tertiary) 0%, var(--bar-track) 50%, var(--bg-tertiary) 100%);
   background-size: 200% 100%;
   animation: loading 1.5s infinite;
   border-radius: var(--radius-default);
@@ -438,7 +438,7 @@ const emit = defineEmits<{
 
 .skeleton-content-large {
   flex: 1;
-  background: linear-gradient(90deg, rgba(71, 85, 105, 0.2) 0%, rgba(71, 85, 105, 0.4) 50%, rgba(71, 85, 105, 0.2) 100%);
+  background: linear-gradient(90deg, var(--bg-tertiary) 0%, var(--bar-track) 50%, var(--bg-tertiary) 100%);
   background-size: 200% 100%;
   animation: loading 1.5s infinite;
   border-radius: var(--radius-default);

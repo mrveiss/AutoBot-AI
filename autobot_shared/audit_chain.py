@@ -11,8 +11,9 @@ One serialization and one hash function, shared by the writer
     row_mac  = HMAC-SHA-256(key, row_hash)                       keyed: not recomputable from the table
 
 The chain detects a modified, removed or reordered row; the MAC stops a database-only
-attacker from recomputing the chain after an edit. It cannot show truncation of the tail
-(a head published elsewhere is needed, #22005) and it does not stop a change (#22004).
+attacker from recomputing the chain after an edit. On its own it cannot show truncation of the
+tail: ``services/audit/integrity`` compares it with a head published elsewhere (#22005). It does
+not stop a change: that is what the triggers of ``audit_chain_guard`` are for (#22004).
 
 ``user_id`` / ``org_id`` are NOT covered: they are foreign keys the database sets to NULL
 when the user or organisation is deleted, which would fail verification after a legitimate
@@ -66,6 +67,22 @@ REORDERED = "reordered_row"
 MAC_INVALID = "mac_invalid"
 UNCHAINED = "unchained_row"
 GENESIS_MISSING = "genesis_missing"
+# Found by comparing the table with the head published outside it (#22005).
+TAIL_TRUNCATED = "truncated_tail"
+HEAD_REPLACED = "replaced_head"
+MARK_INVALID = "published_head_invalid"
+#: Every kind, so a counter per kind can exist before the first finding.
+FINDING_KINDS = (
+    MODIFIED,
+    GAP,
+    REORDERED,
+    MAC_INVALID,
+    UNCHAINED,
+    GENESIS_MISSING,
+    TAIL_TRUNCATED,
+    HEAD_REPLACED,
+    MARK_INVALID,
+)
 
 _HEX_DIGEST = re.compile(r"[0-9a-f]{64}")
 

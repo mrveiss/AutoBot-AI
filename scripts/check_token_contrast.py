@@ -30,6 +30,12 @@ A theme's tokens are the cascade of the blocks that apply to it, so ember-dark's
 ``THEMES``. A block that declares a status token but belongs to no modelled
 theme fails the run, so a new theme cannot opt out of the gate by omission.
 
+Error words (``--alert-text``, the status pill, the SLM's dark bar) are held to
+4.5:1 on every surface of every theme, also over a tint of the status red (#23967);
+the good, warning and info words the same way, and on their pill (#24016), and plain and quiet text on every surface
+(#24014).
+See ``TEXT_THEMES``.
+
 Usage:
     python3 scripts/check_token_contrast.py            # report + non-zero exit on failure
     python3 scripts/check_token_contrast.py --report   # report only, always exit 0
@@ -427,6 +433,96 @@ def check_status_themes(themes: List[ThemeSpec] = THEMES, required: float = AA_N
     return lines, failures
 
 
+_SCHEME = SLM_CSS / "slm-scheme.css"
+_SLM = ":root[data-app='slm']"
+_REFINED = ("light", "dark", "contrast", "contrast-dark", "mono")
+_REFINED_MAP = _layer(FRONTEND_CSS / "themes" / "refined-map.css", ", ".join(f'[data-theme="{n}"]' for n in _REFINED))
+_DARK = _layer(FRONTEND_CSS / "themes" / "dark.css", '[data-theme="dark"], [data-theme="contrast-dark"]')
+_SLM_COMMON = [_layer(SLM_CSS / "main.css", s) for s in ("@theme", ":root")]
+_SLM_COMMON += [_layer(_SCHEME, s) for s in (":root", _SLM)]
+
+
+def _own_block(name: str) -> List[Tuple[Path, str, str]]:
+    return [_layer(FRONTEND_CSS / "themes" / f"{name}.css", f'[data-theme="{name}"]')]
+
+
+# Every theme with its own surfaces, for the colour of error words (#23967). Layers in the order index.css loads them.
+TEXT_THEMES: List[ThemeSpec] = [
+    ThemeSpec("light", _BASE_LAYERS + [_REFINED_MAP]),
+    ThemeSpec("dark", _BASE_LAYERS + [_DARK, _REFINED_MAP]),
+    ThemeSpec("contrast", _BASE_LAYERS + _own_block("contrast") + [_REFINED_MAP]),
+    ThemeSpec("contrast-dark", _BASE_LAYERS + [_DARK] + _own_block("contrast-dark") + [_REFINED_MAP]),
+    ThemeSpec("mono", _BASE_LAYERS + _own_block("mono") + [_REFINED_MAP]),
+    ThemeSpec("no theme set, system dark", _BASE_LAYERS + [_layer(_DARK[0], ":root:not([data-theme])", "dark")]),
+    ThemeSpec("ember-light", _BASE_LAYERS + _EMBER_COMMON + [_layer(_EMBER, _EMBER_LIGHT_SELECTOR)]),
+    ThemeSpec(
+        "ember-dark", _BASE_LAYERS + [_DARK] + _EMBER_COMMON + [_layer(_EMBER, _EMBER_SEL + '[data-theme="dark"]')]
+    ),
+    ThemeSpec("custom template", _BASE_LAYERS + [_layer(_TEMPLATE, '[data-theme="custom"]')]),
+    ThemeSpec("slm light", _SLM_COMMON + [_layer(_SCHEME, f"{_SLM}:not([data-theme]), {_SLM}[data-theme='light']")]),
+    *(ThemeSpec(f"slm {n}", _SLM_COMMON + [_layer(_SCHEME, f"{_SLM}[data-theme='{n}']")]) for n in _REFINED[1:3]),
+    ThemeSpec("slm mono", _SLM_COMMON + [_layer(_SCHEME, f"{_SLM}[data-theme='mono']")]),
+]
+
+ERROR_TEXT = "--alert-text"
+ERROR_SURFACES = tuple(
+    f"--bg-{n}" for n in ("primary", "secondary", "tertiary", "surface", "elevated", "card", "input")
+)
+#: The strongest tint of a status colour that its words are put on (`bg-autobot-warning/20`, `--color-error-bg-hover`).
+WORD_TINT = 0.2
+#: Statuses whose words also stand outside their pill, straight on a surface (#24014), and the fill each is tinted with.
+STATUS_WORDS = {"ok": "success", "warn": "warning", "info": "info"}
+
+
+def _over(top: str, bottom: str, alpha: float) -> str:
+    """The colour of *top* at *alpha* over *bottom*."""
+    return "#" + "".join(f"{round(a * alpha + b * (1 - alpha)):02x}" for a, b in zip(_to_rgb(top), _to_rgb(bottom)))
+
+
+def _ground_pairs(text: str, fill: str, decls: Dict[str, str]) -> List[Tuple[str, str | None, str, str | None]]:
+    """*text* on each surface, and on a tint of the status colour *fill* there."""
+    ink, status = resolve_colour(text, decls), resolve_colour(f"--color-{fill}", decls)
+    pairs = []
+    for name in ERROR_SURFACES:
+        surface = resolve_colour(name, decls)
+        tint = _over(status, surface, WORD_TINT) if status and surface else None
+        pairs += [(text, ink, name, surface), (text, ink, f"{name} + {fill} tint", tint)]
+    return pairs
+
+
+def _error_text_pairs(decls: Dict[str, str]) -> List[Tuple[str, str | None, str, str | None]]:
+    """``(text name, its colour, background name, its colour)`` for every place words stand in one theme."""
+    own = [(f"--{status}-fg", f"--{status}-bg") for status in ("bad", *STATUS_WORDS)]
+    if "--slm-bar" in decls:
+        own += [(f"--slm-bar-{word}", "--slm-bar") for word in ("alert", "ok", "warn")]
+    pairs = [(text, resolve_colour(text, decls), ground, resolve_colour(ground, decls)) for text, ground in own]
+    grounds = [(name, resolve_colour(name, decls)) for name in ERROR_SURFACES]
+    pairs += [(text, resolve_colour(text, decls), *ground) for text in _BODY_TEXT_TOKENS for ground in grounds]
+    for text, fill in [(ERROR_TEXT, "error"), *((f"--{status}-fg", name) for status, name in STATUS_WORDS.items())]:
+        pairs += _ground_pairs(text, fill, decls)
+    return pairs
+
+
+def check_error_text(themes: List[ThemeSpec] = TEXT_THEMES, required: float = AA_NORMAL) -> Tuple[List[str], List[str]]:
+    """Return ``(report_lines, failure_lines)`` for every word colour on every surface of every theme."""
+    lines: List[str] = []
+    failures: List[str] = []
+    cache: Dict[Path, List] = {}
+    for theme in themes:
+        ratios = []
+        for fg, fg_hex, bg, bg_hex in _error_text_pairs(theme_declarations(theme, cache)):
+            if fg_hex is None or bg_hex is None:
+                failures.append(f"{theme.name}: cannot evaluate {fg} on {bg} ({fg_hex} on {bg_hex})")
+                continue
+            ratios.append((contrast_ratio(fg_hex, bg_hex), f"{fg} on {bg}"))
+        failures += [f"{theme.name}: {pair} = {ratio:.2f}:1 < {required}" for ratio, pair in ratios if ratio < required]
+        if ratios:
+            lines.append(
+                f"[contrast] -- words on surfaces: {theme.name}: {len(ratios)} pairs, lowest %.2f:1 (%s)" % min(ratios)
+            )
+    return lines, failures
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--report", action="store_true", help="report only; always exit 0")
@@ -471,7 +567,9 @@ def main() -> int:
                 failures.append((f"[{theme_name}] {fg}", bg, ratio, required))
 
     status_lines, status_failures = check_status_themes()
-    print("\n".join(status_lines))
+    error_lines, error_failures = check_error_text()
+    status_failures += error_failures
+    print("\n".join(status_lines + error_lines))
     for entry in unmodelled_status_blocks():
         status_failures.append(f"status token declared outside every modelled theme: {entry}")
     failures.extend((msg, "", 0.0, 0.0) for msg in status_failures)

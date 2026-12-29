@@ -1213,7 +1213,7 @@ onMounted(async () => {
 }
 
 .create-help-error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* GH#11129: repo linkage styles */
@@ -1276,17 +1276,17 @@ onMounted(async () => {
 }
 
 .repo-status-ready {
-  color: var(--color-success);
+  color: var(--ok-fg);
   background: var(--color-success-bg);
 }
 
 .repo-status-error {
-  color: var(--color-error);
+  color: var(--alert-text);
   background: var(--color-error-bg);
 }
 
 .repo-status-syncing {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   background: var(--color-warning-bg);
 }
 
@@ -1335,17 +1335,17 @@ onMounted(async () => {
 }
 
 .lifecycle-active {
-  color: var(--color-success);
+  color: var(--ok-fg);
   background: var(--color-success-bg);
 }
 
 .lifecycle-archived {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   background: var(--color-warning-bg);
 }
 
 .lifecycle-pending_disposal {
-  color: var(--color-error);
+  color: var(--alert-text);
   background: var(--color-error-bg);
 }
 

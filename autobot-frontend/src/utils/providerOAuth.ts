@@ -5,7 +5,6 @@
  * The initiating component and the callback view MUST post the identical
  * redirect_uri, so it is built in exactly one place.
  */
-import { getConfig } from '@/config/ssot-config'
 
 /**
  * SPA route the provider redirects back to with `?code=..&state=..`. The backend
@@ -28,7 +27,7 @@ export interface ProviderInfo {
   missing_settings: string[]
 }
 
-/** SSOT frontend origin + callback path. */
+/** The origin of the page in use + callback path: the sign-in's state lives on that origin (#16258). */
 export function buildProviderRedirectUri(): string {
-  return `${getConfig().frontendUrl}${PROVIDER_OAUTH_CALLBACK_PATH}`
+  return `${window.location.origin}${PROVIDER_OAUTH_CALLBACK_PATH}`
 }

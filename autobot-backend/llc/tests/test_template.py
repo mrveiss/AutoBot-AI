@@ -244,7 +244,7 @@ async def test_get_raises_not_found():
     session = _make_session(first_row=None)
     svc = TemplateService(session=session)
     with pytest.raises(TemplateNotFoundError):
-        await svc.get(uuid.uuid4())
+        await svc.get(uuid.uuid4(), requesting_company_id=None)
 
 
 @pytest.mark.asyncio

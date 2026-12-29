@@ -6,6 +6,8 @@
 
     python -m autobot_shared.model_prefetch            fetch each model at its pinned revision, then verify it
     python -m autobot_shared.model_prefetch --check    verify only; downloads nothing
+    python -m autobot_shared.model_prefetch --language lv
+                                                       the model of one language instead (#20110)
 
 Run as the service user, with the same ``HF_HOME`` the backend runs with, so the files land in the cache the
 backend reads. Every model is attempted; the exit status is 1 if any failed, and each failure is one line naming
@@ -29,7 +31,7 @@ from autobot_shared.pinned_model_registry import (
     verify_cached_model,
 )
 from autobot_shared.ssot_constants import RetryConfig
-from autobot_shared.ssot_hf_models import PREFETCHED_HF_MODELS
+from autobot_shared.ssot_hf_models import PREFETCHED_HF_MODELS, language_speech_model
 
 DEFAULT_RETRIES = RetryConfig.DEFAULT_RETRIES
 DEFAULT_RETRY_DELAY_S = 30.0
@@ -99,8 +101,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="verify the cache only; download nothing")
     parser.add_argument("--retries", type=int, default=DEFAULT_RETRIES)
     parser.add_argument("--delay", type=float, default=DEFAULT_RETRY_DELAY_S)
+    parser.add_argument("--language", help="fetch the speech model of this language instead of the default set")
     args = parser.parse_args(argv)
-    lines = run(PREFETCHED_HF_MODELS, check_only=args.check, retries=args.retries, delay=args.delay)
+    models = PREFETCHED_HF_MODELS
+    if args.language:
+        if (own := language_speech_model(args.language)) is None:
+            parser.error(f"language {args.language!r} has no speech model of its own")
+        models = (own.model_id,)
+    lines = run(models, check_only=args.check, retries=args.retries, delay=args.delay)
     print("\n".join(lines))  # noqa: print -- the report install reads on stdout
     return 1 if any(line.startswith("FAILED") for line in lines) else 0
 

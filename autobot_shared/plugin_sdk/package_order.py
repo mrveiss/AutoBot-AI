@@ -35,8 +35,7 @@ def ordered_names(graph: Graph) -> List[str]:
     sorter = TopologicalSorter({name: set(needs) & set(graph) for name, needs in graph.items()})
     sorter.prepare()
     order: List[str] = []
-    while sorter.is_active():
-        ready = sorted(sorter.get_ready())
+    while ready := sorted(sorter.get_ready()):  # each round is done before the next, so none ready means finished
         order.extend(ready)
         sorter.done(*ready)
     return order

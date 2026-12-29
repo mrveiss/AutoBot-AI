@@ -10,16 +10,16 @@ flag is absent this adapter is registered but silently no-ops outbound sends
 so existing gateway tests are unaffected.
 """
 
-import os
 from typing import Any, Dict
 
+from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
 
 from .base_adapter import BaseAdapter, GatewayMessage, NormalizedResponse
 
 logger = get_logger(__name__)
 
-SIGNAL_ENABLED = os.getenv("AUTOBOT_SIGNAL_ENABLED", "false").lower() == "true"
+SIGNAL_ENABLED = env_flag("AUTOBOT_SIGNAL_ENABLED")
 
 
 class SignalAdapter(BaseAdapter):

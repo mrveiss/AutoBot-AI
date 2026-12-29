@@ -77,6 +77,10 @@ export type { ModalSize, ModalRole } from './src/components/BaseModal.vue'
 
 export { default as BaseDrawer } from './src/components/BaseDrawer.vue'
 
+// One choice out of a few, all in view (#22021).
+export { default as BaseSegmented } from './src/components/BaseSegmented.vue'
+export type { SegmentedOption } from './src/types/segmented'
+
 export { default as BaseSwitch } from './src/components/BaseSwitch.vue'
 export type { SwitchSize } from './src/components/BaseSwitch.vue'
 
@@ -120,6 +124,13 @@ export {
   applyThemeToDocument, readStoredTheme, writeStoredTheme,
 } from './src/composables/themeScheme'
 export type { EffectiveTheme, Theme } from './src/composables/themeScheme'
+
+// Layout density names, storage and `data-layout-density` shared by both apps (#22008).
+export {
+  DEFAULT_LAYOUT_DENSITY, LAYOUT_DENSITIES, PREFERENCES_STORAGE_KEY,
+  applyLayoutDensity, normaliseLayoutDensity, readStoredLayoutDensity, writeStoredLayoutDensity,
+} from './src/composables/layoutDensity'
+export type { LayoutDensity } from './src/composables/layoutDensity'
 
 // Dialog-a11y composables — the focus-trap / scroll-lock / focus-restore /
 // initial-focus primitives shared by every dialog and modal consumer.
