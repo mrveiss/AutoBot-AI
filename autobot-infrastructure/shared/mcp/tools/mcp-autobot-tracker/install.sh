@@ -22,7 +22,7 @@ cd "$SCRIPT_DIR"
 
 # Install dependencies
 echo "📦 Installing Node.js dependencies..."
-npm install
+npm install --include=dev  # the build needs tsc, and the built server imports `tail`
 
 # Build the TypeScript project
 echo "🔨 Building TypeScript project..."

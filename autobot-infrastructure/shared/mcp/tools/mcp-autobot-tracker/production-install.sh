@@ -31,8 +31,8 @@ echo "✅ Verified directory structure"
 
 # Install dependencies
 echo "📦 Installing Node.js dependencies..."
-# Dev dependencies too: the build needs tsc, and the built server imports `tail`.
-npm ci
+# Dev dependencies too, also under NODE_ENV=production: the build needs tsc, and the built server imports `tail`.
+npm ci --include=dev
 
 # Verify Redis connection
 echo "🔍 Verifying Redis connection..."

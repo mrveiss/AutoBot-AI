@@ -39,9 +39,10 @@ TRACKER_SETTINGS=(
 export "${TRACKER_SETTINGS[@]}" AUTOBOT_REDIS_PASSWORD
 
 # tracker_write_env_file FILE -- every setting, password included, readable by its owner only.
-# Quoted so that systemd's EnvironmentFile and a shell read the same value.
+# Quoted so that systemd's EnvironmentFile and a shell read the same value. FILE is replaced only by a complete one.
 tracker_write_env_file() {
-    local file="$1" name value
+    local target="$1" name value
+    local file="$target.tmp"
     (umask 077 && : >"$file") && chmod 600 "$file" || return 1
     for name in "${TRACKER_SETTINGS[@]}" AUTOBOT_REDIS_PASSWORD; do
         value="${!name:-}"
@@ -50,8 +51,9 @@ tracker_write_env_file() {
         value="${value//\"/\\\"}"
         value="${value//\$/\\\$}"
         value="${value//\`/\\\`}"
-        printf '%s="%s"\n' "$name" "$value" >>"$file"
+        printf '%s="%s"\n' "$name" "$value" >>"$file" || return 1
     done
+    mv "$file" "$target"
 }
 
 # tracker_env_json -- the members of an MCP client's "env" object. Never the password.

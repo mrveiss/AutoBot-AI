@@ -54,8 +54,9 @@ function redisClientOptions(database, socketOptions = {}) {
 }
 
 // One PING against the tracker's database, for the installer and its test script.
+// One attempt: an unreachable server is an answer here, not a wait without end.
 async function pingRedis(createClient) {
-  const client = createClient(redisClientOptions(redisDatabase('mcp_tracker')));
+  const client = createClient(redisClientOptions(redisDatabase('mcp_tracker'), { reconnectStrategy: false }));
   client.on('error', (err) => console.error('Redis Error:', err.message));
   await client.connect();
   try {

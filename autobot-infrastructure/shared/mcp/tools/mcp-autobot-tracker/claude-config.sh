@@ -18,7 +18,8 @@ tracker_configure_claude() (
     fi
 )
 
-# tracker_merge_claude FILE ENTRY -- merge, so what the operator added (a password) stays.
+# tracker_merge_claude FILE ENTRY -- merge, so what the operator added (a password) stays. The tracker's own
+# settings are replaced as a set: one that is no longer set does not live on in the file.
 tracker_merge_claude() {
     local file="$1" spare
     # An older spare file may be readable by others: close it before anything is written into it.
@@ -26,7 +27,12 @@ tracker_merge_claude() {
         : >>"$spare" && chmod 600 "$spare" || return 1
     done
     cp "$file" "$file.backup" &&
-        jq --argjson new "{$2}" '.mcpServers = ((.mcpServers // {}) * $new)' "$file" >"$file.tmp" &&
+        jq --argjson new "{$2}" --arg names "${TRACKER_SETTINGS[*]}" '
+            (.mcpServers // {}) as $old
+            | ($old["autobot-tracker"].env // {}) as $env
+            | ($env | delpaths([$names | split(" ")[] | [.]])) as $kept
+            | .mcpServers = ($old * {"autobot-tracker": {env: null}} * {"autobot-tracker": {env: $kept}} * $new)
+        ' "$file" >"$file.tmp" &&
         mv "$file.tmp" "$file" &&
         chmod 600 "$file"
 }

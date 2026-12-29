@@ -71,7 +71,7 @@ cd mcp-autobot-tracker
 
 1. **Install Dependencies**
    ```bash
-   npm ci --production
+   npm ci --include=dev
    ```
 
 2. **Build TypeScript**

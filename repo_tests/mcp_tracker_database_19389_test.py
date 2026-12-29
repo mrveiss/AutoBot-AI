@@ -131,6 +131,14 @@ def test_the_password_goes_to_a_private_file_and_not_to_the_client_config(tmp_pa
     assert read_back.stdout == password
 
 
+def test_a_settings_file_that_could_not_be_written_leaves_the_old_one(tmp_path) -> None:
+    target = tmp_path / "redis.env"
+    target.write_text("working", encoding="utf-8")
+    failing = "printf() { return 1; }; "
+    printed = _shell(tmp_path, f'{failing}tracker_write_env_file "{target}" || echo refused')
+    assert (printed.strip(), target.read_text(encoding="utf-8")) == ("refused", "working")
+
+
 def test_no_installer_writes_the_password_into_a_unit_or_config() -> None:
     for name in ("install.sh", "production-install.sh", "claude-config.sh"):
         lines = (_TRACKER / name).read_text(encoding="utf-8").splitlines()
@@ -177,16 +185,17 @@ def test_an_unclear_tls_value_or_a_missing_tls_port_is_an_error(env: dict, expec
 
 
 @_node
-def test_the_old_database_check_tries_to_connect_only_once() -> None:
+@pytest.mark.parametrize("check", ["warnIfKeysNotMoved", "pingRedis"])
+def test_a_check_tries_to_connect_only_once(check: str) -> None:
     body = """
 let socket;
 const createClient = (options) => {
   socket = options.socket;
-  return { on: () => {}, connect: async () => {}, exists: async () => 0, quit: async () => {} };
+  return { on: () => {}, connect: async () => {}, exists: async () => 0, ping: async () => {}, quit: async () => {} };
 };
-c.warnIfKeysNotMoved(createClient).then(() => console.log(JSON.stringify(socket.reconnectStrategy)));
+c.CHECK(createClient).then(() => console.log(JSON.stringify(socket.reconnectStrategy)));
 """
-    assert _node_run(body, _ENV).stdout.strip() == "false"
+    assert _node_run(body.replace("CHECK", check), _ENV).stdout.strip() == "false"
 
 
 def _shell(tmp_path, body: str, env: dict[str, str] | None = None) -> str:
@@ -229,7 +238,8 @@ def _private(path) -> bool:
 @pytest.mark.skipif(shutil.which("jq") is None, reason="jq is not installed")
 def test_an_updated_client_config_and_its_spare_files_are_private(tmp_path) -> None:
     config, backup = tmp_path / "config.json", tmp_path / "config.json.backup"
-    old = {"mcpServers": {"other": {}, "autobot-tracker": {"env": {"ADDED_BY_HAND": "kept"}}}}
+    env = {"ADDED_BY_HAND": "kept", "AUTOBOT_REDIS_TLS_ENABLED": "true"}
+    old = {"mcpServers": {"other": {}, "autobot-tracker": {"env": env}}}
     for path in (config, backup):
         path.write_text(json.dumps(old), encoding="utf-8")
         path.chmod(0o644)
@@ -238,6 +248,7 @@ def test_an_updated_client_config_and_its_spare_files_are_private(tmp_path) -> N
     servers = json.loads(config.read_text(encoding="utf-8"))["mcpServers"]
     assert set(servers) == {"other", "autobot-tracker"}
     assert servers["autobot-tracker"]["env"]["ADDED_BY_HAND"] == "kept"
+    assert "AUTOBOT_REDIS_TLS_ENABLED" not in servers["autobot-tracker"]["env"], "no longer set, so no longer there"
     assert servers["autobot-tracker"]["command"] == "node"
 
 
