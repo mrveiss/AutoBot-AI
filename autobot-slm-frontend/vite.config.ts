@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { shouldInjectInternalApiKey } from './src/config/devProxyAuth'
 import { autobotUiResolve } from '../libs/autobot-ui/vite-resolve'
+import { addressDefines } from '../libs/autobot-ui/client-env'
 
 /** Best-effort check: are we co-located with the user frontend? */
 function isCoLocated(): boolean {
@@ -66,7 +67,7 @@ function coLocatedApiUrlGuard(apiUrl: string): import('vite').Plugin {
   }
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const slmTarget = env.VITE_SLM_PROXY_TARGET || 'https://localhost'
   const autobotTarget = env.VITE_AUTOBOT_PROXY_TARGET || 'http://localhost:8001'
@@ -84,6 +85,12 @@ export default defineConfig(({ mode }) => {
     // this, baking relied on Vite implicitly exposing an inline process.env
     // var — fragile across versions and invocation styles. See resolveApiUrl().
     define: {
+      // #16258: a build ships no server address. VITE_API_URL is defined below; the repo URL is a public link.
+      // VITE_FRONTEND_HOST is kept: an operator sets it when the user app runs on another host, and the
+      // Batch and Vision links need it (getUserAppUrl); no SLM backend answer holds the user app's address.
+      ...(command === 'build'
+        ? addressDefines(env, ['VITE_API_URL', 'VITE_GITHUB_REPO_URL', 'VITE_FRONTEND_HOST'])
+        : {}),
       'import.meta.env.VITE_API_URL': JSON.stringify(apiUrl),
     },
     resolve: {

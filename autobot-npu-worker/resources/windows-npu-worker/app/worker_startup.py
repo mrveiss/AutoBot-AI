@@ -139,11 +139,7 @@ class WorkerStartupMixin:
             self.telemetry_client = await get_telemetry_client(config)
 
             if self.telemetry_client:
-                # Update initial metrics
-                self.telemetry_client.update_metrics(
-                    npu_available=self.npu_available,
-                    loaded_models=list(self.loaded_models.keys()),
-                )
+                self.telemetry_client.report_from(self.heartbeat_figures)
 
                 # Start telemetry loop
                 await self.telemetry_client.start()
@@ -203,6 +199,7 @@ class WorkerStartupMixin:
                 core = Core()
                 available_devices = core.available_devices
                 logger.info(f"OpenVINO available devices: {available_devices}")
+                self.npu_present = "NPU" in available_devices
 
                 if "NPU" in available_devices:
                     self.npu_available = True
