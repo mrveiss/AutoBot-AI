@@ -76,21 +76,21 @@ require direct FAISS C++ bindings by design.
 
 ---
 
-## `knowledge/rag_benchmarks.py` — EphemeralClient in Test Fixtures
+## `knowledge/rag_retrieval_precision_test.py` — EphemeralClient in a Test
 
-**File:** `autobot-backend/knowledge/rag_benchmarks.py`
+**File:** `autobot-backend/knowledge/rag_retrieval_precision_test.py`
 
 **Pattern bypassed:** Direct `chromadb.EphemeralClient()` instead of `InMemoryClient`
 from `knowledge.backends`.
 
 **Status:** Intentional test exception.
 
-**Rationale:** `TestRealKBBenchmarks._ensure_collection()` (line 883) intentionally uses
+**Rationale:** the child interpreter this test starts intentionally uses
 `chromadb.EphemeralClient()` to exercise ChromaDB's hnswlib HNSW path. `InMemoryClient`
 uses a pure-Python brute-force search that cannot replicate the HNSW recall characteristics
 this benchmark measures. A swap to `InMemoryClient` would make the test meaningless.
 
-**Grep check:** `grep -rn "EphemeralClient" autobot-backend/` should return only this file.
+**Also:** `POST /rag/benchmark/run` (`api/knowledge_rag.py`) opens one for the same reason.
 
 ---
 
@@ -284,36 +284,6 @@ the guarded fetch applies.
 
 **Grep check:** `grep -rn "guard_egress\|ssrf_guard" autobot-slm-backend/` should
 stay empty, or this entry needs replacing with the migration.
-
-## SLM event severity enums — not aliased to the shared Severity
-
-**File:** `autobot-slm-backend/models/database.py:195` (`EventSeverity`), `:729` (`SecurityEventSeverity`)
-**Issue:** #18098
-
-**Pattern bypassed:** the one canonical `autobot_shared.status_enums.Severity`.
-
-**Reason:** (1) `models/database.py` must stay path-loadable without a package path
-(`database.py:35`, `:215`; the migration gate;
-`tests/services/test_security_posture_auditor.py:28-50`), and the bare name
-`status_enums` there resolves to the SLM's own `autobot-slm-backend/status_enums.py`
-(`database.py:41`; `conftest.py:399-405`), so `autobot_shared.status_enums` cannot be
-imported there. (2) Both are `(str, Enum)`, persisted as `.value` into indexed
-`String(16)` columns (`database.py:235`, `:801`). (3) `api/security.py:425`
-`for sev in SecurityEventSeverity:` builds the threat-summary keys, so an alias would
-grow the response from 4 to 10 keys.
-
-**What keeps it safe instead:** the values are a strict subset of the canonical
-lowercase values; every consumer uses `.value` (the consumer audit found no
-str-equality, no member JSON and no `Enum` column); the guard
-`repo_tests/severity_enum_fork_guard_18098_test.py` records them as out of its scan.
-
-**Revisit when:** `models/database.py` stops being path-loaded, or the canonical module
-gains a subset ladder usable at the iteration site.
-
-**Grep check:** `grep -n "class .*Severity(str, enum.Enum)\|class .*Severity(str, Enum)"
-autobot-slm-backend/models/database.py` should list exactly these two. (The same
-pattern over all of `models/` also lists `PortConflictSeverity` in `manifest.py`, a
-different vocabulary.)
 
 ## SLM Recovery Page — No i18n Runtime, English-Only
 

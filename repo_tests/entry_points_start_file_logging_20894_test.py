@@ -157,7 +157,6 @@ _TOO_BIG = (
 )
 #: Launched scripts that cannot take the call until split. Checked: gone from here once they call it.
 OVERSIZE: dict[str, str] = {
-    "autobot-infrastructure/shared/scripts/analysis/npu_performance_measurement.py": _TOO_BIG,
     "autobot-infrastructure/shared/scripts/utilities/enhance_workflow_ui.py": _TOO_BIG,
 }
 

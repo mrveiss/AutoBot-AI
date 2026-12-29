@@ -313,8 +313,8 @@ export function useSlmApi() {
   }
 
   // Backups
-  async function getBackups(): Promise<Backup[]> {
-    const response = await client.get<BackupsResponse>('/stateful/backups')
+  async function getBackups(params: { service_type?: string; status?: string } = {}): Promise<Backup[]> {
+    const response = await client.get<BackupsResponse>('/stateful/backups', { params })
     return response.data.backups
   }
 

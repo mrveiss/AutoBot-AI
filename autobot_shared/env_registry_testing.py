@@ -271,7 +271,7 @@ for _name, _type, _default, _desc, _range in (
         "Path to the SSH private key for the test node; the key itself stays in the secrets manager or key file.",
         None,
     ),
-    ("AUTOBOT_TEST_NODE_PORT", str, "22", "SSH port of the remote test node.", None),
+    ("AUTOBOT_TEST_NODE_PORT", int, 22, "SSH port of the remote test node.", (1, 65535)),
     (
         "AUTOBOT_TEST_NODE_ENABLED",
         str,

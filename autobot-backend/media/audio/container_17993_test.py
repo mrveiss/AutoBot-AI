@@ -29,6 +29,10 @@ _ACCEPTED = [
     ("a.mp3", _FRAME),
     ("a.mp3", _TAG + _FRAME),
     ("a.mp3", _TAG + b"\x00" * 64 + _FRAMES),  # padding between the tag and the stream
+    (
+        "a.mp3",
+        _TAG + b"\x00" * 64 + _FRAMES.replace(b"\x00" * 8, b"\x00" * 4 + b"fLaC", 1),
+    ),  # those letters inside a frame
     ("a.mp3", b"\x00" * 300 + _FRAMES),  # junk ahead of the first frame
     ("a.mp3", b"APETAGEX" + b"\x00" * 24 + _FRAMES),
     ("a.mp3", _FRAMES[100:] + _FRAMES),  # a file cut in the middle of a frame
@@ -40,6 +44,7 @@ _ACCEPTED = [
     ("a.ogg", _OGG),
     ("a.flac", b"fLaC" + b"\x00" * 12),
     ("a.flac", _TAG + b"fLaC" + b"\x00" * 12),
+    ("a.flac", _TAG + b"\x00" * 64 + b"fLaC" + b"\x00" * 12),
     ("a.webm", _MKV),
     ("a.mkv", _MKV),
     ("a.avi", b"RIFF\x24\x00\x00\x00AVI LIST"),

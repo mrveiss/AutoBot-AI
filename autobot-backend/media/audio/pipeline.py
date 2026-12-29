@@ -263,18 +263,22 @@ def get_whisper_pipeline() -> Any | None:
     return _whisper_pipeline
 
 
-def build_speech_pipeline(model_id: str, revision: str) -> Any:
-    """The one place a speech recognition pipeline is built; call it inside ``load_verified``. BLOCKING."""
+def build_speech_pipeline(model_id: str, revision: str, off_card: bool = False) -> Any:
+    """The one place a speech recognition pipeline is built; call it inside ``load_verified``. BLOCKING.
 
-    def build() -> Any:
-        kwargs, model = cpu_fallback.load_kwargs(whisper_device_kwargs), model_id  # #20095
+    *off_card*: on the processor, whatever the card's state: for one that could not be moved off it (#20095).
+    """
+
+    def build(on_cpu: bool) -> Any:
+        kwargs, model = cpu_fallback.load_kwargs(whisper_device_kwargs, on_cpu), model_id  # #20095
         if is_language_speech_model(model_id):
             model = _local_copy(model_id)
             if kwargs["device"] == "cpu":
                 kwargs = {**kwargs, "torch_dtype": "float32"}  # stored as float16, which a CPU computes badly
         return hf_pipeline("automatic-speech-recognition", model=model, revision=revision, **kwargs)
 
-    return cpu_fallback.build_with_fallback(build, partial(cpu_fallback.load_again, model_id, build_speech_pipeline))
+    rebuild = partial(cpu_fallback.load_again, model_id, partial(build_speech_pipeline, off_card=True))
+    return cpu_fallback.build_with_fallback(build, rebuild, off_card)
 
 
 def _swap_pipeline(pipe: Any, fresh: Any) -> None:
@@ -289,9 +293,10 @@ cpu_fallback.on_unusable(_swap_pipeline)
 def _on_engine(pipe: Any, seconds: float | None, call: Callable[[Any], Any]) -> Any:
     """*call* under the engine lock, retried on the processor when the graphics card fails (#20095)."""
 
-    def renew() -> None:
+    def renew(moving: bool) -> None:
         global _holder_deadline  # noqa: PLW0603
-        _holder_deadline = time.monotonic() + inference_budget_seconds(seconds)
+        # how long moving a model takes does not follow from the length of the audio
+        _holder_deadline = time.monotonic() + inference_budget_seconds(None if moving else seconds)
 
     with _inference(seconds):
         return cpu_fallback.retry_on_cpu(pipe, call, renew)
