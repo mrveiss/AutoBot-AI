@@ -65,6 +65,7 @@ from api.user_management.dependencies import require_org_context
 from api.websockets import NON_CONVERSATIONAL_WEBSOCKET_MESSAGE_TYPES
 from auth_middleware import get_current_user
 from autobot_shared.embedding_model import failed_search_note
+from autobot_shared.env_utils import truthy
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail, user_facing_detail
 from autobot_shared.logging_manager import get_logger
@@ -89,6 +90,7 @@ from dependencies import provide_config_manager, provide_knowledge_base
 
 # Import shared exception classes (Issue #292 - Eliminate duplicate code)
 from exceptions import get_exceptions_lazy
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.search_filters import filter_for_user_id
 from llm_shared.run_credentials import llm_principal_scope_for
@@ -318,9 +320,8 @@ def _process_streaming_groups(merged: List[Dict]) -> List[Dict]:
 # Router Configuration
 # ====================================================================
 
-# Phase 4 (#7590): feature flag — default-off; enable in staging then flip to default-on.
-# Reads env at import time (process restart required to change).
-_CHAT_SSOT_STRICT = config.chat_ssot_strict.lower() == "true"
+# Phase 4 (#7590): feature flag, off by default. Read at import: a change needs a process restart.
+_CHAT_SSOT_STRICT = truthy(config.chat_ssot_strict)
 
 router = APIRouter(tags=["chat"])
 logger = get_logger(__name__)
@@ -498,10 +499,7 @@ async def _store_and_log_user_message(
 
 
 async def _get_chat_context(chat_history_manager, session_id: str, model_name: str | None) -> List[Dict]:
-    """
-    Get chat context from history with model-aware retrieval.
-
-    Issue #281: Extracted helper for context retrieval.
+    """Get chat context from history with model-aware retrieval (#281).
 
     Args:
         chat_history_manager: Chat history manager instance
@@ -530,10 +528,7 @@ def _build_llm_context(
     chat_history_manager,
     model_name: str | None,
 ) -> List[Dict]:
-    """
-    Build LLM context with model-aware message limits.
-
-    Issue #281: Extracted helper for LLM context building.
+    """Build LLM context with model-aware message limits (#281).
 
     Args:
         chat_context: Chat history context
@@ -1862,8 +1857,10 @@ async def _enhance_with_knowledge_base(
     if message.use_knowledge_base and knowledge_base:
         try:
             # Issue #13009: exclude quarantined research facts (#12622).
-            kb_results = await knowledge_base.search(query=message.content, top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
-            kb_results = await filter_for_user_id(kb_results, knowledge_base, author_id)  # #16665
+            fetch = 5 * VISIBILITY_OVERFETCH
+            found = await knowledge_base.search(query=message.content, top_k=fetch, filters=RESEARCH_QUARANTINE_FILTER)
+            found = await filter_for_user_id(found, knowledge_base, author_id)  # #16665
+            kb_results = one_place_per_text(found, 5)
             if kb_results:
                 knowledge_sources = kb_results
                 kb_summary = "\n".join([f"- {item.get('content', '')[:300]}..." for item in kb_results[:3]])

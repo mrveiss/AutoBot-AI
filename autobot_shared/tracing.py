@@ -37,6 +37,7 @@ import os
 import re
 
 from autobot_shared.deployment_profile import environment_name
+from autobot_shared.env_utils import truthy
 from autobot_shared.ssot_constants import PATH_API_HEALTH, PATH_HEALTH
 
 logger = logging.getLogger(__name__)
@@ -53,7 +54,7 @@ def _is_otel_enabled() -> bool:
     """Whether ``AUTOBOT_OTEL_ENABLED`` is true (env or ``.env``, through the SSOT settings)."""
     from autobot_shared.ssot_config import config
 
-    return config.misc.otel_enabled.lower() == "true"
+    return truthy(config.misc.otel_enabled)
 
 
 def _url_pattern(path: str) -> str:
@@ -96,7 +97,7 @@ def _add_console_exporter(provider) -> None:
     """Also print spans to the console when ``AUTOBOT_TRACE_CONSOLE=true`` (debugging)."""
     from autobot_shared.ssot_config import config
 
-    if config.trace_console.lower() != "true":
+    if not truthy(config.trace_console):
         return
     from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
 

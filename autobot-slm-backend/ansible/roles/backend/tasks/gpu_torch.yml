@@ -14,7 +14,8 @@
   ansible.builtin.set_fact:
     gpu_torch_error: ""
     gpu_torch_needed: false
-    backend_venv_imports: true
+    # What the recovery of an interrupted install found stays, until the check below has an answer of its own.
+    backend_venv_imports: "{{ backend_venv_imports | default(true) | bool }}"
 
 - name: "Backend | GPU torch"
   block:
@@ -64,10 +65,32 @@
     # The check's own finding counts, also where no install follows. torchcodec is not the backend's torch.
     - name: "Backend | Count a build that does not import as not importing (#23757)"
       ansible.builtin.set_fact:
-        backend_venv_imports: false
-      when: >-
-        _gpu_torch_before.stdout | default('')
-        is search('(; torch(vision|audio)? does not import|: torch not installed)')
+        backend_venv_imports: >-
+          {{ _gpu_torch_before.stdout is not search('(; torch(vision|audio)? does not import|: torch not installed)') }}
+      when: _gpu_torch_before.stdout | default('') | length > 0
+
+    # That check asks nothing on a node without a GPU, where the dependency steps can have repaired the venv.
+    - name: "Backend | Ask a venv that did not import once more when the check gave no answer (#23757)"
+      ansible.builtin.command:
+        argv:
+          - "{{ backend_code_dir }}/venv/bin/python"
+          - -c
+          - "import importlib.util as u, torch; [__import__(n) for n in ('torchvision', 'torchaudio') if u.find_spec(n)]"
+      register: _gpu_torch_again
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      become: true
+      become_user: "{{ backend_user }}"
+      when:
+        - not backend_venv_imports | bool
+        - _gpu_torch_before.stdout | default('') | length == 0
+
+    - name: "Backend | Let the backend start on a venv that imports again (#23757)"
+      ansible.builtin.set_fact:
+        backend_venv_imports: true
+        gpu_torch_report: "{{ inventory_hostname }}: the venv put back imports torch again"
+      when: _gpu_torch_again.rc | default(1) == 0
 
     # vLLM pins another torch (#19682), installed by a provision after this step: an update must not move it off.
     - name: "Backend | Decide whether the CUDA torch install is needed (#23757)"
@@ -86,6 +109,14 @@
           ansible.builtin.set_fact:
             _req_run_id: "{{ 999999999 | random }}"
           when: _req_run_id is not defined
+
+        - name: "Backend | Stage the version file the filtered manifest names, whichever playbook runs this (#17331)"
+          ansible.builtin.include_tasks:
+            file: ../../_shared/tasks/stage_shared_manifests.yml
+            apply:
+              tags: [backend, deps]
+          when: not (autobot_shared_manifests_staged | default(false))
+          tags: [backend, deps]
 
         # #17243: the manifest sits at the repo root inside code_source, which only the controller has.
         # Filtered through the canonical script, so its -c include points at the file on the node (#14272).
@@ -128,7 +159,7 @@
             backend_venv_imports: >-
               {{ venv_imports | bool and (venv_install_error | length == 0 or backend_venv_imports | bool) }}
 
-        # An import refusal only: a download or a full disk is tried again by the next update.
+        # Builds that do not import or do not fit: a download or a full disk is tried again by the next update.
         - name: "Backend | Remember a build that was refused"
           ansible.builtin.command:
             argv:
@@ -143,7 +174,7 @@
           failed_when: false
           become: true
           become_user: "{{ backend_user }}"
-          when: "'| Import ' in venv_install_error"
+          when: "'| Import ' in venv_install_error or '| See that the new builds fit' in venv_install_error"
 
         - name: "Backend | Forget a refused build once an install has worked"
           ansible.builtin.file:

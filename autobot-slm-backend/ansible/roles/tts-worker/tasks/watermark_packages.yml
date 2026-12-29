@@ -83,7 +83,8 @@
     - name: "TTS Worker | Install the watermark packages into the worker venv (#23316)"
       ansible.builtin.command:
         argv: >-
-          {{ ['timeout', '-k', '30', tts_pip_watermark_timeout | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
+          {{ ['flock', '-w', '60', tts_install_dir,
+              'timeout', '-k', '30', tts_pip_watermark_timeout | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
               '--timeout', '300', '-c', autobot.base_dir ~ '/constraints/shared.txt',
               _tts_manifest_requirements['audioseal'], _tts_manifest_requirements['huggingface_hub']] }}
         chdir: "{{ tts_install_dir }}/venv"

@@ -25,6 +25,8 @@
   tags: ['tts', 'packages', 'deps']
 
 # A stopped pip leaves its downloads in the temporary folder, so the folder goes however this ends.
+# Each install holds flock(1) on the worker's folder: a later run waits for it when this one is cut off and pip goes on
+# (_shared/tasks/venv_recover_interrupted.yml).
 - name: "TTS Worker | Install the packages, and remove pip's temporary folder after"
   tags: ['tts', 'packages', 'deps']
   block:
@@ -131,7 +133,8 @@
         - name: "TTS Worker | Install torch from the index for this node"
           ansible.builtin.command:
             argv: >-
-              {{ ['timeout', '-k', '30', (tts_pip_torch_cuda_timeout if _tts_torch_cuda | bool else tts_pip_timeout) | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
+              {{ ['flock', '-w', '60', tts_install_dir,
+                  'timeout', '-k', '30', (tts_pip_torch_cuda_timeout if _tts_torch_cuda | bool else tts_pip_timeout) | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
                   '--upgrade', '--index-url', backend_torch_cuda_index_url if _tts_torch_cuda | bool else tts_torch_cpu_index_url,
                   '--timeout', '300', _tts_torch_pin] }}
             chdir: "{{ tts_install_dir }}/venv"
@@ -163,7 +166,8 @@
         - name: "TTS Worker | Replace a CUDA build of torch on a node with no card (#19930)"
           ansible.builtin.command:
             argv: >-
-              {{ ['timeout', '-k', '30', tts_pip_timeout | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
+              {{ ['flock', '-w', '60', tts_install_dir,
+                  'timeout', '-k', '30', tts_pip_timeout | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
                   '--force-reinstall', '--no-deps', '--index-url', tts_torch_cpu_index_url, '--timeout', '300',
                   _tts_torch_pin] }}
             chdir: "{{ tts_install_dir }}/venv"
@@ -280,7 +284,8 @@
     - name: "TTS Worker | Install the packages constrained by constraints/shared.txt (#18060)"
       ansible.builtin.command:
         argv: >-
-          {{ ['timeout', '-k', '30', tts_pip_timeout | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
+          {{ ['flock', '-w', '60', tts_install_dir,
+              'timeout', '-k', '30', tts_pip_timeout | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
               '--upgrade', '--timeout', '300', '-c', autobot.base_dir ~ '/constraints/shared.txt'] + tts_constrained_python_packages }}
         chdir: "{{ tts_install_dir }}/venv"
       register: _tts_pip_constrained
@@ -297,7 +302,8 @@
     - name: "TTS Worker | Install pocket-tts and audio dependencies"
       ansible.builtin.command:
         argv: >-
-          {{ ['timeout', '-k', '30', tts_pip_timeout | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
+          {{ ['flock', '-w', '60', tts_install_dir,
+              'timeout', '-k', '30', tts_pip_timeout | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
               '--timeout', '300', '-c', autobot.base_dir ~ '/constraints/shared.txt'] + tts_speech_python_packages }}
         chdir: "{{ tts_install_dir }}/venv"
       register: _tts_pip_speech

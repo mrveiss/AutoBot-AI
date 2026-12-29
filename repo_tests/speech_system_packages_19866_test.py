@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import yaml
 from repo_tests._paths import repo_root
+from repo_tests.backend_role_tasks import ROLE as _ROLE
+from repo_tests.backend_role_tasks import walk
 
-from tools.lint._comment_syntax import code_text
+from tools.lint._comment_syntax import code_lines, code_text
 
 _LIST = "autobot-backend/media/audio/system-packages.txt"
-_ROLE = "autobot-slm-backend/ansible/roles/backend"
+_IN_IMAGE = "/tmp/system-packages-speech.txt"  # nosec B108  # a path inside the image, never opened here
 
 
 def _read(relative: str) -> str:
@@ -20,6 +22,23 @@ def _read(relative: str) -> str:
 def _words(relative: str) -> list[str]:
     """What the file says outside its comments."""
     return code_text(_read(relative), name=relative).split()
+
+
+def _role_installs_the_lists(text: str) -> bool:
+    """Whether a task reads each list and another gives what was read to the package manager."""
+    tasks = list(walk(yaml.safe_load(text)))
+    read = [t for t in tasks if t.get("loop") == "{{ backend_system_package_lists }}"]
+    apt = [t["ansible.builtin.apt"] for t in tasks if isinstance(t.get("ansible.builtin.apt"), dict)]
+    return any("_backend_declared_packages" in (t.get("ansible.builtin.set_fact") or {}) for t in read) and any(
+        module.get("name") == "{{ _backend_declared_packages }}" for module in apt
+    )
+
+
+def _image_installs_the_list(dockerfile: str) -> bool:
+    """Whether the image copies the list and reads it in a command; a comment line is neither."""
+    lines = [line.text for line in code_lines(dockerfile, name="Dockerfile")]
+    copied = any(line.split() == ["COPY", _LIST, _IN_IMAGE] for line in lines)
+    return copied and any(f"{_IN_IMAGE})" in line for line in lines)
 
 
 def _declared() -> list[str]:
@@ -34,9 +53,7 @@ def test_the_role_names_the_list_and_installs_what_it_reads() -> None:
     defaults = yaml.safe_load(_read(f"{_ROLE}/defaults/main.yml"))
     assert any(path.endswith(_LIST) for path in defaults["backend_system_package_lists"])
 
-    tasks = _read(f"{_ROLE}/tasks/main.yml")
-    assert 'loop: "{{ backend_system_package_lists }}"' in tasks
-    assert 'name: "{{ _backend_declared_packages }}"' in tasks
+    assert _role_installs_the_lists(_read(f"{_ROLE}/tasks/main.yml"))
 
 
 def test_neither_installer_restates_a_declared_package() -> None:
@@ -49,7 +66,28 @@ def test_neither_installer_restates_a_declared_package() -> None:
 
 
 def test_the_image_reads_the_list() -> None:
-    dockerfile = _read("docker/backend/Dockerfile")
+    assert _image_installs_the_list(_read("docker/backend/Dockerfile"))
 
-    assert f"COPY {_LIST} /tmp/system-packages-speech.txt" in dockerfile
-    assert "/tmp/system-packages-speech.txt)" in dockerfile
+
+def _commented(text: str) -> str:
+    return "".join(f"# {line}\n" for line in text.splitlines())
+
+
+def test_a_step_that_is_only_a_comment_installs_nothing() -> None:
+    read = """\
+- ansible.builtin.set_fact: {_backend_declared_packages: "{{ lookup('file', item) }}"}
+  loop: "{{ backend_system_package_lists }}"
+"""
+    install = """\
+- block:
+    - ansible.builtin.apt: {name: "{{ _backend_declared_packages }}"}
+"""
+    assert _role_installs_the_lists(read + install)
+    assert not _role_installs_the_lists(_commented(read) + install)
+    assert not _role_installs_the_lists(read + _commented(install))
+
+    copy = f"COPY {_LIST} {_IN_IMAGE}\n"
+    run = f"RUN apt-get install -y $(grep -vE '^(#|$)' {_IN_IMAGE})\n"
+    assert _image_installs_the_list(copy + run)
+    assert not _image_installs_the_list(_commented(copy) + run)
+    assert not _image_installs_the_list(copy + _commented(run))

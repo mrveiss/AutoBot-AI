@@ -27,7 +27,7 @@ def raise_catalog_error(
 
     Args:
         error_code: Error code from catalog (e.g., "KB_0001")
-        additional_context: Additional context to append to error message
+        additional_context: Fixed text for the caller; an exception's own text goes to the log
         override_status_code: Override catalog status code if needed
 
     Raises:
@@ -36,7 +36,7 @@ def raise_catalog_error(
     Example:
         raise_catalog_error("KB_0001")
         raise_catalog_error("AUTH_0002", additional_context="Token expired")
-        raise_catalog_error("API_0003", additional_context=str(e))
+        raise_catalog_error("API_0003", override_status_code=503)
     """
     error = get_error(error_code)
 

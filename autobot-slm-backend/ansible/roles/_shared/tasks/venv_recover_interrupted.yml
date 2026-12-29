@@ -15,6 +15,9 @@
 #   venv_put_back_paths  venvs it put back, which may lack what was installed since the copy was made
 #   venv_unrecovered_paths  venvs a put-back failed for: nothing may change, delete or restart on top of them
 #   venv_recover_errors  why each failed put-back failed
+#
+# An installer can outlive the connection that started it. One that holds flock(1) on the folder venv_path lies in is
+# waited for, venv_lock_wait seconds at most; past that nothing is put back, and the next run tries again.
 
 - name: "Venv | Start with no recovery error"
   ansible.builtin.set_fact:
@@ -34,6 +37,14 @@
         path: "{{ venv_path }}.previous"
       register: _venv_left_copy
       become: true
+
+    # Taken for a moment only: an install that has ended does not start again, and a new one recovers first.
+    - name: "Venv | Wait for an earlier install that still writes into the venv"
+      ansible.builtin.command:
+        argv: [flock, -w, "{{ venv_lock_wait | default(60) }}", "{{ venv_path | dirname }}", "true"]
+      changed_when: false
+      become: true
+      when: _venv_left_copy.stat.exists
 
     - name: "Venv | Put back the copy an interrupted install left"
       ansible.builtin.include_tasks: venv_put_back.yml

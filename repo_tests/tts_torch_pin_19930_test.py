@@ -412,6 +412,8 @@ def test_every_pip_run_is_bounded_on_the_node_and_uses_the_folder_beside_the_ven
     for task in runs:
         argv = task["ansible.builtin.command"]["argv"]
         assert "'timeout', '-k', '30', " in argv and "tts_pip_" in argv, task["name"]
+        # The recovery of an interrupted update waits for the folder this lock is on.
+        assert re.match(r"\{\{ \['flock', '-w', '60', tts_install_dir,\s+'timeout'", argv), task["name"]
         assert task["environment"]["TMPDIR"] == "{{ tts_pip_tmp_dir }}", task["name"]
         assert task["changed_when"] == f"'Successfully installed' in {task['register']}.stdout", task["name"]
 
@@ -421,7 +423,7 @@ def test_each_step_keeps_the_time_limit_it_had(cuda: bool, limit: str) -> None:
     argv = _argv("TTS Worker | Install torch from the index", _tts_torch_cuda=cuda)
     defaults = _defaults()
 
-    assert argv[3] == limit
+    assert argv[argv.index("timeout") + 3] == limit
     assert (defaults["tts_pip_torch_cuda_timeout"], defaults["tts_pip_timeout"]) == (1800, 600)
     assert defaults["tts_pip_watermark_timeout"] == 900
     watermark = _task_file("watermark_packages.yml")

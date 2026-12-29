@@ -85,13 +85,10 @@ SITE_MANIFESTS: dict[tuple[str, str], Resolution] = {
         "scripts/build-filtered-requirements.sh and installs the result into this venv (#14272, #14809)",
     ),
     (f"{_ROLES}/backend/tasks/main.yml", "{{ backend_code_dir }}/venv"): Resolution(
-        (BACKEND, BACKEND_MEDIA, GPU, GPU_FAISS),
+        (BACKEND, BACKEND_MEDIA, GPU_TORCH, GPU, GPU_FAISS),
         "filters autobot-backend/'s manifest into the venv, then the optional media libraries in a step that only "
-        "warns (#23661), and two of the repo-root GPU manifests on a GPU host (#11134, #10288, #15163)",
-    ),
-    (f"{_ROLES}/backend/tasks/gpu_torch_install.yml", "{{ backend_code_dir }}/venv"): Resolution(
-        (GPU_TORCH,),
-        "the CUDA torch manifest on a GPU host, in its own file that the builtin update runs too (#15162, #23757)",
+        "warns (#23661), and the repo-root GPU manifests on a GPU host (#11134, #10288, #15163). The CUDA torch one is "
+        "installed by gpu_torch_install.yml (#23757), whose argv commands name this venv but declare no package here",
     ),
     # #15684: the role's own pip task moved from a `name:` list to reading
     # autobot-browser-worker/requirements.txt (with chdir, #15733), so it no
