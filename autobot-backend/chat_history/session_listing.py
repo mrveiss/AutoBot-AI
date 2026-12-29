@@ -82,10 +82,10 @@ def _extract_chat_id_from_filename(filename: str) -> str | None:
     Returns:
         Chat ID string or None if not a valid chat file
     """
+    if filename.endswith("_chat.json"):  # the current naming first: an id may begin with "chat_" itself
+        return filename.removesuffix("_chat.json")
     if filename.startswith("chat_") and filename.endswith(".json"):
-        return filename.replace("chat_", "").replace(".json", "")
-    if filename.endswith("_chat.json"):
-        return filename.replace("_chat.json", "")
+        return filename.removeprefix("chat_").removesuffix(".json")
     return None
 
 
@@ -171,7 +171,7 @@ class SessionListingMixin(ChatManagerInterface):
                 return {
                     "chatId": chat_id,
                     "name": chat_data.get("name", ""),
-                    "messageCount": len(chat_data.get("messages", [])),
+                    "messageCount": len(chat_data.get("messages") or []),
                     "createdTime": chat_data.get("created_time", ""),
                     "lastModified": chat_data.get("last_modified", ""),
                     # #12685: first-class tenancy scoping, not a title parse.

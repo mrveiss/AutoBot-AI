@@ -72,6 +72,7 @@ def _render_session_metadata_markdown(session_id: str, chat_data: Dict[str, Any]
 
 def _build_json_envelope(session_id: str, chat_data: Dict[str, Any]) -> Dict[str, Any]:
     """Wrap raw session data in the versioned AutoBot JSON export envelope."""
+    messages = chat_data.get("messages") or []  # a stored null must not cost an archive its other chats
     return {
         "format": AUTOBOT_EXPORT_FORMAT,
         "exported_at": utc_timestamp(),
@@ -80,8 +81,8 @@ def _build_json_envelope(session_id: str, chat_data: Dict[str, Any]) -> Dict[str
         "created_time": chat_data.get("created_time", chat_data.get("createdTime", "")),
         "last_modified": chat_data.get("last_modified", chat_data.get("lastModified", "")),
         "metadata": chat_data.get("metadata", {}),
-        "messages": chat_data.get("messages", []),
-        "message_count": len(chat_data.get("messages", [])),
+        "messages": messages,
+        "message_count": len(messages),
     }
 
 
