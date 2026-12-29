@@ -384,12 +384,12 @@ BASELINE: dict[str, int] = {
 
 #: #16258: the web client's source names no build variable that holds a server address.
 CLIENT_SOURCE_DIRS = ("autobot-frontend/src/", "libs/autobot-ui/src/")
-_CLIENT_HOST_VAR = re.compile(r"\bVITE_[A-Z0-9_]*_(?:HOST|IP)(?:_[A-Z0-9_]+)?\b")
+_CLIENT_HOST_VAR = re.compile(r"\bVITE_[A-Z0-9_]*_(?:HOSTS?|HOSTNAMES?|IPS?|IPV[46])(?:_[A-Z0-9_]+)?\b")
 _CLIENT_TEST_PATH = re.compile(r"(?:/__tests__/|^autobot-frontend/src/test/|\.(?:test|spec|stories)\.[jt]s$)")
 
 
 def client_host_reads(base: pathlib.Path | None = None) -> list[str]:
-    """One problem per shipped client source file that names a ``VITE_*_HOST*`` or ``VITE_*_IP*`` variable."""
+    """One problem per shipped client source file naming a ``VITE_*_HOST*``, ``*_HOSTNAME*`` or ``*_IP*`` variable."""
     root = base or repo_root()
     problems = []
     for rel in tracked_files(root):

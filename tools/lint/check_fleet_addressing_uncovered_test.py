@@ -199,6 +199,8 @@ def test_client_source_naming_a_host_variable_is_reported(tmp_path, monkeypatch)
     files = {
         "autobot-frontend/src/config/a.ts": "const h = import.meta.env.VITE_REDIS_HOST\n",
         "autobot-frontend/src/config/b.js": "getEnv('VITE_VM0_IP', '')\n",
+        "autobot-frontend/src/config/d.ts": "import.meta.env.VITE_X_HOSTNAME\n",
+        "autobot-frontend/src/config/e.ts": "import.meta.env.VITE_X_IPV4\n",
         "autobot-frontend/src/config/ports.ts": "import.meta.env.VITE_REDIS_PORT\n",
         "libs/autobot-ui/src/c.vue": "import.meta.env.VITE_BACKEND_HOST_DOCKER\n",
         "autobot-frontend/src/config/__tests__/a.spec.ts": "env.VITE_REDIS_HOST = 'x'\n",
@@ -213,5 +215,7 @@ def test_client_source_naming_a_host_variable_is_reported(tmp_path, monkeypatch)
     assert reported == [
         "autobot-frontend/src/config/a.ts",
         "autobot-frontend/src/config/b.js",
+        "autobot-frontend/src/config/d.ts",
+        "autobot-frontend/src/config/e.ts",
         "libs/autobot-ui/src/c.vue",
     ]

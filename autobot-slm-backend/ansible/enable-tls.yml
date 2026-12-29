@@ -182,16 +182,14 @@
 
     # #16258: the web client calls /api and /ws on the origin it was loaded from, and the nginx
     # site above proxies both, so no backend address is built into it. Earlier versions of this
-    # playbook wrote one into the build env; take that line out again and rebuild.
+    # playbook wrote one into the build env; take that line out again and rebuild. The address
+    # may have changed since, so any https host and port with no path is that line.
     - name: Remove the backend address an earlier run put into the frontend build env (#16258)
       become: true
       ansible.builtin.lineinfile:
         path: "{{ autobot.base_dir }}/autobot-frontend/.env.production.local"
-        line: "VITE_API_BASE_URL=https://{{ backend_host }}:{{ backend_tls_port }}"
+        regexp: '^VITE_API_BASE_URL=https://[A-Za-z0-9_.:%\[\]-]+:[0-9]+$'
         state: absent
-      when:
-        - backend_host is defined
-        - backend_tls_port is defined
       notify: rebuild frontend
 
   handlers:

@@ -9,12 +9,15 @@
  * Vite replaces a whole-object read of `import.meta.env` with every `VITE_*` variable of the build,
  * read by the source or not, so removing a read does not remove the value. A build passes the result
  * of `addressDefines` to `define`, which blanks every variable NAMED like an address. The rule is on
- * the name, so a new address variable is blanked without anyone adding it here. Variables named like
- * a password, secret or token are blanked too, whatever their value.
+ * the name, so a new variable named with one of the words below is blanked without anyone listing it;
+ * one named with another word is not. Variables named like a password, secret, token, credential or
+ * API key are blanked too, whatever their value. A bare `KEY` is not one: it names key bindings.
  */
-const ADDRESS_NAME = /(^|_)(HOSTS?|IPS?|URLS?|URIS?|ORIGINS?|ADDR|ADDRESS|ENDPOINTS?|DOMAINS?|TARGETS?)(_|$)/
+const ADDRESS_NAME =
+  /(^|_)(HOSTS?|HOSTNAMES?|IPS?|IPV[46]|URLS?|URIS?|ORIGINS?|ADDR|ADDRESS|ADDRESSES|ENDPOINTS?|DOMAINS?|TARGETS?)(_|$)/
 
-const SECRET_NAME = /(^|_)(PASSWORDS?|SECRETS?|TOKENS?)(_|$)/
+const SECRET_NAME =
+  /(^|_)(PASSWORDS?|PASSWD|SECRETS?|TOKENS?|CREDENTIALS?|(API|ACCESS|AUTH|PRIVATE|SERVICE|SIGNING|ENCRYPTION)_?KEYS?)(_|$)/
 
 /** A path setting, blanked only when it was given as an absolute URL. */
 const PATH_THAT_MAY_BE_A_URL = 'VITE_API_BASE_PATH'
