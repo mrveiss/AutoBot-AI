@@ -776,7 +776,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
         start_time = time.time()
 
         try:
-            reader = await cache_reader(search_type, principal)
+            principal, reader = await cache_reader(search_type, principal)
             args = (query, search_type, language, source_id, reader)
             cache_key = None if reader is None else self._get_search_cache_key(*args)
             cached = await self._cached_results(cache_key, start_time)
