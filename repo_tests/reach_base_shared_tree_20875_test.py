@@ -22,6 +22,7 @@ from repo_tests import _reach_base
 from repo_tests._paths import repo_root
 
 from autobot_shared.paths import scrubbed_git_env
+from tools.lint._scan_helpers import tracked_paths
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="flock and SIGTERM")
 
@@ -85,8 +86,7 @@ def test_the_tree_is_not_a_registered_worktree(cache: Path) -> None:
 def test_the_tree_holds_the_files_an_archive_leaves_out(cache: Path) -> None:
     """#24307: ``export-ignore`` keeps a file out of an update, not out of the guards' comparison."""
     tree = _reach_base.base_tree()
-    listed = _reach_base._git("ls-files", "--deleted", cwd=tree)
-    assert (listed.returncode, listed.stdout) == (0, "")
+    assert [name for name in tracked_paths(tree) if not os.path.lexists(tree / name)] == []
     assert (tree / "autobot-backend/config/config.yaml").is_file()
 
 

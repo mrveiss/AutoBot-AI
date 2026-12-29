@@ -280,10 +280,12 @@ def _add_what_the_archive_left_out(tree: Path) -> None:
 
     A ``discover`` reads every path ``git ls-files`` names, so a listed file must be there.
     """
-    listed = _git("ls-files", "-z", "--deleted", cwd=tree)
-    if listed.returncode != 0:
-        raise BaseUnavailable(f"git ls-files in the base tree failed ({listed.stderr.strip()}).")
-    missing = [name for name in listed.stdout.split("\0") if name]
+    from tools.lint._scan_helpers import tracked_paths  # noqa: PLC0415
+
+    try:
+        missing = [name for name in tracked_paths(tree) if not os.path.lexists(tree / name)]
+    except RuntimeError as exc:
+        raise BaseUnavailable(f"the base tree could not be listed ({exc}).") from exc
     if missing:
         out = _git("checkout-index", "--", *missing, cwd=tree)
         if out.returncode != 0:
