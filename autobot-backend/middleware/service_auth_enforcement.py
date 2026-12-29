@@ -17,6 +17,7 @@ import structlog
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from autobot_shared.env_utils import parse_flag_or_default
 from autobot_shared.logging_once import first_time
 from autobot_shared.security.constant_time import secure_compare
 from autobot_shared.ssot_config import config
@@ -408,7 +409,7 @@ async def enforce_service_auth(request: Request, call_next):
     When SERVICE_AUTH_ENFORCEMENT_MODE=true (default): blocks unauthenticated
     requests to service-only paths with 401/429 responses.
 
-    When SERVICE_AUTH_ENFORCEMENT_MODE=false: logs auth results without
+    When SERVICE_AUTH_ENFORCEMENT_MODE is false/0/no/off: logs auth results without
     blocking (logging mode) — use during initial rollout to validate services
     before activating enforcement.
 
@@ -459,8 +460,7 @@ def get_enforcement_mode() -> bool:
     Returns:
         True if enforcement mode is active
     """
-    mode = config.service_auth_enforcement_mode.lower()
-    return mode == "true"
+    return parse_flag_or_default("SERVICE_AUTH_ENFORCEMENT_MODE", config.service_auth_enforcement_mode, True)
 
 
 def log_enforcement_status():
