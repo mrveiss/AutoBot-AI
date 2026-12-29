@@ -480,4 +480,9 @@ async def run_provider_config_reseal(
     except ApprovalRefused as refusal:
         logger.warning("SSO config re-seal refused: %s", refusal.reason)
         raise HTTPException(refusal.status_code, refusal.reason) from refusal
-    return SSOResealResponse(resealed=outcome.resealed, unchanged=outcome.unchanged, failed=outcome.failed)
+    return SSOResealResponse(
+        resealed=outcome.resealed,
+        unchanged=outcome.unchanged,
+        unrecorded=outcome.unrecorded,
+        failed=outcome.failed,
+    )

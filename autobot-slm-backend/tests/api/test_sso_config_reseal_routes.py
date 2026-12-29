@@ -122,6 +122,12 @@ def test_a_refusal_is_answered_with_its_status_and_reason(sso, step, code):
     assert answered.value.status_code == code and answered.value.detail == "nothing was changed"
 
 
+def test_the_answer_carries_the_count_of_unrecorded_audit_results(sso):
+    sso.apply.return_value = SimpleNamespace(resealed=3, unchanged=1, unrecorded=2, failed=["p:client_secret"])
+    answer = _call(sso, "run")
+    assert (answer.resealed, answer.unchanged, answer.unrecorded, answer.failed) == (3, 1, 2, ["p:client_secret"])
+
+
 def test_an_audit_entry_names_actor_approval_provider_and_field(sso, monkeypatch):
     written = AsyncMock()
 

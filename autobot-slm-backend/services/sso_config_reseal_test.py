@@ -216,6 +216,37 @@ def test_a_row_is_not_written_when_its_audit_entry_cannot_be(env, monkeypatch):
     assert env.client.report.await_args.args[3] is False
 
 
+def test_results_the_audit_cannot_record_after_the_write_are_counted(env, monkeypatch):
+    _seed_old(env, monkeypatch)
+
+    async def _only_started(provider_id, name, state):
+        if state != "started":
+            raise OSError("audit database down")
+
+    env.audit.side_effect = _only_started
+    outcome = _apply(env)
+    assert (outcome.resealed, outcome.unrecorded, outcome.failed) == (3, 3, [])
+
+
+def test_a_failed_write_is_recorded_for_each_started_field(env, monkeypatch):
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    _seed(env, {FIRST: _sealed_under(monkeypatch, OLD_KEY, PLAIN[FIRST], FIRST)})
+    real = AsyncSession.execute
+
+    async def _no_writes(session, statement, *args, **kwargs):
+        if statement.is_update:
+            raise OSError("database down")
+        return await real(session, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "execute", _no_writes)
+    outcome = _apply(env)
+    assert outcome.failed == [f"{FIRST} (row not re-sealed)"]
+    states = [call.args for call in env.audit.await_args_list]
+    expected = [(FIRST, name, state) for name in ("bind_password", "client_secret") for state in ("failed", "started")]
+    assert sorted(states) == expected
+
+
 def test_a_provider_saved_since_it_was_read_is_not_overwritten(env, monkeypatch):
     """SQLite compares the JSON column as text; the statement Postgres gets is checked for the comparison."""
     from sqlalchemy.dialects import postgresql
@@ -232,7 +263,7 @@ def test_a_provider_saved_since_it_was_read_is_not_overwritten(env, monkeypatch)
             patched.setattr(
                 session.sync_session, "execute", lambda stmt, *a, **kw: statements.append(stmt) or real(stmt, *a, **kw)
             )
-            await env.service._reseal_row(session, FIRST, read, env.service._root_keys()[1], out, env.audit)
+            await env.service._reseal_row(session, FIRST, read, env.service._root_keys()[1], out, env.audit, [])
 
     _in_db(env, _work)
     where = str(statements[0].compile(dialect=postgresql.dialect())).split("WHERE")[1]

@@ -161,8 +161,12 @@ class SSOResealRunRequest(BaseModel):
 
 
 class SSOResealResponse(BaseModel):
-    """What the re-seal did; ``failed`` holds provider ids and field names, never values."""
+    """What the re-seal did; ``failed`` holds provider ids and field names, never values.
+
+    ``unrecorded`` counts results the audit could not record.
+    """
 
     resealed: int
     unchanged: int
+    unrecorded: int
     failed: list[str]

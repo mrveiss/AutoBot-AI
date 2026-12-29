@@ -94,9 +94,24 @@ async def _record_result(
         out.unrecorded += 1
 
 
+async def _write_if_unchanged(db: AsyncSession, provider_id: uuid.UUID, read: dict, resealed: dict) -> bool:
+    """Compare on write: a provider saved since it was read is not overwritten with the older values."""
+    write = update(SSOProvider).where(SSOProvider.id == provider_id, SSOProvider.config == read)
+    moved = cast(CursorResult, await db.execute(write.values(config=resealed)))
+    await db.commit()
+    return bool(moved.rowcount)
+
+
 async def _reseal_row(
-    db: AsyncSession, provider_id: uuid.UUID, config: dict, previous: bytes, out: ResealOutcome, record: AuditRecorder
+    db: AsyncSession,
+    provider_id: uuid.UUID,
+    config: dict,
+    previous: bytes,
+    out: ResealOutcome,
+    record: AuditRecorder,
+    started: list[str],
 ) -> None:
+    """Re-seal one row; ``started`` collects the fields audited as started, for the caller if the row fails."""
     result = reseal_sso_config(config, provider_id=str(provider_id), previous_root_key=previous)
     out.unchanged += result.unchanged
     for name in result.failed:
@@ -106,16 +121,14 @@ async def _reseal_row(
         return
     for name in result.resealed:
         await record(provider_id, name, "started")  # raises: a row is never written without its paper trail
-    # Compare on write: a provider saved since it was read is not overwritten with the older values.
-    write = update(SSOProvider).where(SSOProvider.id == provider_id, SSOProvider.config == config)
-    moved = cast(CursorResult, await db.execute(write.values(config=result.config)))
-    await db.commit()
-    if moved.rowcount:
+        started.append(name)
+    written = await _write_if_unchanged(db, provider_id, config, result.config)
+    if written:
         out.resealed += len(result.resealed)
     else:
         out.failed += [f"{provider_id}:{name} (changed while re-sealing)" for name in result.resealed]
     for name in result.resealed:
-        await _record_result(record, provider_id, name, "resealed" if moved.rowcount else "failed", out)
+        await _record_result(record, provider_id, name, "resealed" if written else "failed", out)
 
 
 async def _reseal_all(db: AsyncSession, previous: bytes, record: AuditRecorder) -> ResealOutcome:
@@ -123,13 +136,15 @@ async def _reseal_all(db: AsyncSession, previous: bytes, record: AuditRecorder) 
     out = ResealOutcome()
     rows = (await db.execute(select(SSOProvider.id, SSOProvider.config).order_by(SSOProvider.id))).all()
     for provider_id, config in rows:
+        started: list[str] = []
         try:
-            await _reseal_row(db, provider_id, config, previous, out, record)
+            await _reseal_row(db, provider_id, config, previous, out, record, started)
         except Exception as exc:  # noqa: BLE001 -- any row or database error; CancelledError still propagates
             await db.rollback()
             logger.error("Re-seal of SSO provider %s failed: %s", provider_id, type(exc).__name__)
             out.failed.append(f"{provider_id} (row not re-sealed)")
-            await _record_result(record, provider_id, "", "failed", out)
+            for name in started or [""]:  # the empty name stands for the row: no field was started
+                await _record_result(record, provider_id, name, "failed", out)
     return out
 
 

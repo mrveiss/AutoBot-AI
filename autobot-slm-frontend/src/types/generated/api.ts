@@ -10967,6 +10967,8 @@ export interface components {
             resealed: number;
             /** Unchanged */
             unchanged: number;
+            /** Unrecorded */
+            unrecorded: number;
         } & {
             [key: string]: unknown;
         };
