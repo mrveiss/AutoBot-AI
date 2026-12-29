@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BaseButton, formatDuration, createDateFormatter } from '@autobot/ui'
+import { BaseButton, formatDuration, createDateFormatter, ownValue } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
@@ -230,7 +230,7 @@ function statusBadgeClass(status: string): string {
     timed_out: 'badge-orange',
     cancelled: 'badge-gray',
   }
-  return map[status] || 'badge-gray'
+  return ownValue(map, status, 'badge-gray')
 }
 
 const DURATION_OPTIONS = computed(() => ({

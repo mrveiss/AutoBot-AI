@@ -17,6 +17,7 @@ import apiEndpointMapper from '@/utils/ApiEndpointMapper.js'
 import { createDateFormatter } from '@/utils/formatHelpers'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('systemStatusServices')
 
@@ -152,7 +153,7 @@ export async function fetchVmStatus(): Promise<[ServiceRow[], boolean]> {
   try {
     const [data, fellBack] = await probe<VmStatusResponse>('/service-monitor/vms/status')
     const rows = (data.vms ?? []).map((vm): ServiceRow => {
-      const id = VM_NAME_IDS[vm.name] ?? vm.name
+      const id = ownValue(VM_NAME_IDS, vm.name, vm.name)
       return { id, label: serviceLabel(id), status: toHealthStatus(vm.status), text: stateText(vm.message || vm.status) }
     })
     return [rows, fellBack]

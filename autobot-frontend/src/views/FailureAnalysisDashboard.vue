@@ -177,7 +177,7 @@
               </span>
               <BaseBadge
                 size="sm"
-                :variant="COST_VARIANT[intv.cost_level] ?? 'neutral'"
+                :variant="ownValue(COST_VARIANT, intv.cost_level, 'neutral')"
                 :label="`${$t('analytics.failureAnalysis.result.cost')}: ${intv.cost_level}`"
               />
               <span class="meta-pill">
@@ -236,7 +236,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import { BaseBadge, RiskBadge, type BadgeVariant, BaseSpinner } from '@autobot/ui'
+import { BaseBadge, RiskBadge, type BadgeVariant, BaseSpinner, ownValue } from '@autobot/ui'
 import { useFailureAnalysis } from '@/composables/useFailureAnalysis'
 
 const { loading, error, result, analyzeFailure, clearResult } = useFailureAnalysis()

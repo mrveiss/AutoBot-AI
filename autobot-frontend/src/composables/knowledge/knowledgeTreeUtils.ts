@@ -9,6 +9,7 @@
  */
 import i18n from '@/i18n'
 import type { TreeNode } from '@/components/knowledge/TreeNodeComponent.vue'
+import { ownValue } from '@autobot/ui'
 
 const tr = (key: string, n?: number) => i18n.global.t(`knowledge.browser.${key}`, { n })
 
@@ -123,7 +124,7 @@ export function buildTreeFromCategoryFacts(
     type: 'folder' as const,
     path: `/${category}`,
     category,
-    children: buildNestedTree(byCategory[category] || [], category),
+    children: buildNestedTree(ownValue(byCategory, category, []), category),
   }))
 }
 
