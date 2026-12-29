@@ -63,7 +63,9 @@ WHAT IS STILL NOT SEEN, so a pass is not a verdict on the whole file (#17688):
   (`v-text="'Hello'"`);
 - a literal handed to a function in an interpolation (`{{ pad('Total') }}`), held in an array or an
   object there, or compared; nor what stands in the `${ }` of a template literal that is itself one of these;
-- a whole lower-case word with a full stop (`'done.'`), which reads as the first part of a key;
+- a whole lower-case word with a full stop (`'done.'`, `` `done.${n}` ``), which reads as the first part of a key;
+- a literal with a comment between it and its operator (`busy ? /* now */ 'Saving' : ''`), and one that an arrow
+  function with a block body returns (`() => { return 'Text' }`);
 - an interpolation from a regular expression with a quote in it on (`s.replace(/'/g, '') || 'Fallback'`): the
   reader knows no regular expressions and takes the quote for the start of a literal;
 - every attribute outside the six, every script position outside the list above, and `.ts` files
