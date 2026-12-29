@@ -236,9 +236,11 @@ def env_registered(name: str, *, positive_finite: bool = False):
     return env_float_clamped(name, spec.default, low, high, positive_finite=positive_finite)
 
 
-# Canonical truthy set for boolean env flags. Single source of truth so guards
-# don't drift (config_guard used to omit "on", silently ignoring
-# ``AUTOBOT_ALLOW_CONFIG_EDITS=on`` — #11220).
+# Canonical truthy set for boolean env flags, so guards don't drift (config_guard
+# used to omit "on", silently ignoring ``AUTOBOT_ALLOW_CONFIG_EDITS=on`` — #11220).
+# Some readers still keep their own words: see "Boolean flags read without env_utils" in
+# docs/developer/ARCHITECTURE_EXCEPTIONS.md and the list in
+# repo_tests/one_shared_authority_callers_17855_test.py.
 _TRUTHY_VALUES: frozenset[str] = frozenset({"1", "true", "yes", "on"})
 
 

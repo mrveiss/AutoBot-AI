@@ -510,6 +510,22 @@ in-place parser in the backend, SLM backend and `autobot_shared`.
 
 ---
 
+## Retry and token counting kept beside the shared authority
+
+**Issue:** #17855
+
+| File and symbol | Shared authority not used | Reason |
+|---|---|---|
+| `autobot-backend/llm_shared/optimization/rate_limiter.py` (`RateLimitHandler.execute_with_retry`) | the retry loop of `autobot_shared/retry_mechanism.py` | the delay comes from the server's `retry-after` on each error and whether to retry from the response status; `RetryPolicy` takes exception types and computes the delay from the attempt number only. Its delay curve is the shared one |
+| `autobot_shared/backoff.py` (`exponential_backoff_delay`) | `RetryMechanism.calculate_delay` | `retry_mechanism` imports `ssot_constants`, which re-exports this function, so delegating would be an import cycle |
+| `autobot-backend/utils/token_budget_chunking.py` (word count) | `token_count.estimate_fast` (the #13694 CJK fix) | `max_tokens` was tuned in words; counting characters would move every chunk boundary. A CJK run still counts as one word |
+
+**Revisit when:** `RetryPolicy` accepts a per-error delay, `ssot_constants` drops the re-export, or stored chunks are rebuilt.
+
+**Grep check:** `grep -rn "retry_after" autobot_shared/retry_mechanism.py` — a match means the first row may be obsolete.
+
+---
+
 ## Memory graph vs knowledge-base visibility — two models on purpose
 
 **Files:** `autobot-backend/autobot_memory_graph/owner_scope.py`, `autobot-backend/knowledge/search_filters.py`

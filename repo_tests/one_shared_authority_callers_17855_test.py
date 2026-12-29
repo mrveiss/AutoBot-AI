@@ -190,6 +190,8 @@ _CONSUMERS: tuple[tuple[str, str | None, frozenset[str], frozenset[str]], ...] =
     ("autobot-backend/security/content_firewall.py", None, frozenset({"env_flag"}), frozenset()),
     ("autobot-backend/api/ws_security.py", "authenticate_ws_admin", frozenset({"env_flag"}), frozenset(_ENV_READS)),
     ("autobot-backend/agent_loop/guard_profile.py", "resolve_guard_config_overrides", frozenset({"env_flag"}), frozenset({"truthy"})),
+    ("autobot-backend/services/npu_client.py", "generate_embedding_with_fallback", frozenset({"retry_rounds"}), frozenset({"sleep"})),
+    ("autobot-backend/llm_shared/optimization/rate_limiter.py", "_calculate_delay", frozenset({"calculate_delay"}), frozenset()),
 )  # fmt: skip
 
 
